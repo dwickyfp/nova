@@ -511,3 +511,10 @@ input:-webkit-autofill:active {
 .nova-dataviz-element[data-neva-target="stopped"] {
   outline-color: var(--muted-foreground);
 }
+
+/* Monaco adds a floating "show keyboard" button to every editor on iPad.
+   Tapping the editor already opens the keyboard, and no frame draws the
+   button (T3), so it is hidden. */
+.monaco-editor .iPadShowKeyboard {
+  display: none !important;
+}

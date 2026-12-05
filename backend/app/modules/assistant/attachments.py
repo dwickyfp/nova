@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import csv
 import json
-from io import BytesIO
+import zipfile
+from io import BytesIO, StringIO
 from typing import Any
+from xml.etree import ElementTree
 
 from PIL import Image, UnidentifiedImageError
 from pypdf import PdfReader
@@ -18,6 +21,12 @@ MAX_BINARY_BYTES = 2_097_152
 MAX_TOTAL_BYTES = 4_194_304
 MAX_PDF_PAGES = 20
 MAX_IMAGE_PIXELS = 20_000_000
+#: An Excel workbook is a zip of XML parts; bound what unpacking may cost.
+MAX_XLSX_UNPACKED_BYTES = 16_777_216
+MAX_XLSX_SHEETS = 20
+XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+_SHEET_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_REL_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 TEXT_EXTENSIONS = frozenset(
     {
         ".txt", ".md", ".csv", ".tsv", ".json", ".sql",
@@ -40,6 +49,8 @@ def _file_type(name: str) -> str:
         return "text/plain"
     if lower.endswith(".pdf"):
         return "application/pdf"
+    if lower.endswith(".xlsx"):
+        return XLSX_TYPE
     for ext, media_type in IMAGE_TYPES.items():
         if lower.endswith(ext):
             return media_type
@@ -79,6 +90,91 @@ def _pdf_text(data: bytes, name: str) -> str:
         raise ValueError(f"Attachment {name} could not be read as a PDF.") from exc
     if not text:
         raise ValueError(f"Attachment {name} has no selectable text; attach an image instead.")
+    return text
+
+
+def _xml(archive: zipfile.ZipFile, part: str) -> ElementTree.Element | None:
+    try:
+        raw = archive.read(part)
+    except KeyError:
+        return None
+    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+        # Workbook parts never declare entities; refusing them keeps expansion out.
+        raise ValueError("declares entities")
+    return ElementTree.fromstring(raw)
+
+
+def _cell_index(reference: str) -> int:
+    column = 0
+    for char in reference:
+        if not char.isalpha():
+            break
+        column = column * 26 + (ord(char.upper()) - 64)
+    return max(column - 1, 0)
+
+
+def _xlsx_text(data: bytes, name: str) -> str:
+    """Each sheet of a workbook as CSV text under its name; values only, never formulas run."""
+    try:
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            if sum(info.file_size for info in archive.infolist()) > MAX_XLSX_UNPACKED_BYTES:
+                raise ValueError(f"Attachment {name} is too large once unpacked.")
+            book = _xml(archive, "xl/workbook.xml")
+            rels = _xml(archive, "xl/_rels/workbook.xml.rels")
+            if book is None or rels is None:
+                raise ValueError(f"Attachment {name} is not an Excel workbook.")
+            targets = {
+                rel.get("Id"): str(rel.get("Target") or "").lstrip("/")
+                for rel in rels
+            }
+            strings_root = _xml(archive, "xl/sharedStrings.xml")
+            shared = [
+                "".join(node.text or "" for node in item.iter(f"{_SHEET_NS}t"))
+                for item in (strings_root if strings_root is not None else [])
+            ]
+            sections: list[str] = []
+            size = 0
+            sheets = book.find(f"{_SHEET_NS}sheets")
+            for sheet in list(sheets if sheets is not None else [])[:MAX_XLSX_SHEETS]:
+                target = targets.get(sheet.get(f"{_REL_NS}id"), "")
+                part = target if target.startswith("xl/") else f"xl/{target}"
+                root = _xml(archive, part)
+                if root is None:
+                    continue
+                out = StringIO()
+                writer = csv.writer(out, lineterminator="\n")
+                for row in root.iter(f"{_SHEET_NS}row"):
+                    values: list[str] = []
+                    for cell in row.iter(f"{_SHEET_NS}c"):
+                        index = _cell_index(str(cell.get("r") or ""))
+                        kind = cell.get("t")
+                        if kind == "inlineStr":
+                            value = "".join(node.text or "" for node in cell.iter(f"{_SHEET_NS}t"))
+                        else:
+                            raw = cell.findtext(f"{_SHEET_NS}v") or ""
+                            shared_ref = kind == "s" and raw.isdigit() and int(raw) < len(shared)
+                            value = shared[int(raw)] if shared_ref else raw
+                        values.extend([""] * (index - len(values)))
+                        values.append(value)
+                    writer.writerow(values)
+                    if size + out.tell() > MAX_TEXT_TOTAL_BYTES:
+                        raise ValueError(
+                            f"Attachment {name} has too much data; attach a smaller sheet."
+                        )
+                text = f"Sheet: {sheet.get('name') or 'Sheet'}\n{out.getvalue()}"
+                size += len(text.encode("utf-8"))
+                sections.append(text)
+    except ValueError as exc:
+        if str(exc).startswith(f"Attachment {name}"):
+            raise
+        raise ValueError(f"Attachment {name} could not be read as an Excel workbook.") from exc
+    except (zipfile.BadZipFile, ElementTree.ParseError, KeyError, OSError) as exc:
+        raise ValueError(f"Attachment {name} could not be read as an Excel workbook.") from exc
+    if size > MAX_TEXT_TOTAL_BYTES:
+        raise ValueError(f"Attachment {name} has too much data; attach a smaller sheet.")
+    text = "\n".join(sections).strip()
+    if not text:
+        raise ValueError(f"Attachment {name} has no cells.")
     return text
 
 
@@ -135,8 +231,9 @@ def validate_attachments(attachments: list[dict[str, Any]]) -> list[dict[str, An
         else:
             data = _binary_content(content, name)
             size = len(data)
-            if media_type == "application/pdf":
-                prepared = _pdf_text(data, name)
+            if media_type in {"application/pdf", XLSX_TYPE}:
+                reader = _pdf_text if media_type == "application/pdf" else _xlsx_text
+                prepared = reader(data, name)
                 text_bytes += len(prepared.encode("utf-8"))
             else:
                 dimensions = _image_dimensions(data, media_type)

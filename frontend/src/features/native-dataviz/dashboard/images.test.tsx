@@ -36,9 +36,11 @@ afterEach(async () => { await cleanup(); vi.unstubAllGlobals() })
 describe('dashboard images', () => {
   it('checks the type and size before anything is sent', () => {
     expect(imageProblem(new File([PNG], 'a.png', { type: 'image/png' }))).toBeNull()
-    expect(imageProblem(new File(['<svg/>'], 'a.svg', { type: 'image/svg+xml' }))).toContain('SVG')
-    expect(imageProblem(new File([PNG], 'a.gif', { type: 'image/gif' }))).toContain('PNG, JPEG or WebP')
-    expect(imageProblem(new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'big.png', { type: 'image/png' }))).toContain('up to 2 MB')
+    // D12: SVG drawings go to the server, which rebuilds them before keeping them.
+    expect(imageProblem(new File(['<svg/>'], 'a.svg', { type: 'image/svg+xml' }))).toBeNull()
+    expect(imageProblem(new File([PNG], 'a.gif', { type: 'image/gif' }))).toContain('PNG, JPEG, WebP or SVG')
+    expect(imageProblem(new File([new Uint8Array(5 * 1024 * 1024)], 'top.png', { type: 'image/png' }))).toBeNull()
+    expect(imageProblem(new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'big.png', { type: 'image/png' }))).toContain('up to 5 MB')
   })
 
   it('sends the picture as the request body with its own type', async () => {
@@ -126,8 +128,8 @@ describe('Add an image dialog', () => {
     const screen = await render(<ImageDialog open onOpenChange={onOpenChange} upload={upload} onAdd={onAdd} />)
     const add = screen.getByRole('button', { name: 'Add image' })
     await expect.element(add).toBeDisabled()
-    await pick(new File(['<svg/>'], 'logo.svg', { type: 'image/svg+xml' }))
-    await expect.element(screen.getByRole('alert')).toHaveTextContent('including SVG, are not accepted')
+    await pick(new File(['GIF89a'], 'logo.gif', { type: 'image/gif' }))
+    await expect.element(screen.getByRole('alert')).toHaveTextContent('Other files are not accepted')
     await pick(new File([PNG], 'warehouse.png', { type: 'image/png' }))
     await expect.element(screen.getByRole('alert')).not.toBeInTheDocument()
     await expect.element(add).toBeDisabled()

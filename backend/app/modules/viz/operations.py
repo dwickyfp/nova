@@ -48,6 +48,7 @@ from .contracts.commands import (
     ParametersReplace,
     Rename,
     StackAbove,
+    ThemeSet,
     WidgetAdd,
     WidgetRemove,
     WidgetReplace,
@@ -74,6 +75,8 @@ def apply_operation(document: DashboardDefinition, operation: Operation) -> Dash
             data["calculations"] = [item.model_dump(mode="json") for item in change.calculations]
         elif isinstance(change, ParametersReplace):
             data["parameters"] = [item.model_dump(mode="json") for item in change.parameters]
+        elif isinstance(change, ThemeSet):
+            data["theme"] = change.theme.model_dump(mode="json") if change.theme else None
         elif isinstance(change, DatasetsReplace):
             data["datasets"] = [item.model_dump(mode="json") for item in change.datasets]
         elif isinstance(change, PageAdd):

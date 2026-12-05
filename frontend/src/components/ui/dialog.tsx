@@ -80,11 +80,15 @@ function DialogContent({
         {...props}
       >
         {children}
+        {/* The design's header centres the close button on the title block:
+            16 px down, then (18 − 22) / 2 for a title alone or (34 − 22) / 2
+            with a description under it. */}
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot='dialog-close'
-            className="absolute inset-e-3 top-4 inline-flex size-[22px] items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-[13px]"
+            className="absolute inset-e-3 top-3.5 group-has-[[data-slot=dialog-description]]/dialog:top-[22px] inline-flex size-[22px] items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
           >
+            {/* Every dialog header in the design draws a 16 px x. */}
             <XIcon />
             <span className='sr-only'>Close</span>
           </DialogPrimitive.Close>

@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, TrendingDown, TrendingUp } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Palette, TrendingDown, TrendingUp } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { ChartDefinition, DatasetQueryResult, FilterTree, ParameterInput, QueryColumn, QuerySort } from '../contracts'
@@ -35,6 +35,8 @@ type Props = {
   context?: FilterTree
   parameters?: ParameterInput[]
   onSelectValue?: (selection: ValueSelection) => void
+  /** The value under the pointer (D18 tooltip page): `anchor` is in window coordinates, `additive` means pin. */
+  onHoverValue?: (selection: ValueSelection | null) => void
   /** The category this chart's selection cross-filters by; other marks are dimmed. */
   selectedLabel?: string | readonly string[] | null
   className?: string
@@ -97,6 +99,10 @@ function Kpi({ chart, result, label, draft, context, parameters, draftRef }: Kpi
   // The change line sits in the card's lower padding, as the card design places it.
   return <div data-kpi-rule={rule ? `${rule.tone ?? 'accent'}:${rule.effect ?? 'fill'}` : undefined}
     className={cn('flex min-h-0 min-w-0 flex-1 flex-col', (label || Icon) && '-mb-2')}>
+    {rule && <span aria-hidden data-testid='kpi-rule-chip'
+      className={cn('pointer-events-none absolute top-2 end-[68px] hidden h-5 items-center gap-1 rounded-[10px] px-1.5 type-caption-medium group-data-selected/widget:inline-flex', RULE_CHIP[rule.tone ?? 'accent'])}>
+      <Palette className='size-[11px]' />Rule {(chart.style?.conditional_formats ?? []).indexOf(rule) + 1}
+    </span>}
     {(label || Icon) && <div className='flex h-7 shrink-0 items-center gap-2'>
       {Icon && <span aria-hidden data-testid='kpi-icon' className={cn('flex size-7 shrink-0 items-center justify-center rounded-full',
         encoding?.polarity === 'lower_is_better' ? 'bg-status-danger-bg text-status-danger' : 'bg-tile-lake-bg text-lake')}>
@@ -152,6 +158,12 @@ function KpiValue({ full, short, className, meaning }: { full: string; short: st
     {short !== full ? <><span aria-hidden>{short}</span><span className='sr-only'>{full}</span></> : full}
     {meaning && <span className='sr-only'>, {meaning.charAt(0).toLowerCase() + meaning.slice(1)}</span>}
   </p>
+}
+
+/** The "Rule N" chip on a selected card in the editor (D14). */
+const RULE_CHIP: Record<string, string> = {
+  accent: 'bg-lake-subtle text-lake', positive: 'bg-status-success-bg text-success-strong',
+  negative: 'bg-status-danger-bg text-status-danger', warning: 'bg-status-warning-bg text-warning-strong',
 }
 
 const RULE_TONE: Record<string, string> = {
@@ -445,7 +457,7 @@ function useTableView(chart: ChartDefinition, base: string) {
 }
 
 /** Renders one native chart from a governed query under the viewer's active role. */
-export function NativeChart({ chart, draft, context, parameters, onSelectValue, selectedLabel, className, draftRef, kpiLabel }: Props) {
+export function NativeChart({ chart, draft, context, parameters, onSelectValue, onHoverValue, selectedLabel, className, draftRef, kpiLabel }: Props) {
   let shapeError: string | null = null
   try {
     chartQueryShape(chart)
@@ -471,6 +483,8 @@ export function NativeChart({ chart, draft, context, parameters, onSelectValue, 
   const [legend, setLegend] = useState<LegendItem[]>([])
   const build = useCallback((tokens: VizTokens, width: number) => {
     const option = buildChartOption(chart, result!, tokens, selectedLabel ?? null, width || undefined, remainder) as Record<string, unknown>
+    // A tooltip page replaces the chart's own tooltip (D18); the axis pointer still marks the category.
+    if (onHoverValue) option.tooltip = { ...(option.tooltip as object | undefined), showContent: false }
     // On a card, a series legend moves to the title row; slices keep theirs under the pie.
     if (!slot || chart.encoding.kind === 'category') return option
     const items = legendItems(option)
@@ -479,36 +493,41 @@ export function NativeChart({ chart, draft, context, parameters, onSelectValue, 
     // The legend's room under the plot is no longer needed.
     const grid = option.grid as { bottom?: number } | undefined
     return { ...option, legend: { show: false }, ...(grid ? { grid: { ...grid, bottom: Math.max(8, (grid.bottom ?? 8) - 28) } } : {}) }
-  }, [chart, result, selectedLabel, remainder, slot])
-  const select = useCallback((mark: MarkSelection) => {
-    if (!result || !onSelectValue) return
+  }, [chart, result, selectedLabel, remainder, slot, onHoverValue])
+  // The value a mark stands for: what a click filters by and what a tooltip page shows (D18).
+  const valueOf = useCallback((mark: MarkSelection): ValueSelection | null => {
+    if (!result) return null
     const encoding = chart.encoding
     let columnIndex = 0
     if (mark.legend) {
       // Split series are named by the colour field; slices by the category field.
       if (encoding.kind === 'cartesian' && hasSplit(encoding)) columnIndex = encoding.dimensions.length
-      else if (encoding.kind !== 'category') return
+      else if (encoding.kind !== 'category') return null
     }
     const column = result.columns[columnIndex]
-    if (!column?.field_id || column.role !== 'dimension') return
+    if (!column?.field_id || column.role !== 'dimension') return null
     let row: DatasetQueryResult['rows'][number] | undefined
     if (mark.legend) row = result.rows.find(item => cellLabel(item[columnIndex], column) === mark.name)
     else if (encoding.kind === 'category' || encoding.kind === 'heatmap' || encoding.kind === 'table') row = result.rows[mark.dataIndex]
     else if (encoding.kind === 'cartesian') {
       row = result.rows.find(item => encoding.dimensions.map((_, i) => cellLabel(item[i], result.columns[i])).join(' · ') === mark.name)
     }
-    if (!row) return
+    if (!row) return null
     const cell = row[columnIndex]
     const anchor = mark.x !== undefined && mark.y !== undefined ? { x: mark.x, y: mark.y } : undefined
     const how = { ...(mark.additive ? { additive: true } : {}), ...(mark.legend ? { fromLegend: true } : {}) }
     if (column.date_grain && cell && (cell.type === 'date' || cell.type === 'timestamp')) {
       const from = cell.value.slice(0, 10)
-      onSelectValue({ field_id: column.field_id, value: cell, label: cellLabel(cell, column),
-        period: { from, to: periodEnd(from, column.date_grain) }, anchor, ...how })
-      return
+      return { field_id: column.field_id, value: cell, label: cellLabel(cell, column),
+        period: { from, to: periodEnd(from, column.date_grain) }, anchor, ...how }
     }
-    onSelectValue({ field_id: column.field_id, value: cell, label: cellLabel(cell, column), anchor, ...how })
-  }, [chart, result, onSelectValue])
+    return { field_id: column.field_id, value: cell, label: cellLabel(cell, column), anchor, ...how }
+  }, [chart, result])
+  const select = useCallback((mark: MarkSelection) => {
+    const value = onSelectValue ? valueOf(mark) : null
+    if (value) onSelectValue?.(value)
+  }, [valueOf, onSelectValue])
+  const hover = useCallback((mark: MarkSelection | null) => onHoverValue?.(mark ? valueOf(mark) : null), [valueOf, onHoverValue])
   // A map point cross-filters by its group; coordinates alone are not a useful filter.
   const selectGroup = useCallback((row: number) => {
     const column = result?.columns[2]
@@ -548,7 +567,7 @@ export function NativeChart({ chart, draft, context, parameters, onSelectValue, 
             onSelect={onSelectValue ? (row, additive) => select({ seriesIndex: 0, dataIndex: row, name: '', ...(additive ? { additive } : {}) }) : undefined} />
           : chart.visual === 'map' ? <NativeMap chart={chart} result={result} label={label} selectedLabel={selectedLabel} onSelectGroup={onSelectValue ? selectGroup : undefined} />
             : <>
-              <EChartHost build={build} label={label} onSelect={onSelectValue ? select : undefined} />
+              <EChartHost build={build} label={label} onSelect={onSelectValue ? select : undefined} onHover={onHoverValue ? hover : undefined} />
               {slot && legend.length > 0 && createPortal(<HeaderLegend items={legend}
                 onPick={onSelectValue ? name => select({ seriesIndex: -1, dataIndex: -1, name, legend: true }) : undefined} />, slot)}
               <DataAlternative title={chart.title} result={result} />

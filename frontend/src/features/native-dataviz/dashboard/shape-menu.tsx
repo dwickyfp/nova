@@ -24,7 +24,9 @@ function changes(page: Page, selection: readonly string[], how: 'front' | 'forwa
 /**
  * The right-click menu on the canvas (LakeSpace D12d): clipboard, order,
  * layers, group, lock, pin to a card and delete, for the selection. Opened at
- * the pointer; the note at the bottom says where the shape stacks now.
+ * the pointer; the note at the bottom says where the shape stacks now. It opens
+ * beside the pointer, 10 px clear of it (more than the 8 px slide-in), so it moves
+ * up to fit the window and a quick right-click is never released on an item.
  */
 export function ShapeContextMenu({ page, selection, at, run, onClose, onPageSettings, onPageBackground }: {
   page: Page; selection: readonly string[]; at: { x: number; y: number } | null; run: Run; onClose: () => void
@@ -54,7 +56,7 @@ export function ShapeContextMenu({ page, selection, at, run, onClose, onPageSett
     <DropdownMenuTrigger asChild>
       <span aria-hidden className='pointer-events-none fixed size-px' style={{ left: at?.x ?? 0, top: at?.y ?? 0 }} />
     </DropdownMenuTrigger>
-    <DropdownMenuContent align='start' sideOffset={2} className='w-[248px]' aria-label='Page menu'>
+    <DropdownMenuContent side='right' align='start' sideOffset={10} collisionPadding={8} className='w-[248px]' aria-label='Page menu'>
       {entry('Paste', <ClipboardPaste />, () => insert.pasteCommand(page, () => crypto.randomUUID()), insert.canPaste(), `${MOD}V`)}
       {entry('Auto-arrange page', <LayoutGrid />, () => commands.autoArrangeCommand(page, []))}
       <DropdownMenuSeparator />
@@ -67,7 +69,7 @@ export function ShapeContextMenu({ page, selection, at, run, onClose, onPageSett
     <DropdownMenuTrigger asChild>
       <span aria-hidden className='pointer-events-none fixed size-px' style={{ left: at?.x ?? 0, top: at?.y ?? 0 }} />
     </DropdownMenuTrigger>
-    <DropdownMenuContent align='start' sideOffset={2} className='w-[248px]' aria-label='Item menu'>
+    <DropdownMenuContent side='right' align='start' sideOffset={10} collisionPadding={8} className='w-[248px]' aria-label='Item menu'>
       {entry('Cut', <Scissors />, () => {
         const copied = insert.copyCommand(page, selection)
         const removed = commands.removeCommand(page, selection)

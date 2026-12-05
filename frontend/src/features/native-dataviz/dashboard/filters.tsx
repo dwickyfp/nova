@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Check, ChevronDown, Filter, Link2, MousePointerClick, Plus, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -10,13 +11,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 import type {
-  DashboardDefinition, DatasetField, DatasetReferenceSummary, FilterTree,
+  DashboardDefinition, DatasetField, DatasetReferenceSummary, FilterTree, NumberFormat, QueryMeasure,
 } from '../contracts'
 import { nativeDocuments } from '../documents'
-import { cellLabel, type Cell } from '../charts/chart-query'
+import { cellLabel, cellNumber, type Cell } from '../charts/chart-query'
 import { describeFilterValue } from './filter-describe'
 import { useDatasetDefinition } from '../charts/chart-data'
 import { capacityDelay, capacityRetry, queuedQuery } from '../charts/query-queue'
+import { formatMeasure } from '../charts/number-format'
 import { isNumeric, isTemporal } from '../charts/builder-model'
 
 import { defaultValue, optionContext, predicate, shownOn, targetBinding, type CrossFilter, type FilterDefinition, type FilterValue } from './filter-model'
@@ -25,7 +27,10 @@ export type { CrossFilter, FilterDefinition, FilterValue }
 type Scalar = NonNullable<Cell>
 type Expression = FilterTree['expression']
 
-function useFilterOptions(filter: FilterDefinition, search: string, enabled: boolean, draft: boolean, narrowing?: Expression) {
+/** A measure to total each value by in the pane's checklist (D15), with how it reads. */
+export type ValueTotal = { measure: QueryMeasure; format?: NumberFormat }
+
+function useFilterOptions(filter: FilterDefinition, search: string, enabled: boolean, draft: boolean, narrowing?: Expression, total?: ValueTotal) {
   const epoch = useAuthStore(state => state.securityEpoch)
   const field = filter.field
   const parts = [
@@ -34,9 +39,12 @@ function useFilterOptions(filter: FilterDefinition, search: string, enabled: boo
   ]
   const expression = parts.length > 1 ? { type: 'and', children: parts } as Expression : parts[0]
   return useQuery({
-    queryKey: ['native-dataviz', 'filter-options', epoch, field?.dataset_id, field?.dataset_revision, field?.field_id, search, draft, JSON.stringify(narrowing ?? null)],
+    queryKey: ['native-dataviz', 'filter-options', epoch, field?.dataset_id, field?.dataset_revision, field?.field_id, search, draft, JSON.stringify(narrowing ?? null),
+      JSON.stringify(total?.measure ?? null)],
     queryFn: ({ signal }) => queuedQuery(() => nativeDocuments(epoch).queryDataset(field!.dataset_id, {
       revision: field!.dataset_revision, draft, dimensions: [{ field_id: field!.field_id }], limit: 200,
+      // The pane's checklist totals each value by the page's first measure, in the same governed query.
+      ...(total ? { measures: [total.measure] } : {}),
       ...(expression ? { filters: { expression } } : {}),
     }), signal),
     enabled: enabled && Boolean(field),
@@ -44,7 +52,7 @@ function useFilterOptions(filter: FilterDefinition, search: string, enabled: boo
   })
 }
 
-function MembersControl({ filter, value, onChange, field, draft, narrowing }: ControlProps) {
+function MembersControl({ filter, value, onChange, field, draft, narrowing, summary }: ControlProps & { summary?: (count: string) => string }) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const text = field?.logical_type === 'string'
@@ -74,15 +82,25 @@ function MembersControl({ filter, value, onChange, field, draft, narrowing }: Co
       {note && <span className='ms-auto shrink-0 type-caption text-muted-foreground'>{note}</span>}
     </button>
   }
+  // In the pane (D15) the filter is a full-width select pill: its value, or how many values it can take.
+  const count = useFilterOptions(filter, '', Boolean(summary) && !value, draft, narrowing)
+  const pill = summary && <PopoverTrigger asChild>
+    <button type='button' aria-label={`${filter.title} filter`}
+      className='flex h-[26px] w-full min-w-0 items-center gap-1.5 rounded-[7px] border border-input bg-surface px-2 text-start type-body text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'>
+      <span className='min-w-0 flex-1 truncate'>{value ? describeFilterValue(value, field)
+        : count.data ? summary(`${count.data.rows.length}${count.data.truncated ? '+' : ''}`) : 'All'}</span>
+      <ChevronDown aria-hidden className='size-3 shrink-0 text-muted-foreground' />
+    </button>
+  </PopoverTrigger>
   return <Popover open={open} onOpenChange={setOpen}>
-    <ChipShell title={filter.title} set={Boolean(value)} onClear={() => onChange(undefined)}>
+    {pill || <ChipShell title={filter.title} set={Boolean(value)} onClear={() => onChange(undefined)}>
       <PopoverTrigger asChild>
         <button type='button' className={CHIP_TRIGGER} aria-label={`${filter.title} filter`}>
           <span className='truncate'><span className='text-muted-foreground'>{filter.title}</span> {describeFilterValue(value, field)}</span>
           {!value && <ChevronDown aria-hidden className='size-3 shrink-0 text-muted-foreground' />}
         </button>
       </PopoverTrigger>
-    </ChipShell>
+    </ChipShell>}
     <PopoverContent align='start' className='w-72 p-0'>
       {text && <div className='flex items-center gap-2 border-b border-border px-2.5'>
         <Search className='size-[13px] text-muted-foreground' aria-hidden />
@@ -230,6 +248,61 @@ export function FilterControl(props: Omit<ControlProps, 'field'>) {
     case 'boolean_switch': return <BooleanControl {...control} />
     default: return <MembersControl {...control} />
   }
+}
+
+/** The plural of a filter's name for its counts: city, cities; store, stores. */
+export function plural(word: string): string {
+  const lower = word.toLowerCase()
+  if (/[^aeiou]y$/.test(lower)) return `${lower.slice(0, -1)}ies`
+  if (/(s|x|ch|sh)$/.test(lower)) return `${lower}es`
+  return `${lower}s`
+}
+
+const CHECKLIST_MAX = 12
+
+/**
+ * A filter in the docked pane (D15). A list of up to 12 values reads as a
+ * checklist with each value's total, chosen values first; a longer list, or a
+ * single choice, is a full-width pill that opens the picker. `within` names the
+ * parent filter's values this one is narrowed to.
+ */
+export function PaneFilterControl({ total, within, ...props }: Omit<ControlProps, 'field'> & { total?: ValueTotal; within?: string }) {
+  const definition = useDatasetDefinition(props.filter.field?.dataset_id, props.filter.field?.dataset_revision)
+  const field = (definition.data?.fields as DatasetField[] | undefined)?.find(item => item.field_id === props.filter.field?.field_id)
+  const members = props.filter.kind === 'single_value' || props.filter.kind === 'multi_value'
+  const multi = props.filter.kind === 'multi_value'
+  const options = useFilterOptions(props.filter, '', multi, props.draft, props.narrowing, total)
+  const noun = plural(props.filter.title)
+  const summary = (count: string) => `${count} ${noun}${within ? ` in ${within}` : ''}`
+  if (!members) return <div className='flex flex-wrap'><FilterControl {...props} /></div>
+  const rows = options.data?.rows ?? []
+  if (!multi || !options.data || options.data.truncated || rows.length > CHECKLIST_MAX) {
+    return <MembersControl {...props} field={field} summary={summary} />
+  }
+  const key = (cell: Cell) => cell === null ? 'null' : `${cell.type}:${String(cell.value)}`
+  const selected = props.value?.kind === 'members' ? props.value.values : []
+  const chosen = new Set(selected.map(key))
+  const amount = (row: Cell[]) => total ? cellNumber(row[1] ?? null) : null
+  const ordered = [...rows].sort((a, b) => Number(chosen.has(key(b[0]))) - Number(chosen.has(key(a[0]))) || (amount(b) ?? 0) - (amount(a) ?? 0))
+  const toggle = (cell: Cell, on: boolean) => {
+    const next = on ? [...selected, cell] : selected.filter(item => key(item) !== key(cell))
+    props.onChange(next.length ? { kind: 'members', values: next as (Scalar | null)[] } : undefined)
+  }
+  return <>
+    <ul aria-label={`${props.filter.title} values`} className='flex max-h-[130px] flex-col overflow-y-auto rounded-lg border border-border py-1'>
+      {ordered.map(row => {
+        const label = cellLabel(row[0])
+        return <li key={key(row[0])}>
+          <label className='flex h-6 cursor-pointer items-center gap-2 px-2.5 hover:bg-subtle'>
+            <Checkbox checked={chosen.has(key(row[0]))} onCheckedChange={checked => toggle(row[0], checked === true)} />
+            <span className='min-w-0 flex-1 truncate type-body text-foreground'>{label}</span>
+            {total && <span className='shrink-0 type-caption text-muted-foreground tabular-nums'>{formatMeasure(amount(row), total.format, true)}</span>}
+          </label>
+        </li>
+      })}
+    </ul>
+    <p className='type-caption text-muted-foreground'>{summary(String(rows.length))} · {selected.length} selected</p>
+  </>
 }
 
 export function FilterBar({ definition, values, onChange, crossFilters, onClearCross, editing, onEdit, draft, readOnly = false, canAuthor = false, selectionNoun, pageId }: {

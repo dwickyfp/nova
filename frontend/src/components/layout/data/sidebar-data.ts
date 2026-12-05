@@ -9,6 +9,7 @@ import {
   ChartLine,
   CloudUpload,
   Cpu,
+  Database,
   FileCode,
   Fingerprint,
   FolderTree,
@@ -23,6 +24,7 @@ import {
   Settings,
   Shield,
   ShieldCheck,
+  Shapes,
   SlidersHorizontal,
   Sparkles,
   Terminal,
@@ -120,6 +122,47 @@ export const sidebarData: SidebarData = {
   ],
   bottom: [{ title: 'Docs', url: '/docs', icon: BookOpen, newTab: true }],
 }
+
+const sectionItems = (key: string) =>
+  sidebarData.sections.find((section) => section.key === key)?.items ?? []
+
+/**
+ * The medium (640 to 1023 px) rail, frames T1 to T4 (mkit SPACE_RAIL): eight
+ * labelled destinations. A destination with several pages opens a menu of
+ * them, so every sidebar page stays one menu away: Studio is in Agents,
+ * machine learning in Semantics, and Docs in the account menu.
+ */
+export const tabletRail: ({ link: NavLink } | { section: NavSection })[] = [
+  { link: { title: 'Home', url: '/', icon: House } },
+  { link: { title: 'Workspaces', url: '/workspaces', icon: FileCode } },
+  {
+    section: {
+      key: 'explorer',
+      title: 'Explorer',
+      icon: Database,
+      items: sectionItems('develop').filter((item) => item.url !== '/workspaces'),
+    },
+  },
+  {
+    section: {
+      key: 'ai',
+      title: 'Agents',
+      icon: BrainCircuit,
+      items: [...sidebarData.top.filter((item) => item.url === '/studio'), ...sectionItems('ai')],
+    },
+  },
+  {
+    section: {
+      key: 'semantics',
+      title: 'Semantics',
+      icon: Shapes,
+      items: [...sectionItems('semantics'), ...sectionItems('ml')],
+    },
+  },
+  { section: { key: 'monitor', title: 'Monitor', icon: Activity, items: sectionItems('monitor') } },
+  { section: { key: 'governance', title: 'Govern', icon: Shield, items: sectionItems('governance') } },
+  { section: { key: 'admin', title: 'Admin', icon: Settings, items: sectionItems('admin') } },
+]
 
 /** Path without query or hash. */
 function pathOf(href: string) {

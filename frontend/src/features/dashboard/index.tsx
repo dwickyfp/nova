@@ -1,25 +1,17 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
-  Bot,
-  ChevronRight,
-  Clock3,
   FileCode,
-  FileSearch,
   LayoutDashboard,
+  MessageSquare,
   NotebookPen,
   Plus,
-  Sparkles,
-  Table2,
   Upload,
-  WandSparkles,
   Workflow,
-  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api-client";
-import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,6 +20,7 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -36,7 +29,6 @@ import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
 import { useAssistant } from "@/features/assistant/assistant-provider";
 import { useDashboards } from "@/features/native-dataviz/dashboard/hooks";
-import { starterTemplates } from "@/features/workspaces/starter-templates";
 import {
   RECENT_WORK_LIMIT,
   buildRecentWorkItems,
@@ -51,31 +43,12 @@ import { ActivityCard } from "./home-activity";
 import { CustomizeHome } from "./home-customize";
 import { HomeMetrics } from "./home-metrics";
 import { PinnedCard } from "./home-pins";
+import { AstroSuggestionsCard } from "./home-suggestions";
 import { usePinnables } from "./home-pinnables";
 import { QueryVolumeCard } from "./query-volume";
 import { QueryRunsTable, RecentWorkTable } from "./recent-work";
 
 type RecentTab = "all" | "query" | "notebook" | "dashboard";
-type Tone = "lake" | "green" | "amber" | "teal" | "rose" | "slate";
-
-const tileClass: Record<Tone, string> = {
-  lake: "bg-tile-lake-bg text-tile-lake",
-  green: "bg-tile-green-bg text-tile-green",
-  amber: "bg-tile-amber-bg text-tile-amber",
-  teal: "bg-tile-teal-bg text-tile-teal",
-  rose: "bg-tile-rose-bg text-tile-rose",
-  slate: "bg-tile-slate-bg text-tile-slate",
-};
-
-const templateMeta: Record<(typeof starterTemplates)[number]["id"], { icon: LucideIcon; tone: Tone }> = {
-  "query-stage": { icon: FileSearch, tone: "teal" },
-  "demo-sales": { icon: Table2, tone: "lake" },
-  "profile-sales": { icon: Clock3, tone: "green" },
-  "demo-order-anomalies": { icon: WandSparkles, tone: "rose" },
-  "classify-products": { icon: Bot, tone: "amber" },
-  "daily-sales-task": { icon: Workflow, tone: "slate" },
-};
-
 const recentTabs: { value: RecentTab; label: string }[] = [
   { value: "all", label: "All" },
   { value: "query", label: "Queries" },
@@ -212,7 +185,7 @@ export function Dashboard() {
       case "activity":
         return <ActivityCard key={id} />;
       case "suggestions":
-        return <TemplatesCard key={id} />;
+        return <AstroSuggestionsCard key={id} />;
       default:
         return null;
     }
@@ -250,8 +223,8 @@ export function Dashboard() {
         ) : null}
 
         {rows.map(([left, right], index) => (
-          <div key={`${left ?? ""}:${right ?? ""}:${index}`} className="flex flex-col gap-4 lg:flex-row lg:items-start">
-            {left ? render(left) : <div className="hidden min-w-0 flex-1 lg:block" />}
+          <div key={`${left ?? ""}:${right ?? ""}:${index}`} className="flex flex-col gap-4 md:flex-row md:items-start md:gap-3 lg:gap-4">
+            {left ? render(left) : <div className="hidden min-w-0 flex-1 md:block" />}
             {render(right)}
           </div>
         ))}
@@ -260,30 +233,28 @@ export function Dashboard() {
   );
 }
 
-function TemplatesCard() {
-  return (
-    <SideCard id="starter-templates" title="Start with a template" description="Editable SQL with sample data">
-      {starterTemplates.map((template) => {
-        const meta = templateMeta[template.id];
-        return (
-          <SideItem
-            key={template.id}
-            to="/workspaces"
-            search={{ template: template.id }}
-            icon={meta.icon}
-            tone={meta.tone}
-            title={template.title}
-            description={`${template.category} · ${template.topic}`}
-          />
-        );
-      })}
-    </SideCard>
-  );
-}
-
-/** The primary "New query" button opens the Create menu (frame 01a). */
+/**
+ * The primary "New query" button opens the Create menu (frame 01a). On Home,
+ * ⌥N starts a SQL file and ⌘J (Ctrl+J) opens Astro, as the menu shows.
+ */
 function NewMenu() {
   const { toggle, open } = useAssistant();
+  const navigate = useNavigate();
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable=true]")) return;
+      if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.code === "KeyN") {
+        event.preventDefault();
+        void navigate({ to: "/workspaces" });
+      } else if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.code === "KeyJ") {
+        event.preventDefault();
+        if (!open) toggle();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [navigate, open, toggle]);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -298,6 +269,7 @@ function NewMenu() {
           <Link to="/workspaces">
             <FileCode />
             SQL file
+            <DropdownMenuShortcut>⌥N</DropdownMenuShortcut>
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
@@ -326,75 +298,11 @@ function NewMenu() {
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => (open ? undefined : toggle())}>
-          <Sparkles />
+          <MessageSquare />
           Ask Astro
+          <DropdownMenuShortcut>⌘J</DropdownMenuShortcut>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-/** A 360 px side card in the frame's Pinned and Activity column. */
-function SideCard({
-  id,
-  title,
-  description,
-  children,
-}: {
-  id?: string;
-  title: string;
-  description?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section
-      id={id}
-      aria-label={title}
-      className="flex w-full shrink-0 flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5 lg:w-[360px]"
-    >
-      <div className="flex min-h-6 flex-col justify-center gap-0.5">
-        <h2 className="type-title-section text-foreground">{title}</h2>
-        {description ? <p className="type-caption text-muted-foreground">{description}</p> : null}
-      </div>
-      <ul className="-mx-1.5 flex flex-col gap-1">{children}</ul>
-    </section>
-  );
-}
-
-function SideItem({
-  to,
-  search,
-  icon: Icon,
-  tone,
-  title,
-  description,
-}: {
-  to: string;
-  search?: Record<string, string>;
-  icon: LucideIcon;
-  tone: Tone;
-  title: string;
-  description: string;
-}) {
-  return (
-    <li>
-      <Link
-        to={to}
-        search={search}
-        className="group flex min-h-10 items-center gap-2.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <span
-          aria-hidden="true"
-          className={cn("flex size-7 shrink-0 items-center justify-center rounded-md", tileClass[tone])}
-        >
-          <Icon className="size-4" />
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate type-body-medium text-foreground">{title}</span>
-          <span className="truncate type-caption text-muted-foreground">{description}</span>
-        </span>
-        <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      </Link>
-    </li>
   );
 }

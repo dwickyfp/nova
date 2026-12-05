@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -73,8 +73,8 @@ function wrap(children: React.ReactNode) {
 }
 
 describe("Studio personal capabilities", () => {
-  let skills: ReturnType<typeof vi.spyOn>;
-  let verify: ReturnType<typeof vi.fn>;
+  let skills: MockInstance<typeof capabilitiesApi.skills>;
+  let verify: ReturnType<typeof vi.fn<(document: string) => Promise<unknown>>>;
   beforeEach(() => {
     vi.resetAllMocks();
     vi.restoreAllMocks();
@@ -97,9 +97,9 @@ describe("Studio personal capabilities", () => {
     });
     vi.spyOn(capabilitiesApi, "memorySummary").mockResolvedValue({ count: 0, enabled: true });
     vi.spyOn(capabilitiesApi, "savePreferences").mockResolvedValue({});
-    verify = vi.fn().mockResolvedValue(passed);
+    verify = vi.fn<(document: string) => Promise<unknown>>().mockResolvedValue(passed);
     vi.spyOn(api, "post").mockImplementation((path: string, body?: unknown) => {
-      if (path === "/agents/studio/skills/verify") return verify((body as { document: string }).document);
+      if (path === "/agents/studio/skills/verify") return verify((body as { document: string }).document) as never;
       return Promise.reject(new Error(`Unexpected POST ${path}`));
     });
     mocks.personal.mockResolvedValue({ skills: [skill], count: 1 });
@@ -301,7 +301,7 @@ describe("Studio personal capabilities", () => {
     await expect
       .element(page.getByRole("button", { name: "Save skill", exact: true }))
       .toBeEnabled();
-    expect(verify.mock.calls.at(-1)?.[0]).toContain('description: "Review the weekly report"');
+    expect(verify.mock.calls[verify.mock.calls.length - 1][0]).toContain('description: "Review the weekly report"');
     await userEvent.click(page.getByRole("button", { name: "Remove SKILL.md" }));
     await expect
       .element(page.getByRole("button", { name: "Save skill", exact: true }))

@@ -247,6 +247,27 @@ describe("LakeSpace app shell (SPEC shell, RULES §9)", () => {
     expect(screen.getByRole("button", { name: "Expand sidebar" }).query()).toBeNull();
   });
 
+  it("follows the T3 rail on Medium: eight destinations, every page one menu away", async () => {
+    await page.viewport(820, 1180);
+    const { router } = shell("/workspaces");
+    const screen = await render(<RouterProvider router={router} />);
+    await expect.poll(() => box(sidebarNav()).width).toBe(76);
+    const labels = [...sidebarNav().querySelectorAll<HTMLElement>("a, button")]
+      .map((item) => item.textContent?.trim())
+      .filter(Boolean);
+    expect(labels.slice(0, 8)).toEqual([
+      "Home", "Workspaces", "Explorer", "Agents", "Semantics", "Monitor", "Govern", "Admin",
+    ]);
+    await expect.element(screen.getByRole("link", { name: "Workspaces", exact: true })).toHaveAttribute("aria-current", "page");
+    await screen.getByRole("button", { name: "Agents", exact: true }).click();
+    await expect.element(screen.getByRole("menuitem", { name: "Studio (opens in a new tab)" })).toBeInTheDocument();
+    await expect.element(screen.getByRole("menuitem", { name: "AI Search" })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await screen.getByRole("button", { name: "Explorer", exact: true }).click();
+    await screen.getByRole("menuitem", { name: "Connections" }).click();
+    await expect.poll(() => router.state.location.pathname).toBe("/connections");
+  });
+
   it("collapses to the 44 px rail on Expanded and restores the sidebar on Wide", async () => {
     await page.viewport(1100, 800);
     const { router } = shell("/workspaces");

@@ -68,8 +68,7 @@ Your own account menu sits at the bottom of the sidebar. See
 ## Where to start
 
 1. [Sign in and choose your role](/docs/getting-started/sign-in-and-roles).
-2. On **Home**, click **New query** and choose **SQL file** to open a worksheet, or pick a starter
-   template under **Start with a template**.
+2. On **Home**, click **New query** and choose **SQL file** to open a worksheet.
 3. If you are an administrator, create users and roles next:
    [Users](/docs/access-control/users), [Roles](/docs/access-control/roles),
    and [Data access](/docs/access-control/data-access).

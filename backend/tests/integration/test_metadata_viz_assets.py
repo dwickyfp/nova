@@ -1,6 +1,8 @@
-"""Dashboard images on PG17 (0064): Edit registers a picture as the uploader,
-View reads it, nobody else learns it exists, a row never changes, every
-registration is audited, and the object reconciler sees keys and nothing else."""
+"""Dashboard images on PG17 (0064, widened by 0069): Edit registers a picture as
+the uploader, View reads it, nobody else learns it exists, a row never changes,
+every registration is audited, and the object reconciler sees keys and nothing
+else. 0069 admits rebuilt SVG drawings and pictures up to 5 MB; its reversal
+keeps rows registered under it."""
 
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ from app.core.metadata_db import (
     MetadataIntegrityViolation,
     MetadataPermissionDenied,
 )
+from app.core.metadata_migrations import migrate, revert
 from app.core.metadata_schema import load_migrations
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.viz.assets import Picture
@@ -104,11 +107,67 @@ async def test_a_key_outside_the_image_folder_or_a_wrong_type_is_refused(viz):  
     with pytest.raises(MetadataIntegrityViolation):
         async with viz.transaction(person("carol")) as (repository, _):
             await repository.register_asset(board, asset, "workspaces/carol/notes.sql", PICTURE)
-    svg = Picture("image/svg+xml", 1, 1, 10, "c" * 64)  # type: ignore[arg-type]
-    with pytest.raises(MetadataIntegrityViolation):
-        async with viz.transaction(person("carol")) as (repository, _):
-            await repository.register_asset(board, asset, object_key(board, asset), svg)
+    for refused in (Picture("image/gif", 1, 1, 10, "c" * 64),  # type: ignore[arg-type]
+                    Picture("image/svg+xml", 1, 1, 5 * 1024 * 1024 + 1, "c" * 64)):
+        with pytest.raises(MetadataIntegrityViolation):
+            async with viz.transaction(person("carol")) as (repository, _):
+                await repository.register_asset(board, asset, object_key(board, asset), refused)
     assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_assets") == [{"n": 0}]
+
+
+async def register(viz, board, picture):  # noqa: F811
+    asset = uuid4()
+    async with viz.transaction(person("carol")) as (repository, _):
+        return await repository.register_asset(board, asset, object_key(board, asset), picture)
+
+
+SVG = Picture("image/svg+xml", 240, 80, 5 * 1024 * 1024, "d" * 64)
+
+
+async def test_a_rebuilt_svg_and_a_five_megabyte_picture_are_registered(viz):  # noqa: F811
+    board = await shared(viz, {"carol": ["view", "edit"]})
+    row = await register(viz, board, SVG)
+    assert (row["media_type"], row["size_bytes"]) == ("image/svg+xml", 5242880)
+    big = await register(viz, board, Picture("image/png", 4000, 3000, 5242880, "e" * 64))
+    assert big["size_bytes"] == 5242880
+
+
+CHECKS = (
+    "SELECT conname, convalidated, pg_get_constraintdef(oid) AS definition "
+    "FROM pg_constraint WHERE conrelid='nova_meta.viz_assets'::regclass "
+    "AND conname IN ('viz_assets_media_type_check','viz_assets_size_bytes_check') "
+    "ORDER BY conname")
+
+
+async def test_0069_reverts_in_maintenance_keeping_its_rows_and_reapplies(viz):  # noqa: F811
+    migrator = viz.environment.role_config("nova_meta_migrator")
+    board = await shared(viz, {"carol": ["view", "edit"]})
+    kept = await register(viz, board, SVG)
+    await viz.environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    assert (await revert(migrator, version=69)).schema_version == 68
+    checks = await viz.inspect(CHECKS)
+    # The 0064 checks return for new rows; the SVG row registered under 0069 stays.
+    assert [row["convalidated"] for row in checks] == [False, False]
+    assert "image/svg+xml" not in checks[0]["definition"] and "2097152" in checks[1]["definition"]
+    assert await viz.inspect(
+        "SELECT media_type FROM nova_meta.viz_assets WHERE asset_id=%s", (kept["asset_id"],)
+    ) == [{"media_type": "image/svg+xml"}]
+    assert (await migrate(migrator, app_version="d" * 40)).applied_versions == (69,)
+    assert [row["convalidated"] for row in await viz.inspect(CHECKS)] == [True, True]
+    await viz.environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+    assert (await register(viz, board, SVG))["media_type"] == "image/svg+xml"
+
+
+async def test_0069_reverts_to_validated_checks_when_nothing_needs_it(viz):  # noqa: F811
+    migrator = viz.environment.role_config("nova_meta_migrator")
+    board = await shared(viz, {"carol": ["view", "edit"]})
+    await register(viz, board, PICTURE)
+    await viz.environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    assert (await revert(migrator, version=69)).schema_version == 68
+    checks = await viz.inspect(CHECKS)
+    assert [row["convalidated"] for row in checks] == [True, True]
+    assert "image/svg+xml" not in checks[0]["definition"] and "2097152" in checks[1]["definition"]
+    assert (await migrate(migrator, app_version="d" * 40)).applied_versions == (69,)
 
 
 async def test_every_registration_is_audited_without_the_picture(viz):  # noqa: F811

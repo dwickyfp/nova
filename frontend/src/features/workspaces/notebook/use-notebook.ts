@@ -67,6 +67,7 @@ export function useNotebook(notebookId: string) {
   const [space, setSpace] = useState<WorkspaceSpace | null>(null);
   // A notebook in a workspace shared with this person to view: they run it, they do not edit it.
   const [viewOnly, setViewOnly] = useState(false);
+  const [database, setDatabaseState] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saveState, setSaveState] = useState<SaveState>("saved");
@@ -102,6 +103,7 @@ export function useNotebook(notebookId: string) {
       pendingSources.current.clear();
       pendingEdits.current = [];
       setCells(doc.notebook.cells);
+      setDatabaseState(doc.notebook.database ?? null);
       setTitle(doc.entry.name);
       setEntry(doc.entry);
       setSpace(doc.space ?? null);
@@ -254,6 +256,15 @@ export function useNotebook(notebookId: string) {
       void flush();
     },
     [flush],
+  );
+
+  /** Where SQL cells and Python's `db` look up a table named without a database. */
+  const setDatabase = useCallback(
+    (next: string | null) => {
+      setDatabaseState(next);
+      structural([{ op: "set_database", database: next }]);
+    },
+    [structural],
   );
 
   useEffect(() => {
@@ -665,6 +676,8 @@ export function useNotebook(notebookId: string) {
     entry,
     space,
     viewOnly,
+    database,
+    setDatabase,
     cells,
     saveState,
     flush,

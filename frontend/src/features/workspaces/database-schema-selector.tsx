@@ -3,11 +3,13 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Cloud,
   Database,
   Info,
   Layers,
   Search,
-} from 'lucide-react'
+} from './icons'
+import { useHostedCatalogs } from './hosted-catalogs'
 import {
   Popover,
   PopoverContent,
@@ -26,6 +28,10 @@ export type DatabaseSchemaSelectorProps = {
   onSelectSchema: (schema: string) => void
   /** The active role: only what it can read is listed. */
   role?: string
+  /** The tablet toolbar's 44 px context pill, "ANALYST · sales_db" (frame T3). */
+  touch?: boolean
+  /** Only the schema, "sales_db" (ws_astro group context). */
+  short?: boolean
 }
 
 // Memoized: it sits in the editor toolbar, which re-renders on every keystroke.
@@ -37,9 +43,12 @@ export const DatabaseSchemaSelector = memo(function DatabaseSchemaSelector({
   onSelectDatabase,
   onSelectSchema,
   role,
+  touch = false,
+  short = false,
 }: DatabaseSchemaSelectorProps) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
+  const hosted = useHostedCatalogs()
 
   const q = search.trim().toLowerCase()
   const filteredDatabases = useMemo(
@@ -51,7 +60,9 @@ export const DatabaseSchemaSelector = memo(function DatabaseSchemaSelector({
     [schemas, q]
   )
   const label = selectedDatabase
-    ? `${selectedDatabase}${selectedSchema ? `.${selectedSchema}` : ''}`
+    ? short && selectedSchema
+      ? selectedSchema
+      : `${selectedDatabase}${selectedSchema ? `.${selectedSchema}` : ''}`
     : 'Choose a database'
 
   const row = (active: boolean) =>
@@ -69,6 +80,20 @@ export const DatabaseSchemaSelector = memo(function DatabaseSchemaSelector({
       }}
     >
       <PopoverTrigger asChild>
+        {touch ? (
+          <button
+            type='button'
+            aria-label={`Database: ${label}`}
+            title='Role and database the query runs in'
+            className='flex h-11 min-w-0 items-center gap-1.5 rounded-[10px] border border-border px-3 outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring'
+          >
+            <span aria-hidden className='size-1.5 shrink-0 rounded-full bg-status-success' />
+            <span className='truncate type-body text-foreground'>
+              {[role, selectedSchema || selectedDatabase].filter(Boolean).join(' · ') || 'Choose a database'}
+            </span>
+            <ChevronDown aria-hidden className='size-3.5 shrink-0 text-muted-foreground' />
+          </button>
+        ) : (
         <button
           type='button'
           aria-label={`Database: ${label}`}
@@ -79,11 +104,13 @@ export const DatabaseSchemaSelector = memo(function DatabaseSchemaSelector({
           <span className='truncate type-caption text-ink-secondary'>{label}</span>
           <ChevronDown aria-hidden className='size-[11px] shrink-0 text-muted-foreground' />
         </button>
+        )}
       </PopoverTrigger>
 
       <PopoverContent align='end' className='w-[440px] p-0' sideOffset={4}>
-        <div className='border-b border-border'>
-          <div className='flex h-[30px] items-center gap-1.5 px-2'>
+        <div>
+          {/* The kit's search row is 30 px with its bottom stroke inside. */}
+          <div className='flex h-[30px] items-center gap-1.5 border-b border-border px-2'>
             <Search aria-hidden className='size-[13px] shrink-0 text-muted-foreground' />
             <input
               autoFocus
@@ -103,9 +130,10 @@ export const DatabaseSchemaSelector = memo(function DatabaseSchemaSelector({
             )}
             {filteredDatabases.map((db) => {
               const isActive = db === selectedDatabase
+              const Glyph = hosted.has(db) ? Cloud : Database
               return (
                 <button key={db} type='button' onClick={() => onSelectDatabase(db)} className={row(isActive)}>
-                  <Database className={cn('size-3.5 shrink-0', isActive ? 'text-lake' : 'text-muted-foreground')} />
+                  <Glyph className={cn('size-3.5 shrink-0', isActive ? 'text-lake' : 'text-muted-foreground')} />
                   <span className='min-w-0 flex-1 truncate'>{db}</span>
                   <ChevronRight className='size-3 shrink-0 text-muted-foreground' />
                 </button>

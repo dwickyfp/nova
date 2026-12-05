@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { ChartColumn, ChevronRight, Copy, Download, Table2 } from "lucide-react";
+import { ChartColumn, ChevronRight, Copy, Download, Table2 } from "./icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/features/assistant/markdown";
@@ -159,9 +159,10 @@ const TableOutput = memo(function TableOutput({
         </Button>
       </div>
       {view === "table" ? (
-        // Frame 03 draws the grid frame's stroke outside its rows: 1 px clear
-        // above and below.
-        <div className="my-px max-h-96 max-w-full overflow-auto rounded-md border border-border bg-surface">
+        // Frame 03: the grid's own width is its column minimum, so the frame
+        // hugs the columns instead of filling the cell, and is at least 420 px
+        // wide; text columns take what the fixed ones leave (PLAN 168).
+        <div className="max-h-96 max-w-full overflow-auto rounded-md border border-border bg-surface [&_table]:w-0">
           <ResultGrid
             columns={table.schema.map((column) => column.name)}
             rows={sortedRows}
@@ -178,6 +179,7 @@ const TableOutput = memo(function TableOutput({
             }
             onCellContextMenu={() => {}}
             distribution={false}
+            minWidth={418}
             columnTypes={table.schema.map((column) => column.type)}
           />
           {table.rows.length === 0 ? (
@@ -348,7 +350,7 @@ export function CellOutputs({
                 key={index}
                 alt="Cell output"
                 src={`data:${output.mime === "image/jpeg" ? "image/jpeg" : "image/png"};base64,${output.data}`}
-                className="max-h-[480px] max-w-full self-start rounded-md border border-surface-border bg-white"
+                className="max-h-[480px] max-w-full self-start rounded-md bg-white"
               />
             );
           case "svg":

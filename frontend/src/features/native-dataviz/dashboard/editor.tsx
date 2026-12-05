@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, BarChart3, LayoutDashboard, CalendarClock, Check, Download, FileSpreadsheet, Filter, Hash, History, ImagePlus, Layers, Loader2, Magnet, MousePointerClick, Pencil, Plus, SquareFunction,
+  ArrowLeft, BarChart3, ChevronLeft, Ellipsis, Star, LayoutDashboard, CalendarClock, Check, Download, FileSpreadsheet, Filter, Hash, History, ImagePlus, Layers, Loader2, Magnet, MousePointerClick, Pencil, Plus, SquareFunction,
   MessageSquare, Printer, Redo2, Funnel, Variable, RefreshCw, Share2, Sparkles, Table2, Type, Undo2, Upload, Bookmark as BookmarkIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -23,7 +24,7 @@ import { CalculatedFieldDialog } from '../charts/calculated-field-dialog'
 import { CalculationScopeProvider } from '../charts/calculation-scope'
 import type { Visual } from '../charts/builder-model'
 import type { ValueSelection } from '../charts/native-chart'
-import { DashboardCanvas } from './canvas'
+import { DashboardCanvas, MEDIUM_QUERY } from './canvas'
 import { LinkDialog } from './link-dialog'
 import {
   authorizeExport, chartImage, chartSettled, fileName, hasImage, printHtml, reportHtml, resultTable, saveFile, toCsv, toXlsx,
@@ -47,13 +48,20 @@ import { PageSettings, PageSizeButton } from './arrange-menu'
 import * as commands from './commands'
 import * as insert from './insert'
 import { ImageDialog, INSERT_ITEM, InsertItem, ShapesPicker, ToolLabel } from './insert-menu'
+import { ThemeItem } from './theme-popover'
+import { PhoneFilterSheet } from './phone-filter-sheet'
+import { PhoneLayoutEditor } from './phone-layout-editor'
+import { useMediaQuery } from '@/hooks/use-mobile'
+import { StagePictureDialog } from './stage-picture-dialog'
+import { fetchStages } from '@/features/stages/api'
+import { ReportThemeContext } from '../charts/report-theme'
 import { LayersPane } from './layers-pane'
 import { ConnectorPanel, ShapePanel } from './shape-panel'
 import { ShapeContextMenu } from './shape-menu'
 import { shapeName, SHAPES, type ShapeKind } from './shapes'
 import { Switch } from '@/components/ui/switch'
 import { BarSeparator, Segmented } from '../lake-kit'
-import { addImageCommand, uploadImage } from './images'
+import { addImageCommand, addStagePicture, uploadImage } from './images'
 import { ItemPanel } from './item-panel'
 import { FilterPane } from './filter-pane'
 import { ParametersPane } from './parameters-pane'
@@ -88,6 +96,8 @@ type Props = {
   refreshToken?: number
   onContextChange?: (context: NativeDashboardContext | null) => void
   onAskNeva?: (prompt: string) => void
+  /** The host's breadcrumb: the dashboard title, then "Edit" while editing (D2, D17). */
+  onCrumbsChange?: (crumbs: string[] | null) => void
   /** The Agent panel uses compact chrome around the same editor. */
   density?: 'full' | 'panel'
   /** Values carried in by a link from another dashboard. */
@@ -116,7 +126,7 @@ function dragged(item: DropItem) {
 export const MAX_WIDGETS = 150
 const PAGE_FULL = `This page has ${MAX_WIDGETS} items, the most a page can hold. Add a page for more.`
 
-type Inspector = { mode: 'new'; visual: Visual; at?: { x: number; y: number } } | { mode: 'edit'; widget: Widget; chart: ChartDefinition }
+type Inspector = { mode: 'new'; visual: Visual; at?: { x: number; y: number } } | { mode: 'edit'; widget: Widget; chart: ChartDefinition; visual?: Visual }
 
 function message(error: unknown): string {
   if (error instanceof ApiError) {
@@ -133,7 +143,7 @@ export function DashboardEditor(props: Props) {
   return <Editor key={`${props.dashboardId}:${epoch}`} {...props} epoch={epoch} />
 }
 
-function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChange, onAskNeva, density = 'full', initialSelections, epoch }: Props & { epoch: number }) {
+function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChange, onAskNeva, onCrumbsChange, density = 'full', initialSelections, epoch }: Props & { epoch: number }) {
   const documents = useMemo(() => nativeDocuments(epoch), [epoch])
   const client = useQueryClient()
   const permissions = useQuery({
@@ -220,7 +230,9 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
   const [undo, setUndo] = useState<{ forward: Change[]; backward: Change[] }[]>([])
   const [redo, setRedo] = useState<{ forward: Change[]; backward: Change[] }[]>([])
   const queue = useRef<Promise<unknown>>(Promise.resolve())
+  // Measured on the editor's root, which keeps its width when a right pane opens beside the column.
   const bodyRef = useRef<HTMLDivElement | null>(null)
+  const [rightSlot, setRightSlot] = useState<HTMLDivElement | null>(null)
   const [bodyWidth, setBodyWidth] = useState(1280)
   useEffect(() => {
     const node = bodyRef.current
@@ -276,6 +288,9 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
       view_filters: viewFilters(definition, filterValues, crossFilters) } : null)
   }, [onContextChange, dashboardId, revision, page, selected, definition, filterValues, crossFilters])
   useEffect(() => () => onContextChange?.(null), [onContextChange])
+  const crumbTitle = definition?.title
+  useEffect(() => { onCrumbsChange?.(crumbTitle ? editing ? [crumbTitle, 'Edit'] : [crumbTitle] : null) }, [onCrumbsChange, crumbTitle, editing])
+  useEffect(() => () => onCrumbsChange?.(null), [onCrumbsChange])
 
   const reload = useCallback(async () => {
     const result = await snapshot.refetch()
@@ -457,6 +472,17 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
   }
   // A picture goes to the dashboard first; the item or background that shows it is the undoable step.
   const upload = useCallback((file: File) => uploadImage(dashboardId, file, epoch), [dashboardId, epoch])
+  // D12 "From a stage": the stages this role may read, named by the one used last in this session.
+  // M13: below 640 px the Filters pane opens as a bottom sheet.
+  const phoneWidth = useMediaQuery('(max-width: 639px)')
+  const mediumScreen = useMediaQuery(MEDIUM_QUERY)
+  // M16: while editing, Web is the page itself and Phone is its phone layout.
+  const [layout, setLayout] = useState<'web' | 'phone'>('web')
+  const phoneLayout = editing && layout === 'phone'
+  const [stageOpen, setStageOpen] = useState(false)
+  const [lastStage, setLastStage] = useState<string | null>(null)
+  const stagesQuery = useQuery({ queryKey: ['native-dataviz', 'stages', epoch], queryFn: fetchStages, enabled: editing, staleTime: 60_000, retry: false })
+  const stageChoices = useMemo(() => (stagesQuery.data?.stages ?? []).map(stage => ({ id: stage.id, name: stage.name })), [stagesQuery.data])
   // Runs an editor command: its changes as one undoable step, its sentence for screen readers.
   const run = (command: commands.Command) => {
     setAnnouncement(command.message)
@@ -468,6 +494,8 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
   useEffect(() => {
     if (!editing) return
     const handler = (event: KeyboardEvent) => {
+      // A control that handled the key itself (a Layers row's Alt+arrow) is not also a page shortcut.
+      if (event.defaultPrevented) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"], .monaco-editor, [role="dialog"], [role="menu"]')) return
       if (!page) return
@@ -551,6 +579,32 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
     } finally {
       setSavingChart(false)
     }
+  }
+
+  // An edited chart saves itself (D4): one chart revision per burst of changes,
+  // in order, and the widget then points at it. The pane may already be closed.
+  const commits = useRef<Promise<void>>(Promise.resolve())
+  function commitChart(chart: ChartDefinition, widgetId: string) {
+    commits.current = commits.current.then(async () => {
+      setSavingChart(true)
+      setInspectorError(undefined)
+      try {
+        const head = await documents.read('charts', chart.chart_id, { draft: true })
+        const receipt = await documents.replaceChart(chart, { operation_id: crypto.randomUUID(), expected_revision: head.revision })
+        const pageOf = definitionRef.current?.pages.find(item => gridWidgets(item).some(widget => widget.widget_id === widgetId))
+        const widget = pageOf && gridWidgets(pageOf).find(item => item.widget_id === widgetId)
+        if (pageOf && widget) {
+          await apply([{ op: 'widget.replace', page_id: pageOf.page_id,
+            widget: { ...widget, chart_ref: { chart_id: chart.chart_id, revision: receipt.new_revision } } as Widget }], { label: 'Edit chart' })
+        }
+        await client.invalidateQueries({ queryKey: ['native-dataviz', 'chart', epoch, chart.chart_id] })
+      } catch (error) {
+        setInspectorError(message(error))
+        toast.error(`The chart was not saved: ${message(error)}`)
+      } finally {
+        setSavingChart(false)
+      }
+    })
   }
 
   function addText(text: string, style: 'title' | 'body') {
@@ -845,19 +899,24 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
     dataAsOf ? `data as of ${AS_OF.format(dataAsOf)}` : null,
   ].filter(Boolean).join(' · ') || saveText
   const label = '@max-3xl/editor:sr-only'
+  // D17: beside a right pane, Ask Astro and Share keep only their icon so Publish is never cut off.
+  const shortLabel = editing && (inspector || paneItem || panelOpen || selectedOne?.kind === 'button') ? 'sr-only' : label
   const docked = !inspector && !(editing && (paneItem || panelOpen)) && page ? dock : null
   const chartOf = (element: { chart_ref: { chart_id: string; revision: number } }) =>
     client.getQueryData<ChartDefinition>(chartDocumentQuery(epoch, element.chart_ref.chart_id, element.chart_ref.revision, editing).queryKey)
   const calcDataset = calcFor && sources.find(item => item.dataset_id === calcFor.id)
   return <CalculationScopeProvider dashboardId={dashboardId} revision={revision} draft={editing} definition={definition}>
-  <div className='@container/editor flex min-h-0 min-w-0 flex-1 flex-col bg-background'>
+  <div ref={bodyRef} className='flex min-h-0 min-w-0 flex-1 bg-background'>
+  <div className='@container/editor flex min-h-0 min-w-0 flex-1 flex-col'>
     <p role='status' className='sr-only'>{announcement}</p>
     <p role='status' aria-label='Assistant' data-testid='neva-status' className='sr-only'>{nevaText?.sentence ?? ''}</p>
     <header className={cn('flex h-[52px] shrink-0 items-center gap-1.5 border-b border-border', compact ? 'px-3' : 'pr-3 pl-3.5')}>
       {/* D2: the dashboard's 28 px tile leads the header; it also goes back to the list. */}
+      {/* M11: a phone leads with a 44 px back button instead of the tile. */}
+      {!compact && <Button variant='ghost' size='icon' className='hidden size-11 shrink-0 @max-md/editor:inline-flex' aria-label='Back to dashboards' onClick={onBack}><ChevronLeft className='size-5' /></Button>}
       {!compact && <Tooltip><TooltipTrigger asChild>
         <button type='button' aria-label='Back to dashboards' onClick={onBack}
-          className='group/back inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-ink text-surface outline-none focus-visible:ring-2 focus-visible:ring-ring'>
+          className='group/back @max-md/editor:hidden inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-ink text-surface outline-none focus-visible:ring-2 focus-visible:ring-ring'>
           <LayoutDashboard aria-hidden className='size-4 group-hover/back:hidden group-focus-visible/back:hidden' />
           <ArrowLeft aria-hidden className='hidden size-4 group-hover/back:block group-focus-visible/back:block' />
         </button>
@@ -872,7 +931,7 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
               if (title && title !== definition.title) void apply([{ op: 'dashboard.rename', title }])
             }}
             onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') setRenaming(false) }} />
-            : <h2 className='truncate type-body-medium text-foreground' title={canEdit ? 'Double-click to rename' : undefined}
+            : <h2 className='truncate type-body-medium text-foreground @max-md/editor:type-title-section' title={canEdit ? 'Double-click to rename' : undefined}
               onDoubleClick={() => canEdit && setRenaming(true)}>{definition.title}</h2>}
           <StatusBadge tone={state === 'Published' ? 'success' : state === 'Draft' ? 'neutral' : 'warning'} className='@max-md/editor:hidden'>{state}</StatusBadge>
         </div>
@@ -886,11 +945,12 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
         <PresenceAvatars others={presence.others} more={presence.more} />
         {onAskNeva && <Button variant='ghost' size='sm' className='@max-md/editor:hidden' aria-label='Ask Astro'
           onClick={() => onAskNeva(`Help me improve the dashboard “${definition.title}”.`)}>
-          <Sparkles /><span className={label}>Ask Astro</span>
+          <Sparkles /><span className={shortLabel}>Ask Astro</span>
         </Button>}
-        {canExport && tab === 'canvas' && <DropdownMenu>
+        {/* D2/D17: Download and Refresh belong to reading; while editing the header drops them. */}
+        {canExport && tab === 'canvas' && !editing && <DropdownMenu>
           <Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild>
-            <Button variant='ghost' size='icon-sm' aria-label='Download' disabled={exporting}><Download /></Button>
+            <Button variant='ghost' size='icon-sm' className='@max-md/editor:hidden' aria-label='Download' disabled={exporting}><Download /></Button>
           </DropdownMenuTrigger></TooltipTrigger><TooltipContent>Download</TooltipContent></Tooltip>
           <DropdownMenuContent align='end'>
             <DropdownMenuItem onSelect={() => void downloadWorkbook()}><FileSpreadsheet />Data of this page (Excel)</DropdownMenuItem>
@@ -900,40 +960,62 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
           </DropdownMenuContent>
         </DropdownMenu>}
         {!editing && tab === 'canvas' && (definition.filters ?? []).length > 0 && <Tooltip><TooltipTrigger asChild>
-          <Button variant='ghost' size='icon-sm' aria-label='Filters' aria-pressed={dock === 'filters'} onClick={() => setDock(dock === 'filters' ? null : 'filters')}><Funnel /></Button>
+          <Button variant='ghost' size='icon-sm' className='@4xl/editor:hidden @max-md/editor:hidden' aria-label='Filters' aria-pressed={dock === 'filters'} onClick={() => setDock(dock === 'filters' ? null : 'filters')}><Funnel /></Button>
         </TooltipTrigger><TooltipContent>Filters</TooltipContent></Tooltip>}
-        <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm' aria-label='Refresh data'
+        {!editing && <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm' className='@max-md/editor:hidden' aria-label='Refresh data'
           onClick={() => void client.invalidateQueries({ queryKey: ['native-dataviz', 'chart-data'] })}><RefreshCw /></Button>
-        </TooltipTrigger><TooltipContent>Refresh data</TooltipContent></Tooltip>
-        <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm' className='relative'
+        </TooltipTrigger><TooltipContent>Refresh data</TooltipContent></Tooltip>}
+        <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm' className='relative @max-md/editor:hidden'
           aria-label={openComments ? `Comments, ${openComments} open` : 'Comments'} onClick={() => setCommentsOpen(true)}>
           <MessageSquare />
           {openComments > 0 && <span aria-hidden className='absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-[11px] leading-none text-primary-foreground tabular-nums'>{openComments > 99 ? '99+' : openComments}</span>}
         </Button></TooltipTrigger><TooltipContent>Comments</TooltipContent></Tooltip>
-        {canEdit && <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm' aria-label='Version history' onClick={() => setHistoryOpen(true)}><History /></Button></TooltipTrigger><TooltipContent>Version history</TooltipContent></Tooltip>}
+        {canEdit && <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm' className='@max-md/editor:hidden' aria-label='Version history' onClick={() => setHistoryOpen(true)}><History /></Button></TooltipTrigger><TooltipContent>Version history</TooltipContent></Tooltip>}
         {(canEdit || Boolean(definition.bookmarks?.length)) && <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm'
-          aria-label='Selection and bookmarks' aria-pressed={bookmarksOpen} className={cn(bookmarksOpen && 'bg-emphasis text-foreground')}
+          aria-label='Selection and bookmarks' aria-pressed={bookmarksOpen} className={cn('@max-md/editor:hidden', bookmarksOpen && 'bg-emphasis text-foreground')}
           onClick={() => setBookmarksOpen(!bookmarksOpen)}><BookmarkIcon /></Button></TooltipTrigger><TooltipContent>Selection and bookmarks</TooltipContent></Tooltip>}
-        <FavoriteStar title={definition.title} on={favorites.has(dashboardId)} onChange={next => favorites.toggle(dashboardId, next)} />
-        {canManage && <Button variant='ghost' size='sm' aria-label='Share' onClick={() => setShareOpen(true)}><Share2 /><span className={label}>Share</span></Button>}
-        {canEdit && <Button variant='outline' size='sm' aria-label={editing ? 'Done' : 'Edit'}
-          onClick={() => { setEditing(!editing); clearSelection(); setInspector(null) }}>
+        <FavoriteStar title={definition.title} className='@max-md/editor:hidden' on={favorites.has(dashboardId)} onChange={next => favorites.toggle(dashboardId, next)} />
+        {canManage && <Button variant='ghost' size='sm' aria-label='Share' onClick={() => setShareOpen(true)}><Share2 /><span className={shortLabel}>Share</span></Button>}
+        {editing && <Segmented label='Layout' value={layout} onChange={next => { setLayout(next); clearSelection(); setInspector(null) }}
+          items={[{ value: 'web', label: 'Web' }, { value: 'phone', label: 'Phone' }]} />}
+        {canEdit && <Button variant='outline' size='sm' className={editing ? undefined : '@max-md/editor:hidden'} aria-label={editing ? 'Done' : 'Edit'}
+          onClick={() => { setEditing(!editing); setLayout('web'); clearSelection(); setInspector(null) }}>
           {editing ? <><Check /><span className={label}>Done</span></> : <><Pencil /><span className={label}>Edit</span></>}
         </Button>}
         {/* D2 keeps Publish in the header; with nothing new to publish it is disabled and says why. */}
-        {canPublish && <Tooltip><TooltipTrigger asChild><span className='inline-flex' tabIndex={state === 'Published' ? 0 : undefined}>
+        {canPublish && <Tooltip><TooltipTrigger asChild><span className={cn('inline-flex', !editing && '@max-md/editor:hidden')} tabIndex={state === 'Published' ? 0 : undefined}>
           <Button size='sm' aria-label='Publish' disabled={status === 'saving' || state === 'Published'} onClick={() => setPublishOpen(true)}>
             <Upload className='@3xl/editor:hidden' /><span className={label}>Publish</span>
           </Button>
         </span></TooltipTrigger><TooltipContent>{state === 'Published' ? 'This version is published. Edit to make changes.' : 'Publish changes'}</TooltipContent></Tooltip>}
+        {/* M11: on a phone the reading actions sit in one menu beside Share. */}
+        {!editing && <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant='ghost' size='icon' className='hidden size-11 @max-md/editor:inline-flex' aria-label='More actions'><Ellipsis className='size-5' /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align='end' className='min-w-52'>
+            {onAskNeva && <DropdownMenuItem onSelect={() => onAskNeva(`Help me improve the dashboard “${definition.title}”.`)}><Sparkles />Ask Astro</DropdownMenuItem>}
+            {tab === 'canvas' && (definition.filters ?? []).length > 0 && <DropdownMenuItem onSelect={() => setDock(dock === 'filters' ? null : 'filters')}><Funnel />Filters</DropdownMenuItem>}
+            <DropdownMenuItem onSelect={() => void client.invalidateQueries({ queryKey: ['native-dataviz', 'chart-data'] })}><RefreshCw />Refresh data</DropdownMenuItem>
+            {canExport && tab === 'canvas' && <DropdownMenuItem onSelect={() => void downloadWorkbook()}><FileSpreadsheet />Data of this page (Excel)</DropdownMenuItem>}
+            <DropdownMenuItem onSelect={() => setCommentsOpen(true)}><MessageSquare />{openComments ? `Comments (${openComments})` : 'Comments'}</DropdownMenuItem>
+            {(canEdit || Boolean(definition.bookmarks?.length)) && <DropdownMenuItem onSelect={() => setBookmarksOpen(!bookmarksOpen)}><BookmarkIcon />Selection and bookmarks</DropdownMenuItem>}
+            <DropdownMenuItem onSelect={() => favorites.toggle(dashboardId, !favorites.has(dashboardId))}>
+              <Star />{favorites.has(dashboardId) ? 'Remove from favorites' : 'Add to favorites'}
+            </DropdownMenuItem>
+            {canEdit && <DropdownMenuItem onSelect={() => setHistoryOpen(true)}><History />Version history</DropdownMenuItem>}
+            {canEdit && <><DropdownMenuSeparator /><DropdownMenuItem onSelect={() => { setEditing(true); clearSelection(); setInspector(null) }}><Pencil />Edit</DropdownMenuItem></>}
+            {canPublish && state !== 'Published' && <DropdownMenuItem disabled={status === 'saving'} onSelect={() => setPublishOpen(true)}><Upload />Publish</DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>}
       </div>
     </header>
-    {canEdit && <div className='flex h-9 shrink-0 items-center border-b border-border px-3 @xl/editor:hidden'>
+    {canEdit && <div className={cn('flex h-9 shrink-0 items-center border-b border-border px-3 @xl/editor:hidden', !editing && '@max-md/editor:hidden')}>
       <Segmented role='tablist' label='Dashboard view' value={tab} onChange={value => setTab(value)}
         items={[{ value: 'canvas', label: 'Canvas' }, { value: 'data', label: 'Data' }]} />
     </div>}
 
-    {tab === 'canvas' && editing && <div role='toolbar' aria-label='Add to dashboard'
+    {tab === 'canvas' && editing && !phoneLayout && <div role='toolbar' aria-label='Add to dashboard'
       className='@container/toolbar flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border bg-subtle px-2.5 no-scrollbar'>
       <Button variant='ghost' size='sm' className={INSERT_ITEM} disabled={pageFull} {...dragged({ kind: 'chart', visual: 'bar' })} onClick={() => setInspector({ mode: 'new', visual: 'bar' })}><BarChart3 /><ToolLabel>Chart</ToolLabel></Button>
       <Button variant='ghost' size='sm' className={INSERT_ITEM} disabled={pageFull} {...dragged({ kind: 'chart', visual: 'kpi' })} onClick={() => setInspector({ mode: 'new', visual: 'kpi' })}><Hash /><ToolLabel>KPI</ToolLabel></Button>
@@ -946,14 +1028,18 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
           toast.message(`Drag on the page to draw a ${shapeName(shape).toLowerCase()}, or click to place it. Esc cancels.`)
         }}
         onConnector={kind => run(insert.addConnectorCommand(page, kind, crypto.randomUUID()))}
-        onIcon={icon => run(insert.addIconCommand(page, icon, crypto.randomUUID()))} onImage={() => setImageOpen(true)} />
+        onIcon={icon => run(insert.addIconCommand(page, icon, crypto.randomUUID()))} onImage={() => setImageOpen(true)}
+        stageName={stageChoices.find(item => item.id === lastStage)?.name ?? stageChoices[0]?.name} onStage={() => setStageOpen(true)} />
       {/* With a pane open the less used items keep only their icon, with the label as a tooltip (D3). */}
       <InsertItem label='Image' iconOnly={insertCompact} disabled={pageFull || status === 'saving'} onClick={() => setImageOpen(true)}><ImagePlus /></InsertItem>
       <InsertItem label='Filter' iconOnly={insertCompact} onClick={() => setDock(dock === 'filters' ? null : 'filters')}><Filter /></InsertItem>
       <InsertItem label='Parameters' iconOnly={insertCompact} onClick={() => setDock(dock === 'parameters' ? null : 'parameters')}><Variable /></InsertItem>
       <InsertItem label='Button' iconOnly={insertCompact} disabled={pageFull || status === 'saving'} onClick={addToggleButton}><MousePointerClick /></InsertItem>
-      <InsertItem label='Calculated field' iconOnly={insertCompact} disabled={!definition?.datasets.length}
-        onClick={() => { const first = definition?.datasets[0]; if (first) setCalcFor({ id: first.dataset_id, revision: first.revision }) }}><SquareFunction /></InsertItem>
+      <InsertItem label='Calculated field' iconOnly={insertCompact} disabled={!definition?.datasets?.length}
+        onClick={() => { const first = definition?.datasets?.[0]; if (first) setCalcFor({ id: first.dataset_id, revision: first.revision }) }}><SquareFunction /></InsertItem>
+      {definition && <ThemeItem theme={definition.theme ?? null} iconOnly={insertCompact} disabled={status === 'saving'}
+        onApply={theme => run({ message: theme ? `The dashboard uses the theme ${theme.name}` : 'The dashboard uses LakeSpace colours',
+          changes: [{ op: 'theme.set', theme }] })} />}
       {pageFull && <p role='status' className='ms-2 truncate type-caption text-muted-foreground'>{PAGE_FULL}</p>}
       <span className='ms-auto' />
       <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm' aria-label='Undo' disabled={!undo.length || status === 'saving'} onClick={undoLast}><Undo2 /></Button></TooltipTrigger><TooltipContent>Undo</TooltipContent></Tooltip>
@@ -969,9 +1055,10 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
 
     {tab === 'data' && canEdit ? <DashboardDataTab dashboardId={dashboardId} workspaceId={workspaceId} revision={revision}
       onCommitted={receipt => { setRevision(receipt.new_revision); void reload(); void datasets.refetch() }} onReload={() => void reload()} />
-      : <div ref={bodyRef} className='relative flex min-h-0 flex-1'>
+      : <div className='relative flex min-h-0 flex-1'>
         {bookmarksOpen && shownPage && <BookmarksPane definition={definition} page={shownPage} draft={editing} hidden={new Set(hiddenOn(shownPage))}
           active={activeBookmark} canEdit={canEdit} disabled={status === 'saving'} onClose={() => setBookmarksOpen(false)}
+          selection={editing ? selection : undefined} onSelect={editing ? id => setSelection([id]) : undefined}
           onApply={bookmark => applyBookmark(bookmark.bookmark_id)}
           onCapture={() => {
             const id = crypto.randomUUID()
@@ -1016,7 +1103,7 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
           }}
           onShowAll={show => {
             const all: string[] = []
-            const walk = (items: readonly { element_id: string; kind: string; children?: readonly unknown[] }[]) => items.forEach(item => {
+            const walk = (items: readonly { element_id: string; kind?: string; children?: readonly unknown[] }[]) => items.forEach(item => {
               all.push(item.element_id)
               if (item.kind === 'group') walk(item.children as typeof items)
             })
@@ -1033,6 +1120,8 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
         {layersOpen && editing && page && <LayersPane page={page} selection={selection} onSelect={setSelection} run={run}
           disabled={status === 'saving'} onClose={() => setLayersOpen(false)} nameOf={nameOf} />}
         <div className='flex min-h-0 min-w-0 flex-1 flex-col'>
+          {phoneLayout ? <PhoneLayoutEditor definition={definition} page={page} chartOf={chartOf} contextFor={contextFor} saving={status === 'saving'}
+            apply={(changes, message) => void apply(changes as Change[], { label: message })} /> : <>
           <FilterBar definition={definition} pageId={page.page_id} values={filterValues} draft={editing} canAuthor={canEdit}
             onChange={(id, value) => setFilterValues(current => {
               const next = { ...current }
@@ -1045,14 +1134,14 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
             collaborators={presence.others} onPointer={presence.point}
             selection={selection} onSelect={setSelection} onArrange={onArrange}
             onPatch={(id, set, message) => run(insert.propertyCommand(page, id, set, message))}
-            onContextMenu={(_id, at) => setMenuAt(at)}
+            onContextMenu={(_id, at) => setMenuAt(at)} nameOf={nameOf}
             draw={drawShape ? { kind: drawShape, aspect: SHAPES[drawShape].w / SHAPES[drawShape].h, onCancel: () => setDrawShape(null),
               onDraw: (box, at) => {
                 const spec = SHAPES[drawShape]
                 run(insert.addShapeCommand(page, drawShape, crypto.randomUUID(), box ?? { x: at.x - spec.w / 2, y: at.y - spec.h / 2, w: spec.w, h: spec.h }))
                 setDrawShape(null)
               } } : null}
-            onEditChart={(widget, chart) => setInspector({ mode: 'edit', widget, chart })}
+            onEditChart={(widget, chart, visual) => setInspector({ mode: 'edit', widget, chart, visual })}
             onDropWidget={(item, cell) => {
               if (pageFull) toast.info(PAGE_FULL)
               else if (item.kind === 'text') { setTextAt(cell); setTextOpen(true) }
@@ -1077,7 +1166,9 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
             highlighted={nevaChanged} neva={nevaShown} onDownload={canExport ? (chart, context, format, root) => void downloadChart(chart, context, format, root) : undefined}
             zoom={zoom} onFitScale={setFitScale} activeBookmark={activeBookmark} onApplyBookmark={applyBookmark}
             filterSummary={(definition.filters ?? []).filter(item => filterValues[item.filter_id]).map(item => `${item.title} ${describeFilterValue(filterValues[item.filter_id])}`).join(' · ')} />
-          <div className='flex h-[34px] shrink-0 items-center gap-2 border-t border-border px-2.5'>
+          </>}
+          {/* M11: on a phone the pages are 44 px underlined tabs above the filters. */}
+          <div className='flex h-[34px] shrink-0 items-center gap-2 border-t border-border px-2.5 @max-md/editor:-order-1 @max-md/editor:h-11 @max-md/editor:border-t-0 @max-md/editor:border-b @max-md/editor:px-4'>
           <nav aria-label='Dashboard pages' className='flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto no-scrollbar'>
             {/* Tooltip pages open from Parameters and tooltips (D18); a reader never pages to one. */}
             {definition.pages.filter(item => (item.kind ?? 'report') === 'report' || (editing && item.page_id === page.page_id)).map(item => {
@@ -1085,7 +1176,8 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
               return <button key={item.page_id} type='button' aria-current={current ? 'page' : undefined}
                 onClick={() => { setPageId(item.page_id); clearSelection() }}
                 className={cn('h-[26px] shrink-0 rounded-sm border px-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
-                  current ? 'border-border bg-surface type-body-medium text-foreground' : 'border-transparent type-body text-ink-secondary hover:bg-subtle hover:text-foreground')}>
+                  '@max-md/editor:h-11 @max-md/editor:rounded-none @max-md/editor:border-0 @max-md/editor:border-b-2 @max-md/editor:bg-transparent @max-md/editor:px-2',
+                  current ? 'border-border bg-surface type-body-medium text-foreground @max-md/editor:border-foreground' : 'border-transparent type-body text-ink-secondary hover:bg-subtle hover:text-foreground @max-md/editor:border-transparent @max-md/editor:text-muted-foreground')}>
                 {item.title}
               </button>
             })}
@@ -1094,53 +1186,72 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
               <Plus aria-hidden className='size-[13px]' />Add page
             </button>}
           </nav>
-          {editing && page && <PageSizeButton page={page} disabled={status === 'saving'} run={run} />}
-          <ZoomControl zoom={zoom} fit={fitScale} onChange={setZoom} />
+          {editing && !phoneLayout && page && <PageSizeButton page={page} disabled={status === 'saving'} run={run} />}
+          {/* A phone reads its phone layout, which has no zoom (M11). */}
+          {/* M15: a reflowed tablet page has no zoom; it is laid out to the screen. */}
+          {!(mediumScreen && !editing) && !phoneLayout && <span className='contents @max-md/editor:hidden'><ZoomControl zoom={zoom} fit={fitScale} onChange={setZoom} /></span>}
           </div>
         </div>
-        {inspector && <div className={cn('flex min-h-0 border-l border-border bg-surface',
-          // A side column only when the canvas keeps room for a multi-column layout;
-          // otherwise the inspector floats over the canvas instead of squeezing it.
-          // A wide editor also shows the Data pane beside the Build pane (D4: 298 + 222).
-          sideInspector ? (fieldsPane ? 'w-[520px] shrink-0' : 'w-[298px] shrink-0') : 'absolute inset-y-0 right-0 z-20 w-[min(20rem,100%)] shadow-xl')}>
-          <ChartInspector key={inspector.mode === 'edit' ? inspector.chart.chart_id : `new-${inspector.visual}`}
-            fieldsPane={fieldsPane} datasets={sources} chart={inspector.mode === 'edit' ? inspector.chart : null} initialVisual={inspector.mode === 'new' ? inspector.visual : undefined}
-            saving={savingChart} error={inspectorError} onSave={chart => void saveChart(chart)} onClose={() => { setInspector(null); setInspectorError(undefined) }}
+        {/* A side column only when the canvas keeps room for a multi-column layout; otherwise the
+            inspector floats over the canvas instead of squeezing it. A wide editor also shows the
+            Data pane beside the Build pane (D4: 298 + 222). */}
+        {inspector && <SidePane slot={sideInspector ? rightSlot : null} classes={sideInspector ? (fieldsPane ? 'w-[520px]' : 'w-[298px]') : 'w-[min(20rem,100%)]'}>
+          <ChartInspector key={inspector.mode === 'edit' ? `${inspector.chart.chart_id}:${inspector.visual ?? ''}` : `new-${inspector.visual}`}
+            fieldsPane={fieldsPane} datasets={sources} chart={inspector.mode === 'edit' ? inspector.chart : null} initialVisual={inspector.visual}
+            saving={savingChart} error={inspectorError} onSave={chart => void saveChart(chart)}
+            onCommit={inspector.mode === 'edit' ? (widgetId => (chart: ChartDefinition) => commitChart(chart, widgetId))(inspector.widget.widget_id) : undefined}
+            onClose={() => { setInspector(null); setInspectorError(undefined) }}
             calculated={{ fields: definition.calculations ?? [], onNew: setCalcFor }} />
-        </div>}
-        {!inspector && editing && page && selectedOne?.kind === 'button' && <div className={cn('flex min-h-0 border-l border-border bg-surface',
-          sideInspector ? 'w-[288px] shrink-0' : 'absolute inset-y-0 right-0 z-20 w-[min(18rem,100%)] shadow-xl')}>
+        </SidePane>}
+        {!inspector && editing && page && selectedOne?.kind === 'button' && <SidePane slot={sideInspector ? rightSlot : null} classes={sideInspector ? 'w-[288px]' : 'w-[min(18rem,100%)]'}>
           <ButtonPanel key={selectedOne.element_id} page={page} element={selectedOne} definition={definition} run={run}
             disabled={status === 'saving'} onClose={() => setSelection([])} />
-        </div>}
-        {!inspector && editing && page && paneItem && <div className={cn('flex min-h-0 border-l border-border bg-surface',
-          sideInspector ? shapePane ? 'w-[300px] shrink-0' : 'w-[288px] shrink-0' : 'absolute inset-y-0 right-0 z-20 w-[min(19rem,100%)] shadow-xl')}>
+        </SidePane>}
+        {!inspector && editing && page && paneItem && <SidePane slot={sideInspector ? rightSlot : null} classes={sideInspector ? shapePane ? 'w-[300px]' : 'w-[288px]' : 'w-[min(19rem,100%)]'}>
           {shapePane && <ShapePanel key={shapePane.element_id} page={page} shape={shapePane} run={run} nameOf={nameOf} disabled={status === 'saving'} onClose={() => setPaneClosedFor(shapePane.element_id)} />}
           {connectorPane && <ConnectorPanel key={connectorPane.element_id} page={page} connector={connectorPane} run={run} nameOf={nameOf} disabled={status === 'saving'}
             onClose={() => setPaneClosedFor(connectorPane.element_id)} onSelect={setSelection} />}
-        </div>}
+        </SidePane>}
         {editing && page && <ImageDialog open={imageOpen} onOpenChange={setImageOpen} upload={upload}
           onAdd={(image, alt) => run(addImageCommand(page, image, alt, crypto.randomUUID()))} />}
+        {editing && page && stageOpen && <StagePictureDialog open onOpenChange={setStageOpen} stages={stageChoices}
+          initialStage={stageChoices.some(item => item.id === lastStage) ? lastStage ?? undefined : undefined}
+          add={(stageId, path) => addStagePicture(dashboardId, stageId, path, epoch)}
+          onAdd={(image, alt, stageId) => { setLastStage(stageId); run(addImageCommand(page, image, alt, crypto.randomUUID())) }} />}
         {editing && page && <ShapeContextMenu page={page} selection={selection} at={menuAt} run={run} onClose={() => setMenuAt(null)}
           onPageSettings={() => setPageSettingsOpen(true)} onPageBackground={() => { setSelection([]); setPaneClosedFor(null); setPanelOpen(true) }} />}
         {editing && page && pageSettingsOpen && <PageSettings page={page} open onOpenChange={setPageSettingsOpen} run={run} />}
-        {!inspector && formatOpen && editing && page && selectedOne?.kind !== 'button' && <div className={cn('flex min-h-0 border-l border-border bg-surface',
-          sideInspector ? 'w-[288px] shrink-0' : 'absolute inset-y-0 right-0 z-20 w-[min(18rem,100%)] shadow-xl')}>
-          <ItemPanel page={page} selection={selection} onSelect={setSelection} run={run} upload={upload} disabled={status === 'saving'} onClose={() => { setPanelOpen(false); setPaneClosedFor(selectionKey) }} />
-        </div>}
-        {docked && page && <div className={cn('flex min-h-0 border-l border-border bg-surface',
-          sideInspector ? 'w-[300px] shrink-0' : 'absolute inset-y-0 right-0 z-20 w-[min(300px,100%)] shadow-xl')}>
+        {!inspector && formatOpen && editing && page && selectedOne?.kind !== 'button' && <SidePane slot={sideInspector ? rightSlot : null} classes={sideInspector ? 'w-[288px]' : 'w-[min(18rem,100%)]'}>
+          {/* D3: the panel's swatches show the colours the themed page draws. */}
+          <ReportThemeContext.Provider value={definition?.theme ?? null}>
+          <ItemPanel page={page} selection={selection} onSelect={setSelection} run={run} upload={upload} disabled={status === 'saving'} onClose={() => { setPanelOpen(false); setPaneClosedFor(selectionKey) }}
+            charts={{ contextFor: (elementId, chart) => { const widget = gridWidgets(page).find(item => item.widget_id === elementId); return widget ? contextFor(widget, chart) : undefined },
+              onChange: (elementId, chart) => commitChart(chart, elementId) }}
+            tooltipPages={(definition?.pages ?? []).filter(item => item.kind === 'tooltip').map(item => ({ page_id: item.page_id, title: item.title }))} />
+          </ReportThemeContext.Provider>
+        </SidePane>}
+        {/* M13: on a phone the Filters pane is a sheet from the bottom. */}
+        {docked === 'filters' && phoneWidth && page && definition && <PhoneFilterSheet definition={definition} page={page} values={filterValues} draft={editing}
+          onValue={(id, value) => setFilterValues(current => {
+            const next = { ...current }
+            if (value) next[id] = value; else delete next[id]
+            return next
+          })}
+          canEdit={canEdit} editing={editing} saving={status === 'saving'} chartOf={chartOf}
+          apply={changes => void apply(changes)} onClose={() => setDock(null)} />}
+        {docked && page && !(docked === 'filters' && phoneWidth) && <SidePane slot={sideInspector ? rightSlot : null} classes={sideInspector ? 'w-[300px]' : 'w-[min(300px,100%)]'}>
           {docked === 'filters' ? <FilterPane definition={definition} page={page} values={filterValues} draft={editing}
             onValue={(id, value) => setFilterValues(current => {
               const next = { ...current }
               if (value) next[id] = value; else delete next[id]
               return next
             })}
-            readOnly={!canInteract && !editing} canEdit={canEdit && editing} saving={status === 'saving'} selected={selected} chartOf={chartOf}
-            apply={changes => void apply(changes)} onEditFilters={openFilters} onClose={() => setDock(null)} />
-            : <ParametersPane definition={definition} page={page} saving={status === 'saving'} apply={changes => void apply(changes)}
+            readOnly={!canInteract && !editing} canEdit={canEdit} editing={editing} saving={status === 'saving'} chartOf={chartOf}
+            selected={editing ? selected : crossFilters[crossFilters.length - 1]?.source_widget_id ?? null}
+            apply={changes => void apply(changes)} onClose={() => setDock(null)} />
+            : <ParametersPane definition={definition} page={page} chartOf={chartOf} saving={status === 'saving'} apply={changes => void apply(changes)}
               onOpenPage={id => { setPageId(id); clearSelection() }} onClose={() => setDock(null)} />}
-        </div>}
+        </SidePane>}
       </div>}
     {calcFor && calcDataset && <CalculatedFieldDialog open onOpenChange={open => { if (!open) setCalcFor(null) }}
       context={{ dashboard_id: dashboardId, revision, draft: true }}
@@ -1186,7 +1297,20 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
       }} />
     <TextDialog open={textOpen} onOpenChange={open => { setTextOpen(open); if (!open) setTextAt(null) }} onAdd={addText} />
   </div>
+  {/* D4, D14, D15, D18: a right pane runs the full height of the surface, beside the header, toolbar and page. */}
+  <div ref={setRightSlot} className='flex min-h-0 shrink-0 empty:hidden' />
+  </div>
   </CalculationScopeProvider>
+}
+
+/**
+ * A right pane. With a slot it docks beside the editor column at the surface's full height
+ * (D4, D14, D15, D18); without one it floats over the canvas on a narrow editor.
+ */
+function SidePane({ slot, classes, children }: { slot: HTMLDivElement | null; classes: string; children: React.ReactNode }) {
+  return slot
+    ? createPortal(<div className={cn('flex min-h-0 shrink-0 border-l border-border bg-surface', classes)}>{children}</div>, slot)
+    : <div className={cn('absolute inset-y-0 right-0 z-20 flex min-h-0 border-l border-border bg-surface shadow-xl', classes)}>{children}</div>
 }
 
 function TextDialog({ open, onOpenChange, onAdd }: { open: boolean; onOpenChange: (open: boolean) => void; onAdd: (text: string, style: 'title' | 'body') => void }) {

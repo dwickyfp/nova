@@ -354,7 +354,7 @@ export function DocEditor(props: Props) {
       event.preventDefault();
       const joinAt = plain(prev.spans).length;
       void send([
-        { op: "set", path: pointer("blocks", i - 1, "spans"), value: [...prev.spans, ...liveSpans(block)].filter((s, k, all) => s.text || all.length === 1) },
+        { op: "set", path: pointer("blocks", i - 1, "spans"), value: [...prev.spans, ...liveSpans(block)].filter((s, _k, all) => s.text || all.length === 1) },
         { op: "remove", path: pointer("blocks", i) },
       ], "Text", "Joined paragraphs", { block: prev.block_id, at: joinAt });
     }

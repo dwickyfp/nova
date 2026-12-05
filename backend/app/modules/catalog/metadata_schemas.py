@@ -96,6 +96,8 @@ class SecurableSummary(BaseModel):
     owner_name: str | None = None
     owner_type: str | None = None
     classification: str | None = None
+    # When the classification last changed (migration 0071); None when unknown.
+    classified_at: datetime | None = None
     tags: list[Tag] = Field(default_factory=list)
 
 

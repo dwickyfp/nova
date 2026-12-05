@@ -18,6 +18,8 @@ type PageHeaderProps = Omit<React.ComponentProps<'div'>, 'title'> & {
 // description, and the actions on the right. Gap 10, vertically centred.
 // The design's header ends 14 px below and the body starts 4 px further,
 // so 2 px of bottom padding turns a page's 16 px gap into the 18 it draws.
+// Inside the layout <Header> that header's 14 px bottom padding and the body's
+// 4 px top padding already make the 18, so the extra 2 px is dropped there.
 function PageHeader({
   title,
   description,
@@ -33,7 +35,7 @@ function PageHeader({
     <div
       data-slot='page-header'
       className={cn(
-        'flex flex-col gap-2.5 pb-0.5 sm:flex-row sm:items-center sm:justify-between',
+        'flex flex-col gap-2.5 pb-0.5 [header>&]:pb-0 sm:flex-row sm:items-center sm:justify-between',
         className
       )}
       {...props}

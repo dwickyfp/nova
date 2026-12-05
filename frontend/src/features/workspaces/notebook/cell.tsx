@@ -18,7 +18,7 @@ import {
   Plus,
   Trash2,
   X,
-} from "lucide-react";
+} from "./icons";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/features/assistant/markdown";
 import {
@@ -288,7 +288,7 @@ export const NotebookCellView = memo(function NotebookCellView({
   // them on hover or focus, so their status sits at the right edge.
   const reveal =
     !active &&
-    "hidden group-hover/cell:inline-flex group-focus-within/cell:inline-flex data-[state=open]:inline-flex";
+    "-my-px hidden group-hover/cell:inline-flex group-focus-within/cell:inline-flex data-[state=open]:inline-flex";
 
   return (
     <div
@@ -344,11 +344,10 @@ export const NotebookCellView = memo(function NotebookCellView({
 
       <div
         className={cn(
-          // Frame 03 nbCell: padding 6 8 8 8, gap 6, radius 10; the active cell
-          // has a lake edge and a 3 px lake ring at 10%. The frame draws its
-          // stroke inside that padding, so the 1 px border comes off it here.
+          // Frame 03 nbCell: padding 6 8 8 8 inside the 1 px border, gap 6,
+          // radius 10; the active cell has a lake edge and a 3 px lake ring at 10%.
           "@container/cellbody relative flex min-w-0 flex-col gap-1.5 rounded-lg border",
-          executable || editing ? "bg-surface px-[7px] pt-[5px] pb-[7px]" : "px-[11px] py-[5px]",
+          executable || editing ? "bg-surface px-2 pt-1.5 pb-2" : "px-[11px] py-[5px]",
           // Frame 03: the document heading starts at the top of the page.
           heading && "pt-0",
           active
@@ -371,7 +370,9 @@ export const NotebookCellView = memo(function NotebookCellView({
       >
         <div
           className={cn(
-            "relative flex min-h-[22px] min-w-0 flex-wrap items-center gap-x-1.5 px-0.5",
+            // Frame 03: the header hugs its 20 px controls, 22 on the active cell
+            // with its icon buttons.
+            "relative flex min-h-5 min-w-0 flex-wrap items-center gap-x-1.5 px-0.5",
             !executable && !editing && !active && "absolute top-1 right-1 z-10 opacity-0 group-hover/cell:opacity-100 focus-within:opacity-100",
             !executable && !editing && active && "absolute top-1 right-1 z-10",
           )}
@@ -475,7 +476,8 @@ export const NotebookCellView = memo(function NotebookCellView({
                     <Ellipsis />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" sideOffset={6} className="w-[230px]">
+                {/* Frame 03a places the menu at x 984, y 466: 13 px in from the ⋯ and 1 px under it. */}
+                <DropdownMenuContent align="end" alignOffset={13} sideOffset={1} className="w-[230px]">
                   {executable ? (
                     <>
                       <DropdownMenuItem disabled={!canRun || running} onSelect={() => onCommand(cell.id, "run")}>
@@ -552,7 +554,7 @@ export const NotebookCellView = memo(function NotebookCellView({
               <span
                 aria-hidden
                 className={cn(
-                  "pointer-events-none absolute top-1 bottom-1 left-[33px] z-20 w-0.5",
+                  "pointer-events-none absolute top-1.5 bottom-1.5 left-[44px] z-20 w-0.5",
                   running
                     ? "bg-lake"
                     : stale && run

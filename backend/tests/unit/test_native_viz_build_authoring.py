@@ -277,3 +277,34 @@ def test_dashboard_save_checks_formulas_and_the_fields_charts_use():
     with pytest.raises(ValueError, match="Calculated field is invalid"):
         validate_dashboard_calculations(
             DashboardDefinition.model_validate(broken), datasets, good)
+
+
+NUSA = {"name": "Nusa Retail", "series": ["#1A66CC", "#F59E0B", "#0EA5B7"], "page": "#F5F6F8",
+        "card_border": "#E6E8EC", "warning": "#F59E0B"}
+
+
+def test_a_report_theme_is_set_and_cleared_as_an_operation_and_absent_keeps_the_bytes():
+    document = DashboardDefinition.model_validate(golden())
+    assert "theme" not in document.model_dump(mode="json")
+    themed = apply_operation(document, operation({"op": "theme.set", "theme": NUSA}))
+    assert themed.theme is not None and themed.theme.name == "Nusa Retail"
+    assert themed.model_dump(mode="json")["theme"]["card_border"] == "#E6E8EC"
+    cleared = apply_operation(themed, operation({"op": "theme.set", "theme": None}))
+    assert cleared.theme is None
+    assert cleared.model_dump(mode="json") == document.model_dump(mode="json")
+
+
+@pytest.mark.parametrize("bad", [
+    {**NUSA, "series": []},
+    {**NUSA, "series": ["#1A66CC"] * 10},
+    {**NUSA, "page": "blue"},
+    {**NUSA, "card_border": "#E6E8E"},
+    {**NUSA, "name": ""},
+    {**NUSA, "extra": 1},
+])
+def test_a_report_theme_refuses_what_is_not_a_brand_colour(bad):
+    with pytest.raises(ValidationError):
+        apply_operation(
+            DashboardDefinition.model_validate(golden()),
+            operation({"op": "theme.set", "theme": bad}),
+        )

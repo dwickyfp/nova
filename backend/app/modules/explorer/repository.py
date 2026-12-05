@@ -104,6 +104,29 @@ class CallerMetadata:
             if not str(row[0]).startswith("__nova_stream_")
         }
 
+    async def snapshots(
+        self, catalog: str, database: str, table: str, limit: int = 200
+    ) -> list[tuple] | None:
+        """The table's Iceberg snapshot log, newest first, as the caller reads it.
+
+        ``None`` when the engine has no snapshot table for this relation (a
+        native table, or an engine without Iceberg metadata tables) or refuses
+        it; the caller then sees "no load history" rather than an error.
+        """
+        catalog = check_identifier(catalog, field="catalog")
+        database = check_identifier(database, field="database")
+        table = check_identifier(table, field="table")
+        try:
+            await self._cursor.execute(
+                f"SELECT committed_at, operation, summary FROM "
+                f"`{catalog}`.`{database}`.`{table}$snapshots` "
+                f"ORDER BY committed_at DESC LIMIT {int(limit)}"
+            )
+            return list(await self._cursor.fetchall())
+        except Exception as exc:  # noqa: BLE001 - no snapshot table: no history
+            log.info("Caller snapshot log unavailable: %s", exc)
+            return None
+
     async def function_names(self, database: str) -> set[str]:
         database = check_identifier(database, field="database")
         rows = await self._rows(f"SHOW FULL FUNCTIONS FROM `{database}`")

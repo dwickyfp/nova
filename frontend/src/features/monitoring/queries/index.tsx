@@ -38,10 +38,15 @@ const TABS: { value: QueryTab; label: string }[] = [
  */
 export function MonitoringQueries({
   tab,
+  table,
   onTabChange,
+  onTableClear,
 }: {
   tab: QueryTab
+  /** database.table: History keeps the statements naming it. */
+  table?: string
   onTabChange: (tab: QueryTab) => void
+  onTableClear?: () => void
 }) {
   // Shares the Running now view's cache, so the count fetches only while that tab is open.
   const running = useQuery({
@@ -77,7 +82,7 @@ export function MonitoringQueries({
             <MonitoringActiveQueries embedded />
           </TabsContent>
           <TabsContent value='history' className='mt-0 min-w-0'>
-            <MonitoringQueryHistory embedded />
+            <MonitoringQueryHistory embedded table={table} onTableClear={onTableClear} />
           </TabsContent>
           <TabsContent value='cost' className='mt-0 min-w-0'>
             <MonitoringQueryCost embedded />

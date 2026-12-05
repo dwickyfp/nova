@@ -4,7 +4,7 @@ import { FileCode, Layers, LayoutDashboard, MessageSquare, NotebookPen } from "l
 import { agentsApi } from "@/features/agents/api";
 import { semanticViewsApi } from "@/features/intelligence/semantic-views-api";
 import { useDashboards } from "@/features/native-dataviz/dashboard/hooks";
-import { formatRelativeTime, toTime, workspaceEntryType, type WorkspaceTreeResponse } from "./home-data";
+import { formatCount, formatRelativeTime, toTime, workspaceEntryType, type WorkspaceTreeResponse } from "./home-data";
 import type { Pin as PinRef } from "./home-api";
 
 export type PinTone = "lake" | "green" | "amber" | "teal";
@@ -13,7 +13,10 @@ export type PinTone = "lake" | "green" | "amber" | "teal";
 export type Pinnable = {
   ref: PinRef;
   title: string;
+  /** Pinned card caption (frame 01): kind and what changed. */
   caption: string;
+  /** Pin picker caption (frame 01e): kind and where it lives. */
+  pickerCaption: string;
   icon: typeof FileCode;
   tone: PinTone;
   to: string;
@@ -21,6 +24,13 @@ export type Pinnable = {
   sortTime: number;
   section: "recent" | "agents";
 };
+
+/** "SQL file · Sales": the kind and the file's own folder. */
+function folderCaption(kind: string, path: string | null | undefined): string {
+  const parts = (path ?? "").split("/").map((part) => part.trim()).filter(Boolean);
+  const folder = parts[parts.length - 1];
+  return folder ? `${kind} · ${folder}` : kind;
+}
 
 /**
  * Everything the caller may pin, from the owners that already govern it:
@@ -47,6 +57,7 @@ export function usePinnables(workspace: WorkspaceTreeResponse | undefined) {
         ref: { kind: "file", id: entry.id },
         title: entry.name,
         caption: `${notebook ? "Notebook" : "Workspace"} · edited ${formatRelativeTime(edited, now)}`,
+        pickerCaption: folderCaption(notebook ? "Notebook" : "SQL file", entry.path),
         icon: notebook ? NotebookPen : FileCode,
         tone: "lake",
         to: "/workspaces",
@@ -59,7 +70,8 @@ export function usePinnables(workspace: WorkspaceTreeResponse | undefined) {
       items.push({
         ref: { kind: "dashboard", id: entry.resource_id },
         title: entry.title,
-        caption: `Dashboard · ${entry.space.name}`,
+        caption: withCount("Dashboard", entry.widget_count, "widget", entry.space.name),
+        pickerCaption: withCount("Dashboard", entry.widget_count, "widget", entry.space.name),
         icon: LayoutDashboard,
         tone: "teal",
         to: "/studio",
@@ -72,7 +84,8 @@ export function usePinnables(workspace: WorkspaceTreeResponse | undefined) {
       items.push({
         ref: { kind: "agent", id: agent.agent_id },
         title: agent.name,
-        caption: "Agent",
+        caption: withCount("Agent", agent.question_count, "question"),
+        pickerCaption: withCount("Agent", agent.question_count, "question"),
         icon: MessageSquare,
         tone: "amber",
         to: "/studio",
@@ -85,7 +98,8 @@ export function usePinnables(workspace: WorkspaceTreeResponse | undefined) {
       items.push({
         ref: { kind: "semantic_view", id: view.id },
         title: view.name,
-        caption: "Semantic view",
+        caption: withCount("Semantic view", view.metric_count, "metric"),
+        pickerCaption: withCount("Semantic view", view.metric_count, "metric", view.database_name),
         icon: Layers,
         tone: "green",
         to: `/semantic-views/${encodeURIComponent(view.id)}`,
@@ -100,3 +114,8 @@ export function usePinnables(workspace: WorkspaceTreeResponse | undefined) {
   }, [agents.data, agents.isLoading, dashboards.entries, dashboards.pending, views.data, views.isLoading, workspace]);
 }
 
+/** "Dashboard · 14 widgets"; without a count, the fallback place or the kind alone. */
+function withCount(kind: string, count: number | null | undefined, noun: string, fallback?: string): string {
+  if (typeof count === "number") return `${kind} · ${formatCount(count)} ${noun}${count === 1 ? "" : "s"}`;
+  return fallback ? `${kind} · ${fallback}` : kind;
+}

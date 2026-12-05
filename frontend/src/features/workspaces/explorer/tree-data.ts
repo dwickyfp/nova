@@ -18,9 +18,17 @@ export function filterEntries(entries: WorkspaceEntry[], search: string): Worksp
   return entries.filter((entry) => keep.has(entry.path));
 }
 
-/** The direct children of a folder ("" is the top level): folders first, then by name. */
-export function childrenOf(entries: WorkspaceEntry[], parentPath: string): WorkspaceEntry[] {
-  return entries
+/**
+ * The direct children of a folder ("" is the top level): folders first, then by
+ * name, unless the person arranged them (`order`, a list of entry ids). Entries
+ * the order does not list follow it in the default order.
+ */
+export function childrenOf(
+  entries: WorkspaceEntry[],
+  parentPath: string,
+  order?: readonly string[],
+): WorkspaceEntry[] {
+  const sorted = entries
     .filter((entry) => entry.parent_path === parentPath)
     .sort((a, b) =>
       a.entry_type === b.entry_type
@@ -29,6 +37,13 @@ export function childrenOf(entries: WorkspaceEntry[], parentPath: string): Works
           ? -1
           : 1,
     );
+  if (!order?.length) return sorted;
+  const rank = new Map(order.map((id, index) => [id, index]));
+  const place = (entry: WorkspaceEntry, index: number) => rank.get(entry.id) ?? order.length + index;
+  return sorted
+    .map((entry, index) => ({ entry, at: place(entry, index) }))
+    .sort((a, b) => a.at - b.at)
+    .map(({ entry }) => entry);
 }
 
 /** An entry and everything under it (what a delete removes). */

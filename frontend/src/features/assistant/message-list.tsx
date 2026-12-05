@@ -158,7 +158,7 @@ function MessageBubble({
           </div>
         ) : null}
         {text ? (
-          <div className="max-w-[80%] min-w-0 rounded-xl bg-muted px-3 py-2 type-body whitespace-pre-wrap break-words text-foreground">
+          <div data-slot="user-bubble" className="max-w-[80%] min-w-0 rounded-xl bg-muted px-3 py-2 type-body whitespace-pre-wrap break-words text-foreground">
             {text}
           </div>
         ) : null}

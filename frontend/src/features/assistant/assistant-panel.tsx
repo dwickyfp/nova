@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ShieldCheck, SquarePen, X } from "lucide-react";
+import { Check, GitCompare, MessageSquare, Plus, ShieldCheck, SquarePen, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -9,8 +9,8 @@ import {
 } from "@/components/ui/tooltip";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import type { SelectedModel } from "./assistant-provider";
-import { ASSISTANT_DEFAULT_WIDTH } from "./assistant-panel-state";
+import type { AssistantFileChange, SelectedModel } from "./assistant-provider";
+import { ASSISTANT_DEFAULT_WIDTH, ASSISTANT_FILE_REVIEW_WIDTH } from "./assistant-panel-state";
 import { AssistantComposer } from "./assistant-composer";
 import { AssistantEmptyState } from "./assistant-empty-state";
 import { MessageList } from "./message-list";
@@ -71,6 +71,12 @@ export type AssistantPanelProps = {
   onRemoveAttachment?: (id: string) => void;
   /** Label shown at the left of the header (workspace file, or the default). */
   title?: string;
+  /**
+   * Set while Astro sits beside an open workspace file (02b): the header says
+   * it sees the file, questions are lake bubbles, a proposed change shows as a
+   * card and the composer is one row. Other pages keep the A1 panel.
+   */
+  fileReview?: { change: AssistantFileChange | null };
   /** Name the empty state's greeting addresses. */
   userName?: string | null;
   /** Role Astro answers as, named in the welcome. */
@@ -111,6 +117,7 @@ function AssistantBody({
   onFixWithNeva,
   activeRole,
   title,
+  fileReview,
 }: AssistantPanelProps & { onViewAllChats?: () => void }) {
   const hasTranscript = Boolean(children) || Boolean(messages?.length);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -153,7 +160,14 @@ function AssistantBody({
         // pin Recent chats to the bottom (A1).
         className="h-0 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!flex [&_[data-slot=scroll-area-viewport]>div]:min-h-full [&_[data-slot=scroll-area-viewport]>div]:flex-col"
       >
-        <div className="flex w-0 min-w-full flex-1 flex-col px-3.5 pt-3.5 pb-2">
+        <div
+          data-file-review={fileReview ? "" : undefined}
+          className={cn(
+            "flex w-0 min-w-full flex-1 flex-col px-3.5 pt-3.5 pb-2",
+            fileReview &&
+              "gap-3 [&_[data-slot=user-bubble]]:max-w-[200px] [&_[data-slot=user-bubble]]:rounded-(--radius-card) [&_[data-slot=user-bubble]]:bg-lake [&_[data-slot=user-bubble]]:px-2.5 [&_[data-slot=user-bubble]]:py-[7px] [&_[data-slot=user-bubble]]:text-[var(--text-inverse)]",
+          )}
+        >
           {hasOlderMessages && !loadingThread ? (
             <Button type="button" variant="ghost" size="sm" className="mb-3 self-center max-sm:h-11"
               disabled={loadingOlderMessages || streaming} onClick={async () => {
@@ -199,9 +213,13 @@ function AssistantBody({
               />
             )))
           )}
+          {fileReview?.change && !loadingThread ? (
+            <FileChangeCard change={fileReview.change} busy={streaming} />
+          ) : null}
         </div>
       </ScrollArea>
       <AssistantComposer
+        compact={Boolean(fileReview)}
         onSendMessage={onSendMessage}
         streaming={streaming}
         onStop={onStop}
@@ -211,12 +229,43 @@ function AssistantBody({
         attachments={attachments}
         onRemoveAttachment={onRemoveAttachment}
         placeholder={
-          title
-            ? "Ask about this file, your data or SQL"
-            : "Ask about this page, your data or SQL"
+          fileReview
+            ? "Ask about this file"
+            : title
+              ? "Ask about this file, your data or SQL"
+              : "Ask about this page, your data or SQL"
         }
       />
     </div>
+  );
+}
+
+/**
+ * 02b change card: the file Astro changed with its line counts, and Reject or
+ * Accept, which do what the editor's review bar does for every change.
+ */
+function FileChangeCard({ change, busy }: { change: AssistantFileChange; busy?: boolean }) {
+  return (
+    <section
+      aria-label={`Astro's changes to ${change.fileName}`}
+      className="flex flex-col gap-2 rounded-(--radius-card) border border-border bg-surface px-3 py-2.5"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <GitCompare aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate type-body-medium text-foreground">{change.fileName}</span>
+        <span className="shrink-0 type-caption text-status-success tabular-nums">+{change.added}</span>
+        <span className="shrink-0 type-caption text-status-danger tabular-nums">−{change.removed}</span>
+      </div>
+      <div className="flex gap-1.5">
+        <Button type="button" variant="secondary" size="sm" className="max-sm:h-11" disabled={busy} onClick={change.onReject}>
+          Reject
+        </Button>
+        <Button type="button" size="sm" className="max-sm:h-11" disabled={busy} onClick={change.onAccept}>
+          <Check aria-hidden="true" />
+          Accept
+        </Button>
+      </div>
+    </section>
   );
 }
 
@@ -347,6 +396,54 @@ function AssistantHeader({
   );
 }
 
+/**
+ * 02b header beside a workspace file: 50 high, padding 0 12 0 16, the lake
+ * message tile, "Sees this file · as ROLE" over "Astro", then History, New
+ * chat and Close.
+ */
+/** Frame 02b: the tile, "Sees this file · as ROLE", New chat and Close; past chats stay in the full panel. */
+function FileReviewHeader({
+  role,
+  onClose,
+  onNewChat,
+  busy,
+}: {
+  role?: string | null;
+  onClose: () => void;
+  onNewChat?: () => void;
+  busy?: boolean;
+}) {
+  return (
+    <div
+      data-slot="assistant-header"
+      className="flex h-[50px] shrink-0 items-center gap-2 border-b border-border ps-4 pe-3"
+    >
+      <span
+        aria-hidden="true"
+        className="grid size-7 shrink-0 place-items-center rounded-[8px] bg-tile-lake-bg text-tile-lake"
+      >
+        <MessageSquare className="size-4" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <p className="truncate type-caption text-muted-foreground">
+          {role ? `Sees this file · as ${role}` : "Sees this file"}
+        </p>
+        <h2 className="truncate type-body-medium text-foreground">Astro</h2>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        {onNewChat ? (
+          <HeaderButton label="New chat" onClick={onNewChat} disabled={busy}>
+            <Plus aria-hidden="true" />
+          </HeaderButton>
+        ) : null}
+        <HeaderButton label="Close assistant" onClick={onClose}>
+          <X aria-hidden="true" />
+        </HeaderButton>
+      </div>
+    </div>
+  );
+}
+
 export function AssistantPanel(props: AssistantPanelProps) {
   const { open, onOpenChange } = props;
   const isNarrow = useIsNarrowForAssistant();
@@ -356,7 +453,14 @@ export function AssistantPanel(props: AssistantPanelProps) {
   const [previewWidth, setPreviewWidth] = useState<number | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
 
-  const header = (
+  const header = props.fileReview ? (
+    <FileReviewHeader
+      role={props.activeContext?.role ?? props.activeRole}
+      onClose={() => onOpenChange(false)}
+      onNewChat={props.onNewChat}
+      busy={busy}
+    />
+  ) : (
     <AssistantHeader
       onClose={() => onOpenChange(false)}
       onNewChat={props.onNewChat}
@@ -390,7 +494,11 @@ export function AssistantPanel(props: AssistantPanelProps) {
     );
   }
 
-  const committedWidth = props.width ?? ASSISTANT_DEFAULT_WIDTH;
+  // Beside a file under review (02b) the panel opens 300 px wide until it is resized.
+  const committedWidth =
+    props.fileReview && (props.width ?? ASSISTANT_DEFAULT_WIDTH) === ASSISTANT_DEFAULT_WIDTH
+      ? ASSISTANT_FILE_REVIEW_WIDTH
+      : (props.width ?? ASSISTANT_DEFAULT_WIDTH);
   const width = previewWidth ?? committedWidth;
   const displayWidth = open ? width : 0;
   const dragging = previewWidth !== null;

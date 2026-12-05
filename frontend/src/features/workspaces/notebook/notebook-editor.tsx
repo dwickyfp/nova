@@ -35,8 +35,8 @@ import {
   Type,
   Variable,
   X,
-} from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+} from "./icons";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { formatDistanceToNowStrict } from "date-fns";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -56,17 +56,20 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
-import { apiBase, authHeaders } from "@/lib/api-client";
+import { api, apiBase, authHeaders } from "@/lib/api-client";
 import { AddToDatavizButton } from "@/features/studio/dataviz/add-to-dataviz";
 import { cn } from "@/lib/utils";
 import { RewriteReview } from "../rewrite-review";
 import { notebookApi } from "./api";
-import { cellForFile, columnKind, isLive, NOVA_TABLE_MIME } from "./helpers";
+import { cellForFile, columnKind, controlOwnsKey, isLive, NOVA_TABLE_MIME } from "./helpers";
 import { notebookHtml, notebookTaskSql } from "./export";
 import { ShareDialog } from "../explorer/share-dialog";
 import { workspaceApi } from "../explorer/api";
@@ -367,6 +370,9 @@ export function NotebookEditor({
         return;
       }
       if (meta || event.altKey) return;
+      // Plain keys on a button or link (cell actions, the insert row, the
+      // outline) belong to that control: Enter there must not open the editor.
+      if (controlOwnsKey(target, event.currentTarget)) return;
       if (event.key === "Enter" && cell) {
         event.preventDefault();
         setEditing(true);
@@ -704,11 +710,12 @@ export function NotebookEditor({
 
   return (
     <div className="@container/editor relative flex min-h-0 flex-1 flex-col">
-      {/* Frame 03 toolbar: 38 high, padding 0 8 0 10, gap 6. */}
+      {/* Frame 03 toolbar: 38 high, padding 0 8 0 10, gap 6. The divider under it
+          belongs to the notebook area, drawn inside its top padding. */}
       <div
         role="toolbar"
         aria-label="Notebook toolbar"
-        className="flex h-[38px] shrink-0 items-center gap-1.5 border-b border-divider pr-2 pl-2.5"
+        className="flex h-[38px] shrink-0 items-center gap-1.5 pr-2 pl-2.5"
       >
         <RuntimeControl
           notebookId={notebookId}
@@ -731,7 +738,7 @@ export function NotebookEditor({
           aria-pressed={panel === "packages"}
           onClick={() => setPanel((current) => (current === "packages" ? null : "packages"))}
         >
-          <Boxes className="size-3.5 text-muted-foreground" />
+          <Boxes className="size-3 text-muted-foreground" />
           <span className="hidden @2xl/editor:inline">Packages</span>
           <ChevronDown className="size-[11px] text-muted-foreground" />
         </button>
@@ -768,6 +775,11 @@ export function NotebookEditor({
               <RoleMenuItems />
             </DropdownMenuContent>
           </DropdownMenu>
+          <DatabasePicker
+            value={model.database}
+            disabled={model.viewOnly}
+            onChange={model.setDatabase}
+          />
           {model.space && model.space.permission === "owner" ? (
             <Button size="sm" variant="secondary" onClick={() => setShareOpen(true)}>
               Share
@@ -794,7 +806,8 @@ export function NotebookEditor({
                 <Ellipsis />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" sideOffset={6} className="w-[230px]">
+            {/* Frame 03d places the menu at x 1194, y 124. */}
+            <DropdownMenuContent align="end" alignOffset={-1} sideOffset={5} className="w-[230px]">
               <DropdownMenuItem disabled={!canRun || !cells.length} onSelect={() => void runCells("all")}>
                 <Play />
                 Run all
@@ -848,7 +861,7 @@ export function NotebookEditor({
       </div>
 
       {model.saveState === "conflict" ? (
-        <div role="alert" className="flex items-center gap-3 border-b border-warning/30 bg-warning/10 px-4 py-2 type-body text-warning-strong">
+        <div role="alert" className="flex items-center gap-3 border-t border-warning/30 bg-warning/10 px-4 py-2 type-body text-warning-strong">
           This notebook changed in another tab. Your last edits were not saved.
           <Button size="sm" variant="outline" className="ml-auto" onClick={() => void model.reload()}>
             <RotateCcw className="size-4" />
@@ -857,12 +870,12 @@ export function NotebookEditor({
         </div>
       ) : null}
       {runtime.status === "LOST" ? (
-        <div role="alert" className="border-b border-destructive/25 bg-destructive/5 px-4 py-2 type-body text-destructive">
+        <div role="alert" className="border-t border-destructive/25 bg-destructive/5 px-4 py-2 type-body text-destructive">
           The runtime stopped. Files are saved, but variables have to be computed again.
         </div>
       ) : null}
 
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 border-t border-divider">
         <div
           ref={containerRef}
           tabIndex={0}
@@ -886,7 +899,7 @@ export function NotebookEditor({
             dropActive && "bg-subtle",
           )}
         >
-          <div className="mx-auto flex w-full max-w-[780px] flex-col gap-0 px-5 pt-[18px] pb-10">
+          <div className="mx-auto flex w-full max-w-[780px] flex-col gap-0 px-5 pt-[17px] pb-10">
             {cells.length === 0 ? (
               <EmptyState
                 title="Start an analysis"
@@ -972,7 +985,7 @@ export function NotebookEditor({
           </div>
         </div>
         {!panel && cells.length ? (
-          <nav aria-label="Outline" className="hidden w-[168px] shrink-0 flex-col gap-0.5 overflow-y-auto border-l border-divider px-3 py-[18px] @4xl/editor:flex">
+          <nav aria-label="Outline" className="hidden w-[168px] shrink-0 flex-col gap-0.5 overflow-y-auto border-l border-divider pt-[17px] pr-3 pb-[18px] pl-[11px] @4xl/editor:flex">
             <span className="mb-2 type-caption text-muted-foreground">Outline</span>
             {outline.map((item) => (
               <button
@@ -1039,10 +1052,20 @@ export function NotebookEditor({
           <PanelBottom />
         </Button>
         <span className="flex-1" />
-        <span className="min-w-0 truncate pr-1.5 type-caption text-muted-foreground tabular-nums">
-          {codeCells} {codeCells === 1 ? "cell" : "cells"}
-          {runningCount ? ` · ${runningCount} running` : ""}
-          {metrics ? ` · CPU ${Math.round(metrics.cpu)}% · MEM ${memoryLabel(metrics.used)}` : ""}
+        {/* Frame 03: separate Caption texts 4 px apart, then the keyboard button. */}
+        <span className="flex min-w-0 items-center gap-1 truncate pr-[9px] type-caption text-muted-foreground tabular-nums">
+          <span className="truncate">
+            {codeCells} {codeCells === 1 ? "cell" : "cells"}
+            {runningCount ? ` · ${runningCount} running` : ""}
+          </span>
+          {metrics ? (
+            <>
+              <span aria-hidden>·</span>
+              <span className="shrink-0">CPU {Math.round(metrics.cpu)}%</span>
+              <span aria-hidden>·</span>
+              <span className="shrink-0">MEM {memoryLabel(metrics.used)}</span>
+            </>
+          ) : null}
         </span>
         <Button
           size="icon-sm"
@@ -1207,7 +1230,7 @@ function InsertBar({
                   key={label}
                   className="flex h-[22px] items-center gap-1 rounded-[7px] pr-2 pl-1.5 type-caption-medium text-ink-secondary hover:bg-muted hover:text-foreground"
                 >
-                  <Icon className="size-3" />
+                  <Icon className="size-4" />
                   {label}
                 </span>
               ))}
@@ -1361,5 +1384,70 @@ function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
         </dl>
       </DialogContent>
     </Dialog>
+  );
+}
+
+const NO_DATABASE = "";
+
+/**
+ * The notebook's database: SQL cells and Python's `db` look up a table named
+ * without a database there, after the runtime's own tables. It lists the
+ * databases the active role sees, from the same list as the SQL editor.
+ */
+function DatabasePicker({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: string | null;
+  disabled: boolean;
+  onChange: (database: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const databases = useQuery<{ databases: Array<{ name: string }> }>({
+    queryKey: ["object-databases"],
+    queryFn: () => api.get<{ databases: Array<{ name: string }> }>("/objects/databases"),
+    enabled: open,
+  });
+  const names = (databases.data?.databases ?? []).map((item) => item.name);
+  if (value && databases.data && !names.includes(value)) names.unshift(value);
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild disabled={disabled}>
+        <button
+          type="button"
+          aria-label={`Database: ${value ?? "None"}`}
+          title="Tables named without a database are looked up here"
+          className="hidden h-6 shrink-0 items-center gap-[5px] rounded-sm px-1.5 type-caption text-ink-secondary outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 data-[state=open]:bg-muted @3xl/editor:flex"
+        >
+          <Database aria-hidden className="size-3 text-muted-foreground" />
+          <span className="max-w-40 truncate">{value ?? "No database"}</span>
+          <ChevronDown aria-hidden className="size-[11px] text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" sideOffset={6} className="max-h-80 w-60 overflow-y-auto">
+        <DropdownMenuLabel className="type-caption font-normal text-muted-foreground">
+          Look up tables without a database in
+        </DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={value ?? NO_DATABASE}
+          onValueChange={(next) => onChange(next === NO_DATABASE ? null : next)}
+        >
+          {databases.isLoading ? (
+            <DropdownMenuItem disabled>Loading databases…</DropdownMenuItem>
+          ) : databases.isError ? (
+            <DropdownMenuItem disabled>Databases could not be listed</DropdownMenuItem>
+          ) : (
+            names.map((name) => (
+              <DropdownMenuRadioItem key={name} value={name}>
+                <span className="truncate">{name}</span>
+              </DropdownMenuRadioItem>
+            ))
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuRadioItem value={NO_DATABASE}>No database</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

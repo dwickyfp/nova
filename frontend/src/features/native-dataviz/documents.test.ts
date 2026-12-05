@@ -48,8 +48,11 @@ describe('native document transport', () => {
           canvas: { size: '16:9', width: 1280, height: 720, fit: 'page', background: null,
             grid: { columns: 12, gutter: 16, margin: 24, baseline: 8, show: true, snap: true, snap_to_elements: true } } })),
       } }
+    // The contract fills the schema-3 defaults that a stored revision leaves out.
+    const parsed = { ...snapshot, definition: { ...snapshot.definition, calculations: [], parameters: [], theme: null,
+      pages: snapshot.definition.pages.map(item => ({ ...item, kind: 'report' })) } }
     fetchMock.mockResolvedValueOnce(response(snapshot))
-    await expect(client().read('dashboards', id(1), { draft: true, revision: 2 })).resolves.toEqual(snapshot)
+    await expect(client().read('dashboards', id(1), { draft: true, revision: 2 })).resolves.toEqual(parsed)
     expect(fetchMock.mock.calls[0][0]).toBe(`/api/v1/viz/dashboards/${id(1)}?draft=true&revision=2`)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     fetchMock.mockResolvedValueOnce(response({ ...snapshot, revision: 3 }))
@@ -61,7 +64,7 @@ describe('native document transport', () => {
     dataset_id: id(1),
     source: { ...selection, catalog: 'default_catalog', schema_name: 'default', physical_id: '1061' },
     fields: [{ field_id: id(4), name: 'amount', source_column: 'amount', logical_type: 'decimal',
-      physical_type: 'decimal(38,12)', semantic_role: 'measure', nullable: true, timezone: null, unit: null, currency: null }],
+      physical_type: 'decimal(38,12)', semantic_role: 'measure', nullable: true, semantic: null, timezone: null, unit: null, currency: null }],
     schema_fingerprint: 'a'.repeat(64),
   }
 

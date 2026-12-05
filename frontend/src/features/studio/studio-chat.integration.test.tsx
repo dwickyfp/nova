@@ -689,7 +689,8 @@ describe("studio transcript click-through", () => {
     await userEvent.fill(page.getByRole("textbox", { name: "Message Astro" }), "Top SKUs");
     await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
     await expect.element(page.getByText("Stopped before the answer finished.")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Retry", exact: true }));
+    // L9: a stopped answer offers Continue, which asks the same question again.
+    await userEvent.click(page.getByRole("button", { name: "Continue", exact: true }));
     await expect.element(page.getByText(/Omzet tertinggi/)).toBeVisible();
     const bodies = fetch.mock.calls
       .filter(([url, init]) => String(url).endsWith("/messages") && init?.method === "POST")
@@ -776,7 +777,7 @@ describe("studio transcript click-through", () => {
     );
     await userEvent.fill(
       page.getByRole("textbox", { name: "Message Astro" }),
-      "/",
+      "/create",
     );
     await userEvent.click(
       page.getByRole("option", { name: /^\/create-skill-with-chat/ }),
@@ -918,10 +919,10 @@ describe("studio transcript click-through", () => {
     await page.getByRole("button", { name: "Send" }).click();
 
     await expect.element(textbox).toHaveValue("");
-    // A live run opens onto its steps, so the placeholder row is visible
-    // before the conversation exists.
-    await expect.element(page.getByTestId("process-rail-toggle")).toHaveAttribute("data-state", "open");
-    await expect.element(page.getByText("Starting the agent…")).toBeVisible();
+    // L4: a live run shows its Thinking block at once, before the
+    // conversation exists.
+    await expect.element(page.getByTestId("run-thought")).toHaveTextContent(/Thinking/);
+    await expect.element(page.getByTestId("agent-run-meta")).toHaveTextContent(/Working/);
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/messages"))).toBe(false);
 
     releaseCreate();
@@ -1006,11 +1007,16 @@ describe("studio transcript click-through", () => {
     const rail = page.getByTestId("process-rail-toggle");
     await expect.element(rail).toBeVisible();
     await expect.element(rail).toHaveAttribute("data-state", "closed");
-    await rail.click();
-    await expect.element(rail).toHaveAttribute("data-state", "open");
+    // L5: the settled run folds its calls into one line that names them, and
+    // its reasoning (here, the skill it loaded) into "Thought".
+    await expect.element(rail).toHaveTextContent(/Ran 1 query/);
+    await page.getByTestId("run-thought").getByRole("button").click();
     await expect
       .element(page.getByText("Loaded skill: revenue-playbook"))
       .toBeVisible();
+    await rail.click();
+    await expect.element(rail).toHaveAttribute("data-state", "open");
+    const steps = page.getByRole("list", { name: "Run steps" });
 
     // The statement is behind the step, not behind a second control: opening
     // the step is the reader saying "show me what this did". The disclosure
@@ -1019,23 +1025,20 @@ describe("studio transcript click-through", () => {
     await expect
       .element(page.getByText(/SUM\(total_netto\)/))
       .not.toBeInTheDocument();
-    // The summary names the query too; the step itself is the last match.
-    await page.getByRole("button", { name: /Ran a SQL query/ }).last().click();
+    await steps.getByRole("button", { name: /Query data/ }).click();
     await expect.element(page.getByText(/SUM\(total_netto\)/)).toBeVisible();
 
     // The turn has settled: the tool row and its statement are present, and no
     // step is still spinning. A leftover spinner was the visible symptom of a
     // phase the loop never closed.
-    await expect
-      .element(page.getByText("Ran a SQL query", { exact: false }))
-      .toBeVisible();
+    await expect.element(steps.getByText("Query data")).toBeVisible();
     expect(document.querySelectorAll(".animate-spin")).toHaveLength(0);
 
     // Collapsing the rail hides the work without removing the answer.
     await rail.click();
     await expect.element(rail).toHaveAttribute("data-state", "closed");
     await expect
-      .element(page.getByText("Loaded skill: revenue-playbook"))
+      .element(page.getByRole("list", { name: "Run steps" }))
       .not.toBeInTheDocument();
     await expect.element(page.getByText("Revenue per SKU")).toBeVisible();
 
@@ -1094,7 +1097,8 @@ describe("studio transcript click-through", () => {
 
     // The tool step's detail is what the tool returned, and it is only shown
     // once the step is opened.
-    const toolStep = page.getByRole("button", { name: /Ran a SQL query/ });
+    const steps = page.getByRole("list", { name: "Run steps" });
+    const toolStep = steps.getByRole("button", { name: /Query data/ });
     await expect.element(toolStep).toBeVisible();
     await expect
       .element(page.getByText("1 row returned"))
@@ -1102,13 +1106,11 @@ describe("studio transcript click-through", () => {
     await toolStep.click();
     await expect.element(page.getByText("1 row returned")).toBeVisible();
 
-    // A short factual step has no duplicate disclosure. Only tool evidence or
-    // genuinely additional narration is expandable.
-    const planStep = page.getByRole("button", {
-      name: /Understanding the request and choosing a skill/,
-    });
-    await expect.element(planStep).toBeVisible();
-    await expect.element(planStep).toBeDisabled();
+    // A short factual step has no duplicate disclosure: the plan is a line
+    // of the reasoning, not a control of its own.
+    await expect
+      .element(page.getByRole("button", { name: /Understanding the request and choosing a skill/ }))
+      .not.toBeInTheDocument();
   });
 
   it("offers a reconsider pass that streams as a labelled continuation", async () => {
@@ -1196,17 +1198,14 @@ describe("studio transcript click-through", () => {
     // The live rail folds once the turn settles; open it from there.
     await expect.element(page.getByTestId("process-rail-toggle")).toHaveAttribute("data-state", "closed");
     await page.getByTestId("process-rail-toggle").click();
-    await expect
-      .element(
-        page.getByText("Loaded skill: revenue-playbook", { exact: false }),
-      )
-      .not.toBeInTheDocument();
+    const steps = page.getByRole("list", { name: "Run steps" });
+    await steps.getByRole("button", { name: /Query data/ }).click();
+    await expect.element(page.getByText(/SUM\(total_netto\)/)).toBeVisible();
+    // The recorded reasoning comes back folded; opening it shows its rows.
+    await page.getByTestId("run-thought").getByRole("button").click();
     await expect
       .element(page.getByText("Loading skill: revenue"))
       .toBeVisible();
-    // The summary names the query too; the step itself is the last match.
-    await page.getByRole("button", { name: /Ran a SQL query/ }).last().click();
-    await expect.element(page.getByText(/SUM\(total_netto\)/)).toBeVisible();
 
     await expect.element(page.getByText("Omzet per SKU").first()).toBeVisible();
     await expect

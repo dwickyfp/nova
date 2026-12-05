@@ -19,6 +19,7 @@ from .dashboards import (
     ChartOverrides,
     ChartReference,
     DashboardParameter,
+    DashboardTheme,
     DatasetReference,
     DatumAnchor,
     Element,
@@ -126,6 +127,13 @@ class ParametersReplace(Contract):
 
     op: Literal["parameters.replace"] = "parameters.replace"
     parameters: tuple[DashboardParameter, ...] = Field(max_length=MAX_PARAMETERS)
+
+
+class ThemeSet(Contract):
+    """Set the dashboard's report theme (D3), or clear it to LakeSpace colours."""
+
+    op: Literal["theme.set"] = "theme.set"
+    theme: DashboardTheme | None = None
 
 
 class DatasetsReplace(Contract):
@@ -287,7 +295,7 @@ class PageMobileSet(Contract):
 Change = Annotated[
     LayoutChange | WidgetAdd | WidgetReplace | WidgetRemove | PageAdd | PageRemove
     | PageRename | PageOrder | Rename | FiltersReplace | ActionsReplace | DatasetsReplace
-    | BookmarksReplace | CalculationsReplace | ParametersReplace
+    | BookmarksReplace | CalculationsReplace | ParametersReplace | ThemeSet
     | ElementsAdd | ElementsUpdate | ElementsRemove | ElementsArrange | ElementsReorder
     | ElementsGroup | ElementsUngroup | PageCanvasSet | PageTabOrderSet | PageMobileSet,
     Field(discriminator="op"),

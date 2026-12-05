@@ -87,7 +87,8 @@ describe("NewItemButton", () => {
 
     await userEvent.click(page.getByRole("button", { name: "Add new" }));
     // The personal workspace reads as "My workspace" (frame 02l).
-    await expect.element(page.getByText("In My workspace / reports")).toBeVisible();
+    await expect.element(page.getByTitle("Add a file or folder in My workspace / reports")).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: /^SQL file/ })).toBeVisible();
     await expect.element(page.getByText("Query one or more databases")).toBeVisible();
     await userEvent.click(page.getByRole("menuitem", { name: /^SQL file/ }));
     expect(onSqlFile).toHaveBeenCalledWith(ctrl.place);
@@ -106,7 +107,8 @@ describe("NewItemButton", () => {
     const onSqlFile = vi.fn();
     await render(<NewItemButton controller={ctrl} onSqlFile={onSqlFile} onNotebook={vi.fn()} />);
     await userEvent.click(page.getByRole("button", { name: "Add new" }));
-    await expect.element(page.getByText("In Finance")).toBeVisible();
+    await expect.element(page.getByTitle("Add a file or folder in Finance")).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: /^SQL file/ })).toBeVisible();
     for (const name of [/^SQL file/, /^Notebook/, /^Folder/]) {
       await expect
         .element(page.getByRole("menuitem", { name }))

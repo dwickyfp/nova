@@ -128,8 +128,13 @@ class MonitoringRepository:
         date_from: str | None = None,
         date_to: str | None = None,
         search: str | None = None,
+        relation: tuple[str, str] | None = None,
     ) -> dict:
-        """Paginated query history (event_type='query' only)."""
+        """Paginated query history (event_type='query' only).
+
+        ``relation`` ``(database, table)`` keeps statements naming that table,
+        the rule the Explorer's Insights counts use ("View all").
+        """
         selection = audit_filter(
             event_type="query",
             user_name=user_name or None,
@@ -139,6 +144,7 @@ class MonitoringRepository:
             since=date_from,
             through=date_to,
             sql_contains=search or None,
+            names_relation=relation,
         )
         async with metadata_transaction(actor, read_only=True) as scope:
             reader = AuditReader(scope.connection)

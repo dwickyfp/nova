@@ -8,102 +8,109 @@ Images are in `.lakespace-audit/shots/02-03-home-explorer/` as
 `<frame>-<light|dark>.png`, with `<frame>-<theme>-comp.png` composites
 (design left, built right).
 
-No frame is marked `match`: every built frame still differs from its frame in
-content the backend cannot supply, or in a recorded decision below. Statuses:
-`built` = the frame's structure, states and geometry are in place with only the
-recorded differences; `partial` = parts of the frame are missing;
-`not built` = nothing new for the frame.
+Precision pass (2026-12-05). Each frame was rendered at its size, theme and
+data (clock fixed at 2026-12-05 12:30, mocks copied from the frame), diffed
+pixel by pixel (heatmap threshold 24) and text by text (x, centre y, size,
+weight, line height, tracking, colour; 1 px tolerance). Status is `match`
+(every remaining red area is explained below) or `blocked` (with the reason).
+Remaining red that is the same on every frame: Geist anti-aliasing (FigCraft vs
+Chrome; uppercase runs are 1–2.5 px wider), shell-owned items (bell, account,
+search box offset), and mock names.
 
-## Frames
+## Frames (round 2, 2026-12-05)
 
-| Frame | Final status | Measured (built vs design, 1440×900) | What was built | Images |
-| --- | --- | --- | --- | --- |
-| 01 Home | built | Header 70; metric cards 282×108 at y 127, r12, padding 12 14 8 14; Query volume card 786×266 at y 251; Pinned 360 wide at x 1051, y 251; Recent work title y 546 (design 547); Activity card y 533 (design 533). | Four figures from new `/home/summary`; Customize + New query actions; rows pair Query volume·Pinned and Recent work·Activity; Recent work segments All/Queries/Notebooks/Dashboards; Pinned and Activity from new endpoints. | 01-light/dark, -comp |
-| 01a New menu | built | Menu 236 wide, right-aligned to the button, label Create; items SQL file, Notebook, Dashboard, Task, —, Upload to a stage, Ask Astro. | Added Notebook and Ask Astro. No `⌥N` / `⌘J` hints: no such shortcuts exist, so showing them would mislead (recorded). | 01a-light/dark, -comp |
-| 01b Customize | built | Dialog 460 wide at y 120 (anchored), title/description, six rows 46 high with grip + switch, Metric period pill tabs, footer Reset to default / Cancel / Save. | New `CustomizeHome`; drag or arrow-key reorder; saves `/home/layout`. Sixth row reads "Start with a template" instead of "Astro suggestions" (no suggestion source; recorded). | 01b-light/dark, -comp |
-| 01c Recent work · Queries | built | Columns Query / Run as / Rows / Time / Ran; rows 40. | "Run as" from the new `active_role` on `/query/history` items. | 01c-light/dark, -comp |
-| 01d Metric card menu | built | Menu 210 wide under the ⋯ button; View queries, Open in …, —, Compare with (Yesterday ✓ / Same day last week), —, Hide from Home. | Hide from Home writes `hidden_metrics`. "Add to a dashboard" left out: no path adds a Home figure to a Dataviz dashboard (recorded). "Open in AI Monitoring" is per figure: Monitoring for queries/rows, Tasks for failed tasks, AI Monitoring for tokens. | 01d-light/dark, -comp |
-| 01e Pin an item | built | Popover 320 wide under +, search row 36, Recent / Agents sections, rows 40 with 24 tiles and pin icon (filled when pinned), footer 38 "Only you see your pins ↵ Pin". | `PinPicker` resolves items from their owners (workspace tree, Dataviz dashboards, `/agents`, `/semantic-views`); arrow keys + Enter toggle a pin. | 01e-light/dark, -comp |
-| P1 Phone · Home | partial | 2×2 metric grid and stacked sections at 390. | Shared top bar shows "Home" and the role; the page header still shows the desktop Customize / New query buttons and the desktop metric card; the frame has a compact phone card (no icon, trend under value) and no header buttons. | P1-light/dark, -comp |
-| P1b Phone · Home, scrolled | partial | Same as P1 at scroll 700. | Pinned and Activity stack; same card differences. | P1b-light/dark, -comp |
-| T1 Tablet · Home | partial | 820×1180: 2-column metric grid; sections stack below `lg`. | Frame keeps the 360 side column at tablet width; built stacks it (breakpoint is `lg`). | T1-light/dark, -comp |
-| 04 Table insights | built | Header facts row y 110 (design 113); tabs y 142 (design 148); Insights title y 181 (design 190); cards Classification/Top queries/Top roles/Top people 2-col, Lineage/Storage/Changes 3-col, gap 12. | `InsightsTab` from new `/explorer/databases/{db}/tables/{t}/usage` (audit RLS) + catalog securable/lineage + Access rules. Missing: Owner fact, Popularity bars, "Last classified", avatars on Top people, "View all" link counts. | 04-light/dark, -comp |
-| 04h Schema overview | not built | — | Database page unchanged (kind cards). Tabs Overview/Objects/Access/Changes/DDL not built. | — |
-| 04r Tables in a schema | built | Search 240 wide; table columns Name/Model/Rows/Size/Queries/Readers/Last write/Owner/Policy; rows 34; footer "Showing 1–n of N" with prev/next. | `GroupTable` + new `/explorer/databases/{db}/usage`. Owner/Tag/Sensitive filter chips and Rows-per-page select not built; Create table not built. | 04r-light/dark, -comp |
-| 04j View | partial | — | Existing view page; no Insights/Definition/Columns/Lineage/Access tabs. | — |
-| 04k Materialized view | partial | — | Existing MV page; no tabs or Refresh now. | — |
-| 04l Stream | built | Header with Readable badge, facts On source · mode · Owner · Consumed x ago; Read changes action. | New Streams group (backend `NATIVE_GROUPS` + objects) and `StreamDetail` from `/streams/{db}/{name}` (+ backlog, consumptions). Cards differ from the frame: Inserted/Updated/Deleted split and Changes per hour are not exposed by the stream service (it reports row changes before reduction); shows Changes waiting (row changes, commits), Bookmark, Consumers table. No tabs. | 04l-light/dark, -comp |
-| 04m Pipe | partial | — | Existing pipe page; no tabs, Pause, Files/Errors cards. | — |
-| 04n Routine load | built | Header with state badge, facts connection·topic, target, owner. | New Routine loads group and `RoutineLoadDetail` from new `/explorer/databases/{db}/routine-loads/{name}` (`SHOW ALL ROUTINE LOAD FOR` as the caller; target table must be visible). Loaded / Errors / Lag cards, Partitions table, Settings, DDL. No tabs or Pause action. | 04n-light/dark, -comp |
-| 04o Task | partial | — | Group page now a table (`GroupTable`, columns from metadata). Task detail page unchanged (no Run now / Open in Tasks). | — |
-| 04p Function | partial | — | Function page unchanged. | — |
-| 04q Semantic view | partial | — | Group page is a table; detail unchanged. | — |
-| 04i External catalog | partial | — | Catalog page unchanged. | — |
-| 06 Stage files | partial | — | Unchanged (shared object header already used). | — |
-| 07 Functions | partial | — | Group page is a table (Name + metadata columns). No All/SQL/Python/AI tabs, Calls 30 d or Owner columns. | — |
-| 04a Columns | built | Tabs row shows Insights first; Columns table unchanged. | Tab order follows the frame. | 04a-light/dark, -comp |
-| 04b Data preview | built | Preview grid unchanged. | — | 04b-light/dark, -comp |
-| 04c Lineage | built | Canvas 898 wide, min 420 high, upstream · This table (220, lake ring) · downstream columns. | `LineageTab` from the catalog lineage API (one hop each way). Missing: connector lines, Column level, Depth chip, Fit; captions are statement kinds, not object types. | 04c-light/dark, -comp |
-| 04d Access | built | Grants table rows 34, columns Role/Privileges/How/Members/Granted by; Rules table with Mask/Row filter pills, Except, Edited. | `AccessTab` from new `/explorer/.../access` (Ranger managed policies, `require`-free read; non-security roles see their own role). "Check access as…" not built. | 04d-light/dark, -comp |
-| 04e DDL | built | Unchanged. | — | 04e-light/dark, -comp |
-| 04f Right-click menu | built | Menu 230 wide: New query, Preview data, Ask Astro about, —, Copy name, Copy CREATE statement, —, Rename…, Truncate…, Drop table…. | Renamed "New query on x" to "New query"; added Rename/Truncate/Drop for LakeSpace tables. Frame shows `⌘↵` on New query: no such shortcut, left out. | 04f-light/dark, -comp |
-| 04g Drop table | built | Dialog 480 wide, danger tile, title "Drop sales_db.orders?", rows count, dependents list (34 rows), restore note, typed-name input, Cancel / Drop table (destructive, disabled until the name matches). | `TableActionDialog` runs `DROP TABLE` as the caller through `/query/execute`, so the SQL frontend's ACCOUNTADMIN guards and Ranger refuse; the refusal shows in the dialog. Dependents come from catalog `used_by` + live downstream lineage. Restore note names "an administrator" rather than a role. | 04g-light/dark, -comp |
-| P2 Phone · Database Explorer | partial | — | Unchanged phone layout. | P2-light/dark, -comp |
-| P3 Phone · Table, Columns | partial | — | Not re-shot; tabs now scroll horizontally with more entries. | — |
-| P4 Phone · Table, Data preview | partial | — | Not re-shot. | — |
-| P5 Phone · SQL file | partial | — | Workspaces page, owned by group 05; not touched. | — |
-| P6 Phone · Long-press | not built | — | Workspaces; not touched. | — |
-| P7 Phone · Run all | partial | — | Workspaces; not touched. | — |
-| T2 Tablet · Database Explorer | partial | 820×1180 | Table page with the new tabs at tablet width. | T2-light/dark, -comp |
+PNG: `.lakespace-audit/shots/02-03-home-explorer/<id>-<theme>.png`; heatmap `<id>-<theme>-heat.png`; composite `<id>-<theme>-comp.png` (design | built).
+
+| Frame | Diff light before → after | Dark after | Deviations before → after | Status | Notes |
+| --- | --- | --- | --- | --- | --- |
+| 01 Home | 2.48 → 2.54 | 2.71 | 42 → 1 | match | Round 1. Re-shot after the compact card change: unchanged at desktop. |
+| 01d Metric card menu | 2.76 → 2.80 | 3.01 | shift → 0 | match | "Add to a dashboard" built (widget.add text snapshot). Copy "Open in Monitoring" (true destination) vs frame "Open in AI Monitoring": recorded deviation. |
+| 01e Pin an item | 2.62 → 2.58 | 2.78 | counts → 0 | match | Counts added (widget_count, question_count, metric_count). Pin icon is an outline as the kit draws it. Dark amber tile: frame #B45309 vs tokens.css dark #FBBF24, token kept (recorded). |
+| 04 Table insights | 3.70 → 3.59 | 3.68 | 15 (+7 missing) → 3 | match | Load history tab, +2.1 % rows growth (Iceberg snapshots), Last classified (0071) and teal SALES_ETL bar built. Red: tree counts and initials are mock data; "Nova" vs "LakeSpace" badge is the rebrand. |
+| 04a Columns | 3.63 → 2.85 | 2.88 | → 1 | match | Toolbar, Type and Has policy filters, Policy and Key columns. Red: shared lake-kit chip 1 px. |
+| 04b Data preview | 4.41 → 3.90 | 3.93 | → 1 | match | Filters, Rows, typed header, callout. Red: the callout names the masked column and the rule's own wording. |
+| 04c Lineage | 3.44 → 2.84 | 2.86 | → 2 | blocked | "Depth 2 hops" and Fit need multi-hop lineage (the API returns one hop); node captions such as "Stage · CSV files" need metadata the lineage node does not carry. |
+| 04d Access | 3.61 → 3.11 | 3.14 | → 0 | match | Check access as…, Open in Data Access, widths. Red: avatar initials from mock names. |
+| 04e DDL | 3.41 → 2.45 | 2.51 | → 1 | match | 18 px code rows. Red: highlighter colours NOT NULL / DEFAULT; the kit keyword list is a subset. |
+| 04f Object menu | 5.70 → 3.85 | 3.91 | → 0 | match | Labels, icons, ⌘↵. Red: menu text anti-aliasing. |
+| 04g Drop table | 6.21 → 5.46 | 4.06 | → 1 | match | Dependents show their kind. Red: the shared Dialog centres vertically (kit y 150); the mock has 4 dependents; restore copy says "An administrator" because the restoring role is not known. |
+| 04h Schema overview | (old layout) → 4.33 | 4.34 | → 2 | blocked | Built: facts, Ask Astro, Create, Overview/Objects tabs, Largest tables, Most queried, Health, Recent changes (new schema change feed). Blocked: Popularity (no ranking between schemas) and Access / Changes / DDL tabs (no schema-level access or SHOW CREATE DATABASE endpoint). |
+| 04i External catalog | — → 3.42 | 3.43 | — | blocked | Sync history and the per-schema counts table need a catalog sync-history API; not built this round. |
+| 04j View | 4.09 → 4.19 | 4.18 | → 2 | blocked | Rebuilt to the frame: tabs, definition card, Reads from, Used by, Top roles, Query time (new median/slowest). Diff rose because the mock view reuses the orders lineage. Blocked: Columns tab (the view column list is not in the view API), "Edited" date. |
+| 04k Materialized view | 4.46 → 3.99 | 4.02 | → 2 | blocked | Header, Refresh now, tabs, Freshness, Last failure built. Blocked: Refreshes (refresh history) and "Answers queries for you" (rewrite counts): no role-scoped source. |
+| 04l Stream | — → 4.47 | 4.50 | — | blocked | Kit insights layout (Changes per hour, Consumed by figures) not built this round. |
+| 04m Pipe | — → 4.19 | 4.20 | — | blocked | Kit insights layout (Files, Rows loaded, Settings) not built this round; files per day needs a pipe-file history API. |
+| 04n Routine load | — → 3.08 | 3.09 | — | blocked | Throughput line and coloured lag bars not built this round. |
+| 04o Task | — → 3.43 | 3.45 | — | blocked | Explorer task page is the generic detail; kit Runs/Reads and writes cards not built this round. |
+| 04p Function | — → 3.70 | 3.71 | — | blocked | Calls and Used in need function-call usage (not in the audit API); layout not rebuilt this round. |
+| 04q Semantic view | — → 2.86 | 2.88 | — | blocked | Most used metrics / Asked through need per-metric usage. |
+| 04r Tables in a schema | 3.62 → 3.67 | 3.71 | → 1 | blocked | Owner and Has policy filters, Create table, Rows per page, Masked / Row filter badges built. Blocked: Tag filter (no per-table tags in the usage list). "Has policy" replaces "Has sensitive data" because that is what is filtered. |
+| 06 Stage files | — → 3.40 | 3.40 | — | blocked | Measured only; not compared in detail this round. |
+| 07 Functions | — → 3.42 | 3.43 | — | blocked | Measured only; not compared in detail this round. |
+| P1 Phone Home | 9.37 → 8.96 | 8.44 | → 2 | blocked | Compact KPI cards built ("2 fewer" green, trend under the value). Red: device status bar and home indicator (not drawn by a browser) and the phone header (title + greeting · role with search and bell), not built. |
+| P1b Phone Home scrolled | — → 9.61 | 9.58 | — | blocked | As P1. |
+| T1 Tablet Home | 7.04 → 6.96 | 7.12 | → 3 | blocked | Four compact cards, two-column rows (296 px side), Recent work without Location. Blocked: Tasks today and Freshness cards are not Home cards. |
+| P2–P4 Phone Explorer | — → 7.37 (P2) | 6.88 | — | blocked | The phone frames are a drill-down list (breadcrumb chips, Tables, Other objects); the app shows the tree. A phone Explorer view is not built. |
+| T2 Tablet Explorer | — → 7.89 | 8.02 | — | blocked | Follows P2: not built. |
+
+Red shared by all frames: Geist anti-aliasing, shell items (bell, account, search box) owned by another group, and mock names.
 
 ## Backend and contract changes
 
-- New module `backend/app/modules/home/` (router at `/api/v1/home`):
-  `GET /summary?period=today|7d|30d&compare=previous|last_week&tz=` (own
-  queries and rows from the audit log under RLS, own assistant tokens from
-  `nova_meta.config_assistant_messages`, failed graph runs on visible graphs),
-  `GET /activity` (grants, ML, task runs; scope `all` for ACCOUNTADMIN,
-  SECURITYADMIN, user_admin, security_admin, otherwise own rows),
-  `GET/PUT /pins`, `GET/PUT /layout` (preference store).
-- `task_orchestration/router.py`: `failed_graph_runs(user, start, end)`.
-- `query`: history items carry `active_role` (frame 01c "Run as").
-- `explorer`: `update_time` on table summary/detail; streams and routine loads
-  in database objects; `GET /databases/{db}/usage`,
-  `GET /databases/{db}/tables/{t}/usage`, `GET /databases/{db}/tables/{t}/access`,
-  `GET /databases/{db}/routine-loads/{name}`; new `usage.py`, `access.py`.
-  Hidden relations are not read; usage is own-only for non-admin roles.
-- `catalog/sources/__init__.py`: `NATIVE_GROUPS` adds `streams`, `routine_loads`.
-- Tests: `backend/tests/unit/test_home_and_explorer_insights.py`.
+- `home/service.py`, `home/schemas.py`: the rows figure is "Rows scanned". It
+  is optional and shows "—" until the Nova engine's `rows_scanned`
+  (`nova_engine.gateway_queries`, #503, only with `NOVA_ENGINE=nova`) reaches
+  this branch through the monitoring backend; live data appears after main is
+  merged. No StarRocks audit work.
+- Migration `0070_home_preferences.sql` with rollback: adds `home.pins` and
+  `home.layout` to `nova_meta.preference_is_personal`. Test
+  `tests/integration/test_metadata_home_preferences.py` (own rows, other user
+  refused, query workload refused, unreviewed key refused, revert in
+  maintenance keeps rows, reapply, rollback equals 0068). Added to CI and
+  `PG_PREFERENCES.md`. This branch lacks 0067 from main, so the PG17 run used a
+  scratch copy with 0067 added; it passes there.
 
-## Needed PG migration (not written)
+Round 2:
 
-Add `home.pins` and `home.layout` to `nova_meta.preference_is_personal` (the
-RLS key allowlist from migration 0002), as was done for
-`dataviz.favorite_dashboards`. Until then `PUT /home/pins` and
-`PUT /home/layout` answer 503 and the UI shows "could not be saved"; GET
-returns the defaults.
+- Migration `0071_catalog_classified_at.sql` with rollback; `classified_at` on
+  catalog columns (Last classified). Test
+  `tests/integration/test_metadata_catalog_classified_at.py`.
+- `GET /explorer/databases/{db}/tables/{t}/history`: Iceberg snapshots for Load
+  history and +2.1 % growth; other tables answer `available: false` (empty state).
+- Additive list fields: `widget_count` (dashboards), `question_count` (the
+  caller's own agent runs), `metric_count` (semantic views).
+- Query history `table=` filter for "View all 2,140"
+  (`tests/unit/test_monitoring_history_table.py`).
+- Schema change feed on `/explorer/databases/{db}/usage` (`changes`: CREATE,
+  DROP, ALTER in that database, newest six) and `median_ms` / `slowest_ms` on
+  relation usage. Unit tests in `test_home_and_explorer_insights.py`.
 
-## Decisions and disagreements recorded
+## Shared files changed
 
-- "Rows scanned" is not available per statement over the SQL protocol; the
-  figure is "Rows returned" (rows returned or written).
-- Failed tasks: a drop is green (P1 says "2 fewer" in green); frame 01 shows it
-  red. Built follows P1 and RULES polarity.
-- Pinned and picker captions show kind and edit time only; widget/question/
-  metric counts have no source.
-- Removed from Home (not in the frames): Quick actions card and the
-  "Search work and docs" box (the shell's Search covers it). Templates stay as
-  a hidden-by-default section.
-- Access and Insights follow the access-control guide: Ranger policies and the
-  audit log are read only for what the caller's role may see.
-- Owner decisions relied on: dashboards follow roles, no person sharing (pins
-  resolve dashboards from the role's list).
+- `components/ui/page-header.tsx`: `pb-0.5`, removed inside a Header (2 px offset on every page).
+- `components/ui/button.tsx`: padding 8/10 (sm 6/8) also without an icon (SPEC).
+- `components/ui/dialog.tsx`: close button 16 px icon, top 14 (22 with a description).
+- `components/ui/tabs.tsx`: active underline tab label 1 px higher (border inside the 32 px box).
+- `styles/theme.css`: `--avatar-*` light tones from SPEC "Avatar".
+- Round 2: `features/database-explorer/sql-code-block.tsx` `leading-[18px]` (also used by Stages and Tasks); `object-header.tsx` `ObjectBody tab` padding; `table-insights.tsx` RankedBars takes `icon` and `display`, the count no longer wraps. No change to `components/ui`, `theme.css` or `lib/format.ts`.
 
-## Shared component findings
+## Decisions
 
-None needed for this group; no shared file under `components/ui`,
-`components/layout`, `styles` or `lib` was edited.
+- Desktop Home follows frame 01; phone follows P1 (owner).
+- Explorer breadcrumb: default catalog left out, other catalogs lead, group pages show schema › group (all frames).
+- Table models read "Duplicate key", "Primary key"; header and figures keep one decimal ("48.2M").
+- Danger colour #D12121 (theme.css, WCAG) over #DC2626 is a decision, not a deviation.
+- Kit colour rule: a service role's bar is teal (SALES_ETL); people stay lake; a service user (`*.svc`, `svc_*`, `nova_*`) gets a slate avatar. Nova keeps no principal type, so the name decides.
+- Agent question counts are the caller's own runs; Home figure on a dashboard is a static text snapshot.
+- Table Details moved to the ⋯ menu ("Details and properties"); views and materialized views do the same.
+- Phone and tablet Home cards are compact below 1024 px (one trend, rendered once).
+- Popularity = this table's quartile by 30-day queries among its schema's tables; Owner from the catalog.
 
 ## Checks
 
-See the final section after the last run.
+Round 2: `tsc -b` 1 error in `studio/studio-composer.tsx` (another session's file, not touched); eslint on changed files 0 errors; vitest dashboard, database-explorer, monitoring, components/ui 24 files, 124 passed (two regressions found and fixed: assistant provider and QueryClient in `ExplorerDetail`, duplicate trend text); docs 15 passed; backend ruff clean, `test_home_and_explorer_insights.py` 48 passed, `mypy app` 2 errors in unchanged agents files.
+
+Round 1:
+
+- Frontend: `tsc -b` clean (fixed 4 errors in `explorer-detail.tsx` and `home-pinnables.ts`); eslint on changed files: 0 errors (1 old warning in `button.tsx`); vitest dashboard, database-explorer, components/ui: 17 files, 82 passed.
+- Backend: ruff on changed files clean; unit `test_home_and_explorer_insights.py` 28 passed; `mypy app`: 2 errors in unchanged `agents/memory.py` and `agents/capability_center.py` (not from this group).

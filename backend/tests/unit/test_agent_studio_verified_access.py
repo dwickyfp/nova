@@ -277,3 +277,19 @@ async def test_capabilities_check_a_delegated_caller_in_order(monkeypatch):
     agents = [{"agent_id": "a"}, {"agent_id": "b"}]
     await studio_router._verified_agents(agents, role="ANALYST", user={"username": "u"})
     assert order == ["a", "b"]
+
+
+@pytest.mark.asyncio
+async def test_the_list_carries_each_agents_question_count(monkeypatch) -> None:
+    agent = _agent()
+    monkeypatch.setattr(agent_repository, "list_agents", AsyncMock(return_value=[agent]))
+    monkeypatch.setattr(agent_repository, "list_shared_agents", AsyncMock(return_value=[]))
+    counts = AsyncMock(return_value={"sales": 312})
+    monkeypatch.setattr(agent_repository, "question_counts", counts)
+    listed = await router.list_agents(studio=False, user=_user("ACCOUNTADMIN"))
+    assert listed.agents[0].question_count == 312
+    counts.assert_awaited_once_with(["sales"])
+    monkeypatch.setattr(agent_repository, "question_counts",
+                        AsyncMock(side_effect=AgentMetadataUnavailable()))
+    listed = await router.list_agents(studio=False, user=_user("ACCOUNTADMIN"))
+    assert listed.agents[0].question_count is None

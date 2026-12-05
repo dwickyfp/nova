@@ -38,7 +38,7 @@ export const ResultChart = memo(function ResultChart({
 });
 
 /** An http(s) link a web citation may open; anything else renders as text. */
-function webCitationHref(url: string | undefined): string | null {
+export function webCitationHref(url: string | undefined): string | null {
   if (!url) return null;
   try {
     const parsed = new URL(url);

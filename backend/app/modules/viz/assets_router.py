@@ -19,12 +19,14 @@ from fastapi.encoders import jsonable_encoder
 from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
 
-from .assets import MAX_BYTES, ImageRefused, native_asset_service
+from .assets import LIMIT_WORDS, MAX_BYTES, ImageRefused, native_asset_service
+from .contracts.stages import StagePictureAdd, StagePictures
+from .stage_images import add_stage_picture, stage_pictures
 
 router = APIRouter(default_response_class=SanitizingJSONResponse)
 User = Annotated[dict[str, Any], Depends(get_current_user)]
 
-_ACCEPTED = {"image/png", "image/jpeg", "image/webp", "application/octet-stream"}
+_ACCEPTED = {"image/png", "image/jpeg", "image/webp", "image/svg+xml", "application/octet-stream"}
 
 
 async def _picture(request: Request) -> bytes:
@@ -39,7 +41,7 @@ async def _picture(request: Request) -> bytes:
             async for chunk in request.stream():
                 size += len(chunk)
                 if size > MAX_BYTES:
-                    raise ImageRefused("Pictures can be up to 2 MB", status_code=413)
+                    raise ImageRefused(f"Pictures can be up to {LIMIT_WORDS}", status_code=413)
                 chunks.append(chunk)
     except TimeoutError:
         raise ImageRefused("The upload took too long", status_code=408) from None
@@ -64,3 +66,17 @@ async def dashboard_image(identity: UUID, asset_id: UUID, user: User) -> Respons
         "Content-Security-Policy": "default-src 'none'; sandbox",
         "Content-Disposition": "inline",
     })
+
+
+@router.get("/stages/{stage_id}/pictures", response_model=StagePictures)
+async def list_stage_pictures(stage_id: str, user: User, prefix: str = "") -> StagePictures:
+    """D12: the pictures on a stage the caller may read, for a dashboard image."""
+    return await stage_pictures(user, stage_id, prefix)
+
+
+@router.post("/dashboards/{identity}/images/from-stage", status_code=201)
+async def add_dashboard_image_from_stage(identity: UUID, body: StagePictureAdd, user: User) -> Any:
+    """D12: add a stage picture to a dashboard the caller may edit, as an upload is added."""
+    response = await add_stage_picture(user, identity, body)
+    return SanitizingJSONResponse(jsonable_encoder(response), status_code=201,
+                                  headers={"Cache-Control": "no-store"})

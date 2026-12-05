@@ -147,6 +147,12 @@ vi.mock("./studio-artifacts", () => ({
   StudioArtifacts: () => <div>Artifacts view</div>,
   chartSpecWithRows: () => "{}",
 }));
+vi.mock("./artifacts/artifact-views", () => ({
+  ArtifactsView: () => <div>Artifacts view</div>,
+  ArtifactSplit: ({ children }: { children?: import("react").ReactNode }) => <>{children}</>,
+  ArtifactsTopAction: () => null,
+  useArtifactTitle: () => undefined,
+}));
 vi.mock("./studio-capabilities", () => ({
   StudioCapabilities: ({
     onCreateWithChat,

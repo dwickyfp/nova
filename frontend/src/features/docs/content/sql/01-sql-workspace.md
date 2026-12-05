@@ -34,9 +34,19 @@ A few words used on this page:
    the panel and pick it from the list.
 3. Click **Add new** and choose **SQL file**, **Notebook**, or **Folder**. The
    menu shows where the new item goes, for example **In My workspace / reports**.
+   The same menu has **Upload files** and **Start from a template**, which
+   opens a new SQL file from one of the starter queries.
 4. Click any file in the list to open it as a tab. The **+** button at the end
    of the tab strip (**New file**) also creates a new SQL file. Type in
    **Search files** to filter the list.
+5. Files and folders are listed by name. To put them in your own order, drag
+   one above or below another in the same folder, or select it and press
+   **Alt+Up** or **Alt+Down** (**Option** on a Mac). The order is remembered in
+   this browser.
+
+The toolbar says when the file was last saved, for example **Saved 2 min ago**.
+In **Database explorer**, a Snowflake catalog has a cloud icon and other
+catalogs a database icon.
 
 To rename, move, or delete a file or folder, right-click it in the file panel
 (or click its **...** button) and choose **Rename**, **Move**, or **Delete**.
@@ -56,6 +66,49 @@ Each tab has its own menus:
 > **Tip:** On a narrow screen the panel folds away. Click **Expand file panel**
 > at the start of the tab strip, or the panel button at the bottom left of the
 > editor, to open it again.
+
+On a tablet, the editor sits over the results, and **Files** at the top of
+the screen, beside **Search** and **Astro**, opens your files in a drawer. Tap a file to open it; the drawer
+closes. Swipe left or tap outside it to close it without opening a file.
+**Run** and **Run all** are in the toolbar, with your role and database
+beside them.
+
+### Two files side by side
+
+You can show two files at once, in two editor groups. Each group has its own
+tabs, its own run and results, and its own Run all.
+
+- Right-click a file in the workspace panel and choose **Open to the side**.
+- Click **Split right** at the end of the tab strip, or open the **Editor
+  menu** (the **...** after it) and choose **Split right** or **Split down**.
+  **Cmd+\\** splits right and **Cmd+K** then **Cmd+\\** splits down
+  (**Ctrl** on Windows and Linux).
+- Drag a tab out of the strip and drop it on the right, left, top or bottom
+  half of the editor to open it there. Dropping it on the middle of the small
+  pad keeps it in its group.
+- **Move to other group** (**Ctrl+Cmd+Right**) moves the open file to the
+  other group, **Join groups** puts every tab back in one group, and
+  **Close group** (**Cmd+K** then **W**) closes the group you are in.
+- Drag the line between the groups to resize them; each stays at least
+  360 px wide. Double-click the line to make them equal.
+
+The group you are working in has a blue line over its active tab. In the
+workspace panel, the files open in the groups are marked **A** and **B**.
+Query history names the file each run came from, and **Current file** shows
+the runs of the file you are in.
+
+Each group can run as its own role. With two groups open, click the role pill
+in a group's toolbar and pick another of your roles: that group's runs use it,
+and the toolbar says **Running as FINANCE**, for example. Your session role
+does not change for the other group, the other pages or your MySQL clients.
+A group's run switches to its role, runs, and switches back, one group at a
+time. If you no longer hold the role, the run stops with
+`Role is not granted to this user` and nothing runs. When you join the groups,
+the remaining group goes back to your session role.
+
+With the groups one over the other (**Split down**), Query history is not
+shown, so each group keeps room for its code and results. It comes back when
+the groups sit side by side or are joined.
 
 ## Choose your role and database
 
@@ -87,10 +140,32 @@ You can always name a table in full instead, as `database.table`, or
 1. Type or paste SQL in the editor.
 2. Click **Run** (or press **Ctrl+Enter**, **Cmd+Enter** on a Mac). LakeSpace runs
    the statement under your cursor, or the text you have selected.
-3. To run every statement in the file from top to bottom, click the arrow next
+3. The arrow next to **Run** (**More ways to run**) also has **Run selection**
+   (**Alt+Enter**, for the text you selected), **Explain plan** (**Cmd+E**,
+   the plan of the statement under your cursor), **Estimate cost** (its
+   estimated cost), and **Row limit**: **100 rows**, **1,000 rows** (the
+   default), **10,000 rows** or **No limit**, which still stops at 10,000
+   rows. The row limit is remembered in this browser.
+4. To run every statement in the file from top to bottom, click the arrow next
    to **Run** (**More ways to run**) and choose **Run all**
-   (**Shift+Cmd+Enter**). Run all stops at the first statement that fails.
-4. While a query runs, the button changes to **Stop**, and the status bar
+   (**Shift+Cmd+Enter**). The gutter marks each statement as done, running,
+   waiting or failed, and the results panel shows **Running 3 of 5 queries**
+   with a **Cancel** button that counts the running statement's seconds.
+   **If a query fails** at the bottom of the panel chooses whether Run all
+   stops or continues. A strip above the results has one chip per statement;
+   click a chip to see that statement's result. **History** lists the runs
+   and **Chart** draws the selected result. When Run all finishes, the header
+   shows how many queries ran, their rows and time, and **Export** saves the
+   selected result as a workbook.
+
+   On a phone, **Run all** opens its results full screen: how many queries
+   succeeded and failed, one chip per query, and the selected result as a
+   list. Tap a chip, or the arrows beside **Results 2 of 5**, to move between
+   results; a failed query shows its error and **Fix with Astro**. **Run all
+   again** at the bottom runs the file again, and **On failure** chooses
+   **Stop at the failed query** or **Continue with the rest**. The back arrow
+   returns to the editor.
+5. While a query runs, the button changes to **Stop**, and the status bar
    shows how long it has been running. Click **Stop** to cancel it, or click
    **Keep running in the background** to fold the results panel away while it
    finishes.
@@ -98,25 +173,35 @@ You can always name a table in full instead, as `database.table`, or
 When you run several statements, the results panel shows a small tab for each
 one (**Result 1**, **Result 2**, ...). A failed statement has a warning icon.
 
+While a query runs, the results panel shows **Running statement 1 of 1** with
+**Cancel query** and **Keep running in the background**. When the engine
+reports its progress, a bar and a line such as
+**2.1M of about 4.9M rows scanned · 134 MB read** show how far it is.
+
+The **Keyboard shortcuts** button at the right of the status bar lists the
+editor's shortcuts.
+
 ## Read the results
 
 Below the editor are the results panel and the **Query history** panel.
 
 | Where | What it shows |
 | --- | --- |
-| **Results** | The rows returned, with the row count and time. A small bar after the time shows how the time split between preparing the query (**Compile**) and running it (**Execute**); point at it to see the numbers. **Table** and **Chart** switch between the rows and a quick chart. Each column header shows the column's type and, under it, the range of its values; decimal columns keep their decimal places. Click a header to sort, or open its **...** menu for **Sort ascending**, **Sort descending**, **Filter values...**, **Chart this column**, **Copy column**, **Copy name**, and **Hide column**. The search icon finds rows that contain some text, and the columns icon shows or hides columns. Filters appear as chips above the table; click **x** on a chip to remove it. Search, filters and hidden columns only narrow the rows already returned; they do not run the query again. Right-click a cell to copy it. **Download results** saves the rows as an Excel file. |
-| **Query details** | The last run: its query ID, status, the role it ran as, the database, when it started and the rows returned. **Where the time went** splits the time into **Compile**, **Execute** and **Read rows**. **Copy query ID** copies the ID; **Ask Astro why** asks the assistant about the run. |
-| **Query history** | Queries you ran, newest first. **This file** shows this file's queries; **All files** shows the queries you ran from any of your SQL files. A dot shows whether each one succeeded. Click a query to load it into the editor; **Copy SQL** copies it and **Re-run query** runs it again. |
+| **Results** | The rows returned, with the row count and time. A small bar after the time shows how the time split between preparing the query (**Compile**) and running it (**Execute**); point at it to see the numbers. **Table** and **Chart** switch between the rows and a chart. The chart's settings sit on its left: **Chart type** (column, bar, line, area, scatter or pie), **X axis** (dates show their step, such as **Week**), **Y axis** with how to combine values (**Sum**, **Average**, **Count**, **Min**, **Max**, **Median** or **None**) and **Add series**, **Group by** (it says how many values are shown, such as **2 of 6 values**), **Sort**, **Stack bars** and **Value labels**. The chart uses the rows the filters keep, and the row count follows them. In Chart view the toolbar adds **Download chart as image** and **Maximize results**. Each column header shows the column's type and, under it, the range of its values; decimal columns keep their decimal places. Click a header to sort, or open its **...** menu for **Sort ascending**, **Sort descending**, **Filter values...**, **Chart this column**, **Format** (number columns: **Number**, **Percent**, or money in a currency such as **US dollar ($)**), **Copy column**, **Copy name**, and **Hide column**. A format shows in the table and on the chart's axis, labels and tooltip, for example **$400k**. Formats are kept per SQL file in this browser. The search icon finds rows that contain some text, and the columns icon shows or hides columns. Filters appear as chips above the table; a date filter that keeps one whole quarter reads like **ORDER_WEEK Q3 2026**. Click **x** on a chip to remove it. Search, filters and hidden columns only narrow the rows already returned; they do not run the query again. Right-click a cell to copy it. **Download results** saves the rows as an Excel file. |
+| **Query details** | The last run: its query ID, status, the role it ran as, the database, when it started and the rows returned. **Where the time went** splits the time into **Compile**, **Execute** and **Read rows**, and shows **Queue** (the wait for a place in the workload pool) when the engine reports it. When the engine reports them, the run's **Rows scanned**, **Data read** and **Peak memory** appear under it; otherwise you see the rows, columns, total time and statement type. **Open query profile** lists what the engine recorded for the run: its state, pool, start and end, rows scanned, estimated rows, data read and peak memory. Runs the engine kept no record of show **No profile for this run**. **Copy query ID** copies the ID; **Ask Astro why** asks the assistant about the run. |
+| **Query history** | Queries you ran, newest first. Click **Close query history** (the **x** in its header) to give the results the room; **Show query history** in the **File menu** brings it back. On a narrow window the history stays open. **This file** shows this file's queries; **All files** shows the queries you ran from any of your SQL files. A dot shows whether each one succeeded. Click a query to load it into the editor; **Copy SQL** copies it and **Re-run query** runs it again. |
 
-The worksheet returns at most **500 rows** per statement. When a query returns
-more, a note above the table says so. Add a `WHERE` filter or a `LIMIT`, or
+The worksheet returns as many rows per statement as the **Row limit** under
+**More ways to run** allows: 1,000 unless you change it, and never more than
+10,000. When a query returns more, a note above the table says so. Add a `WHERE` filter or a `LIMIT`, or
 summarize with `GROUP BY`, to see what you need.
 
 Statements that change data, such as `INSERT`, show
 `Query completed. Affected rows: N` instead of a table.
 
 When a query fails, the results panel says what failed and where, for example
-`Column 'o.ammount' was not found in sales_db.orders` and `Line 4, column 15`.
+`Column 'o.ammount' was not found in sales_db.orders` and `Line 4, column 15`,
+or `Table 'returns_q3' was not found in sales_db`.
 The same place is underlined in the editor; point at it to read the message.
 When a column name looks like a typo, LakeSpace suggests the closest column
 your role can see, and **Replace with** fixes it in the editor. **Ask Astro to
@@ -126,6 +211,30 @@ error code.
 **Ask Astro about this query** in the editor toolbar sends the selected SQL, or
 the whole file, to the assistant. Right-click in the editor and choose
 **Ask Astro** to do the same from the editor.
+
+### Review Astro's changes
+
+When Astro suggests changes to your file, the editor shows them in place
+before anything changes. A bar above the code says how many changes Astro
+suggested and how many lines it adds and removes, for example
+**Astro suggested 2 changes +2 −1**. Each removed line is red with **−** and
+each added line blue with **+**, with the old and new line numbers side by
+side. Use the arrows in the bar to go from one change to the next.
+
+- **Accept** or **Reject** beside a change decides that change alone. Once
+  every change is decided, the accepted ones go into the file and it is saved.
+- **Accept all** takes every change that you have not rejected.
+- **Reject all** leaves the file as it was, apart from changes you already
+  accepted. **Esc** leaves the file as it was.
+
+Results under the editor stay those of your last run until you run the file
+again.
+
+While Astro is open beside a file, its panel says it sees that file and the
+role it answers as, for example **Sees this file · as ANALYST**. The suggested
+change also shows in the panel as a card with the file name and the lines it
+adds and removes. **Accept** and **Reject** there do the same as **Accept all**
+and **Reject all** in the editor.
 
 ### When Astro asks for approval
 
@@ -143,8 +252,10 @@ Agents in LakeStudio work differently: they act without asking. See
 
 ## See a query plan
 
-Put `EXPLAIN` in front of a query to see how LakeSpace will run it. The plan
-appears in the **Results** tab with an **Explain** label.
+Put `EXPLAIN` in front of a query, or choose **Explain plan** under
+**More ways to run** (**Cmd+E**), to see how LakeSpace will run it. The plan
+appears in the **Results** tab with an **Explain** label. **Estimate cost** in
+the same menu runs `EXPLAIN COSTS` for the statement under your cursor.
 
 ```sql
 EXPLAIN SELECT c.city, SUM(o.amount)
@@ -157,20 +268,43 @@ reports what actually happened.
 
 ## Format and version history
 
-- **Format SQL** (the wand icon in the editor toolbar, or **Ctrl+Shift+F**,
-  **Cmd+Shift+F** on a Mac) tidies the layout of the SQL in the editor.
+- **Format SQL** (the wand icon in the editor toolbar, or **Shift+Alt+F**,
+  **Shift+Option+F** on a Mac; **Cmd+Shift+F** also works) tidies the layout
+  of the SQL in the editor.
+- As you type a table name, for example `JOIN sales_db.re`, the
+  **Suggestions** list shows the tables and views your role can read, each
+  marked **table** or **view**, and functions marked **function**. Beside the
+  list, the highlighted table shows its rows and columns (for example
+  **6 rows · 3 columns**) and each column's type; a function shows how to call
+  it. Use **Up** and **Down** to move, **Tab** or **Enter** to insert, and
+  **Esc** to close the list, or click a suggestion.
 - **Version history**, in the **File menu** (the **...** at the right of the
   editor toolbar), lists earlier saved versions of the file. Click a version
-  to read it. The same menu has **Format SQL**, **Toggle comment**,
+  to read it; the version fills the editor, and the results come back with
+  **Back to latest**. In the **History** panel each change shows who made it and the
+  role they were using, for example **Sara M. edited** with **as SALES_READ**,
+  and how many lines it added and removed, for example **+3 −1**. A change you
+  accepted from Astro reads **accepted an Astro edit in**. **All files** also
+  lists what happened in the workspace: files created, renamed, moved or
+  deleted, and sharing changes, for example **changed access for**
+  **FINANCE: Can edit → Can view**. Roles shared together appear on one row,
+  for example **shared the workspace with SALES_READ, FINANCE**; point at it to
+  see each role's access. People are shown by their preferred name;
+  only members of the workspace see these names and events.
+  Changes saved before this was recorded show only the version number. The same menu has **Format SQL**, **Toggle comment**,
   **Find and replace**, **Copy link**, **Download .sql**, **Move to...** and
   **Delete file**.
 - Right-click a file in the workspace panel for **Open**, **Rename**,
   **Duplicate**, **Move to...**, **Copy path**, **Download**, **Show history**
   and **Delete**.
-- Right-click a tab for **Rename**, **Duplicate**, **Copy link**, the **Close**
-  choices, **Reveal in workspace** and **Pin tab**. Pinned tabs stay at the
-  left, are not closed by **Close other tabs** or **Close all tabs**, and are
-  remembered in this browser.
+- Right-click a tab for **Rename**, **Duplicate**, **Copy link**,
+  **Move to workspace**, the **Close** choices, **Reveal in workspace** and
+  **Pin tab**. Pinned tabs stay at the left, are not closed by
+  **Close other tabs** or **Close all tabs**, and are kept with your account,
+  so they come back in another browser.
+- **Move to workspace** moves a saved file to another workspace you can edit.
+  You need edit access to both workspaces. Save your changes first. The moved
+  file starts a new version history.
 
 Files are saved automatically a moment after you stop typing, and again each
 time you run a query.
@@ -329,7 +463,9 @@ never set, or was cleared, reads as `NULL`.
 Kept settings and variables are cleared when you:
 
 - set them to `DEFAULT` (a setting) or `NULL` (a variable);
-- switch role, from the account menu or with `USE ROLE`;
+- switch role, from the account menu or with `USE ROLE`. Running a group
+  under its own role (see **Two files side by side**) switches your session
+  role for that run, so it clears them too;
 - sign out.
 
 They belong to you and to one SQL file. They never apply to another file, to
@@ -412,13 +548,29 @@ Click the workspace name at the top of the panel and choose **Create
 workspace**. Give it a name and choose who can open it:
 
 - **Only me** keeps the workspace private.
-- **Shared** lets you add roles. Type in **Add a role**, pick a role, and set
-  **Can view** or **Can edit**. Everyone with that role gets that access.
+- **Shared** lets you add roles and people. On **Roles**, type in
+  **Add a role**, pick a role, and set **Can view** or **Can edit**. Everyone
+  with that role gets that access. On **People**, type a person's user name in
+  **Add a person by user name** and press **Enter**. That person gets the
+  access you set, whichever of their roles is active.
+
+Each role says how many people hold it, for example
+**12 people with this role**. While you create a workspace you see this for
+roles you hold yourself; in the sharing settings of a shared workspace its
+members see it for every role it is shared with. Only the number is shown:
+who holds a role stays visible to administrators. People are shown by their
+preferred name.
 
 Click **Create workspace**. You can change sharing later: open the **...** menu
-of **Workspace files** and choose **Share with roles...**, or choose **Manage
+of **Workspace files** and choose **Share with roles...**, where you can also
+add people by user name, or choose **Manage
 workspaces** from the workspace list to share, rename or delete the workspaces
 you own.
+
+Under the search field of a shared workspace, a row shows the people it is
+shared with and its roles, for example **SALES_READ · FINANCE · 5 people**.
+Its header has **History** and the **...** menu; **Collapse workspace files**
+is in that menu.
 
 Sharing gives access to the files, not to data. Members only see data their
 own active role allows, and a query in a shared workspace runs as the role of

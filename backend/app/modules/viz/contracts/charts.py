@@ -220,11 +220,20 @@ class AxisStyle(Contract):
 class TooltipStyle(Contract):
     visible: bool = True
     fields: tuple[FieldId, ...] = Field(default=(), max_length=16)
+    #: Extra aggregated values a reader sees on hover, beside the plotted ones
+    #: (D4 Tooltips well). Additive within chart schema 2: a chart without them
+    #: stores and hashes exactly as before.
+    measures: tuple[Measure, ...] = Field(
+        default=(), max_length=8, exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def unique_fields(self) -> Self:
         if len(set(self.fields)) != len(self.fields):
             raise ValueError("Tooltip fields must be unique")
+        keys = [(item.field_id, item.aggregation) for item in self.measures]
+        if len(set(keys)) != len(keys):
+            raise ValueError("Tooltip values must be unique")
         return self
 
 

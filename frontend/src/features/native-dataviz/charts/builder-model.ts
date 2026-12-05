@@ -22,6 +22,8 @@ export type BuilderState = {
   visual: Visual
   dimensions: BuilderDimension[]
   measures: BuilderMeasure[]
+  /** Cartesian: values shown only on hover (D4 Tooltips well). */
+  tooltips: BuilderMeasure[]
   color: BuilderDimension | null
   /** Raw numeric fields for scatter X/Y/size and histogram value. */
   x: string
@@ -93,6 +95,28 @@ export function kindOf(visual: Visual) {
 export const isNumeric = (field?: DatasetField) => Boolean(field && ['integer', 'decimal', 'float'].includes(field.logical_type))
 export const isTemporal = (field?: DatasetField) => Boolean(field && ['date', 'timestamp'].includes(field.logical_type))
 
+export type FieldSemantic = NonNullable<DatasetField['semantic']>
+
+/**
+ * What a dimension names, for its icon: the dataset's own word when it has one,
+ * otherwise read from its type and name (city, region, store_name, member_tier…).
+ */
+export function fieldSemantic(field: DatasetField): FieldSemantic | null {
+  if (field.semantic) return field.semantic
+  if (isTemporal(field)) return 'date'
+  if (isNumeric(field)) return null
+  const name = `${field.name} ${field.source_column}`.toLowerCase()
+  const rules: [RegExp, FieldSemantic][] = [
+    [/\b(city|town|kota)\b|_city\b|^city/, 'city'],
+    [/\b(country|nation)\b|_country\b/, 'country'],
+    [/\b(region|province|state|area|territory|provinsi)\b|_region\b|^region/, 'region'],
+    [/\b(store|shop|outlet|branch|toko)\b|^store_|_store\b/, 'store'],
+    [/\b(customer|member|user|person|employee|tier|segment)\b|^member_|^customer_|_tier\b/, 'person'],
+    [/\b(product|category|sku|item|brand)\b|^product_|_category\b|^category/, 'product'],
+  ]
+  return rules.find(([pattern]) => pattern.test(name))?.[1] ?? null
+}
+
 export function defaultAggregation(field?: DatasetField): SupportedAggregation {
   return isNumeric(field) ? 'sum' : 'count_distinct'
 }
@@ -112,7 +136,7 @@ export function initialState(input: {
     visual: input.visual ?? 'bar',
     dimensions: dimension ? [{ field_id: dimension.field_id, date_grain: isTemporal(dimension) ? 'month' : null }] : [],
     measures: measure ? [{ field_id: measure.field_id, aggregation: 'sum', series: 'bar', axis: 'left' }]
-      : [], color: null, x: measure?.field_id ?? '', y: input.fields.filter(isNumeric)[1]?.field_id ?? measure?.field_id ?? '', size: '',
+      : [], tooltips: [], color: null, x: measure?.field_id ?? '', y: input.fields.filter(isNumeric)[1]?.field_id ?? measure?.field_id ?? '', size: '',
     orientation: 'vertical', stack: 'none', smooth: false, donut: false, maxCategories: 12, otherSlice: true, bins: 20,
     grandTotal: true, pivotColumns: [], subtotals: false, formats: [], sort: 'none', rowLimit: 1000, showTitle: true, showLegend: true, showLabels: false,
     showAxisTitles: true, palette: 'neutral', subtitle: '', icon: null, comparisonLabel: '', polarity: 'higher_is_better', trend: null, number: { kind: 'number', decimals: 2, currency: 'USD' }, filters: null,
@@ -220,6 +244,8 @@ export function toChart(state: BuilderState): ChartDefinition {
       ? [{ field_id: sortTarget.field_id, direction: state.sort, aggregation: sortTarget.aggregation }] : [],
     row_limit: state.rowLimit, result_overflow: 'truncate_with_warning',
     ...(calculations.length ? { table_calculations: calculations } : {}),
+    ...(kind === 'cartesian' && state.tooltips.length
+      ? { tooltip: { visible: true, fields: [], measures: state.tooltips.map(item => ({ ...meas(item, number), series: 'bar' as const, axis: 'left' as const })) } } : {}),
   }
 }
 
@@ -291,6 +317,7 @@ export function fromChart(chart: ChartDefinition, fields: DatasetField[]): Build
     case 'cartesian':
       state.dimensions = encoding.dimensions.map(fromDim)
       state.measures = encoding.measures.map(fromMeasure)
+      state.tooltips = (chart.tooltip?.measures ?? []).map(fromMeasure)
       state.color = encoding.color ? fromDim(encoding.color) : null
       state.orientation = encoding.orientation ?? 'vertical'
       state.stack = encoding.stack ?? 'none'

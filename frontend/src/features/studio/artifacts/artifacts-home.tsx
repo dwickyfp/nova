@@ -19,12 +19,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Segmented } from "@/features/native-dataviz/lake-kit";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuthStore } from "@/stores/auth-store";
 import { artifactKeys, studioArtifactsApi, type ArtifactListItem } from "./api";
 import { ARTIFACT_KINDS, type ArtifactContent, type ArtifactKind } from "./editor-contract";
 import { artifactEditor } from "./editor-registry";
 import "./editors";
-import { KIND_LOOK, KindTile, PersonAvatar, actorPerson, editedWhen, toneOf } from "./kit";
+import { KIND_LOOK, KindTile, PersonAvatar, actorPerson, editedWhen, toneOf, type Tone } from "./kit";
 import { Thumbnail } from "./thumbnails";
 
 type Filter = "all" | ArtifactKind;
@@ -80,19 +81,53 @@ function firstName(name: string) {
   return name.split(/\s+/)[0] || name;
 }
 
-function ArtifactCard({ item, me, onOpen }: { item: ArtifactListItem; me: string | null; onOpen: () => void }) {
+function ArtifactMenu({ item, onOpen, touch = false }: { item: ArtifactListItem; onOpen: () => void; touch?: boolean }) {
   const queryClient = useQueryClient();
-  const look = KIND_LOOK[item.kind];
   const remove = useMutation({
     mutationFn: () => studioArtifactsApi.remove(item.artifact_id),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: artifactKeys.list }),
     onError: (error: Error) => toast.error(error.message),
   });
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        {touch ? (
+          <button
+            type="button"
+            aria-label={`Actions for ${item.title}`}
+            className="pointer-events-auto relative z-10 inline-flex size-11 shrink-0 items-center justify-center rounded-[10px] text-ink-secondary outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-5"
+          >
+            <Ellipsis aria-hidden="true" />
+          </button>
+        ) : (
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={`Actions for ${item.title}`} className="pointer-events-auto relative z-10">
+            <Ellipsis aria-hidden="true" />
+          </Button>
+        )}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-40">
+        <DropdownMenuItem onSelect={onOpen}>Open</DropdownMenuItem>
+        {item.access === "owner" ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onSelect={() => remove.mutate()}>
+              <Trash2 aria-hidden="true" />
+              Delete
+            </DropdownMenuItem>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function ArtifactCard({ item, me, onOpen }: { item: ArtifactListItem; me: string | null; onOpen: () => void }) {
+  const look = KIND_LOOK[item.kind];
   const shared = item.shared_with.length ? `Shared with ${item.shared_with.join(", ")}` : item.general === "organization" ? "Anyone in your organization" : null;
   return (
     <article
       data-testid="artifact-card"
-      className="group relative flex h-[226px] w-[266px] flex-col overflow-hidden rounded-xl border border-border bg-surface max-sm:w-full"
+      className="group relative flex h-[226px] w-[266px] flex-col overflow-hidden rounded-xl border border-border bg-surface"
     >
       <button type="button" onClick={onOpen} aria-label={`Open ${item.title}`} className="absolute inset-0 z-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring" />
       <div className="pointer-events-none relative h-[132px] shrink-0 overflow-hidden border-b border-divider bg-subtle">
@@ -108,25 +143,7 @@ function ArtifactCard({ item, me, onOpen }: { item: ArtifactListItem; me: string
         <div className="flex items-center gap-2">
           <KindTile kind={item.kind} size={24} />
           <h3 className="min-w-0 flex-1 truncate type-body-medium">{item.title}</h3>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon-sm" aria-label={`Actions for ${item.title}`} className="pointer-events-auto relative z-10">
-                <Ellipsis aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-40">
-              <DropdownMenuItem onSelect={onOpen}>Open</DropdownMenuItem>
-              {item.access === "owner" ? (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem variant="destructive" onSelect={() => remove.mutate()}>
-                    <Trash2 aria-hidden="true" />
-                    Delete
-                  </DropdownMenuItem>
-                </>
-              ) : null}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <ArtifactMenu item={item} onOpen={onOpen} />
         </div>
         <div className="flex items-center gap-1.5">
           <PersonAvatar person={actorPerson(item.updated_by)} tone={toneOf(actorPerson(item.updated_by).principal === me ? 0 : 1)} size={20} />
@@ -143,12 +160,51 @@ function ArtifactCard({ item, me, onOpen }: { item: ArtifactListItem; me: string
   );
 }
 
+const ACCENT: Record<Tone, string> = {
+  lake: "bg-tile-lake",
+  slate: "bg-tile-slate",
+  amber: "bg-tile-amber",
+  teal: "bg-tile-teal",
+  green: "bg-tile-green",
+  rose: "bg-tile-rose",
+};
+
+/** M17: on a phone an artifact is a card with a small line preview and one row of text. */
+function PhoneArtifactCard({ item, onOpen }: { item: ArtifactListItem; onOpen: () => void }) {
+  const look = KIND_LOOK[item.kind];
+  return (
+    <article data-testid="artifact-card" className="relative flex flex-col overflow-hidden rounded-[14px] border border-border bg-surface">
+      <button type="button" onClick={onOpen} aria-label={`Open ${item.title}`} className="absolute inset-0 z-0 rounded-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+      <div aria-hidden="true" className="pointer-events-none flex h-[84px] flex-col gap-1.5 bg-subtle px-4 py-3.5 [&>span]:h-2 [&>span]:rounded-sm">
+        <span className="w-[220px] max-w-full bg-border" />
+        <span className="w-[300px] max-w-full bg-border" />
+        <span className="w-[180px] max-w-full bg-border" />
+        <span className={cn("w-20", ACCENT[look.tone])} />
+      </div>
+      <div className="pointer-events-none flex items-center gap-2.5 py-1.5 ps-3 pe-1">
+        <KindTile kind={item.kind} size={28} />
+        <div className="flex min-w-0 flex-1 flex-col gap-px">
+          <h3 className="truncate text-sm leading-5 font-medium">{item.title}</h3>
+          <span className="truncate text-xs leading-4 text-muted-foreground">
+            {look.label} · v{item.revision} · edited {editedWhen(item.updated_at)}
+          </span>
+        </div>
+        <ArtifactMenu item={item} onOpen={onOpen} touch />
+      </div>
+    </article>
+  );
+}
+
+const PHONE_FILTERS = ["all", "sheet", "slides", "doc"] as const;
+
 export function ArtifactsHome({ onOpen }: { onOpen: (artifactId: string) => void }) {
   const me = useAuthStore((state) => state.auth.user?.username ?? null);
   const [filter, setFilter] = useState<Filter>("all");
   const [whose, setWhose] = useState<"everyone" | "mine">("everyone");
   const [sort, setSort] = useState<Sort>("edited");
   const [text, setText] = useState("");
+  const [searching, setSearching] = useState(false);
+  const phone = useIsMobile();
   const query = useQuery({ queryKey: artifactKeys.list, queryFn: ({ signal }) => studioArtifactsApi.list(signal) });
   const all = useMemo(() => query.data?.artifacts ?? [], [query.data]);
   const counts = useMemo(() => {
@@ -168,11 +224,64 @@ export function ArtifactsHome({ onOpen }: { onOpen: (artifactId: string) => void
   }, [all, filter, whose, me, text, sort]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-6 pt-[18px] pb-6 max-sm:px-4">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      {/* M17: the phone app bar. */}
+      {phone ? (
+      <div className="flex h-[52px] shrink-0 items-center gap-1 border-b border-divider ps-4 pe-2">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h1 className="truncate text-base leading-[22px] font-medium">Artifacts</h1>
+          <p className="truncate text-xs leading-4 text-muted-foreground tabular-nums">{all.length === 1 ? "1 artifact" : `${all.length} artifacts`}</p>
+        </div>
+        <button
+          type="button"
+          aria-label="Search artifacts"
+          aria-pressed={searching}
+          onClick={() => setSearching((value) => !value)}
+          className="inline-flex size-11 items-center justify-center rounded-[10px] text-ink-secondary outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-5"
+        >
+          <Search aria-hidden="true" />
+        </button>
+      </div>
+      ) : null}
+    <div className="flex flex-col gap-3.5 px-6 pt-[18px] pb-6 max-sm:gap-3 max-sm:px-4 max-sm:pt-3 max-sm:pb-4">
+      {phone ? null : (
       <div className="flex flex-col gap-0.5">
         <h1 className="type-title-page">Artifacts</h1>
         <p className="type-caption text-muted-foreground">Sheets, docs, slides and boards you made with Astro, or that people shared with you.</p>
       </div>
+      )}
+      {phone && searching ? (
+        <label className="flex h-11 items-center gap-2 rounded-xl border border-input bg-surface px-3">
+          <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          <input
+            autoFocus
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="Search artifacts"
+            aria-label="Search artifacts"
+            className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground"
+          />
+        </label>
+      ) : null}
+      {phone ? (
+      <div role="radiogroup" aria-label="Artifact type" className="flex h-10 gap-0.5 rounded-[10px] bg-muted p-0.5">
+        {PHONE_FILTERS.map((value) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={filter === value}
+            onClick={() => setFilter(value)}
+            className={cn(
+              "flex-1 rounded-lg text-sm leading-5 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              filter === value ? "border border-border bg-surface font-medium text-foreground" : "text-ink-secondary",
+            )}
+          >
+            {value === "all" ? "All" : KIND_LOOK[value].plural}
+          </button>
+        ))}
+      </div>
+      ) : (
       <div className="flex flex-wrap items-center gap-2.5">
         <Segmented
           label="Artifact type"
@@ -217,6 +326,7 @@ export function ArtifactsHome({ onOpen }: { onOpen: (artifactId: string) => void
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      )}
       {query.isLoading ? (
         <p className="type-caption text-muted-foreground">Loading artifacts…</p>
       ) : query.isError ? (
@@ -234,14 +344,25 @@ export function ArtifactsHome({ onOpen }: { onOpen: (artifactId: string) => void
           </span>
         </div>
       ) : (
-        <div className="flex flex-wrap gap-3.5" role="list" aria-label="Artifacts">
-          {shown.map((item) => (
-            <div role="listitem" key={item.artifact_id} className="max-sm:w-full">
-              <ArtifactCard item={item} me={me} onOpen={() => onOpen(item.artifact_id)} />
-            </div>
-          ))}
-        </div>
+        phone ? (
+          <div className="flex flex-col gap-3" role="list" aria-label="Artifacts">
+            {shown.map((item) => (
+              <div role="listitem" key={item.artifact_id}>
+                <PhoneArtifactCard item={item} onOpen={() => onOpen(item.artifact_id)} />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-3.5" role="list" aria-label="Artifacts">
+            {shown.map((item) => (
+              <div role="listitem" key={item.artifact_id}>
+                <ArtifactCard item={item} me={me} onOpen={() => onOpen(item.artifact_id)} />
+              </div>
+            ))}
+          </div>
+        )
       )}
+    </div>
     </div>
   );
 }

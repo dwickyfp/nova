@@ -105,4 +105,13 @@ describe("My files", () => {
     await screen.getByRole("button", { name: "Start a chat" }).click();
     expect(mocks.navigate).toHaveBeenCalledWith({ to: "/studio", search: { view: "chat" } });
   });
+
+  it("shows the phone list and opens a file as its own page", async () => {
+    await page.viewport(390, 844);
+    const screen = await render(wrap(<StudioMyFiles />));
+    await expect.element(screen.getByRole("radio", { name: /Spreadsheets/ })).toBeVisible();
+    await screen.getByRole("button", { name: /^stores_q3\.csv CSV/ }).click();
+    await expect.element(screen.getByRole("button", { name: "Back to My files" })).toBeVisible();
+    await page.viewport(1440, 900);
+  });
 });

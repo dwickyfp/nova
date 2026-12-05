@@ -1,6 +1,6 @@
 import type { EChartsCoreOption } from 'echarts/core'
 import type { ChartDefinition, DatasetQueryResult } from '../contracts'
-import { cellLabel, cellNumber, columnLabel, formatNumber, hasSplit, humanize, periodEnd } from './chart-query'
+import { cellLabel, cellNumber, columnLabel, formatNumber, hasSplit, hoverMeasures, humanize, periodEnd } from './chart-query'
 import type { VizTokens } from './echart-host'
 import { formatMeasure, measureFormat } from './number-format'
 
@@ -151,7 +151,17 @@ export function buildChartOption(chart: ChartDefinition, result: Result, tokens:
       const key = encoding.dimensions.map((_, i) => cellLabel(row[i], columns[i])).join(' · ')
       if (!seen.has(key)) { seen.set(key, categories.length); categories.push(key) }
     }
-    const measureColumns = columns.slice(dimensionCount)
+    const measureColumns = columns.slice(dimensionCount, dimensionCount + encoding.measures.length)
+    // Tooltip-only values, read per category for the hover card.
+    const hover = hoverMeasures(chart)
+    const hoverValues = categories.map(() => hover.map(() => null as number | null))
+    if (hover.length) {
+      for (const row of rows) {
+        const key = encoding.dimensions.map((_, i) => cellLabel(row[i], columns[i])).join(' · ')
+        hover.forEach((_, index) => { hoverValues[seen.get(key)!][index] = cellNumber(row[dimensionCount + encoding.measures.length + index]) })
+      }
+    }
+    const hoverLabels = hover.map((_, index) => columnLabel(columns[dimensionCount + encoding.measures.length + index]))
     type Series = { name: string; data: (number | null)[]; type: string; axis: number; area: boolean }
     const series: Series[] = []
     if (colorIndex >= 0) {
@@ -242,14 +252,18 @@ export function buildChartOption(chart: ChartDefinition, result: Result, tokens:
       color: colors,
       tooltip: { ...tooltipTheme(tokens), trigger: 'axis', confine: true,
         axisPointer: { type: horizontal ? 'shadow' : 'line', lineStyle: { color: tokens.axis }, shadowStyle: { color: tokens.grid, opacity: 0.5 } },
-        formatter: (params: { axisValueLabel?: string; name?: string; seriesName?: string; seriesIndex?: number; value?: unknown; color?: string }[]) => {
+        formatter: (params: { axisValueLabel?: string; name?: string; seriesName?: string; seriesIndex?: number; dataIndex?: number; value?: unknown; color?: string }[]) => {
           const list = Array.isArray(params) ? params : [params]
-          return tooltipCard(list[0]?.axisValueLabel ?? list[0]?.name ?? '', list.map(item => {
+          const at = list[0]?.dataIndex
+          return tooltipCard(list[0]?.axisValueLabel ?? list[0]?.name ?? '', [...list.map(item => {
             const raw = typeof item.value === 'object' && item.value !== null ? (item.value as { value?: unknown }).value : item.value
             const format = colorIndex >= 0 ? measureFormat(chart, 0) : measureFormat(chart, item.seriesIndex ?? 0)
             return { label: item.seriesName ?? '', value: typeof raw === 'number'
               ? (encoding.stack === 'percent' ? `${raw.toFixed(1)}%` : formatMeasure(raw, format, true)) : '–' }
-          }))
+          }), ...hover.map((item, index) => {
+            const raw = at === undefined ? null : hoverValues[at]?.[index] ?? null
+            return { label: hoverLabels[index], value: raw === null ? '–' : formatMeasure(raw, item.format, true) }
+          })])
         } },
       grid: { left: 8, right: 16, top: valueTitled && !horizontal ? 32 : 24,
         bottom: (series.length > 1 ? 36 : 8) + (categoryAxis.name && !horizontal ? 20 : 0) + (valueTitled && horizontal ? 20 : 0), outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },

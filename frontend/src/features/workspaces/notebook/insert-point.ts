@@ -19,5 +19,5 @@ export function insertPoint(cells: NotebookCell[], runs: Record<string, CellRun>
       latest = cell.id;
     }
   }
-  return running ?? latest ?? cells.at(-1)?.id ?? null;
+  return running ?? latest ?? cells[cells.length - 1]?.id ?? null;
 }

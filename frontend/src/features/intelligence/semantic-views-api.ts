@@ -97,6 +97,10 @@ export type SemanticView = {
   name: string
   catalog_name: string
   database_name: string
+  /** Metrics the view defines; list responses only. */
+  metric_count?: number
+  /** The first metric names the view defines (Studio @ menu); list responses only. */
+  metric_names?: string[]
   schema_name: string
   owner_name: string
   visibility?: 'PUBLIC' | 'PRIVATE'

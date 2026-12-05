@@ -48,6 +48,7 @@ question, form or choice). It opens where the request was made, is followed by
 approval part names the ``tool`` part it decides (``tool_part_id``).
 Side-effect events (``suggestions``, ``mission_updated``,
 ``mission_continuation``, ``dashboard_changed``, ``dashboard_activity``,
+``studio_artifact``,
 ``client_action``, ``execution_time_context``, ``business_result``) keep their
 established payloads and are numbered in the same sequence.
 
@@ -97,6 +98,7 @@ PING = "ping"
 PASSTHROUGH = frozenset({
     "suggestions", "mission_updated", "mission_continuation",
     events.EVENT_DASHBOARD_CHANGED, events.EVENT_DASHBOARD_ACTIVITY,
+    events.EVENT_STUDIO_ARTIFACT,
     events.EVENT_CLIENT_ACTION, "execution_time_context", "business_result",
 })
 

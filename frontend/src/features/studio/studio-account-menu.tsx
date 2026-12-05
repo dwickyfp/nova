@@ -139,7 +139,7 @@ export function StudioAccountMenu({
             </DropdownMenuSubTrigger>
             {/* L11: the submenu sits 4 px outside the menu's edge; the trigger is
                 inset by the menu's 4 px padding and 1 px border. */}
-            <DropdownMenuSubContent className="w-[236px]" sideOffset={9}>
+            <DropdownMenuSubContent className="w-[236px]" sideOffset={9} collisionPadding={20}>
               <label className="-mx-1 -mt-1 mb-1 flex h-[30px] items-center gap-1.5 border-b border-border px-3">
                 <Search aria-hidden="true" className="size-[13px] shrink-0 text-muted-foreground" />
                 <input

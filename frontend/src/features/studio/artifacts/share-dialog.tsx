@@ -101,7 +101,7 @@ export function ShareDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-3 sm:top-[110px] sm:max-w-[540px]" data-testid="share-dialog">
+      <DialogContent className="gap-3 sm:top-[110px] sm:max-w-[540px] max-sm:top-auto max-sm:bottom-0 max-sm:max-h-[calc(100dvh-44px)] max-sm:max-w-full max-sm:translate-y-0 max-sm:overflow-y-auto max-sm:rounded-b-none max-sm:rounded-t-[20px] max-sm:pb-[max(18px,env(safe-area-inset-bottom))]" data-testid="share-dialog">
         <div className="-mx-5 flex items-start gap-2.5 pt-4 pr-10 pb-0.5 pl-5">
           <ToneTile tone="lake">
             <Share2 />

@@ -15,15 +15,22 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
+import type { SelectedModel } from "@/features/assistant/assistant-provider";
+import type { MyFile } from "./files/api";
+import { researchQuestion } from "./studio-commands";
 import {
   BrainCircuit,
   FileText,
   ImageIcon,
   MessageSquare,
-  CornerDownRight,
+  ArrowRight,
   RefreshCcw,
   RotateCcw,
+  CircleAlert,
+  CirclePause,
+  Play,
   X,
+  FileUp,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -38,8 +45,8 @@ import {
   type AgentThread,
   type DatavizTurnContext,
 } from "@/features/agents/api";
-import { ProcessRail, StopNotice, type RailStep } from "./thought-turn";
-import { ToolChips } from "./tool-chips";
+import { RunTrace, useRunMeta } from "./run-trace";
+import { AnswerSources } from "./answer-sources";
 import { followUpQuestions, toolChips } from "./tool-chip-model";
 import { HitlRequest } from "./runtime/hitl/hitl-request";
 import type { HitlAnswerBody } from "./runtime/hitl/types";
@@ -58,6 +65,7 @@ import {
   MAX_FILES,
   MAX_TOTAL_BYTES,
   MAX_TEXT_TOTAL_BYTES,
+  myFileContents,
   readAttachment,
   type PendingAttachment,
 } from "./studio-attachments";
@@ -90,6 +98,10 @@ import { emptyRunState, type ArtifactPart, type HitlPart } from "./runtime/turn-
 import { parseStudioRecord } from "./runtime/protocol";
 import type { ArtifactEventRecord } from "./runtime/artifacts/api";
 import { ArtifactProvider, ArtifactSidePanel, SaveSuggestion } from "./runtime/artifacts/artifact-views";
+import { ArtifactChatCard, artifactCardMeta } from "./artifacts/artifact-card";
+import { KIND_LOOK } from "./artifacts/kit";
+import { artifactKeys } from "./artifacts/api";
+import { artifactPlaceholder, artifactTurnInput, artifactWorkDetail, regionIcon, useArtifactChatLink } from "./artifact-chat-link";
 import { artifactScope } from "./runtime/artifacts/scope";
 import { STUDIO_HANDOFF_EVENT, takeChatHandoffs } from "./studio-handoff";
 import { errorText, fileBlob } from "./files/api";
@@ -148,7 +160,13 @@ export function StudioChat({
   dashboardTitle = null,
   recentChats = [],
   onOpenThread,
+  onOpenMemory,
+  onManageSkills,
 }: {
+  /** Opens Capabilities › Memory from the composer's memory indicator. */
+  onOpenMemory?: () => void;
+  /** Opens Capabilities › Skills from the "/" menu. */
+  onManageSkills?: () => void;
   /** The newest conversations, for "Continue where you left off" on the welcome page. */
   recentChats?: AgentThread[];
   /** Opens a conversation from the welcome page. */
@@ -195,6 +213,8 @@ export function StudioChat({
   // always runs for that thread instead of assuming it is already in hand.
   const [threadId, setThreadId] = useState<string | null>(null);
   const [research, setResearch] = useState<{ agentId: string; runId: string } | null>(null);
+  // The model for the next message; null lets the agent's own model answer.
+  const [model, setModel] = useState<SelectedModel>(null);
   const [turns, setTurns] = useState<TranscriptTurn[]>([]);
   const turnsRef = useRef(turns);
   useLayoutEffect(() => {
@@ -219,6 +239,9 @@ export function StudioChat({
   const [readingFiles, setReadingFiles] = useState(false);
   const [skillDraft, setSkillDraft] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(false);
+  const awaitingAnswer = streaming && (turns[turns.length - 1]?.run.parts ?? []).some(
+    (part) => part.type === "hitl_request" && part.status === "pending",
+  );
   const directRunRef = useRef<ActiveRun | null>(null);
   const stopRequestedRef = useRef(false);
   // File contents are not kept on the transcript; Retry re-sends them from here.
@@ -246,6 +269,14 @@ export function StudioChat({
   }, [cancelActiveRun]);
   /** part id → tool call id, so status events reach the dashboard pointer. */
   const toolParts = useRef(new Map<string, string>());
+  // The artifact open beside this chat: sent with each message, and Astro's
+  // work on it shows in its panel with a Stop that stops this run.
+  const artifactLink = useArtifactChatLink();
+  const artifactLinkRef = useRef(artifactLink);
+  const stopRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    artifactLinkRef.current = artifactLink;
+  }, [artifactLink]);
   const onTurnEvent = useCallback((turnId: string, event: StudioEvent) => {
     const aux = event.type === "aux" ? event.event : null;
     const workflow = aux as unknown as { type: string; mission?: Mission } | null;
@@ -263,10 +294,19 @@ export function StudioChat({
       }));
       activity({ kind: "status", tool_call_id: aux.tool_call_id, state: "saved" });
     }
+    if (aux?.type === "studio_artifact") {
+      // An artifact the assistant made or changed: an open panel and the
+      // gallery load the saved revision.
+      void queryClient.invalidateQueries({ queryKey: artifactKeys.one(aux.artifact_id) });
+      void queryClient.invalidateQueries({ queryKey: artifactKeys.list });
+    }
     // The assistant's pointer on the dashboard follows the change it makes and
     // whether it was saved.
     if (event.type === "part.start" && event.part.type === "tool") {
       toolParts.current.set(event.partId, event.part.toolCallId);
+      const link = artifactLinkRef.current;
+      const detail = link ? artifactWorkDetail(event.part.toolName, link.kind) : null;
+      if (link && detail) link.reportWork({ detail, stop: () => stopRef.current() });
     }
     if (aux?.type === "dashboard_activity") {
       activity({
@@ -541,10 +581,16 @@ export function StudioChat({
     [activeThreadId, agent, onThreadChange, queryClient, threadId],
   );
 
-  const addFiles = useCallback(async (files: FileList) => {
+  /** L3: files dragged over the chat (how many), or 0. */
+  const [dragging, setDragging] = useState(0);
+  const addFiles = useCallback(async (files: FileList | File[], fromMyFiles?: (file: File) => string | undefined) => {
     setReadingFiles(true);
     try {
-      const added = await Promise.all(Array.from(files, readAttachment));
+      const added = await Promise.all(Array.from(files, async (file) => {
+        const item = await readAttachment(file);
+        const held = fromMyFiles?.(file);
+        return held === undefined ? item : { ...item, fromMyFiles: held };
+      }));
       setAttachments((current) => {
         const next = [...current, ...added];
         if (next.length > MAX_FILES) {
@@ -572,6 +618,26 @@ export function StudioChat({
       setReadingFiles(false);
     }
   }, []);
+  // Frame F4c: files from My files are read through the owner's download
+  // route as the signed-in person, then sent like any other attachment.
+  const attachMyFiles = useCallback(async (picked: MyFile[]) => {
+    setReadingFiles(true);
+    try {
+      const held = new Map<File, string>();
+      const files = await Promise.all(
+        picked.map(async (file) => {
+          const read = new File([await fileBlob(file.id)], file.name);
+          held.set(read, myFileContents(file));
+          return read;
+        }),
+      );
+      setReadingFiles(false);
+      await addFiles(files, (file) => held.get(file));
+    } catch (error) {
+      toast.error((error as Error).message);
+      setReadingFiles(false);
+    }
+  }, [addFiles]);
 
   const openingConversation = loadingThread || Boolean(
     activeThreadId && activeThreadId !== threadId &&
@@ -598,7 +664,7 @@ export function StudioChat({
           question: content,
           questionCreatedAt: new Date().toISOString(),
           attachments: pending.map(({ name, sizeBytes, mediaType }) => ({ name, sizeBytes, mediaType })),
-          model: agent.model_name ?? undefined,
+          model: model?.model ?? agent.model_name ?? undefined,
         }),
       ]);
       if (!retry) {
@@ -620,8 +686,11 @@ export function StudioChat({
         if (controller.signal.aborted || stopRequestedRef.current) return;
         await streamAgentTurn(agent.agent_id, thread, content, {
           dataviz: datavizContext?.() ?? null,
+          artifact: artifactTurnInput(artifactLinkRef.current),
           signal: controller.signal,
           role: currentRole,
+          model: model?.model,
+          providerId: model?.providerId,
           continueMissionId: followUpMissionId,
           attachments: pending.map(({ name, content: fileContent, mediaType }) => ({
             name, content: fileContent, media_type: mediaType,
@@ -734,6 +803,13 @@ export function StudioChat({
     const run = directRunRef.current;
     if (run) cancelActiveRun(run);
   }, [cancelActiveRun]);
+  useEffect(() => {
+    stopRef.current = stop;
+  }, [stop]);
+  // Astro's work on the open artifact ends with the run.
+  useEffect(() => {
+    if (!streaming) artifactLink?.reportWork(null);
+  }, [streaming, artifactLink]);
 
   /**
    * Answer a human-in-the-loop request (an approval, a question, a form or a
@@ -836,7 +912,7 @@ export function StudioChat({
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      void send();
+      submit();
     }
   };
 
@@ -880,9 +956,12 @@ export function StudioChat({
   const researchable = Boolean(
     agent && agent.agent_id !== SKILL_AUTHOR_ID && !streaming,
   );
-  const startResearch = async () => {
-    const question = input.trim();
-    if (!agent || question.length < 3) return;
+  const startResearch = async (question: string) => {
+    if (!agent) return;
+    if (question.length < 3) {
+      toast.error("Write the question after /deep-research.");
+      return;
+    }
     try {
       const started = await deepResearchApi.start(agent.agent_id, question);
       setResearch({ agentId: agent.agent_id, runId: started.run_id });
@@ -890,6 +969,13 @@ export function StudioChat({
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Deep research could not start.");
     }
+  };
+
+  // "/deep-research <question>" starts a research run; anything else is a message.
+  const submit = () => {
+    const question = variant === "full" && researchable ? researchQuestion(input) : null;
+    if (question !== null) void startResearch(question);
+    else void send();
   };
 
   const empty = turns.length === 0;
@@ -932,21 +1018,42 @@ export function StudioChat({
             value={input}
             onChange={setInput}
             onKeyDown={onKeyDown}
-            onSend={() => void send()}
-          onResearch={researchable && variant === "full" ? () => void startResearch() : undefined}
+            onSend={submit}
           onStop={stop}
           readingFiles={readingFiles}
           attachments={attachments}
           onAddFiles={(files) => void addFiles(files)}
+          onAttachMyFiles={variant === "full" ? (files) => void attachMyFiles(files) : undefined}
+          model={model}
+          onModel={variant === "full" ? setModel : undefined}
+          onOpenMemory={variant === "full" ? onOpenMemory : undefined}
+          onManageSkills={onManageSkills}
+          threadId={activeThreadId}
+          role={currentRole}
           onRemoveAttachment={(id) => setAttachments((current) => current.filter((item) => item.id !== id))}
             streaming={streaming}
+            awaitingAnswer={awaitingAnswer}
             disabled={!agent}
             sendDisabled={openingConversation}
             agent={agent}
             agents={agents}
             onSelectAgent={(id) => void selectComposerAgent(id)}
             agentPicker={variant !== "panel"}
-            note={inlineComposer ? null : undefined}
+            note={inlineComposer ? null : artifactLink ? "Edits you ask for here appear in the open artifact." : undefined}
+            placeholder={artifactPlaceholder(artifactLink) ?? undefined}
+            context={
+              artifactLink?.region
+                ? {
+                    icon: regionIcon(artifactLink.region),
+                    label: artifactLink.region.label,
+                    detail: artifactLink.region.detail,
+                    tone: "area",
+                    onRemove: artifactLink.clearRegion,
+                  }
+                : artifactLink?.title && artifactLink.kind
+                  ? { icon: KIND_LOOK[artifactLink.kind].icon, label: artifactLink.title, tone: "mention" }
+                  : null
+            }
           />
     </>
   );
@@ -956,7 +1063,27 @@ export function StudioChat({
       className={cn(
         "relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
       )}
+      onDragEnter={(event) => {
+        if (!agent || !hasFiles(event.dataTransfer)) return;
+        event.preventDefault();
+        setDragging(event.dataTransfer.items.length || 1);
+      }}
+      onDragOver={(event) => {
+        if (!agent || !hasFiles(event.dataTransfer)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(0);
+      }}
+      onDrop={(event) => {
+        if (!hasFiles(event.dataTransfer)) return;
+        event.preventDefault();
+        setDragging(0);
+        if (agent && event.dataTransfer.files.length) void addFiles(event.dataTransfer.files);
+      }}
     >
+      {dragging ? <DropOverlay count={dragging} /> : null}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         className={cn(
@@ -1047,6 +1174,7 @@ export function StudioChat({
                     onReviewSkill={creatingSkill ? setSkillDraft : undefined}
                     onArtifactEvent={applyArtifactEvent}
                     onOpenArtifact={openArtifact}
+                    onStop={index === turns.length - 1 && turn.state === "streaming" ? stop : undefined}
                   />
                 ))}
               </div>
@@ -1072,9 +1200,33 @@ export function StudioChat({
   );
 }
 
-const STARTING: RailStep[] = [
-  { id: "starting", kind: "thinking", label: "plan", text: "Starting the agent…", status: "running" },
-];
+/**
+ * L9 "Stopped" bar: a stopped or failed run says so in one line, with the
+ * action that picks it up again.
+ */
+function RunEndBar({
+  text,
+  failed = false,
+  action,
+}: {
+  text: string;
+  failed?: boolean;
+  action?: { label: string; onClick: () => void };
+}) {
+  const Icon = failed ? CircleAlert : CirclePause;
+  return (
+    <div role={failed ? "alert" : "status"} className="nova-chat-item flex min-h-8 items-center gap-2 rounded-lg bg-subtle py-[3px] ps-2.5 pe-1.5">
+      <Icon aria-hidden="true" className={cn("size-[13px] shrink-0", failed ? "text-status-danger" : "text-muted-foreground")} />
+      <span className="min-w-0 flex-1 type-caption break-words text-ink-secondary">{text}</span>
+      {action ? (
+        <Button type="button" variant="ghost" size="sm" onClick={action.onClick}>
+          {failed ? <RotateCcw aria-hidden="true" /> : <Play aria-hidden="true" />}
+          {action.label}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
 
 /**
  * Shown where the role changed mid-turn. Work done under the previous role is
@@ -1108,8 +1260,11 @@ const TurnView = memo(function TurnView({
   onArtifactEvent,
   onOpenArtifact,
   datavizThreadId,
+  onStop,
 }: {
   turn: TranscriptTurn;
+  /** Stop the run; set only while this turn streams. */
+  onStop?: () => void;
   /** Apply an event a chart edit or save returned to this turn. */
   onArtifactEvent: (turnId: string, record: ArtifactEventRecord) => void;
   /** Open a chart draft of this turn in the artifact panel. */
@@ -1131,6 +1286,11 @@ const TurnView = memo(function TurnView({
 }) {
   const running = turn.state === "streaming";
   const segments = useMemo(() => turnSegments(turn.run.parts), [turn.run.parts]);
+  const signedInRole = useAuthStore((state) => state.auth.user?.activeRole ?? null);
+  const role = turn.run.roleChangedTo ?? turn.run.role ?? signedInRole;
+  const waiting = turn.run.parts.some((part) => part.type === "hitl_request" && part.status === "pending");
+  const { label: meta, ms: elapsedMs } = useRunMeta(turn.state, running && waiting, turn.elapsedMs);
+  const firstWork = segments.findIndex((segment) => segment.kind === "work");
   const lastWork = segments.reduce((found, segment, index) => (segment.kind === "work" ? index : found), -1);
   const starting = running && segments.every((segment) => segment.kind === "role_change");
   const draft =
@@ -1147,8 +1307,6 @@ const TurnView = memo(function TurnView({
     return {
       steps: stepsFromParts(turn.run.parts),
       citations: content.flatMap((item) => (item.type === "citation" ? [item.block] : [])),
-      dataCalls: new Set(content.flatMap((item) =>
-        item.type === "table" && item.block.tool_call_id ? [item.block.tool_call_id] : [])),
     };
   }, [turn.run.parts]);
   const followUps = useMemo(
@@ -1173,7 +1331,7 @@ const TurnView = memo(function TurnView({
           <span>Reconsidering the previous answer</span>
         </div>
       ) : (
-        <div className="nova-chat-item flex flex-col items-end gap-1">
+        <div className="nova-chat-item group/user relative flex flex-col items-end gap-1">
           <div className="max-w-[520px] rounded-[14px] bg-muted px-3.5 py-[9px] type-body text-foreground max-sm:max-w-[85%]">
             {turn.attachments?.length ? (
               <div className="mb-2 flex flex-wrap gap-1.5" aria-label="Attached files">
@@ -1191,21 +1349,35 @@ const TurnView = memo(function TurnView({
             ) : null}
             {turn.question ? <p className="break-words whitespace-pre-wrap">{turn.question}</p> : null}
           </div>
-          <UserMessageFooter message={turn.question} createdAt={turn.questionCreatedAt} />
+          {/* L4/L5 draw the bubble alone: on a pointer device the time and Copy
+              appear under it on hover or focus without taking room. */}
+          <div className="[@media(hover:hover)]:absolute [@media(hover:hover)]:top-full [@media(hover:hover)]:right-0 [@media(hover:hover)]:z-10 [@media(hover:hover)]:pt-0.5 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover/user:opacity-100 [@media(hover:hover)]:group-focus-within/user:opacity-100">
+            <UserMessageFooter message={turn.question} createdAt={turn.questionCreatedAt} />
+          </div>
         </div>
       )}
 
-      {/* SPEC "Agent" head: a lake icon tile and the agent's name. */}
-      <div className="nova-chat-item flex h-6 items-center gap-2">
+      {/* SPEC "Agent" head: a lake icon tile, the agent's name and how the run stands. */}
+      <div className="nova-chat-item mt-1.5 flex h-6 items-center gap-2">
         <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-tile-lake-bg text-tile-lake">
           <BrainCircuit className="size-3.5" />
         </span>
         <span className="truncate type-body-medium text-foreground">{agent.name}</span>
+        {meta ? <span className="shrink-0 type-caption tabular-nums text-muted-foreground" data-testid="agent-run-meta">{meta}</span> : null}
       </div>
       <ArtifactProvider value={artifacts}>
       {segments.map((segment, index) =>
         segment.kind === "save" ? (
           <SaveSuggestion key={segment.id} part={segment.part} scope={artifacts} />
+        ) : segment.kind === "artifact" ? (
+          <div key={segment.id} className="nova-chat-item max-w-[420px]">
+            <ArtifactChatCard
+              artifactId={segment.part.artifact.artifact_id}
+              kind={segment.part.artifact.kind}
+              title={segment.part.artifact.title}
+              meta={artifactCardMeta(segment.part.artifact)}
+            />
+          </div>
         ) : segment.kind === "role_change" ? (
           <RoleChangeNotice key={segment.id} role={segment.activeRole} />
         ) : segment.kind === "hitl" ? (
@@ -1216,12 +1388,15 @@ const TurnView = memo(function TurnView({
             onAnswer={(part, body) => onAnswer(turn, part, body)}
           />
         ) : segment.kind === "work" ? (
-          <ProcessRail
+          <RunTrace
             key={segment.id}
             steps={stepsFromParts(segment.parts)}
             running={running && index === lastWork}
-            revealKey={turn.revealKey}
+            waiting={waiting}
             stopped={turn.state === "cancelled" && index === lastWork}
+            role={role}
+            onStop={index === lastWork ? onStop : undefined}
+            thoughtMs={index === firstWork ? turn.thoughtMs : undefined}
           />
         ) : (
           <TurnContent
@@ -1229,13 +1404,13 @@ const TurnView = memo(function TurnView({
             turn={turn}
             content={contentFromParts(segment.parts)}
             runContext={runContext}
-            running={running}
+            running={running && !waiting}
             datavizThreadId={datavizThreadId ?? null}
           />
         ),
       )}
       </ArtifactProvider>
-      {starting ? <ProcessRail steps={STARTING} running revealKey={turn.revealKey} /> : null}
+      {starting ? <RunTrace steps={[]} running role={role} /> : null}
 
 
       {draft ? (
@@ -1246,7 +1421,7 @@ const TurnView = memo(function TurnView({
         </div>
       ) : null}
 
-      {turn.error ? (
+      {turn.error && turn.state !== "error" ? (
         <div
           role="alert"
           className="nova-chat-item flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
@@ -1257,22 +1432,36 @@ const TurnView = memo(function TurnView({
       ) : null}
 
       {turn.state === "cancelled" ? (
-        <StopNotice text="Stopped before the answer finished." />
-      ) : null}
-      {!turn.error && turn.state === "error" ? (
-        <StopNotice text="The run did not finish. Review its activity before retrying." />
-      ) : null}
-      {onRetry ? (
-        <div className="nova-chat-item">
-          <Button type="button" variant="outline" size="sm" onClick={() => onRetry(turn)}>
-            <RotateCcw aria-hidden="true" />
-            Retry
-          </Button>
-        </div>
+        <RunEndBar
+          text="Stopped before the answer finished."
+          action={onRetry ? { label: "Continue", onClick: () => onRetry(turn) } : undefined}
+        />
+      ) : turn.state === "error" ? (
+        <RunEndBar
+          failed
+          text={turn.error ?? "The run did not finish. Review its activity before retrying."}
+          action={onRetry ? { label: "Retry", onClick: () => onRetry(turn) } : undefined}
+        />
       ) : null}
 
       {!running ? (
-        <ToolChips steps={used.steps} citations={used.citations} dataCalls={used.dataCalls} />
+        <AnswerSources steps={used.steps} citations={used.citations} evidence={turn.evidence} />
+      ) : null}
+
+      {!running && onAsk && followUps.length ? (
+        <nav aria-label="Suggested follow-up questions" className="nova-chat-item flex flex-wrap gap-2">
+          {followUps.map((question) => (
+            <button
+              key={question}
+              type="button"
+              className="inline-flex min-h-7 max-w-full items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-start type-body text-ink-secondary transition-colors hover:bg-subtle hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:min-h-11"
+              onClick={() => onAsk(question)}
+            >
+              <ArrowRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 break-words">{question}</span>
+            </button>
+          ))}
+        </nav>
       ) : null}
 
       {!running && (turn.answer || turn.content.length > 0) ? (
@@ -1287,27 +1476,11 @@ const TurnView = memo(function TurnView({
           onReconsider={deepenable || deepening ? () => void onDeepen(turn) : undefined}
           reconsidering={deepening}
           reconsiderDisabled={reconsiderDisabled}
+          elapsedMs={elapsedMs}
+          steps={used.steps.length || undefined}
         />
       ) : null}
 
-      {!running && onAsk && followUps.length ? (
-        <nav aria-label="Suggested follow-up questions" className="nova-chat-item flex flex-col items-start gap-1">
-          {followUps.map((question) => (
-            <button
-              key={question}
-              type="button"
-              className="group inline-flex max-w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              onClick={() => onAsk(question)}
-            >
-              <CornerDownRight
-                aria-hidden="true"
-                className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-foreground motion-reduce:transition-none motion-reduce:group-hover:translate-x-0"
-              />
-              <span className="min-w-0 break-words">{question}</span>
-            </button>
-          ))}
-        </nav>
-      ) : null}
     </div>
   );
 });
@@ -1451,3 +1624,32 @@ function ContinueWhereYouLeftOff({
  * The composer. It carries the agent picker, so the conversation's agent is
  * chosen where the question is asked rather than in the rail.
  */
+
+function hasFiles(transfer: DataTransfer | null): boolean {
+  return Boolean(transfer && Array.from(transfer.types).includes("Files"));
+}
+
+/** L3: the drop target over the transcript while files are dragged in. */
+function DropOverlay({ count }: { count: number }) {
+  return (
+    <div
+      aria-hidden="true"
+      data-testid="chat-drop-overlay"
+      className="pointer-events-none absolute inset-2 z-30 flex flex-col items-center justify-center gap-3 rounded-[11px] border-[1.5px] border-dashed border-lake bg-lake/[0.06]"
+    >
+      <span className="flex size-11 items-center justify-center rounded-xl border border-border bg-surface text-lake shadow-sm">
+        <FileUp className="size-[22px]" />
+      </span>
+      <div className="flex flex-col items-center gap-1 px-4 text-center">
+        <p className="type-title-section text-foreground">Drop to add to this chat</p>
+        <p className="type-caption text-muted-foreground">
+          Text, CSV, PDF or image files · up to {MAX_FILES} at a time
+        </p>
+      </div>
+      <span className="flex h-6 items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 type-caption-medium text-ink-secondary shadow-sm">
+        <FileUp className="size-3 text-lake" />
+        {count === 1 ? "1 file" : `${count} files`}
+      </span>
+    </div>
+  );
+}

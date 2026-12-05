@@ -523,6 +523,14 @@ async def list_agents(
             status_code=503, detail="Agent metadata is temporarily unavailable"
         ) from None
     views = [_agent_view(a) for a in agents]
+    try:
+        counts = await agent_repository.question_counts([view.agent_id for view in views])
+    except Exception:  # noqa: BLE001 - a caption figure never fails the list
+        logger.warning("Agent question counts unavailable", exc_info=True)
+        counts = None
+    if counts is not None:
+        for view in views:
+            view.question_count = counts.get(view.agent_id, 0)
     return AgentListResponse(agents=views, count=len(views), needs_access=gaps)
 
 
@@ -2166,6 +2174,16 @@ async def send_agent_message(
                         registry.discard(name)
                     dataviz_aliases = dict(DASHBOARD_ALIASES)
                     dashboard_tools = native_dataviz.TOOL_NAMES
+        if not is_dataviz_assistant(agent_id):
+            # Studio artifacts (docs/design/lakespace/audit/impl-16-artifacts-core.md):
+            # Astro reads them, proposes changes for review and makes new ones,
+            # through the artifact service as the caller.
+            from app.modules.agents.tools import studio_artifacts
+
+            studio_artifacts.register(registry)
+            system_prompt += "\n\n" + studio_artifacts.PROMPT
+            if body.artifact is not None:
+                system_prompt += await studio_artifacts.brief(user, body.artifact.turn_hints())
         system_prompt += await _business_terms_note(body.content, user, bound_view_ids(agent))
         try:
             from app.modules.agents.memory import ALL_CHATS_AGENT
@@ -2287,6 +2305,7 @@ async def send_agent_message(
         session_id=user.get("session_id"),
         thread_id=thread_id,
         dataviz=body.dataviz.turn_hints() if body.dataviz is not None else None,
+        studio_artifact=body.artifact.turn_hints() if body.artifact is not None else None,
         settled_capabilities=dataviz_settled,
         question_back=dataviz_question_back,
         capability_aliases=dataviz_aliases,

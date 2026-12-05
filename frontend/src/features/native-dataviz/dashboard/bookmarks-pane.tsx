@@ -40,7 +40,8 @@ function nameOf(element: Element): string {
   if (element.name) return element.name
   if ('title' in element && typeof element.title === 'string' && element.title) return element.title
   if (element.kind === 'button') return element.tooltip || 'Toggle button'
-  return element.kind === 'visual' ? 'Chart' : element.kind[0].toUpperCase() + element.kind.slice(1)
+  const kind = element.kind ?? 'item'
+  return kind === 'visual' ? 'Chart' : kind[0].toUpperCase() + kind.slice(1)
 }
 
 /** "Overview · 2 filters · 3 hidden": what a bookmark brings back, in words. */
@@ -56,7 +57,7 @@ export function bookmarkCaption(bookmark: Bookmark, definition: DashboardDefinit
 }
 
 export function BookmarksPane({ definition, page, draft, hidden, active, canEdit, disabled, onApply, onCapture, onUpdate, onRename, onRemove,
-  onCaptures, onToggle, onShowAll, onAddButton, onClose }: {
+  onCaptures, onToggle, onShowAll, onAddButton, onClose, selection, onSelect }: {
   definition: DashboardDefinition
   page: Page
   draft: boolean
@@ -75,30 +76,39 @@ export function BookmarksPane({ definition, page, draft, hidden, active, canEdit
   onShowAll: (show: boolean) => void
   onAddButton?: () => void
   onClose: () => void
+  /** While editing, a row selects its item on the page (D17), and the selected row is marked. */
+  selection?: readonly string[]
+  onSelect?: (elementId: string) => void
 }) {
   const bookmarks = definition.bookmarks ?? []
   const current = bookmarks.find(item => item.bookmark_id === active) ?? null
   const [renaming, setRenaming] = useState<string | null>(null)
-  const [open, setOpen] = useState<Set<string>>(() => new Set())
+  // Groups start open, as D17 draws them; a person can fold one away.
+  const [folded, setFolded] = useState<Set<string>>(() => new Set())
   const row = (element: Element, depth: number): React.ReactNode => {
     const Icon = iconFor(element)
     const off = hidden.has(element.element_id)
     const group = element.kind === 'group'
-    const expanded = open.has(element.element_id)
+    const expanded = !folded.has(element.element_id)
     const name = nameOf(element)
+    const chosen = selection?.includes(element.element_id) ?? false
     return <li key={element.element_id}>
-      <div className={cn('flex h-[26px] items-center gap-1.5 rounded-sm pe-1 hover:bg-subtle', off && 'text-disabled')}
+      <div className={cn('relative flex h-[26px] items-center gap-1.5 rounded-sm pe-1', chosen ? 'bg-selected' : 'hover:bg-subtle', off && 'text-disabled')}
         style={{ paddingInlineStart: 6 + depth * 26 }}>
         {group ? <button type='button' aria-label={expanded ? `Collapse ${name}` : `Expand ${name}`} aria-expanded={expanded}
-          onClick={() => setOpen(previous => { const next = new Set(previous); if (expanded) next.delete(element.element_id); else next.add(element.element_id); return next })}
-          className='inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'>
+          onClick={() => setFolded(previous => { const next = new Set(previous); if (expanded) next.add(element.element_id); else next.delete(element.element_id); return next })}
+          className='relative z-10 inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'>
           {expanded ? <ChevronDown aria-hidden className='size-3' /> : <ChevronRight aria-hidden className='size-3' />}
         </button> : <span aria-hidden className='size-4' />}
-        <Icon aria-hidden className={cn('size-3.5 shrink-0', off ? 'text-disabled' : 'text-muted-foreground')} />
-        <span className={cn('min-w-0 flex-1 truncate type-body', off ? 'text-disabled' : 'text-foreground')}>
-          {element.kind === 'visual' && !element.name && !element.title ? <VisualName element={element} draft={draft} /> : name}
-        </span>
-        <Button variant='ghost' size='icon-sm' aria-pressed={!off} disabled={disabled}
+        <Icon aria-hidden className={cn('size-[13px] shrink-0', off ? 'text-disabled' : chosen ? 'text-lake' : 'text-muted-foreground')} />
+        {onSelect ? <button type='button' aria-pressed={chosen} onClick={() => onSelect(element.element_id)}
+          className={cn('min-w-0 flex-1 truncate text-start outline-none after:absolute after:inset-0 after:rounded-sm focus-visible:after:ring-2 focus-visible:after:ring-ring',
+            group || chosen ? 'type-body-medium' : 'type-body', off ? 'text-disabled' : 'text-foreground')}>
+          {element.kind === 'visual' && !element.name && !element.title ? <VisualName element={element as VisualRef} draft={draft} /> : name}
+        </button> : <span className={cn('min-w-0 flex-1 truncate', group ? 'type-body-medium' : 'type-body', off ? 'text-disabled' : 'text-foreground')}>
+          {element.kind === 'visual' && !element.name && !element.title ? <VisualName element={element as VisualRef} draft={draft} /> : name}
+        </span>}
+        <Button variant='ghost' size='icon-sm' className='relative z-10' aria-pressed={!off} disabled={disabled}
           aria-label={off ? `Show ${name}` : `Hide ${name}`} onClick={() => onToggle(element, !off)}>
           {off ? <EyeOff /> : <Eye />}
         </Button>
@@ -106,20 +116,20 @@ export function BookmarksPane({ definition, page, draft, hidden, active, canEdit
       {group && expanded && <ul>{element.children.map(child => row(child as Element, depth + 1))}</ul>}
     </li>
   }
-  return <aside aria-label='Selection and bookmarks' className='flex w-[248px] shrink-0 flex-col border-r border-border bg-surface max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20 max-md:shadow-xl'>
-    <div className='flex h-10 shrink-0 items-center gap-1 border-b border-border ps-3 pe-1.5'>
-      <h3 className='min-w-0 flex-1 truncate type-body-medium text-foreground'>Selection and bookmarks</h3>
-      <Button variant='ghost' size='icon-sm' aria-label='Close selection and bookmarks' onClick={onClose}><X /></Button>
-    </div>
+  // D17: the pane opens on its Bookmarks head; the header's bookmark button (or Esc) closes it. On a phone it
+  // floats over the page, so it keeps its own close button there.
+  return <aside aria-label='Selection and bookmarks' onKeyDown={event => { if (event.key === 'Escape' && renaming === null) { event.stopPropagation(); onClose() } }}
+    className='flex w-[248px] shrink-0 flex-col border-r border-border bg-surface max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20 max-md:shadow-xl'>
     <div className='min-h-0 flex-1 overflow-y-auto'>
       <section aria-labelledby='bookmarks-head'>
-        <div className='flex h-10 items-center gap-1 ps-3 pe-1.5'>
-          <h4 id='bookmarks-head' className='min-w-0 flex-1 type-caption-medium text-ink-secondary'>Bookmarks</h4>
+        <div className='flex h-10 items-center gap-1.5 ps-3.5 pe-2'>
+          <h3 id='bookmarks-head' className='min-w-0 flex-1 type-body-medium text-foreground'>Bookmarks</h3>
           {canEdit && <Tooltip><TooltipTrigger asChild>
             <Button variant='ghost' size='icon-sm' aria-label='Add a bookmark of this view' disabled={disabled || bookmarks.length >= 50} onClick={onCapture}><BookmarkPlus /></Button>
           </TooltipTrigger><TooltipContent>Add a bookmark of this view</TooltipContent></Tooltip>}
+          <Button variant='ghost' size='icon-sm' className='md:hidden' aria-label='Close selection and bookmarks' onClick={onClose}><X /></Button>
         </div>
-        {bookmarks.length ? <ul className='px-1.5'>
+        {bookmarks.length ? <ul className='flex flex-col gap-px px-1.5 pb-2'>
           {bookmarks.map(bookmark => {
             const on = bookmark.bookmark_id === active
             return <li key={bookmark.bookmark_id} className={cn('group/bookmark relative flex h-10 items-center gap-2 rounded-md ps-2 pe-1', on ? 'bg-selected' : 'hover:bg-subtle')}>
@@ -150,33 +160,33 @@ export function BookmarksPane({ definition, page, draft, hidden, active, canEdit
         </ul> : <p className='px-3 pb-2 type-caption text-muted-foreground'>
           {canEdit ? 'Set up the view, then add a bookmark to come back to it.' : 'This dashboard has no bookmarks yet.'}
         </p>}
-        {canEdit && current && <fieldset className='flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2'>
+        {canEdit && current && <fieldset className='flex min-h-[30px] flex-wrap items-center gap-x-2.5 gap-y-1 px-3.5'>
           <legend className='sr-only'>What {current.name} brings back</legend>
-          <span className='type-caption text-muted-foreground'>Captures</span>
           {([['data', 'Data', current.data ?? true], ['display', 'Display', current.display ?? true], ['page', 'Page', Boolean(current.page_id)]] as const)
-            .map(([key, label, checked]) => <label key={key} className='flex items-center gap-1.5 type-caption text-foreground'>
+            .map(([key, label, checked]) => <label key={key} className='flex items-center gap-[5px] type-caption text-ink-secondary'>
               <Checkbox checked={checked} disabled={disabled} onCheckedChange={value => onCaptures(current, { [key]: value === true })} />{label}
             </label>)}
         </fieldset>}
-        {canEdit && onAddButton && bookmarks.length > 0 && <div className='px-3 pb-2'>
+        {canEdit && onAddButton && bookmarks.length > 0 && <div className='px-3.5 py-2'>
           <Button variant='outline' size='sm' className='w-full' disabled={disabled} onClick={onAddButton}><ToggleLeft />Add a toggle button</Button>
         </div>}
       </section>
       <section aria-labelledby='selection-head' className='border-t border-border'>
-        <div className='flex h-10 items-center gap-1 ps-3 pe-1.5'>
-          <h4 id='selection-head' className='min-w-0 flex-1 type-caption-medium text-ink-secondary'>Selection</h4>
+        <div className='flex h-10 items-center gap-1.5 ps-3.5 pe-2'>
+          <h3 id='selection-head' className='min-w-0 flex-1 type-body-medium text-foreground'>Selection</h3>
           <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm' aria-label='Show all' disabled={disabled} onClick={() => onShowAll(true)}><Eye /></Button></TooltipTrigger><TooltipContent>Show all</TooltipContent></Tooltip>
           <Tooltip><TooltipTrigger asChild><Button variant='ghost' size='icon-sm' aria-label='Hide all' disabled={disabled} onClick={() => onShowAll(false)}><EyeOff /></Button></TooltipTrigger><TooltipContent>Hide all</TooltipContent></Tooltip>
         </div>
-        <ul className='px-1.5 pb-2'>{[...(page.elements ?? [])].reverse().filter(item => item.kind !== 'annotation').map(item => row(item, 0))}</ul>
+        <ul className='flex flex-col gap-px px-1.5 pb-2'>{[...(page.elements ?? [])].reverse().filter(item => item.kind !== 'annotation').map(item => row(item, 0))}</ul>
       </section>
     </div>
-    <p className='shrink-0 border-t border-border px-3 py-2.5 type-caption text-muted-foreground'>A bookmark saves which groups are shown.</p>
+    <p className='flex h-10 shrink-0 items-center truncate whitespace-nowrap border-t border-border px-3.5 type-caption text-muted-foreground'>A bookmark saves which groups are shown.</p>
   </aside>
 }
 
 /** An untitled chart is listed by its chart's own title, from the query the canvas already made. */
-function VisualName({ element, draft }: { element: Extract<Element, { kind: 'visual' }>; draft: boolean }) {
+type VisualRef = { chart_ref: { chart_id: string; revision: number } }
+function VisualName({ element, draft }: { element: VisualRef; draft: boolean }) {
   const chart = useChartDocument(element.chart_ref.chart_id, element.chart_ref.revision, draft)
   return <>{chart.data?.title || 'Chart'}</>
 }

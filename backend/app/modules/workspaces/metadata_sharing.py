@@ -131,11 +131,28 @@ class WorkspaceSharingRepository(WorkspaceMetadataScope):
     async def shares(self, identity: str) -> list[dict[str, Any]]:
         await self._transaction()
         cursor = await self.connection.execute(
-            "SELECT role_name AS role,permission,granted_by,granted_at,metadata_revision "
+            "SELECT CASE WHEN principal_kind='role' THEN role_name END AS role,"
+            "CASE WHEN principal_kind='user' THEN role_name END AS user,"
+            "principal_kind AS kind,permission,granted_by,granted_at,metadata_revision "
             "FROM nova_meta.config_workspace_shares "
-            "WHERE workspace_id=%s AND NOT is_deleted ORDER BY role_name", (identity,),
+            "WHERE workspace_id=%s AND NOT is_deleted ORDER BY principal_kind,role_name",
+            (identity,),
         )
         return list(await cursor.fetchall())
+
+    async def member_names(self, identity: str) -> dict[str, str]:
+        """Preferred names of the owner and the people a workspace is shared with.
+
+        Only a member of the workspace gets rows; a person without a preferred
+        name is left out, so the caller shows their user name.
+        """
+        await self._transaction()
+        cursor = await self.connection.execute(
+            "SELECT user_name,display_name FROM nova_meta.workspace_member_names(%s)",
+            (identity,),
+        )
+        return {row["user_name"]: row["display_name"]
+                for row in await cursor.fetchall() if row["display_name"]}
 
     async def create(self, name: str) -> dict[str, Any]:
         await self._transaction()
@@ -173,21 +190,29 @@ class WorkspaceSharingRepository(WorkspaceMetadataScope):
 
     async def replace_shares(
         self, identity: str, shares: Mapping[str, str], *, expected_revision: int,
+        users: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         """Serialize the whole set against the workspace revision, retaining tombstones.
 
-        The owning service validates role existence before opening this transaction.
-        A caught failure rolls back the complete replacement, including its audit.
+        ``shares`` maps role names and ``users`` maps user names to view or edit.
+        The owning service validates that each role and user exists before opening
+        this transaction. A caught failure rolls back the complete replacement,
+        including its audit.
         """
         await self._transaction()
-        changes = dict(shares)
-        if len(changes) > 1024 or any(
-            not isinstance(role, str) or not role or role != role.strip()
-            or len(role.encode("utf-8")) > 128 or "\x00" in role
+        wanted = {("role", role): permission for role, permission in dict(shares).items()}
+        wanted.update(
+            {("user", name): permission for name, permission in dict(users or {}).items()}
+        )
+        if len(wanted) > 1024 or any(
+            not isinstance(name, str) or not name or name != name.strip()
+            or len(name.encode("utf-8")) > 128 or "\x00" in name
             or not isinstance(permission, str) or permission not in {"view", "edit"}
-            for role, permission in changes.items()
+            for (_kind, name), permission in wanted.items()
         ):
             raise ValueError("Invalid workspace shares")
+        if ("user", self.actor.principal) in wanted:
+            raise ValueError("The owner already has this workspace")
         await self._owned_revision(identity, expected_revision)
         async with self.connection.transaction():
             cursor = await self.connection.execute(
@@ -198,19 +223,21 @@ class WorkspaceSharingRepository(WorkspaceMetadataScope):
             row = await cursor.fetchone()
             if row is None:
                 raise MetadataConflict()
-            await self.connection.execute(
-                "UPDATE nova_meta.config_workspace_shares SET is_deleted=true,"
-                "metadata_revision=metadata_revision+1 WHERE workspace_id=%s "
-                "AND NOT is_deleted AND NOT (role_name=ANY(%s))", (identity, list(changes)),
-            )
-            for role, permission in sorted(changes.items()):
+            for kind in ("role", "user"):
+                await self.connection.execute(
+                    "UPDATE nova_meta.config_workspace_shares SET is_deleted=true,"
+                    "metadata_revision=metadata_revision+1 WHERE workspace_id=%s "
+                    "AND principal_kind=%s AND NOT is_deleted AND NOT (role_name=ANY(%s))",
+                    (identity, kind, [name for k, name in wanted if k == kind]),
+                )
+            for (kind, name), permission in sorted(wanted.items()):
                 await self.connection.execute(
                     "INSERT INTO nova_meta.config_workspace_shares "
-                    "(workspace_id,role_name,permission) VALUES (%s,%s,%s) "
-                    "ON CONFLICT (workspace_id,role_name) DO UPDATE SET "
+                    "(workspace_id,principal_kind,role_name,permission) VALUES (%s,%s,%s,%s) "
+                    "ON CONFLICT (workspace_id,principal_kind,role_name) DO UPDATE SET "
                     "permission=EXCLUDED.permission,is_deleted=false,"
                     "metadata_revision=config_workspace_shares.metadata_revision+1",
-                    (identity, role, permission),
+                    (identity, kind, name, permission),
                 )
             return row
 

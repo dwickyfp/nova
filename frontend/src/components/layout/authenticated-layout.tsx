@@ -88,10 +88,10 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
           <SidebarProvider
             open={wide ? userOpen : false}
             onOpenChange={setUserOpen}
-            // Medium: a 76 px rail with labels plus the 8 px canvas margin.
+            // Medium: a 76 px rail with labels, flush with the screen edge (T3).
             style={
               medium
-                ? ({ "--sidebar-width-icon": "84px" } as React.CSSProperties)
+                ? ({ "--sidebar-width-icon": "76px" } as React.CSSProperties)
                 : undefined
             }
             // The shared sidebar shows from 768; the rail starts at 640.

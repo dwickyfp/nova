@@ -1,7 +1,12 @@
 import * as React from 'react'
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu'
-import { CheckIcon, ChevronRightIcon } from 'lucide-react'
+import { designIcon } from '@/components/ui/design-icons'
+
 import { cn } from '@/lib/utils'
+
+// Menu glyphs as the design file draws them (LakeSpace icon set).
+const CheckIcon = designIcon('check')
+const ChevronRightIcon = designIcon('chevron-right')
 
 function DropdownMenu({
   ...props
@@ -17,12 +22,18 @@ function DropdownMenuPortal({
   )
 }
 
+/** The design marks the control a menu opened from with a 2 px lake ring just outside it. */
+const OPENED_FROM =
+  'data-[state=open]:outline-solid data-[state=open]:outline-2 data-[state=open]:outline-offset-0 data-[state=open]:outline-lake'
+
 function DropdownMenuTrigger({
+  className,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Trigger>) {
   return (
     <DropdownMenuPrimitive.Trigger
       data-slot='dropdown-menu-trigger'
+      className={cn(OPENED_FROM, className)}
       {...props}
     />
   )
@@ -71,7 +82,7 @@ function DropdownMenuItem({
       data-inset={inset}
       data-variant={variant}
       className={cn(
-        "relative flex h-7 cursor-default items-center gap-2 rounded-sm px-2 type-body text-foreground outline-hidden select-none focus:bg-muted focus:text-foreground data-disabled:pointer-events-none data-disabled:opacity-50 data-inset:ps-8 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 [&_svg:not([class*='text-'])]:text-muted-foreground [&_svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:*:[svg]:text-destructive!",
+        "relative flex h-7 cursor-default items-center gap-2 rounded-sm px-2 type-body text-foreground outline-hidden select-none focus:bg-muted focus:text-foreground data-disabled:pointer-events-none data-disabled:text-disabled data-inset:ps-8 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 [&_svg:not([class*='text-'])]:text-muted-foreground [&_svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:*:[svg]:text-destructive!",
         className
       )}
       {...props}
@@ -167,7 +178,7 @@ function DropdownMenuSeparator({
   return (
     <DropdownMenuPrimitive.Separator
       data-slot='dropdown-menu-separator'
-      className={cn('-mx-1 my-1 h-px bg-border', className)}
+      className={cn('mx-1 my-1 h-px bg-border', className)}
       {...props}
     />
   )

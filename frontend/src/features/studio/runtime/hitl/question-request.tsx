@@ -2,11 +2,12 @@ import { useId, useState } from "react";
 import { Loader2, SendHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { HitlActions } from "./form-request";
 import type { HitlBodyProps } from "./registry";
 import type { QuestionRequest } from "./types";
 
 /** A clarifying question: suggested answers as chips, and/or the user's own words. */
-export function QuestionBody({ request, submit, busy, titleId }: HitlBodyProps<QuestionRequest>) {
+export function QuestionBody({ request, submit, busy, titleId, onSkip }: HitlBodyProps<QuestionRequest>) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState<string | null>(null);
   const inputId = useId();
@@ -23,7 +24,7 @@ export function QuestionBody({ request, submit, busy, titleId }: HitlBodyProps<Q
   };
 
   return (
-    <div className="mt-3 flex flex-col gap-3">
+    <div className="flex flex-col gap-3">
       {request.choices.length ? (
         <div className="flex flex-wrap gap-2" role="group" aria-labelledby={titleId}>
           {request.choices.map((choice) => (
@@ -71,6 +72,7 @@ export function QuestionBody({ request, submit, busy, titleId }: HitlBodyProps<Q
           </Button>
         </form>
       ) : null}
+      {onSkip ? <HitlActions onSkip={onSkip} busy={busy}>{null}</HitlActions> : null}
     </div>
   );
 }

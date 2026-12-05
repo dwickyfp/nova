@@ -1,12 +1,16 @@
 import {
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import {
+  ArrowRight,
+  Columns2,
   Copy,
+  Ellipsis,
   FileCode,
   FolderOpen,
   Link,
@@ -15,9 +19,12 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Minimize2,
   Plus,
+  Rows2,
+  Users,
   X,
-} from "lucide-react";
+} from "./icons";
 import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
@@ -25,22 +32,57 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuShortcut,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import type { GroupDirection } from "./editor-groups";
 import type { WorkspaceTabState } from "./types";
+
+/** Split and group commands of one editor group (frames 02s–02v). */
+export type EditorGroupCommands = {
+  /** Two groups are open. */
+  split: boolean;
+  /** How the groups sit: side by side (row) or one over the other (column). */
+  direction: GroupDirection;
+  /** Opens the file in a new group beside (row) or under (column) this one. */
+  onSplit: (direction: GroupDirection, id: string) => void;
+  onMoveToOtherGroup: (id: string) => void;
+  onJoinGroups: () => void;
+  onCloseGroup: () => void;
+};
 
 type TabGeometry = { id: string; left: number; right: number; width: number };
 type PendingDrag = {
   id: string;
   pointerId: number;
   startX: number;
+  startY: number;
+  /** Below this line the tab has left the strip, over the editor (02u). */
+  outBelow: number;
+  /** Where the tab was held, from its top-left corner. */
+  grab: { x: number; y: number };
   fromIndex: number;
   geometry: TabGeometry[];
   moved: boolean;
+  out: boolean;
 };
+
+/** A tab dragged out of the strip, over the editor (frame 02u). */
+export type TabDragOut = { id: string; x: number; y: number; grab: { x: number; y: number } };
 type DragPreview = {
   id: string;
   fromIndex: number;
@@ -48,6 +90,8 @@ type DragPreview = {
   width: number;
   offsetX: number;
   settling: boolean;
+  /** The tab is over the editor: its place shows an empty slot. */
+  out?: boolean;
 };
 
 function getTabTargetIndex(
@@ -76,6 +120,13 @@ export function WorkspaceTabStrip({
   onReveal,
   pinnedIds,
   onTogglePin,
+  moveTargets,
+  tabWidth = 150,
+  onMoveToSpace,
+  focused = false,
+  groupCommands,
+  onDragOut,
+  onDropOut,
 }: {
   tabs: Record<string, WorkspaceTabState>;
   openTabIds: string[];
@@ -94,7 +145,20 @@ export function WorkspaceTabStrip({
   onReveal?: (id: string) => void;
   /** Pinned tabs sit first, show a pin instead of ×, and stay open on Close others or Close all. */
   pinnedIds?: ReadonlySet<string>;
+  /** Each tab's width: 150, or 128 beside Astro's review (02b). */
+  tabWidth?: number;
   onTogglePin?: (id: string) => void;
+  /** Other workspaces the person can edit, for "Move to workspace". */
+  moveTargets?: (id: string) => { id: string; name: string }[];
+  onMoveToSpace?: (id: string, spaceId: string) => void;
+  /** The focused group marks its active tab with a lake line. */
+  focused?: boolean;
+  /** Split and group commands: the trailing split button and editor menu. */
+  groupCommands?: EditorGroupCommands;
+  /** A tab pulled down out of the strip moves with the pointer; null when it comes back. */
+  onDragOut?: (drag: TabDragOut | null) => void;
+  /** A tab let go over the editor. */
+  onDropOut?: (drag: TabDragOut) => void;
 }) {
   const tabElements = useRef(new Map<string, HTMLDivElement>());
   const pendingDrag = useRef<PendingDrag | null>(null);
@@ -168,13 +232,19 @@ export function WorkspaceTabStrip({
     });
     const fromIndex = geometry.findIndex((tab) => tab.id === id);
     if (fromIndex < 0) return;
+    const tabBox = tabElements.current.get(id)?.getBoundingClientRect();
+    const stripBox = scroller.current?.getBoundingClientRect();
     pendingDrag.current = {
       id,
       pointerId: event.pointerId,
       startX: event.clientX,
+      startY: event.clientY,
+      outBelow: (stripBox?.bottom ?? event.clientY) + 12,
+      grab: { x: event.clientX - (tabBox?.left ?? event.clientX), y: event.clientY - (tabBox?.top ?? event.clientY) },
       fromIndex,
       geometry,
       moved: false,
+      out: false,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -182,13 +252,31 @@ export function WorkspaceTabStrip({
   function moveDrag(event: ReactPointerEvent<HTMLButtonElement>) {
     const drag = pendingDrag.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    if (!drag.moved && Math.abs(event.clientX - drag.startX) < 5) return;
+    if (
+      !drag.moved &&
+      Math.abs(event.clientX - drag.startX) < 5 &&
+      Math.abs(event.clientY - drag.startY) < 5
+    )
+      return;
     drag.moved = true;
     const clientX = event.clientX;
+    const clientY = event.clientY;
+    const out = Boolean(onDragOut) && clientY > drag.outBelow;
+    if (out !== drag.out) {
+      drag.out = out;
+      if (!out) onDragOut?.(null);
+    }
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
       frame.current = null;
-      setPreview(previewAt(drag, clientX));
+      // Once a frame: the page draws the drop targets under the pointer.
+      if (out && pendingDrag.current === drag) onDragOut?.({ id: drag.id, x: clientX, y: clientY, grab: drag.grab });
+      const next = previewAt(drag, clientX);
+      setPreview(
+        out
+          ? { ...next, targetIndex: next.fromIndex, offsetX: 0, out: true }
+          : next,
+      );
     });
   }
 
@@ -205,6 +293,12 @@ export function WorkspaceTabStrip({
     window.setTimeout(() => {
       suppressClick.current = false;
     }, 0);
+    if (drag.out) {
+      onDragOut?.(null);
+      setPreview(null);
+      onDropOut?.({ id: drag.id, x: event.clientX, y: event.clientY, grab: drag.grab });
+      return;
+    }
     const next = previewAt(drag, event.clientX);
     const target = drag.geometry[next.targetIndex];
     const source = drag.geometry[drag.fromIndex];
@@ -226,6 +320,7 @@ export function WorkspaceTabStrip({
 
   function cancelDrag(event: ReactPointerEvent<HTMLButtonElement>) {
     if (pendingDrag.current?.pointerId !== event.pointerId) return;
+    if (pendingDrag.current.out) onDragOut?.(null);
     pendingDrag.current = null;
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     frame.current = null;
@@ -275,11 +370,10 @@ export function WorkspaceTabStrip({
                     else tabElements.current.delete(id);
                   }}
                   data-active={isActive ? "true" : undefined}
-                  style={
-                    offsetX
-                      ? { transform: `translate3d(${offsetX}px, 0, 0)` }
-                      : undefined
-                  }
+                  style={{
+                    ...(offsetX ? { transform: `translate3d(${offsetX}px, 0, 0)` } : {}),
+                    ...(tabWidth !== 150 ? { width: tabWidth } : {}),
+                  }}
                   className={cn(
                     // SPEC "Editor tab": 150 x 24, radius 8, padding 0 6 0 10,
                     // gap 4; the active tab is raised (white, border, 1 px shadow).
@@ -291,9 +385,22 @@ export function WorkspaceTabStrip({
                     preview &&
                       (!isDragging || preview.settling) &&
                       "transition-transform duration-150 ease-out",
-                    isDragging && "z-30 shadow-md",
+                    isDragging && !preview.out && "z-30 shadow-md",
+                    isDragging &&
+                      preview.out &&
+                      "border-transparent bg-transparent shadow-none [&>*:not([data-tab-slot])]:invisible",
                   )}
                 >
+                  {isDragging && preview.out ? (
+                    <span
+                      aria-hidden
+                      data-tab-slot
+                      className="pointer-events-none absolute -top-px left-0 z-10 h-[26px] w-[calc(100%-2px)] rounded-[6px] border border-dashed border-input bg-muted"
+                    />
+                  ) : null}
+                  {isActive && focused && !(isDragging && preview.out) ? (
+                    <span aria-hidden data-focused-line className="pointer-events-none absolute -top-[7px] inset-x-1.5 h-0.5 rounded-[1px] bg-lake" />
+                  ) : null}
                   <button
                     type="button"
                     onPointerDown={(event) => startDrag(event, id)}
@@ -339,12 +446,22 @@ export function WorkspaceTabStrip({
                     />
                     <span className="truncate">{tab.title}</span>
                   </button>
-                  <div className="flex shrink-0 items-center gap-1 pr-1.5 pl-1">
+                  <div className="flex shrink-0 items-center pr-1 pl-0.5">
                     <RenamePopover
                       title={tab.title}
                       open={renamingId === id}
                       onOpenChange={(open) => setRenamingId(open ? id : null)}
                       onRename={(name) => onRename(id, name)}
+                      menu={
+                        groupCommands?.split ? (
+                          <EditorMenuItems
+                            commands={groupCommands}
+                            onRename={() => startRename(id)}
+                            onClose={() => onClose(id)}
+                            id={id}
+                          />
+                        ) : undefined
+                      }
                       triggerClassName={cn(
                         showMenu
                           ? "flex"
@@ -400,6 +517,23 @@ export function WorkspaceTabStrip({
                     <Link className="size-3.5" />
                     Copy link
                   </ContextMenuItem>
+                ) : null}
+                {onMoveToSpace ? (
+                  <ContextMenuSub>
+                    {/* Frame 02f draws no chevron; Right arrow and Enter still open the
+                        workspaces, and the item keeps its submenu role for screen readers. */}
+                    <ContextMenuSubTrigger disabled={!moveTargets?.(id).length} className="[&>svg:last-child]:hidden">
+                      <Users className="size-3.5" />
+                      Move to workspace
+                    </ContextMenuSubTrigger>
+                    <ContextMenuSubContent className="w-52">
+                      {moveTargets?.(id).map((space) => (
+                        <ContextMenuItem key={space.id} onSelect={() => onMoveToSpace(id, space.id)}>
+                          <span className="truncate">{space.name}</span>
+                        </ContextMenuItem>
+                      ))}
+                    </ContextMenuSubContent>
+                  </ContextMenuSub>
                 ) : null}
                 <ContextMenuSeparator />
                 <ContextMenuItem inset aria-label="Close" aria-keyshortcuts="Meta+W" onSelect={() => onClose(id)}>
@@ -468,9 +602,113 @@ export function WorkspaceTabStrip({
       >
         <Plus />
       </Button>
+      {groupCommands ? (
+        <>
+          <span className="flex-1" />
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            title={groupCommands.split && groupCommands.direction === "column" ? "Split down" : "Split right"}
+            aria-label={groupCommands.split && groupCommands.direction === "column" ? "Split down" : "Split right"}
+            disabled={!activeTabId}
+            onClick={() => {
+              if (activeTabId)
+                groupCommands.onSplit(groupCommands.split ? groupCommands.direction : "row", activeTabId);
+            }}
+          >
+            {groupCommands.split && groupCommands.direction === "column" ? <Rows2 /> : <Columns2 />}
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" size="icon-sm" variant="ghost" aria-label="Editor menu" title="Editor menu" disabled={!activeTabId}>
+                <Ellipsis />
+              </Button>
+            </DropdownMenuTrigger>
+            {activeTabId ? (
+              <EditorMenuItems
+                commands={groupCommands}
+                id={activeTabId}
+                align="end"
+                onRename={() => startRename(activeTabId)}
+                onClose={() => onClose(activeTabId)}
+              />
+            ) : null}
+          </DropdownMenu>
+        </>
+      ) : null}
     </div>
   );
 }
+
+/**
+ * The editor menu (frame 02v): split commands, group commands, then the
+ * file's Rename and Close. Opened from a tab's ⋮ while two groups are open,
+ * and from the ⋯ at the end of the tab row.
+ */
+function EditorMenuItems({
+  commands,
+  id,
+  align = "start",
+  onRename,
+  onClose,
+}: {
+  commands: EditorGroupCommands;
+  id: string;
+  align?: "start" | "end";
+  onRename: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <DropdownMenuContent
+      align={align}
+      className="w-[260px]"
+      // Rename opens its own field; the menu must not take the focus back.
+      onCloseAutoFocus={(event) => event.preventDefault()}
+    >
+      <DropdownMenuLabel>Split editor</DropdownMenuLabel>
+      <DropdownMenuItem onSelect={() => commands.onSplit("row", id)}>
+        <Columns2 className="size-3.5" />
+        Split right
+        <DropdownMenuShortcut>⌘\</DropdownMenuShortcut>
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => commands.onSplit("column", id)}>
+        <Rows2 className="size-3.5" />
+        Split down
+        <DropdownMenuShortcut>⌘K ⌘\</DropdownMenuShortcut>
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel>Group</DropdownMenuLabel>
+      <DropdownMenuItem onSelect={() => commands.onMoveToOtherGroup(id)}>
+        <ArrowRight className="size-3.5" />
+        Move to other group
+        <DropdownMenuShortcut>⌃⌘→</DropdownMenuShortcut>
+      </DropdownMenuItem>
+      <DropdownMenuItem disabled={!commands.split} onSelect={commands.onJoinGroups}>
+        <Minimize2 className="size-3.5" />
+        Join groups
+      </DropdownMenuItem>
+      <DropdownMenuItem disabled={!commands.split} onSelect={commands.onCloseGroup}>
+        <X className="size-3.5" />
+        Close group
+        <DropdownMenuShortcut>⌘K W</DropdownMenuShortcut>
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onSelect={() => window.setTimeout(onRename, 0)}>
+        <Pencil className="size-3.5" />
+        Rename
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={onClose}>
+        <X className="size-3.5" />
+        Close
+        <DropdownMenuShortcut>⌘W</DropdownMenuShortcut>
+      </DropdownMenuItem>
+    </DropdownMenuContent>
+  );
+}
+
+const triggerButtonClass =
+  "size-4 items-center justify-center rounded-xs text-muted-foreground outline-none hover:bg-emphasis hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
 
 /**
  * The tab's ⋮ (frame 02e): a small rename popover. The field edits the name
@@ -483,12 +721,15 @@ function RenamePopover({
   onOpenChange,
   onRename,
   triggerClassName,
+  menu,
 }: {
   title: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onRename: (name: string) => Promise<boolean>;
   triggerClassName?: string;
+  /** While two groups are open, ⋮ opens the editor menu (02v); its Rename opens this field. */
+  menu?: ReactNode;
 }) {
   const dot = title.lastIndexOf(".");
   const stem = dot > 0 ? title.slice(0, dot) : title;
@@ -524,24 +765,41 @@ function RenamePopover({
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild>
-        <button
-          ref={triggerRef}
-          type="button"
-          aria-label={`Options for ${title}`}
-          title="Rename"
-          className={cn(
-            "size-4 items-center justify-center rounded-xs text-muted-foreground outline-none hover:bg-emphasis hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-            triggerClassName,
-          )}
-        >
-          <MoreVertical className="size-3" />
-        </button>
-      </PopoverTrigger>
+      {/* 02e draws the open ⋮ without the "opened from" ring. */}
+      {menu ? (
+        <DropdownMenu>
+          <PopoverAnchor asChild>
+            <DropdownMenuTrigger asChild>
+              <button
+                ref={triggerRef}
+                type="button"
+                aria-label={`Options for ${title}`}
+                title="Editor menu"
+                className={cn(triggerButtonClass, triggerClassName)}
+              >
+                <MoreVertical className="size-3" />
+              </button>
+            </DropdownMenuTrigger>
+          </PopoverAnchor>
+          {menu}
+        </DropdownMenu>
+      ) : (
+        <PopoverTrigger asChild className="data-[state=open]:outline-none">
+          <button
+            ref={triggerRef}
+            type="button"
+            aria-label={`Options for ${title}`}
+            title="Rename"
+            className={cn(triggerButtonClass, triggerClassName)}
+          >
+            <MoreVertical className="size-3" />
+          </button>
+        </PopoverTrigger>
+      )}
       <PopoverContent
         align="start"
         alignOffset={alignOffset}
-        sideOffset={8}
+        sideOffset={7}
         className="flex w-[280px] flex-col gap-2 p-3"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -551,7 +809,9 @@ function RenamePopover({
         }}
       >
         <h3 className="type-title-section text-foreground">Rename file</h3>
+        {/* The kit's standalone Input (26 px, 8 px sides), not the 28 px dialog field. */}
         <Input
+          className="h-[26px] px-2"
           aria-label={`Rename ${title}`}
           value={value}
           onChange={(event) => setValue(event.target.value)}

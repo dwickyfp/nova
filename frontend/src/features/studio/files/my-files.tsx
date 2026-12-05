@@ -3,7 +3,7 @@
  * person attached in a chat, kept for reuse. Files live in their own
  * workspace; only they, and the chats they attach a file to, can read one.
  */
-import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -61,6 +61,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Sheet as Drawer, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Segmented } from "@/features/native-dataviz/lake-kit";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { ToneTile, type Tone } from "../artifacts/kit";
 import { handOffToChat } from "../studio-handoff";
@@ -82,12 +83,12 @@ function lookOf(file: Pick<MyFile, "name" | "category">): { icon: LucideIcon; to
   return { icon: FileIcon, tone: "slate" };
 }
 
-function FileTile({ file, size = 24 }: { file: Pick<MyFile, "name" | "category">; size?: 24 | 28 }) {
+function FileTile({ file, size = 24 }: { file: Pick<MyFile, "name" | "category">; size?: 24 | 28 | 32 }) {
   const look = lookOf(file);
   const Icon = look.icon;
-  if (size === 28) {
+  if (size !== 24) {
     return (
-      <ToneTile tone={look.tone}>
+      <ToneTile tone={look.tone} size={size}>
         <Icon />
       </ToneTile>
     );
@@ -167,14 +168,77 @@ function useMyFilesActions() {
   };
 }
 
-function UploadButton({ variant = "default", onFiles, disabled }: { variant?: "default" | "secondary"; onFiles: (files: File[]) => void; disabled?: boolean }) {
+/** A 44 px touch target around a 20 px icon (phone app bar, phone rows). */
+function TapIcon({ label, children, ...props }: { label: string; children: ReactNode } & Omit<ComponentProps<"button">, "aria-label" | "children">) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      {...props}
+      className="inline-flex size-11 shrink-0 items-center justify-center rounded-[10px] text-ink-secondary outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 [&_svg]:size-5"
+    >
+      {children}
+    </button>
+  );
+}
+
+const TOUCH_BUTTON =
+  "inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-[10px] px-4 text-sm leading-5 font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+const TOUCH_SECONDARY = cn(TOUCH_BUTTON, "border border-input bg-surface text-foreground");
+const TOUCH_PRIMARY = cn(TOUCH_BUTTON, "bg-primary text-primary-foreground");
+
+function chatCount(file: MyFile): string {
+  const n = file.used_in.length;
+  return n === 1 ? "1 chat" : `${n} chats`;
+}
+
+/** M22: on a phone My files is a list of 60 px rows; a row opens the file. */
+function PhoneFileList({ files, onPreview, actions, onDelete, setRenaming }: { files: MyFile[]; onPreview: (id: string) => void; actions: ReturnType<typeof useMyFilesActions>; onDelete: (files: MyFile[]) => void; setRenaming: (id: string) => void }) {
+  return (
+    <ul aria-label="My files" className="flex flex-col">
+      {files.map((file) => (
+        <li key={file.id} className="relative flex h-[60px] items-center gap-3 border-b border-divider px-1 last:border-b-0">
+          <FileTile file={file} size={32} />
+          <button
+            type="button"
+            onClick={() => onPreview(file.id)}
+            className="flex min-w-0 flex-1 flex-col gap-px text-start outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring"
+          >
+            <span className="truncate text-sm leading-5 font-medium text-foreground">{file.name}</span>
+            <span className="truncate text-xs leading-4 text-muted-foreground">
+              {file.type_label} · {fileSize(file.size_bytes)} · {chatCount(file)}
+            </span>
+          </button>
+          <span className="relative z-10">
+            <FileMenu
+              touch
+              file={file}
+              actions={actions}
+              onPreview={() => onPreview(file.id)}
+              onRename={() => setRenaming(file.id)}
+              onDelete={() => onDelete([file])}
+            />
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function UploadButton({ variant = "default", onFiles, disabled, touch = false }: { variant?: "default" | "secondary"; onFiles: (files: File[]) => void; disabled?: boolean; touch?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
-      <Button type="button" size="sm" variant={variant} disabled={disabled} onClick={() => input.current?.click()}>
-        <Upload aria-hidden="true" />
-        Upload
-      </Button>
+      {touch ? (
+        <TapIcon label="Upload" disabled={disabled} onClick={() => input.current?.click()}>
+          <Upload aria-hidden="true" />
+        </TapIcon>
+      ) : (
+        <Button type="button" size="sm" variant={variant} disabled={disabled} onClick={() => input.current?.click()}>
+          <Upload aria-hidden="true" />
+          Upload
+        </Button>
+      )}
       <input
         ref={input}
         type="file"
@@ -220,19 +284,27 @@ function ViewToggle({ grid, onChange }: { grid: boolean; onChange: (grid: boolea
   );
 }
 
-function FileMenu({ file, actions, onPreview, onRename, onDelete }: { file: MyFile; actions: ReturnType<typeof useMyFilesActions>; onPreview: () => void; onRename: () => void; onDelete: () => void }) {
+function FileMenu({ file, actions, onPreview, onRename, onDelete, touch = false }: { file: MyFile; actions: ReturnType<typeof useMyFilesActions>; onPreview?: () => void; onRename: () => void; onDelete: () => void; touch?: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={`Actions for ${file.name}`}>
-          <Ellipsis aria-hidden="true" />
-        </Button>
+        {touch ? (
+          <TapIcon label={`Actions for ${file.name}`}>
+            <Ellipsis aria-hidden="true" />
+          </TapIcon>
+        ) : (
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={`Actions for ${file.name}`}>
+            <Ellipsis aria-hidden="true" />
+          </Button>
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-[210px]">
-        <DropdownMenuItem onSelect={onPreview}>
-          <Eye aria-hidden="true" />
-          Preview
-        </DropdownMenuItem>
+        {onPreview ? (
+          <DropdownMenuItem onSelect={onPreview}>
+            <Eye aria-hidden="true" />
+            Preview
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem onSelect={() => actions.ask([file])}>
           <MessageSquarePlus aria-hidden="true" />
           Ask in new chat
@@ -427,7 +499,7 @@ function FileTable({
             <div role="cell" className={cn(cell, "type-body text-ink-secondary max-lg:hidden")}>
               <span className="truncate">{fileWhen(file.uploaded_at)}</span>
             </div>
-            <div role="cell" className={cn(cell, "relative z-10 justify-center px-0")}>
+            <div role="cell" className={cn(cell, "relative z-10 justify-end ps-0 pe-1")}>
               <FileMenu
                 file={file}
                 actions={actions}
@@ -510,9 +582,9 @@ function ImagePreview({ fileId, name }: { fileId: string; name: string }) {
 
 function DetailRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-6 items-start gap-3">
-      <span className="w-28 shrink-0 type-body text-muted-foreground">{label}</span>
-      <span className="min-w-0 flex-1 type-body break-words">{children}</span>
+    <div className="flex min-h-6 items-start gap-3 max-sm:min-h-10 max-sm:items-center">
+      <span className="w-28 shrink-0 type-body text-muted-foreground max-sm:w-[110px] max-sm:text-sm">{label}</span>
+      <span className="min-w-0 flex-1 type-body break-words max-sm:truncate max-sm:text-sm">{children}</span>
     </div>
   );
 }
@@ -545,8 +617,26 @@ function PreviewDrawer({
   const uploadedIn = file?.uploaded_in ?? null;
   return (
     <Drawer open={Boolean(fileId)} onOpenChange={(open) => (open ? undefined : onClose())}>
-      <SheetContent showCloseButton={false} className="gap-0 rounded-[14px] sm:max-w-[560px]">
-        <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border ps-[18px] pe-3">
+      <SheetContent showCloseButton={false} className="gap-0 rounded-[14px] sm:max-w-[560px] max-sm:inset-0 max-sm:h-full max-sm:w-full max-sm:rounded-none max-sm:border-0">
+        {/* M23: on a phone the file opens as its own page. */}
+        <div className="flex h-[52px] shrink-0 items-center gap-1 border-b border-divider ps-1 pe-2 sm:hidden">
+          <TapIcon label="Back to My files" onClick={onClose}>
+            <ChevronLeft aria-hidden="true" />
+          </TapIcon>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-base leading-[22px] font-medium">{file?.name ?? "File"}</span>
+            <span className="truncate text-xs leading-4 text-muted-foreground">{file ? `${file.type_label} · ${fileSize(file.size_bytes)}` : " "}</span>
+          </div>
+          {file ? (
+            <>
+              <TapIcon label="Download" onClick={() => actions.download([file])}>
+                <Download aria-hidden="true" />
+              </TapIcon>
+              <FileMenu touch file={file} actions={actions} onRename={() => setRenaming(true)} onDelete={() => onDelete([file])} />
+            </>
+          ) : null}
+        </div>
+        <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border ps-[18px] pe-3 max-sm:hidden">
           {file ? <FileTile file={file} size={28} /> : null}
           <div className="flex min-w-0 flex-1 flex-col">
             <span className="truncate type-caption text-muted-foreground">{file ? `${file.type_label} · ${fileSize(file.size_bytes)}` : " "}</span>
@@ -583,7 +673,14 @@ function PreviewDrawer({
             </div>
           ) : (
             <>
-              <h3 className="type-title-section">Preview</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="flex-1 type-title-section max-sm:type-caption max-sm:text-muted-foreground">Preview</h3>
+                {table ? (
+                  <span className="type-caption text-muted-foreground tabular-nums sm:hidden">
+                    First {table.rows.length} of {table.total_rows.toLocaleString("en-US")} rows
+                  </span>
+                ) : null}
+              </div>
               {tableLike && previewQuery.isLoading ? (
                 <p className="type-caption text-muted-foreground">Loading the preview…</p>
               ) : table ? (
@@ -591,8 +688,8 @@ function PreviewDrawer({
                   <div className="overflow-x-auto rounded-[10px] border border-border">
                     <table className="w-full border-collapse">
                       <thead>
-                        <tr className="h-7 bg-subtle">
-                          <th scope="col" className="w-[30px] border-b border-border">
+                        <tr className="h-7 bg-subtle max-sm:h-10">
+                          <th scope="col" className="w-[30px] border-b border-border max-sm:hidden">
                             <span className="sr-only">Row</span>
                           </th>
                           {table.columns.map((column, index) => {
@@ -607,7 +704,7 @@ function PreviewDrawer({
                                 )}
                               >
                                 <span className="inline-flex items-center gap-1">
-                                  <Icon aria-hidden="true" className="size-3 text-muted-foreground" />
+                                  <Icon aria-hidden="true" className="size-3 text-muted-foreground max-sm:hidden" />
                                   {column.name}
                                 </span>
                               </th>
@@ -617,10 +714,10 @@ function PreviewDrawer({
                       </thead>
                       <tbody>
                         {table.rows.map((row, rowIndex) => (
-                          <tr key={rowIndex} className="h-7 border-b border-divider last:border-b-0">
-                            <td className="text-center type-caption text-muted-foreground tabular-nums">{rowIndex + 1}</td>
+                          <tr key={rowIndex} className="h-7 border-b border-divider last:border-b-0 max-sm:h-10">
+                            <td className="text-center type-caption text-muted-foreground tabular-nums max-sm:hidden">{rowIndex + 1}</td>
                             {table.columns.map((column, index) => (
-                              <td key={index} className={cn("border-s border-divider px-2 type-body whitespace-nowrap", column.type === "number" ? "text-end tabular-nums" : "text-start")}>
+                              <td key={index} className={cn("border-s border-divider px-2 type-body whitespace-nowrap max-sm:text-sm max-sm:[&:nth-child(2)]:border-s-0", column.type === "number" ? "text-end tabular-nums" : "text-start")}>
                                 {row[index] ?? ""}
                               </td>
                             ))}
@@ -629,7 +726,7 @@ function PreviewDrawer({
                       </tbody>
                     </table>
                   </div>
-                  <p className="type-caption text-muted-foreground tabular-nums">
+                  <p className="type-caption text-muted-foreground tabular-nums max-sm:hidden">
                     First {table.rows.length} of {table.total_rows.toLocaleString("en-US")} rows · {table.total_columns} columns
                   </p>
                 </>
@@ -642,8 +739,8 @@ function PreviewDrawer({
                 </div>
               )}
               <div className="h-px shrink-0 bg-divider" />
-              <h3 className="type-title-section">Details</h3>
-              <div className="flex flex-col gap-1.5">
+              <h3 className="type-title-section max-sm:type-caption max-sm:text-muted-foreground">Details</h3>
+              <div className="flex flex-col gap-1.5 max-sm:gap-0">
                 <DetailRow label="Size">{fileSize(file.size_bytes)}</DetailRow>
                 {file.rows !== null ? (
                   <DetailRow label="Rows">
@@ -670,18 +767,24 @@ function PreviewDrawer({
                 <span className="inline-flex h-[18px] items-center rounded-sm bg-muted px-1.5 type-caption text-ink-secondary tabular-nums">{file.used_in.length}</span>
               </div>
               {file.used_in.length ? (
-                <ul className="flex flex-col gap-1.5">
+                <ul className="flex flex-col gap-1.5 max-sm:gap-0 max-sm:[&>li+li]:border-t max-sm:[&>li+li]:border-divider">
                   {file.used_in.map((use) => (
                     <li key={use.thread_id}>
                       <button
                         type="button"
                         onClick={() => actions.openChat(use.thread_id)}
-                        className="flex h-[30px] w-full items-center gap-2 rounded-[7px] border border-divider px-2 text-start outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring"
+                        className="flex h-[30px] w-full items-center gap-2 rounded-[7px] border border-divider px-2 text-start outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring max-sm:h-14 max-sm:gap-3 max-sm:rounded-none max-sm:border-0 max-sm:px-1"
                       >
-                        <MessageSquare aria-hidden="true" className="size-[13px] shrink-0 text-muted-foreground" />
-                        <span className="min-w-0 flex-1 truncate type-body text-lake-strong">{use.title}</span>
-                        <span className="type-caption text-muted-foreground">{fileWhen(use.used_at, false)}</span>
-                        <ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+                        <MessageSquare aria-hidden="true" className="size-[13px] shrink-0 text-muted-foreground max-sm:hidden" />
+                        <span aria-hidden="true" className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-tile-slate-bg text-tile-slate sm:hidden">
+                          <MessageSquare className="size-[18px]" />
+                        </span>
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate type-body text-lake-strong max-sm:text-sm max-sm:leading-5 max-sm:font-medium max-sm:text-foreground">{use.title}</span>
+                          <span className="text-xs leading-4 text-muted-foreground sm:hidden">{fileWhen(use.used_at, false)}</span>
+                        </span>
+                        <span className="type-caption text-muted-foreground max-sm:hidden">{fileWhen(use.used_at, false)}</span>
+                        <ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground max-sm:size-4" />
                       </button>
                     </li>
                   ))}
@@ -692,7 +795,15 @@ function PreviewDrawer({
             </>
           )}
         </div>
-        <div className="flex h-[52px] shrink-0 items-center gap-2 border-t border-border ps-[18px] pe-4">
+        <div className="flex shrink-0 gap-2 border-t border-border px-3 pt-2 pb-[max(8px,env(safe-area-inset-bottom))] sm:hidden">
+          <button type="button" disabled={!file} onClick={() => file && actions.attach([file])} className={TOUCH_SECONDARY}>
+            Attach to chat
+          </button>
+          <button type="button" disabled={!file} onClick={() => file && actions.ask([file])} className={TOUCH_PRIMARY}>
+            Ask in new chat
+          </button>
+        </div>
+        <div className="flex h-[52px] shrink-0 items-center gap-2 border-t border-border ps-[18px] pe-4 max-sm:hidden">
           <Button type="button" variant="ghost" size="sm" disabled={!file} onClick={() => file && onDelete([file])}>
             <Trash2 aria-hidden="true" />
             Delete
@@ -770,6 +881,8 @@ export function StudioMyFiles() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<MyFile[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const phone = useIsMobile();
 
   const counts = useMemo(() => {
     const out: Record<Filter, number> = { all: all.length, spreadsheet: 0, document: 0, image: 0, other: 0 };
@@ -884,13 +997,28 @@ export function StudioMyFiles() {
       }}
       onDrop={onDrop}
     >
-      <div className="flex items-center gap-2.5 px-5 pt-4 pb-3.5 max-sm:px-4">
+      {phone ? null : (
+      <div className="flex items-center gap-2.5 px-5 pt-4 pb-3.5">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h1 className="type-title-page">My files</h1>
           <p className="type-caption text-muted-foreground">{DESCRIPTION}</p>
         </div>
         <UploadButton onFiles={onFiles} disabled={actions.upload.isPending} />
       </div>
+      )}
+      {/* M22: the phone app bar, with the space used under the title. */}
+      {phone ? (
+      <div className="flex h-[52px] shrink-0 items-center gap-1 border-b border-divider ps-4 pe-2">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h1 className="truncate type-title-section">My files</h1>
+          <p className="truncate type-caption text-muted-foreground tabular-nums">{fileSize(all.reduce((sum, file) => sum + file.size_bytes, 0))} used</p>
+        </div>
+        <TapIcon label="Search files" aria-pressed={searching} onClick={() => setSearching((value) => !value)}>
+          <Search aria-hidden="true" />
+        </TapIcon>
+        <UploadButton touch onFiles={onFiles} disabled={actions.upload.isPending} />
+      </div>
+      ) : null}
       {empty ? (
         <div className="flex min-h-0 flex-1 flex-col px-5 pt-1 pb-5 max-sm:px-4">
           <div
@@ -915,7 +1043,7 @@ export function StudioMyFiles() {
           </div>
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pt-1 pb-4 max-sm:px-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pt-1 pb-4 max-sm:gap-2 max-sm:px-4 max-sm:pt-3">
           {selected.size ? (
             <div className="flex h-[26px] shrink-0 items-center gap-2 rounded-lg bg-lake-subtle px-2.5">
               <Checkbox
@@ -942,8 +1070,56 @@ export function StudioMyFiles() {
               </Button>
             </div>
           ) : (
+            phone ? (
+            <div className="flex shrink-0 flex-col gap-2">
+              {searching ? (
+                <label className="flex h-11 items-center gap-2 rounded-xl border border-input bg-surface px-3">
+                  <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                  <input
+                    autoFocus
+                    value={text}
+                    onChange={(event) => {
+                      setText(event.target.value);
+                      setPage(0);
+                    }}
+                    placeholder="Search files"
+                    aria-label="Search files"
+                    className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground"
+                  />
+                </label>
+              ) : null}
+              <div role="radiogroup" aria-label="File type" className="-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]">
+                {(
+                  [
+                    ["all", "All"],
+                    ["spreadsheet", "Spreadsheets"],
+                    ["document", "Documents"],
+                    ["image", "Images"],
+                    ["other", "Other"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={filter === value}
+                    onClick={() => {
+                      setFilter(value);
+                      setPage(0);
+                    }}
+                    className={cn(
+                      "inline-flex h-9 shrink-0 items-center rounded-lg ps-2 pe-2.5 type-caption-medium tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      filter === value ? "bg-foreground text-background" : "bg-muted text-foreground",
+                    )}
+                  >
+                    {label} {counts[value]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            ) : (
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <label className="flex h-[26px] w-[220px] items-center gap-1.5 rounded-lg border border-input bg-surface ps-2 pe-1 max-sm:w-full">
+              <label className="flex h-[26px] w-[220px] items-center gap-1.5 rounded-lg border border-input bg-surface ps-2 pe-1">
                 <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
                 <input
                   value={text}
@@ -989,6 +1165,7 @@ export function StudioMyFiles() {
               </DropdownMenu>
               <ViewToggle grid={grid} onChange={setGrid} />
             </div>
+            )
           )}
           {query.isLoading ? (
             <p className="type-caption text-muted-foreground">Loading your files…</p>
@@ -1004,6 +1181,8 @@ export function StudioMyFiles() {
               <span className="type-body-medium">No files match</span>
               <span className="type-caption text-muted-foreground">Try another type or search.</span>
             </div>
+          ) : phone ? (
+            <PhoneFileList files={visible} onPreview={setPreviewId} actions={actions} onDelete={setDeleting} setRenaming={setRenaming} />
           ) : grid ? (
             <FileGrid files={visible} onPreview={setPreviewId} actions={actions} onDelete={setDeleting} setRenaming={setRenaming} />
           ) : (
@@ -1030,7 +1209,7 @@ export function StudioMyFiles() {
               })()}
             </div>
           ) : null}
-          <StorageLine files={all} />
+          {phone ? null : <StorageLine files={all} />}
         </div>
       )}
       {dragging && !empty ? (

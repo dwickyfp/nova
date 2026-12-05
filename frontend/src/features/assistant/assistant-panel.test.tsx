@@ -324,4 +324,62 @@ describe("AssistantPanel", () => {
       await page.viewport(375, 800);
     }
   });
+  describe("beside a workspace file (02b)", () => {
+    it("says it sees the file as the active role and keeps the composer to one row", async () => {
+      const { getByText, getByPlaceholder, getByRole } = await render(
+        <AssistantPanel
+          open
+          onOpenChange={() => {}}
+          title="orders_by_region.sql"
+          activeRole="ANALYST"
+          fileReview={{ change: null }}
+          onNewChat={() => {}}
+        />,
+      );
+      await expect.element(getByText("Sees this file · as ANALYST")).toBeInTheDocument();
+      const header = getByRole("button", { name: "Close assistant" })
+        .element()
+        .closest("[data-slot=assistant-header]") as HTMLElement;
+      expect(header.className).toContain("h-[50px]");
+      await expect.element(getByRole("button", { name: "New chat" })).toBeInTheDocument();
+      await expect.element(getByPlaceholder("Ask about this file")).toBeInTheDocument();
+      expect(document.body.textContent).not.toContain("Astro can make mistakes");
+      expect(document.querySelector('[aria-label="Add file"]')).toBeNull();
+    });
+
+    it("shows the proposed change as a card whose Accept and Reject reach the editor review", async () => {
+      const onAccept = vi.fn();
+      const onReject = vi.fn();
+      const { getByRole, getByLabelText } = await render(
+        <AssistantPanel
+          open
+          onOpenChange={() => {}}
+          title="orders_by_region.sql"
+          fileReview={{
+            change: { fileName: "orders_by_region.sql", added: 2, removed: 1, onAccept, onReject },
+          }}
+          messages={[
+            {
+              message_id: "u1",
+              role: "user",
+              content: "Is this right for last quarter?",
+              tool_call: null,
+              created_at: "2026-12-05T00:00:00Z",
+              turn_state: "done",
+            },
+          ]}
+        />,
+      );
+      const card = getByLabelText("Astro's changes to orders_by_region.sql");
+      await expect.element(card).toHaveTextContent("+2");
+      await expect.element(card).toHaveTextContent("−1");
+      await getByRole("button", { name: "Accept" }).click();
+      await getByRole("button", { name: "Reject" }).click();
+      expect(onAccept).toHaveBeenCalledOnce();
+      expect(onReject).toHaveBeenCalledOnce();
+      const bubble = document.querySelector<HTMLElement>("[data-slot=user-bubble]");
+      // Questions are lake bubbles here, not the muted A2 bubble.
+      expect(bubble?.closest("[data-file-review]")?.className).toContain("[&_[data-slot=user-bubble]]:bg-lake");
+    });
+  });
 });

@@ -1,6 +1,19 @@
 import { useState } from "react";
 import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { BookOpen, ChevronDown, ChevronRight, ExternalLink, Plug, Plus, Power, ShieldCheck } from "lucide-react";
+import {
+  BookOpen,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  HardDrive,
+  ListChecks,
+  MessageSquare,
+  Plug,
+  Plus,
+  Power,
+  ShieldCheck,
+  type LucideIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/auth-store";
 import { Button } from "@/components/ui/button";
@@ -14,7 +27,7 @@ import {
   type CapabilityConnector,
   type ConnectorToolPermission,
 } from "./capabilities-api";
-import { EmptyState, IconTile, LoadError, Note, RowMenu, SearchField } from "./capability-parts";
+import { EmptyState, IconTile, LoadError, Note, RowMenu, SearchField, type TileTone } from "./capability-parts";
 
 type ConnectorsQuery = UseQueryResult<Awaited<ReturnType<typeof capabilitiesApi.connectors>>>;
 
@@ -160,9 +173,7 @@ function ConnectorRow({
         >
           {open ? <ChevronDown aria-hidden="true" className="size-3" /> : <ChevronRight aria-hidden="true" className="size-3" />}
         </button>
-        <IconTile tone={listed ? "lake" : "slate"}>
-          {listed ? <Plug aria-hidden="true" /> : <BookOpen aria-hidden="true" />}
-        </IconTile>
+        <ConnectorTile connector={connector} />
         <div className="flex min-w-0 flex-1 flex-col">
           <h3 className="truncate type-body-medium text-foreground">{connector.name}</h3>
           <p className="truncate type-caption text-muted-foreground">{connector.description}</p>
@@ -260,5 +271,29 @@ function ToolPermission({
         );
       })}
     </div>
+  );
+}
+
+/**
+ * C3 draws each connector with the mark of the service it reaches: files,
+ * chat, issues or a wiki. The connector record carries no icon, so the mark
+ * follows the service named by the administrator, and a plug stands in for
+ * any other service. A connector the administrator turned off is slate.
+ */
+const SERVICE_MARKS: { match: RegExp; icon: LucideIcon; tone: TileTone }[] = [
+  { match: /drive|dropbox|onedrive|box\b|files?\b/i, icon: HardDrive, tone: "lake" },
+  { match: /slack|teams|chat|discord/i, icon: MessageSquare, tone: "rose" },
+  { match: /jira|linear|issue|ticket|github|gitlab/i, icon: ListChecks, tone: "lake" },
+  { match: /wiki|confluence|notion|docs?\b/i, icon: BookOpen, tone: "slate" },
+];
+
+function ConnectorTile({ connector }: { connector: CapabilityConnector }) {
+  const mark = SERVICE_MARKS.find((item) => item.match.test(connector.name));
+  const Icon = mark?.icon ?? Plug;
+  const tone: TileTone = connector.status === "listed" ? (mark?.tone ?? "lake") : "slate";
+  return (
+    <IconTile tone={tone}>
+      <Icon aria-hidden="true" />
+    </IconTile>
   );
 }

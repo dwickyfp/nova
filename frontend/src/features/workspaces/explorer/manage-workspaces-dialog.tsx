@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { FolderClosed, Pencil, Plus, Trash2, Users } from "lucide-react";
+import { FolderClosed, Pencil, Plus, Trash2, Users } from "../icons";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

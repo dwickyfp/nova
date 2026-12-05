@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUp, ChevronRight, Download, Maximize2, Minimize2, ShieldCheck, X } from 'lucide-react'
+import { ArrowUp, ChevronRight, Download, Maximize2, Minimize2, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { useMediaQuery } from '@/hooks/use-mobile'
 import { ApiError } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -58,7 +60,7 @@ const asStep = (level: DrillLevel, next: DrillLevel | undefined): DrillStep => (
  * masks apply; nothing here widens access. Exports are checked and audited
  * like any other download.
  */
-export function DrillDetail({ chart, fields, initial, base, draft, sourceTitle, filterSummary, dashboardId, canExport, onClose }: {
+export function DrillDetail({ chart, fields, initial, base, draft, sourceTitle, filterSummary, dashboardId, canExport, onAsk, onClose }: {
   chart: ChartDefinition
   fields: DatasetField[]
   initial: DrillLevel[]
@@ -69,8 +71,11 @@ export function DrillDetail({ chart, fields, initial, base, draft, sourceTitle, 
   filterSummary: string
   dashboardId: string
   canExport: boolean
+  /** M14: hand the drilled view to Astro, where the dashboard offers it. */
+  onAsk?: () => void
   onClose: () => void
 }) {
+  const phone = useMediaQuery('(max-width: 639px)')
   const epoch = useAuthStore(state => state.securityEpoch)
   const [path, setPath] = useState<DrillLevel[]>(initial)
   const [view, setView] = useState<'both' | 'rows'>('both')
@@ -145,11 +150,81 @@ export function DrillDetail({ chart, fields, initial, base, draft, sourceTitle, 
     }
   }
 
+  if (phone) {
+    // M14: on a phone the drill is a 620 px sheet: tappable crumbs, the level's chart, the rows, two actions.
+    const pickedLabels = path.flatMap(level => level.label ? [level.label] : [])
+    const measureColumn = rows.data?.columns.findIndex(column => column.role === 'measure') ?? -1
+    // Two columns the path has not fixed, then the first value, fit 390 px; Export CSV keeps every column.
+    const fixed = new Set(path.filter(level => level.value !== undefined).map(level => level.field_id))
+    const open = rows.data?.columns.flatMap((column, index) => column.role !== 'measure' && !fixed.has(column.field_id ?? '') ? [index] : []) ?? []
+    const keep = [...open.slice(0, 2), ...(measureColumn >= 0 ? [measureColumn] : [])]
+    return <Sheet open onOpenChange={open => { if (!open) onClose() }}>
+      <SheetContent side='bottom' showCloseButton={false} aria-describedby={undefined}
+        onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement).focus() }}
+        className='flex h-[min(620px,92dvh)] flex-col gap-0 rounded-t-[20px] border-t-0 bg-surface p-0 text-foreground outline-none'>
+        <span className='flex h-5 shrink-0 items-center justify-center'><span aria-hidden className='h-[5px] w-9 rounded-[3px] bg-input' /></span>
+        <div className='flex h-11 shrink-0 items-center ps-5 pe-2'>
+          <SheetTitle className='min-w-0 flex-1 truncate type-title-page text-foreground'>{pickedLabels.length ? pickedLabels.join(' · ') : title}</SheetTitle>
+          <SheetDescription className='sr-only'>Drilled from {sourceTitle}{filterSummary ? ` · ${filterSummary}` : ''}</SheetDescription>
+          <Button variant='ghost' size='icon' className='size-11 rounded-[10px] text-ink-secondary' aria-label='Close' onClick={onClose}><X className='size-5' /></Button>
+        </div>
+        <div className='flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 pt-1'>
+          <nav aria-label='Drill path'><ol className='flex flex-wrap items-center'>
+            {path.map((level, index) => {
+              const last = index === path.length - 1
+              return <li key={index} className='flex items-center'>
+                {index > 0 && <span aria-hidden className='type-body text-muted-foreground'>›</span>}
+                <button type='button' aria-current={last ? 'location' : undefined} disabled={last}
+                  onClick={() => { setLimit(PAGE); setPath(path.slice(0, index + 1)) }}
+                  className={cn('flex h-11 items-center rounded-sm px-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    last ? 'type-body-medium text-foreground' : 'type-body text-lake')}>
+                  {last && level.value === undefined ? fieldName(level.field_id) : level.label ?? fieldName(level.field_id)}
+                </button>
+              </li>
+            })}
+          </ol></nav>
+          <section aria-label='Chart' className='h-[116px] shrink-0'>
+            <NativeChart chart={levelChart} draft={draft} context={levelContext} className='size-full'
+              selectedLabel={current.label ? [current.label] : null} onSelectValue={select} />
+          </section>
+          <div className='flex items-center pt-2 pb-0.5 type-caption-medium text-muted-foreground'>
+            <span className='min-w-0 flex-1 truncate'>{measureName}{current.label ? ` on ${current.label}` : ''}</span>
+            {table && <span className='tabular-nums'>{shown.toLocaleString('en-US')}{rows.data?.truncated ? '+' : ''} {shown === 1 ? 'row' : 'rows'}</span>}
+          </div>
+          <section aria-label='Rows'>
+            {rows.isPending ? <p role='status' className='py-4 type-body text-muted-foreground'>Loading rows…</p>
+              : rows.isError ? <p role='alert' className='py-4 type-body text-muted-foreground'>These rows are unavailable with your current role.</p>
+                : !table || !table.rows.length ? <p className='py-4 type-body text-muted-foreground'>No rows match this selection.</p>
+                  : <table className='w-full table-fixed border-collapse'>
+                    <thead><tr className='h-10 border-b border-divider bg-subtle'>
+                      {keep.map(index => <th key={index} scope='col' className={cn('truncate px-2.5 text-start type-caption-medium text-muted-foreground', rows.data.columns[index].role === 'measure' && 'text-end')}>{columnLabel(rows.data.columns[index])}</th>)}
+                    </tr></thead>
+                    <tbody>{rows.data.rows.map((row, rowIndex) => <tr key={rowIndex} className='h-10 border-b border-divider'>
+                      {keep.map(index => {
+                        const cell = row[index], column = rows.data.columns[index]
+                        return <td key={index} className={cn('truncate px-2.5 type-body text-foreground', index > 0 && 'tabular-nums', column.role === 'measure' && 'text-end', cell === null && 'text-muted-foreground')}>
+                          {cell === null ? '—' : column.role === 'measure' && cellNumber(cell) !== null ? formatNumber(cellNumber(cell), 'compact') : cellLabel(cell, column)}
+                        </td>
+                      })}
+                    </tr>)}</tbody>
+                  </table>}
+          </section>
+        </div>
+        {(canExport || onAsk) && <div className='flex shrink-0 gap-2 px-3 pt-1 pb-[34px]'>
+          {canExport && <Button variant='outline' className='h-11 flex-1 rounded-[10px] border-input bg-surface text-[14px] leading-5 font-medium'
+            disabled={!table || exporting} onClick={() => void download('csv')}><Download className='size-[18px]' />Export CSV</Button>}
+          {onAsk && <Button variant='outline' className='h-11 flex-1 rounded-[10px] border-input bg-surface text-[14px] leading-5 font-medium'
+            onClick={() => { onAsk(); onClose() }}><Sparkles className='size-[18px]' />Ask Astro</Button>}
+        </div>}
+      </SheetContent>
+    </Sheet>
+  }
+
   return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
     <DialogContent showCloseButton={false} aria-describedby='drill-detail-description'
       onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[aria-label=Close]')?.focus() }}
-      className={cn('top-10 flex max-h-[calc(100dvh-5rem)] translate-y-0 flex-col gap-0 overflow-hidden rounded-[14px] p-0 sm:max-w-[1040px]',
-        wide && 'top-4 max-h-[calc(100dvh-2rem)] sm:max-w-[calc(100vw-2rem)]')}>
+      className={cn('top-10 flex max-h-[calc(100dvh-5rem)] translate-y-0 flex-col gap-0 overflow-hidden rounded-[14px] p-0 sm:top-10 sm:max-h-[calc(100dvh-5rem)] sm:max-w-[1040px]',
+        wide && 'top-4 max-h-[calc(100dvh-2rem)] sm:top-4 sm:max-h-[calc(100dvh-2rem)] sm:max-w-[calc(100vw-2rem)]')}>
       <div className='flex h-14 shrink-0 items-center gap-2.5 pr-3 pl-5'>
         <div className='flex min-w-0 flex-1 flex-col gap-px'>
           <DialogTitle className='truncate type-title-section'>{title}</DialogTitle>

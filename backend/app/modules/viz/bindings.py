@@ -139,6 +139,8 @@ def validate_chart_binding(chart: ChartDefinition, dataset: DatasetDefinition) -
     }
 
     measures: dict[str, set[tuple[str | None, str | None]]] = {}
+    # Tooltip values are shown on hover, never on an axis, so their units are free.
+    hover_only = {id(node) for node in chart.tooltip.measures}
     for node in _nodes(chart):
         if isinstance(node, Dimension):
             source = resolve(node.field_id)
@@ -171,7 +173,8 @@ def validate_chart_binding(chart: ChartDefinition, dataset: DatasetDefinition) -
             )
             if node.format.kind == "currency" and node.format.currency != unit[1]:
                 raise ValueError("Currency formatting must match the measure's declared currency")
-            measures.setdefault(node.axis, set()).add(unit)
+            if id(node) not in hover_only:
+                measures.setdefault(node.axis, set()).add(unit)
         elif isinstance(node, FieldBinding):
             if (node.dataset_id != chart.dataset_id
                     or node.dataset_revision != chart.dataset_revision):

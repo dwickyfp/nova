@@ -24,6 +24,8 @@ import {
   type Outcome,
 } from "@/features/intelligence/lifecycle-api";
 import { DecisionShares } from "@/features/intelligence/decision-governance";
+import { incidentStatus } from "./news/incident-section";
+import { newspaperApi, type Incident, type IncidentStatus } from "./news/newspaper-api";
 import { MonitorPanel } from "@/features/intelligence/monitor-panel";
 import { ContextInspector } from "@/features/intelligence/context-inspector";
 
@@ -168,6 +170,19 @@ function IntelligenceView({ item, onOpen, onFollowUp, epoch }: Props & { epoch: 
     gcTime: 0,
     retry: false,
   });
+  // An alert joins an incident once the newsroom groups its signal; the
+  // incident then carries the work's six-step state (N5).
+  const incidents = useQuery({
+    queryKey: ["intelligence", epoch, "incidents"],
+    queryFn: ({ signal }) => newspaperApi.incidents(signal),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  const incidentOf = (id: string) =>
+    incidents.data?.find((incident) =>
+      incident.signals.some((signal) => signal.source.type === "MONITOR_NEWS_ITEM" && signal.source.id === id),
+    );
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ["intelligence", epoch] });
   };
@@ -230,7 +245,10 @@ function IntelligenceView({ item, onOpen, onFollowUp, epoch }: Props & { epoch: 
             <LoadingLines className="m-4" />
           ) : shown.length ? (
             <ul aria-label="Alerts">
-              {shown.map((row) => (
+              {shown.map((row) => {
+                const incident = row.status === "dismissed" ? undefined : incidentOf(row.id);
+                const state = incident && incident.status !== "OPEN" ? incidentStatus(incident.status) : null;
+                return (
                 <li key={row.id}>
                   <button
                     type="button"
@@ -243,7 +261,11 @@ function IntelligenceView({ item, onOpen, onFollowUp, epoch }: Props & { epoch: 
                   >
                     <span className="flex items-center gap-1.5">
                       <span className="min-w-0 flex-1 break-words type-body-medium text-foreground">{row.title}</span>
-                      <StatusBadge tone={STATUS_TONE[row.status] ?? "neutral"}>{statusName(row.status)}</StatusBadge>
+                      {state ? (
+                        <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
+                      ) : (
+                        <StatusBadge tone={STATUS_TONE[row.status] ?? "neutral"}>{statusName(row.status)}</StatusBadge>
+                      )}
                     </span>
                     <span className="truncate type-mono text-muted-foreground">{row.monitor_id}</span>
                     <span className="flex flex-wrap items-center gap-3.5">
@@ -262,7 +284,8 @@ function IntelligenceView({ item, onOpen, onFollowUp, epoch }: Props & { epoch: 
                     </span>
                   </button>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           ) : (
             <div className="p-4">
@@ -290,7 +313,14 @@ function IntelligenceView({ item, onOpen, onFollowUp, epoch }: Props & { epoch: 
           ) : detail.isError ? (
             <Failure error={detail.error} retry={() => void detail.refetch()} />
           ) : detail.data ? (
-            <NewsDetail key={detail.data.id} news={detail.data} onFollowUp={onFollowUp} refresh={refresh} epoch={epoch} />
+            <NewsDetail
+              key={detail.data.id}
+              news={detail.data}
+              incident={incidentOf(detail.data.id)}
+              onFollowUp={onFollowUp}
+              refresh={refresh}
+              epoch={epoch}
+            />
           ) : null}
         </div>
       </div>
@@ -299,14 +329,18 @@ function IntelligenceView({ item, onOpen, onFollowUp, epoch }: Props & { epoch: 
 }
 
 const TRACK = ["Open", "Investigating", "Resolved"] as const;
+/** The incident lifecycle after it is opened; dismissal leaves the track. */
+const INCIDENT_TRACK: IncidentStatus[] = ["TRIAGED", "INVESTIGATING", "DECISION_PENDING", "ACTION_IN_PROGRESS", "OBSERVING", "RESOLVED"];
 
 function NewsDetail({
   news,
+  incident,
   onFollowUp,
   refresh,
   epoch,
 }: {
   news: News;
+  incident?: Incident;
   onFollowUp: Props["onFollowUp"];
   refresh: () => void;
   epoch: number;
@@ -345,7 +379,10 @@ function NewsDetail({
   });
   const value = investigation || stored.data;
   const closed = news.status === "resolved" || news.status === "dismissed";
-  const step = news.status === "resolved" ? 2 : news.status === "investigating" || value ? 1 : 0;
+  const track: readonly string[] = incident ? INCIDENT_TRACK.map((status) => incidentStatus(status).label) : TRACK;
+  const step = incident
+    ? INCIDENT_TRACK.indexOf(incident.status)
+    : news.status === "resolved" ? 2 : news.status === "investigating" || value ? 1 : 0;
   const operationName = { resolve: "Mark resolved", dismiss: "Dismiss", reopen: "Reopen" } as const;
   return (
     <article aria-label={news.title} className="flex flex-col gap-4">
@@ -407,7 +444,7 @@ function NewsDetail({
         <p className="type-caption text-muted-foreground">Dismissed. Reopen it to pick the work back up.</p>
       ) : (
         <ol aria-label="Incident state" className="flex">
-          {TRACK.map((name, index) => {
+          {track.map((name, index) => {
             const done = index < step;
             const on = index === step;
             return (
@@ -420,7 +457,7 @@ function NewsDetail({
                       done ? "bg-lake" : on ? "border-2 border-lake bg-surface" : "bg-emphasis",
                     )}
                   />
-                  {index < TRACK.length - 1 ? (
+                  {index < track.length - 1 ? (
                     <span aria-hidden="true" className={cn("h-0.5 flex-1", done ? "bg-lake" : "bg-border")} />
                   ) : null}
                 </span>

@@ -12,7 +12,15 @@ import {
  * The role list shared by the top-bar role switcher and the account menu
  * (frame 82): "Find a role", "Your roles" and a check on the active one.
  */
-export function RoleMenuItems() {
+export function RoleMenuItems({
+  active: activeRole,
+  onSelect,
+}: {
+  /** The role to check instead of the session's, such as an editor group's (02s). */
+  active?: string
+  /** Chooses a role without switching the session. */
+  onSelect?: (role: string) => void
+} = {}) {
   const user = useAuthStore((state) => state.auth.user)
   const switchRole = useSwitchRole()
   const [query, setQuery] = useState('')
@@ -43,13 +51,15 @@ export function RoleMenuItems() {
           </p>
         ) : (
           roles.map((role) => {
-            const active = role === user?.activeRole
+            const active = role === (activeRole ?? user?.activeRole)
             return (
               <DropdownMenuItem
                 key={role}
                 title={role}
                 className={cn('h-8', active && 'bg-muted focus:bg-muted')}
-                onSelect={() => void switchRole(role)}
+                onSelect={() =>
+                  onSelect ? onSelect(role) : void switchRole(role)
+                }
               >
                 <span className='min-w-0 flex-1 truncate'>{role}</span>
                 {active ? (

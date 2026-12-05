@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentType, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { MembersStrip } from "./members-strip";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
@@ -10,7 +11,7 @@ import {
   FileCode,
   FileCode2,
   FileSpreadsheet,
-  FolderInput,
+  Folder,
   FolderPlus,
   History,
   Link,
@@ -21,12 +22,13 @@ import {
   Plus,
   RefreshCw,
   Search,
+  X,
   Settings,
   Share2,
   Trash2,
   User,
   Users,
-} from "lucide-react";
+} from "../icons";
 import { toast } from "sonner";
 import {
   FileTree,
@@ -73,6 +75,7 @@ import { CreateWorkspaceDialog } from "./create-workspace-dialog";
 import { ManageWorkspacesDialog } from "./manage-workspaces-dialog";
 import { ShareDialog } from "./share-dialog";
 import { childrenOf, filterEntries, moveTargets, subtree } from "./tree-data";
+import { moveAmong, stepAmong, useTreeOrder } from "./tree-order";
 
 type MenuItem =
   | { kind: "separator" }
@@ -114,7 +117,7 @@ function RowMenu({ items, children, entryId }: { items: MenuItem[]; children: Re
         <div
           data-entry-id={entryId}
           data-menu-open={open ? "" : undefined}
-          className="data-[menu-open]:[&>*>[role=treeitem]>button]:ring-[1.5px] data-[menu-open]:[&>*>[role=treeitem]>button]:ring-lake data-[menu-open]:[&>*>*>[role=treeitem]>button]:ring-[1.5px] data-[menu-open]:[&>*>*>[role=treeitem]>button]:ring-lake"
+          className="data-[menu-open]:[&>*>[role=treeitem]>button]:ring-[1.5px] data-[menu-open]:[&>*>[role=treeitem]>button]:ring-inset data-[menu-open]:[&>*>[role=treeitem]>button]:ring-lake data-[menu-open]:[&>*>*>[role=treeitem]>button]:ring-[1.5px] data-[menu-open]:[&>*>*>[role=treeitem]>button]:ring-inset data-[menu-open]:[&>*>*>[role=treeitem]>button]:ring-lake"
         >
           {children}
         </div>
@@ -204,7 +207,8 @@ function SpaceTile({ space, index = 0 }: { space: WorkspaceSpace; index?: number
           : SHARED_TILE_TONES[index % SHARED_TILE_TONES.length],
       )}
     >
-      <Icon />
+      {/* text-current: menu items otherwise grey every icon inside them. */}
+      <Icon className="size-3.5 text-current" />
     </span>
   );
 }
@@ -241,13 +245,21 @@ function WorkspaceSwitcher({
       })),
   });
   const sharedIds = spaces.filter((space) => space.kind === "shared").map((space) => space.id);
-  const rolesOf = (space: WorkspaceSpace) =>
-    shareQueries[sharedIds.indexOf(space.id)]?.data?.shares.map((share) => share.role) ?? [];
+  const sharesOf = (space: WorkspaceSpace) => shareQueries[sharedIds.indexOf(space.id)]?.data?.shares ?? [];
   const describe = (space: WorkspaceSpace) => {
     if (space.kind === "personal") return "Private · default";
-    const roles = rolesOf(space);
+    const shares = sharesOf(space);
+    const roles = shares.flatMap((share) => (share.user ? [] : [share.role ?? ""]));
+    const people = shares.flatMap((share) => (share.user ? [share.display_name || share.user] : []));
+    const owner = shareQueries[sharedIds.indexOf(space.id)]?.data?.owner_display_name || space.owner;
+    if (roles.length && people.length)
+      return `Roles ${roles.join(", ")} · ${people.length} ${people.length === 1 ? "person" : "people"}`;
+    if (people.length)
+      return people.length <= 2
+        ? people.join(" and ")
+        : `${people.slice(0, 2).join(", ")} and ${people.length - 2} ${people.length === 3 ? "other" : "others"}`;
     if (space.permission === "owner") return roles.length ? `Roles ${roles.join(", ")}` : "Not shared yet";
-    return roles.length ? `Shared by ${space.owner} with ${roles.join(", ")}` : `Shared by ${space.owner}`;
+    return roles.length ? `Shared by ${owner} with ${roles.join(", ")}` : `Shared by ${owner}`;
   };
   const query = find.trim().toLowerCase();
   const visible = spaces.filter((space) => !query || spaceLabel(space).toLowerCase().includes(query));
@@ -283,7 +295,8 @@ function WorkspaceSwitcher({
         if (!open) setFind("");
       }}
     >
-      <DropdownMenuTrigger asChild>
+      {/* 02c marks the open switcher with its fill, not the lake ring other triggers get. */}
+      <DropdownMenuTrigger asChild className="data-[state=open]:outline-none">
         <button
           type="button"
           aria-label={`Switch workspace, current ${spaceLabel(current)}`}
@@ -310,7 +323,8 @@ function WorkspaceSwitcher({
         {yours.map(item)}
         {shared.length ? <DropdownMenuLabel>Shared with you</DropdownMenuLabel> : null}
         {shared.map(item)}
-        <DropdownMenuSeparator />
+        {/* 02c: a plain 1 px line between the list and its actions, no extra margin. */}
+        <DropdownMenuSeparator className="mx-0 my-0 bg-[var(--border-subtle)]" />
         <DropdownMenuItem onSelect={onCreate}>
           <Plus className="size-3.5" />
           Create workspace
@@ -349,14 +363,26 @@ export function WorkspaceExplorer({
   onDuplicate,
   onShowHistory,
   onOpenToSide,
+  groupBadges,
   onOpenHistory,
+  touch = false,
+  compact = false,
+  onClose,
 }: {
+  /** The 220 px panel beside a collapsed app sidebar (ws_astro frames): no collapse control. */
+  compact?: boolean;
+  /** The tablet drawer (frame T3): 44 px header, search and rows, no section controls. */
+  touch?: boolean;
+  /** Closes the drawer (its "×"). */
+  onClose?: () => void;
   /** Saves a copy beside the file. */
   onDuplicate?: (entry: WorkspaceEntry, space: WorkspaceSpace) => void;
   /** Opens the file's change history. */
   onShowHistory?: (entry: WorkspaceEntry, space: WorkspaceSpace) => void;
   /** Opens the file in the other editor group. */
   onOpenToSide?: (entry: WorkspaceEntry, space: WorkspaceSpace) => void;
+  /** With two editor groups (02s): each group's file, marked A or B. */
+  groupBadges?: ReadonlyMap<string, string>;
   /** Opens the History panel for the workspace shown (frame 02g). */
   onOpenHistory?: (space: WorkspaceSpace) => void;
   personal: WorkspaceSpace;
@@ -398,6 +424,11 @@ export function WorkspaceExplorer({
   const sharedEntries = sharedTreeQuery.data?.entries;
 
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  // Drag a row, or Alt+↑/↓ on it, to arrange a folder; kept in this browser.
+  const { order, reorder } = useTreeOrder(current.id);
+  const [dragging, setDragging] = useState<{ id: string; parentPath: string } | null>(null);
+  const [dropAt, setDropAt] = useState<{ id: string; position: "before" | "after" } | null>(null);
+  const [moved, setMoved] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
 
   const entries = useMemo(
@@ -477,7 +508,7 @@ export function WorkspaceExplorer({
       shortcut: "⌫", onSelect: () => controller.open({ kind: "delete", space, entry }) };
     const rename: MenuItem = { kind: "item", label: "Rename", icon: Pencil, disabled: !writable, shortcut: "F2",
       onSelect: () => controller.open({ kind: "rename", space, entry }) };
-    const move: MenuItem = { kind: "item", label: "Move to…", icon: FolderInput, disabled: !writable,
+    const move: MenuItem = { kind: "item", label: "Move to…", icon: Folder, disabled: !writable,
       onSelect: () => controller.open({ kind: "move", space, entry }) };
     if (entry.entry_type === "folder") {
       return [...createItems({ space, parentPath: entry.path }), { kind: "separator" }, rename, move,
@@ -511,14 +542,73 @@ export function WorkspaceExplorer({
     ];
   };
 
+  const arrange = (parentPath: string, entry: WorkspaceEntry) => {
+    const siblings = childrenOf(entries, parentPath, order[parentPath]).map((item) => item.id);
+    return {
+      draggable: !search.trim(),
+      onDragStart: (event: DragEvent<HTMLDivElement>) => {
+        event.stopPropagation();
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", entry.name);
+        setDragging({ id: entry.id, parentPath });
+      },
+      onDragOver: (event: DragEvent<HTMLDivElement>) => {
+        if (!dragging || dragging.parentPath !== parentPath) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const row = event.currentTarget.getBoundingClientRect();
+        const rowHeight = (event.currentTarget.firstElementChild as HTMLElement | null)?.getBoundingClientRect().height ?? row.height;
+        const position = event.clientY - row.top < rowHeight / 2 ? "before" : "after";
+        if (dropAt?.id !== entry.id || dropAt.position !== position) setDropAt({ id: entry.id, position });
+      },
+      onDrop: (event: DragEvent<HTMLDivElement>) => {
+        if (!dragging || dragging.parentPath !== parentPath || !dropAt) return;
+        event.preventDefault();
+        event.stopPropagation();
+        reorder(parentPath, moveAmong(siblings, dragging.id, dropAt.id, dropAt.position));
+        setDragging(null);
+        setDropAt(null);
+      },
+      onDragEnd: () => {
+        setDragging(null);
+        setDropAt(null);
+      },
+      onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+        if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+        if (!(event.target as HTMLElement).closest("[data-tree-row]")?.isSameNode(event.currentTarget)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const step = event.key === "ArrowUp" ? -1 : 1;
+        const next = stepAmong(siblings, entry.id, step);
+        if (next.join() === siblings.join()) return;
+        reorder(parentPath, next);
+        setMoved(`${entry.name} moved ${step < 0 ? "up" : "down"}`);
+      },
+      "data-tree-row": "",
+      className: "relative",
+    };
+  };
+
+  const dropLine = (entry: WorkspaceEntry) =>
+    dropAt?.id === entry.id && dragging?.id !== entry.id ? (
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-lake",
+          dropAt.position === "before" ? "-top-px" : "-bottom-px",
+        )}
+      />
+    ) : null;
+
   const renderEntries = (space: WorkspaceSpace, parentPath: string): ReactNode =>
-    childrenOf(entries, parentPath).map((entry) => {
+    childrenOf(entries, parentPath, order[parentPath]).map((entry) => {
       const key = entryKey(space, entry.path);
       const items = entryItems(space, entry);
       if (entry.entry_type === "folder") {
         return (
           <RowMenu key={entry.id} items={items} entryId={entry.id}>
-            <div>
+            <div {...arrange(parentPath, entry)}>
+              {dropLine(entry)}
               <FileTreeFolder
                 path={key}
                 name={entry.name}
@@ -536,12 +626,14 @@ export function WorkspaceExplorer({
       const open = entry.id === activeEntryId;
       return (
         <RowMenu key={entry.id} items={items} entryId={entry.id}>
-          <div>
+          <div {...arrange(parentPath, entry)}>
+            {dropLine(entry)}
             <FileTreeFile
               path={key}
               name={entry.name}
-              icon={entryIcon(entry, open)}
-              className={open ? "[&>button]:bg-selected [&>button]:type-body-medium [&>button]:text-foreground" : undefined}
+              icon={entryIcon(entry, open || Boolean(groupBadges?.has(entry.id)))}
+              trailing={groupBadges?.get(entry.id)}
+              className={open ? cn("[&>button]:bg-selected [&>button]:type-body-medium", touch ? "[&>button[data-file-tree-row]]:text-lake [&>button_svg]:text-lake" : "[&>button]:text-foreground") : undefined}
               actions={<RowMenuButton items={items} label={`Actions for ${entry.name}`} />}
               onOpen={() => {
                 controller.setPlace({ space, parentPath: entry.parent_path });
@@ -553,17 +645,54 @@ export function WorkspaceExplorer({
       );
     });
 
-  const items = sectionItems(current);
+  // A shared workspace's header holds History and ⋯ (02g); its collapse moves into ⋯.
+  const historyInHeader = Boolean(onOpenHistory && current.kind === "shared");
+  const items = historyInHeader && !compact
+    ? [
+        ...sectionItems(current),
+        { kind: "separator" } as MenuItem,
+        {
+          kind: "item",
+          label: collapsed ? "Expand workspace files" : "Collapse workspace files",
+          icon: collapsed ? Plus : Minus,
+          onSelect: () => onCollapsedChange?.(!collapsed),
+        } as MenuItem,
+      ]
+    : sectionItems(current);
   const loading = current.kind === "shared" && sharedTreeQuery.isLoading;
 
   return (
     <section
       aria-label="Workspace files"
       className={cn(
-        "flex min-h-0 shrink-0 flex-col gap-1.5 border-b border-border px-2 pt-2 pb-2.5",
-        !collapsed && "max-h-[58%]",
+        "flex min-h-0 shrink-0 flex-col",
+        touch
+          ? "flex-1 gap-1 [&_[data-file-tree-row]]:text-foreground [--tree-file-shift:0px] [--tree-indent:18px] [--tree-pad:8px] [--tree-row-h:44px] [&_[data-file-tree-row]]:my-[1.5px] [&_[data-file-tree-row]]:gap-2 [&_[data-file-tree-row]]:rounded-lg [&_[data-file-tree-row]_svg]:size-4 [&_[data-file-tree-row]>svg:first-child]:size-3.5"
+          : "gap-1.5 border-b border-border px-2 pt-2 pb-2.5",
+        !touch && !collapsed && "max-h-[58%]",
       )}
     >
+      {touch ? (
+        <div className="flex h-11 shrink-0 items-center gap-1.5 pl-1.5">
+          <WorkspaceSwitcher
+            current={current}
+            spaces={[personal, ...shared]}
+            onSwitch={switchTo}
+            onCreate={() => controller.open({ kind: "new-workspace" })}
+            onManage={() => controller.open({ kind: "manage-workspaces" })}
+          />
+          <span className="flex-1" />
+          {addNew}
+          <button
+            type="button"
+            aria-label="Close files"
+            onClick={onClose}
+            className="flex size-11 shrink-0 items-center justify-center rounded-[10px] text-ink-secondary outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X size={20} />
+          </button>
+        </div>
+      ) : (
       <div className="flex h-6 shrink-0 items-center gap-1 pl-1">
         {current.kind === "personal" ? (
           <User aria-hidden className="size-[13px] shrink-0 text-muted-foreground" />
@@ -593,20 +722,28 @@ export function WorkspaceExplorer({
           </Button>
         ) : null}
         <RowMenuButton items={items} label={`Actions for ${spaceLabel(current)}`} />
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={collapsed ? "Expand workspace files" : "Collapse workspace files"}
-          aria-expanded={!collapsed}
-          onClick={() => onCollapsedChange?.(!collapsed)}
-        >
-          {collapsed ? <Plus /> : <Minus />}
-        </Button>
+        {compact || historyInHeader ? null : (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={collapsed ? "Expand workspace files" : "Collapse workspace files"}
+            aria-expanded={!collapsed}
+            onClick={() => onCollapsedChange?.(!collapsed)}
+          >
+            {collapsed ? <Plus /> : <Minus />}
+          </Button>
+        )}
       </div>
-      {collapsed ? null : (
+      )}
+      {collapsed && !touch && !compact ? null : (
         <>
-          <div className="flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-input bg-surface px-2 focus-within:border-lake focus-within:ring-[3px] focus-within:ring-lake/20">
-            <Search aria-hidden className="size-[13px] shrink-0 text-muted-foreground" />
+          <div
+            className={cn(
+              "flex shrink-0 items-center border bg-surface focus-within:border-lake focus-within:ring-[3px] focus-within:ring-lake/20",
+              touch ? "h-11 gap-2 rounded-[10px] border-input px-2.5" : "h-6 gap-1.5 rounded-md border-input px-2",
+            )}
+          >
+            <Search aria-hidden className={cn("shrink-0 text-muted-foreground", touch ? "size-4" : "size-[13px]")} />
             <input
               aria-label="Search files"
               placeholder="Search files"
@@ -615,7 +752,8 @@ export function WorkspaceExplorer({
               className="min-w-0 flex-1 bg-transparent type-body text-foreground outline-none placeholder:text-muted-foreground"
             />
           </div>
-          {addNew}
+          <MembersStrip space={current} />
+          {touch ? null : addNew}
           <RowMenu items={createItems({ space: current, parentPath: "" })}>
             <div className="-mx-0 min-h-0 overflow-y-auto">
               <FileTree
@@ -633,8 +771,14 @@ export function WorkspaceExplorer({
                   </p>
                 )}
               </FileTree>
+              <span role="status" className="sr-only">{moved}</span>
             </div>
           </RowMenu>
+          {touch ? (
+            <p className="w-[290px] type-caption text-muted-foreground">
+              Tap a file to open it and the drawer closes. Swipe left or tap outside to close it.
+            </p>
+          ) : null}
         </>
       )}
 

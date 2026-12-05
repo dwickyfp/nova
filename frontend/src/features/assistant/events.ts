@@ -236,6 +236,20 @@ export function parseAssistantEvent(
           ...(record.published === true ? { published: true } : {}),
         };
       }
+      case "studio_artifact": {
+        const kinds = ["sheet", "doc", "slides", "canvas", "whiteboard", "chart"] as const;
+        const kind = kinds.find((item) => item === record.kind);
+        if (typeof record.tool_call_id !== "string" || typeof record.artifact_id !== "string" ||
+          !kind || typeof record.title !== "string" ||
+          typeof record.revision !== "number" || !Number.isInteger(record.revision)) return null;
+        return {
+          type: "studio_artifact", tool_call_id: record.tool_call_id, artifact_id: record.artifact_id,
+          kind, title: record.title.slice(0, 200), revision: record.revision,
+          pending_changes: typeof record.pending_changes === "number" ? Math.max(0, Math.trunc(record.pending_changes)) : 0,
+          action: record.action === "created" ? "created" : "proposed",
+          ...(typeof record.run_id === "string" ? { run_id: record.run_id } : {}),
+        };
+      }
       case "dashboard_activity": {
         const actions = ["add", "change", "move", "remove", "arrange", "filter", "data", "publish"];
         const id = record.tool_call_id;

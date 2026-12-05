@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ECharts, EChartsCoreOption } from 'echarts/core'
 import { readLightToken, readToken } from '@/lib/read-token'
 import { cn } from '@/lib/utils'
+import { themedTokens, useReportTheme } from './report-theme'
 
 export type VizTokens = {
   series: string[]
@@ -76,19 +77,28 @@ export function loadEcharts() {
  * One Apache ECharts instance. Options are rebuilt from theme tokens whenever the
  * theme changes, and the instance follows its container's size.
  */
-export function EChartHost({ build, label, onSelect, className }: {
+export function EChartHost({ build, label, onSelect, onHover, className }: {
   /** Receives the drawing width, rounded so small resizes do not rebuild. */
   build: (tokens: VizTokens, width: number) => EChartsCoreOption
   label: string
   onSelect?: (selection: MarkSelection) => void
+  /**
+   * The mark under the pointer, in page coordinates (`x`, `y` from the window),
+   * with `additive` when Ctrl or Cmd is held; null when the pointer leaves (D18).
+   */
+  onHover?: (mark: MarkSelection | null) => void
   className?: string
 }) {
   const container = useRef<HTMLDivElement | null>(null)
   const instance = useRef<ECharts | null>(null)
   const select = useRef(onSelect)
+  const hover = useRef(onHover)
+  useEffect(() => { hover.current = onHover }, [onHover])
   const [failed, setFailed] = useState(false)
   const [width, setWidth] = useState(0)
   const theme = useThemeVersion()
+  // D3: a dashboard's report theme puts its brand series first.
+  const reportTheme = useReportTheme()
   useEffect(() => { select.current = onSelect }, [onSelect])
 
   useEffect(() => {
@@ -108,6 +118,16 @@ export function EChartHost({ build, label, onSelect, className }: {
             x: event.event?.offsetX, y: event.event?.offsetY, additive: Boolean(keys?.shiftKey || keys?.ctrlKey || keys?.metaKey) })
         }
       })
+      // An axis chart reports the category under the pointer, a pie or map the item under it.
+      chart.on('mouseover', params => {
+        const event = params as { seriesIndex?: number; dataIndex?: number; name?: string; componentType?: string
+          event?: { event?: { clientX?: number; clientY?: number; ctrlKey?: boolean; metaKey?: boolean } } }
+        if (!hover.current || event.componentType !== 'series' || typeof event.dataIndex !== 'number') return
+        const raw = event.event?.event
+        hover.current({ seriesIndex: event.seriesIndex ?? 0, dataIndex: event.dataIndex, name: String(event.name ?? ''),
+          x: raw?.clientX, y: raw?.clientY, additive: Boolean(raw?.ctrlKey || raw?.metaKey) })
+      })
+      chart.on('globalout', () => hover.current?.(null))
       // While the chart can filter, a legend entry selects its group instead of hiding it.
       chart.on('legendselectchanged', params => {
         const { name } = params as { name: string }
@@ -138,14 +158,14 @@ export function EChartHost({ build, label, onSelect, className }: {
         // Reduced motion: charts appear without their entry and update animation.
         const still = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
         instance.current.setOption({ aria: { enabled: true, label: { description: label } }, // A dashboard page keeps the light theme in dark mode (RULES 5a): read its tokens there.
-          ...build(readTokens(container.current?.closest('.light') ? 'light' : 'current'), width),
+          ...build(themedTokens(readTokens(container.current?.closest('.light') ? 'light' : 'current'), reportTheme), width),
           ...(still ? { animation: false } : {}) }, true)
       } catch {
         setFailed(true)
       }
     }).catch(() => { if (!cancelled) setFailed(true) })
     return () => { cancelled = true }
-  }, [build, label, theme, width])
+  }, [build, label, theme, width, reportTheme])
 
   // Keyboard: the arrow keys move between marks and Enter or Space acts as a click on the mark.
   const [active, setActive] = useState<{ index: number; text: string } | null>(null)

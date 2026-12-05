@@ -1108,7 +1108,8 @@ async def test_service_commits_personal_visual_history_and_replay(native_service
     operation = uuid4()
     created = await service.create_visual(user, "personal", document, operation_id=operation)
     assert await service.receipt(user, document.dashboard_id, operation) == created
-    assert (await service.browse(user, "personal", draft=True))[0]["title"] == "Sales"
+    listed = (await service.browse(user, "personal", draft=True))[0]
+    assert listed["title"] == "Sales" and listed["widget_count"] == 0
     edited = document.model_copy(update={"title": "Updated sales"})
     await service.replace_visual(user, edited, operation_id=uuid4(), expected_revision=1)
     await service.publish(user, document.dashboard_id, PublicationRequest(

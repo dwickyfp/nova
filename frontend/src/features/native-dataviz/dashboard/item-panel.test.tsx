@@ -23,7 +23,7 @@ const image = (id: string): Element =>
   ({ kind: 'image', element_id: id, name: 'Image 1', ...FLAGS, geometry: box(0, 0, 320, 240), title: '', asset_id: '11111111-2222-4333-8444-555555555555', alt: 'Warehouse at night', fit: 'contain' }) as unknown as Element
 const pick = async (name: string) => {
   const input = document.querySelector<HTMLInputElement>('input[type=file]')!
-  await userEvent.upload(browser.elementLocator(input), new File([new Uint8Array([137, 80, 78, 71])], name, { type: name.endsWith('.svg') ? 'image/svg+xml' : 'image/png' }))
+  await userEvent.upload(browser.elementLocator(input), new File([new Uint8Array([137, 80, 78, 71])], name, { type: name.endsWith('.gif') ? 'image/gif' : 'image/png' }))
 }
 const start = (elements: Element[]): DashboardDefinition => ({
   schema_version: 3, dashboard_id: 'd', title: 'D', description: '', datasets: [], filters: [], actions: [],
@@ -68,44 +68,68 @@ describe('Format and layers panel', () => {
 
   it('formats a selected shape: fill, shadow and an opacity it checks', async () => {
     const screen = await render(<Harness initial={start([shape('s', 0, 0)])} selected={['s']} />)
-    await expect.element(screen.getByText('Shape selected')).toBeVisible()
+    await expect.element(screen.getByRole('heading', { name: 'Format · Shape · Card' })).toBeVisible()
+    // A selected item has the D14 tabs; the page's tabs come back with nothing selected.
+    await expect.element(screen.getByRole('tab', { name: 'Style', selected: true })).toBeVisible()
+    await expect.element(screen.getByRole('tab', { name: 'Text' })).toBeVisible()
+    await expect.element(screen.getByRole('tab', { name: 'Rules' })).toBeVisible()
     await screen.getByLabelText('Fill').click()
     await browser.getByRole('option', { name: 'Chart 2' }).click()
     await expect.poll(() => last()?.message).toBe('Fill changed')
     expect(last().changes![0]).toMatchObject({ op: 'elements.update', updates: [{ element_id: 's', set: { style: { fill: { kind: 'solid', token: 'chart-2' } } } }] })
-    await screen.getByLabelText('Shadow').click()
-    await browser.getByRole('option', { name: 'Raised' }).click()
-    await expect.poll(() => last()?.message).toBe('Shadow changed')
+    // The swatch shows the colour it draws, in hex.
+    await expect.element(screen.getByLabelText('Fill')).toHaveTextContent(/^#[0-9A-F]{6}$/)
+    await screen.getByRole('switch', { name: 'Show shadow' }).click()
+    await expect.poll(() => last()?.message).toBe('Shadow on')
     // The fill chosen before is kept: the change merges.
-    expect(last().changes![0]).toMatchObject({ updates: [{ set: { style: { fill: { token: 'chart-2' }, shadow: 'md' } } }] })
-    // The outline colour has its own name.
-    await screen.getByLabelText('Outline colour').click()
+    expect(last().changes![0]).toMatchObject({ updates: [{ set: { style: { fill: { token: 'chart-2' }, shadow: 'sm' } } }] })
+    await expect.element(screen.getByRole('switch', { name: 'Show shadow' })).toBeChecked()
+    await screen.getByLabelText('Border', { exact: true }).click()
     await browser.getByRole('option', { name: 'Brand' }).click()
-    await expect.poll(() => last()?.message).toBe('Outline changed')
+    await expect.poll(() => last()?.message).toBe('Border changed')
     expect(last().changes![0]).toMatchObject({ updates: [{ set: { style: { stroke: { token: 'brand', width: 1 } } } }] })
-    await screen.getByLabelText('Opacity (%)').fill('140')
+    await screen.getByLabelText('Border width').fill('2')
+    await userEvent.keyboard('{Enter}')
+    await expect.poll(() => last()?.message).toBe('Border width set to 2 px')
+    expect(last().changes![0]).toMatchObject({ updates: [{ set: { style: { stroke: { token: 'brand', width: 2 } } } }] })
+    // Corners take any whole number to 32; past that is refused and the field goes back.
+    await screen.getByLabelText('Corner radius').fill('40')
+    await userEvent.keyboard('{Enter}')
+    await expect.poll(() => last()?.message).toBe('Enter a whole number from 0 to 32 for corner radius')
+    expect(last().changes).toBeNull()
+    await expect.element(screen.getByLabelText('Corner radius')).toHaveValue('0')
+    await screen.getByLabelText('Corner radius').fill('10')
+    await userEvent.keyboard('{Enter}')
+    await expect.poll(() => last()?.message).toBe('Corner radius set to 10 px')
+    expect(last().changes![0]).toMatchObject({ updates: [{ set: { style: { radius: 10 } } }] })
+    // A shape has no padding: its content is the shape itself.
+    expect(screen.getByLabelText('Padding').query()).toBeNull()
+    await screen.getByLabelText('Opacity').fill('140')
     await userEvent.keyboard('{Enter}')
     await expect.poll(() => last()?.message).toBe('Enter a whole number from 0 to 100 for opacity')
     expect(last().changes).toBeNull()
-    await screen.getByLabelText('Opacity (%)').fill('60')
+    await screen.getByLabelText('Opacity').fill('60')
     await userEvent.keyboard('{Enter}')
     await expect.poll(() => last()?.message).toBe('Opacity set to 60%')
   })
 
   it('changes a text item\'s style', async () => {
     const screen = await render(<Harness initial={start([text('a', 0, 0, 'Revenue')])} selected={['a']} />)
+    await screen.getByRole('tab', { name: 'Text' }).click()
     await screen.getByLabelText('Text style').click()
     await browser.getByRole('option', { name: 'Heading' }).click()
     await expect.poll(() => last()?.message).toBe('Text style set to heading')
     expect(last().changes![0]).toMatchObject({ updates: [{ element_id: 'a', set: { role: 'heading' } }] })
-    await screen.getByLabelText('Padding').click()
-    await browser.getByRole('option', { name: '4 px', exact: true }).click()
+    await screen.getByRole('tab', { name: 'Style' }).click()
+    await screen.getByLabelText('Padding').fill('4')
+    await userEvent.keyboard('{Enter}')
     await expect.poll(() => last()?.message).toBe('Padding set to 4 px')
     expect(last().changes![0]).toMatchObject({ updates: [{ element_id: 'a', set: { style: { padding: 4 } } }] })
   })
 
   it('labels a decorative icon, which makes screen readers read it', async () => {
     const screen = await render(<Harness initial={start([icon('i')])} selected={['i']} />)
+    await screen.getByRole('tab', { name: 'Text' }).click()
     await expect.element(screen.getByRole('switch', { name: 'Decorative' })).toBeChecked()
     await screen.getByLabelText('Label for screen readers').fill('Deliveries')
     await userEvent.keyboard('{Enter}')
@@ -151,7 +175,8 @@ describe('Format and layers panel', () => {
   })
   it('describes, fits and replaces a selected image', async () => {
     const screen = await render(<Harness initial={start([image('i')])} selected={['i']} />)
-    await expect.element(screen.getByText('Image selected')).toBeVisible()
+    await expect.element(screen.getByRole('heading', { name: 'Format · Image · Image 1' })).toBeVisible()
+    await screen.getByRole('tab', { name: 'Text' }).click()
     await screen.getByLabelText('Description for screen readers').fill('Jakarta warehouse at night')
     await userEvent.keyboard('{Enter}')
     await expect.poll(() => last()?.message).toBe('Description set to Jakarta warehouse at night')
@@ -160,6 +185,7 @@ describe('Format and layers panel', () => {
     await screen.getByLabelText('Description for screen readers').fill('')
     await userEvent.keyboard('{Enter}')
     await expect.poll(() => last()?.changes).toBeNull()
+    await screen.getByRole('tab', { name: 'Style' }).click()
     await screen.getByLabelText('Fit').click()
     await browser.getByRole('option', { name: 'Fill the box' }).click()
     await expect.poll(() => last()?.message).toBe('The picture now fills its box')
@@ -170,10 +196,10 @@ describe('Format and layers panel', () => {
     expect(last().changes![0]).toMatchObject({ updates: [{ element_id: 'i', set: { asset_id: PICTURE.asset_id } }] })
   })
 
-  it('refuses an SVG before sending it, and shows a refusal from the server', async () => {
+  it('refuses another file type before sending it, and shows a refusal from the server', async () => {
     const screen = await render(<Harness initial={start([image('i')])} selected={['i']} />)
-    await pick('logo.svg')
-    await expect.element(screen.getByRole('alert')).toHaveTextContent('including SVG, are not accepted')
+    await pick('logo.gif')
+    await expect.element(screen.getByRole('alert')).toHaveTextContent('Other files are not accepted')
     expect(stubUpload).not.toHaveBeenCalled()
     stubUpload.mockRejectedValueOnce(new Error('This PNG picture is damaged'))
     await pick('broken.png')

@@ -5,7 +5,7 @@ import { DndContext } from "@dnd-kit/core";
 import { SortableContext } from "@dnd-kit/sortable";
 import { NotebookCellView } from "./cell";
 import { readToken } from "@/lib/read-token";
-import { cellForFile, columnKind, formatCell, formatDuration, INTERACTIVE_POLICY, needsScripts } from "./helpers";
+import { cellForFile, columnKind, controlOwnsKey, formatCell, formatDuration, INTERACTIVE_POLICY, needsScripts } from "./helpers";
 import { isEditableName, isNotebookName, nextNotebookName } from "./names";
 import { CellOutputs } from "./outputs";
 import { parseSseBlock } from "./stream";
@@ -92,6 +92,17 @@ describe("insert row", () => {
     expect(insertPoint(cells, { a: run({ executionCount: 5 }), b: run({ executionCount: 2 }) })).toBe("a");
     expect(insertPoint(cells, {})).toBe("d");
     expect(insertPoint([], {})).toBeNull();
+  });
+});
+
+describe("canvas keys", () => {
+  it("leaves plain keys on a button or link to that control, not the cell shortcuts", () => {
+    const canvas = document.createElement("div");
+    canvas.innerHTML = '<button aria-label="Add a cell here"><span>SQL</span></button><a href="#c1">plan_rates</a><div data-cell-id="c1"></div>';
+    expect(controlOwnsKey(canvas.querySelector("span")!, canvas)).toBe(true);
+    expect(controlOwnsKey(canvas.querySelector("a")!, canvas)).toBe(true);
+    expect(controlOwnsKey(canvas.querySelector("[data-cell-id]")!, canvas)).toBe(false);
+    expect(controlOwnsKey(canvas, canvas)).toBe(false);
   });
 });
 
@@ -402,6 +413,22 @@ describe("cell", () => {
     expect(onSource).toHaveBeenLastCalledWith("c1", "Notes\na\nb\nc\nd\ne");
     await expect.poll(() => box.getBoundingClientRect().height).toBeGreaterThanOrEqual(linesHeight(6));
     await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+
+  it("lays the gutter out as frame 03 draws it: numbers in 36 px, run line at 44, code at 56", async () => {
+    const { screen } = await renderCell({ cell: cell({ source: "SELECT 1\nFROM t" }), run: run() });
+    const source = screen.container.querySelector<HTMLElement>("[data-cell-preview]")!.parentElement!;
+    const left = source.getBoundingClientRect().left;
+    const [numbers, code] = Array.from(
+      screen.container.querySelectorAll<HTMLElement>("[data-cell-preview] > span"),
+    );
+    const line = source.querySelector<HTMLElement>(":scope > span[aria-hidden]")!;
+    const numbersBox = numbers.getBoundingClientRect();
+    expect(numbersBox.right - Number.parseFloat(getComputedStyle(numbers).paddingRight) - left).toBe(36);
+    expect(line.getBoundingClientRect().left - left).toBe(44);
+    expect(line.getBoundingClientRect().width).toBe(2);
+    expect(code.getBoundingClientRect().left - left).toBe(56);
+    expect(getComputedStyle(code.querySelector("*") ?? code).lineHeight).toBe("18px");
   });
 
   it("changes type directly from its labelled dropdown using the keyboard", async () => {

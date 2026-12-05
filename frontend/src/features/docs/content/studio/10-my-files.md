@@ -21,6 +21,10 @@ Each row shows the file's type with what is in it (for example "CSV · 18,240
 rows" or "PDF · 14 pages"), its size, the chats that used it, and when you
 uploaded it.
 
+On a phone, My files is a list. Tap the search button to search, pick a type
+from the row of chips, and tap a file to open it on its own page with
+**Attach to chat** and **Ask in new chat** at the bottom.
+
 ## Upload a file
 
 Click **Upload** and choose one or more files, or drop files onto the page.

@@ -2,33 +2,31 @@ import { useState } from 'react'
 import {
   AlertCircle,
   ArrowRight,
-  ChevronRight,
   Blocks,
   Cloud,
   Database,
-  Eye,
   Folder,
   Loader2,
   Plus,
   RefreshCw,
-  Rows3,
   Sigma,
   Split,
-  Terminal,
   Table,
-  Table2,
   Trash2,
   UserCog,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { StateBadge } from '@/components/ui/status-badge'
 import { Button } from '@/components/ui/button'
-import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from '@/components/ui/dropdown-menu'
 import { formatDateTime } from '@/lib/datetime'
 import {
   catalogObjectGroups,
   catalogSourceLabel,
-  compactCount,
   formatBytes,
   formatModel,
   getNodeIcon,
@@ -36,15 +34,16 @@ import {
   objectAncestorIds,
   objectNodeId,
   OBJECT_GROUP_DEFS,
-  qualifiedNameOf,
 } from './helpers'
 import { TableDetail, type TableTab } from './table-detail'
 import { RoutineLoadDetail, StreamDetail } from './stream-routine-detail'
 import { GroupTable } from './group-table'
 import { ObjectHeader } from './object-header'
-import { CatalogMetadataSection } from './catalog-metadata-section'
 import { StageFilesPanel } from './stage-files-panel'
 import { SqlCodeBlock } from './sql-code-block'
+import { ViewDetail } from './view-detail'
+import { MvDetail } from './mv-detail'
+import { SchemaHeader, SchemaOverview, schemaTotals } from './schema-overview'
 import type {
   CatalogsResponse,
   DatabaseObjectsResponse,
@@ -122,6 +121,7 @@ export function ExplorerDetail({
   const [ownTableTab, setOwnTableTab] = useState<TableTab>('columns')
   const tableTab = tableTabProp ?? ownTableTab
   const setTableTab = onTableTabChange ?? setOwnTableTab
+  const [schemaTab, setSchemaTab] = useState<'overview' | 'objects'>('overview')
 
   if (!node) {
     return (
@@ -313,32 +313,37 @@ export function ExplorerDetail({
       ? dbCache?.get(`${node.catalog}/${dbName}`)
       : dbCache?.get(dbName)
 
-    return (
-      <div className='flex flex-col gap-3 pb-6 [&>:not([data-slot=object-header])]:mx-6'>
-        <ObjectHeader
-          node={node}
-          icon={Folder}
-          parents={[node.catalog ?? 'default_catalog']}
-          name={dbName}
-          facts={
-            cached
-              ? [
-                  { icon: Table, label: `${cached.tables.length} tables` },
-                  { icon: Eye, label: `${cached.views.length} views` },
-                  { icon: Table2, label: `${cached.materialized_views.length} materialized views` },
-                ]
-              : []
-          }
-        />
+    const catalogName = node.catalog ?? 'default_catalog'
+    const external = catalogName !== 'default_catalog'
+    const groups = catalogObjectGroups(catalogsData?.catalogs.find((c) => c.name === catalogName))
+    const totals = cached ? schemaTotals(cached, groups, external, dbName) : null
+    const openGroup = (group: string) => {
+      if (!OBJECT_GROUP_DEFS[group]) return
+      const ancestors = objectAncestorIds(catalogName, dbName, group)
+      onOpenNode?.(ancestors[ancestors.length - 1], ancestors.slice(0, -1))
+    }
 
+    return (
+      <div className='flex flex-col'>
+        <SchemaHeader node={node} catalog={catalogName} database={dbName} totals={totals} external={external} onQuery={onQuery} />
+        <Tabs value={schemaTab} onValueChange={(value) => setSchemaTab(value as 'overview' | 'objects')} className='gap-0'>
+          <TabsList aria-label='Database views' className='w-full px-5'>
+            <TabsTrigger value='overview'>Overview</TabsTrigger>
+            <TabsTrigger value='objects'>
+              Objects
+              {totals ? <span className='ms-1.5 type-caption text-muted-foreground tabular-nums'>{totals.count}</span> : null}
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value='overview'>
+            {cached ? (
+              <SchemaOverview database={dbName} objects={cached} groups={groups} external={external} onOpenGroup={openGroup} />
+            ) : null}
+          </TabsContent>
+          <TabsContent value='objects'>
+            <div className='flex flex-col gap-3 px-5 pt-3.5 pb-6'>
         {cached ? (
           <>
             {(() => {
-              const catalogName = node.catalog ?? 'default_catalog'
-              const groups = catalogObjectGroups(
-                catalogsData?.catalogs.find((c) => c.name === catalogName),
-              )
-              const external = catalogName !== 'default_catalog'
               const open = (group: string, itemId: string) =>
                 onOpenNode?.(
                   objectNodeId(catalogName, dbName, group, itemId),
@@ -352,40 +357,6 @@ export function ExplorerDetail({
                 .filter(({ items }) => items.length > 0)
               return (
                 <>
-                  {/* One card per group this catalog shows (frame 04h) */}
-                  <ul aria-label='Objects by type' className='grid grid-cols-2 gap-2 lg:grid-cols-4'>
-                    {groups.map((group) => {
-                      const def = OBJECT_GROUP_DEFS[group]
-                      const GroupIcon = getNodeIcon(def?.type ?? 'group')
-                      const count =
-                        cached.summary[group as keyof typeof cached.summary] ??
-                        def?.items(cached, dbName, external).length ??
-                        0
-                      return (
-                        <li key={group}>
-                          <button
-                            type='button'
-                            onClick={() => {
-                              if (!def) return
-                              const ancestors = objectAncestorIds(catalogName, dbName, group)
-                              onOpenNode?.(ancestors[ancestors.length - 1], ancestors.slice(0, -1))
-                            }}
-                            className='flex h-12 w-full min-w-0 items-center gap-3 rounded-xl border border-border bg-surface px-3.5 text-left transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
-                          >
-                            <GroupIcon aria-hidden='true' className='size-4 shrink-0 text-ink-secondary' />
-                            <span className='flex min-w-0 flex-1 flex-col'>
-                              <span className='truncate type-caption text-muted-foreground'>{def?.label ?? group}</span>
-                              <span className={count ? 'type-body-medium text-foreground tabular-nums' : 'type-body text-muted-foreground tabular-nums'}>
-                                {count}
-                              </span>
-                            </span>
-                            <ChevronRight aria-hidden='true' className='size-3.5 shrink-0 text-muted-foreground' />
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-
                   {cached.tables.length > 0 && (
                     <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
                       <h2 className='type-title-section text-foreground'>
@@ -499,6 +470,9 @@ export function ExplorerDetail({
             </div>
           </section>
         )}
+            </div>
+          </TabsContent>
+        </Tabs>
       </div>
     )
   }
@@ -666,72 +640,7 @@ export function ExplorerDetail({
       )
     }
     if (viewDetail) {
-      return (
-        <div className='flex flex-col gap-3 pb-6 [&>:not([data-slot=object-header])]:mx-6'>
-          {/* Header */}
-          <ObjectHeader
-            node={node}
-            icon={Eye}
-            parents={[node.catalog ?? 'default_catalog', viewDetail.database]}
-            name={viewDetail.name}
-            facts={[
-              { icon: Eye, label: viewDetail.is_updatable === 'YES' ? 'View · updatable' : 'View' },
-              ...(viewDetail.definer ? [{ icon: UserCog, label: `Definer ${viewDetail.definer}` }] : []),
-            ]}
-            actions={
-              onQuery ? (
-                <Button size='sm' onClick={() => onQuery(`SELECT *\nFROM ${qualifiedNameOf(node)}\nLIMIT 100;`)}>
-                  <Terminal />
-                  Query
-                </Button>
-              ) : null
-            }
-          />
-
-          {node.database && (
-            <CatalogMetadataSection
-              catalog={node.catalog ?? 'default_catalog'}
-              database={node.database}
-              object={viewDetail.name}
-            />
-          )}
-
-          {/* Properties */}
-          <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-            <h2 className='type-title-section text-foreground'>Properties</h2>
-            <div className='grid gap-x-6 gap-y-4 md:grid-cols-3'>
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>Definer</p>
-                <div className='type-body text-foreground'>{viewDetail.definer || '—'}</div>
-              </div>
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>Security type</p>
-                <div className='type-body text-foreground'>{viewDetail.security_type || '—'}</div>
-              </div>
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>Updatable</p>
-                <div className='type-body text-foreground'>{viewDetail.is_updatable || '—'}</div>
-              </div>
-            </div>
-          </section>
-
-          {/* DDL */}
-          {viewDetail.create_ddl && (
-            <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-              <h2 className='type-title-section text-foreground'>DDL</h2>
-              <SqlCodeBlock source={viewDetail.create_ddl} label='View DDL' />
-            </section>
-          )}
-
-          {/* Definition (fallback if no DDL) */}
-          {!viewDetail.create_ddl && viewDetail.definition && (
-            <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-              <h2 className='type-title-section text-foreground'>Definition</h2>
-              <SqlCodeBlock source={viewDetail.definition} label='View definition' />
-            </section>
-          )}
-        </div>
-      )
+      return <ViewDetail node={node} detail={viewDetail} onQuery={onQuery} />
     }
   }
 
@@ -758,107 +667,7 @@ export function ExplorerDetail({
       )
     }
     if (mvDetail) {
-      return (
-        <div className='flex flex-col gap-3 pb-6 [&>:not([data-slot=object-header])]:mx-6'>
-          {/* Header */}
-          <ObjectHeader
-            node={node}
-            icon={Table2}
-            parents={[node.catalog ?? 'default_catalog', mvDetail.database]}
-            name={mvDetail.name}
-            badge={
-              mvDetail.is_active ? (
-                <StateBadge
-                  status={mvDetail.is_active === 'true' ? 'active' : 'inactive'}
-                  // An inactive materialized view no longer refreshes.
-                  tone={mvDetail.is_active === 'true' ? undefined : 'warning'}
-                />
-              ) : null
-            }
-            facts={[
-              { icon: Table2, label: mvDetail.refresh_type ? `Materialized view · ${mvDetail.refresh_type.toLowerCase()} refresh` : 'Materialized view' },
-              ...(mvDetail.table_rows != null ? [{ icon: Rows3, label: `${compactCount(mvDetail.table_rows)} rows` }] : []),
-              ...(mvDetail.last_refresh_state
-                ? [{ dot: (mvDetail.last_refresh_state === 'SUCCESS' ? 'success' : mvDetail.last_refresh_state === 'FAILED' ? 'danger' : 'neutral') as 'success' | 'danger' | 'neutral', label: `Last refresh ${mvDetail.last_refresh_state.toLowerCase()}` }]
-                : []),
-            ]}
-            actions={
-              onQuery ? (
-                <Button size='sm' onClick={() => onQuery(`SELECT *\nFROM ${qualifiedNameOf(node)}\nLIMIT 100;`)}>
-                  <Terminal />
-                  Query
-                </Button>
-              ) : null
-            }
-          />
-
-          {node.database && (
-            <CatalogMetadataSection
-              catalog={node.catalog ?? 'default_catalog'}
-              database={node.database}
-              object={mvDetail.name}
-            />
-          )}
-
-          {/* Properties */}
-          <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-            <h2 className='type-title-section text-foreground'>Properties</h2>
-            <div className='grid gap-x-6 gap-y-4 md:grid-cols-3'>
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>Refresh type</p>
-                <div className='type-body text-foreground'>{mvDetail.refresh_type || '—'}</div>
-              </div>
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>Last refresh state</p>
-                <div className='type-body text-foreground'>{mvDetail.last_refresh_state || '—'}</div>
-              </div>
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>Task name</p>
-                <div className='type-body text-foreground'>{mvDetail.task_name || '—'}</div>
-              </div>
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>Table rows</p>
-                <div className='type-body text-foreground'>{mvDetail.table_rows ?? '—'}</div>
-              </div>
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>Query rewrite</p>
-                <div className='type-body text-foreground'>{mvDetail.query_rewrite_status || '—'}</div>
-              </div>
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>Creator</p>
-                <div className='type-body text-foreground'>{mvDetail.creator || '—'}</div>
-              </div>
-              {mvDetail.last_refresh_duration != null && (
-                <div className='space-y-1'>
-                  <p className='type-caption text-muted-foreground'>Last refresh duration</p>
-                  <div className='type-body text-foreground'>{mvDetail.last_refresh_duration}ms</div>
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* Last Refresh Error */}
-          {mvDetail.last_refresh_error_message && (
-            <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-              <h2 className='flex items-center gap-2 type-title-section text-status-danger'>
-                <AlertCircle className='size-4' />
-                Last Refresh Error
-              </h2>
-              <pre className='overflow-x-auto whitespace-pre-wrap rounded-lg border border-border bg-subtle p-4 type-mono text-status-danger'>
-                {mvDetail.last_refresh_error_message}
-              </pre>
-            </section>
-          )}
-
-          {/* DDL / Definition */}
-          {mvDetail.definition && (
-            <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-              <h2 className='type-title-section text-foreground'>Definition</h2>
-              <SqlCodeBlock source={mvDetail.definition} label='Materialized view definition' />
-            </section>
-          )}
-        </div>
-      )
+      return <MvDetail node={node} detail={mvDetail} onQuery={onQuery} />
     }
   }
 
@@ -955,7 +764,7 @@ export function ExplorerDetail({
   }
 
   if (node.type === 'group') {
-    return <GroupTable node={node} dbCache={dbCache} onOpenNode={onOpenNode} />
+    return <GroupTable node={node} dbCache={dbCache} onOpenNode={onOpenNode} onQuery={onQuery} />
   }
 
   // ── Generic detail view ──────────────────────────────────
@@ -968,7 +777,7 @@ export function ExplorerDetail({
         icon={Icon}
         parents={node.path.slice(0, -1)}
         name={node.label}
-        facts={[{ icon: Icon, label: getNodeTypeLabel(node.type === 'group' && node.kind ? node.kind : node.type) + (node.type === 'group' ? 's' : '') }]}
+        facts={[{ icon: Icon, label: getNodeTypeLabel(node.type) }]}
       />
 
       <div className='border-b border-border'>
@@ -995,35 +804,6 @@ export function ExplorerDetail({
         </div>
       </section>
 
-      {/* Show children list for groups */}
-      {node.type === 'group' && node.children && node.children.length > 0 && (
-        <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-          <h2 className='type-title-section text-foreground'>
-            Objects <span className='type-caption text-muted-foreground tabular-nums'>{node.children.length}</span>
-          </h2>
-          <div className='grid gap-2'>
-            {node.children.map((child) => {
-              const ChildIcon = getNodeIcon(child.type)
-              return (
-                <div key={child.id} className='flex items-center gap-3 rounded-lg border border-border bg-surface px-4 py-2.5'>
-                  <ChildIcon className='h-4 w-4 shrink-0 text-muted-foreground' />
-                  <div className='min-w-0 flex-1'>
-                    <p className='truncate type-body-medium'>{child.label}</p>
-                    {child.metadata.length > 0 && (
-                      <p className='truncate type-caption text-muted-foreground'>
-                        {child.metadata.map((m) => `${m.label}: ${m.value}`).join(' · ')}
-                      </p>
-                    )}
-                  </div>
-                  <Badge variant='outline' className='shrink-0 text-xs'>
-                    {getNodeTypeLabel(child.type)}
-                  </Badge>
-                </div>
-              )
-            })}
-          </div>
-        </section>
-      )}
     </div>
   )
 }

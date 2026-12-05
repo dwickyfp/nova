@@ -60,6 +60,9 @@ class AgentView(BaseModel):
     instructions_orchestration: str = ""
     response_style: str | None = None
     sample_questions: list[str] = Field(default_factory=list)
+    #: Questions the caller has asked this agent (their own runs; run rows are
+    #: personal). Home pin captions read "Agent · 312 questions" (frame 01e).
+    question_count: int | None = None
     budget_seconds: int | None = None
     budget_tokens: int | None = None
     tool_not_accessible: str = "accept"

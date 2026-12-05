@@ -224,6 +224,9 @@ export const newspaperApi = {
       `/intelligence/stories/${encodeURIComponent(id)}`,
       signal,
     ),
+  /** Every incident the reader can see a signal of, closed ones included. */
+  incidents: (signal?: AbortSignal) =>
+    api.get<Incident[]>("/intelligence/incidents?include_closed=true", signal),
   incident: (storyId: string, signal?: AbortSignal) =>
     api.get<{ incident: Incident | null }>(
       `/intelligence/stories/${encodeURIComponent(storyId)}/incident`,

@@ -44,6 +44,8 @@ export function DashboardHome({ onOpen }: { onOpen: (entry: { dashboardId: strin
   const [space, setSpace] = useState<string | null>(null)
   const [owner, setOwner] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  // M10: on a phone the search field opens from the header's search button.
+  const [searching, setSearching] = useState(false)
 
   const shared = (item: DashboardEntry) => Boolean(me) && item.owner_name !== me
   const draft = (item: DashboardEntry) => !item.current_publication_id
@@ -65,27 +67,36 @@ export function DashboardHome({ onOpen }: { onOpen: (entry: { dashboardId: strin
   const cardProps = { me, onOpen, isFavorite: favorites.has, onFavorite: favorites.toggle }
 
   return <div className='@container/home flex min-h-0 flex-1 flex-col'>
-    <div className='shrink-0 px-5 pt-4 pb-3.5 @max-md/home:px-4'>
+    <div className='shrink-0 px-5 pt-4 pb-3.5 @max-md/home:hidden'>
       <PageHeader title='Dashboards'
         description='Share a dashboard with roles. Everyone sees only the rows and columns their role allows.'
         actions={<Button onClick={() => setCreating(true)}><Plus />New dashboard</Button>} />
     </div>
-    <div className='flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pt-1 pb-5 @max-md/home:px-4'>
+    {/* M10 phone app bar: 52 high, the title, then Search and New dashboard as 44 px taps. */}
+    <div className='hidden h-[52px] shrink-0 items-center gap-1 border-b border-divider ps-4 pe-2 @max-md/home:flex'>
+      <h1 className='min-w-0 flex-1 truncate type-title-section text-foreground'>Dashboards</h1>
+      <Button variant='ghost' size='icon' className='size-11 rounded-[10px]' aria-label='Search dashboards' aria-expanded={searching || Boolean(search)}
+        onClick={() => setSearching(!searching)}><Search className='size-5' /></Button>
+      <Button variant='ghost' size='icon' className='size-11 rounded-[10px]' aria-label='New dashboard' onClick={() => setCreating(true)}><Plus className='size-5' /></Button>
+    </div>
+    <div className='flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pt-1 pb-5 @max-md/home:gap-1.5 @max-md/home:px-4 @max-md/home:pt-3'>
       <div role='toolbar' aria-label='Find dashboards' className='flex min-h-[26px] shrink-0 flex-wrap items-center gap-2'>
-        <div className='relative w-full sm:w-[220px]'>
+        <div className={cn('relative w-full sm:w-[220px]', !searching && !search && '@max-md/home:hidden')}>
           <Search aria-hidden className='pointer-events-none absolute top-1/2 left-2 size-[13px] -translate-y-1/2 text-muted-foreground' />
-          <Input aria-label='Search dashboards' placeholder='Search dashboards' value={search} onChange={event => setSearch(event.target.value)}
+          <Input aria-label='Search dashboards' autoFocus={searching} placeholder='Search dashboards' value={search} onChange={event => setSearch(event.target.value)}
             className='h-[26px] pl-[27px]' />
         </div>
-        <Segmented label='Show' value={scope} onChange={setScope} className='@max-md/home:w-full @max-md/home:*:flex-1 @max-md/home:*:justify-center' items={[
+        <Segmented label='Show' value={scope} onChange={setScope}
+          className='@max-md/home:h-10 @max-md/home:w-full @max-md/home:rounded-[10px] @max-md/home:*:h-9 @max-md/home:*:flex-1 @max-md/home:*:justify-center @max-md/home:*:rounded-lg @max-md/home:*:type-body'
+          items={[
           { value: 'all', label: 'All', count: counts.all },
-          { value: 'shared', label: 'Shared with me', count: counts.shared },
+          { value: 'shared', label: 'Shared with me', short: 'Shared', count: counts.shared },
           { value: 'drafts', label: 'Drafts', count: counts.drafts },
         ]} />
-        <ChoiceChip label='Space' value={space} chosen={chosenSpace ? spaceName(chosenSpace) : undefined}
+        <span className='contents @max-md/home:hidden'><ChoiceChip label='Space' value={space} chosen={chosenSpace ? spaceName(chosenSpace) : undefined}
           options={usedSpaces.map(item => ({ value: item.id, label: spaceName(item) }))} onChange={setSpace} />
         <ChoiceChip label='Owner' value={owner} chosen={owner ?? undefined}
-          options={owners.map(name => ({ value: name, label: name === me ? `${name} (you)` : name }))} onChange={setOwner} />
+          options={owners.map(name => ({ value: name, label: name === me ? `${name} (you)` : name }))} onChange={setOwner} /></span>
         <span className='ms-auto type-caption text-muted-foreground max-sm:hidden'>Sorted by last edited</span>
       </div>
 
@@ -98,23 +109,30 @@ export function DashboardHome({ onOpen }: { onOpen: (entry: { dashboardId: strin
         action={<Button variant='outline' onClick={refetch}>Try again</Button>} />
         : <>
         {favorites.ready && (starred.length > 0
-          ? <section aria-labelledby='favorite-dashboards' className='flex flex-col gap-3'>
-            <SectionHead id='favorite-dashboards' title='Favorites' count={starred.length} note='Only you see your favorites' />
-            <ul className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),372px))] gap-3.5'>
-              {starred.map(item => <li key={item.resource_id}><FavoriteCard item={item} {...cardProps} /></li>)}
+          ? <section aria-labelledby='favorite-dashboards' className='flex flex-col gap-3 @max-md/home:gap-1.5'>
+            <span className='contents @max-md/home:hidden'><SectionHead id='favorite-dashboards' title='Favorites' count={starred.length} note='Only you see your favorites' /></span>
+            <PhoneLabel id='favorite-dashboards-phone'>Favorites</PhoneLabel>
+            <ul className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),372px))] gap-3.5 @max-md/home:flex @max-md/home:flex-col @max-md/home:gap-0'>
+              {/* A phone lists favourites as the same rows as All dashboards (M10). */}
+              {starred.map(item => <li key={item.resource_id} className='@max-md/home:[&:last-child_article]:border-b-0'>
+                <span className='contents @max-md/home:hidden'><FavoriteCard item={item} {...cardProps} /></span>
+                <span className='hidden @max-md/home:contents'><DashboardCard item={item} {...cardProps} /></span>
+              </li>)}
             </ul>
           </section>
           : !favorites.ids.length && !narrowed && visible.length > 0 && <p className='flex min-h-11 items-center gap-2 rounded-lg border border-dashed border-input px-3 type-body text-ink-secondary'>
             <Star aria-hidden className='mx-[5px] size-3.5 shrink-0 text-disabled' strokeWidth={1.6} />
             Star a dashboard to keep it in Favorites, above All dashboards. Only you see your favorites.
           </p>)}
-        <section aria-labelledby='all-dashboards' className='flex flex-col gap-3'>
-          <SectionHead id='all-dashboards' title='All dashboards' count={visible.length} />
+        <section aria-labelledby='all-dashboards' className='flex flex-col gap-3 @max-md/home:gap-1.5'>
+          <span className='contents @max-md/home:hidden'><SectionHead id='all-dashboards' title='All dashboards' count={visible.length} /></span>
+          <PhoneLabel>All dashboards</PhoneLabel>
           {!visible.length ? <EmptyState icon={LayoutDashboard} title={narrowed ? 'No dashboards match' : 'No dashboards yet'}
             description={narrowed ? 'Try another name, or clear a filter.' : 'Create a dashboard, add data and build charts, or ask Astro to build one with you. Every chart runs with your current role.'}
             action={!narrowed ? <Button onClick={() => setCreating(true)}><Plus />New dashboard</Button> : undefined} />
             : <ul className='grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),372px))] gap-3.5 @max-md/home:flex @max-md/home:flex-col @max-md/home:gap-0'>
-              {visible.map(item => <li key={item.resource_id}><DashboardCard item={item} {...cardProps} /></li>)}
+              {/* On a phone a starred dashboard is listed once, under Favorites (M10). */}
+              {visible.map(item => <li key={item.resource_id} className={cn('@max-md/home:[&:last-child_article]:border-b-0', starred.includes(item) && '@max-md/home:hidden')}><DashboardCard item={item} {...cardProps} /></li>)}
             </ul>}
         </section>
       </>}
@@ -271,13 +289,18 @@ function DashboardCard({ item, me, onOpen, isFavorite, onFavorite }: CardProps) 
       <time dateTime={item.updated_at} className='block h-3.5 type-caption text-muted-foreground tabular-nums'>{editedLabel(item.updated_at)}</time>
     </span>
     <span className='hidden min-w-0 flex-1 flex-col gap-0.5 @max-md/home:flex'>
-      <OpenLink item={item} onOpen={onOpen} className='type-body text-foreground' />
+      <OpenLink item={item} onOpen={onOpen} className='type-body-medium text-foreground' />
       <span className='truncate type-caption text-muted-foreground'>
-        {spaceName(item.space)} · {published ? 'published' : 'draft'} · {editedLabel(item.updated_at).toLowerCase()}
+        {spaceName(item.space)} · {published ? editedLabel(item.updated_at).replace(/^Edited/, 'edited') : 'draft'}
       </span>
     </span>
-    <FavoriteStar title={item.title} on={favorite} onChange={next => onFavorite(item.resource_id, next)} className='relative z-10 hidden @max-md/home:inline-flex' />
+    <FavoriteStar title={item.title} on={favorite} onChange={next => onFavorite(item.resource_id, next)} size='tap' className='relative z-10 hidden @max-md/home:inline-flex' />
   </article>
+}
+
+/** M10 section label: Caption/Medium, muted, 8 above and 2 below; the wide page uses SectionHead. */
+function PhoneLabel({ id, children }: { id?: string; children: React.ReactNode }) {
+  return <h2 id={id} className='hidden pt-2 pb-0.5 type-caption-medium text-muted-foreground @max-md/home:block'>{children}</h2>
 }
 
 /** D1 Favorites: a 64 px row card with a small schematic, the space and last edit, and the star. */

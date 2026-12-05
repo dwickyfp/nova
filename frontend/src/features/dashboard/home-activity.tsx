@@ -2,13 +2,14 @@ import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "./home-data";
 import { activitySentence, useHomeActivity } from "./home-api";
 
+// Spec "Avatar" tones for people; scheduled runs (no person) use Slate.
 const avatarTones = [
-  "bg-tile-green-bg text-tile-green",
-  "bg-tile-rose-bg text-tile-rose",
-  "bg-tile-slate-bg text-tile-slate",
-  "bg-tile-lake-bg text-tile-lake",
-  "bg-tile-amber-bg text-tile-amber",
+  "bg-avatar-lake-bg text-avatar-lake",
+  "bg-avatar-green-bg text-avatar-green",
+  "bg-avatar-amber-bg text-avatar-amber",
+  "bg-avatar-rose-bg text-avatar-rose",
 ];
+const systemTone = "bg-emphasis text-ink-secondary";
 
 function initials(name: string | null): string {
   const parts = (name ?? "").split(/[\s._-]+/).filter(Boolean);
@@ -17,10 +18,24 @@ function initials(name: string | null): string {
   return letters.toUpperCase();
 }
 
-function toneFor(name: string | null): string {
+function toneFor(name: string | null, kind: string): string {
+  if (kind === "task_graph_run" || !name) return systemTone;
   let hash = 0;
   for (const char of name ?? "") hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   return avatarTones[hash % avatarTones.length];
+}
+
+const RECENT_MS = 3 * 60 * 60 * 1000;
+
+/** Frame 01: "12 min ago" and "1 h ago" for recent events, then the clock time today. */
+function activityTime(value: string, now = Date.now()): string {
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) return "—";
+  const date = new Date(time);
+  if (now - time < RECENT_MS || date.toDateString() !== new Date(now).toDateString()) {
+    return formatRelativeTime(value, now);
+  }
+  return date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
 /**
@@ -35,9 +50,9 @@ export function ActivityCard() {
   return (
     <section
       aria-labelledby="home-activity-title"
-      className="flex w-full shrink-0 flex-col gap-2.5 rounded-xl border border-border bg-surface px-4 pt-3.5 pb-3 lg:w-[360px]"
+      className="flex w-full shrink-0 flex-col gap-1 rounded-xl border border-border bg-surface px-4 py-3.5 md:w-[296px] lg:w-[360px]"
     >
-      <div className="flex min-h-6 flex-col justify-center">
+      <div className="flex flex-col gap-0.5">
         <h2 id="home-activity-title" className="type-title-section text-foreground">
           Activity
         </h2>
@@ -52,21 +67,21 @@ export function ActivityCard() {
       ) : items.length === 0 ? (
         <p className="py-1 type-caption text-muted-foreground">No grants, model runs or task runs yet.</p>
       ) : (
-        <ul className="flex flex-col gap-3">
+        <ul className="flex flex-col gap-1">
           {items.map((item) => (
-            <li key={item.id} className="flex items-start gap-2.5">
+            <li key={item.id} className="flex min-h-10 items-start gap-2.5 py-1">
               <span
                 aria-hidden="true"
                 className={cn(
-                  "mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full type-caption-medium",
-                  toneFor(item.user_name),
+                  "flex size-6 shrink-0 items-center justify-center rounded-full type-caption-medium",
+                  toneFor(item.user_name, item.kind),
                 )}
               >
                 {initials(item.user_name)}
               </span>
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate type-body text-foreground">{activitySentence(item)}</span>
-                <span className="type-caption text-muted-foreground">{formatRelativeTime(item.event_time)}</span>
+                <span className="type-caption text-muted-foreground">{activityTime(item.event_time)}</span>
               </span>
             </li>
           ))}

@@ -1,7 +1,13 @@
 import * as React from 'react'
 import * as SelectPrimitive from '@radix-ui/react-select'
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
+import { designIcon } from '@/components/ui/design-icons'
+
 import { cn } from '@/lib/utils'
+
+// Select glyphs as the design file draws them (LakeSpace icon set).
+const CheckIcon = designIcon('check')
+const ChevronDownIcon = designIcon('chevron-down')
+const ChevronUpIcon = designIcon('chevron-up')
 
 function Select({
   ...props

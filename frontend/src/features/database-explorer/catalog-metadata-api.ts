@@ -25,6 +25,8 @@ export interface SecurableSummary {
   owner_name: string | null
   owner_type: string | null
   classification: string | null
+  /** When the classification was last set; null when it never was. */
+  classified_at?: string | null
   tags: CatalogTag[]
 }
 
@@ -102,8 +104,9 @@ export function searchCatalog(params: { q?: string; tag?: string; limit?: number
   return api.get<SearchResponse>(`${BASE}/search?${query.toString()}`, signal)
 }
 
-export function resolveSecurable(catalog: string, database: string, object: string) {
-  const query = new URLSearchParams({ catalog, database, object })
+/** A relation's securable, or the database's own when `object` is left out. */
+export function resolveSecurable(catalog: string, database: string, object?: string) {
+  const query = new URLSearchParams({ catalog, database, ...(object ? { object } : {}) })
   return api.get<SecurableDetail>(`${BASE}/objects/resolve?${query.toString()}`)
 }
 

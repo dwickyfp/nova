@@ -1,14 +1,17 @@
-import { useId, useMemo, useRef, useState } from "react";
-import { ArrowUp, BrainCircuit, ChevronDown, FileText, ImageIcon, Paperclip, Telescope, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { useId, useRef, useState } from "react";
+import { ArrowUp, BrainCircuit, ChevronDown, X, type LucideIcon } from "lucide-react";
 import { Popover, PopoverAnchor } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import type { Agent } from "@/features/agents/api";
+import type { SelectedModel } from "@/features/assistant/assistant-provider";
 import { SKILL_AUTHOR_ID } from "./skill-document";
-import { StudioCommandMenu } from "./studio-command-menu";
-import { commandOptionId, commandQuery, matchCommands, type StudioCommand } from "./studio-commands";
 import { ACCEPTED_EXTENSIONS, MAX_FILES, type PendingAttachment } from "./studio-attachments";
+import { AttachMenu, FileCard, MemoryIndicator, ModelPicker, PILL } from "./composer-parts";
+import { ComposerMenu, mentionQuery, menuOptionId, slashQuery, useMentionItems, useSkillItems, type MenuItem } from "./composer-menus";
+import { MyFilesPicker } from "./composer-file-picker";
+import { fileSize, myFilesApi, fileKeys, type MyFile } from "./files/api";
+import { useQuery } from "@tanstack/react-query";
 
 function AgentPicker({
   agent,
@@ -32,11 +35,7 @@ function AgentPicker({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          disabled={disabled}
-          className="flex h-[26px] min-w-0 items-center gap-[5px] rounded-(--radius-nav) border border-border bg-surface ps-[7px] pe-1.5 type-caption text-ink-secondary transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60"
-        >
+        <button type="button" disabled={disabled} aria-label={`Agent: ${agent?.name ?? "none"}`} className={PILL}>
           <BrainCircuit aria-hidden="true" className="size-[13px] shrink-0 text-lake" />
           <span className="truncate">{agent?.name ?? "Select an agent"}</span>
           <ChevronDown aria-hidden="true" className="size-[11px] shrink-0 text-muted-foreground" />
@@ -61,27 +60,59 @@ function AgentPicker({
 }
 
 
+/** What a pending attachment's card says under its name. */
+function attachmentMeta(item: PendingAttachment): string {
+  if (item.fromMyFiles !== undefined) return item.fromMyFiles ? `From My files · ${item.fromMyFiles}` : "From My files";
+  const kind = item.mediaType === "application/pdf"
+    ? "PDF"
+    : item.mediaType.startsWith("image/")
+      ? "Image"
+      : (item.name.split(".").pop() ?? "Text").toUpperCase();
+  return `${kind} · ${fileSize(item.sizeBytes)}`;
+}
+
+/**
+ * The Studio composer (frames L1–L3b, F4–F4c): the message box over a toolbar
+ * of Attach, the agent and model pills, the memory indicator and Send. "/"
+ * opens the skills menu and "@" the semantic views and files menu; both run
+ * from the keyboard while focus stays in the message box.
+ */
 export const Composer = ({
   ref,
   value,
   onChange,
   onKeyDown,
   onSend,
-  onResearch,
   onStop,
   readingFiles,
   attachments,
   onAddFiles,
+  onAttachMyFiles,
   onRemoveAttachment,
   streaming,
+  awaitingAnswer = false,
   disabled,
   agent,
   agents,
   onSelectAgent,
+  model = null,
+  onModel,
+  onOpenMemory,
+  onManageSkills,
+  threadId = null,
+  role = null,
   sendDisabled = false,
   agentPicker = true,
   note = "Astro can make mistakes. Double-check what matters.",
+  placeholder = "Ask a question about your data",
+  context = null,
 }: {
+  placeholder?: string;
+  /**
+   * What the message is about, shown as a chip above the text (AR2, AR10b):
+   * the open artifact, or the area marked in it. Removing it clears the area.
+   */
+  context?: { icon: LucideIcon; label: string; detail?: string | null; tone: "area" | "mention"; onRemove?: () => void } | null;
   /** The line under the composer; null hides it (the welcome page). */
   note?: string | null;
   sendDisabled?: boolean;
@@ -92,48 +123,94 @@ export const Composer = ({
   onChange: (v: string) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
   onSend: () => void;
-  /** Present when the agent can run Deep research on the typed question. */
-  onResearch?: () => void;
   onStop: () => void;
   readingFiles: boolean;
   attachments: PendingAttachment[];
-  onAddFiles: (files: FileList) => void;
+  onAddFiles: (files: FileList | File[]) => void;
+  /** Attach files kept in My files; absent where My files is not offered. */
+  onAttachMyFiles?: (files: MyFile[]) => void;
   onRemoveAttachment: (id: string) => void;
   streaming: boolean;
+  /**
+   * The run is paused on a question to the person (L8): the composer rests as
+   * Send, and the question's card is where the run goes on or is skipped.
+   */
+  awaitingAnswer?: boolean;
   disabled: boolean;
   agent: Agent | null;
   agents: Agent[];
   onSelectAgent: (id: string) => void;
+  /** The model for the next message; null lets the agent's default answer. Absent hides the picker. */
+  model?: SelectedModel;
+  onModel?: (model: SelectedModel) => void;
+  /** Opens Capabilities › Memory; absent hides the memory indicator. */
+  onOpenMemory?: () => void;
+  /** Opens Capabilities › Skills from the "/" menu. */
+  onManageSkills?: () => void;
+  threadId?: string | null;
+  /** The active role, named in the "@" menu's footer. */
+  role?: string | null;
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const listId = useId();
   const [focused, setFocused] = useState(false);
+  const [caret, setCaret] = useState(0);
   const [dismissedAt, setDismissedAt] = useState<string | null>(null);
-  const [activeState, setActiveState] = useState({ query: "", index: 0 });
-  const query = commandQuery(value);
-  const matches = useMemo(() => (query === null ? [] : matchCommands(query)), [query]);
-  const menuOpen = focused && !disabled && matches.length > 0 && dismissedAt !== value;
-  const active =
-    activeState.query === query ? Math.min(activeState.index, matches.length - 1) : 0;
-  const setActive = (index: number) => setActiveState({ query: query ?? "", index });
+  const [activeState, setActiveState] = useState({ key: "", index: 0 });
+  const [picking, setPicking] = useState(false);
+  const slash = slashQuery(value);
+  const mention = slash === null ? mentionQuery(value, caret) : null;
+  const kind = slash !== null ? "skills" : mention ? "mention" : null;
+  const skillItems = useSkillItems(focused ? slash : null);
+  const mentionItems = useMentionItems(focused && mention ? mention.query : null, threadId);
+  const items: MenuItem[] = kind === "skills" ? skillItems : kind === "mention" ? mentionItems : [];
+  const menuOpen = focused && !disabled && kind !== null && dismissedAt !== value;
+  const key = `${kind}:${slash ?? mention?.query ?? ""}`;
+  const active = activeState.key === key ? Math.min(activeState.index, Math.max(items.length - 1, 0)) : 0;
+  const setActive = (index: number) => setActiveState({ key, index });
+  const room = MAX_FILES - attachments.length;
+  const myFiles = useQuery({
+    queryKey: fileKeys.list,
+    queryFn: ({ signal }) => myFilesApi.list(signal),
+    enabled: Boolean(onAttachMyFiles),
+    staleTime: 30_000,
+  });
+  const busy = disabled || streaming || readingFiles;
+  const stoppable = streaming && !awaitingAnswer;
+  // While a question waits, files and the model can be readied for the next message.
+  const preparing = disabled || stoppable || readingFiles;
 
-  const choose = (command: StudioCommand) => {
-    onChange(`${command.name} `);
+  const choose = (item: MenuItem) => {
+    if (item.pick.kind === "file") {
+      if (mention) {
+        const next = value.slice(0, mention.start) + value.slice(mention.start + 1 + mention.query.length);
+        onChange(next.replace(/ {2,}/g, " "));
+        setCaret(mention.start);
+      }
+      onAttachMyFiles?.([item.pick.file]);
+    } else if (kind === "mention" && mention) {
+      const next = value.slice(0, mention.start) + item.pick.text + value.slice(mention.start + 1 + mention.query.length);
+      onChange(next);
+      setCaret(mention.start + item.pick.text.length);
+    } else {
+      onChange(item.pick.text);
+      setCaret(item.pick.text.length);
+    }
     ref.current?.focus();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (menuOpen && !e.nativeEvent.isComposing) {
-      const count = matches.length;
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const count = items.length;
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && count) {
         e.preventDefault();
         setActive((active + (e.key === "ArrowDown" ? 1 : count - 1)) % count);
         return;
       }
-      if ((e.key === "Enter" && !e.shiftKey) || (e.key === "Tab" && !e.shiftKey)) {
+      if (((e.key === "Enter" && !e.shiftKey) || (e.key === "Tab" && !e.shiftKey)) && count) {
         e.preventDefault();
-        choose(matches[active]);
+        choose(items[active]);
         return;
       }
       if (e.key === "Escape") {
@@ -165,85 +242,97 @@ export const Composer = ({
             event.currentTarget.value = "";
           }}
         />
+        {context ? (
+          <div className="flex min-w-0 items-center gap-1.5" data-testid="composer-context">
+            <span
+              className={cn(
+                "inline-flex h-[22px] min-w-0 max-w-full items-center gap-[5px] rounded-md type-caption-medium",
+                context.tone === "area"
+                  ? "bg-lake-subtle ps-[7px] text-lake-strong"
+                  : "border border-border bg-muted ps-[5px] text-foreground",
+                context.onRemove ? "pe-0.5" : "pe-[7px]",
+              )}
+            >
+              <context.icon aria-hidden="true" className={cn("size-3 shrink-0", context.tone === "area" ? "text-lake" : "text-ink-secondary")} />
+              <span className="truncate">{context.label}</span>
+              {context.detail ? <span className="shrink-0 font-normal opacity-80">· {context.detail}</span> : null}
+              {context.onRemove ? (
+                <button
+                  type="button"
+                  aria-label={`Remove ${context.label}`}
+                  onClick={context.onRemove}
+                  className="flex size-[18px] shrink-0 items-center justify-center rounded-[4px] hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:hover:bg-white/10 max-sm:size-11"
+                >
+                  <X aria-hidden="true" className="size-3" />
+                </button>
+              ) : null}
+            </span>
+          </div>
+        ) : null}
         {attachments.length ? (
           <div className="flex flex-wrap gap-2" aria-label="Files ready to send">
             {attachments.map((item) => (
-              <span key={item.id} className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-sm border border-border bg-surface ps-2 pe-1 type-caption text-foreground">
-                {item.mediaType.startsWith("image/") ? (
-                  <ImageIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                ) : (
-                  <FileText aria-hidden="true" className="size-3.5 shrink-0" />
-                )}
-                <span className="max-w-40 truncate" title={item.name}>{item.name}</span>
-                <button type="button" aria-label={`Remove ${item.name}`} disabled={streaming} onClick={() => onRemoveAttachment(item.id)} className="rounded-xs p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40">
-                  <X aria-hidden="true" className="size-3.5" />
-                </button>
-              </span>
+              <FileCard
+                key={item.id}
+                name={item.name}
+                meta={attachmentMeta(item)}
+                disabled={streaming}
+                onRemove={() => onRemoveAttachment(item.id)}
+              />
             ))}
           </div>
         ) : null}
         <textarea
           ref={ref}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => {
+            onChange(e.target.value);
+            setCaret(e.target.selectionStart ?? e.target.value.length);
+          }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
           onKeyDown={handleKeyDown}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           aria-label="Message Astro"
           aria-autocomplete="list"
+          aria-expanded={menuOpen}
           aria-controls={menuOpen ? listId : undefined}
-          aria-activedescendant={menuOpen ? commandOptionId(listId, active) : undefined}
-          placeholder="Ask a question about your data"
+          aria-activedescendant={menuOpen && items.length ? menuOptionId(listId, active) : undefined}
+          placeholder={placeholder}
           rows={1}
           disabled={disabled}
           className="min-h-12 max-h-36 w-full shrink-0 resize-none bg-transparent pt-0.5 pe-1 type-body text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
         />
-        <div className="flex h-7 items-center gap-1 max-sm:h-11">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7 rounded-(--radius-nav) text-ink-secondary max-sm:size-11"
-            disabled={disabled || streaming || readingFiles || attachments.length >= MAX_FILES}
-            aria-label="Add file"
-            title="Add text, PDF, or image (up to 3 files)"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Paperclip aria-hidden="true" className="size-3.5" />
-          </Button>
+        <div className="flex h-7 min-w-0 items-center gap-1.5 max-sm:h-11">
+          <AttachMenu
+            disabled={preparing || room <= 0}
+            myFilesCount={onAttachMyFiles ? (myFiles.data?.files?.length ?? null) : null}
+            onUpload={() => fileInputRef.current?.click()}
+            onMyFiles={onAttachMyFiles ? () => setPicking(true) : undefined}
+          />
 
           {agentPicker ? (
             <AgentPicker agent={agent} agents={agents}
               disabled={streaming || readingFiles}
               onSelectAgent={onSelectAgent} />
           ) : null}
+          {onModel ? <ModelPicker model={model} onModel={onModel} disabled={stoppable || readingFiles} /> : null}
 
           <div className="flex-1" />
-          {onResearch ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-[26px] text-ink-secondary max-sm:size-11"
-              disabled={disabled || value.trim().length < 3}
-              title="Break the question into several investigations and write a report. Takes a few minutes."
-              onClick={onResearch}
-            >
-              <Telescope aria-hidden="true" className="size-[13px]" />
-              <span className="hidden type-caption sm:inline">Deep research</span>
-            </Button>
-          ) : null}
+          {onOpenMemory ? <MemoryIndicator onOpen={onOpenMemory} /> : null}
           <button
             type="button"
-            onClick={streaming ? onStop : onSend}
-            disabled={disabled || sendDisabled || readingFiles || (!streaming && !value.trim() && !attachments.length)}
-            aria-label={streaming ? "Stop" : "Send"}
+            onClick={stoppable ? onStop : onSend}
+            disabled={disabled || sendDisabled || readingFiles || awaitingAnswer || (!stoppable && !value.trim() && !attachments.length)}
+            aria-label={stoppable ? "Stop" : "Send"}
             className={cn(
               "flex size-7 shrink-0 items-center justify-center rounded-md transition-colors max-sm:size-11 max-sm:rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none",
-              streaming
+              stoppable
                 ? "bg-ink text-background"
                 : "bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground",
             )}
           >
-            {streaming ? (
+            {stoppable ? (
               <span aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />
             ) : (
               <ArrowUp aria-hidden="true" className="size-[15px]" />
@@ -252,23 +341,34 @@ export const Composer = ({
         </div>
       </div>
       </PopoverAnchor>
-      {menuOpen ? (
-        <StudioCommandMenu
+      {menuOpen && kind ? (
+        <ComposerMenu
+          kind={kind}
           listId={listId}
-          commands={matches}
+          items={items}
           active={active}
+          query={slash ?? mention?.query ?? ""}
+          role={role}
           onActiveChange={setActive}
           onChoose={choose}
+          onManageSkills={onManageSkills}
           anchorRef={boxRef}
         />
       ) : null}
       </Popover>
       <p className="sr-only" aria-live="polite">
         {menuOpen
-          ? `${matches.length} ${matches.length === 1 ? "command" : "commands"} available. Use the up and down arrows to choose, Enter to insert.`
+          ? `${items.length} ${items.length === 1 ? "choice" : "choices"} available. Use the up and down arrows to choose, Enter to insert.`
           : ""}
       </p>
-      {note ? <p className="type-caption text-muted-foreground">{note}</p> : null}
+      {note ? (
+        <p className="type-caption text-muted-foreground">
+          {stoppable ? "Stop keeps what is done so far. Running queries are cancelled." : note}
+        </p>
+      ) : null}
+      {onAttachMyFiles ? (
+        <MyFilesPicker open={picking} onOpenChange={setPicking} limit={Math.max(room, 0)} onAttach={onAttachMyFiles} />
+      ) : null}
     </div>
   );
 };

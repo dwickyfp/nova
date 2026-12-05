@@ -58,9 +58,10 @@ export function RecentWorkTable({
         <TableHeader>
           <TableRow className="hover:bg-transparent">
             <TableHead>Name</TableHead>
-            <TableHead className="w-[120px]">Type</TableHead>
-            <TableHead className="w-[200px]">Location</TableHead>
-            <TableHead className="w-[120px]">Edited</TableHead>
+            {/* Tablet T1 keeps Name, Type and Edited; Location returns at desktop width. */}
+            <TableHead className="w-[88px] lg:w-[120px]">Type</TableHead>
+            <TableHead className="hidden w-[200px] lg:table-cell">Location</TableHead>
+            <TableHead className="w-[88px] lg:w-[120px]">Edited</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -82,7 +83,7 @@ export function RecentWorkTable({
                   </div>
                 </TableCell>
                 <TableCell className="h-10">{meta.label}</TableCell>
-                <TableCell className="h-10 max-w-[200px] truncate type-mono text-ink-secondary">
+                <TableCell className="hidden h-10 max-w-[200px] truncate type-mono text-ink-secondary lg:table-cell">
                   {item.location}
                 </TableCell>
                 <TableCell className="h-10">{item.edited}</TableCell>
@@ -117,10 +118,10 @@ export function QueryRunsTable({
         <TableHeader>
           <TableRow className="hover:bg-transparent">
             <TableHead>Query</TableHead>
-            <TableHead className="w-[120px]">Run as</TableHead>
-            <TableHead className="w-[80px] text-right">Rows</TableHead>
-            <TableHead className="w-[80px] text-right">Time</TableHead>
-            <TableHead className="w-[90px]">Ran</TableHead>
+            <TableHead className="w-[96px]">Run as</TableHead>
+            <TableHead className="w-[64px] text-right">Rows</TableHead>
+            <TableHead className="w-[72px] text-right">Time</TableHead>
+            <TableHead className="w-[88px]">Ran</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -136,7 +137,7 @@ export function QueryRunsTable({
                 onKeyDown={(event) => activate(event, () => onSelect(run))}
               >
                 <TableCell className="h-10 max-w-0 truncate type-mono">{compactSql(run.sql_text)}</TableCell>
-                <TableCell className="h-10 max-w-[120px] truncate type-mono text-ink-secondary">
+                <TableCell className="h-10 max-w-[96px] truncate type-mono text-ink-secondary">
                   {run.active_role || "—"}
                 </TableCell>
                 <TableCell className={cn("h-10 text-right tabular-nums", failed && "text-status-danger")}>

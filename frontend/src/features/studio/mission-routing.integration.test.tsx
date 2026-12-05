@@ -7,6 +7,7 @@ import { StudioChat } from "./studio-chat";
 import { workflowApi, type Mission } from "./workflow-api";
 import "@/styles/index.css";
 import { v2Sse } from "./runtime/v2-test-encoder";
+import { fileKeys } from "./files/api";
 
 const mission: Mission = {
   mission_id: "revenue", thread_id: "routing-thread", objective: "Revenue decline", work_intent: "INVESTIGATE",
@@ -36,6 +37,10 @@ async function host() {
 beforeEach(async () => {
   await page.viewport(1280, 720);
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  // The composer's model list and My files count: loaded, so the fetch spies
+  // below see only the chat's own requests.
+  client.setQueryData(["assistant-model-options"], []);
+  client.setQueryData(fileKeys.list, { files: [] });
   vi.spyOn(studioApi, "settings").mockResolvedValue({ preferences: {} } as never);
   vi.spyOn(agentsApi, "getThread").mockResolvedValue({ thread: { thread_id: mission.thread_id } as never, messages: [] });
   vi.spyOn(workflowApi, "list").mockResolvedValue({ missions: [mission] });

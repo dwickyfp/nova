@@ -1,7 +1,13 @@
 import * as React from 'react'
 import * as ContextMenuPrimitive from '@radix-ui/react-context-menu'
-import { Check, ChevronRight, Circle } from 'lucide-react'
+import { designIcon } from '@/components/ui/design-icons'
+
 import { cn } from '@/lib/utils'
+
+// Menu glyphs as the design file draws them (LakeSpace icon set).
+const Check = designIcon('check')
+const ChevronRight = designIcon('chevron-right')
+const Circle = designIcon('circle')
 
 const ContextMenu = ContextMenuPrimitive.Root
 const ContextMenuTrigger = ContextMenuPrimitive.Trigger
@@ -147,7 +153,7 @@ const ContextMenuSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ContextMenuPrimitive.Separator
     ref={ref}
-    className={cn('-mx-1 my-1 h-px bg-border', className)}
+    className={cn('mx-1 my-1 h-px bg-border', className)}
     {...props}
   />
 ))

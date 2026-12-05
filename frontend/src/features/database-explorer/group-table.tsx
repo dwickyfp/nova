@@ -1,10 +1,20 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, Search } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { api } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { StatusBadge } from '@/components/ui/status-badge'
+import {
+  AppliedFilterChip,
+  FilterChip,
+  FilterPopover,
+  Toolbar,
+  ToolbarSearch,
+  ToolbarSpacer,
+} from '@/features/monitoring/components/lake-kit'
 import {
   Table as DataTable,
   TableBody,
@@ -18,24 +28,21 @@ import { compactCount, formatBytes, formatModel, getNodeIcon, getNodeTypeLabel }
 import { ObjectBody, ObjectHeader, type Fact } from './object-header'
 import type { DatabaseObjectsResponse, DatabaseUsageResponse, ExplorerNode } from './types'
 
-const PAGE_SIZE = 50
+const PAGE_SIZES = ['10', '25', '50'] as const
 
 type Column = { key: string; label: string; align?: 'right'; mono?: boolean }
-type Row = { id: string; name: string; type: ExplorerNode['type']; cells: Record<string, React.ReactNode> }
+type Row = {
+  id: string
+  name: string
+  type: ExplorerNode['type']
+  cells: Record<string, React.ReactNode>
+  owner?: string | null
+  policies?: string[]
+}
 
+/** Kit 04r: a mask is a warning badge, a row filter an info badge. */
 function PolicyBadge({ label }: { label: string }) {
-  const mask = label === 'Masked'
-  return (
-    <span
-      className={cn(
-        'inline-flex h-5 items-center gap-1 rounded-full px-2 type-caption',
-        mask ? 'bg-status-warning-bg text-status-warning' : 'bg-status-info-bg text-status-info',
-      )}
-    >
-      <span aria-hidden='true' className={cn('size-1.5 rounded-full', mask ? 'bg-status-warning' : 'bg-status-info')} />
-      {label}
-    </span>
-  )
+  return <StatusBadge tone={label === 'Masked' ? 'warning' : 'info'}>{label}</StatusBadge>
 }
 
 /**
@@ -47,13 +54,19 @@ export function GroupTable({
   node,
   dbCache,
   onOpenNode,
+  onQuery,
 }: {
   node: ExplorerNode
   dbCache?: Map<string, DatabaseObjectsResponse>
   onOpenNode?: (id: string, expand: string[]) => void
+  /** Opens a CREATE TABLE statement in an editor (Create table). */
+  onQuery?: (sql: string) => void
 }) {
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(0)
+  const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>('50')
+  const [owners, setOwners] = useState<string[]>([])
+  const [withPolicy, setWithPolicy] = useState(false)
   const epoch = useAuthStore((state) => state.securityEpoch)
   const catalog = node.catalog ?? 'default_catalog'
   const database = node.database ?? ''
@@ -90,6 +103,8 @@ export function GroupTable({
           id: child.id,
           name: child.label,
           type: child.type,
+          owner: used?.owner ?? null,
+          policies: used?.policies ?? [],
           cells: {
             model: table?.table_model ? formatModel(table.table_model) : '—',
             rows: table?.row_count != null ? compactCount(table.row_count) : '—',
@@ -124,10 +139,20 @@ export function GroupTable({
   }, [children, nativeTables, objects?.tables, usage.data?.tables, usage.isLoading])
 
   const needle = search.trim().toLowerCase()
-  const filtered = rows.filter((row) => !needle || row.name.toLowerCase().includes(needle))
-  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const filtered = rows.filter(
+    (row) =>
+      (!needle || row.name.toLowerCase().includes(needle)) &&
+      (owners.length === 0 || owners.includes(row.owner ?? '')) &&
+      (!withPolicy || (row.policies?.length ?? 0) > 0),
+  )
+  const ownerOptions = [...new Set(rows.map((row) => row.owner).filter((owner): owner is string => !!owner))].map((value) => ({
+    value,
+    count: rows.filter((row) => row.owner === value).length,
+  }))
+  const size = Number(pageSize)
+  const pages = Math.max(1, Math.ceil(filtered.length / size))
   const current = Math.min(page, pages - 1)
-  const shown = filtered.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)
+  const shown = filtered.slice(current * size, (current + 1) * size)
   const Icon = getNodeIcon(kind)
   const noun = getNodeTypeLabel(kind).toLowerCase()
 
@@ -141,32 +166,46 @@ export function GroupTable({
 
   return (
     <div className='flex flex-col'>
-      <ObjectHeader node={node} icon={Icon} parents={node.path.slice(0, -1)} name={node.label} facts={facts} />
+      <ObjectHeader
+        node={node}
+        icon={Icon}
+        parents={node.path.slice(0, -1)}
+        name={node.label}
+        facts={facts}
+        actions={
+          nativeTables && onQuery ? (
+            <Button size='sm' onClick={() => onQuery(`CREATE TABLE ${database}.new_table (\n  id BIGINT NOT NULL\n)\nDUPLICATE KEY(id);`)}>
+              <Plus />
+              Create table
+            </Button>
+          ) : null
+        }
+      />
       <ObjectBody>
-        <div className='flex flex-wrap items-center gap-2'>
-          <div className='relative w-full sm:w-[240px]'>
-            <Search
-              aria-hidden='true'
-              className='pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground'
-            />
-            <input
-              type='search'
-              aria-label={`Search ${noun}s`}
-              placeholder={`Search ${noun}s`}
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value)
-                setPage(0)
-              }}
-              className='h-7 w-full rounded-md border border-border bg-surface ps-8 pe-2 type-body text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring'
-            />
-          </div>
+        <Toolbar>
+          <ToolbarSearch
+            value={search}
+            onChange={(value) => {
+              setSearch(value)
+              setPage(0)
+            }}
+            placeholder={`Search ${noun}s`}
+          />
           {nativeTables ? (
-            <span className='ms-auto type-caption text-muted-foreground'>
-              {usage.data?.scope === 'own' ? 'Your own queries over the last 30 days' : 'Usage over the last 30 days'}
-            </span>
+            <>
+              <FilterPopover label='Owner' options={ownerOptions} value={owners} onChange={setOwners} mono />
+              {withPolicy ? (
+                <AppliedFilterChip name='Has policy' value='Yes' onClear={() => setWithPolicy(false)} />
+              ) : (
+                <FilterChip label='Has policy' onClick={() => setWithPolicy(true)} />
+              )}
+              <ToolbarSpacer />
+              <span className='type-caption text-muted-foreground'>
+                {usage.data?.scope === 'own' ? 'Your own queries over the last 30 days' : 'Usage over the last 30 days'}
+              </span>
+            </>
           ) : null}
-        </div>
+        </Toolbar>
         <div className='overflow-hidden rounded-xl border border-border bg-surface'>
           <DataTable>
             <TableHeader>
@@ -183,7 +222,7 @@ export function GroupTable({
               {shown.length === 0 ? (
                 <TableRow className='hover:bg-transparent'>
                   <TableCell colSpan={columns.length + 1} className='h-[34px] text-muted-foreground'>
-                    {needle ? 'Nothing matches your search.' : `No ${noun}s you can see.`}
+                    {filtered.length < rows.length ? 'Nothing matches your filters.' : `No ${noun}s you can see.`}
                   </TableCell>
                 </TableRow>
               ) : (
@@ -226,8 +265,27 @@ export function GroupTable({
           {filtered.length > 0 ? (
             <div className='flex items-center gap-2 border-t border-divider px-3 py-2'>
               <span className='me-auto type-caption text-muted-foreground'>
-                Showing {current * PAGE_SIZE + 1}–{current * PAGE_SIZE + shown.length} of {filtered.length}
+                Showing {current * size + 1}–{current * size + shown.length} of {filtered.length}
               </span>
+              <span className='type-caption text-muted-foreground'>Rows per page</span>
+              <Select
+                value={pageSize}
+                onValueChange={(value) => {
+                  setPageSize(value as typeof pageSize)
+                  setPage(0)
+                }}
+              >
+                <SelectTrigger size='sm' aria-label='Rows per page' className='h-[26px] w-[64px]'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PAGE_SIZES.map((choice) => (
+                    <SelectItem key={choice} value={choice}>
+                      {choice}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Button
                 variant='outline'
                 size='icon-sm'

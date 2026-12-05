@@ -145,6 +145,8 @@ function TabsList({
   )
 }
 
+// The active underline Tab draws its 2 px border inside the 32 px box (SPEC
+// "Tab · State=Active"), so its label sits 1 px higher than the others.
 function TabsTrigger({
   className,
   ...props
@@ -153,7 +155,7 @@ function TabsTrigger({
     <TabsPrimitive.Trigger
       data-slot='tabs-trigger'
       className={cn(
-        "relative z-10 inline-flex items-center justify-center gap-[5px] whitespace-nowrap bg-transparent text-ink-secondary transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 hover:text-foreground data-[state=active]:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 group-data-[variant=underline]/tabs:h-8 group-data-[variant=underline]/tabs:type-body group-data-[variant=underline]/tabs:data-[state=active]:type-body-medium group-data-[variant=pill]/tabs:h-[22px] group-data-[variant=pill]/tabs:rounded-sm group-data-[variant=pill]/tabs:px-2 group-data-[variant=pill]/tabs:type-caption group-data-[variant=pill]/tabs:data-[state=active]:type-caption-medium",
+        "relative z-10 inline-flex items-center justify-center gap-[5px] whitespace-nowrap bg-transparent text-ink-secondary transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 hover:text-foreground data-[state=active]:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 group-data-[variant=underline]/tabs:h-8 group-data-[variant=underline]/tabs:type-body group-data-[variant=underline]/tabs:data-[state=active]:type-body-medium group-data-[variant=underline]/tabs:data-[state=active]:pb-0.5 group-data-[variant=pill]/tabs:h-[22px] group-data-[variant=pill]/tabs:rounded-sm group-data-[variant=pill]/tabs:px-2 group-data-[variant=pill]/tabs:type-caption group-data-[variant=pill]/tabs:data-[state=active]:type-caption-medium",
         className
       )}
       {...props}

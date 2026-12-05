@@ -1,4 +1,5 @@
 import {
+  Fragment,
   type ComponentProps,
   type CSSProperties,
   type Dispatch,
@@ -14,6 +15,9 @@ import {
   useState,
 } from "react";
 import { usePageBreadcrumb } from "@/components/layout/page-breadcrumb";
+import { useSidebarState } from "@/components/ui/sidebar";
+import { useTopBarActionsTarget } from "@/components/layout/top-bar-actions";
+import { createPortal } from "react-dom";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { format as formatSql } from "sql-formatter";
@@ -21,21 +25,32 @@ import Editor, { type Monaco } from "@monaco-editor/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import {
+  Activity,
+  Check,
   ChevronDown,
+  ChevronUp,
   ChevronLeft,
   ChevronRight,
   CircleX,
+  Cloud,
   Code,
   Copy,
   Database,
   Ellipsis,
   FolderClosed,
-  ListOrdered,
+  Gauge,
+  ListChecks,
+  ListTree,
+  TextCursorInput,
   LoaderCircle,
   Download,
+  ImageDown,
+  Info,
   Layers,
   Link,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Minus,
   PanelBottom,
   PanelLeft,
@@ -50,7 +65,11 @@ import {
   WandSparkles,
   Workflow,
   X,
-} from "lucide-react";
+  Keyboard,
+  Sparkle,
+  History,
+} from "./icons";
+import { SqlShortcutsDialog } from "./sql-shortcuts-dialog";
 import * as XLSX from "xlsx";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
@@ -70,7 +89,9 @@ import {
   type ProposedRewrite,
 } from "@/features/assistant/query-attach";
 import { ChartVisualization } from "./chart-visualization";
+import { downloadChartImage } from "./chart-image";
 import { VerticalResult } from "./vertical-result";
+import { PhoneRunAllResults } from "./phone-run-all";
 import { ResultGrid } from "./result-grid";
 import {
   applyView,
@@ -84,16 +105,22 @@ import {
   type ResultView,
 } from "./result-toolbar";
 import { NewItemButton } from "./explorer/new-item-button";
-import { PERSONAL, canEditSpace, uploadFiles, type WorkspaceSpace } from "./explorer/api";
+import { PERSONAL, canEditSpace, uploadFiles, workspaceApi, type WorkspaceSpace } from "./explorer/api";
 import { useExplorerController, type Place } from "./explorer/controller";
 import { freeName } from "./explorer/tree-data";
 import { WorkspaceExplorer } from "./explorer/workspace-explorer";
 import { notebookApi } from "./notebook/api";
+import { progressLine, runningProgress, statisticTiles, type ActiveStatement } from "./query-progress";
+import { QueryProfileDialog } from "./query-profile-dialog";
+import { useColumnFormats } from "./column-format";
 import { isEditableName, isNotebookName, nextNotebookName } from "./notebook/names";
 import { NOVA_TABLE_MIME } from "./notebook/helpers";
 import { NotebookEditor } from "./notebook/notebook-editor";
 import { DatabaseSchemaSelector } from "./database-schema-selector";
-import { RewriteReview } from "./rewrite-review";
+import { InlineRewriteReview } from "./inline-rewrite-review";
+import { reviewLines } from "./rewrite-blocks";
+import { MIN_GROUP_SIZE, type GroupDirection, useEditorGroups, useElementHeights } from "./editor-groups";
+import { GroupSplitter } from "./group-splitter";
 import {
   failedStepContext,
   RunAllStrip,
@@ -118,10 +145,14 @@ import {
   getStageCompletionSortText,
   shouldTriggerStageSuggestions,
 } from "./stage-completion";
+import { novaCompletionFields } from "./sql-completion-fields";
+import { SqlCompletionPopover } from "./sql-completion-popover";
+import { functionCompletions } from "./sql-functions";
 import { useTheme } from "@/context/theme-provider";
 import { applyNovaSqlTheme } from "./monaco-theme";
 import { HistoryPanel, loadPastVersion, VersionBar, VersionDiff, type PastVersion } from "./history-panel";
-import { WorkspaceTabStrip } from "./workspace-tab-strip";
+import { type EditorGroupCommands, type TabDragOut, WorkspaceTabStrip } from "./workspace-tab-strip";
+import { dropTargetAt, TabDropOverlay } from "./tab-drop-overlay";
 import {
   QueryConfirmationDialog,
   snapshotQuery,
@@ -131,6 +162,9 @@ import {
   TableItemWithPopover,
   TablePopoverProvider,
 } from "./table-item-with-popover";
+import { ROW_LIMITS, SERVER_ROW_CEILING, maxRowsFor, rowLimitLabel, useRowLimit } from "./row-limit";
+import { useMediaQuery } from "@/hooks/use-mobile";
+import { useHostedCatalogs } from "./hosted-catalogs";
 import { explainPlanFromResult } from "./explain-plan";
 import { roleSwitchFromResults } from "./session-role";
 import {
@@ -142,6 +176,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
@@ -174,6 +209,7 @@ import type {
 } from "./types";
 import { queryErrorMessages, refusedQueryResults } from "./query-messages";
 import { parseEngineProblem, QueryErrorView, useColumnSuggestion, type EngineProblem } from "./query-error";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Collapsible,
@@ -199,10 +235,17 @@ let activeSqlSelection: import("monaco-editor").Selection | null = null;
 // Below this width the file panel and the editor no longer fit side by side,
 // so the panel opens over the editor instead of pushing it to zero width.
 const FILE_PANEL_OVERLAY_BELOW = 672;
+/** Touch sizes for a tablet (mkit tapIcon and tapBtn: 44 px, radius 10). */
+const TAP_ICON =
+  "flex size-11 shrink-0 items-center justify-center rounded-[10px] text-ink-secondary outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
+const TAP_BUTTON =
+  "flex h-11 shrink-0 items-center justify-center gap-2 rounded-[10px] px-4 type-body-medium outline-none focus-visible:ring-2 focus-visible:ring-ring";
 // Wider bodies get the roomier file panel.
 
 // The editor keeps at least this much height when the results panel is tall.
 const EDITOR_MIN_HEIGHT = 160;
+/** The results panel's height while Run all shows its statements (02y, 02z). */
+const RUN_ALL_RESULTS_HEIGHT = 330;
 
 const NO_DATABASES: string[] = [];
 /** Id prefix of SQL Neva suggests for the editor, as opposed to a repair. */
@@ -212,7 +255,8 @@ const NEVA_SUGGESTION = "neva-";
  * A repair asks Neva to review every run; a suggestion only when its run
  * fails, since a run that worked needs no follow-up turn.
  */
-const PINNED_TABS_KEY = "nova:workspace-pinned-tabs";
+/** Where pinned tabs lived before they were saved with the workspace state. */
+const LEGACY_PINNED_TABS_KEY = "nova:workspace-pinned-tabs";
 
 function isNevaSuggestion(id: string): boolean {
   return id.startsWith(NEVA_SUGGESTION);
@@ -712,7 +756,149 @@ const SQL_KEYWORDS = [
   "AI_COMPLETE",
 ];
 
+/** "5 queries · 1,289 rows · 1,412 ms" once Run all finishes (02z). */
+function runSummaryText(runSteps: RunStep[] | null, queryResults: QueryResponse[] | null): string | null {
+  if (!runSteps) return null;
+  const results = queryResults ?? [];
+  const rows = results.reduce((sum, result) => sum + (result.success ? result.row_count : 0), 0);
+  const ms = results.reduce((sum, result) => sum + Math.round(result.total_ms ?? result.elapsed_ms ?? 0), 0);
+  const queries = runSteps.length;
+  return `${queries} ${queries === 1 ? "query" : "queries"} · ${rows.toLocaleString("en-US")} ${rows === 1 ? "row" : "rows"} · ${ms.toLocaleString("en-US")} ms`;
+}
+
+/** The results header's note on when they came back, or how the run is going. */
+function resultsWhenText(g: {
+  running: boolean;
+  runProgress: { current: number; total: number } | null;
+  runSteps: RunStep[] | null;
+  elapsedMs: number;
+  runFailed: boolean;
+  activeResult: QueryResponse | null;
+  queryResults: QueryResponse[] | null;
+  lastRunAt: number | null;
+}): string {
+  if (g.running)
+    return g.runProgress && g.runSteps
+      ? `Running ${g.runProgress.current} of ${g.runProgress.total} queries`
+      : `Running · ${(g.elapsedMs / 1000).toFixed(1)} s`;
+  if (g.runProgress) return `Running ${g.runProgress.current} of ${g.runProgress.total}`;
+  if (g.runFailed && g.activeResult) return `Failed after ${Math.round(g.activeResult.elapsed_ms)} ms`;
+  if (!g.queryResults) return "";
+  return g.lastRunAt
+    ? `Ran ${formatHistoryTime(new Date(g.lastRunAt).toISOString()).replace(/^Just now$/, "just now")}`
+    : "From your last run";
+}
+
+/** The results panel's height: a Run all opens it 330 px tall, and the editor keeps its minimum. */
+function visibleResultsHeightFor(
+  g: { runSteps: RunStep[] | null; resultsResized: boolean; resultsHeight: number },
+  gridHeight: number,
+  sideBySide = false,
+  historyHidden = false,
+): number {
+  // Two groups side by side (02s) open their results 278 px tall: five rows under the strip.
+  // With Query history closed (02n, 02o) the results take its room: 330 px.
+  const wanted = g.resultsResized
+    ? g.resultsHeight
+    : g.runSteps
+      ? RUN_ALL_RESULTS_HEIGHT
+      : sideBySide
+        ? SIDE_BY_SIDE_RESULTS_HEIGHT
+        : historyHidden
+          ? RUN_ALL_RESULTS_HEIGHT
+          : g.resultsHeight;
+  return gridHeight > 0 ? Math.max(120, Math.min(wanted, gridHeight - EDITOR_MIN_HEIGHT)) : wanted;
+}
+
+const SIDE_BY_SIDE_RESULTS_HEIGHT = 278;
+
+/** What one editor group owns (frames 02s–02v): its tabs, its run and its results. */
+type WorkspaceGroupSlice = {
+  openTabIds: string[];
+  activeTabId: string | null;
+  resultsHeight: number;
+  resultsResized: boolean;
+  lastRunAt: number | null;
+  resultsCollapsed: boolean;
+  runMenuHasSelection: boolean;
+  resultsTab: "results" | "history" | "chart";
+  resultsPane: "results" | "details" | "history";
+  cursor: { line: number; column: number };
+  runProgress: { current: number; total: number } | null;
+  runSteps: RunStep[] | null;
+  queryResults: QueryResponse[] | null;
+  activeResultIdx: number;
+  resultView: ResultView;
+  filterRequest: { column: number | null; anchor: HTMLElement } | null;
+  running: boolean;
+  elapsedMs: number;
+  /**
+   * The role this group's queries run as, chosen from the user's roles (02s);
+   * null runs as the session role. The server switches the session to it for
+   * the run and back afterwards, and refuses a role the user no longer holds.
+   */
+  role: string | null;
+};
+
+function newGroupSlice(patch: Partial<WorkspaceGroupSlice> = {}): WorkspaceGroupSlice {
+  return {
+    openTabIds: [],
+    activeTabId: null,
+    // Fits the frame's six-row result with its distribution strip (02).
+    resultsHeight: 307,
+    resultsResized: false,
+    lastRunAt: null,
+    resultsCollapsed: false,
+    runMenuHasSelection: false,
+    resultsTab: "results",
+    resultsPane: "results",
+    cursor: { line: 1, column: 1 },
+    runProgress: null,
+    runSteps: null,
+    queryResults: null,
+    activeResultIdx: 0,
+    resultView: EMPTY_VIEW,
+    filterRequest: null,
+    running: false,
+    elapsedMs: 0,
+    role: null,
+    ...patch,
+  };
+}
+
+/** Results from before a reload, so the first group shows them again. */
+function cachedQueryResults(): QueryResponse[] | null {
+  try {
+    const cached = sessionStorage.getItem("nova:last-query-results");
+    if (cached) return JSON.parse(cached) as QueryResponse[];
+    // Backward compat: try old single-result key
+    const old = sessionStorage.getItem("nova:last-query-result");
+    if (old) {
+      const r = JSON.parse(old) as QueryResponse;
+      sessionStorage.removeItem("nova:last-query-result");
+      sessionStorage.setItem("nova:last-query-results", JSON.stringify([r]));
+      return [r];
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function WorkspacesPage() {
+  // Editor groups (02s–02v): each owns its tabs, run and results; `group` is the focused one.
+  const groups = useEditorGroups<WorkspaceGroupSlice>(() => newGroupSlice({ queryResults: cachedQueryResults() }));
+  const group = groups.state.active;
+  const groupRefs = groups.refsFor(group);
+  const groupsUpdateAll = groups.updateAll;
+  /** Drops tabs from every group, as when a file is deleted. */
+  const dropTabsEverywhere = useCallback(
+    (gone: (id: string) => boolean) => {
+      groupsUpdateAll("openTabIds", (ids) => (ids.some(gone) ? ids.filter((id) => !gone(id)) : ids));
+      groupsUpdateAll("activeTabId", (id) => (id && gone(id) ? null : id));
+    },
+    [groupsUpdateAll],
+  );
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const search = workspacesRoute.useSearch();
@@ -732,43 +918,44 @@ export function WorkspacesPage() {
   const [editorGrid, setEditorGrid] = useState<HTMLDivElement | null>(null);
   const workspaceBodySize = useElementSize(workspaceBody);
   const editorGridSize = useElementSize(editorGrid);
+  const groupHeights = useElementHeights();
+  // Medium windows (tablet, frame T3) use touch sizes and keep the files in a drawer.
+  const medium = useMediaQuery("(min-width: 640px) and (max-width: 1023px)");
+  // Beside the collapsed app sidebar the file panel is the ws_astro frames'
+  // 220 px panel: no section collapse controls and no object search.
+  const compactPanel = useSidebarState() === "collapsed" && !medium;
+  // Phones (frame P7) show a Run all as a full screen over the editor.
+  const compact = useMediaQuery("(max-width: 639px)");
+  const [phoneRunAllOpen, setPhoneRunAllOpen] = useState(false);
   const filePanelOverlay =
-    workspaceBodySize.width > 0 &&
-    workspaceBodySize.width < FILE_PANEL_OVERLAY_BELOW;
+    medium ||
+    (workspaceBodySize.width > 0 &&
+      workspaceBodySize.width < FILE_PANEL_OVERLAY_BELOW);
   const filePanelOpen = filePanelOverlay
     ? overlayPanelOpen
     : !secondaryCollapsed;
   const [workspaceSearch, setWorkspaceSearch] = useState("");
   const [databaseSearch, setDatabaseSearch] = useState("");
   const [tabs, setTabs] = useState<Record<string, WorkspaceTabState>>({});
-  const [openTabIds, setOpenTabIds] = useState<string[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string | null>(null);
-  // Pinned tabs are a per-browser preference: the saved workspace state keeps
-  // only which tabs are open.
-  const [pinnedTabIds, setPinnedTabIds] = useState<ReadonlySet<string>>(() => {
-    try {
-      return new Set(JSON.parse(localStorage.getItem(PINNED_TABS_KEY) ?? "[]") as string[]);
-    } catch {
-      return new Set();
-    }
-  });
+  const [openTabIds, setOpenTabIds] = groups.field(group, "openTabIds");
+  const [activeTabId, setActiveTabId] = groups.field(group, "activeTabId");
+  // Pinned tabs are saved per person with the workspace state, so they follow
+  // the person to another browser.
+  const topBarActions = useTopBarActionsTarget();
+  const [pinnedTabIds, setPinnedTabIds] = useState<ReadonlySet<string>>(() => new Set());
   const togglePinnedTab = useCallback((id: string) => {
     setPinnedTabIds((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      try {
-        localStorage.setItem(PINNED_TABS_KEY, JSON.stringify([...next]));
-      } catch {
-        // A blocked store only loses the preference.
-      }
       return next;
     });
-    setOpenTabIds((prev) => [
+    // Pinned tabs lead the strip in every group.
+    groupsUpdateAll("openTabIds", (prev) => [
       ...prev.filter((tabId) => tabId === id ? !pinnedTabIdsRef.current.has(id) : pinnedTabIdsRef.current.has(tabId)),
       ...prev.filter((tabId) => !(tabId === id ? !pinnedTabIdsRef.current.has(id) : pinnedTabIdsRef.current.has(tabId))),
     ]);
-  }, []);
+  }, [groupsUpdateAll]);
   const pinnedTabIdsRef = useRef(pinnedTabIds);
   pinnedTabIdsRef.current = pinnedTabIds;
   const [expandedDatabases, setExpandedDatabases] = useState<
@@ -780,73 +967,67 @@ export function WorkspacesPage() {
   const [schemasByDatabase, setSchemasByDatabase] = useState<
     Record<string, Array<{ name: string }>>
   >({});
-  // Fits the frame's six-row result with its distribution strip (02).
-  const [resultsHeight, setResultsHeight] = useState(307);
+  const [resultsHeight, setResultsHeight] = groups.field(group, "resultsHeight");
+  const [resultsResized, setResultsResized] = groups.field(group, "resultsResized");
   // When results on screen came back; null for results restored from the session.
-  const [lastRunAt, setLastRunAt] = useState<number | null>(null);
-  const [resultsCollapsed, setResultsCollapsed] = useState(false);
-  const [resultsTab, setResultsTab] = useState<"results" | "history" | "chart">(
-    "results",
-  );
+  const [lastRunAt, setLastRunAt] = groups.field(group, "lastRunAt");
+  const [resultsCollapsed, setResultsCollapsed] = groups.field(group, "resultsCollapsed");
+  const [runMenuHasSelection, setRunMenuHasSelection] = groups.field(group, "runMenuHasSelection");
+  const swipeStartRef = useRef<number | null>(null);
+  const [rowLimit, setRowLimit] = useRowLimit();
+  const [resultsTab, setResultsTab] = groups.field(group, "resultsTab");
   const [isResizingResults, setIsResizingResults] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<"file" | "all">("file");
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
+  // Closed entirely (02h), remembered for this viewer; the File menu opens it again.
+  const [historyClosed, setHistoryClosedState] = useState(() => {
+    try {
+      return localStorage.getItem("nova.workspaces.query-history-closed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setHistoryClosed = (closed: boolean) => {
+    setHistoryClosedState(closed);
+    try {
+      localStorage.setItem("nova.workspaces.query-history-closed", closed ? "1" : "0");
+    } catch {
+      // Private windows keep it for this page only.
+    }
+  };
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   // Results shows the rows (as a table or a chart); Query details describes the run.
-  const [resultsPane, setResultsPane] = useState<"results" | "details">(
-    "results",
-  );
-  const [cursor, setCursor] = useState({ line: 1, column: 1 });
+  // Run all (02y, 02z) swaps Query details for History and adds Chart as a tab.
+  const [resultsPane, setResultsPane] = groups.field(group, "resultsPane");
+  const [cursor] = groups.field(group, "cursor");
   // While Run all works through a script: which statement of how many.
-  const [runProgress, setRunProgress] = useState<{
-    current: number;
-    total: number;
-  } | null>(null);
+  const [runProgress, setRunProgress] = groups.field(group, "runProgress");
   // The database a run left the session in (a USE moves it).
-  const lastContextRef = useRef<{
-    database: string | null;
-    schema: string | null;
-  } | null>(null);
-  const stopRunAllRef = useRef(false);
+  const lastContextRef = groupRefs.lastContext;
+  const stopRunAllRef = groupRefs.stopRunAll;
   // Run all's statements and their states (frames 02y, 02z); null for a single run.
-  const [runSteps, setRunSteps] = useState<RunStep[] | null>(null);
+  const [runSteps, setRunSteps] = groups.field(group, "runSteps");
   const onFail = useOnFail();
-  const [queryResults, setQueryResults] = useState<QueryResponse[] | null>(
-    () => {
-      try {
-        const cached = sessionStorage.getItem("nova:last-query-results");
-        if (cached) return JSON.parse(cached) as QueryResponse[];
-        // Backward compat: try old single-result key
-        const old = sessionStorage.getItem("nova:last-query-result");
-        if (old) {
-          const r = JSON.parse(old) as QueryResponse;
-          sessionStorage.removeItem("nova:last-query-result");
-          sessionStorage.setItem(
-            "nova:last-query-results",
-            JSON.stringify([r]),
-          );
-          return [r];
-        }
-        return null;
-      } catch {
-        return null;
-      }
-    },
-  );
+  const [queryResults, setQueryResults] = groups.field(group, "queryResults");
   const [lastExecutionByTab, setLastExecutionByTab] = useState<
     Record<string, WorkspaceExecutionFeedback>
   >({});
-  const [activeResultIdx, setActiveResultIdx] = useState(0);
+  const [activeResultIdx, setActiveResultIdx] = groups.field(group, "activeResultIdx");
   const activeResult = queryResults?.[activeResultIdx] ?? null;
   // Search, hidden columns and value filters narrow the rows on screen; a new
   // run starts from all of them again.
-  const [resultView, setResultView] = useState<ResultView>(EMPTY_VIEW);
-  const [filterRequest, setFilterRequest] = useState<{
-    column: number | null;
-    anchor: HTMLElement;
-  } | null>(null);
+  const [resultView, setResultView] = groups.field(group, "resultView");
+  const [filterRequest, setFilterRequest] = groups.field(group, "filterRequest");
+  // A new result starts from all its rows; focusing the other group keeps its view.
+  const viewGroupRef = useRef(group);
   useEffect(() => {
+    if (viewGroupRef.current !== group) {
+      viewGroupRef.current = group;
+      return;
+    }
     setResultView(EMPTY_VIEW);
     setFilterRequest(null);
+    // A group switch is not a new result: the effect skips it above.
   }, [queryResults, activeResultIdx]);
   const shownResult = useMemo(
     () => applyView(activeResult, resultView),
@@ -862,11 +1043,12 @@ export function WorkspacesPage() {
   const activeExplainPlan = activeResult
     ? explainPlanFromResult(activeResult)
     : null;
-  const [running, setRunning] = useState(false);
-  const [elapsedMs, setElapsedMs] = useState(0);
-  const abortRef = useRef<AbortController | null>(null);
-  const currentExecutionIdRef = useRef<string | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [running, setRunning] = groups.field(group, "running");
+  const [elapsedMs, setElapsedMs] = groups.field(group, "elapsedMs");
+  const [groupRole] = groups.field(group, "role");
+  const abortRef = groupRefs.abort;
+  const currentExecutionIdRef = groupRefs.currentExecutionId;
+  const timerRef = groupRefs.timer;
   const [refreshing, setRefreshing] = useState(false);
   const [historyPanel, setHistoryPanel] = useState<{ space: WorkspaceSpace; tab: "all" | "file" } | null>(null);
   const [pastVersion, setPastVersion] = useState<PastVersion | null>(null);
@@ -891,13 +1073,29 @@ export function WorkspacesPage() {
   const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
   // Short windows cap the results panel so the editor stays usable; the
   // stored height comes back once there is room again.
-  const visibleResultsHeight =
-    editorGridSize.height > 0
-      ? Math.max(
-          120,
-          Math.min(resultsHeight, editorGridSize.height - EDITOR_MIN_HEIGHT),
-        )
-      : resultsHeight;
+  // Maximize (frame 02h) gives the results all the room the editor can spare;
+  // pressing it again restores the height the person had.
+  const restoreHeightRef = groupRefs.restoreHeight;
+  const resultsMaximized = restoreHeightRef.current !== null;
+  const toggleResultsMaximized = () => {
+    if (restoreHeightRef.current !== null) {
+      const previous = restoreHeightRef.current;
+      restoreHeightRef.current = null;
+      setResultsHeight(previous);
+    } else {
+      restoreHeightRef.current = resultsHeight;
+      setResultsResized(true);
+      setResultsHeight(Number.MAX_SAFE_INTEGER);
+    }
+  };
+  // A Run all opens the results 330 px tall (02y, 02z) unless they were resized.
+  const sideBySideGroups = groups.state.order.length > 1 && groups.state.direction === "row" && !medium;
+  const visibleResultsHeight = visibleResultsHeightFor(
+    { runSteps, resultsResized, resultsHeight },
+    editorGridSize.height,
+    sideBySideGroups,
+    historyClosed && !medium && !compactPanel,
+  );
 
   useEffect(() => {
     if (!filePanelOverlay) setOverlayPanelOpen(false);
@@ -986,6 +1184,7 @@ export function WorkspacesPage() {
     attachQuery,
     proposedRewrite,
     setProposedRewrite,
+    setFileChange,
     collapsedToPersist,
   } = useAssistant();
   const nevaCapabilities = useMemo(
@@ -1063,7 +1262,7 @@ export function WorkspacesPage() {
         },
       }),
     ],
-    [setProposedRewrite],
+    [setProposedRewrite, setResultsTab, setResultsPane, setResultsCollapsed],
   );
   const { publishEvent: publishWorkspaceEvent, askNeva: askFromWorkspace } =
     useNevaSurface({
@@ -1253,8 +1452,7 @@ export function WorkspacesPage() {
           delete next[id];
           return next;
         });
-        setOpenTabIds((prev) => prev.filter((tabId) => tabId !== id));
-        if (activeTabIdRef.current === id) setActiveTabId(null);
+        dropTabsEverywhere((tabId) => tabId === id);
         return;
       }
       if (method !== "PUT" || !tabsRef.current[id]) return;
@@ -1366,7 +1564,7 @@ export function WorkspacesPage() {
         `/query/history?limit=50${historyFilter === "file" && activeTabId ? `&file_id=${encodeURIComponent(activeTabId)}` : "&files_only=true"}`,
       ),
     // Runs invalidate this query, so the open panel stays current without polling.
-    enabled: !historyCollapsed,
+    enabled: !historyCollapsed && !(historyClosed && !medium && !compactPanel),
   });
 
   useEffect(() => {
@@ -1375,6 +1573,21 @@ export function WorkspacesPage() {
     if (!tree || !context) return;
     setSecondaryCollapsed(tree.sidebar_collapsed);
     setOpenTabIds((prev) => (prev.length ? prev : tree.open_tabs));
+    setPinnedTabIds((prev) => {
+      if (prev.size) return prev;
+      let pinned = tree.pinned_tabs ?? [];
+      try {
+        // Carry over pins this browser kept before they were saved per person.
+        const legacy = localStorage.getItem(LEGACY_PINNED_TABS_KEY);
+        if (legacy !== null) {
+          if (!pinned.length) pinned = (JSON.parse(legacy) as string[]).filter((id) => tree.open_tabs.includes(id));
+          localStorage.removeItem(LEGACY_PINNED_TABS_KEY);
+        }
+      } catch {
+        // A blocked or malformed store only loses the old pins.
+      }
+      return pinned.length ? new Set(pinned) : prev;
+    });
     setActiveTabId(
       (prev) => prev ?? tree.active_tab ?? tree.open_tabs[0] ?? null,
     );
@@ -1420,6 +1633,8 @@ export function WorkspacesPage() {
 
   useEffect(() => {
     const templateId = search.template;
+    // Cleared once the file opens, so the same template can start another file.
+    if (!templateId) handledTemplateRef.current = null;
     const template = templateId ? getStarterTemplate(templateId) : undefined;
     const tree = workspaceTreeQuery.data;
     const context = queryContextQuery.data;
@@ -1560,11 +1775,15 @@ export function WorkspacesPage() {
     }
   }, [queryResults]);
 
+  // The drag resizes the results of the group it started in.
+  const resizeSettersRef = useRef({ setResultsResized, setResultsHeight });
+  if (!dragRef.current) resizeSettersRef.current = { setResultsResized, setResultsHeight };
   useEffect(() => {
     const onMouseMove = (event: MouseEvent) => {
       if (!dragRef.current) return;
       const delta = dragRef.current.startY - event.clientY;
-      setResultsHeight(Math.max(180, dragRef.current.startHeight + delta));
+      resizeSettersRef.current.setResultsResized(true);
+      resizeSettersRef.current.setResultsHeight(Math.max(180, dragRef.current.startHeight + delta));
     };
     const onMouseUp = () => {
       dragRef.current = null;
@@ -1636,6 +1855,7 @@ export function WorkspacesPage() {
   const saveStateMutation = useMutation({
     mutationFn: (state: {
       open_tabs: string[];
+      pinned_tabs: string[];
       active_tab: string | null;
       sidebar_collapsed: boolean;
       assistant_collapsed: boolean;
@@ -1645,14 +1865,20 @@ export function WorkspacesPage() {
     }) => api.put<{ success: boolean }>("/workspaces/state", state),
   });
 
+  // Every group's tabs reopen next time, the focused group's first.
+  const allOpenTabsKey = [
+    ...new Set(groups.state.order.flatMap((id) => groups.state.slices[id]?.openTabIds ?? [])),
+  ].join("\u0000");
   useEffect(() => {
     if (!workspaceTreeQuery.data || !queryContextQuery.data) return;
+    const allOpenTabs = [...new Set([...openTabIds, ...(allOpenTabsKey ? allOpenTabsKey.split("\u0000") : [])])];
     if (stateSaveTimerRef.current) {
       window.clearTimeout(stateSaveTimerRef.current);
     }
     stateSaveTimerRef.current = window.setTimeout(() => {
       void saveStateMutation.mutateAsync({
-        open_tabs: openTabIds,
+        open_tabs: allOpenTabs,
+        pinned_tabs: allOpenTabs.filter((id) => pinnedTabIds.has(id)),
         active_tab: activeTabId,
         sidebar_collapsed: secondaryCollapsed,
         assistant_collapsed: collapsedToPersist(),
@@ -1670,9 +1896,11 @@ export function WorkspacesPage() {
     activeTab?.database,
     activeTab?.schema,
     activeTabId,
+    allOpenTabsKey,
     assistantOpen,
     collapsedToPersist,
     openTabIds,
+    pinnedTabIds,
     queryContextQuery.data,
     secondaryCollapsed,
     sessionRole,
@@ -1735,6 +1963,8 @@ export function WorkspacesPage() {
     database: string,
     schema: string,
     role: string,
+    /** "astro" when the person accepted an Astro suggestion (02g history). */
+    source: "person" | "astro" = "person",
   ) {
     if (tabs[id]?.readOnly) return false;
     if (conflictedFilesRef.current.has(id)) {
@@ -1750,6 +1980,7 @@ export function WorkspacesPage() {
         database,
         schema,
         role,
+        ...(source === "astro" ? { source } : {}),
       },
     );
     setTabs((prev) => ({
@@ -1961,10 +2192,13 @@ export function WorkspacesPage() {
       for (const id of entryIds) delete next[id];
       return next;
     });
-    setOpenTabIds((prev) => prev.filter((id) => !gone.has(id)));
-    if (activeTabId && gone.has(activeTabId)) {
-      setActiveTabId(openTabIds.find((id) => !gone.has(id)) ?? null);
-    }
+    // A deleted file leaves every group; each group then shows its next tab.
+    groupsUpdateAll("activeTabId", (id, owner) =>
+      id && gone.has(id)
+        ? (groups.state.slices[owner]?.openTabIds.find((tabId) => !gone.has(tabId)) ?? null)
+        : id,
+    );
+    groupsUpdateAll("openTabIds", (ids) => (ids.some((id) => gone.has(id)) ? ids.filter((id) => !gone.has(id)) : ids));
   }
 
   async function renameTabFile(
@@ -2055,6 +2289,7 @@ export function WorkspacesPage() {
   /** Runs every statement of the file one after another, stopping at the first failure. */
   /** Runs every statement in the file in order; `from` starts at a later one (Run from here). */
   async function runAll(from = 0) {
+    setPhoneRunAllOpen(true);
     if (!activeTab) return;
     const source = editorContentRef.current || activeTab.content;
     const statements = splitSqlStatements(source);
@@ -2122,6 +2357,16 @@ export function WorkspacesPage() {
     } finally {
       setRunProgress(null);
     }
+  }
+
+  /** Runs the plan (EXPLAIN) or the cost estimate (EXPLAIN COSTS) of the statement at the cursor. */
+  function explainStatement(prefix: "EXPLAIN" | "EXPLAIN COSTS") {
+    if (!activeTab) return;
+    const statement = getSqlForExecution(editorContentRef.current || activeTab.content)
+      .replace(/;\s*$/, "")
+      .trim();
+    if (!statement) return;
+    void runQuery(false, /^(explain|desc|describe)\b/i.test(statement) ? statement : `${prefix} ${statement}`);
   }
 
   async function runQuery(
@@ -2195,9 +2440,11 @@ export function WorkspacesPage() {
           sql,
           database: requestSnapshot.database,
           schema: requestSnapshot.schema,
-          max_rows: 500,
+          max_rows: maxRowsFor(rowLimit),
           file_id: requestSnapshot.tabId,
           confirm_destructive: confirmDestructive,
+          // Another group's role (02s): the server runs this request as it.
+          ...(groupRole && groupRole !== sessionRole ? { group_role: groupRole } : {}),
         },
         controller.signal,
       );
@@ -2462,9 +2709,11 @@ export function WorkspacesPage() {
     });
   }
 
-  async function approveProposedRewrite(runAfter = false) {
-    const rewrite = proposedRewrite;
-    if (!rewrite) return;
+  async function approveProposedRewrite(runAfter = false, only?: number[]) {
+    const proposal = proposedRewrite;
+    if (!proposal) return;
+    // Accepting some changes of the suggestion (02b) applies only those.
+    const rewrite = only ? { ...proposal, hunks: proposal.hunks.filter((_, index) => only.includes(index)) } : proposal;
     const tab = tabs[rewrite.tabId];
     if (!tab) {
       setProposedRewrite(null);
@@ -2492,6 +2741,7 @@ export function WorkspacesPage() {
         tab.database,
         tab.schema,
         sessionRole,
+        "astro",
       );
     } catch {
       toast.error(
@@ -2539,6 +2789,31 @@ export function WorkspacesPage() {
     setProposedRewrite(null);
   }
 
+  // 02b: the pending change of the file in view also shows in Astro's panel
+  // as a card; its Accept and Reject are the review bar's Accept all and Reject all.
+  const rewriteActionsRef = useRef({ accept: () => {}, reject: () => {} });
+  rewriteActionsRef.current = {
+    accept: () => void approveProposedRewrite(false),
+    reject: denyProposedRewrite,
+  };
+  const changeInView = proposedRewrite && activeTab && proposedRewrite.tabId === activeTab.id ? proposedRewrite : null;
+  const changeFileName = changeInView ? activeTab?.title ?? "" : "";
+  useEffect(() => {
+    if (!changeInView) {
+      setFileChange(null);
+      return;
+    }
+    const lines = reviewLines(changeInView);
+    setFileChange({
+      fileName: changeFileName,
+      added: lines.filter((line) => line.kind === "added").length,
+      removed: lines.filter((line) => line.kind === "removed").length,
+      onAccept: () => rewriteActionsRef.current.accept(),
+      onReject: () => rewriteActionsRef.current.reject(),
+    });
+  }, [changeInView, changeFileName, setFileChange]);
+  useEffect(() => () => setFileChange(null), [setFileChange]);
+
   async function flushTabSave(tabId: string | null) {
     if (!tabId) return;
     if (conflictedFilesRef.current.has(tabId)) return;
@@ -2576,6 +2851,93 @@ export function WorkspacesPage() {
   function activateTab(nextTabId: string) {
     void flushTabSave(activeTabId);
     setActiveTabId(nextTabId);
+  }
+
+  /** Files open in a group other than the focused one. */
+  function openInOtherGroups(): Set<string> {
+    return new Set(
+      groups.state.order
+        .filter((id) => id !== group)
+        .flatMap((id) => groups.state.slices[id]?.openTabIds ?? []),
+    );
+  }
+
+  /** A tab state for a file from the tree, until its content loads. */
+  function placeholderTab(entry: WorkspaceEntry): WorkspaceTabState {
+    return {
+      id: entry.id,
+      title: entry.name,
+      content: "",
+      savedContent: "",
+      database:
+        activeTab?.database ??
+        queryContextQuery.data?.defaults.database ??
+        queryContextQuery.data?.databases[0] ??
+        "",
+      schema: activeTab?.schema ?? queryContextQuery.data?.defaults.schema ?? "default",
+      role: sessionRole,
+      loaded: false,
+    };
+  }
+
+  /**
+   * Opens a file in a new group beside (row) or under (column) the focused one,
+   * or in the other group when there are two (02m Open to the side, 02s–02v).
+   */
+  function openInGroupBeside(fileId: string, direction: GroupDirection = "row", options: { before?: boolean; move?: boolean } = {}) {
+    if (!fileId || medium || compact) return;
+    void flushTabSave(activeTabId);
+    if (options.move) {
+      // The tab leaves this group; a group left empty closes.
+      const rest = openTabIds.filter((id) => id !== fileId);
+      if (!rest.length && groupOrder.length > 1) groups.close(group);
+      else {
+        setOpenTabIds(rest);
+        if (activeTabId === fileId) setActiveTabId(rest[Math.max(0, openTabIds.indexOf(fileId) - 1)] ?? rest[0] ?? null);
+      }
+      if (!rest.length && groupOrder.length === 1) return;
+    }
+    const other = groupOrder.find((id) => id !== group);
+    if (other) {
+      const slice = groups.state.slices[other];
+      groups.patch(other, {
+        openTabIds: slice.openTabIds.includes(fileId) ? slice.openTabIds : [...slice.openTabIds, fileId],
+        activeTabId: fileId,
+      });
+      groups.focus(other);
+      return;
+    }
+    groups.split(direction, newGroupSlice({ openTabIds: [fileId], activeTabId: fileId }), options.before);
+  }
+
+  /** The other group's tabs join the focused group, and the other group closes. */
+  function joinGroups() {
+    const other = groupOrder.find((id) => id !== group);
+    if (!other) return;
+    const theirs = groups.state.slices[other]?.openTabIds ?? [];
+    setOpenTabIds((prev) => [...new Set([...prev, ...theirs])]);
+    groups.close(other);
+  }
+
+  /** Closes a group and its tabs there; files open elsewhere stay open. */
+  function closeGroup(id: string = group) {
+    if (groupOrder.length < 2) return;
+    const closing = groups.state.slices[id]?.openTabIds ?? [];
+    for (const tabId of closing) void flushTabSave(tabId);
+    const kept = new Set(groupOrder.filter((other) => other !== id).flatMap((other) => groups.state.slices[other]?.openTabIds ?? []));
+    setTabs((prev) => {
+      const next = { ...prev };
+      for (const tabId of closing) if (!kept.has(tabId)) delete next[tabId];
+      return next;
+    });
+    groups.close(id);
+  }
+
+  /** Opens a file from the tree in the other group (02m). */
+  function openEntryToSide(entry: WorkspaceEntry) {
+    if (entry.entry_type !== "file" || !isEditableName(entry.name)) return;
+    setTabs((prev) => (prev[entry.id] ? prev : { ...prev, [entry.id]: placeholderTab(entry) }));
+    openInGroupBeside(entry.id, "row");
   }
 
   function openEntry(entry: WorkspaceEntry) {
@@ -2620,9 +2982,11 @@ export function WorkspacesPage() {
     const closing = new Set(ids);
     for (const id of ids) void flushTabSave(id);
     setOpenTabIds((prev) => prev.filter((tabId) => !closing.has(tabId)));
+    // A file still open in the other group keeps its contents.
+    const elsewhere = openInOtherGroups();
     setTabs((prev) => {
       const next = { ...prev };
-      for (const id of ids) delete next[id];
+      for (const id of ids) if (!elsewhere.has(id)) delete next[id];
       return next;
     });
     if (activeTabId && closing.has(activeTabId)) {
@@ -2651,6 +3015,46 @@ export function WorkspacesPage() {
       toast.success(`Saved a copy as ${response.entry.name}`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "The file could not be copied.");
+    }
+  }
+
+  /** Other workspaces the person can edit, for the tab menu's "Move to workspace". */
+  function moveTargetsFor(id: string): { id: string; name: string }[] {
+    const from = locateEntry(id)?.space;
+    if (!from || !canEditSpace(from)) return [];
+    const shared =
+      queryClient.getQueryData<{ spaces?: WorkspaceSpace[] }>(["workspace-spaces"])?.spaces?.filter(
+        (space) => space.kind === "shared" && canEditSpace(space),
+      ) ?? [];
+    return [personalSpace, ...shared]
+      .filter((space) => space.id !== from.id)
+      .map((space) => ({ id: space.id, name: space.kind === "personal" ? "My workspace" : space.name }));
+  }
+
+  /** Moves a saved file to another workspace; the tab follows the file. */
+  async function moveFileToSpace(id: string, spaceId: string) {
+    const tab = tabs[id];
+    const from = locateEntry(id)?.space;
+    if (tab && tab.content !== tab.savedContent) {
+      toast.error("Save the file before you move it");
+      return;
+    }
+    try {
+      const { entry, space } = await workspaceApi.moveToSpace(id, spaceId);
+      if (from) await refreshSpace(from);
+      await refreshSpace(space);
+      const wasPinned = pinnedTabIds.has(id);
+      groupsUpdateAll("openTabIds", (prev) => (prev.includes(id) ? prev.map((tabId) => (tabId === id ? entry.id : tabId)) : prev));
+      setTabs((prev) => {
+        const { [id]: moved, ...rest } = prev;
+        return moved ? { ...rest, [entry.id]: { ...moved, id: entry.id } } : rest;
+      });
+      groupsUpdateAll("activeTabId", (prev) => (prev === id ? entry.id : prev));
+      if (wasPinned)
+        setPinnedTabIds((prev) => new Set([...prev].map((tabId) => (tabId === id ? entry.id : tabId))));
+      toast.success(`Moved ${entry.name} to ${space.kind === "personal" ? "My workspace" : space.name}`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The file could not be moved.");
     }
   }
 
@@ -2688,11 +3092,12 @@ export function WorkspacesPage() {
   function closeTab(id: string) {
     void flushTabSave(id);
     setOpenTabIds((prev) => prev.filter((tabId) => tabId !== id));
-    setTabs((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
+    if (!openInOtherGroups().has(id))
+      setTabs((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     if (activeTabId === id) {
       const nextId = openTabIds.find((tabId) => tabId !== id) ?? null;
       setActiveTabId(nextId);
@@ -2714,6 +3119,7 @@ export function WorkspacesPage() {
 
   function startResultsResize(event: ReactMouseEvent<HTMLButtonElement>) {
     event.preventDefault();
+    restoreHeightRef.current = null;
     dragRef.current = {
       startY: event.clientY,
       startHeight: visibleResultsHeight,
@@ -2726,7 +3132,12 @@ export function WorkspacesPage() {
   const activeDirty = activeTab
     ? activeTab.content !== activeTab.savedContent
     : false;
-  const totalRows = queryResults?.reduce((sum, r) => sum + r.row_count, 0) ?? 0;
+  // With a search or filter on one result, the count is the rows still shown (02h).
+  const narrowed = Boolean(resultView.search.trim() || resultView.filters.size);
+  const totalRows =
+    narrowed && queryResults?.length === 1 && shownResult
+      ? shownResult.rows.length
+      : (queryResults?.reduce((sum, r) => sum + r.row_count, 0) ?? 0);
   const totalMs = queryResults?.reduce((sum, r) => sum + r.elapsed_ms, 0) ?? 0;
   const lastRun = activeTab ? lastExecutionByTab[activeTab.id] : undefined;
   const runFailed = lastRun?.execution.status === "error";
@@ -2756,7 +3167,9 @@ export function WorkspacesPage() {
           ...problem,
           title: problem.column_ref
             ? `Unknown column '${problem.column_ref.split(".").pop()}'`
-            : queryErrorMessages(failedResult)[0],
+            : problem.table_ref
+              ? `Unknown table '${problem.table_ref}'`
+              : queryErrorMessages(failedResult)[0],
           detail:
             columnSuggestion.suggestion && columnSuggestion.table
               ? `${columnSuggestion.table.split(".").pop()} has ${columnSuggestion.suggestion}${columnSuggestion.detail ? ` · ${columnSuggestion.detail}` : ""}`
@@ -2784,36 +3197,1377 @@ export function WorkspacesPage() {
           setTabs((prev) => ({ ...prev, [activeTab.id]: { ...prev[activeTab.id], content } }));
         }
       : null;
-  const resultsWhen = running
-    ? `Running · ${(elapsedMs / 1000).toFixed(1)} s`
-    : runProgress
-      ? `Running ${runProgress.current} of ${runProgress.total}`
-      : runFailed && activeResult
-        ? `Failed after ${Math.round(activeResult.elapsed_ms)} ms`
-        : queryResults
-          ? lastRunAt
-            ? `Ran ${formatHistoryTime(new Date(lastRunAt).toISOString()).replace(/^Just now$/, "just now")}`
-            : "From your last run"
-          : "";
+  // Query history, under the results or (during Run all) as their History tab.
+  useEffect(() => {
+    if (!runSteps && resultsPane === "history") setResultsPane("results");
+  }, [runSteps, resultsPane]);
+  const historyList = (
+      <QueryHistory
+        items={historyQuery.data?.items ?? []}
+        loading={historyQuery.isLoading}
+        fileName={
+          groups.state.order.length > 1 && !medium && !compact
+            ? (id) => (id ? (tabs[id]?.title ?? locateEntry(id)?.entry.name ?? null) : null)
+            : undefined
+        }
+        onLoadSql={(sql) => {
+          if (!activeTab) return;
+          editorContentRef.current = sql;
+          setTabs((prev) => ({
+            ...prev,
+            [activeTab.id]: {
+              ...prev[activeTab.id],
+              content: sql,
+            },
+          }));
+        }}
+        onReRun={(sql) => {
+          if (!activeTab) return;
+          editorContentRef.current = sql;
+          setTabs((prev) => ({
+            ...prev,
+            [activeTab.id]: {
+              ...prev[activeTab.id],
+              content: sql,
+            },
+          }));
+          void runQuery(false, sql);
+        }}
+      />
+  );
+  const runSummary = runSummaryText(runSteps, queryResults);
+  const resultsWhen = resultsWhenText({ running, runProgress, runSteps, elapsedMs, runFailed, activeResult, queryResults, lastRunAt });
+
+  // Medium (frame T3): the file drawer and its scrim cover the top bar too, so
+  // they render at the document root beside the 76 px rail.
+  const portalOnMedium = (node: React.ReactNode) => (medium ? createPortal(node, document.body) : node);
+
+  const reviewingRewrite = Boolean(proposedRewrite && activeTab && proposedRewrite.tabId === activeTab.id);
+  const failedView = failedResult ? (
+    <QueryErrorView
+      result={failedResult}
+      role={sessionRole}
+      queryId={failedResult.engine_query_ids?.[0] ?? failedResult.nova_execution_id ?? null}
+      problem={problem}
+      suggestion={columnSuggestion.suggestion}
+      table={columnSuggestion.table}
+      onReplace={replaceWithSuggestion}
+      onAskFix={() =>
+        askAboutWorkspaceQuery(
+          "Fix the last failed query. Propose a SQL rewrite for review; verify it only after I apply and run it.",
+          failedResult.original_sql,
+        )
+      }
+      context={
+        runSteps && selectedStep >= 0
+          ? failedStepContext(runSteps, selectedStep, onFail)
+          : undefined
+      }
+      onRunFrom={
+        runSteps && selectedStep >= 0 && !running
+          ? () => void runAll(selectedStep)
+          : undefined
+      }
+    />
+  ) : null;
+
+  // ── Editor groups (02s–02v) ─────────────────────────────────────
+  // The focused group's values, as its pane reads them.
+  const activeView = {
+    group,
+    groupRole,
+    openTabIds,
+    activeTabId,
+    lastRunAt,
+    resultsCollapsed,
+    runMenuHasSelection,
+    resultsTab,
+    resultsPane,
+    cursor,
+    runProgress,
+    runSteps,
+    queryResults,
+    activeResultIdx,
+    activeResult,
+    resultView,
+    filterRequest,
+    shownResult,
+    activeExplainPlan,
+    running,
+    elapsedMs,
+    activeTab,
+    viewingPast,
+    resultsMaximized,
+    visibleResultsHeight,
+    activeDirty,
+    totalRows,
+    totalMs,
+    lastRun,
+    runFailed,
+    failedResult,
+    selectedStep,
+    showStepWhileRunning,
+    startTimeNow,
+    problemMarker,
+    runSummary,
+    resultsWhen,
+    reviewingRewrite,
+    failedView,
+    setEditorGrid: (element: HTMLDivElement | null) => {
+      setEditorGrid(element);
+      groupHeights.refFor(group)(element);
+    },
+  };
+  type PaneView = typeof activeView;
+  const groupOrder = groups.state.order;
+  const groupsDirection = groups.state.direction;
+  // Two groups need room for both; a tablet or phone shows the focused group only.
+  const splitView = groupOrder.length > 1 && !medium && !compact;
+  /**
+   * The other group's pane, from its own slice. Pressing or focusing anything
+   * in it focuses that group first, so its controls act on it.
+   */
+  // One group runs as the session role again: a group's own role ends with the split.
+  const soleGroup = groupOrder.length === 1 ? groupOrder[0] : null;
+  const soleGroupRole = soleGroup ? groups.state.slices[soleGroup]?.role : null;
+  useEffect(() => {
+    if (soleGroup && soleGroupRole) groups.patch(soleGroup, { role: null });
+  }, [soleGroup, soleGroupRole, groups.patch]);
+  const paneViewFor = (id: string): PaneView => {
+    if (id === group) return activeView;
+    const g = groups.state.slices[id];
+    if (!g) return activeView;
+    const tab = g.activeTabId ? (tabs[g.activeTabId] ?? null) : null;
+    const result = g.queryResults?.[g.activeResultIdx] ?? null;
+    const failed = result && !result.success ? result : null;
+    const step = g.runSteps?.findIndex((item) => item.resultIndex === g.activeResultIdx) ?? -1;
+    const executed = tab ? lastExecutionByTab[tab.id] : undefined;
+    const failedRun = executed?.execution.status === "error";
+    const shown = applyView(result, g.resultView);
+    const narrowedRows = Boolean(g.resultView.search.trim() || g.resultView.filters.size);
+    return {
+      ...activeView,
+      group: id,
+      groupRole: g.role,
+      openTabIds: g.openTabIds,
+      activeTabId: g.activeTabId,
+      lastRunAt: g.lastRunAt,
+      resultsCollapsed: g.resultsCollapsed,
+      runMenuHasSelection: g.runMenuHasSelection,
+      resultsTab: g.resultsTab,
+      resultsPane: g.resultsPane,
+      cursor: g.cursor,
+      runProgress: g.runProgress,
+      runSteps: g.runSteps,
+      queryResults: g.queryResults,
+      activeResultIdx: g.activeResultIdx,
+      activeResult: result,
+      resultView: g.resultView,
+      filterRequest: null,
+      shownResult: shown,
+      activeExplainPlan: result ? explainPlanFromResult(result) : null,
+      running: g.running,
+      elapsedMs: g.elapsedMs,
+      activeTab: tab,
+      viewingPast: Boolean(pastVersion && g.activeTabId === pastVersion.entryId),
+      resultsMaximized: groups.refsFor(id).restoreHeight.current !== null,
+      visibleResultsHeight: visibleResultsHeightFor(g, groupHeights.heights[id] ?? 0, sideBySideGroups),
+      activeDirty: tab ? tab.content !== tab.savedContent : false,
+      totalRows:
+        narrowedRows && g.queryResults?.length === 1 && shown
+          ? shown.rows.length
+          : (g.queryResults?.reduce((sum, item) => sum + item.row_count, 0) ?? 0),
+      totalMs: g.queryResults?.reduce((sum, item) => sum + item.elapsed_ms, 0) ?? 0,
+      lastRun: executed,
+      runFailed: failedRun,
+      failedResult: failed,
+      selectedStep: step,
+      showStepWhileRunning: Boolean(g.runSteps && step >= 0 && result),
+      startTimeNow: (g.runSteps?.find((item) => item.state === "running")?.startedAt ?? 0) + g.elapsedMs,
+      problemMarker: null,
+      runSummary: runSummaryText(g.runSteps, g.queryResults),
+      resultsWhen: resultsWhenText({ ...g, runFailed: failedRun, activeResult: result }),
+      reviewingRewrite: Boolean(proposedRewrite && tab && proposedRewrite.tabId === tab.id),
+      failedView: failed ? (
+        <QueryErrorView
+          result={failed}
+          role={sessionRole}
+          queryId={failed.engine_query_ids?.[0] ?? failed.nova_execution_id ?? null}
+          problem={null}
+          suggestion={null}
+          table={null}
+          onReplace={null}
+          onAskFix={() => {}}
+        />
+      ) : null,
+      setEditorGrid: groupHeights.refFor(id),
+    };
+  };
+  // A group whose last tab closed goes away; the other group takes the space.
+  useEffect(() => {
+    if (groupOrder.length < 2) return;
+    const empty = groupOrder.find((id) => !groups.state.slices[id]?.openTabIds.length);
+    if (empty) groups.close(empty);
+  }, [groupOrder, groups.state.slices, groups.close]);
+  // The file tree marks each group's file A or B (02s).
+  const groupBadges = new Map<string, string>();
+  groupOrder.forEach((id, index) => {
+    const tabId = groups.state.slices[id]?.activeTabId;
+    if (tabId && !groupBadges.has(tabId)) groupBadges.set(tabId, index === 0 ? "A" : "B");
+  });
+  const editorGroupCommands: EditorGroupCommands = {
+    split: splitView,
+    direction: groupsDirection,
+    onSplit: (direction, id) => openInGroupBeside(id, direction),
+    onMoveToOtherGroup: (id) => openInGroupBeside(id, groupsDirection, { move: true }),
+    onJoinGroups: joinGroups,
+    onCloseGroup: () => closeGroup(),
+  };
+  // ⌘\ splits right, ⌘K ⌘\ splits down, ⌃⌘→ moves the tab to the other
+  // group and ⌘K W closes the group (the editor menu's shortcuts, 02v).
+  const groupKeysRef = useRef({ commands: editorGroupCommands, activeTabId, enabled: !medium && !compact });
+  groupKeysRef.current = { commands: editorGroupCommands, activeTabId, enabled: !medium && !compact };
+  useEffect(() => {
+    let chordAt = 0;
+    const onKey = (event: KeyboardEvent) => {
+      const { commands, activeTabId: tabId, enabled } = groupKeysRef.current;
+      if (!enabled || !tabId) return;
+      const mod = event.metaKey || event.ctrlKey;
+      const chord = Date.now() - chordAt < 1500;
+      const take = (run: () => void) => {
+        event.preventDefault();
+        event.stopPropagation();
+        chordAt = 0;
+        run();
+      };
+      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
+        chordAt = Date.now();
+        return;
+      }
+      if (mod && !event.shiftKey && !event.altKey && event.key === "\\")
+        take(() => commands.onSplit(chord ? "column" : "row", tabId));
+      else if (chord && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "w" && commands.split)
+        take(() => commands.onCloseGroup());
+      else if (event.metaKey && event.ctrlKey && event.key === "ArrowRight")
+        take(() => commands.onMoveToOtherGroup(tabId));
+      else if (event.key !== "Meta" && event.key !== "Control") chordAt = 0;
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  function focusGroup(id: string) {
+    if (id === group) return;
+    // The file being edited saves before the other group takes the focus.
+    if (activeTabId) void flushTabSave(activeTabId);
+    groups.focus(id);
+  }
+  const [groupsBox, setGroupsBox] = useState<HTMLDivElement | null>(null);
+  const [tabDrag, setTabDrag] = useState<TabDragOut | null>(null);
+  const groupsBoxSize = useElementSize(groupsBox);
+  const groupsSpan = groupsDirection === "row" ? groupsBoxSize.width : groupsBoxSize.height;
+  const groupPaneStyle = (id: string): CSSProperties => {
+    const share = groupOrder.indexOf(id) === 0 ? groups.state.ratio : 1 - groups.state.ratio;
+    return groupsDirection === "row"
+      ? { flex: `${share} 1 0px`, minWidth: Math.min(MIN_GROUP_SIZE, groupsSpan / 2) }
+      : { flex: `${share} 1 0px`, minHeight: 0 };
+  };
+  const groupSplitter = (
+    <GroupSplitter
+      direction={groupsDirection}
+      ratio={groups.state.ratio}
+      total={groupsSpan}
+      onRatio={groups.setRatio}
+    />
+  );
+  /** The editor of the focused group, where a dragged tab can be dropped (02u). */
+  const focusedEditorBox = () => {
+    const element = document.querySelector(`[data-editor-group="${group}"] [data-editor-body]`);
+    if (!element) return null;
+    const { left, top, width, height } = element.getBoundingClientRect();
+    return { left, top, width, height };
+  };
+  const tabDragBox = tabDrag ? focusedEditorBox() : null;
+  const tabDropOverlay =
+    tabDrag && tabDragBox && tabs[tabDrag.id] ? (
+      <TabDropOverlay box={tabDragBox} x={tabDrag.x} y={tabDrag.y} grab={tabDrag.grab} name={tabs[tabDrag.id].title} />
+    ) : null;
+  function dropTab(drag: TabDragOut) {
+    const box = focusedEditorBox();
+    const target = box ? dropTargetAt(box, drag.x, drag.y) : null;
+    if (!target) return;
+    if (target === "here") {
+      activateTab(drag.id);
+      return;
+    }
+    openInGroupBeside(drag.id, target === "left" || target === "right" ? "row" : "column", {
+      move: true,
+      before: target === "left" || target === "up",
+    });
+  }
+
+  const renderGroupPane = (v: PaneView) => {
+    const { openTabIds, activeTabId, lastRunAt, resultsCollapsed, runMenuHasSelection, resultsTab, resultsPane, runProgress, runSteps, queryResults, activeResultIdx, activeResult, resultView, filterRequest, shownResult, activeExplainPlan, running, elapsedMs, activeTab, viewingPast, resultsMaximized, visibleResultsHeight, activeDirty, totalRows, totalMs, lastRun, runFailed, failedResult, selectedStep, showStepWhileRunning, startTimeNow, problemMarker, runSummary, resultsWhen, reviewingRewrite, failedView, setEditorGrid } = v;
+    return (
+          <section
+          key={v.group}
+          data-editor-group={v.group}
+          aria-label={splitView ? `Editor group ${groupOrder.indexOf(v.group) + 1}` : undefined}
+          onPointerDownCapture={() => focusGroup(v.group)}
+          onFocusCapture={() => focusGroup(v.group)}
+          style={splitView ? groupPaneStyle(v.group) : undefined}
+          className="@container/editor flex min-h-0 min-w-0 flex-1 flex-col bg-surface"
+        >
+            {/* A tablet (T3) opens files from the drawer, without the tab row. */}
+            <div className={cn("flex h-9 shrink-0 items-center gap-0.5 border-b border-border bg-subtle px-1.5", medium && "hidden")}>
+              {!filePanelOpen ? (
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Expand file panel"
+                  aria-expanded={false}
+                  onClick={toggleFilePanel}
+                >
+                  <PanelLeft />
+                </Button>
+              ) : null}
+              <WorkspaceTabStrip
+                tabWidth={reviewingRewrite ? 128 : 150}
+                tabs={tabs}
+                openTabIds={openTabIds}
+                activeTabId={activeTabId}
+                onActivate={activateTab}
+                onClose={closeTab}
+                onCloseMany={closeTabs}
+                onCopyLink={copyFileLink}
+                onReorder={reorderTabs}
+                onRename={renameTabFile}
+                onNewFile={() => void createNewFile()}
+                onDuplicate={(id) => void duplicateFile(id)}
+                onReveal={revealFile}
+                pinnedIds={pinnedTabIds}
+                onTogglePin={togglePinnedTab}
+                moveTargets={moveTargetsFor}
+                onMoveToSpace={(id, spaceId) => void moveFileToSpace(id, spaceId)}
+                focused={v.group === group}
+                onDragOut={medium || compact ? undefined : setTabDrag}
+                onDropOut={dropTab}
+                groupCommands={medium || compact ? undefined : editorGroupCommands}
+              />
+            </div>
+
+            {activeTab && isNotebookName(activeTab.title) ? (
+              <NotebookEditor
+                key={activeTab.id}
+                notebookId={activeTab.id}
+                filePanelOpen={filePanelOpen}
+                onToggleFilePanel={toggleFilePanel}
+                onDeleted={closeDeletedTabs}
+              />
+            ) : activeTab ? (
+              <>
+                <div
+                  role="toolbar"
+                  aria-label="Editor toolbar"
+                  className={cn(
+                    "flex shrink-0 items-center",
+                    medium ? "h-14 gap-2 border-b border-border-subtle px-3" : "h-[38px] gap-1.5 pr-2 pl-2.5",
+                  )}
+                >
+                  {/* Medium (frame T3): Files sits in the top bar beside Search and Astro. */}
+                  {medium && topBarActions
+                    ? createPortal(
+                        <button
+                          type="button"
+                          aria-label="Files"
+                          aria-expanded={filePanelOpen}
+                          onClick={toggleFilePanel}
+                          className={cn(TAP_ICON, filePanelOpen && "bg-emphasis")}
+                        >
+                          <PanelLeft size={20} />
+                        </button>,
+                        topBarActions,
+                      )
+                    : null}
+                  {medium && !(running || runProgress) ? (
+                    <>
+                      <button type="button" onClick={() => runQuery()} className={cn(TAP_BUTTON, "bg-primary text-primary-foreground hover:bg-primary-hover")}>
+                        <Play size={18} />
+                        Run
+                      </button>
+                      <button type="button" onClick={() => void runAll()} className={cn(TAP_BUTTON, "border border-input bg-surface text-foreground hover:bg-subtle")}>
+                        <ListChecks size={18} />
+                        Run all
+                      </button>
+                    </>
+                  ) : (running || runProgress) && !runSteps ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        stopRunAllRef.current = true;
+                        abortRef.current?.abort();
+                      }}
+                    >
+                      <Square className="fill-status-danger text-status-danger" />
+                      Stop
+                    </Button>
+                  ) : (
+                    <div className="flex h-6 shrink-0 rounded-[7px] bg-primary text-primary-foreground">
+                      <button
+                        type="button"
+                        aria-label="Run"
+                        title="Run the selection, or the statement at the cursor (⌘↵)"
+                        // During Run all the toolbar keeps Run (02y); Cancel is in the results.
+                        disabled={Boolean(running || runProgress)}
+                        className="flex w-[30px] items-center justify-center rounded-l-[7px] outline-none hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                        onClick={() => runQuery()}
+                      >
+                        <Play className="size-3" />
+                      </button>
+                      <span aria-hidden className="w-px bg-primary-foreground/30" />
+                      <DropdownMenu
+                        onOpenChange={(open) => {
+                          if (open) setRunMenuHasSelection(!(activeSqlEditorInstance?.getSelection()?.isEmpty() ?? true));
+                        }}
+                      >
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label="More ways to run"
+                            disabled={Boolean(running || runProgress)}
+                            className="flex w-[22px] items-center justify-center rounded-r-[7px] outline-none hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                          >
+                            <ChevronDown className="size-3" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" alignOffset={-31} sideOffset={4} className="w-[252px]">
+                          <DropdownMenuItem onSelect={() => runQuery()}>
+                            <Play className="size-3.5" />
+                            Run statement
+                            <DropdownMenuShortcut>⌘↵</DropdownMenuShortcut>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => void runAll()}>
+                            <Play className="size-3.5" />
+                            Run all
+                            <DropdownMenuShortcut>⇧⌘↵</DropdownMenuShortcut>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem disabled={!runMenuHasSelection} onSelect={() => runQuery()}>
+                            <TextCursorInput className="size-3.5" />
+                            Run selection
+                            <DropdownMenuShortcut>⌥↵</DropdownMenuShortcut>
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem onSelect={() => explainStatement("EXPLAIN")}>
+                            <ListTree className="size-3.5" />
+                            Explain plan
+                            <DropdownMenuShortcut>⌘E</DropdownMenuShortcut>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => explainStatement("EXPLAIN COSTS")}>
+                            <Gauge className="size-3.5" />
+                            Estimate cost
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuLabel>Row limit</DropdownMenuLabel>
+                          {ROW_LIMITS.map((limit) => (
+                            <DropdownMenuItem
+                              key={limit ?? "none"}
+                              role="menuitemradio"
+                              aria-checked={rowLimit === limit}
+                              onSelect={() => setRowLimit(limit)}
+                            >
+                              <span aria-hidden className="size-3.5 shrink-0" />
+                              <span className="flex-1">{rowLimitLabel(limit)}</span>
+                              {limit === null ? (
+                                <DropdownMenuShortcut>Up to {SERVER_ROW_CEILING.toLocaleString("en-US")}</DropdownMenuShortcut>
+                              ) : null}
+                              {rowLimit === limit ? <Check className="size-3.5 text-lake" /> : null}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  )}
+                  {medium ? null : compactPanel ? (
+                  // ws_astro groupContext: one sparkle asks Astro; Format SQL is ⇧⌥F.
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="Ask Astro about this query"
+                    title="Ask Astro about the selection or this file"
+                    onClick={attachEditorSelectionToAssistant}
+                  >
+                    <Sparkle />
+                  </Button>
+                  ) : (<>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="Ask Astro about this query"
+                    title="Ask Astro about the selection or this file"
+                    onClick={attachEditorSelectionToAssistant}
+                  >
+                    <MessageSquare />
+                  </Button>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="Format SQL"
+                    title="Format SQL (⇧⌥F)"
+                    onClick={() => {
+                      activeSqlEditorInstance
+                        ?.getAction("editor.action.formatDocument")
+                        ?.run();
+                    }}
+                  >
+                    <WandSparkles />
+                  </Button>
+                  </>)}
+                  <span className="truncate type-caption text-muted-foreground">
+                    {activeTab.readOnly
+                      ? "View only"
+                      : running
+                        ? `Running as ${(v.groupRole ?? sessionRole) || "your role"}`
+                        : activeDirty || reviewingRewrite
+                          ? "Unsaved changes"
+                          : null}
+                    {!activeTab.readOnly && !running && !activeDirty && !reviewingRewrite ? (
+                      <SavedWhen
+                        at={workspaceTreeQuery.data?.entries.find((entry) => entry.id === activeTab.id)?.updated_at}
+                      />
+                    ) : null}
+                  </span>
+                  <span className="flex-1" />
+                  {/*
+                    The role this group runs as. With one group it mirrors the
+                    session role from the top bar, and switching it here switches
+                    it everywhere. With two groups (02s) each group picks its own
+                    role from the user's roles; the server runs that group's
+                    queries as it and refuses a role the user no longer holds.
+                  */}
+                  {medium ? null : (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={`Active role: ${(v.groupRole ?? sessionRole) || "No role"}`}
+                        title="The role this query runs as"
+                        className="flex h-[26px] shrink-0 items-center gap-[5px] rounded-[7px] border border-border bg-surface pr-1.5 pl-2 outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <span aria-hidden className="size-1.5 rounded-full bg-status-success" />
+                        <span className="type-caption text-ink-secondary">
+                          {(v.groupRole ?? sessionRole) || "No role"}
+                        </span>
+                        <ChevronDown aria-hidden className="size-[11px] text-muted-foreground" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" sideOffset={6} className="w-56">
+                      {groupOrder.length > 1 ? (
+                        <RoleMenuItems
+                          active={v.groupRole ?? sessionRole}
+                          onSelect={(role) =>
+                            groups.patch(v.group, { role: role === sessionRole ? null : role })
+                          }
+                        />
+                      ) : (
+                        <RoleMenuItems />
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  )}
+                  <DatabaseSchemaSelector
+                    touch={medium}
+                    databases={queryContextQuery.data?.databases ?? NO_DATABASES}
+                    selectedDatabase={activeTab.database}
+                    schemas={
+                      activeTab.database
+                        ? (schemasByDatabase[activeTab.database] ?? NO_SCHEMAS)
+                        : NO_SCHEMAS
+                    }
+                    selectedSchema={activeTab.schema}
+                    onSelectDatabase={selectDatabase}
+                    onSelectSchema={selectSchema}
+                    role={sessionRole}
+                    short={compactPanel}
+                  />
+                  {medium || compactPanel ? null : (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button size="icon-sm" variant="ghost" aria-label="File menu">
+                        <Ellipsis />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" alignOffset={3} sideOffset={5} className="w-[230px]">
+                      <DropdownMenuItem
+                        onSelect={() =>
+                          activeSqlEditorInstance
+                            ?.getAction("editor.action.formatDocument")
+                            ?.run()
+                        }
+                      >
+                        <WandSparkles className="size-3.5" />
+                        Format SQL
+                        <DropdownMenuShortcut>⇧⌥F</DropdownMenuShortcut>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          activeSqlEditorInstance?.focus();
+                          activeSqlEditorInstance
+                            ?.getAction("editor.action.commentLine")
+                            ?.run();
+                        }}
+                      >
+                        <Code className="size-3.5" />
+                        Toggle comment
+                        <DropdownMenuShortcut>⌘/</DropdownMenuShortcut>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          activeSqlEditorInstance?.focus();
+                          activeSqlEditorInstance
+                            ?.getAction("editor.action.startFindReplaceAction")
+                            ?.run();
+                        }}
+                      >
+                        <Search className="size-3.5" />
+                        Find and replace
+                        <DropdownMenuShortcut>⌘F</DropdownMenuShortcut>
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        disabled={!activeTab.content.trim()}
+                        onSelect={() => void saveAsTask(activeTab.id)}
+                      >
+                        <Workflow className="size-3.5" />
+                        Save as task
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => copyFileLink(activeTab.id)}>
+                        <Link className="size-3.5" />
+                        Copy link
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onSelect={() => downloadSql(activeTab.title, activeTab.content)}
+                      >
+                        <Download className="size-3.5" />
+                        Download .sql
+                      </DropdownMenuItem>
+                      {(() => {
+                        const located = locateEntry(activeTab.id);
+                        return located && canEditSpace(located.space) ? (
+                          <DropdownMenuItem
+                            onSelect={() => explorer.open({ kind: "move", ...located })}
+                          >
+                            <FolderClosed className="size-3.5" />
+                            Move to…
+                          </DropdownMenuItem>
+                        ) : null;
+                      })()}
+                      <DropdownMenuSeparator />
+                      {historyClosed ? (
+                        <DropdownMenuItem onSelect={() => setHistoryClosed(false)}>
+                          <History className="size-3.5" />
+                          Show query history
+                        </DropdownMenuItem>
+                      ) : null}
+                      <DropdownMenuItem onSelect={() => setEditorSettingsOpen(true)}>
+                        <Settings className="size-3.5" />
+                        Editor settings
+                      </DropdownMenuItem>
+                      {(() => {
+                        const located = locateEntry(activeTab.id);
+                        return located && canEditSpace(located.space) ? (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onSelect={() => explorer.open({ kind: "delete", ...located })}
+                            >
+                              <Trash2 className="size-3.5" />
+                              Delete file
+                            </DropdownMenuItem>
+                          </>
+                        ) : null;
+                      })()}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  )}
+                </div>
+
+                <div
+                  ref={setEditorGrid}
+                  className="flex min-h-0 flex-1 flex-col overflow-hidden"
+                >
+                  {viewingPast && pastVersion ? (
+                    <VersionBar
+                      past={pastVersion}
+                      canRestore={canEditSpace(locateEntry(pastVersion.entryId)?.space ?? personalSpace)}
+                      restoring={restoringVersion}
+                      onBack={() => setPastVersion(null)}
+                      onRestore={() => void restorePastVersion(pastVersion)}
+                    />
+                  ) : null}
+                  {/* A tablet keeps 300 px of code over the results (T3). */}
+                  <div data-editor-body className={cn("overflow-hidden", medium ? "h-[300px] shrink-0" : "min-h-0 flex-1")}>
+                    {viewingPast && pastVersion ? (
+                      <VersionDiff past={pastVersion} />
+                    ) : (
+                    <MonacoSqlEditor
+                      key={activeTab.id}
+                      value={activeTab.content}
+                      readOnly={activeTab.readOnly}
+                      database={activeTab.database}
+                      schema={activeTab.schema}
+                      role={sessionRole}
+                      onCursorChange={groups.field(v.group, "cursor")[1]}
+                      active={v.group === group}
+                      problem={problemMarker}
+                      stepMarks={runSteps}
+                      onChange={(value) => {
+                        const content = value ?? "";
+                        editorContentRef.current = content;
+                        setTabs((prev) => ({
+                          ...prev,
+                          [activeTab.id]: {
+                            ...prev[activeTab.id],
+                            content,
+                          },
+                        }));
+                      }}
+                      onRun={() => runQuery()}
+                      onRunAll={() => void runAll()}
+                      onExplain={() => explainStatement("EXPLAIN")}
+                      onAttachSelection={attachEditorSelectionToAssistant}
+                      proposedRewrite={
+                        proposedRewrite && proposedRewrite.tabId === activeTab.id
+                          ? proposedRewrite
+                          : null
+                      }
+                      onApproveRewrite={(hunks) => void approveProposedRewrite(false, hunks)}
+                      onDenyRewrite={denyProposedRewrite}
+                    />
+                    )}
+                  </div>
+
+                  <section
+                    aria-label="Results"
+                    style={
+                      resultsCollapsed || medium
+                        ? undefined
+                        : ({
+                            height: `${visibleResultsHeight}px`,
+                          } satisfies CSSProperties)
+                    }
+                    className={cn(
+                      "relative flex flex-col overflow-hidden border-t border-border",
+                      medium ? "min-h-0 flex-1 pt-4" : "shrink-0",
+                      // A past version (02g) is read only and has no run: the diff takes the height.
+                      viewingPast && "hidden",
+                      isResizingResults
+                        ? "transition-none"
+                        : "transition-[height] duration-200 ease-in-out",
+                    )}
+                  >
+                    {medium ? (
+                      // The tablet's grip (T3): a 40 × 4 bar in the 16 px band over the results.
+                      <span aria-hidden className="absolute inset-x-0 top-0 flex h-4 items-center justify-center">
+                        <span className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+                      </span>
+                    ) : null}
+                    {!resultsCollapsed && !medium && (
+                      <button
+                        type="button"
+                        aria-label="Resize results panel"
+                        className="absolute inset-x-0 -top-px z-20 h-1.5 cursor-row-resize hover:bg-lake/30"
+                        onMouseDown={startResultsResize}
+                      />
+                    )}
+                    <div
+                      role="tablist"
+                      aria-label="Results panel"
+                      className="flex h-8 shrink-0 items-stretch gap-[18px] border-b border-border px-3"
+                    >
+                      <PanelTab
+                        active={resultsPane === "results" && (!runSteps || resultsTab !== "chart")}
+                        onClick={() => {
+                          setResultsPane("results");
+                          if (runSteps) setResultsTab("results");
+                          setResultsCollapsed(false);
+                        }}
+                      >
+                        Results
+                      </PanelTab>
+                      {runSteps ? (
+                        <>
+                          <PanelTab
+                            active={resultsPane === "history"}
+                            onClick={() => {
+                              setResultsPane("history");
+                              setResultsCollapsed(false);
+                            }}
+                          >
+                            History
+                          </PanelTab>
+                          <PanelTab
+                            active={resultsPane === "results" && resultsTab === "chart"}
+                            onClick={() => {
+                              setResultsPane("results");
+                              setResultsTab("chart");
+                              setResultsCollapsed(false);
+                            }}
+                          >
+                            Chart
+                          </PanelTab>
+                        </>
+                      ) : splitView && resultsPane !== "details" ? null : (
+                        // Two groups (02s, 02v) keep only Results; a single group
+                        // also offers Query details.
+                        <PanelTab
+                          active={resultsPane === "details"}
+                          onClick={() => {
+                            setResultsPane("details");
+                            setResultsCollapsed(false);
+                          }}
+                        >
+                          Query details
+                        </PanelTab>
+                      )}
+                      <span className="flex-1" />
+                      {running && runProgress && runSteps ? (
+                        // Run all (02y): which query of how many, and a Cancel that
+                        // counts the running statement's seconds.
+                        <span role="status" className="flex items-center gap-1.5 self-center type-caption text-foreground tabular-nums">
+                          <LoaderCircle aria-hidden className="size-3.5 animate-spin text-lake motion-reduce:animate-none" />
+                          {resultsWhen}
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className="ml-1.5"
+                            onClick={() => {
+                              stopRunAllRef.current = true;
+                              abortRef.current?.abort();
+                            }}
+                          >
+                            <X />
+                            Cancel {Math.floor(elapsedMs / 1000)}s
+                          </Button>
+                        </span>
+                      ) : runSteps && !running && !runProgress && runSummary ? (
+                        // A finished Run all (02z): totals and Export, which saves every result.
+                        <span className="flex items-center gap-1.5 self-center">
+                          <span className="type-caption text-ink-secondary tabular-nums">{runSummary}</span>
+                          <Button size="sm" variant="ghost" onClick={exportToExcel}>
+                            <Download />
+                            Export
+                          </Button>
+                        </span>
+                      ) : resultsWhen ? (
+                        <span
+                          role={running || runProgress ? "status" : undefined}
+                          className={cn(
+                            "self-center truncate type-caption tabular-nums",
+                            running || runProgress
+                              ? "text-lake"
+                              : runFailed
+                                ? "text-status-danger"
+                                : "text-muted-foreground",
+                          )}
+                        >
+                          {reviewingRewrite && queryResults && !running ? "From your last run" : resultsWhen}
+                          {/* Collapsed (02v): how many rows wait under the header. */}
+                          {resultsCollapsed && activeResult?.success && !running && !runSteps
+                            ? ` · ${activeResult.row_count.toLocaleString("en-US")} ${activeResult.row_count === 1 ? "row" : "rows"}`
+                            : null}
+                        </span>
+                      ) : null}
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        className="self-center"
+                        aria-label={resultsCollapsed ? "Expand results" : "Collapse results"}
+                        aria-expanded={!resultsCollapsed}
+                        onClick={() => setResultsCollapsed((prev) => !prev)}
+                      >
+                        {resultsCollapsed ? <ChevronUp /> : <Minus />}
+                      </Button>
+                    </div>
+                    {!resultsCollapsed && resultsPane === "history" && (
+                      <div className="min-h-0 flex-1 overflow-y-auto">{historyList}</div>
+                    )}
+                    {!resultsCollapsed && resultsPane === "details" && (
+                      <QueryDetails
+                        result={activeResult}
+                        role={sessionRole}
+                        executionId={lastRun?.execution.executionId ?? null}
+                        startedAt={
+                          lastRunAt !== null
+                            ? lastRunAt - (activeResult?.total_ms ?? activeResult?.elapsed_ms ?? 0)
+                            : null
+                        }
+                        onAsk={() =>
+                          askAboutWorkspaceQuery(
+                            "Explain how the last query ran and how it could run faster.",
+                            activeResult?.original_sql,
+                          )
+                        }
+                      />
+                    )}
+                    {!resultsCollapsed && resultsPane === "results" && (
+                      <div className="flex min-h-0 flex-1 flex-col">
+                        {runSteps ? (
+                          <RunAllStrip
+                            steps={runSteps}
+                            results={queryResults ?? []}
+                            selected={Math.max(0, selectedStep)}
+                            now={startTimeNow}
+                            onSelect={(step) => {
+                              const index = runSteps[step]?.resultIndex;
+                              if (index !== null && index !== undefined) setActiveResultIdx(index);
+                            }}
+                          />
+                        ) : null}
+                        <div
+                          className={cn(
+                            "flex h-9 shrink-0 items-center gap-1.5 pr-2.5 pl-3",
+                            ((failedResult && (queryResults?.length === 1 || runSteps)) ||
+                              (running && (!showStepWhileRunning || runSteps))) &&
+                              "hidden",
+                          )}
+                        >
+                          <div
+                            role="radiogroup"
+                            aria-label="Show results as"
+                            className="flex h-[26px] items-center gap-0.5 rounded-[7px] bg-muted p-0.5"
+                          >
+                            {(["results", "chart"] as const).map((view) => (
+                              <button
+                                key={view}
+                                type="button"
+                                role="radio"
+                                aria-checked={resultsTab === view}
+                                onClick={() => setResultsTab(view)}
+                                className={cn(
+                                  "flex h-[22px] items-center rounded-sm px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                  resultsTab === view
+                                    ? "bg-surface type-caption-medium text-foreground shadow-[0_1px_2px_rgb(24_24_27/0.08)]"
+                                    : "type-caption text-ink-secondary hover:text-foreground",
+                                )}
+                              >
+                                {view === "results" ? "Table" : "Chart"}
+                              </button>
+                            ))}
+                          </div>
+                          {activeResult?.columns.length &&
+                          (resultView.filters.size > 0 || resultsTab === "chart") ? (
+                            <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-border" />
+                          ) : null}
+                          {activeResult?.columns.length &&
+                          (resultView.filters.size > 0 || resultsTab === "chart") ? (
+                            <FilterChips
+                              result={activeResult}
+                              view={resultView}
+                              onRemove={(column) =>
+                                setResultView((current) => {
+                                  const filters = new Map(current.filters);
+                                  filters.delete(column);
+                                  return { ...current, filters };
+                                })
+                              }
+                              onAdd={(anchor) => setFilterRequest({ column: null, anchor })}
+                            />
+                          ) : null}
+                          {queryResults && queryResults.length > 1 && !runSteps ? (
+                            <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
+                              {queryResults.map((result, idx) => (
+                                <button
+                                  key={idx}
+                                  type="button"
+                                  aria-pressed={activeResultIdx === idx}
+                                  onClick={() => setActiveResultIdx(idx)}
+                                  className={cn(
+                                    "flex h-[22px] shrink-0 items-center gap-1 rounded-sm px-2 type-caption outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                    activeResultIdx === idx
+                                      ? "bg-selected text-foreground"
+                                      : "text-ink-secondary hover:bg-muted",
+                                  )}
+                                >
+                                  {!result.success ? (
+                                    <span
+                                      aria-label="Failed"
+                                      className="size-1.5 rounded-full bg-status-danger"
+                                    />
+                                  ) : null}
+                                  Result {idx + 1}
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                          {activeExplainPlan !== null ? (
+                            <span className="rounded-xs bg-selected px-1.5 type-caption text-lake">
+                              Explain
+                            </span>
+                          ) : null}
+                          <span className="flex-1" />
+                          {activeResult?.columns.length && resultsTab === "results" ? (
+                            <>
+                              <ResultSearch
+                                value={resultView.search}
+                                onChange={(search) => setResultView((current) => ({ ...current, search }))}
+                              />
+                              <ColumnsMenu
+                                columns={activeResult.columns}
+                                hidden={resultView.hidden}
+                                onChange={(hidden) => setResultView((current) => ({ ...current, hidden }))}
+                              />
+                            </>
+                          ) : null}
+                          {queryResults && queryResults.length > 0 ? (
+                            <span className="flex shrink-0 items-center gap-1.5 type-caption tabular-nums">
+                              {queryResults.length > 1 ? (
+                                <>
+                                  <span className="text-ink-secondary">
+                                    {queryResults.length} statements
+                                  </span>
+                                  <span className="text-muted-foreground">·</span>
+                                </>
+                              ) : null}
+                              <span className="text-ink-secondary">
+                                {totalRows.toLocaleString()}{" "}
+                                {totalRows === 1 ? "row" : "rows"}
+                              </span>
+                              <span className="text-muted-foreground">·</span>
+                              <span className="text-ink-secondary">
+                                {totalMs.toFixed(0)} ms
+                              </span>
+                              {queryResults.length === 1 && resultsTab !== "chart" ? <TimeSplit result={activeResult} /> : null}
+                            </span>
+                          ) : null}
+                          {activeResult?.columns.length && resultsTab === "chart" ? (
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label="Download chart as image"
+                              title="Download chart as image"
+                              onClick={() => void downloadChartImage(activeTab?.title ?? "chart")}
+                            >
+                              <ImageDown />
+                            </Button>
+                          ) : null}
+                          {activeResult?.columns.length ? (
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label="Download results"
+                              title="Download as Excel"
+                              onClick={exportToExcel}
+                            >
+                              <Download />
+                            </Button>
+                          ) : null}
+                          {activeResult?.columns.length && resultsTab === "chart" ? (
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label={resultsMaximized ? "Restore results size" : "Maximize results"}
+                              aria-pressed={resultsMaximized}
+                              onClick={toggleResultsMaximized}
+                            >
+                              {resultsMaximized ? <Minimize2 /> : <Maximize2 />}
+                            </Button>
+                          ) : null}
+                        </div>
+                        {reviewingRewrite && activeResult?.success && resultsTab === "results" ? (
+                          // Frame 02b: the grid still shows the query as it was before the suggestion.
+                          <div className="shrink-0 px-3 pb-2">
+                            <Alert variant="info">
+                              <Info aria-hidden />
+                              <AlertDescription>
+                                These results are from the original query. Accept the changes, then run to refresh them.
+                              </AlertDescription>
+                            </Alert>
+                          </div>
+                        ) : null}
+                        <div className="min-h-0 flex-1 overflow-auto">
+                          {runSteps && activeResult && selectedStep >= 0 && !failedResult && resultsTab === "results" && activeExplainPlan === null ? (
+                            <StepCaption step={runSteps[selectedStep]} result={activeResult} />
+                          ) : null}
+                          {running && !showStepWhileRunning ? (
+                            <RunningResults
+                              role={v.groupRole ?? sessionRole}
+                              current={runProgress?.current ?? 1}
+                              total={runProgress?.total ?? 1}
+                              onCancel={() => {
+                                stopRunAllRef.current = true;
+                                abortRef.current?.abort();
+                              }}
+                              onBackground={() => setResultsCollapsed(true)}
+                            />
+                          ) : failedResult ? (
+                            failedView
+                          ) : resultsTab === "chart" ? (
+                            <ChartVisualization fileId={activeTabId} queryResult={shownResult} sourceResult={activeResult} plotHeight={resultsMaximized ? undefined : 352} />
+                          ) : activeExplainPlan !== null ? (
+                            <div className="p-3">
+                              <ExplainTreeView planText={activeExplainPlan} />
+                            </div>
+                          ) : (
+                            <QueryResults
+                              fileId={activeTabId}
+                              queryResult={shownResult}
+                              // Stacked groups (02v) leave the value strip out for height.
+                              distribution={!runSteps && !reviewingRewrite && !(splitView && groupsDirection === "column")}
+                              narrow={splitView && groupsDirection === "row"}
+                              hiddenColumns={resultView.hidden}
+                              onHideColumn={(column) =>
+                                setResultView((current) => ({
+                                  ...current,
+                                  hidden: new Set([...current.hidden, column]),
+                                }))
+                              }
+                              onFilterColumn={(column, anchor) => setFilterRequest({ column, anchor })}
+                              onChartColumn={() => setResultsTab("chart")}
+                            />
+                          )}
+                          {activeResult?.columns.length ? (
+                            <FilterValuesPopover
+                              result={activeResult}
+                              request={filterRequest}
+                              view={resultView}
+                              onClose={() => setFilterRequest(null)}
+                              onApply={(column, kept) =>
+                                setResultView((current) => {
+                                  const filters = new Map(current.filters);
+                                  if (kept) filters.set(column, kept);
+                                  else filters.delete(column);
+                                  return { ...current, filters };
+                                })
+                              }
+                            />
+                          ) : null}
+                        </div>
+                        {runSteps ? (
+                          <RunAllSummary
+                            steps={runSteps}
+                            results={queryResults ?? []}
+                            onFail={onFail}
+                            onFailChange={setOnFail}
+                          />
+                        ) : null}
+                      </div>
+                    )}
+                  </section>
+
+                  {splitView ? null : historySection}
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center">
+                <span className="type-title-section text-foreground">No file open</span>
+                <span className="type-caption text-muted-foreground">
+                  Open a file from the workspace panel, or add a SQL file to start querying.
+                </span>
+                <div className="mt-2 flex gap-1.5">
+                  <Button size="sm" onClick={() => void createNewFile(explorer.place)}>
+                    <Plus />
+                    SQL file
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => void createNewNotebook(explorer.place)}>
+                    <Plus />
+                    Notebook
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {splitView ? null : renderStatus(v)}
+          </section>
+    );
+  };
+
+  // The right of the status bar (frames 02, 02h, 02s–02z): each part its own
+  // caption with a dot between. "Spaces 2" belongs to the one-group editor
+  // beside the full app sidebar; the ws_astro frames leave it out.
+  const statusParts = (v: PaneView, groupsLabel?: string) => {
+    const { viewingPast, reviewingRewrite, cursor, problemMarker, running, runProgress, runSteps, elapsedMs } = v;
+    if (viewingPast) return ["Viewing a past version", "Read only"];
+    const parts = groupsLabel ? [groupsLabel] : [];
+    if (reviewingRewrite) return [...parts, "Reviewing Astro changes", "SQL"];
+    parts.push(`Ln ${cursor.line}, Col ${cursor.column}`);
+    if (problemMarker) parts.push("1 problem");
+    if (running && runProgress && runSteps) return [...parts, `Running ${runProgress.current} of ${runProgress.total}`, "SQL"];
+    parts.push("SQL");
+    if (running) return [...parts, `Running ${(elapsedMs / 1000).toFixed(1)} s`];
+    if (!groupsLabel && !compactPanel) parts.push("Spaces 2");
+    return parts;
+  };
+  const renderStatus = (v: PaneView, groupsLabel?: string) => {
+    const { activeTab } = v;
+    return activeTab && !isNotebookName(activeTab.title) && !medium ? (
+              <div
+                role="status"
+                aria-label="Editor status"
+                className="flex h-7 shrink-0 items-center gap-1 border-t border-border bg-subtle px-1.5"
+              >
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={filePanelOpen ? "Collapse file panel" : "Expand file panel"}
+                  aria-expanded={filePanelOpen}
+                  onClick={toggleFilePanel}
+                >
+                  <PanelLeft />
+                </Button>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={resultsCollapsed ? "Show results" : "Hide results"}
+                  aria-expanded={!resultsCollapsed}
+                  onClick={() => setResultsCollapsed((prev) => !prev)}
+                >
+                  <PanelBottom />
+                </Button>
+                <span className="flex-1" />
+                <span className="flex min-w-0 items-center gap-1 truncate type-caption text-muted-foreground tabular-nums">
+                  {statusParts(v, groupsLabel).map((part, index) => (
+                    <Fragment key={index}>
+                      {index ? <span aria-hidden>·</span> : null}
+                      <span className="truncate">{part}</span>
+                    </Fragment>
+                  ))}
+                </span>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Keyboard shortcuts"
+                  title="Keyboard shortcuts"
+                  onClick={() => setShortcutsOpen(true)}
+                >
+                  <Keyboard />
+                </Button>
+              </div>
+            ) : null;
+  };
+
+  // The File menu reopens it, so it closes only where that menu shows.
+  const canCloseHistory = !medium && !compactPanel;
+  const historySection = historyClosed && canCloseHistory ? null : (
+  <section
+    aria-label="Query history"
+    className={cn("flex shrink-0 flex-col border-t border-border", (medium || runSteps || reviewingRewrite) && "hidden")}
+  >
+    <div className="flex h-8 shrink-0 items-stretch gap-[18px] border-b border-border px-3">
+      <PanelTab active onClick={() => setHistoryCollapsed(false)}>
+        Query history
+      </PanelTab>
+      <span className="flex-1" />
+      <div
+        role="radiogroup"
+        aria-label="Query history scope"
+        className="flex h-[26px] items-center gap-0.5 self-center rounded-[7px] bg-muted p-0.5"
+      >
+        {(["file", "all"] as const).map((scope) => (
+          <button
+            key={scope}
+            type="button"
+            role="radio"
+            aria-checked={historyFilter === scope}
+            onClick={() => {
+              setHistoryFilter(scope);
+              setHistoryCollapsed(false);
+            }}
+            className={cn(
+              "flex h-[22px] items-center rounded-sm px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              historyFilter === scope
+                ? "bg-surface type-caption-medium text-foreground shadow-[0_1px_2px_rgb(24_24_27/0.08)]"
+                : "type-caption text-ink-secondary hover:text-foreground",
+            )}
+          >
+            {scope === "file" ? (splitView ? "Current file" : "This file") : "All files"}
+          </button>
+        ))}
+      </div>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        className="self-center"
+        aria-label={historyCollapsed ? "Expand query history" : "Collapse query history"}
+        aria-expanded={!historyCollapsed}
+        onClick={() => setHistoryCollapsed((prev) => !prev)}
+      >
+        {historyCollapsed ? <Plus /> : <Minus />}
+      </Button>
+      {canCloseHistory ? (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          className="-ml-[14px] self-center"
+          aria-label="Close query history"
+          onClick={() => setHistoryClosed(true)}
+        >
+          <X />
+        </Button>
+      ) : null}
+    </div>
+    {historyCollapsed ? null : (
+      <div className="max-h-[84px] overflow-y-auto">
+        {historyList}
+      </div>
+    )}
+  </section>
+  );
 
   return (
     <div data-layout="fixed" className="flex h-full min-h-0 flex-col">
+      {compact && phoneRunAllOpen && runSteps && activeTab ? (
+        <PhoneRunAllResults
+          title={activeTab.title}
+          source={editorContentRef.current || activeTab.content}
+          steps={runSteps}
+          results={queryResults ?? []}
+          selected={selectedStep}
+          running={running}
+          onFail={onFail}
+          onFailChange={setOnFail}
+          onSelect={(step) => {
+            const index = runSteps[step]?.resultIndex;
+            if (index !== null && index !== undefined) setActiveResultIdx(index);
+          }}
+          onBack={() => setPhoneRunAllOpen(false)}
+          onRunAgain={() => void runAll()}
+          onDownload={activeResult?.columns.length ? exportToExcel : null}
+          errorView={failedView}
+        />
+      ) : null}
       <div
         ref={setWorkspaceBody}
         className="@container relative flex min-h-0 flex-1 overflow-hidden"
       >
         {filePanelOpen ? (
+          portalOnMedium(
           <aside
             aria-label="Workspace panel"
             className={cn(
-              "flex w-[244px] shrink-0 flex-col overflow-hidden border-r border-border bg-subtle",
-              filePanelOverlay &&
+              medium
+                ? "fixed top-2 bottom-4 left-[84px] z-50 flex w-[320px] max-w-[calc(100vw-92px)] flex-col gap-1 overflow-hidden rounded-[16px] border border-border bg-surface px-2.5 py-2 shadow-[8px_0_32px_rgb(24_24_27/0.16)]"
+                : cn("flex shrink-0 flex-col overflow-hidden border-r border-border bg-subtle", compactPanel ? "w-[220px]" : "w-[244px]"),
+              filePanelOverlay && !medium &&
                 "absolute inset-y-0 left-0 z-30 max-w-[calc(100cqw-1rem)] shadow-[0_8px_24px_rgb(24_24_27/0.1)]",
             )}
             onKeyDown={(event) => {
               if (filePanelOverlay && event.key === "Escape") {
                 setOverlayPanelOpen(false);
               }
+            }}
+            // A swipe to the left closes the tablet drawer (T3).
+            onTouchStart={(event) => {
+              swipeStartRef.current = event.touches[0]?.clientX ?? null;
+            }}
+            onTouchEnd={(event) => {
+              const start = swipeStartRef.current;
+              swipeStartRef.current = null;
+              const end = event.changedTouches[0]?.clientX;
+              if (medium && start !== null && end !== undefined && start - end > 60) setOverlayPanelOpen(false);
             }}
           >
             <WorkspaceExplorer
@@ -2823,12 +4577,19 @@ export function WorkspacesPage() {
               onSearchChange={setWorkspaceSearch}
               collapsed={filesCollapsed}
               onCollapsedChange={setFilesCollapsed}
+              touch={medium}
+              compact={compactPanel}
+              onClose={() => setOverlayPanelOpen(false)}
               addNew={
                 <NewItemButton
+                  touch={medium}
                   controller={explorer}
                   onSqlFile={(place) => void createNewFile(place)}
                   onNotebook={(place) => void createNewNotebook(place)}
                   onUpload={(place, files) => void uploadToPlace(place, files)}
+                  onTemplate={(template) =>
+                    void navigate({ to: "/workspaces", search: { template } })
+                  }
                 />
               }
               activeEntryId={activeTabId}
@@ -2853,8 +4614,15 @@ export function WorkspacesPage() {
                     : prev,
                 )
               }
-              onOpenFile={openEntry}
+              onOpenToSide={medium || compact ? undefined : (entry) => openEntryToSide(entry)}
+              groupBadges={splitView ? groupBadges : undefined}
+              onOpenFile={(entry) => {
+                openEntry(entry);
+                // On a tablet the drawer closes once a file opens (T3).
+                if (medium) setOverlayPanelOpen(false);
+              }}
             />
+            {medium ? null : (
             <section
               aria-label="Database explorer"
               className={cn(
@@ -2862,7 +4630,8 @@ export function WorkspacesPage() {
                 !databasesCollapsed && "flex-1",
               )}
             >
-              <div className="flex h-6 shrink-0 items-center gap-1 pl-1">
+              {/* No switcher in this header: it hugs the 22 px icon buttons (kit wsPanel). */}
+              <div className="flex h-[22px] shrink-0 items-center gap-1 pl-1">
                 <h2 className="min-w-0 flex-1 truncate type-title-section text-foreground">
                   Database explorer
                 </h2>
@@ -2887,6 +4656,7 @@ export function WorkspacesPage() {
                 >
                   <RefreshCw className={cn(refreshing && "animate-spin")} />
                 </Button>
+                {compactPanel ? null : (
                 <Button
                   size="icon-sm"
                   variant="ghost"
@@ -2900,9 +4670,11 @@ export function WorkspacesPage() {
                 >
                   {databasesCollapsed ? <Plus /> : <Minus />}
                 </Button>
+                )}
               </div>
-              {databasesCollapsed ? null : (
+              {databasesCollapsed && !compactPanel ? null : (
                 <>
+                  {compactPanel ? null : (
                   <div className="flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-input bg-surface px-2 focus-within:border-lake focus-within:ring-[3px] focus-within:ring-lake/20">
                     <Search
                       aria-hidden
@@ -2916,6 +4688,7 @@ export function WorkspacesPage() {
                       className="min-w-0 flex-1 bg-transparent type-body text-foreground outline-none placeholder:text-muted-foreground"
                     />
                   </div>
+                  )}
                   <div className="min-h-0 flex-1 overflow-y-auto">
                     <DatabaseExplorer
                       databases={filteredDatabases}
@@ -2934,785 +4707,50 @@ export function WorkspacesPage() {
                 </>
               )}
             </section>
-          </aside>
+            )}
+          </aside>,
+          )
         ) : null}
 
-        {filePanelOverlay && filePanelOpen && (
-          <button
-            type="button"
-            aria-label="Close file panel"
-            className="absolute inset-0 z-20 bg-foreground/10"
-            onClick={() => setOverlayPanelOpen(false)}
-          />
-        )}
-
-        <section className="@container/editor flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
-          <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border bg-subtle px-1.5">
-            {!filePanelOpen ? (
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Expand file panel"
-                aria-expanded={false}
-                onClick={toggleFilePanel}
-              >
-                <PanelLeft />
-              </Button>
-            ) : null}
-            <WorkspaceTabStrip
-              tabs={tabs}
-              openTabIds={openTabIds}
-              activeTabId={activeTabId}
-              onActivate={activateTab}
-              onClose={closeTab}
-              onCloseMany={closeTabs}
-              onCopyLink={copyFileLink}
-              onReorder={reorderTabs}
-              onRename={renameTabFile}
-              onNewFile={() => void createNewFile()}
-              onDuplicate={(id) => void duplicateFile(id)}
-              onReveal={revealFile}
-              pinnedIds={pinnedTabIds}
-              onTogglePin={togglePinnedTab}
-            />
-          </div>
-
-          {activeTab && isNotebookName(activeTab.title) ? (
-            <NotebookEditor
-              key={activeTab.id}
-              notebookId={activeTab.id}
-              filePanelOpen={filePanelOpen}
-              onToggleFilePanel={toggleFilePanel}
-              onDeleted={closeDeletedTabs}
-            />
-          ) : activeTab ? (
-            <>
-              <div
-                role="toolbar"
-                aria-label="Editor toolbar"
-                className="flex h-[38px] shrink-0 items-center gap-1.5 pr-2 pl-2.5"
-              >
-                {running || runProgress ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      stopRunAllRef.current = true;
-                      abortRef.current?.abort();
-                    }}
-                  >
-                    <Square className="fill-status-danger text-status-danger" />
-                    Stop
-                  </Button>
-                ) : (
-                  <div className="flex h-6 shrink-0 overflow-hidden rounded-[7px] bg-primary text-primary-foreground">
-                    <button
-                      type="button"
-                      aria-label="Run"
-                      title="Run the selection, or the statement at the cursor (⌘↵)"
-                      className="flex w-[30px] items-center justify-center outline-none hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                      onClick={() => runQuery()}
-                    >
-                      <Play className="size-3" />
-                    </button>
-                    <span aria-hidden className="w-px bg-primary-foreground/30" />
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button
-                          type="button"
-                          aria-label="More ways to run"
-                          className="flex w-[22px] items-center justify-center outline-none hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                        >
-                          <ChevronDown className="size-3" />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" alignOffset={-31} sideOffset={4} className="w-[252px]">
-                        <DropdownMenuItem onSelect={() => runQuery()}>
-                          <Play className="size-3.5" />
-                          Run statement
-                          <DropdownMenuShortcut>⌘↵</DropdownMenuShortcut>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => void runAll()}>
-                          <ListOrdered className="size-3.5" />
-                          Run all
-                          <DropdownMenuShortcut>⇧⌘↵</DropdownMenuShortcut>
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                )}
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="Ask Astro about this query"
-                  title="Ask Astro about the selection or this file"
-                  onClick={attachEditorSelectionToAssistant}
-                >
-                  <MessageSquare />
-                </Button>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="Format SQL"
-                  title="Format SQL (⇧⌘F)"
-                  onClick={() => {
-                    activeSqlEditorInstance
-                      ?.getAction("editor.action.formatDocument")
-                      ?.run();
-                  }}
-                >
-                  <WandSparkles />
-                </Button>
-                <span className="truncate type-caption text-muted-foreground">
-                  {activeTab.readOnly
-                    ? "View only"
-                    : running
-                      ? `Running as ${sessionRole || "your role"}`
-                      : activeDirty
-                        ? "Unsaved changes"
-                        : "Saved"}
-                </span>
-                <span className="flex-1" />
-                {/*
-                  The session role, mirrored from the top bar. It is the single
-                  role the engine executes under, so switching it here switches
-                  it everywhere; a tab never overrides it.
-                */}
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={`Active role: ${sessionRole || "No role"}`}
-                      title="The role this query runs as"
-                      className="flex h-[26px] shrink-0 items-center gap-[5px] rounded-[7px] border border-border bg-surface pr-1.5 pl-2 outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <span aria-hidden className="size-1.5 rounded-full bg-status-success" />
-                      <span className="type-caption text-ink-secondary">
-                        {sessionRole || "No role"}
-                      </span>
-                      <ChevronDown aria-hidden className="size-[11px] text-muted-foreground" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" sideOffset={6} className="w-56">
-                    <RoleMenuItems />
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <DatabaseSchemaSelector
-                  databases={queryContextQuery.data?.databases ?? NO_DATABASES}
-                  selectedDatabase={activeTab.database}
-                  schemas={
-                    activeTab.database
-                      ? (schemasByDatabase[activeTab.database] ?? NO_SCHEMAS)
-                      : NO_SCHEMAS
-                  }
-                  selectedSchema={activeTab.schema}
-                  onSelectDatabase={selectDatabase}
-                  onSelectSchema={selectSchema}
-                  role={sessionRole}
-                />
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button size="icon-sm" variant="ghost" aria-label="File menu">
-                      <Ellipsis />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" sideOffset={6} className="w-[230px]">
-                    <DropdownMenuItem
-                      onSelect={() =>
-                        activeSqlEditorInstance
-                          ?.getAction("editor.action.formatDocument")
-                          ?.run()
-                      }
-                    >
-                      <WandSparkles className="size-3.5" />
-                      Format SQL
-                      <DropdownMenuShortcut>⇧⌘F</DropdownMenuShortcut>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        activeSqlEditorInstance?.focus();
-                        activeSqlEditorInstance
-                          ?.getAction("editor.action.commentLine")
-                          ?.run();
-                      }}
-                    >
-                      <Code className="size-3.5" />
-                      Toggle comment
-                      <DropdownMenuShortcut>⌘/</DropdownMenuShortcut>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        activeSqlEditorInstance?.focus();
-                        activeSqlEditorInstance
-                          ?.getAction("editor.action.startFindReplaceAction")
-                          ?.run();
-                      }}
-                    >
-                      <Search className="size-3.5" />
-                      Find and replace
-                      <DropdownMenuShortcut>⌘F</DropdownMenuShortcut>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      disabled={!activeTab.content.trim()}
-                      onSelect={() => void saveAsTask(activeTab.id)}
-                    >
-                      <Workflow className="size-3.5" />
-                      Save as task
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => copyFileLink(activeTab.id)}>
-                      <Link className="size-3.5" />
-                      Copy link
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() => downloadSql(activeTab.title, activeTab.content)}
-                    >
-                      <Download className="size-3.5" />
-                      Download .sql
-                    </DropdownMenuItem>
-                    {(() => {
-                      const located = locateEntry(activeTab.id);
-                      return located && canEditSpace(located.space) ? (
-                        <DropdownMenuItem
-                          onSelect={() => explorer.open({ kind: "move", ...located })}
-                        >
-                          <FolderClosed className="size-3.5" />
-                          Move to…
-                        </DropdownMenuItem>
-                      ) : null;
-                    })()}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => setEditorSettingsOpen(true)}>
-                      <Settings className="size-3.5" />
-                      Editor settings
-                    </DropdownMenuItem>
-                    {(() => {
-                      const located = locateEntry(activeTab.id);
-                      return located && canEditSpace(located.space) ? (
-                        <>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onSelect={() => explorer.open({ kind: "delete", ...located })}
-                          >
-                            <Trash2 className="size-3.5" />
-                            Delete file
-                          </DropdownMenuItem>
-                        </>
-                      ) : null;
-                    })()}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-
-              <div
-                ref={setEditorGrid}
-                className="flex min-h-0 flex-1 flex-col overflow-hidden"
-              >
-                {viewingPast && pastVersion ? (
-                  <VersionBar
-                    past={pastVersion}
-                    canRestore={canEditSpace(locateEntry(pastVersion.entryId)?.space ?? personalSpace)}
-                    restoring={restoringVersion}
-                    onBack={() => setPastVersion(null)}
-                    onRestore={() => void restorePastVersion(pastVersion)}
-                  />
-                ) : null}
-                <div className="min-h-0 flex-1 overflow-hidden">
-                  {viewingPast && pastVersion ? (
-                    <VersionDiff past={pastVersion} />
-                  ) : (
-                  <MonacoSqlEditor
-                    key={activeTab.id}
-                    value={activeTab.content}
-                    readOnly={activeTab.readOnly}
-                    database={activeTab.database}
-                    schema={activeTab.schema}
-                    role={sessionRole}
-                    onCursorChange={setCursor}
-                    problem={problemMarker}
-                    stepMarks={runSteps}
-                    onChange={(value) => {
-                      const content = value ?? "";
-                      editorContentRef.current = content;
-                      setTabs((prev) => ({
-                        ...prev,
-                        [activeTab.id]: {
-                          ...prev[activeTab.id],
-                          content,
-                        },
-                      }));
-                    }}
-                    onRun={() => runQuery()}
-                    onRunAll={() => void runAll()}
-                    onAttachSelection={attachEditorSelectionToAssistant}
-                    proposedRewrite={
-                      proposedRewrite && proposedRewrite.tabId === activeTab.id
-                        ? proposedRewrite
-                        : null
-                    }
-                    onApproveRewrite={() => void approveProposedRewrite()}
-                    onApproveAndRunRewrite={() =>
-                      void approveProposedRewrite(true)
-                    }
-                    onDenyRewrite={denyProposedRewrite}
-                  />
-                  )}
-                </div>
-
-                <section
-                  aria-label="Results"
-                  style={
-                    resultsCollapsed
-                      ? undefined
-                      : ({
-                          height: `${visibleResultsHeight}px`,
-                        } satisfies CSSProperties)
-                  }
-                  className={cn(
-                    "relative flex shrink-0 flex-col overflow-hidden border-t border-border",
-                    isResizingResults
-                      ? "transition-none"
-                      : "transition-[height] duration-200 ease-in-out",
-                  )}
-                >
-                  {!resultsCollapsed && (
-                    <button
-                      type="button"
-                      aria-label="Resize results panel"
-                      className="absolute inset-x-0 -top-px z-20 h-1.5 cursor-row-resize hover:bg-lake/30"
-                      onMouseDown={startResultsResize}
-                    />
-                  )}
-                  <div
-                    role="tablist"
-                    aria-label="Results panel"
-                    className="flex h-8 shrink-0 items-stretch gap-[18px] border-b border-border px-3"
-                  >
-                    <PanelTab
-                      active={resultsPane === "results"}
-                      onClick={() => {
-                        setResultsPane("results");
-                        setResultsCollapsed(false);
-                      }}
-                    >
-                      Results
-                    </PanelTab>
-                    <PanelTab
-                      active={resultsPane === "details"}
-                      onClick={() => {
-                        setResultsPane("details");
-                        setResultsCollapsed(false);
-                      }}
-                    >
-                      Query details
-                    </PanelTab>
-                    <span className="flex-1" />
-                    {resultsWhen ? (
-                      <span
-                        role={running || runProgress ? "status" : undefined}
-                        className={cn(
-                          "self-center truncate type-caption tabular-nums",
-                          running || runProgress
-                            ? "text-lake"
-                            : runFailed
-                              ? "text-status-danger"
-                              : "text-muted-foreground",
-                        )}
-                      >
-                        {resultsWhen}
-                      </span>
-                    ) : null}
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      className="self-center"
-                      aria-label={resultsCollapsed ? "Expand results" : "Collapse results"}
-                      aria-expanded={!resultsCollapsed}
-                      onClick={() => setResultsCollapsed((prev) => !prev)}
-                    >
-                      {resultsCollapsed ? <Plus /> : <Minus />}
-                    </Button>
-                  </div>
-                  {!resultsCollapsed && resultsPane === "details" && (
-                    <QueryDetails
-                      result={activeResult}
-                      role={sessionRole}
-                      executionId={lastRun?.execution.executionId ?? null}
-                      startedAt={
-                        lastRunAt !== null
-                          ? lastRunAt - (activeResult?.total_ms ?? activeResult?.elapsed_ms ?? 0)
-                          : null
-                      }
-                      onAsk={() =>
-                        askAboutWorkspaceQuery(
-                          "Explain how the last query ran and how it could run faster.",
-                          activeResult?.original_sql,
-                        )
-                      }
-                    />
-                  )}
-                  {!resultsCollapsed && resultsPane === "results" && (
-                    <div className="flex min-h-0 flex-1 flex-col">
-                      {runSteps ? (
-                        <RunAllStrip
-                          steps={runSteps}
-                          results={queryResults ?? []}
-                          selected={Math.max(0, selectedStep)}
-                          now={startTimeNow}
-                          onSelect={(step) => {
-                            const index = runSteps[step]?.resultIndex;
-                            if (index !== null && index !== undefined) setActiveResultIdx(index);
-                          }}
-                        />
-                      ) : null}
-                      <div
-                        className={cn(
-                          "flex h-9 shrink-0 items-center gap-1.5 pr-2.5 pl-3",
-                          ((failedResult && (queryResults?.length === 1 || runSteps)) ||
-                            (running && !showStepWhileRunning)) &&
-                            "hidden",
-                        )}
-                      >
-                        <div
-                          role="radiogroup"
-                          aria-label="Show results as"
-                          className="flex h-[26px] items-center gap-0.5 rounded-[7px] bg-muted p-0.5"
-                        >
-                          {(["results", "chart"] as const).map((view) => (
-                            <button
-                              key={view}
-                              type="button"
-                              role="radio"
-                              aria-checked={resultsTab === view}
-                              onClick={() => setResultsTab(view)}
-                              className={cn(
-                                "flex h-[22px] items-center rounded-sm px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                resultsTab === view
-                                  ? "bg-surface type-caption-medium text-foreground shadow-[0_1px_2px_rgb(24_24_27/0.08)]"
-                                  : "type-caption text-ink-secondary hover:text-foreground",
-                              )}
-                            >
-                              {view === "results" ? "Table" : "Chart"}
-                            </button>
-                          ))}
-                        </div>
-                        {activeResult?.columns.length &&
-                        (resultView.filters.size > 0 || resultsTab === "chart") ? (
-                          <FilterChips
-                            result={activeResult}
-                            view={resultView}
-                            onRemove={(column) =>
-                              setResultView((current) => {
-                                const filters = new Map(current.filters);
-                                filters.delete(column);
-                                return { ...current, filters };
-                              })
-                            }
-                            onAdd={(anchor) => setFilterRequest({ column: null, anchor })}
-                          />
-                        ) : null}
-                        {queryResults && queryResults.length > 1 && !runSteps ? (
-                          <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
-                            {queryResults.map((result, idx) => (
-                              <button
-                                key={idx}
-                                type="button"
-                                aria-pressed={activeResultIdx === idx}
-                                onClick={() => setActiveResultIdx(idx)}
-                                className={cn(
-                                  "flex h-[22px] shrink-0 items-center gap-1 rounded-sm px-2 type-caption outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                  activeResultIdx === idx
-                                    ? "bg-selected text-foreground"
-                                    : "text-ink-secondary hover:bg-muted",
-                                )}
-                              >
-                                {!result.success ? (
-                                  <span
-                                    aria-label="Failed"
-                                    className="size-1.5 rounded-full bg-status-danger"
-                                  />
-                                ) : null}
-                                Result {idx + 1}
-                              </button>
-                            ))}
-                          </div>
-                        ) : null}
-                        {activeExplainPlan !== null ? (
-                          <span className="rounded-xs bg-selected px-1.5 type-caption text-lake">
-                            Explain
-                          </span>
-                        ) : null}
-                        <span className="flex-1" />
-                        {activeResult?.columns.length && resultsTab === "results" ? (
-                          <>
-                            <ResultSearch
-                              value={resultView.search}
-                              onChange={(search) => setResultView((current) => ({ ...current, search }))}
-                            />
-                            <ColumnsMenu
-                              columns={activeResult.columns}
-                              hidden={resultView.hidden}
-                              onChange={(hidden) => setResultView((current) => ({ ...current, hidden }))}
-                            />
-                          </>
-                        ) : null}
-                        {queryResults && queryResults.length > 0 ? (
-                          <span className="flex shrink-0 items-center gap-1.5 type-caption tabular-nums">
-                            {queryResults.length > 1 ? (
-                              <>
-                                <span className="text-ink-secondary">
-                                  {queryResults.length} statements
-                                </span>
-                                <span className="text-muted-foreground">·</span>
-                              </>
-                            ) : null}
-                            <span className="text-ink-secondary">
-                              {totalRows.toLocaleString()}{" "}
-                              {totalRows === 1 ? "row" : "rows"}
-                            </span>
-                            <span className="text-muted-foreground">·</span>
-                            <span className="text-ink-secondary">
-                              {totalMs.toFixed(0)} ms
-                            </span>
-                            {queryResults.length === 1 ? <TimeSplit result={activeResult} /> : null}
-                          </span>
-                        ) : null}
-                        {activeResult?.columns.length ? (
-                          <Button
-                            type="button"
-                            size="icon-sm"
-                            variant="ghost"
-                            aria-label="Download results"
-                            title="Download as Excel"
-                            onClick={exportToExcel}
-                          >
-                            <Download />
-                          </Button>
-                        ) : null}
-                      </div>
-                      <div className="min-h-0 flex-1 overflow-auto">
-                        {runSteps && activeResult && selectedStep >= 0 && !failedResult && resultsTab === "results" && activeExplainPlan === null ? (
-                          <StepCaption step={runSteps[selectedStep]} result={activeResult} />
-                        ) : null}
-                        {running && !showStepWhileRunning ? (
-                          <RunningResults
-                            current={runProgress?.current ?? 1}
-                            total={runProgress?.total ?? 1}
-                            onCancel={() => {
-                              stopRunAllRef.current = true;
-                              abortRef.current?.abort();
-                            }}
-                            onBackground={() => setResultsCollapsed(true)}
-                          />
-                        ) : failedResult ? (
-                          <QueryErrorView
-                            result={failedResult}
-                            role={sessionRole}
-                            queryId={failedResult.engine_query_ids?.[0] ?? failedResult.nova_execution_id ?? null}
-                            problem={problem}
-                            suggestion={columnSuggestion.suggestion}
-                            table={columnSuggestion.table}
-                            onReplace={replaceWithSuggestion}
-                            onAskFix={() =>
-                              askAboutWorkspaceQuery(
-                                "Fix the last failed query. Propose a SQL rewrite for review; verify it only after I apply and run it.",
-                                failedResult.original_sql,
-                              )
-                            }
-                            context={
-                              runSteps && selectedStep >= 0
-                                ? failedStepContext(runSteps, selectedStep, onFail)
-                                : undefined
-                            }
-                            onRunFrom={
-                              runSteps && selectedStep >= 0 && !running
-                                ? () => void runAll(selectedStep)
-                                : undefined
-                            }
-                          />
-                        ) : resultsTab === "chart" ? (
-                          <ChartVisualization queryResult={shownResult} />
-                        ) : activeExplainPlan !== null ? (
-                          <div className="p-3">
-                            <ExplainTreeView planText={activeExplainPlan} />
-                          </div>
-                        ) : (
-                          <QueryResults
-                            queryResult={shownResult}
-                            hiddenColumns={resultView.hidden}
-                            onHideColumn={(column) =>
-                              setResultView((current) => ({
-                                ...current,
-                                hidden: new Set([...current.hidden, column]),
-                              }))
-                            }
-                            onFilterColumn={(column, anchor) => setFilterRequest({ column, anchor })}
-                            onChartColumn={() => setResultsTab("chart")}
-                          />
-                        )}
-                        {activeResult?.columns.length ? (
-                          <FilterValuesPopover
-                            result={activeResult}
-                            request={filterRequest}
-                            view={resultView}
-                            onClose={() => setFilterRequest(null)}
-                            onApply={(column, kept) =>
-                              setResultView((current) => {
-                                const filters = new Map(current.filters);
-                                if (kept) filters.set(column, kept);
-                                else filters.delete(column);
-                                return { ...current, filters };
-                              })
-                            }
-                          />
-                        ) : null}
-                      </div>
-                      {runSteps ? (
-                        <RunAllSummary
-                          steps={runSteps}
-                          results={queryResults ?? []}
-                          onFail={onFail}
-                          onFailChange={setOnFail}
-                        />
-                      ) : null}
-                    </div>
-                  )}
-                </section>
-
-                <section
-                  aria-label="Query history"
-                  className="flex shrink-0 flex-col border-t border-border"
-                >
-                  <div className="flex h-8 shrink-0 items-stretch gap-[18px] border-b border-border px-3">
-                    <PanelTab active onClick={() => setHistoryCollapsed(false)}>
-                      Query history
-                    </PanelTab>
-                    <span className="flex-1" />
-                    <div
-                      role="radiogroup"
-                      aria-label="Query history scope"
-                      className="flex h-[26px] items-center gap-0.5 self-center rounded-[7px] bg-muted p-0.5"
-                    >
-                      {(["file", "all"] as const).map((scope) => (
-                        <button
-                          key={scope}
-                          type="button"
-                          role="radio"
-                          aria-checked={historyFilter === scope}
-                          onClick={() => {
-                            setHistoryFilter(scope);
-                            setHistoryCollapsed(false);
-                          }}
-                          className={cn(
-                            "flex h-[22px] items-center rounded-sm px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                            historyFilter === scope
-                              ? "bg-surface type-caption-medium text-foreground shadow-[0_1px_2px_rgb(24_24_27/0.08)]"
-                              : "type-caption text-ink-secondary hover:text-foreground",
-                          )}
-                        >
-                          {scope === "file" ? "This file" : "All files"}
-                        </button>
-                      ))}
-                    </div>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      className="self-center"
-                      aria-label={historyCollapsed ? "Expand query history" : "Collapse query history"}
-                      aria-expanded={!historyCollapsed}
-                      onClick={() => setHistoryCollapsed((prev) => !prev)}
-                    >
-                      {historyCollapsed ? <Plus /> : <Minus />}
-                    </Button>
-                  </div>
-                  {historyCollapsed ? null : (
-                    <div className="max-h-[84px] overflow-y-auto">
-                      <QueryHistory
-                        items={historyQuery.data?.items ?? []}
-                        loading={historyQuery.isLoading}
-                        onLoadSql={(sql) => {
-                          if (!activeTab) return;
-                          editorContentRef.current = sql;
-                          setTabs((prev) => ({
-                            ...prev,
-                            [activeTab.id]: {
-                              ...prev[activeTab.id],
-                              content: sql,
-                            },
-                          }));
-                        }}
-                        onReRun={(sql) => {
-                          if (!activeTab) return;
-                          editorContentRef.current = sql;
-                          setTabs((prev) => ({
-                            ...prev,
-                            [activeTab.id]: {
-                              ...prev[activeTab.id],
-                              content: sql,
-                            },
-                          }));
-                          void runQuery(false, sql);
-                        }}
-                      />
-                    </div>
-                  )}
-                </section>
-              </div>
-            </>
-          ) : (
-            <div className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center">
-              <span className="type-title-section text-foreground">No file open</span>
-              <span className="type-caption text-muted-foreground">
-                Open a file from the workspace panel, or add a SQL file to start querying.
-              </span>
-              <div className="mt-2 flex gap-1.5">
-                <Button size="sm" onClick={() => void createNewFile(explorer.place)}>
-                  <Plus />
-                  SQL file
-                </Button>
-                <Button size="sm" variant="secondary" onClick={() => void createNewNotebook(explorer.place)}>
-                  <Plus />
-                  Notebook
-                </Button>
-              </div>
-            </div>
+        {filePanelOverlay && filePanelOpen &&
+          portalOnMedium(
+            <button
+              type="button"
+              aria-label="Close file panel"
+              className={cn(
+                medium ? "fixed inset-y-0 right-0 left-[76px] z-40 bg-[rgb(24_24_27/0.28)]" : "absolute inset-0 z-20 bg-foreground/10",
+              )}
+              onClick={() => setOverlayPanelOpen(false)}
+            />,
           )}
 
-          {activeTab && !isNotebookName(activeTab.title) ? (
+        {splitView ? (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
             <div
-              role="status"
-              aria-label="Editor status"
-              className="flex h-7 shrink-0 items-center gap-1 border-t border-border bg-subtle px-1.5"
+              ref={setGroupsBox}
+              data-groups-direction={groupsDirection}
+              className={cn("relative flex min-h-0 flex-1", groupsDirection === "row" ? "flex-row" : "flex-col")}
             >
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={filePanelOpen ? "Collapse file panel" : "Expand file panel"}
-                aria-expanded={filePanelOpen}
-                onClick={toggleFilePanel}
-              >
-                <PanelLeft />
-              </Button>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={resultsCollapsed ? "Show results" : "Hide results"}
-                aria-expanded={!resultsCollapsed}
-                onClick={() => setResultsCollapsed((prev) => !prev)}
-              >
-                <PanelBottom />
-              </Button>
-              <span className="flex-1" />
-              <span className="truncate pr-1.5 type-caption text-muted-foreground tabular-nums">
-                {viewingPast ? "Viewing a past version · Read only" : `Ln ${cursor.line}, Col ${cursor.column}`}
-                {!viewingPast && problemMarker ? " · 1 problem" : ""}
-                {running || viewingPast ? "" : " · SQL · Spaces 2"}
-                {running ? ` · SQL · Running ${(elapsedMs / 1000).toFixed(1)} s` : ""}
-              </span>
+              {groupOrder.map((id, index) => (
+                <Fragment key={id}>
+                  {index > 0 ? groupSplitter : null}
+                  {renderGroupPane(paneViewFor(id))}
+                </Fragment>
+              ))}
             </div>
-          ) : null}
-        </section>
+            {/* Groups one over the other (02v) leave no height for Query history:
+                each group keeps its own results, and the history comes back
+                when the groups sit side by side again or are joined. */}
+            {groupsDirection === "row" ? historySection : null}
+            {renderStatus(paneViewFor(group), `${groupOrder.length} groups`)}
+          </div>
+        ) : (
+          <>
+            {renderGroupPane(paneViewFor(group))}
+          </>
+        )}
+        {tabDropOverlay}
+      <SqlShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
         {historyPanel ? (
           <HistoryPanel
             key={`${historyPanel.space.id}-${historyPanel.tab}`}
@@ -3797,8 +4835,8 @@ function PanelTab({
  * Query details (frame 02n): what the last run was and where its time went.
  * Compile is Nova's own work (parse, bind, policy), execute the engine round
  * trip and read rows the transfer of the result. Engine counters (rows
- * scanned, bytes read, cache, memory) need an engine profile, which a
- * worksheet run does not capture, so they are not shown.
+ * scanned, data read, peak memory) show when the engine reports them; Nova
+ * keeps no data cache, so there is no cache figure.
  */
 function QueryDetails({
   result,
@@ -3813,6 +4851,7 @@ function QueryDetails({
   startedAt: number | null;
   onAsk: () => void;
 }) {
+  const [profileOpen, setProfileOpen] = useState(false);
   if (!result) {
     return (
       <div className="flex flex-1 items-center justify-center p-4 type-body text-muted-foreground">
@@ -3855,14 +4894,17 @@ function QueryDetails({
   ];
   const split = timeSplit(result);
   const total = Math.round(result.total_ms ?? result.elapsed_ms);
-  const segments = split
-    ? ([
+  // Queue shows when the engine reports the pool wait; Read rows when reading took time.
+  const segments: Array<readonly [string, number, string]> = split
+    ? [
         ["Compile", split.compile, "bg-chart-4"],
+        ...(split.queue != null ? ([["Queue", split.queue, "bg-chart-2"]] as const) : []),
         ["Execute", split.execute, "bg-lake"],
-        ["Read rows", split.fetch, "bg-chart-2"],
-      ] as const)
+        ...(split.queue == null || split.fetch > 0 ? ([["Read rows", split.fetch, split.queue != null ? "bg-chart-3" : "bg-chart-2"]] as const) : []),
+      ]
     : [];
-  const stats: Array<[string, string]> = [
+  const counters = statisticTiles(result.statistics);
+  const stats: Array<[string, string]> = counters.length ? counters : [
     [result.columns.length ? "Rows returned" : "Rows affected", (result.columns.length ? result.row_count : result.affected_rows).toLocaleString()],
     ["Columns", result.columns.length.toLocaleString()],
     ["Total time", `${total.toLocaleString()} ms`],
@@ -3909,6 +4951,11 @@ function QueryDetails({
           ))}
         </div>
         <div className="flex gap-2">
+          <Button size="sm" variant="secondary" onClick={() => setProfileOpen(true)}>
+            <Activity />
+            Open query profile
+          </Button>
+          <QueryProfileDialog open={profileOpen} onOpenChange={setProfileOpen} queryId={queryId} statistics={result.statistics} />
           {queryId ? (
             <Button
               size="sm"
@@ -3951,6 +4998,8 @@ const DatabaseExplorer = memo(function DatabaseExplorer({
     SetStateAction<Record<string, Array<{ name: string }>>>
   >;
 }) {
+  // A hosted warehouse (Snowflake) has the cloud glyph; other catalogs the database one (02).
+  const hosted = useHostedCatalogs();
   return (
     <TablePopoverProvider>
       <div role="tree" aria-label="Database objects">
@@ -3959,6 +5008,7 @@ const DatabaseExplorer = memo(function DatabaseExplorer({
             <DatabaseNode
               key={database.name}
               database={database.name}
+              hosted={hosted.has(database.name)}
               expanded={expandedDatabases[database.name] ?? false}
               // Closed databases get one constant, so opening a schema
               // re-renders only the database that holds it.
@@ -3979,6 +5029,7 @@ const DatabaseExplorer = memo(function DatabaseExplorer({
 
 const DatabaseNode = memo(function DatabaseNode({
   database,
+  hosted = false,
   expanded,
   expandedSchemas,
   onToggleDatabase,
@@ -3987,6 +5038,7 @@ const DatabaseNode = memo(function DatabaseNode({
   setSchemasByDatabase,
 }: {
   database: string;
+  hosted?: boolean;
   expanded: boolean;
   expandedSchemas: Record<string, boolean>;
   onToggleDatabase: (name: string) => void;
@@ -4005,7 +5057,11 @@ const DatabaseNode = memo(function DatabaseNode({
         <CollapsibleTrigger asChild>
           <button type="button" className={treeRow} style={treeIndent(0)}>
             <TreeChevron open={expanded} />
-            <Database className="size-3.5 shrink-0 text-muted-foreground" />
+            {hosted ? (
+              <Cloud className="size-3.5 shrink-0 text-muted-foreground" />
+            ) : (
+              <Database className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
             <span className="truncate">{database}</span>
           </button>
         </CollapsibleTrigger>
@@ -4246,17 +5302,32 @@ function TreeChevron({ open }: { open: boolean }) {
 
 /** Results body while a statement runs (frame 02o). */
 function RunningResults({
+  role,
   current,
   total,
   onCancel,
   onBackground,
 }: {
+  /** The role the statement runs as: its progress is the caller's statement under it. */
+  role: string;
   current: number;
   total: number;
   onCancel: () => void;
   /** Folds the results panel away; the run goes on and its rows land there. */
   onBackground: () => void;
 }) {
+  const username = useAuthStore((state) => state.auth.user?.username ?? "");
+  // The engine's running-statements list carries counters so far; other
+  // engines report none, and the bar stays indeterminate.
+  const active = useQuery({
+    queryKey: ["workspaces", "running-progress"],
+    queryFn: () => api.get<ActiveStatement[]>("/monitoring/queries/active"),
+    refetchInterval: 1000,
+    retry: false,
+    staleTime: 0,
+  });
+  const progress = runningProgress(active.data, username, role);
+  const line = progress ? progressLine(progress) : null;
   return (
     <div role="status" className="flex h-full flex-col items-center justify-center gap-2.5 p-4">
       <LoaderCircle aria-hidden className="size-5 animate-spin text-lake" />
@@ -4264,8 +5335,13 @@ function RunningResults({
         Running statement {current} of {total}
       </span>
       <div aria-hidden className="h-1.5 w-[320px] max-w-full overflow-hidden rounded-[3px] bg-muted">
-        <div className="h-full w-full rounded-[3px] bg-lake/60 motion-safe:animate-pulse" />
+        {line?.share != null ? (
+          <div className="h-full rounded-[3px] bg-lake transition-[width]" style={{ width: `${line.share * 100}%` }} />
+        ) : (
+          <div className="h-full w-full rounded-[3px] bg-lake/60 motion-safe:animate-pulse" />
+        )}
       </div>
+      {line ? <span className="type-caption text-muted-foreground tabular-nums">{line.text}</span> : null}
       <div className="flex gap-2">
         <Button size="sm" variant="secondary" onClick={onCancel}>
           <X />
@@ -4282,19 +5358,29 @@ function RunningResults({
 // Memoized: the page re-renders on every keystroke in the editor, and a large
 // result or chart must not be redrawn when only the SQL text changed.
 const QueryResults = memo(function QueryResults({
+  fileId,
   queryResult,
   hiddenColumns,
   onHideColumn,
   onFilterColumn,
   onChartColumn,
+  distribution = true,
+  narrow = false,
 }: {
+  /** The SQL file the rows came from: its column formats (02q Format). */
+  fileId?: string | null;
   queryResult: QueryResponse | null;
+  /** In a group beside another (02s): the grid's narrow number columns. */
+  narrow?: boolean;
+  /** The value-range strip; a Run all shows each statement's rows without it (02y, 02z). */
+  distribution?: boolean;
   hiddenColumns?: ReadonlySet<number>;
   onHideColumn?: (column: number) => void;
   onFilterColumn?: (column: number, anchor: HTMLElement) => void;
   onChartColumn?: (column: number) => void;
 }) {
   const [page, setPage] = useState(1);
+  const { formats: columnFormats, setFormat: setColumnFormat } = useColumnFormats(fileId ?? null);
   const [pageSize, setPageSize] = useState(100);
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
@@ -4442,11 +5528,15 @@ const QueryResults = memo(function QueryResults({
             sortDirection={sortDir}
             onSort={handleSort}
             onCellContextMenu={handleCellContext}
+            distribution={distribution}
+            narrow={narrow}
             columnTypes={queryResult.column_types}
             hiddenColumns={hiddenColumns}
             onHideColumn={onHideColumn}
             onFilterColumn={onFilterColumn}
             onChartColumn={onChartColumn}
+            formats={columnFormats}
+            onFormatColumn={fileId ? setColumnFormat : undefined}
           />
         )}
       </div>
@@ -4591,14 +5681,15 @@ function MonacoSqlEditor({
   onChange,
   onRun,
   onRunAll,
+  onExplain,
   onAttachSelection,
   onCursorChange,
   problem,
   stepMarks,
   proposedRewrite,
   onApproveRewrite,
-  onApproveAndRunRewrite,
   onDenyRewrite,
+  active = true,
 }: {
   onCursorChange?: (cursor: { line: number; column: number }) => void;
   /** Where the last run failed: a red underline, a gutter dot and a hover card (02p). */
@@ -4613,11 +5704,14 @@ function MonacoSqlEditor({
   onChange: (value?: string) => void;
   onRun: () => void;
   onRunAll: () => void;
+  onExplain: () => void;
   onAttachSelection: () => void;
   proposedRewrite: ProposedRewrite | null;
-  onApproveRewrite: () => void;
-  onApproveAndRunRewrite: () => void;
+  /** Applies the suggestion, or only these of its changes. */
+  onApproveRewrite: (hunks?: number[]) => void;
   onDenyRewrite: () => void;
+  /** This editor belongs to the focused group: page commands act on it. */
+  active?: boolean;
 }) {
   const providerRef = useRef<{ dispose(): void } | null>(null);
   const completionRequestRef = useRef<{
@@ -4629,6 +5723,8 @@ function MonacoSqlEditor({
   onRunRef.current = onRun;
   const onRunAllRef = useRef(onRunAll);
   onRunAllRef.current = onRunAll;
+  const onExplainRef = useRef(onExplain);
+  onExplainRef.current = onExplain;
   const onAttachSelectionRef = useRef(onAttachSelection);
   onAttachSelectionRef.current = onAttachSelection;
   const onCursorChangeRef = useRef(onCursorChange);
@@ -4662,12 +5758,24 @@ function MonacoSqlEditor({
       selectionListenerRef.current = null;
       cursorListenerRef.current?.dispose();
       cursorListenerRef.current = null;
-      if (activeSqlEditorInstance) {
+      // Another group's editor may hold the page commands; leave it.
+      if (activeSqlEditorInstance && activeSqlEditorInstance === editorRef.current) {
         activeSqlEditorInstance = null;
         activeSqlSelection = null;
       }
     };
   }, []);
+
+  // With two editor groups, the focused group's editor takes the page commands.
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!active || !editor || activeSqlEditorInstance === editor) return;
+    activeSqlEditorInstance = editor;
+    const selection = editor.getSelection();
+    activeSqlSelection = selection && !selection.isEmpty() ? selection : null;
+  }, [active, monacoReady]);
 
   useEffect(() => {
     completionRequestRef.current?.controller.abort();
@@ -4732,7 +5840,7 @@ function MonacoSqlEditor({
     if (!model) return;
     // The statement may sit lower in the file than the line the engine counted.
     const text = model.getValue();
-    const ref = problem.column_ref;
+    const ref = problem.column_ref ?? problem.table_ref;
     let line = problem.line;
     if (ref && !model.getLineContent(Math.min(line, model.getLineCount())).includes(ref)) {
       const found = text.split("\n").findIndex((content) => content.includes(ref));
@@ -4747,19 +5855,24 @@ function MonacoSqlEditor({
         range: new monaco.Range(line, start, line, end),
         options: {
           inlineClassName: "nova-problem-underline",
-          hoverMessage: [
-            { value: `**${problem.title}**` },
-            ...(problem.detail ? [{ value: problem.detail }] : []),
-          ],
+          // One card: the title, then the hint in muted text (02p).
+          hoverMessage: {
+            value: `**${problem.title}**${problem.detail ? `\n\n${problem.detail}` : ""}`,
+          },
         },
       },
-      {
-        range: new monaco.Range(line, 1, line, 1),
-        options: { isWholeLine: true, linesDecorationsClassName: "nova-problem-dot" },
-      },
+      // In a Run all the failed step's gutter mark already shows the problem (02z).
+      ...(stepMarks?.length
+        ? []
+        : [
+            {
+              range: new monaco.Range(line, 1, line, 1),
+              options: { isWholeLine: true, linesDecorationsClassName: "nova-problem-dot" },
+            },
+          ]),
     ]);
     return () => collection.clear();
-  }, [problem]);
+  }, [problem, stepMarks]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -4795,6 +5908,14 @@ function MonacoSqlEditor({
       .nova-rewrite-new-gutter { border-left: 3px solid var(--success); }
       .nova-problem-underline { text-decoration: underline 2px var(--status-danger); text-underline-offset: 3px; }
       ${STEP_MARK_STYLES}
+      /* Line numbers end 36 px into the editor and the code starts 16 px later (frame 02). */
+      .nova-sql-editor .monaco-editor .margin-view-overlays .line-numbers { width: 36px !important; }
+      /* The problem card (02p): 260 px, 8/10 px padding, 2 px between its caption lines, 5 px under the line. */
+      .nova-sql-editor .monaco-editor .monaco-hover { width: 260px !important; max-width: none !important; margin: 4px 0 0 -1px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface); box-shadow: var(--shadow-popover); color: var(--foreground); }
+      .nova-sql-editor .monaco-editor .monaco-hover .hover-row .hover-contents { padding: 8px 10px !important; }
+      .nova-sql-editor .monaco-editor .monaco-hover .markdown-hover p { margin: 0; font-family: var(--font-sans); font-size: 11px; line-height: 14px; }
+      .nova-sql-editor .monaco-editor .monaco-hover .markdown-hover p + p { margin-top: 2px; color: var(--muted-foreground); }
+      .nova-sql-editor .monaco-editor .monaco-hover .markdown-hover strong { font-weight: 500; }
       .nova-problem-dot::after { content: ""; position: absolute; left: -14px; top: 6px; width: 6px; height: 6px; border-radius: 9999px; background: var(--status-danger); }
     `;
     document.head.appendChild(style);
@@ -4836,11 +5957,23 @@ function MonacoSqlEditor({
     }
 
     if (relationContext?.type === "schema") {
-      const response = await api.get<CompletionResponse>(
-        `/query/completions?kind=schema&database=${encodeURIComponent(relationContext.database)}&role=${encodeURIComponent(curRole)}&prefix=${encodeURIComponent(relationContext.prefix)}`,
-        signal,
-      );
-      return response.items;
+      // `sales_db.re` names a database of the current catalog (tables first,
+      // 02r) or a catalog of its own (its databases); offer both.
+      const [objects, schemas] = await Promise.all([
+        api
+          .get<CompletionResponse>(
+            `/query/completions?kind=object&database=${encodeURIComponent(relationContext.database)}&role=${encodeURIComponent(curRole)}&prefix=${encodeURIComponent(relationContext.prefix)}`,
+            signal,
+          )
+          .catch(() => ({ items: [] }) as CompletionResponse),
+        api.get<CompletionResponse>(
+          `/query/completions?kind=schema&database=${encodeURIComponent(relationContext.database)}&role=${encodeURIComponent(curRole)}&prefix=${encodeURIComponent(relationContext.prefix)}`,
+          signal,
+        ),
+      ]);
+      // Functions follow the tables and views (02r).
+      const functions = await functionCompletions(relationContext.prefix);
+      return dedupeCompletionItems([...objects.items, ...functions, ...schemas.items]);
     }
 
     if (relationContext?.type === "object") {
@@ -4911,15 +6044,17 @@ function MonacoSqlEditor({
             .toLowerCase()
             .startsWith(lastWord(textUntilPosition).toLowerCase()),
         ).map((keyword) => ({ label: keyword, type: "keyword" }));
-        return [...uniqueCols, ...keywordItems];
+        const functions = await functionCompletions(lastWord(textUntilPosition));
+        return [...uniqueCols, ...functions, ...keywordItems];
       }
     }
 
-    return SQL_KEYWORDS.filter((keyword) =>
+    const keywords = SQL_KEYWORDS.filter((keyword) =>
       keyword
         .toLowerCase()
         .startsWith(lastWord(textUntilPosition).toLowerCase()),
     ).map((keyword) => ({ label: keyword, type: "keyword" }));
+    return [...keywords, ...(await functionCompletions(lastWord(textUntilPosition)))];
   }
 
   function handleMount(
@@ -4928,7 +6063,7 @@ function MonacoSqlEditor({
     >[0],
     monaco: Monaco,
   ) {
-    activeSqlEditorInstance = editor;
+    if (activeRef.current) activeSqlEditorInstance = editor;
     editorRef.current = editor;
     monacoRef.current = monaco;
     setMonacoReady(true);
@@ -4937,9 +6072,10 @@ function MonacoSqlEditor({
     // fallback in `getSqlForExecution` run the whole buffer instead of the
     // highlighted text.
     selectionListenerRef.current?.dispose();
-    activeSqlSelection = null;
+    if (activeRef.current) activeSqlSelection = null;
     selectionListenerRef.current = editor.onDidChangeCursorSelection(
       (event) => {
+        if (activeSqlEditorInstance !== editor) return;
         activeSqlSelection = event.selection.isEmpty() ? null : event.selection;
       },
     );
@@ -4979,6 +6115,9 @@ function MonacoSqlEditor({
               : never
             : never,
         ) => {
+          // Each editor registers this provider; only its own file's model is answered,
+          // or two open editors would list every suggestion twice.
+          if (model !== editorRef.current?.getModel()) return { suggestions: [] };
           const textUntilPosition = model.getValueInRange({
             startLineNumber: 1,
             startColumn: 1,
@@ -5011,6 +6150,15 @@ function MonacoSqlEditor({
                 )
               : undefined;
 
+            // Tables and views name their database, so the details panel
+            // can list their columns (02r).
+            const relation = extractRelationCompletionContext(textUntilPosition);
+            const relationDatabase =
+              relation?.type === "schema"
+                ? relation.database
+                : relation?.type === "object"
+                  ? relation.schema
+                  : schemaRef.current || databaseRef.current;
             return {
               suggestions: items.map((item) => ({
                 label:
@@ -5019,9 +6167,21 @@ function MonacoSqlEditor({
                         label: item.label,
                         description: getStageFileExtension(item) ?? "FILE",
                       }
-                    : item.label,
+                    : item.type === "object" && item.detail
+                      ? { label: item.label, description: item.detail }
+                      : item.label,
+                ...novaCompletionFields(item, {
+                  catalog: relation?.type === "object" ? relation.database : databaseRef.current,
+                  database: relationDatabase,
+                }),
                 kind:
-                  item.type === "keyword"
+                  item.type === "object" && item.detail === "view"
+                    ? monaco.languages.CompletionItemKind.Interface
+                    : item.type === "object" && item.detail?.includes("view")
+                      ? monaco.languages.CompletionItemKind.Interface
+                      : item.type === "object"
+                        ? monaco.languages.CompletionItemKind.Struct
+                        : item.type === "keyword"
                     ? monaco.languages.CompletionItemKind.Keyword
                     : item.type === "database"
                       ? monaco.languages.CompletionItemKind.Module
@@ -5045,9 +6205,12 @@ function MonacoSqlEditor({
                   item.type === "stage_folder" ||
                   item.type === "stage_file"
                     ? getStageCompletionSortText(item)
-                    : undefined,
+                    : // Tables and views first, then functions (02r).
+                      `${item.type === "object" ? 0 : item.type === "function" ? 1 : 2}${item.label}`,
                 detail:
-                  item.type === "stage" ||
+                  item.type === "object" || item.type === "function"
+                    ? undefined
+                    : item.type === "stage" ||
                   item.type === "stage_folder" ||
                   item.type === "stage_file"
                     ? formatStageCompletionDetail(item)
@@ -5100,11 +6263,12 @@ function MonacoSqlEditor({
         }
       },
     });
-    // Ctrl+Shift+F keyboard shortcut for format
+    // ⇧⌥F formats (the menu's shortcut); ⇧⌘F stays for earlier habits
     editor.addAction({
       id: "format-sql",
       label: "Format SQL",
       keybindings: [
+        monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF,
         monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyF,
       ],
       run: (ed) => {
@@ -5135,6 +6299,17 @@ function MonacoSqlEditor({
           // Shift runs every statement; plain runs the current one.
           if (e.shiftKey) onRunAllRef.current();
           else onRunRef.current();
+        } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "Enter") {
+          // ⌥↵ runs the selection (the menu's "Run selection").
+          if (!(editor.getSelection()?.isEmpty() ?? true)) {
+            e.preventDefault();
+            e.stopPropagation();
+            onRunRef.current();
+          }
+        } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "e") {
+          e.preventDefault();
+          e.stopPropagation();
+          onExplainRef.current();
         }
       };
       editorDomNode.addEventListener("keydown", handler, true);
@@ -5143,7 +6318,7 @@ function MonacoSqlEditor({
 
   return (
     <div
-      className="relative h-full min-h-0"
+      className="nova-sql-editor relative h-full min-h-0"
       onKeyDown={(event) => {
         // Escape dismisses Neva's suggestion, unless the editor used the key
         // itself (closing its own suggestion list).
@@ -5185,6 +6360,8 @@ function MonacoSqlEditor({
           suggest: {
             showWords: false,
           },
+          // The frames draw the word at the caret without an occurrence box (02r).
+          occurrencesHighlight: "off",
           suggestOnTriggerCharacters: true,
           scrollBeyondLastLine: false,
           // The current line has the lake tint (RULES 10).
@@ -5194,14 +6371,11 @@ function MonacoSqlEditor({
           padding: { top: 10, bottom: 12 },
         }}
       />
+      {monacoReady && editorRef.current ? <SqlCompletionPopover editor={editorRef.current} role={role} /> : null}
       {proposedRewrite ? (
-        <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex flex-col justify-end">
-          <RewriteReview
-            rewrite={proposedRewrite}
-            onCancel={onDenyRewrite}
-            onApply={onApproveRewrite}
-            onApplyAndRun={onApproveAndRunRewrite}
-          />
+        // Frame 02b: the review takes the editor's place until every change is decided.
+        <div className="absolute inset-0 z-10">
+          <InlineRewriteReview rewrite={proposedRewrite} onRejectAll={onDenyRewrite} onAccept={onApproveRewrite} />
         </div>
       ) : null}
     </div>
@@ -5297,4 +6471,16 @@ function extractTablesInScope(
 
 function lastWord(text: string) {
   return text.split(/\s+/).pop() ?? "";
+}
+
+/** "Saved 2 min ago", "Saved just now" (frames 02, 02p); kept current each minute. */
+function SavedWhen({ at }: { at: string | null | undefined }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  if (!at) return <>Saved</>;
+  const when = formatHistoryTime(at, now);
+  return <>{`Saved ${when === "Just now" ? "just now" : when}`}</>;
 }

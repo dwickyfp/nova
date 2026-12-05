@@ -12,7 +12,7 @@ import {
   type SetStateAction,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Clock, FileCode, Hash, Table2, ToggleLeft, Type } from "lucide-react";
+import { Clock, FileCode, Hash, Table2, ToggleLeft, Type } from "./icons";
 import { api } from "@/lib/api-client";
 import { useAuthStore } from "@/stores/auth-store";
 import { useIsMobile } from "@/hooks/use-mobile";

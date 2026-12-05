@@ -153,6 +153,7 @@ const AUX = new Set([
   "mission_continuation",
   "dashboard_changed",
   "dashboard_activity",
+  "studio_artifact",
   "client_action",
 ]);
 

@@ -1,14 +1,17 @@
 import { useRef, useState, type ComponentType } from "react";
-import { FileCode2, Folder, NotebookPen, Plus, Upload } from "lucide-react";
+import { FileCode2, Folder, LayoutGrid, NotebookPen, Plus, Upload } from "../icons";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { starterTemplates } from "../starter-templates";
 import { canEditSpace } from "./api";
 import type { ExplorerController, Place } from "./controller";
 
@@ -32,7 +35,7 @@ export function DescribedItem({
     <DropdownMenuItem disabled={disabled} onSelect={onSelect} className="h-10 gap-2.5">
       <span
         aria-hidden
-        className="flex size-[26px] shrink-0 items-center justify-center rounded-[7px] border border-border bg-surface text-muted-foreground"
+        className="flex size-[26px] shrink-0 items-center justify-center rounded-[7px] border border-border bg-surface text-ink-secondary"
       >
         <Icon className="size-3.5" />
       </span>
@@ -40,7 +43,14 @@ export function DescribedItem({
         <span className="truncate type-body-medium text-foreground">{label}</span>
         <span className="truncate type-caption text-muted-foreground">{description}</span>
       </span>
-      {shortcut ? <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut> : null}
+      {shortcut ? (
+        <kbd
+          aria-hidden
+          className="flex size-[18px] shrink-0 items-center justify-center rounded-[5px] bg-muted font-sans type-caption text-muted-foreground"
+        >
+          {shortcut}
+        </kbd>
+      ) : null}
     </DropdownMenuItem>
   );
 }
@@ -55,12 +65,18 @@ export function NewItemButton({
   onSqlFile,
   onNotebook,
   onUpload,
+  onTemplate,
+  touch = false,
 }: {
+  /** The tablet drawer's 44 px "+" (frame T3) instead of the full-width button. */
+  touch?: boolean;
   controller: ExplorerController;
   onSqlFile: (place: Place) => void;
   onNotebook: (place: Place) => void;
   /** Files picked from the person's computer, stored as they are. */
   onUpload?: (place: Place, files: File[]) => void;
+  /** Starts a new SQL file from one of the starter templates. */
+  onTemplate?: (templateId: string) => void;
 }) {
   const { place } = controller;
   const writable = canEditSpace(place.space);
@@ -77,19 +93,30 @@ export function NewItemButton({
     <>
       <DropdownMenu open={open} onOpenChange={setOpen}>
         <DropdownMenuTrigger asChild>
-          <Button
-            size="sm"
-            variant="secondary"
-            className="w-full shrink-0"
-            title={`Add a file or folder in ${where}`}
-          >
-            <Plus />
-            Add new
-          </Button>
+          {touch ? (
+            <button
+              type="button"
+              aria-label="Add new"
+              title={`Add a file or folder in ${where}`}
+              className="flex size-11 shrink-0 items-center justify-center rounded-[10px] text-ink-secondary outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Plus size={20} />
+            </button>
+          ) : (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="w-full shrink-0"
+              title={`Add a file or folder in ${where}`}
+            >
+              <Plus />
+              Add new
+            </Button>
+          )}
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="start"
-          sideOffset={4}
+          sideOffset={5}
           className="w-[280px]"
           aria-label={`Add new in ${where}`}
           onKeyDown={(event) => {
@@ -127,14 +154,29 @@ export function NewItemButton({
             disabled={!writable}
             onSelect={actions.f}
           />
+          {onUpload || onTemplate ? <DropdownMenuSeparator /> : null}
           {onUpload ? (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem disabled={!writable} onSelect={() => picker.current?.click()}>
-                <Upload />
-                Upload files
-              </DropdownMenuItem>
-            </>
+            <DropdownMenuItem disabled={!writable} onSelect={() => picker.current?.click()}>
+              <Upload />
+              Upload files
+            </DropdownMenuItem>
+          ) : null}
+          {onTemplate ? (
+            <DropdownMenuSub>
+              {/* 02l draws this row like the others, without the submenu chevron. */}
+              <DropdownMenuSubTrigger className="[&>svg:last-child]:hidden">
+                <LayoutGrid />
+                Start from a template
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="w-[260px]">
+                {starterTemplates.map((template) => (
+                  <DropdownMenuItem key={template.id} onSelect={() => onTemplate(template.id)}>
+                    <FileCode2 />
+                    <span className="truncate">{template.title}</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
           ) : null}
         </DropdownMenuContent>
       </DropdownMenu>

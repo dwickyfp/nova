@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { render } from "vitest-browser-react";
+import { render as renderElement } from "vitest-browser-react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
+import { capabilitiesApi } from "./capabilities-api";
 import { StudioAccountMenu } from "./studio-account-menu";
 import "@/styles/index.css";
 
@@ -8,6 +11,14 @@ vi.mock("@/components/sign-out-dialog", () => ({ SignOutDialog: () => null }));
 vi.mock("@/context/theme-provider", () => ({
   useTheme: () => ({ theme: "dark", setTheme: vi.fn() }),
 }));
+
+// The menu's Memory row reads the memory summary; the role tests do not need it.
+vi.spyOn(capabilitiesApi, "memorySummary").mockResolvedValue({ enabled: true, count: 0 });
+
+function render(element: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderElement(<QueryClientProvider client={client}>{element}</QueryClientProvider>);
+}
 
 const LONG_ROLE = "NOVA_TASK_DEMO_RUNTIME_ANALYST_WITH_A_VERY_LONG_NAME";
 

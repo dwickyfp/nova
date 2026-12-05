@@ -86,6 +86,9 @@ class DocumentSummary(Contract):
     current_publication_id: UUID | None
     revision: Revision
     title: str
+    #: Dashboards: visuals on all pages of this revision (Home pin captions,
+    #: "14 widgets"). ``None`` for charts and datasets.
+    widget_count: int | None = Field(default=None, ge=0)
 
 
 class DatasetReferenceSummary(Contract):

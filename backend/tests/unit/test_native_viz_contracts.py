@@ -333,6 +333,25 @@ def test_dataset_identity_and_unknown_grain_are_validated():
         DatasetDefinition.model_validate(payload)
 
 
+def test_a_field_semantic_is_optional_and_absent_fields_store_as_before():
+    field = {"field_id": "city", "name": "city", "source_column": "city",
+             "logical_type": "string", "physical_type": "VARCHAR",
+             "semantic_role": "dimension", "nullable": False}
+    payload = {
+        "dataset_id": DATASET, "title": "Orders", "source": {
+            "kind": "table", "catalog": "default_catalog", "database": "sales",
+            "object_name": "orders", "physical_id": "engine-object-123",
+        }, "fields": [field], "schema_fingerprint": "a" * 64,
+    }
+    dumped = DatasetDefinition.model_validate(payload).model_dump(mode="json")
+    assert "semantic" not in dumped["fields"][0]
+    payload["fields"] = [{**field, "semantic": "city"}]
+    assert DatasetDefinition.model_validate(payload).fields[0].semantic == "city"
+    payload["fields"] = [{**field, "semantic": "planet"}]
+    with pytest.raises(ValidationError):
+        DatasetDefinition.model_validate(payload)
+
+
 def _table_chart(visual="table", **style):
     encoding = {"kind": "table", "dimensions": [{"field_id": "region"}],
                 "measures": [{"field_id": "revenue", "aggregation": "sum"}]}
@@ -497,3 +516,16 @@ def test_a_page_holds_at_most_one_hundred_widgets():
     assert len(page.widgets) == 100
     with pytest.raises(ValidationError):
         Page(page_id=uuid4(), title="Wall", widgets=widgets(101))
+
+
+def test_an_element_style_takes_any_radius_and_padding_the_format_pane_types():
+    from app.modules.viz.contracts.dashboards import ElementStyle
+    # D14 draws a 10 px radius and 14 px padding; the earlier presets stay valid.
+    style = ElementStyle.model_validate({"radius": 10, "padding": 14})
+    assert (style.radius, style.padding) == (10, 14)
+    for preset in ({"radius": 8, "padding": 12}, {"radius": 9999, "padding": 0}):
+        ElementStyle.model_validate(preset)
+    bads = ({"radius": 33}, {"radius": -1}, {"padding": 49}, {"radius": 10.5}, {"padding": "14"})
+    for bad in bads:
+        with pytest.raises(ValidationError):
+            ElementStyle.model_validate(bad)

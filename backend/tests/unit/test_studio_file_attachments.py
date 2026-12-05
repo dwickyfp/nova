@@ -423,3 +423,77 @@ async def test_studio_endpoint_persists_attachment_and_streams_answer(monkeypatc
     )
 
 
+
+
+def _workbook(sheets: dict[str, list[list[object]]]) -> str:
+    """A minimal .xlsx: shared strings for text, numbers inline, as Excel writes them."""
+    import zipfile
+
+    ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    rel_ns = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    strings: list[str] = []
+    out = BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        listed, rels = [], []
+        for index, (name, rows) in enumerate(sheets.items(), start=1):
+            listed.append(f'<sheet name="{name}" sheetId="{index}" r:id="rId{index}"/>')
+            rels.append(f'<Relationship Id="rId{index}" Target="worksheets/sheet{index}.xml"/>')
+            body = []
+            for r, row in enumerate(rows, start=1):
+                cells = []
+                for c, value in enumerate(row):
+                    ref = f"{chr(65 + c)}{r}"
+                    if isinstance(value, str):
+                        strings.append(value)
+                        cells.append(f'<c r="{ref}" t="s"><v>{len(strings) - 1}</v></c>')
+                    else:
+                        cells.append(f'<c r="{ref}"><v>{value}</v></c>')
+                body.append(f'<row r="{r}">{"".join(cells)}</row>')
+            sheet = f'<worksheet {ns}><sheetData>{"".join(body)}</sheetData></worksheet>'
+            archive.writestr(f"xl/worksheets/sheet{index}.xml", sheet)
+        book = f'<workbook {ns} {rel_ns}><sheets>{"".join(listed)}</sheets></workbook>'
+        archive.writestr("xl/workbook.xml", book)
+        archive.writestr("xl/_rels/workbook.xml.rels", f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{"".join(rels)}</Relationships>')
+        items = "".join(f"<si><t>{s}</t></si>" for s in strings)
+        archive.writestr("xl/sharedStrings.xml", f"<sst {ns}>{items}</sst>")
+    return base64.b64encode(out.getvalue()).decode()
+
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def test_an_excel_workbook_is_read_as_csv_text_per_sheet():
+    content = _workbook({
+        "SLA": [["supplier", "on_time_target"], ["PT Sinar Pangan", 0.95]],
+        "Penalties": [["clause", "rate"], ["Late delivery", 0.02]],
+    })
+    [item] = validate_attachments(
+        [{"name": "supplier_sla.xlsx", "media_type": XLSX, "content": content}]
+    )
+    assert item["media_type"] == XLSX
+    assert item["content"] == (
+        "Sheet: SLA\nsupplier,on_time_target\nPT Sinar Pangan,0.95\n\n"
+        "Sheet: Penalties\nclause,rate\nLate delivery,0.02"
+    )
+    # Like a PDF, only the extracted text reaches the model.
+    assert "PT Sinar Pangan" in attachment_prompt("Check these", [item])
+
+
+def test_a_workbook_that_is_not_one_or_declares_entities_is_refused():
+    not_zip = base64.b64encode(b"PK not really").decode()
+    with pytest.raises(ValueError, match="could not be read as an Excel workbook"):
+        validate_attachments([{"name": "a.xlsx", "media_type": XLSX, "content": not_zip}])
+    import zipfile
+
+    plain = _workbook({"S": [["x"]]})
+    entity = BytesIO()
+    source_zip = zipfile.ZipFile(BytesIO(base64.b64decode(plain)))
+    with source_zip as source, zipfile.ZipFile(entity, "w") as target:
+        for info in source.infolist():
+            data = source.read(info.filename)
+            if info.filename == "xl/sharedStrings.xml":
+                data = b'<!DOCTYPE x [<!ENTITY a "aaaa">]>' + data
+            target.writestr(info.filename, data)
+    with pytest.raises(ValueError, match="could not be read as an Excel workbook"):
+        validate_attachments([{"name": "b.xlsx", "media_type": XLSX,
+                               "content": base64.b64encode(entity.getvalue()).decode()}])

@@ -7,3 +7,5 @@ import "./sheet";
 import "./doc";
 import "./slides";
 import "./canvas";
+import "./whiteboard";
+import "./chart";

@@ -84,6 +84,7 @@ from .contracts.datasets import (
     SemanticSource,
     SqlSource,
 )
+from .contracts.filters import FieldBinding, FilterTree, Predicate
 from .contracts.queries import (
     MAX_QUERY_OFFSET,
     DatasetQueryRequest,
@@ -638,16 +639,34 @@ class NativeDatasetService:
             measure = QueryMeasure(field_id=f"calc:{DRAFT_FIELD}",
                                    aggregation="agg" if level == "aggregate" else "sum")
             by = request.preview_by
+            window = request.preview_window
+            # D5b: a recent window of a date field ("last 30 days"), as a chart filter.
+            # The governed query checks the field like any other filter on it.
+            scoped = FilterTree(expression=Predicate(
+                field=FieldBinding(dataset_id=identity, dataset_revision=request.revision,
+                                   field_id=window.field_id),
+                op="relative_date", relative=window.relative)) if window else None
             preview = DatasetQueryRequest(
                 revision=request.revision, draft=request.draft, context=request.context,
                 dimensions=(QueryDimension(field_id=by),) if by else (),
                 measures=(measure,),
                 sort=(QuerySort(column="m0", direction="desc"),) if by else (),
                 limit=3,
+                filters=scoped,
             )
+            if window:
+                result = result.model_copy(update={"window": window})
             rows = await self._admitted_query(
                 user, identity, preview, (request.name, request.formula))
-            return result.model_copy(update={"preview": rows})
+            if not by:
+                return result.model_copy(update={"preview": rows})
+            # The same governed query without the split: the value over every readable row.
+            total = await self._admitted_query(
+                user,
+                identity,
+                preview.model_copy(update={"dimensions": (), "sort": (), "limit": 1}),
+                (request.name, request.formula))
+            return result.model_copy(update={"preview": rows, "total": total})
 
     async def query_statement(
         self, user: Mapping[str, Any], *, identity: UUID, database: str, sql: str,

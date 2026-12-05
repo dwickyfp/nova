@@ -346,3 +346,52 @@ async def test_rows_without_a_digest_are_read_and_gain_one_on_save(harness):
     assert (await svc.get_file(ALICE, entry["id"]))[1] == "select 1"
     saved = await svc.update_file(ALICE, entry["id"], "select 2")
     assert saved["content_sha256"] == hashlib.sha256(b"select 2").hexdigest()
+
+
+async def test_moving_a_file_between_workspaces_needs_edit_rights_in_both(harness):
+    from app.modules.access_control.security_context import SecurityContext
+
+    db = MetadataDatabase(harness.environment.role_config("nova_meta_web"))
+    await db.open(schema_version=len(load_migrations()), metadata_epoch=harness.epoch)
+    harness._databases.append(db)
+    namespaces = {}
+    for name, users in (("edit", {"workspace-bob": "edit"}), ("view", {"workspace-bob": "view"})):
+        user = session()
+        async with (
+            db.transaction(SecurityContext.from_session(user)) as conn,
+            WorkspaceSharingRepository.bind(conn, user) as spaces,
+        ):
+            space = await spaces.create(f"Team {name}")
+            await spaces.replace_shares(space["id"], {}, users=users, expected_revision=1)
+        namespaces[name] = "~ws/" + space["id"]
+    bob_name = "workspace-bob"
+    bob = await harness.service(session(bob_name, active="OTHER"))
+    entry = await bob.create_file(bob_name, "", "returns_check.sql", "SELECT 1")
+    # Into a workspace Bob can only view: refused, and nothing changes on either side.
+    with pytest.raises(StorageError) as error:
+        await bob.move_file_to(bob_name, entry["id"], namespaces["view"])
+    assert error.value.status_code == 403
+    assert (await bob.get_file(bob_name, entry["id"]))[1] == "SELECT 1"
+    assert await bob.list_entries(namespaces["view"]) == []
+    with pytest.raises(StorageError) as error:
+        await bob.move_file_to(bob_name, entry["id"], bob_name)
+    assert error.value.status_code == 400
+    # Into one he can edit: one transaction creates it there and retires it here.
+    moved = await bob.move_file_to(bob_name, entry["id"], namespaces["edit"])
+    assert moved["user_name"] == namespaces["edit"] and moved["id"] != entry["id"]
+    assert (await bob.get_file(namespaces["edit"], moved["id"]))[1] == "SELECT 1"
+    assert await bob.list_entries(bob_name) == []
+    # A name already used in the target is a conflict that keeps the source.
+    again = await bob.create_file(bob_name, "", "returns_check.sql", "SELECT 2")
+    with pytest.raises(StorageError) as error:
+        await bob.move_file_to(bob_name, again["id"], namespaces["edit"])
+    assert error.value.status_code == 409
+    assert (await bob.get_file(bob_name, again["id"]))[1] == "SELECT 2"
+    # Out of a workspace he can only view: the source refuses the retirement.
+    owner = await harness.service()
+    viewed = await owner.create_file(namespaces["view"], "", "shared.sql", "base")
+    with pytest.raises(StorageError) as error:
+        await bob.move_file_to(namespaces["view"], viewed["id"], namespaces["edit"])
+    assert error.value.status_code == 403
+    assert (await owner.get_file(namespaces["view"], viewed["id"]))[1] == "base"
+    await harness.assert_no_orphans()

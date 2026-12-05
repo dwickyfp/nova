@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from datetime import datetime
 
 from app.core.metadata_scope import actor_for
 from app.modules.catalog import visibility
@@ -36,7 +38,9 @@ from .schemas import (
     StreamSummary,
     TableAccessResponse,
     TableDetailResponse,
+    TableHistoryResponse,
     TableProperties,
+    TableSnapshot,
     TableSummary,
     TableUsageResponse,
     TaskSummary,
@@ -468,12 +472,60 @@ class ExplorerService:
             **engine,
         )
 
+    async def table_history(
+        self, database: str, table: str, *, user: dict, catalog: str | None = None
+    ) -> TableHistoryResponse | None:
+        """The table's commits from its Iceberg snapshot log, read as the caller."""
+        scoped_catalog = catalog or INTERNAL_CATALOG
+        relations = await self._visible_relations(user, database, scoped_catalog)
+        if table not in relations:
+            return None
+        async with caller_metadata(user) as meta:
+            rows = await meta.snapshots(scoped_catalog, database, table)
+        if rows is None:
+            return TableHistoryResponse(available=False)
+        return TableHistoryResponse(
+            available=True, snapshots=[s for s in map(_snapshot, rows) if s is not None]
+        )
+
     async def get_stage_id(self, database: str, stage_name: str, user: dict) -> str | None:
         """The id of the one stage with this name in ``database``, if exactly one."""
         from app.modules.stages.service import discover_stages
 
         rows = await discover_stages(actor_for(user), database=database, name=stage_name)
         return str(rows[0]["id"]) if len(rows) == 1 else None
+
+
+def _summary_count(summary: dict, key: str) -> int | None:
+    try:
+        return int(summary[key])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _snapshot(row: tuple) -> TableSnapshot | None:
+    """A ``$snapshots`` row: committed_at, operation and the summary map.
+
+    The engine returns the summary as a map or as its JSON text; the Iceberg
+    keys are ``added-records``, ``deleted-records`` and ``total-records``.
+    """
+    committed_at, operation, summary = (tuple(row) + (None, None, None))[:3]
+    if not isinstance(committed_at, datetime):
+        return None
+    if isinstance(summary, str):
+        try:
+            summary = json.loads(summary)
+        except ValueError:
+            summary = {}
+    if not isinstance(summary, dict):
+        summary = {}
+    return TableSnapshot(
+        committed_at=committed_at,
+        operation=str(operation) if operation else None,
+        added_records=_summary_count(summary, "added-records"),
+        deleted_records=_summary_count(summary, "deleted-records"),
+        total_records=_summary_count(summary, "total-records"),
+    )
 
 
 async def _visible_streams(user: dict, database: str) -> list[dict]:

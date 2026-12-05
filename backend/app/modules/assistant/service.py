@@ -207,6 +207,9 @@ class LoopContext:
     #: The Dataviz page a Studio turn was asked from (the native dashboard on
     #: screen). Hints only; Dataviz tools verify them as the caller.
     dataviz: dict[str, Any] | None = None
+    #: The Studio artifact open beside the chat and the area the person marked.
+    #: Hints only; the artifact tools read it again as the caller.
+    studio_artifact: dict[str, Any] | None = None
     #: Required tools whose verified output the server already put in this
     #: turn's context (for example the native dashboard brief, which is the
     #: output of ``native_dashboard_read`` for the caller). Set by the router only.
@@ -1264,6 +1267,15 @@ class AssistantLoop:
                     name for name in context.dashboard_tools
                     if self._registry.get(name) is not None
                 ),
+            )))
+            context.selected_tools = list(selected_tools)
+        if context.studio_artifact and route.intent != TurnIntent.CLARIFICATION:
+            # An artifact is open beside the chat: reading it and proposing
+            # changes stay in reach whatever the planner chose.
+            selected_tools = tuple(dict.fromkeys((
+                *selected_tools,
+                *(name for name in ("studio_artifact_read", "studio_artifact_propose")
+                  if self._registry.get(name) is not None),
             )))
             context.selected_tools = list(selected_tools)
         # The rail names the chosen tools in plain words; a turn that needs no
@@ -3081,6 +3093,11 @@ class AssistantLoop:
                 # revision: the page reloads it.
                 dashboard_receipts.append(dashboard_change)
                 yield events.dashboard_changed(invocation.tool_call_id, dashboard_change)
+            artifact_change = outcome.metadata.get("studio_artifact_change")
+            if isinstance(artifact_change, dict):
+                # A saved artifact revision (created, or changes waiting for
+                # review): the transcript shows its card and the panel reloads.
+                yield events.studio_artifact(invocation.tool_call_id, artifact_change)
             client_action = outcome.metadata.get("client_action")
             if (
                 invocation.tool_name == "invoke_client_capability"

@@ -122,7 +122,9 @@ export function useMentionItems(query: string | null, threadId: string | null): 
   });
   return useMemo(() => {
     if (query === null) return [];
-    const viewItems: MenuItem[] = (views.data ?? [])
+    // L2: views first, then their metrics as `view.metric`, under one heading.
+    const all = views.data ?? [];
+    const viewItems: MenuItem[] = all
       .filter((view) => !query || view.name.toLowerCase().includes(query))
       .slice(0, 5)
       .map((view) => ({
@@ -132,6 +134,18 @@ export function useMentionItems(query: string | null, threadId: string | null): 
         icon: <Layers aria-hidden="true" className={ICON} />,
         meta: "Semantic view",
         pick: { kind: "text", text: `@${view.name} ` },
+      }));
+    const metricItems: MenuItem[] = all
+      .flatMap((view) => (view.metric_names ?? []).map((metric) => ({ view, name: `${view.name}.${metric}` })))
+      .filter(({ name }) => !query || name.toLowerCase().includes(query))
+      .slice(0, 5)
+      .map(({ view, name }) => ({
+        id: `metric:${view.id}:${name}`,
+        section: "Semantic views",
+        label: name,
+        icon: <Layers aria-hidden="true" className={ICON} />,
+        meta: "Metric",
+        pick: { kind: "text", text: `@${name} ` },
       }));
     const fileItems: MenuItem[] = (files.data?.files ?? [])
       .filter((file) => !query || file.name.toLowerCase().includes(query))
@@ -146,7 +160,7 @@ export function useMentionItems(query: string | null, threadId: string | null): 
           : `Uploaded ${fileWhen(file.uploaded_at, false)}`,
         pick: { kind: "file", file },
       }));
-    return [...viewItems, ...fileItems];
+    return [...viewItems, ...metricItems, ...fileItems];
   }, [files.data, query, threadId, views.data]);
 }
 
@@ -237,9 +251,9 @@ export function ComposerMenu({
             {kind === "skills" ? "No skills match" : "No semantic views or files match"}
           </p>
         ) : null}
-        {sections.map((section) => (
-          <div key={section} role="group" aria-labelledby={`${listId}-${section}`} className="flex flex-col gap-px">
-            <div id={`${listId}-${section}`} className="flex h-6 items-center px-2 pt-1 type-caption text-muted-foreground">
+        {sections.map((section, sectionIndex) => (
+          <div key={section} role="group" aria-labelledby={`${listId}-section-${sectionIndex}`} className="flex flex-col gap-px">
+            <div id={`${listId}-section-${sectionIndex}`} className="flex h-6 items-center px-2 pt-1 type-caption text-muted-foreground">
               {section}
             </div>
             {items.map((item, index) =>

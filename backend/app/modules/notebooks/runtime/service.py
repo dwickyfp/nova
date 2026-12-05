@@ -308,6 +308,7 @@ class NotebookRuntimeService:
                 "engine": cell.engine,
                 "source_revision": cell.source_revision,
                 "document_revision": document.revision,
+                "database": document.database,
                 "generation": runtime.generation,
                 "on_error": "stop" if on_error != "continue" else "continue",
                 "queued_at": now,

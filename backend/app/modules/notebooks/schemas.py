@@ -21,6 +21,8 @@ class NotebookCell(BaseModel):
 
 class NotebookBody(BaseModel):
     revision: int
+    #: The Nova database table names without a database resolve in.
+    database: str | None = None
     cells: list[NotebookCell]
 
 

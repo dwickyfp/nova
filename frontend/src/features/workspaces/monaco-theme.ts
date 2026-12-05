@@ -36,14 +36,15 @@ function syntaxRules(read: (name: string) => string): Rule[] {
 }
 
 /**
- * Editor chrome from the LakeSpace roles: line numbers in text/disabled (the
- * current one in text/secondary), and the suggest, hover and find widgets as
+ * Editor chrome from the LakeSpace roles: every line number in text/disabled
+ * (the current one too), and the suggest, hover and find widgets as
  * floating layers (bg/surface, border/default, the selected row bg/selected).
  */
 function chromeColors(mode: 'light' | 'dark'): Record<string, string> {
   return {
     'editorLineNumber.foreground': readModeToken('--text-disabled', mode, '#A1A1AA'),
-    'editorLineNumber.activeForeground': readModeToken('--text-secondary', mode, '#52525B'),
+    // The current line keeps the same number colour; only its band is tinted (frame 02).
+    'editorLineNumber.activeForeground': readModeToken('--text-disabled', mode, '#A1A1AA'),
     'editor.lineHighlightBorder': readModeToken('--accent', mode, '#EAF1FC'),
     'editorWidget.background': readModeToken('--popover', mode, '#FFFFFF'),
     'editorWidget.border': readModeToken('--border-default', mode, '#E8E8EB'),

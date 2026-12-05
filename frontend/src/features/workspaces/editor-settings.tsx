@@ -21,14 +21,14 @@ const listeners = new Set<() => void>();
 let cached: { raw: string | null; value: EditorSettings } | null = null;
 
 function read(): EditorSettings {
-  let raw: string | null = null;
+  let raw: string | null;
   try {
     raw = localStorage.getItem(KEY);
   } catch {
     raw = null;
   }
   if (cached && cached.raw === raw) return cached.value;
-  let value = DEFAULTS;
+  let value: EditorSettings;
   try {
     const parsed = raw ? (JSON.parse(raw) as Partial<EditorSettings>) : {};
     value = {

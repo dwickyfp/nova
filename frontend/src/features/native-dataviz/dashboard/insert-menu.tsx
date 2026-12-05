@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Image as ImageIcon, ImagePlus, Link, Search, Shapes, Star, Upload, type LucideIcon } from 'lucide-react'
+import { Folder, Image as ImageIcon, ImagePlus, Link, Search, Shapes, Star, Upload, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -81,11 +81,13 @@ function Section({ title, children }: { title: string; children: React.ReactNode
  * connector, shape or icon adds it at a free spot on the front layer; Image
  * opens the upload dialog.
  */
-export function ShapesPicker({ disabled, iconOnly = false, onShape, onConnector, onIcon, onImage }: {
+export function ShapesPicker({ disabled, iconOnly = false, onShape, onConnector, onIcon, onImage, stageName, onStage }: {
   disabled: boolean; iconOnly?: boolean
   /** `pointer`: picked with the pointer, so it is drawn on the page; from the keyboard it is placed at once. */
   onShape: (shape: insert.ShapeKind, pointer: boolean) => void; onConnector: (kind: insert.ConnectorKind) => void
   onIcon: (icon: insert.IconName) => void; onImage: () => void
+  /** D12: the stage the "From a stage" link opens, named as `@name`; absent when no stage is readable. */
+  stageName?: string; onStage?: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -150,9 +152,14 @@ export function ShapesPicker({ disabled, iconOnly = false, onShape, onConnector,
           </Section>
         </>}
         {matches('image picture upload') || !words ? <>
-          <Band icon={ImageIcon} title='Image' note='PNG, JPEG or WebP up to 2 MB' />
+          <Band icon={ImageIcon} title='Image' note='PNG, JPG or SVG up to 5 MB' />
           <div className='flex h-10 items-center gap-2 px-2.5'>
             <Button variant='outline' size='sm' onClick={() => pick(onImage)}><Upload />Upload image</Button>
+            {stageName && onStage && <button type='button' onClick={() => pick(onStage)}
+              className='flex min-w-0 items-center gap-1.5 rounded-sm px-1 type-body text-ink-secondary outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring'>
+              <Folder aria-hidden className='size-[13px] shrink-0 text-muted-foreground' />From a stage
+              <span className='truncate type-mono text-lake'>@{stageName}</span>
+            </button>}
           </div>
         </> : null}
         {!connectors.length && !shapesShown && !icons.length && !matches('image picture upload') &&
@@ -263,7 +270,7 @@ export function ImageDialog({ open, onOpenChange, upload, onAdd }: {
     <DialogContent className='sm:max-w-md'>
       <DialogHeader>
         <DialogTitle>Add an image</DialogTitle>
-        <DialogDescription>A PNG, JPEG or WebP picture up to 2 MB. Everyone who can view this dashboard sees it.</DialogDescription>
+        <DialogDescription>A PNG, JPEG, WebP or SVG picture up to 5 MB. Everyone who can view this dashboard sees it.</DialogDescription>
       </DialogHeader>
       <form className='grid gap-4' onSubmit={submit}>
         <div className='grid gap-1.5'>

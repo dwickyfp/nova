@@ -21,11 +21,14 @@ export function QueryHistory({
   loading,
   onLoadSql,
   onReRun,
+  fileName,
 }: {
   items: HistoryItem[]
   loading: boolean
   onLoadSql: (sql: string) => void
   onReRun: (sql: string) => void
+  /** With two editor groups (02s) each row names the file it ran from. */
+  fileName?: (fileId: string | null) => string | null
 }) {
   if (loading) {
     return (
@@ -65,6 +68,11 @@ export function QueryHistory({
             <span className='w-12 shrink-0 text-right type-caption text-ink-secondary tabular-nums'>
               {item.duration_ms != null ? `${item.duration_ms} ms` : ''}
             </span>
+            {fileName ? (
+              <span className='w-[130px] shrink-0 truncate type-caption text-ink-secondary'>
+                {fileName(item.file_id) ?? ''}
+              </span>
+            ) : null}
             <button
               type='button'
               className='min-w-0 flex-1 truncate text-left type-mono text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'

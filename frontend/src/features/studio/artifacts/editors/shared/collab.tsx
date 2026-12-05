@@ -38,7 +38,7 @@ export function Pointer({ x, y, tone, opacity }: { x: number; y: number; tone: C
   return (
     <svg aria-hidden width={14} height={19} viewBox="-0.6 -0.6 14 19" className="pointer-events-none absolute overflow-visible"
       style={{ left: x, top: y, opacity }}>
-      <path d={POINTER} className={tone.fill} stroke="#FFFFFF" strokeWidth={1.2} strokeLinejoin="round" />
+      <path d={POINTER} className={cn(tone.fill, "stroke-white")} strokeWidth={1.2} strokeLinejoin="round" />
     </svg>
   );
 }

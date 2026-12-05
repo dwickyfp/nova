@@ -1,39 +1,22 @@
-import { useState } from 'react'
 import { toast } from 'sonner'
-import { Clock3, Columns3, Copy, FileCode, HardDrive, MessageSquare, Rows3, Search, Terminal, Table } from 'lucide-react'
+import { Columns3, Copy, FileCode, HardDrive, Info, MessageSquare, Rows3, Terminal, Table, UserCog } from 'lucide-react'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import {
-  Table as DataTable,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { CatalogMetadataSection } from './catalog-metadata-section'
 import { compactCount, formatBytes, formatModel, getNodeTypeLabel, qualifiedNameOf, stripBackticks } from './helpers'
 import { DetailCard, ObjectBody, ObjectHeader, PropertyList, type Fact } from './object-header'
 import { PreviewDataTab } from './preview-data-tab'
 import { SqlCodeBlock } from './sql-code-block'
-import { AccessTab, InsightsTab, LineageTab } from './table-insights'
+import { ColumnsTab } from './columns-tab'
+import { LoadHistoryTab } from './table-history'
+import { AccessTab, InsightsTab, LineageTab, PopularityBars } from './table-insights'
+import { useTableStanding } from './table-standing'
 import { useAssistant } from '@/features/assistant/assistant-provider'
 import { formatRelativeTime } from '@/features/dashboard/home-data'
-import type { ColumnInfo, ExplorerNode, TableDetailResponse } from './types'
+import type { ExplorerNode, TableDetailResponse } from './types'
 
-export type TableTab = 'insights' | 'columns' | 'preview' | 'lineage' | 'access' | 'ddl' | 'details'
-
-/** The engine's key marker for a column, as a Tag label. */
-function keyLabel(column: ColumnInfo, partitionKey: string | null): string | null {
-  if (column.column_key === 'PRI') return 'Primary key'
-  if (column.column_key === 'UNI') return 'Unique'
-  if (column.column_key === 'DUP' || column.column_key === 'AGG') return 'Key'
-  if (column.column_key === 'MUL') return 'Index'
-  if (partitionKey && stripBackticks(partitionKey).split(/[\s,()]+/).includes(column.name)) return 'Partition'
-  return null
-}
+export type TableTab = 'insights' | 'columns' | 'preview' | 'lineage' | 'access' | 'ddl' | 'history' | 'details'
 
 function Tag({ children }: { children: React.ReactNode }) {
   return (
@@ -66,36 +49,32 @@ export function TableDetail({
   onTabChange: (tab: TableTab) => void
   onQuery?: (sql: string) => void
 }) {
-  const [columnFilter, setColumnFilter] = useState('')
   const { askNeva } = useAssistant()
   const tab: TableTab =
-    isSourceRelation && (requestedTab === 'insights' || requestedTab === 'access') ? 'columns' : requestedTab
+    isSourceRelation && (requestedTab === 'insights' || requestedTab === 'access' || requestedTab === 'history')
+      ? 'columns'
+      : requestedTab
   const catalog = node.catalog ?? 'default_catalog'
   const qualified = qualifiedNameOf(node) ?? tableDetail.name
   const kind = isSourceRelation ? tableDetail.kind || getNodeTypeLabel(node.type) : 'Table'
   const model = !isSourceRelation && tableDetail.properties.table_model
     ? formatModel(tableDetail.properties.table_model).toLowerCase()
     : null
+  const standing = useTableStanding(catalog, tableDetail.database, tableDetail.name, !isSourceRelation)
   const ddl = tableDetail.properties.create_ddl
 
   const facts: Fact[] = [
     { icon: Table, label: model ? `${kind} · ${model}` : kind },
     ...(sourceLabel ? [{ icon: HardDrive, label: sourceLabel }] : []),
-    ...(tableDetail.row_count != null ? [{ icon: Rows3, label: `${compactCount(tableDetail.row_count)} rows` }] : []),
+    ...(!isSourceRelation && standing.owner ? [{ icon: UserCog, label: `Owner ${standing.owner}` }] : []),
+    ...(tableDetail.row_count != null ? [{ icon: Rows3, label: `${compactCount(tableDetail.row_count, true)} rows` }] : []),
     ...(!isSourceRelation && tableDetail.data_size ? [{ icon: HardDrive, label: formatBytes(tableDetail.data_size) }] : []),
     { icon: Columns3, label: `${tableDetail.columns.length} columns` },
-    ...(tableDetail.update_time ? [{ icon: Clock3, label: `Updated ${formatRelativeTime(tableDetail.update_time)}` }] : []),
+    ...(tableDetail.update_time ? [{ dot: 'success' as const, label: `Updated ${formatRelativeTime(tableDetail.update_time)}` }] : []),
+    ...(!isSourceRelation && standing.popularity != null
+      ? [{ label: 'Popularity', after: <PopularityBars level={standing.popularity} /> }]
+      : []),
   ]
-
-  const needle = columnFilter.trim().toLowerCase()
-  const columns = tableDetail.columns.filter(
-    (column) =>
-      !needle ||
-      [column.name, column.column_type ?? column.data_type, column.column_comment ?? '']
-        .join(' ')
-        .toLowerCase()
-        .includes(needle),
-  )
 
   const copyDdl = async () => {
     if (!ddl) return
@@ -116,12 +95,18 @@ export function TableDetail({
         name={tableDetail.name}
         facts={facts}
         menuItems={
-          ddl ? (
-            <DropdownMenuItem onSelect={copyDdl}>
-              <FileCode />
-              Copy CREATE statement
+          <>
+            <DropdownMenuItem onSelect={() => onTabChange('details')}>
+              <Info />
+              Details and properties
             </DropdownMenuItem>
-          ) : null
+            {ddl ? (
+              <DropdownMenuItem onSelect={copyDdl}>
+                <FileCode />
+                Copy CREATE statement
+              </DropdownMenuItem>
+            ) : null}
+          </>
         }
         actions={
           <>
@@ -150,8 +135,16 @@ export function TableDetail({
           <TabsTrigger value='lineage'>Lineage</TabsTrigger>
           {isSourceRelation ? null : <TabsTrigger value='access'>Access</TabsTrigger>}
           {ddl ? <TabsTrigger value='ddl'>DDL</TabsTrigger> : null}
-          <TabsTrigger value='details'>Details</TabsTrigger>
+          {/* 04 ends the strip with Load history; Details moved to the ⋯ menu. Source
+              tables keep their Details tab, since they have no load history. */}
+          {isSourceRelation ? <TabsTrigger value='details'>Details</TabsTrigger> : <TabsTrigger value='history'>Load history</TabsTrigger>}
         </TabsList>
+
+        {isSourceRelation ? null : (
+          <TabsContent value='history'>
+            <LoadHistoryTab catalog={catalog} database={tableDetail.database} table={tableDetail.name} />
+          </TabsContent>
+        )}
 
         {isSourceRelation ? null : (
           <TabsContent value='insights'>
@@ -168,80 +161,21 @@ export function TableDetail({
         )}
 
         <TabsContent value='columns'>
-          <ObjectBody>
-            <div className='flex flex-wrap items-center gap-2'>
-              <div className='relative w-full sm:w-[220px]'>
-                <Search
-                  aria-hidden='true'
-                  className='pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground'
-                />
-                <Input
-                  type='search'
-                  value={columnFilter}
-                  onChange={(event) => setColumnFilter(event.target.value)}
-                  placeholder='Search columns'
-                  aria-label='Search columns'
-                  className='h-[26px] ps-8'
-                />
-              </div>
-              <span className='ms-auto type-caption text-muted-foreground tabular-nums'>
-                {needle ? `${columns.length} of ${tableDetail.columns.length}` : tableDetail.columns.length} columns
-              </span>
-            </div>
-            <div className='overflow-hidden rounded-xl border border-border'>
-              <DataTable>
-                <TableHeader>
-                  <TableRow className='hover:bg-transparent'>
-                    <TableHead className='w-11 text-right'>#</TableHead>
-                    <TableHead className='w-[150px]'>Name</TableHead>
-                    <TableHead className='w-[130px]'>Type</TableHead>
-                    <TableHead className='w-20'>Nullable</TableHead>
-                    <TableHead className='w-20'>Default</TableHead>
-                    <TableHead>Description</TableHead>
-                    <TableHead className='w-24'>Key</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {columns.length === 0 ? (
-                    <TableRow className='hover:bg-transparent'>
-                      <TableCell colSpan={7} className='text-center text-muted-foreground'>
-                        No column matches your search.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    columns.map((column) => {
-                      const key = keyLabel(column, tableDetail.properties.partition_key)
-                      return (
-                        <TableRow key={column.name}>
-                          <TableCell className='text-right tabular-nums'>{column.ordinal_position}</TableCell>
-                          <TableCell className='type-body-medium'>{column.name}</TableCell>
-                          <TableCell className='type-mono text-ink-secondary'>
-                            {(column.column_type || column.data_type).toUpperCase()}
-                          </TableCell>
-                          <TableCell>{column.is_nullable === 'YES' ? 'Yes' : column.is_nullable === 'NO' ? 'No' : column.is_nullable ?? '—'}</TableCell>
-                          <TableCell className='type-mono text-ink-secondary'>
-                            {column.column_default ?? <span className='text-muted-foreground'>—</span>}
-                          </TableCell>
-                          <TableCell className='max-w-0 truncate'>
-                            {column.column_comment || <span className='text-muted-foreground'>—</span>}
-                          </TableCell>
-                          <TableCell>{key ? <Tag>{key}</Tag> : <span className='text-muted-foreground'>—</span>}</TableCell>
-                        </TableRow>
-                      )
-                    })
-                  )}
-                </TableBody>
-              </DataTable>
-            </div>
-          </ObjectBody>
+          <ColumnsTab
+            detail={tableDetail}
+            showPolicies={!isSourceRelation}
+            onEditDescriptions={() => onTabChange('details')}
+          />
         </TabsContent>
 
         <TabsContent value='preview'>
-          <ObjectBody>
+          <ObjectBody tab>
             <PreviewDataTab
               catalog={catalog}
               database={tableDetail.database}
               table={tableDetail.name}
+              columns={tableDetail.columns}
+              governed={!isSourceRelation}
               onOpenInEditor={onQuery}
             />
           </ObjectBody>
@@ -301,9 +235,9 @@ export function TableDetail({
 
         {ddl ? (
           <TabsContent value='ddl'>
-            <ObjectBody>
-              <div className='flex flex-wrap items-center gap-2'>
-                <span className='me-auto type-caption text-muted-foreground'>
+            <ObjectBody tab>
+              <div className='flex min-h-[26px] flex-wrap items-center gap-2'>
+                <span className='ms-auto type-caption text-muted-foreground'>
                   Read only · generated from the current definition
                 </span>
                 <Button variant='outline' size='sm' onClick={copyDdl}>

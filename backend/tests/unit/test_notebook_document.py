@@ -21,6 +21,7 @@ from app.modules.notebooks.document import (
     parse_ipynb,
     starter_document,
     to_ipynb,
+    validate_database,
     validate_name,
 )
 from app.modules.notebooks.documents import NotebookDocumentService
@@ -274,6 +275,38 @@ async def test_non_notebook_files_are_not_opened_as_notebooks(workspace):
     workspace.files["e2"] = {"entry": {"id": "e2", "name": "query.sql"}, "content": "SELECT 1"}
     with pytest.raises(Exception, match="not a notebook"):
         await NotebookDocumentService().get("ana", "e2")
+
+
+def test_the_notebook_database_round_trips_and_is_edited_like_cells():
+    doc = _doc(make_cell(kind="sql", source="SELECT * FROM plans", cell_id="a"))
+    assert apply_edits(doc, [{"op": "set_database", "database": "ml_db"}]) == []
+    raw = json.loads(to_ipynb(doc))
+    assert raw["metadata"]["nova"] == {"revision": 3, "format": 1, "database": "ml_db"}
+    reread = parse_ipynb(to_ipynb(doc))
+    assert reread.database == "ml_db" and reread.to_api()["database"] == "ml_db"
+    # Choosing a database does not make outputs stale: the source is unchanged.
+    assert reread.cell("a").source_revision == doc.cell("a").source_revision
+    apply_edits(doc, [{"op": "set_database", "database": None}])
+    assert "database" not in json.loads(to_ipynb(doc))["metadata"]["nova"]
+    assert parse_ipynb(to_ipynb(doc)).database is None
+
+
+@pytest.mark.parametrize(
+    "database", ["ml db", "x;DROP", "nova.ml_db", "`q`", "1abc", "a" * 65, 7]
+)
+def test_a_notebook_database_is_a_plain_name(database):
+    with pytest.raises(NotebookFormatError):
+        validate_database(database)
+    with pytest.raises(NotebookFormatError):
+        apply_edits(_doc(), [{"op": "set_database", "database": database}])
+
+
+def test_an_imported_unusable_database_is_dropped_not_refused():
+    text = json.dumps({"nbformat": 4, "nbformat_minor": 5, "cells": [],
+                       "metadata": {"nova": {"revision": 2, "database": "x'; --"}}})
+    assert parse_ipynb(text).database is None
+    with pytest.raises(NotebookFormatError):
+        apply_edits(_doc(), [{"op": "set_database"}])
 
 
 def test_a_cell_title_round_trips_and_does_not_make_output_stale():

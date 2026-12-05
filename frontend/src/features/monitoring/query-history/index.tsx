@@ -41,6 +41,7 @@ import {
   Toolbar,
   ToolbarSearch,
   ToolbarSpacer,
+  AppliedFilterChip,
 } from '../components/lake-kit'
 import { RowMenu } from '../components/lake-overlays'
 import { QueryDetailSheet } from '../components/query-detail-sheet'
@@ -79,7 +80,16 @@ const QUERY_STATUS_FILTERS = ['', 'SUCCESS', 'ERROR', 'FAILED'] as const
  * `embedded` drops the page header when the view sits inside the Queries
  * tabs, which carry their own title.
  */
-export function MonitoringQueryHistory({ embedded = false }: { embedded?: boolean } = {}) {
+export function MonitoringQueryHistory({
+  embedded = false,
+  table,
+  onTableClear,
+}: {
+  embedded?: boolean
+  /** database.table: only statements naming it (Explorer Insights "View all"). */
+  table?: string
+  onTableClear?: () => void
+} = {}) {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [statusFilter, setStatusFilter] = useState<string>('')
@@ -109,6 +119,7 @@ export function MonitoringQueryHistory({ embedded = false }: { embedded?: boolea
       userFilter,
       databaseFilter,
       debouncedSearch,
+      table,
     ],
     queryFn: () => {
       const params = new URLSearchParams({
@@ -119,6 +130,7 @@ export function MonitoringQueryHistory({ embedded = false }: { embedded?: boolea
       if (userFilter) params.set('user_name', userFilter)
       if (databaseFilter) params.set('database_name', databaseFilter)
       if (debouncedSearch) params.set('search', debouncedSearch)
+      if (table) params.set('table', table)
       return api.get<QueryHistoryResponse>(
         `/monitoring/queries/history?${params.toString()}`
       )
@@ -289,6 +301,9 @@ export function MonitoringQueryHistory({ embedded = false }: { embedded?: boolea
           value={databaseFilter ? [databaseFilter] : []}
           onChange={(value) => handleFilterChange(setDatabaseFilter, value[0] ?? '')}
         />
+        {table ? (
+          <AppliedFilterChip name='Table' value={table} onClear={() => onTableClear?.()} />
+        ) : null}
         <ToolbarSpacer />
         <span className='type-caption text-muted-foreground tabular-nums'>
           {historyQuery.isFetching && !historyQuery.isLoading

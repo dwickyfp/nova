@@ -62,6 +62,18 @@ type AssistantBinding = {
   title?: string;
 };
 
+/**
+ * A change Astro proposed to the open workspace file (02b): the panel shows it
+ * as a card whose Accept and Reject do what the editor's review bar does.
+ */
+export type AssistantFileChange = {
+  fileName: string;
+  added: number;
+  removed: number;
+  onAccept: () => void;
+  onReject: () => void;
+};
+
 /** The model pinned for turns, or null to let the backend choose. */
 export type SelectedModel = { providerId: string; model: string } | null;
 
@@ -97,6 +109,9 @@ type AssistantContextType = {
    * workspace editor. Null when there is nothing to review.
    */
   proposedRewrite: ProposedRewrite | null;
+  /** The open file's pending change as the panel shows it; null when none. */
+  fileChange: AssistantFileChange | null;
+  setFileChange: (change: AssistantFileChange | null) => void;
   /** Publishes a proposed rewrite (called by the turn driver). */
   setProposedRewrite: (rewrite: ProposedRewrite | null) => void;
   /** Model pinned for the next turn; persisted across the session. */
@@ -279,6 +294,7 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
   const [attachments, setAttachments] = useState<AttachedQuery[]>([]);
   const [proposedRewrite, setProposedRewriteState] =
     useState<ProposedRewrite | null>(null);
+  const [fileChange, setFileChange] = useState<AssistantFileChange | null>(null);
   const bindingKey = activeBinding.key;
   useEffect(() => {
     setAttachments([]);
@@ -414,6 +430,8 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
       clearAttachments,
       proposedRewrite,
       setProposedRewrite,
+      fileChange,
+      setFileChange,
       selectedModel,
       setSelectedModel,
       loadingThread: conversation.loadingThread,
@@ -444,6 +462,7 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
       clearAttachments,
       proposedRewrite,
       setProposedRewrite,
+      fileChange,
       selectedModel,
       openThread,
       newChat,
@@ -497,6 +516,7 @@ export function useAssistantPanelProps(): AssistantPanelProps {
     suggestedActions,
     publishApplicationEvent,
     askNeva,
+    fileChange,
   } = useAssistant();
   // The greeting addresses the signed-in user by name; until `/auth/me` lands
   // the store is empty and the empty state falls back to a neutral salutation.
@@ -517,6 +537,8 @@ export function useAssistantPanelProps(): AssistantPanelProps {
       open,
       onOpenChange: setOpen,
       title: headerTitle,
+      // A workspace file binding names its file: the panel reviews that file.
+      fileReview: headerTitle ? { change: fileChange } : undefined,
       userName,
       activeRole,
       recentThreads,
@@ -564,6 +586,7 @@ export function useAssistantPanelProps(): AssistantPanelProps {
       publishApplicationEvent,
       askNeva,
       headerTitle,
+      fileChange,
       userName,
       activeRole,
       recentThreads,

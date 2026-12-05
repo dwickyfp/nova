@@ -17,6 +17,8 @@ export type NotebookCell = {
 
 export type NotebookDocument = {
   revision: number;
+  /** The Nova database table names without a database are looked up in. */
+  database?: string | null;
   cells: NotebookCell[];
 };
 
@@ -49,7 +51,8 @@ export type NotebookEdit =
       engine?: SqlEngine;
     }
   | { op: "delete"; cell_id: string }
-  | { op: "move"; cell_id: string; index: number };
+  | { op: "move"; cell_id: string; index: number }
+  | { op: "set_database"; database: string | null };
 
 export type RuntimeStatus =
   | "ABSENT"

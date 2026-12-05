@@ -186,3 +186,40 @@ async def test_stage_completions_hide_denied_scopes(stages):
             password="pw",
             role="analyst",
         ) == ["bronze_stage"]
+
+
+def test_described_completion_items_carry_object_kind_and_column_type():
+    from app.modules.query.service import _object_kind
+
+    objects = [
+        ("regions", _object_kind("BASE TABLE")),
+        ("revenue_daily", _object_kind("VIEW")),
+        ("orders", None),
+    ]
+    assert QueryService._filter_described(objects, "re", "object") == [
+        {"label": "regions", "type": "object", "detail": "table"},
+        {"label": "revenue_daily", "type": "object", "detail": "view"},
+    ]
+    assert _object_kind("MATERIALIZED_VIEW") == "materialized view"
+    assert QueryService._filter_described([("amount", "DECIMAL(12,2)")], "", "column") == [
+        {"label": "amount", "type": "column", "detail": "DECIMAL(12,2)"}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_object_completions_fall_back_to_names_when_full_listing_fails():
+    from types import SimpleNamespace
+
+    service = QueryService()
+    calls = []
+
+    async def execute_as_user(**kwargs):
+        calls.append(kwargs["sql"])
+        if "FULL" in kwargs["sql"]:
+            raise RuntimeError("not supported")
+        return SimpleNamespace(rows=[("regions",)])
+
+    service._repo = SimpleNamespace(execute_as_user=execute_as_user)
+    objects = await service._list_objects("analyst", "pw", "sales_db", "ANALYST")
+    assert objects == [("regions", None)]
+    assert calls == ["SHOW FULL TABLES FROM `sales_db`", "SHOW TABLES FROM `sales_db`"]

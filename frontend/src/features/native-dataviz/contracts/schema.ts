@@ -710,6 +710,17 @@ const schema = {
           "default": null,
           "title": "Preview By"
         },
+        "preview_window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalculationWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "revision": {
           "maximum": 9007199254740991,
           "minimum": 1,
@@ -744,6 +755,12 @@ const schema = {
           "maxItems": 5,
           "title": "Notes",
           "type": "array"
+        },
+        "scope": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Scope",
+          "type": "string"
         }
       },
       "required": [
@@ -782,6 +799,31 @@ const schema = {
           ],
           "default": null,
           "title": "Name"
+        },
+        "preview_by": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preview By"
+        },
+        "preview_window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalculationWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "revision": {
           "maximum": 9007199254740991,
@@ -887,15 +929,58 @@ const schema = {
           "default": null,
           "title": "Returns"
         },
+        "total": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DatasetQueryResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "valid": {
           "title": "Valid",
           "type": "boolean"
+        },
+        "window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalculationWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
         "valid"
       ],
       "title": "CalculationResult",
+      "type": "object"
+    },
+    "CalculationWindow": {
+      "additionalProperties": false,
+      "description": "A rolling window of a date field that a calculation preview covers.",
+      "properties": {
+        "field_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Field Id",
+          "type": "string"
+        },
+        "relative": {
+          "$ref": "#/$defs/RelativeWindow"
+        }
+      },
+      "required": [
+        "field_id",
+        "relative"
+      ],
+      "title": "CalculationWindow",
       "type": "object"
     },
     "CalculationsReplace": {
@@ -2126,6 +2211,17 @@ const schema = {
           "title": "Schema Version",
           "type": "integer"
         },
+        "theme": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DashboardTheme"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "title": {
           "maxLength": 256,
           "minLength": 1,
@@ -2216,6 +2312,73 @@ const schema = {
         "pages"
       ],
       "title": "DashboardDefinitionV2",
+      "type": "object"
+    },
+    "DashboardTheme": {
+      "additionalProperties": false,
+      "description": "A report theme (D3): the customer's own brand colours for this dashboard.\n\nThey are data, not app tokens. The page keeps its light theme in dark mode\n(D7), so one set of colours serves both. Unset colours follow LakeSpace.",
+      "properties": {
+        "card_border": {
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Card Border"
+        },
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "series": {
+          "items": {
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "type": "string"
+          },
+          "maxItems": 9,
+          "minItems": 1,
+          "title": "Series",
+          "type": "array"
+        },
+        "warning": {
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Warning"
+        }
+      },
+      "required": [
+        "name",
+        "series"
+      ],
+      "title": "DashboardTheme",
       "type": "object"
     },
     "DatasetDefinition": {
@@ -2379,6 +2542,27 @@ const schema = {
           "minLength": 1,
           "title": "Physical Type",
           "type": "string"
+        },
+        "semantic": {
+          "anyOf": [
+            {
+              "enum": [
+                "city",
+                "region",
+                "country",
+                "store",
+                "person",
+                "product",
+                "date"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Semantic"
         },
         "semantic_role": {
           "enum": [
@@ -3421,6 +3605,19 @@ const schema = {
           "title": "Updated At",
           "type": "string"
         },
+        "widget_count": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Widget Count"
+        },
         "workspace_id": {
           "title": "Workspace Id",
           "type": "string"
@@ -4278,27 +4475,15 @@ const schema = {
         },
         "padding": {
           "default": 0,
-          "enum": [
-            0,
-            4,
-            8,
-            12,
-            16,
-            24
-          ],
+          "maximum": 48,
+          "minimum": 0,
           "title": "Padding",
           "type": "integer"
         },
         "radius": {
           "default": 0,
-          "enum": [
-            0,
-            4,
-            8,
-            12,
-            16,
-            9999
-          ],
+          "maximum": 9999,
+          "minimum": 0,
           "title": "Radius",
           "type": "integer"
         },
@@ -7062,6 +7247,7 @@ const schema = {
                 "page.reorder": "#/$defs/PageOrder",
                 "page.tab_order.set": "#/$defs/PageTabOrderSet",
                 "parameters.replace": "#/$defs/ParametersReplace",
+                "theme.set": "#/$defs/ThemeSet",
                 "widget.add": "#/$defs/WidgetAdd",
                 "widget.remove": "#/$defs/WidgetRemove",
                 "widget.replace": "#/$defs/WidgetReplace"
@@ -7113,6 +7299,9 @@ const schema = {
               },
               {
                 "$ref": "#/$defs/ParametersReplace"
+              },
+              {
+                "$ref": "#/$defs/ThemeSet"
               },
               {
                 "$ref": "#/$defs/ElementsAdd"
@@ -10011,6 +10200,107 @@ const schema = {
       "title": "StackAbove",
       "type": "object"
     },
+    "StagePicture": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "path": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "size": {
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "name",
+        "size"
+      ],
+      "title": "StagePicture",
+      "type": "object"
+    },
+    "StagePictureAdd": {
+      "additionalProperties": false,
+      "description": "Add a stage picture to a dashboard, as an uploaded image is added.",
+      "properties": {
+        "path": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "stage_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Stage Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage_id",
+        "path"
+      ],
+      "title": "StagePictureAdd",
+      "type": "object"
+    },
+    "StagePictures": {
+      "additionalProperties": false,
+      "description": "The pictures and folders directly under ``prefix`` on one stage.",
+      "properties": {
+        "folders": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 500,
+          "title": "Folders",
+          "type": "array"
+        },
+        "pictures": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/StagePicture"
+          },
+          "maxItems": 500,
+          "title": "Pictures",
+          "type": "array"
+        },
+        "prefix": {
+          "default": "",
+          "maxLength": 1024,
+          "title": "Prefix",
+          "type": "string"
+        },
+        "stage_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Stage Id",
+          "type": "string"
+        },
+        "stage_name": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Stage Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage_id",
+        "stage_name"
+      ],
+      "title": "StagePictures",
+      "type": "object"
+    },
     "StringValue": {
       "additionalProperties": false,
       "properties": {
@@ -10406,6 +10696,31 @@ const schema = {
       "title": "TextWidget",
       "type": "object"
     },
+    "ThemeSet": {
+      "additionalProperties": false,
+      "description": "Set the dashboard's report theme (D3), or clear it to LakeSpace colours.",
+      "properties": {
+        "op": {
+          "const": "theme.set",
+          "default": "theme.set",
+          "title": "Op",
+          "type": "string"
+        },
+        "theme": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DashboardTheme"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "ThemeSet",
+      "type": "object"
+    },
     "TimestampValue": {
       "additionalProperties": false,
       "properties": {
@@ -10441,6 +10756,15 @@ const schema = {
           },
           "maxItems": 16,
           "title": "Fields",
+          "type": "array"
+        },
+        "measures": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Measure"
+          },
+          "maxItems": 8,
+          "title": "Measures",
           "type": "array"
         },
         "visible": {
@@ -11049,6 +11373,12 @@ const schema = {
     },
     "sql_inspection": {
       "$ref": "#/$defs/SqlInspection"
+    },
+    "stage_picture_add": {
+      "$ref": "#/$defs/StagePictureAdd"
+    },
+    "stage_pictures": {
+      "$ref": "#/$defs/StagePictures"
     }
   },
   "required": [
@@ -11092,7 +11422,9 @@ const schema = {
     "calculation_result",
     "calculation_draft_request",
     "calculation_draft",
-    "function_doc"
+    "function_doc",
+    "stage_pictures",
+    "stage_picture_add"
   ],
   "title": "NativeContracts",
   "type": "object"

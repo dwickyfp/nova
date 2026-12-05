@@ -1,9 +1,13 @@
+import type { MyFile } from "./files/api";
+
 export type PendingAttachment = {
   id: string;
   name: string;
   content: string;
   sizeBytes: number;
   mediaType: string;
+  /** F4c: picked from My files; what the file holds ("18,240 rows", "3 sheets"). */
+  fromMyFiles?: string;
 };
 
 export type SentAttachment = Pick<
@@ -37,6 +41,7 @@ export const ACCEPTED_EXTENSIONS = [
   ".sh",
   ".toml",
   ".pdf",
+  ".xlsx",
   ".png",
   ".jpg",
   ".jpeg",
@@ -44,9 +49,12 @@ export const ACCEPTED_EXTENSIONS = [
   ".gif",
 ];
 
+const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
 function mediaType(name: string): string {
   const lower = name.toLowerCase();
   if (lower.endsWith(".pdf")) return "application/pdf";
+  if (lower.endsWith(".xlsx")) return XLSX_TYPE;
   if (lower.endsWith(".png")) return "image/png";
   if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
   if (lower.endsWith(".webp")) return "image/webp";
@@ -112,4 +120,14 @@ export async function readAttachment(file: File): Promise<PendingAttachment> {
     sizeBytes: file.size,
     mediaType: type,
   };
+}
+
+const count = (n: number, one: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : `${one}s`}`;
+
+/** F4c: what a My files file holds, for its card ("18,240 rows", "3 sheets", "14 pages"); empty when unknown. */
+export function myFileContents(file: Pick<MyFile, "rows" | "sheets" | "pages">): string {
+  if (file.sheets && file.sheets > 1) return count(file.sheets, "sheet");
+  if (file.rows !== null && file.rows !== undefined) return count(file.rows, "row");
+  if (file.pages) return count(file.pages, "page");
+  return "";
 }

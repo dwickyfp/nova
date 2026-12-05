@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingLines } from "@/components/ui/loading-overlay";
 import { cn } from "@/lib/utils";
+import { useAuthStore } from "@/stores/auth-store";
 import { HeroChart, tickLabel } from "./charts";
 import { humanize, longDate } from "./format";
 import { newspaperApi, type InvestigationHandoff, type Newspaper, type Reaction, type Story } from "./newspaper-api";
@@ -82,7 +83,17 @@ function changes(shown: Newspaper, next: Newspaper) {
   };
 }
 
+/**
+ * The paper on screen belongs to one principal: a new sign-in or role starts
+ * a fresh reader, so no number from the previous security context stays up
+ * while the new edition loads.
+ */
 export function NewspaperPage(props: Props) {
+  const epoch = useAuthStore((state) => state.securityEpoch);
+  return <NewspaperReader key={epoch} {...props} />;
+}
+
+function NewspaperReader(props: Props) {
   const { story, edition, onEdition, onOpen, onInvestigate, investigateAgentId, onAsk } = props;
   const client = useQueryClient();
   const paper = useNewspaper(edition);

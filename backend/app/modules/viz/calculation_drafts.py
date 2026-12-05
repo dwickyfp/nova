@@ -33,11 +33,12 @@ INSTRUCTIONS = (
     "MIN or MAX when the description asks for a total, average, rate or ratio. "
     "Never write SQL. Return only a JSON object with keys formula (a string) and "
     "notes (at most 3 short sentences, each one assumption the formula makes, "
-    "in the person's language)."
+    "in the person's language) and scope (at most 4 words naming the rows the "
+    "value covers, such as \"all members\", in the person's language)."
 )
 
 
-def _parse(content: str) -> tuple[str, tuple[str, ...]]:
+def _parse(content: str) -> tuple[str, tuple[str, ...], str]:
     text = content.strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE)
@@ -50,7 +51,9 @@ def _parse(content: str) -> tuple[str, tuple[str, ...]]:
         raise NovaException("Astro did not return a formula. Try again.", status_code=502)
     notes = value.get("notes") if isinstance(value, dict) else None
     kept = tuple(str(item)[:200] for item in notes[:3]) if isinstance(notes, list) else ()
-    return formula.strip(), kept
+    scope = value.get("scope") if isinstance(value, dict) else None
+    words = " ".join(scope.split())[:64] if isinstance(scope, str) else ""
+    return formula.strip(), kept, words
 
 
 async def draft_calculation(
@@ -84,9 +87,10 @@ async def draft_calculation(
         ])
     except AssistantProviderError as error:
         raise NovaException(str(error), status_code=503) from None
-    formula, notes = _parse(str(answer.get("content") or ""))
+    formula, notes, scope = _parse(str(answer.get("content") or ""))
     check = await service.check_calculation(user, identity, CalculationCheck(
         revision=request.revision, draft=request.draft, context=request.context,
         formula=formula, name=request.name,
+        preview_by=request.preview_by, preview_window=request.preview_window,
     ))
-    return CalculationDraft(formula=formula, notes=notes, check=check)
+    return CalculationDraft(formula=formula, notes=notes, scope=scope, check=check)

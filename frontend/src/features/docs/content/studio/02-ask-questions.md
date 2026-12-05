@@ -27,12 +27,15 @@ SQL or table names.
    question.
 4. Press **Enter** to send. Press **Shift+Enter** if you want a new line
    instead.
-5. Watch the agent work. While it works, a **Working** line shows each step
-   and how long it has taken, and new steps appear as they happen. Click
-   **Stop** (the square button) to cancel. Stop also cancels a **Reconsider
-   this answer** pass. A stopped answer shows "Stopped before the answer
-   finished.", and its step summary starts with "Stopped" and a grey square
-   instead of a green check.
+5. Watch the agent work. Next to the agent's name, **Working** and the
+   seconds so far show that it is still running; when it is done this reads,
+   for example, **Answered in 38 s**. Click **Stop** (the square button in the
+   message box) to cancel. A running step also has its own **Stop the run**
+   button. Stop also cancels a **Reconsider this answer** pass. Under the
+   message box, "Stop keeps what is done so far. Running queries are
+   cancelled." reminds you what Stop does. A stopped answer shows a bar that
+   reads "Stopped before the answer finished." with **Continue**, which asks
+   the same question again.
 
 ### What appears while the agent works
 
@@ -45,13 +48,17 @@ Steps appear in the order the agent takes them, as soon as each one starts:
 - **What the agent is about to do**, in one sentence, before it runs a step.
   For example "I will compare revenue by region first." These sentences never
   contain figures. Figures come only in the checked answer.
-- **Model reasoning**: some AI models write a short summary of their thinking.
-  When the model sends one, it appears as a **Model reasoning** step with the
-  latest words shown under the label. It folds away when the answer is done;
-  click it to read it in full. Models that do not send a summary show no such
-  step. The summary is for you to read: the agent does not reuse it in later
+- **Thinking**: some AI models write a short summary of their thinking. When
+  the model sends one, it appears under **Thinking**, with the latest words
+  shown as they arrive. When the model is done it reads, for example,
+  **Thought for 6 s**. Models that do not send a summary show no such block.
+  The summary is for you to read: the agent does not reuse it in later
   answers, and credentials and keys are removed from it before it is shown.
-- **Each tool call**, such as a query, with its own status.
+- **Each tool call** on its own card, such as **Query data** or **Load
+  skill**, with what it reads from and the role it runs as (for example
+  "sales_semantic · as FINANCE"). A card shows how long the call took, the
+  **SQL** that ran, a short **Output**, or why it failed. A call that waits
+  for your approval says **Awaiting approval**.
 
 The answer text appears only after its figures were checked against the
 results the agent received, so a number you see in an answer never changes
@@ -59,16 +66,54 @@ afterwards. A short note under the answer says "Figures checked against the
 results". When a figure could not be found in the results, it is left out and
 the note adds "unsupported ones were left out".
 
-## Use a command
+## Choose the model
 
-Type **/** at the start of the message box to see the **Commands** list above
-the box. Keep typing to narrow it. Use the up and down arrows to pick a
-command and press **Enter** or **Tab** to insert it, or click it. Press
-**Esc** to close the list.
+Next to the agent button, **Default model** shows which AI model answers. The
+agent's own model answers by default. Click it to pick another model your
+administrator has set up; the choice applies to the next messages in this
+chat. **Answer details** under each answer names the model that wrote it.
 
-**/create-skill-with-chat** starts writing a skill with Astro. Type the task
-you repeat after the command and press **Enter**. See
-[Capabilities](/docs/studio/capabilities) for where your saved skills live.
+## Use a skill or a command
+
+Type **/** at the start of the message box to open the skills list above the
+box. It shows **Your skills**, **Shared by your team** and **Built-in**, with
+a short description beside the highlighted skill. Keep typing to narrow it.
+Use the up and down arrows to pick one and press **Enter** or **Tab** to
+insert it, or click it. Press **Esc** to close the list. **Manage skills in
+Capabilities** opens [Capabilities](/docs/studio/capabilities). Skills you
+turned off there are not listed.
+
+Two commands appear once you type a word after **/**:
+
+- **/deep-research** followed by your question breaks the question into
+  several investigations and writes a report. It takes a few minutes; a card
+  above the message box shows its progress and opens the report when it is
+  ready.
+- **/create-skill-with-chat** starts writing a skill with Astro. Type the task
+  you repeat after the command and press **Enter**.
+
+## Mention data or a file with @
+
+Type **@** anywhere in the message to list the semantic views your active role
+can read and the files in [My files](/docs/studio/my-files). Choosing a
+semantic view writes its name into your question. Choosing a file attaches it
+to the message. Tables are not listed: agents answer from semantic views and
+the business ontology.
+
+## Attach files
+
+Click the paperclip (**Attach**) and choose **Upload from computer** or **From
+My files**. **From My files** opens **Attach from My files**: search, switch
+between **Recent** and **All**, tick the files and click **Attach file** (or
+**Attach 2 files**). Each attached file shows as a card with its type and
+size; click **×** on a card to remove it. A message takes up to three files.
+
+## Memory
+
+The bookmark button at the right of the message box shows how many things
+Astro remembers about you; hover it to read "Astro remembers 12 things about
+you". Click it to open **Capabilities › Memory**. It shows **Off** when you
+turned memory off for your chats.
 
 ## Read the answer
 
@@ -79,25 +124,21 @@ When the agent finishes you see:
   [Charts in answers](/docs/studio/charts-in-answers).
 - **Source data**: when the agent drew a chart, the rows it used are folded
   under **Source data (1 table)**. Click it to see them.
-- **Tools used**: one chip per tool the agent used, such as **SQL query** or
-  a connected tool, with **×2** when it ran more than once and a dot for how
-  it ended (green: succeeded, red: failed, grey: not finished). Click a chip
-  to see each call: what it was asked, a short result and how long it took.
-  A failed call also shows why, in one short line, such as "Nova could not
-  compare those periods as asked." **Show in steps** opens that step above the answer and **Show data** opens
-  the rows it returned. Web pages the agent read are listed under the web
-  search chip.
-- **Follow-up suggestions**: related questions under the answer, each with a
-  return arrow (for example "Net revenue by payment method"). Click one to
-  ask it.
+- **Sources**: a line under the answer says where the figures came from,
+  **From a Semantic View** or **From a query on your data**, followed by
+  numbered chips such as "1 sales_semantic · refund_rate". **Trusted** (with a
+  shield) appears first when every figure came from a published Semantic
+  View with strong evidence. Click a numbered chip to open that call in the
+  steps above the answer; a chip for a web page opens the page.
+- **Follow-up suggestions**: related questions under the answer, each with an
+  arrow (for example "Net revenue by payment method"). Click one to ask it.
 
 ### See how the answer was found
 
-Above the answer is a summary such as "Planned the run, Reasoned, Queried the
-semantic model, and more · 7 steps". Click it to open every step: the plan,
-the tools the agent chose (for example "Chose the semantic view and a chart"),
-each tool it called, and, for data queries, the **SQL** that ran. Use **Copy**
-to copy that SQL into a worksheet.
+When the answer is done, its tool calls fold into one line above the answer,
+such as "Loaded revenue-analysis, ran 2 queries". Click it to open each call
+again: what it read from, how long it took and, for data queries, the **SQL**
+that ran.
 
 ### Read a result table
 
@@ -131,8 +172,22 @@ Under each answer:
 | **Reconsider this answer** | Asks the agent to work the same question again. |
 | **Answer details** | Shows the model used and the tokens the answer took. |
 
-The token count next to the buttons (for example "13,189 tokens") is how much
-AI model work the answer used.
+On the right of the buttons, a line such as "38 s · 3 steps · 12.4K tokens"
+says how long the answer took, how many steps it ran and how much AI model
+work it used. Click it to open **Answer details**.
+
+## Share, rename or delete a chat
+
+At the top of an open chat:
+
+- **Share** lets you add a person by user name, or a role written in
+  capitals (for example FINANCE). They see the questions and answers. Every
+  result runs again with their own role, so they only see the rows their role
+  can read. **Shared with** lists who has it; click the X next to a name to
+  stop sharing. Until you share it, "Only you can see this chat."
+- **More chat actions** (⋯) has **Rename** and **Delete chat**. Deleting a
+  chat removes its questions and answers; artifacts it made stay in
+  **Artifacts**.
 
 ## How the agent works out figures
 
@@ -246,8 +301,8 @@ request cannot be answered from another login, even for the same account.
 
 ## Limits and errors
 
-- When the latest question failed or you stopped it, click **Retry** under it
-  to send the same question, with the same attached files, again as a new
+- When the latest question failed, the bar under it shows why with **Retry**;
+  when you stopped it, the bar shows **Continue**. Both send the same question, with the same attached files, again as a new
   message. The failed attempt stays in the conversation. A question reopened
   from **Recent** that had attached files does not offer **Retry**, because
   the files are not kept; attach them again and ask. Check the results of any

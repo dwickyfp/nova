@@ -29,6 +29,7 @@ import {
   type ContentPart,
   type HitlPart,
   type SaveSuggestionPart,
+  type StudioArtifactPart,
   type TurnPart,
   type TurnRunState,
   type WorkPart,
@@ -150,6 +151,10 @@ export type TranscriptTurn = {
   run: TurnRunState;
   /** `2` for a streamed or journaled turn; `1` for a stored trace replayed read-only. */
   protocolVersion: 1 | 2;
+  /** How long the stored run took, from its recorded step offsets. */
+  elapsedMs?: number;
+  /** How long the stored run spent reasoning, from its recorded steps. */
+  thoughtMs?: number;
 };
 
 /** A new, empty turn about to stream. */
@@ -174,7 +179,8 @@ export type TurnSegment =
   | { kind: "content"; id: string; parts: ContentPart[] }
   | { kind: "hitl"; id: string; part: HitlPart }
   | { kind: "role_change"; id: string; activeRole: string }
-  | { kind: "save"; id: string; part: SaveSuggestionPart };
+  | { kind: "save"; id: string; part: SaveSuggestionPart }
+  | { kind: "artifact"; id: string; part: StudioArtifactPart };
 
 /** Group a turn's ordered parts into what renders in place: work, content, a request, … */
 export function turnSegments(parts: TurnPart[]): TurnSegment[] {
@@ -186,6 +192,8 @@ export function turnSegments(parts: TurnPart[]): TurnSegment[] {
       continue;
     } else if (part.type === "save_suggestion") {
       segments.push({ kind: "save", id: part.id, part });
+    } else if (part.type === "studio_artifact") {
+      segments.push({ kind: "artifact", id: part.id, part });
     } else if (part.type === "role_change") {
       segments.push({ kind: "role_change", id: part.id, activeRole: part.activeRole });
     } else if (part.type === "hitl_request") {
@@ -656,6 +664,7 @@ export function replayThread(messages: AgentMessage[]): TranscriptTurn[] {
             text: step.text,
             status: "done",
             body: step.text,
+            ...(typeof step.duration_ms === "number" ? { durationMs: step.duration_ms } : {}),
           });
           break;
         case "tool": {
@@ -692,6 +701,7 @@ export function replayThread(messages: AgentMessage[]): TranscriptTurn[] {
             detail: showsToolDetail(step.name)
               ? step.detail || undefined
               : undefined,
+            ...(typeof step.duration_ms === "number" ? { durationMs: step.duration_ms } : {}),
           });
           break;
         }
@@ -798,6 +808,9 @@ export function replayThread(messages: AgentMessage[]): TranscriptTurn[] {
         complete: true,
       });
     }
+    const timing = recordedTiming(message.steps ?? []);
+    if (timing.elapsedMs !== undefined) open.elapsedMs = timing.elapsedMs;
+    if (timing.thoughtMs !== undefined) open.thoughtMs = timing.thoughtMs;
     const journal = journalOf(message);
     if (journal) {
       // Evidence comes from the recorded tool trace, as for every stored turn.
@@ -811,6 +824,19 @@ export function replayThread(messages: AgentMessage[]): TranscriptTurn[] {
   }
 
   return turns;
+}
+
+/** The run's length and its reasoning time, from the offsets the trace recorded. */
+function recordedTiming(steps: NonNullable<AgentMessage["steps"]>): { elapsedMs?: number; thoughtMs?: number } {
+  let end: number | undefined;
+  let thought: number | undefined;
+  for (const step of steps) {
+    const offset = "started_offset_ms" in step ? step.started_offset_ms : undefined;
+    const duration = "duration_ms" in step ? step.duration_ms : undefined;
+    if (typeof offset === "number" && typeof duration === "number") end = Math.max(end ?? 0, offset + duration);
+    if (step.kind === "reasoning" && typeof duration === "number") thought = (thought ?? 0) + duration;
+  }
+  return { elapsedMs: end, thoughtMs: thought };
 }
 
 export function patchTurn(
@@ -972,6 +998,9 @@ const AGENT_TOOLS: Record<string, [string, string]> = {
   ontology_resolve: ["Checked the business glossary", "Checking the business glossary"],
   ontology_explain: ["Checked the business glossary", "Checking the business glossary"],
   knowledge_propose: ["Proposed a glossary change", "Proposing a glossary change"],
+  studio_artifact_read: ["Read the artifact", "Reading the artifact"],
+  studio_artifact_propose: ["Proposed changes to the artifact", "Writing changes to the artifact"],
+  studio_artifact_create: ["Made an artifact", "Making an artifact"],
 };
 
 const ACTIVITY: Record<string, string> = {

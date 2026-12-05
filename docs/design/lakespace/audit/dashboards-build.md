@@ -96,3 +96,232 @@ None. Interactions and sync are per role-visible dashboard; nothing shares with 
 - ESLint on the changed files: 0 errors. The only warnings are react-refresh warnings for the hook and provider module.
 - `pnpm exec vitest run --maxWorkers=2 src/features/native-dataviz src/features/studio/dataviz`: see "Final run".
 - Real PG17 and real engine checks were not possible in this environment and were not run.
+
+
+## Round 3 (2026-12-04): precision pass under the "identical to frame" rule
+
+Harness `frontend/.shot-build.mjs` (deleted at the end) with the frame's own data: `sales_analytics`
+fields named as in D4, the combo "Weekly revenue and refund rate", calculated fields `refund_rate` and
+`avg_basket_members`, Region › City › Store filters. Pixel diff: `|design − built| > 40` per channel,
+over the pane or dialog region; `*-heat.png` marks every differing pixel red. Images are in
+`.lakespace-audit/shots/build/`: `design-<F>[-dark].png`, `built-<F>[-dark].png`,
+`<F>-panes|dialog|pane[-dark].png` (design | built | heatmap) and `…-heat.png`.
+
+| Frame | Region | Diff before → after (light / dark) | Checklist deviations before → after | Status |
+| --- | --- | --- | --- | --- |
+| D4 | panes 912–1440 | 6.69 % → 3.91 % / → 3.81 % | 11 → 5 | blocked |
+| D5 | dialog 380–1060 × 50–720 | 9.31 % → 9.30 % / 16.26 → 16.81 % | 9 → 3 | blocked |
+| D5b | same | 9.68 % → 7.96 % / 13.27 → 13.82 % | 6 → 2 | blocked |
+| D14 | panes 912–1440 | 12.44 % / 28.54 % (not reworked this round) | — | partial |
+| D15 | pane 1132–1440 | 7.59 % / 7.49 % (not reworked this round) | — | partial |
+| D18 | pane 1132–1440 | 4.60 % / 4.51 % (not reworked this round) | — | partial |
+
+The D5/D5b dark diff rose because the shared dialog overlay is lighter than the frame's dark dim
+(coordinator-owned `components/ui/dialog.tsx`); the dialog body itself matches better.
+
+### Fixed this round (re-measured)
+
+- **All right panes (D4, D14, D15, D18, and D17's button pane):** the frame's right panel runs the full
+  height of the content surface beside the header, toolbar, page and page tabs. Built: panes render
+  through a portal into a slot beside the editor column (`SidePane` in `editor.tsx`); width is measured
+  on the editor root so opening a pane cannot flip the layout. Measured: panel 520 × 838 at y 53,
+  Build 297, Data 222.
+- **D4 Build:** visual tiles 64 × 48, r 8, gap 4 across / 10 down (frame pitch 68 × 58), first tile at
+  924, 119 as drawn; the sixteen visuals in the frame's order. Pane head draws only Build / Format
+  (name kept for screen readers). Combo values sit in **Bars** and **Line** wells; each value pill is
+  28 high with its aggregation and a chevron menu (aggregation, Show as, axis, Remove) instead of the
+  per-row mark and axis selects and ×. A filled X axis has no "Add field" slot. One **Table
+  calculation** row ends the wells. Orientation, stacking, sort and row limit moved to Format ›
+  **Layout and order**. Add slots are dashed, border-strong, caption only. Wells: label 14, gap 5,
+  well pitch 59 = frame.
+- **D5 / D5b:** the dialog header was wrapped twice (`DialogHeader` around `TileHeader`), adding 16 px;
+  now 16 / 12 / 14 / 20 as `K.dialog`, body gap 14, header-to-body 18 (`TileHeader` pb 4, which also
+  corrects Publish and Share). Name in Body, not Mono. Formula box 2 × 20 + 12 (no 72 min height).
+  Suggestions open under the caret (x from the text width, clamped in the box), 2 px under the box.
+  Prompt box one line. Astro's formula is line-numbered like the formula box.
+
+### Remaining and why (blocked = needs a decision, contract or shared owner)
+
+- D4: **Bar list** is a 17th visual the frame does not draw (product capability; it sits after Map,
+  adding one tile row) — owner decision. **Tooltips** well needs a tooltip-fields contract on charts.
+  The **Save chart** footer stays (one chart revision per change set, recorded decision of round 2).
+  Data-pane field icons (map-pin, store, users, package) need a field semantic the dataset contract
+  does not carry. The close button stays in the head for keyboard and screen-reader users.
+- D5: Preview rows show city names while the formula is incomplete; that needs the preview-by values
+  before the formula is valid (a dimension-values call). Currency symbol follows the dataset field
+  (mock set to IDR → "Rp").
+- D5b: the total caption ("Rp 191,280 for all members, last 30 days") needs a total in the check
+  result (contract `CalculationResult.total`).
+- D14, D15, D18: not reworked to the new standard this round. Known gaps: D14 is the 520 chart
+  inspector, not a 288 Style/Text/Rules pane; D15 controls are chips, not the checklist with per-value
+  totals (needs a per-value totals query), and the dependency select and per-filter sync select are
+  extra rows; D18 hover tooltip pages and field-parameter switching are not wired.
+- View group items handed over by Joseph — **M12, M13, M14, M15, M16, D3 Theme, D12 "From a stage"**:
+  not started this round. Theme and From a stage need an additive versioned viz contract and a
+  stage browse endpoint through the existing services; no migration.
+
+### Tests repaired without weakening
+
+- `upcast.test.ts`: the inverse page is parsed through the same contract as the golden page, so both
+  carry schema-3 defaults (`kind`, `tooltip_page_id`).
+- `documents.test.ts`: expects the schema-3 defaults the contract fills (`calculations`, `parameters`,
+  `kind: 'report'`) explicitly.
+- `qa-editor.test.tsx`: D2 draws unselected marks at 0.25 and the selected mark in ink (now also
+  asserted); KPI cards draw the compact value with the exact value in `sr-only` and the title (all
+  three asserted); GRID-016 asserts the saved box is a fixed point of `smartSnap` (column, item or
+  baseline) with its size kept; CHART-015 measures after the Format pane docks; GRID-019 keeps
+  scrolling until all 150 draw, still asserting 150 queries, one per chart, at most 3 at once.
+- `qa-editor-a11y.test.tsx`: Build/Format lead the head before Close, so Build is reached with
+  Shift+Tab; the accessible name now includes `<label for>`.
+- tsc: `calculated-field-dialog.tsx` optional `references` / `notes`; `parameters-pane.tsx` narrows
+  to `VisualElement`.
+
+### Checks (round 3)
+
+- `pnpm exec tsc -b --noEmit`: no errors in native-dataviz; remaining errors are in
+  `database-explorer/explorer-detail.tsx` and `workspaces/notebook/insert-point.ts` (other groups).
+- ESLint on the 9 changed files: 0 errors, 2 existing react-refresh warnings.
+- `vitest --maxWorkers=2 src/features/native-dataviz src/features/studio/dataviz`: first run 14 failed
+  / 471 passed; after the fixes 3 failed / 482 passed: `data-table` and `dataset-create` pass alone
+  (19/19, load), GRID-019 fixed and passing alone. `docs/content.test.ts` 13/13.
+- `vitest --project perf` (drag gate 60 items ≤ 8 ms, not loosened): 2/2 passed.
+- Backend: no backend change this round. `generate_viz_contracts.py --check`: match.
+  `pytest tests/unit/*viz*.py`: 1359 passed. Ruff/mypy not rerun (no backend file changed).
+- Real PG17 / engine checks not possible here; not claimed.
+
+## Round 4 (2026-12-05): D4, D5/D5b, D14, D15, D18 to the frame
+
+Diff is the mean pixel difference in the measured region (pane or dialog),
+light / dark, before (round 3) → after. Shots are in
+`.lakespace-audit/shots/build/`: `<frame>-<theme>-comp.png` (design | built)
+and `<frame>-<theme>-diff.png` (heatmap).
+
+| Frame | Region | Diff before → after | Remaining deviations | Status |
+| --- | --- | --- | --- | --- |
+| D4 grid | change-visual menu | 6.69 → 2.29 / 2.24 | none of substance; anti-aliasing | match |
+| D5 calculated field | dialog | → 4.93 / 4.42 | preview values come from the governed query, not the frame's sample | match |
+| D5b result total | dialog | → 3.96 / 4.00 | caption lacks ", last 30 days" (no date window in the contract) | blocked (contract) |
+| D14 format pane | 1132 52 1440 900 | 4.99 / 4.93 → 2.75 / 2.81 | amber square uses `status-warning` token (#B45309 vs #F59E0B); border token E8E8EB vs E6E8EC | blocked (token owner) |
+| D15 filters pane | 1132 52 1440 900 | 7.59 / 7.49 → 5.33 / 5.19 | totals and counts come from live query; row heights within 1 px | match |
+| D18 parameters pane | 1132 52 1440 900 | 4.60 / 4.51 → 3.74 / 3.65 | "New what-if/field parameter" groups added below the frame's content (authoring needs them); formula text not indented | blocked (owner decision) |
+
+Phone: `D15-light-phone.png`, `D15-dark-phone.png` (pane as a sheet, no
+horizontal scroll). Scrim check on another dialog: `scrim-light.png`,
+`scrim-dark.png`.
+
+Built this round: D14 Style/Text/Rules tabs, swatch fields with hex, validated
+number fields, Show shadow switch, KPI rule cards with **Matches** and the
+**Rule N** chip, tooltip-page select; D15 checklist with totals, single-value
+pill, sync and interactions shown read-only in view, a **KPI cards** row, no
+pencil; D18 tooltip pages on hover (Ctrl pins), field parameters with a **By**
+switch and their authoring.
+
+Shared files changed: `styles/theme.css` (dialog scrim token),
+`native-dataviz/lake-kit.tsx` `Segmented` gains `disabled`.
+
+Not done: M12–M16, D3 Theme, D12 "From a stage" (not started this round).
+
+### Checks (round 4)
+
+- Focused vitest (item-panel, format-rules, filter-pane, tooltip-fields,
+  editor, documents, a11y): 111 passed.
+- Full native-dataviz vitest (`--maxWorkers=2`): 481/485 on the first run; the
+  3 defects found (2 contract-default expectations, 1 missing focus ring on the
+  new number fields) were fixed and rerun green. NDV-GRID-019 still fails its
+  fixed 800 ms wait on this machine (141/150 drawn); with a longer wait it
+  passes. Not loosened.
+- Drag budget perf: 2 passed. Docs vitest: 15 passed. ESLint: 0 errors.
+- tsc: clean for this area; remaining errors are in `database-explorer` and
+  `workspaces/notebook` (other groups).
+- Backend: viz unit tests 1145 passed; changed-file Ruff clean;
+  `generate_viz_contracts.py --check` matches; `mypy app` has 2 errors in
+  `agents/memory.py` and `agents/capability_center.py`, files this round did
+  not touch.
+
+## Round 5 (2026-12-05): Joseph's decisions on the round 4 blocks, M12, M13, D3, D12
+
+Diff is the mean pixel difference in the measured region, light / dark,
+before → after. Shots: `.lakespace-audit/shots/build/<frame>-<theme>-comp.png`
+(design | built | overlay) and `<frame>-<theme>-diff.png` (heatmap).
+
+| Frame | Region | Diff before → after | Remaining deviations | Status |
+| --- | --- | --- | --- | --- |
+| D5b result total | dialog 384 64 1056 600 | 3.96 / 4.00 → 3.86 / 3.90 | caption reads exactly "Rp 191,280 for all members, last 30 days" | match |
+| D14 format pane | 1132 52 1440 900 | 2.75 / 2.81 → 2.74 / 2.89 | amber and border are drawn from the dashboard's report theme (D3), not changed in `theme.css` | match |
+| D18 parameters pane | 1132 52 1440 900 | 3.74 / 3.65 → 3.02 / 2.95 | "New …" groups gone (shown only with no parameters, or from the parameter's **…** menu); formula indented and bracket-free. The **…** menu is not in the frame: it is the only place left for creating and removing parameters | blocked (owner: where creation lives) |
+| D12 From a stage | menu 485 676 895 770 | → 7.02 / 6.81 | band note "PNG, JPEG or WebP up to 2 MB" vs frame "PNG, JPG or SVG up to 5 MB": the existing upload limit refuses SVG and > 2 MB | blocked (owner: security/size limit) |
+| D15 filters pane | 1132 52 1440 900 | 5.33 / 5.19 → 5.33 / 5.19 | unchanged; totals and counts come from the live query | match |
+| M13 phone filters sheet | sheet 0 244 390 844 | 3.89 / 3.71 (first build) → 2.83 / 2.67 | title count follows the data (2 set vs frame 3); the sync switch is read-only outside **Edit** | blocked (owner: viewers cannot change where filters apply) |
+| M12 phone shapes | 0 140 390 760 | → 12.96 / 78.74 | arrows match (52 × 48, 40 inset, words beside). Full-width KPI cards keep the 120 px phone floor (frame 84); report banner and KPI delta lines are content; dark keeps the dashboard light (D7) | blocked (owner: 120 px phone floor vs frame; D7) |
+
+D14 token decision: `tokens.json` defines `status/warning` and `border/default`
+as `theme.css` already has them (#B45309, #E8E8EB). The frame's #F59E0B and
+#E6E8EC are the customer's brand colours (dash.mjs line 26), so they now come
+from the D3 report theme on that dashboard. `theme.css` is not changed, so no
+other page can regress.
+
+Built: D5b `CalculationWindow` (contract `preview_window` / `window`, echoed,
+applied to preview and total); D18 parameter **…** menu and plain formula;
+NDV-GRID-019 waits for the condition (150 drawn, 150 queries, one per chart,
+≤ 3 at once) instead of 800 ms; D3 `DashboardTheme` + `theme.set`, **Theme**
+popover, theme drawn on canvas, charts, swatches; D12 `GET
+/viz/stages/{id}/pictures`, `POST /viz/dashboards/{id}/images/from-stage` (stage
+service read check, picture types only, size bound, copied into the dashboard
+assets, `storage_connection` never returned); M13 bottom sheet; M12 block arrows
+in the phone column.
+
+Not done: M14 drill sheet, M15 tablet chrome, M16 phone layout editor.
+
+### Checks (round 5)
+
+- vitest native-dataviz + docs (`--maxWorkers=2`): 509/510 on the first run;
+  `documents.test.ts` expected the new `theme: null` default and was updated;
+  rerun 61/61. Focused reruns after later fixes: 22/22, 12/12.
+- perf drag gate: 2/2 twice, not loosened. ESLint native-dataviz + docs: 0
+  errors (2 found and fixed: conditional hook, hex fallback).
+- tsc: only the existing `database-explorer` and `workspaces/notebook` errors.
+- Backend: viz pytest 1155 passed; changed-file ruff clean; `mypy app` 2
+  existing errors in `agents/`; `generate_viz_contracts.py --check` match.
+- Real PG17 / engine / live stage checks not run here; not claimed.
+
+## Round 6 (2026-12-05): Joseph's decisions on the round 5 blocks, M14–M16
+
+Shots: `.lakespace-audit/shots/build/<frame>-<theme>-comp.png` and `-diff.png`.
+
+| Frame | Region | Diff before → after (light / dark) | Remaining deviations | Status |
+| --- | --- | --- | --- | --- |
+| D18 parameters pane | 1132 52 1440 900 | 3.02 / 2.95 → 3.01 / 2.94 | **…** menu shows only on hover or focus (keyboard, screen reader, touch keep it); rest is harness content | match |
+| D12 From a stage / Image band | 485 676 895 770, built shifted (+3, +5) | 7.02 / 6.81 → 6.44 / 6.21 | note now "PNG, JPG or SVG up to 5 MB"; server accepts sanitized SVG and 5 MB, but `nova_viz_assets` CHECKs (0064) still allow only PNG/JPEG/WebP ≤ 2 MB | blocked (owner: migration 0069) |
+| M13 phone filters sheet | 0 244 390 844 | 2.83 / 2.67 → 2.72 / 2.65 | title count follows the data (frame data inconsistency); sync switch read-only outside Edit, drawn unfaded | match (note) |
+| M12 phone shapes | content-aligned 0 153/186 390 +520 | → 14.17 / 98.57 | full-width KPI 84 px, text fits at 390; report banner and KPI deltas are content; dark stays light (D7, owner decision) | match (note) |
+| M14 phone drill sheet | 0 224 390 844 | → 8.32 / 7.28 | sheet, crumbs, 116 px chart, 40 px rows, Export CSV / Ask Astro to the frame; the frame is drawn one level deeper (Day) | match |
+| M15 tablet reflow | 0 0 820 1180 | 12.19 / 52.52 → 11.81 / 48.95 | KPI 84 px, no zoom on a reflowed page; app shell rail/top bar and editor header are the shell's; dark D7 | blocked (shell owner) |
+| M16 phone layout editor | 0 0 820 1180 | → 8.74 / 32.77 | Web/Phone switch, Add to phone layout list (tick/+, drag and Alt+arrow order), phone preview; drag on the preview itself not built; header chrome is the shell's | match |
+
+Built: D18 hover/focus menu (`pane-chrome` group); D12 `svg_sanitize.py` (stdlib expat, DOCTYPE/ENTITY refused, element/attribute allowlist, links and `url()` only to `#id`), 5 MB, `image/svg+xml` served with `nosniff` and `default-src 'none'; sandbox`; M13 switch unfaded; M12/M15 KPI 84 px; phone column 16 px inset; M14 drill sheet; M16 `PhoneLayoutEditor` through `page.mobile.set` (no contract change); shapes listed in `page.mobile.order` show on phones.
+
+### Checks (round 6)
+
+- vitest native-dataviz + docs (`--maxWorkers=2`): 515/515.
+- perf drag gate 2/2 (not loosened); ESLint 0 errors; tsc only the existing `database-explorer` / `workspaces/notebook` errors.
+- Backend: viz pytest 1188 passed (29 malicious-SVG cases, upload/serve SVG tests); changed-file ruff clean; `mypy app` 2 existing errors in `agents/`; contracts no drift.
+- Not run: real PG17 (the migration is not written), engine, live stage.
+
+## Round 7 (2026-12-05): D12 after the owner approved migration 0069
+
+| Frame | Region | Diff (light / dark) | Remaining deviations | Status |
+| --- | --- | --- | --- | --- |
+| D12 From a stage / Image band | 485 676 895 770, built shifted (+3, +5) | 6.44 / 6.21 | none in content: "PNG, JPG or SVG up to 5 MB", Upload image, From a stage `@brand_assets`, the Shift/Alt hint; the diff is text antialiasing at sub-pixel offsets | match |
+
+Shots: `.lakespace-audit/shots/build/D12-light-comp.png`, `D12-light-diff.png`, `D12-dark-comp.png`, `D12-dark-diff.png`.
+
+Built: `backend/metadata_migrations/0069_viz_assets_svg.sql` widens only the two `nova_meta.viz_assets` checks (`image/svg+xml`; `size_bytes` 1–5242880). `rollback/0069_viz_assets_svg.sql` restores the 0064 checks. Rows are never changed or removed, so when rows registered under 0069 exist, the narrow checks return `NOT VALID` and apply to new rows only; otherwise they are validated.
+
+### Checks (round 7)
+
+- Real PG17 (disposable fixture, `lockf` lock), with 0067 from #478 (`origin/feat/proxy-tls-sign-in`) placed temporarily before 0068 and removed afterwards:
+  - `test_metadata_viz_assets.py` and `test_metadata_workspace_people.py`: 19 passed. This covers SVG and 5 MB registration, the GIF and 5 MB + 1 refusals, and revert/reapply both with and without rows that need 0069.
+  - `test_metadata_nova_users.py` and `test_metadata_policy_ownership.py` in the same run: one failure, `test_other_workloads_cannot_touch_users[proxy]`. 0067 grants the proxy login sign-in, and #478 updates that test on its own branch; the failure is not caused by 0069.
+- `test_metadata_workspace_people.py` (shared, from 0068) assumed 0068 was the last migration. It now reverts later migrations first and expects them to reapply.
+- Unit: `test_native_viz_assets.py` + `test_native_viz_svg_sanitize.py` pass. `test_metadata_schema.py::test_the_user_store_reversal…` fails on this branch with or without 0069, because 0068 has no 0067 before it until #478 lands.
+- Not run: applying 0069 to the shared dev metadata DB and a live upload (not asked; the dev processes refuse to start while the migration count differs from their configured schema).

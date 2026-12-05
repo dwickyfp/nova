@@ -1,4 +1,4 @@
-import { Box, ChevronRight, Cloud, Code, Copy, Eraser, Eye, MessageSquare, PenLine, SquareTerminal, Trash2 } from 'lucide-react'
+import { Box, ChevronRight, Cloud, Code, Copy, Eye, MessageSquare, Pencil, Terminal, Trash2, X } from 'lucide-react'
 import {
   Collapsible,
   CollapsibleContent,
@@ -9,6 +9,7 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuShortcut,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 import { cn } from '@/lib/utils'
@@ -226,6 +227,13 @@ export function TreeNodeRow({
       )}
       style={indent}
       onClick={() => onSelect(node.id)}
+      onKeyDown={(event) => {
+        // ⌘↵ (Ctrl+Enter) opens a new query on a relation, as its menu shows (04f).
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && onObjectAction && RELATION_TYPES.has(node.type) && qualifiedNameOf(node)) {
+          event.preventDefault()
+          onObjectAction(node, 'query')
+        }
+      }}
     >
       <span aria-hidden='true' className='size-3 shrink-0' />
       {label}
@@ -240,8 +248,9 @@ export function TreeNodeRow({
           <ContextMenuTrigger asChild>{leaf}</ContextMenuTrigger>
           <ContextMenuContent className='w-[230px]'>
             <ContextMenuItem onSelect={() => onObjectAction(node, 'query')}>
-              <SquareTerminal />
-              New query
+              <Terminal />
+              New query on {node.label}
+              <ContextMenuShortcut>⌘↵</ContextMenuShortcut>
             </ContextMenuItem>
             <ContextMenuItem onSelect={() => onObjectAction(node, 'preview')}>
               <Eye />
@@ -266,11 +275,11 @@ export function TreeNodeRow({
               <>
                 <ContextMenuSeparator />
                 <ContextMenuItem onSelect={() => onObjectAction(node, 'rename')}>
-                  <PenLine />
+                  <Pencil />
                   Rename…
                 </ContextMenuItem>
                 <ContextMenuItem onSelect={() => onObjectAction(node, 'truncate')}>
-                  <Eraser />
+                  <X />
                   Truncate…
                 </ContextMenuItem>
                 <ContextMenuItem variant='destructive' onSelect={() => onObjectAction(node, 'drop')}>

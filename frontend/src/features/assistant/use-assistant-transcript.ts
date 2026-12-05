@@ -469,6 +469,7 @@ function applyEvent(
     case "client_action":
     case "dashboard_changed":
     case "dashboard_activity":
+    case "studio_artifact":
       return state;
   }
 }

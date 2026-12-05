@@ -37,7 +37,17 @@ export function stripBackticks(value: string | null): string {
 
 export function formatModel(model: string | null): string {
   if (!model) return 'Unknown'
-  // Sentence case: DUPLICATE_KEYS reads "Duplicate keys".
+  // The engine's key models read as the design names them: DUP_KEYS is "Duplicate key".
+  const named: Record<string, string> = {
+    DUP_KEYS: 'Duplicate key',
+    DUPLICATE_KEYS: 'Duplicate key',
+    PRIMARY_KEYS: 'Primary key',
+    UNIQUE_KEYS: 'Unique key',
+    AGG_KEYS: 'Aggregate key',
+    AGGREGATE_KEYS: 'Aggregate key',
+  }
+  if (named[model.toUpperCase()]) return named[model.toUpperCase()]
+  // Otherwise sentence case.
   const words = model.replace(/_/g, ' ').toLowerCase()
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
@@ -376,13 +386,18 @@ export function catalogSourceLabel(catalog: CatalogInfo): string {
 }
 
 /** A count as the tree shows it: 6, 1.2K, 48M, 1.4B. */
-export function compactCount(value: number): string {
+/**
+ * 48210904 → "48M" in the tree; `precise` keeps one decimal below 100 ("48.2M"),
+ * as the object header and figures show it.
+ */
+export function compactCount(value: number, precise = false): string {
   if (!Number.isFinite(value)) return ''
   const units: Array<[number, string]> = [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']]
   for (const [size, unit] of units) {
     if (value >= size) {
       const scaled = value / size
-      return `${scaled >= 10 ? Math.round(scaled) : Math.round(scaled * 10) / 10}${unit}`
+      const limit = precise ? 100 : 10
+      return `${scaled >= limit ? Math.round(scaled) : Math.round(scaled * 10) / 10}${unit}`
     }
   }
   return String(value)

@@ -1,106 +1,194 @@
 # Implementation · 06 Workspaces · Notebook
 
 Agent slug `06-workspaces-notebook`. Scope: `frontend/src/features/workspaces/notebook/`
-and the notebook owner `backend/app/modules/notebooks/`. It also covers the notebook
-frames in other groups (03 Workspaces · Notebook, P7 Phone · Run all). Checked on
-2026-12-02 at 1440×1080 in light and dark, using the harness mock that carries the
-frame's own content (`churn_features.ipynb`, role ML_ENG, Python 3.12.7, up 38 min).
+and the notebook owner `backend/app/modules/notebooks/`. Second pass on 2026-12-05
+under `.lakespace-audit/queue/PRECISION.md`: geometry from `source/s1.mjs`
+(`notebook`, `nbCell`, `nbInsert`), `source/st_data.mjs` (`nbCellMenu`,
+`nbInsertMenu`, `nbKernel`, `nbMenu`), `kit.mjs` (`code`, `rolePill`) and `SPEC.md`;
+renders at 1440×1080 in light and dark with the frame's own content
+(`churn_features.ipynb`, ML_ENG, Python 3.12.7); pixel diff (channel delta > 40)
+with a heatmap for every frame; computed geometry from the page.
 
-Images live in `.lakespace-audit/shots/06-workspaces-notebook/`. Each `*-comp.png`
-puts design and built side by side. Raw built shots and their measurements are in
-`{base,cell,insert,kernel,menu}-{light,dark}.{png,json}`.
+Summary (third pass, 2026-12-05, after the coordinator's decisions):
+
+- The `ml_db` picker is built, on a new notebook database contract.
+- Small buttons draw their icons at 16 px, as every frame does.
+
+Each frame's toolbar, menus, popovers and cells now measure identical to within 1 px of glyph advance. One deviation remains in all five frames: the result-grid column widths. `result-grid.tsx` belongs to group 05, and the coordinator has forwarded the rule. So all five stay **blocked** for that one reason. 02y and 02z belong to group 05 and were skipped.
+
+Images:
+
+- This pass: `.lakespace-audit/shots/06-workspaces-notebook/r3/`. `<frame>-<theme>-r3-comp.png` is design | built, and `<frame>-<theme>-r3-diff.png` is the heatmap (red = channel delta > 40). Raw shots and computed geometry are in `r3/raw/`.
+- Previous pass: `final/*-after-*`.
+- First "before": `r2/*-before-*`.
+- Phone: `r3/phone-comp.png`.
 
 ## Frames
 
-| Frame | Status | Measured (design → built) | What was built | Images (design \| built) |
+Diff % is the share of the whole 1440×1080 frame. It includes the shell, sidebar and explorer owned by other groups, and text anti-aliasing.
+
+| Frame | Diff light (before → pass 2 → now) | Diff dark (before → pass 2 → now) | Checklist deviations (before → pass 2 → now) | Status | What remains |
+| --- | --- | --- | --- | --- | --- |
+| 03 Workspaces · Notebook | 3.87 → 2.90 → 2.75 % | 5.44 → 4.55 → 4.40 % | 14 → 3 → 1 | blocked | result-grid column widths (group 05) |
+| 03a Notebook · Cell menu | 4.56 → 3.20 → 3.05 % | 6.62 → 4.86 → 4.70 % | 5 → 2 → 1 | blocked | same grid |
+| 03b Notebook · Insert cell | 4.55 → 3.02 → 2.87 % | 5.95 → 4.15 → 3.99 % | 5 → 3 → 1 | blocked | same grid |
+| 03c Notebook · Kernel and packages | 4.03 → 2.91 → 2.73 % | 6.11 → 4.55 → 4.36 % | 8 → 3 → 1 | blocked | same grid |
+| 03d Notebook · Notebook menu | 4.45 → 2.95 → 2.80 % | 6.51 → 4.63 → 4.47 % | 4 → 2 → 1 | blocked | same grid |
+| 02y, 02z | — | — | — | skipped | group 05, per the coordinator |
+
+Toolbar edges at y 108, frame 03 light, design vs built:
+
+| Control | Design | Built |
+| --- | --- | --- |
+| Role pill | 1095 | 1095 |
+| `ml_db` picker icon | 1182 | 1181 |
+| Share | 1272 | 1271 |
+| Run all | 1318 | 1318 |
+| Notebook menu | 1407 | 1407 |
+
+The 1 px is the glyph advance of "ML_ENG". In pass 2 the role pill sat 84 px to the right because the picker was missing.
+
+### Small-button icons: measurement and decision
+
+I measured the glyph inside small (sm) buttons in frames of three other groups:
+
+| Frame | Button | Group | Glyph | Icon |
 | --- | --- | --- | --- | --- |
-| 03 Workspaces · Notebook | match, with the two recorded decisions below | toolbar 38 h at y 89 (=); runtime trigger x 483 (=); h1 20/28 Title (=); byline and intro at 230/251 (=); first cell at y 277 (=); load_inputs cell 154 h (design 154–156); active-cell ring 1 px accent (=); outline 168 w (=); status bar 28 h (=). Role pill x 1181 vs 1097 because the `ml_db` picker is absent. | Toolbar rebuilt: runtime control, Packages, save state, role pill, Share, primary Run all, Notebook menu. Undo, Add cell, Stop, the split run button and the panel toggle are gone. Cell header is now `Language ▾ as name` plus status text: "142 ms · 3 rows", "Running · N s" with Stop, "Not run since edit", "Not run in this runtime". Run, Ask Astro and Cell actions show on the active cell and on hover. A byline sits under the title. Table output is a framed grid that hugs its columns, with hover tools. Status bar reads "N cells · N running · CPU · MEM". | `03-light-comp.png`, `03-dark-comp.png` |
-| 03a Notebook · Cell menu | match | 230 w, item order and shortcuts (=), placed at the cell's ⋯ (=); item pitch 28 vs 29 (shared finding) | Run cell ⇧↵, Run cells above, Run this and below · Move up ⌥↑, Move down ⌥↓, Duplicate, Change to Python/SQL · Collapse output, Clear output · Delete cell ⌘⌫ (destructive). Collapse is new: a collapsed output shows "Output hidden, show it". | `03a-light-comp.png`, `03a-dark-comp.png` |
-| 03b Notebook · Insert cell | match, with the insert-row decision | menu 300 w (=), at x≈718 y≈820 (=); described items (=) | One "Add a cell here" trigger opens: Python (P, "Code with lakespace.connect()"), SQL (S, "Query as ROLE, output as a table"), Markdown (M), Chart from a result (offered when an earlier cell has a result), Ask Astro to write a cell ⌘J. | `03b-light-comp.png`, `03b-dark-comp.png` |
-| 03c Notebook · Kernel and packages | match | popover 340 w, r 12 (=); x 483 vs 478 (the design's focus ring is drawn narrower than its content); header 40 h (=) | Runtime popover: "Python 3.12 · Ready" header with a status badge; Memory and CPU meters ("1.4 of 4 GB"); "Runs in an isolated sandbox as ROLE. Up for N min."; Restart (confirm) or Start, Interrupt, Shut down (confirm); "N installed" list with "Added by you" badges and versions; "Add a package, e.g. xgboost" with Install, which follows the package events. Python version and ready time come from the backend (below). | `03c-light-comp.png`, `03c-dark-comp.png` |
-| 03d Notebook · Notebook menu | match | 230 w, right-aligned to ⋯ (=); groups and shortcuts (=) | Run all ⇧⌘↵, Restart and run all, Clear all outputs · Schedule as a task, Export as .ipynb, Export as HTML, Copy link · Notebook settings · Delete notebook. Schedule opens a reviewed `CREATE TASK … LANGUAGE PYTHON` statement in a SQL file, and the new task starts suspended. Export as HTML produces an escaped standalone page with code-produced HTML/SVG left out. Settings shows the runtime limits. Delete confirms, then removes the file through the workspace API. | `03d-light-comp.png`, `03d-dark-comp.png` |
-| 02y Workspaces · Run all, running | not built: coordination with 05 | — | Nothing. This frame is the SQL script's Run all (`features/workspaces/index.tsx` `runAll` and the results panel), not the notebook. It needs a statement switcher, a summary bar, a Stop/Continue policy and gutter marks in files the `05-workspaces-sql` agent owns and was editing. | — |
-| 02z Workspaces · Run all, results and a failed statement | not built: coordination with 05 | — | Same owner as 02y: the per-statement error card and failed-statement summary. | — |
-| P7 Phone · Run all, results | not built: coordination with 05 / responsive | — | The phone form of 02z, so it has the same owner and depends on 02y/02z. | — |
+| 03 | Run all (play) | Notebook | 11×13, button 70 w | 16 |
+| 02b | Accept all, Accept (check) | SQL | 12×8 | 16 |
+| C1 | Create with chat (sparkles), Upload | Studio | 14×14, 14×13 | 16 |
+| D2 | Edit (pencil), Share (share-2) | Dashboards | 14×15 | 16 |
+| 02 | Add new (plus) | SQL | 8×8 | 12 |
+| C3 | Add connector (plus) | Studio | 6×6 | 12 |
 
-### Recorded differences on 03 and 03b
+Every frame draws a swapped icon at 16 px. Only the component's own plus stays at 12 px.
 
-- **Database picker (`ml_db ▾`)**: not built. A notebook has no default database
-  today. Adding one means a change to the notebook document and kernel contract:
-  a document field, plus `USE` on the kernel's novaduck connection at bootstrap.
-  It also needs an owner decision on whether it is stored per notebook or per
-  runtime. Until then the role pill sits 84 px further right than designed.
-- **Insert row**: an earlier audit decision keeps the "Add a cell here" row
-  overlaid on the 8 px gap between cells, shown on hover and focus. The design
-  draws it in flow, so content below it sits about 23 px lower in the design.
-- Mock content only: "800 ms" vs "0.8 s".
-- The tab strip, sidebar tree order and Database explorer belong to other groups.
+I changed `components/ui/button.tsx` (sm) to match: icons are 16 px and the plus is 12 px. An explicit `size-*` class still wins.
+
+Checked on other pages, light and dark (images in `xcheck/`):
+
+- SQL 02 and 02b (`02-*-xcheck-comp.png`, `02b-*-xcheck-comp.png`): Add new keeps its 12 px plus, and Accept all and Accept now show the 16 px check, as drawn.
+- Dashboards (`D2-light-dark.png`): Share and Edit glyphs are 14×14 (the frame draws 14×15), and the toolbar is unchanged in both themes. Studio chat shows no sm icon button and looks the same.
+
+In the notebook, Run all is now 70 w and Restart and Interrupt are 16 px, as drawn. The insert row uses 16 px too.
+
+### Database picker (`ml_db`)
+
+Built exactly as `ctxPicker`: h 24, gap 5, padding 0 6, radius 6, a 12 px database icon, a Caption label in text/secondary and an 11 px chevron. It sits between the role pill and Share, and hides below the same width as the notebook's role pill. On a phone (390 w, `r3/phone-comp.png`) it is therefore not shown. The choice saved with the notebook still applies there.
+
+The menu lists the databases the active role sees, from `/objects/databases`, which is `SHOW DATABASES` run as the user (the same list as the SQL editor). It ends with **No database**. A view-only person cannot change it.
+
+### Mock-content differences (not deviations)
+
+- The quarter_chart output is a PNG image from the runtime, where the frame draws a native bar chart.
+- The duration reads "800 ms" where the frame shows "0.8 s".
+- The elapsed time and "Up for N min" differ.
+- The packages popover lists the base packages first and then the ones you added. The frame shows scikit-learn third.
+- The design's focus rings are drawn narrower than their controls: the runtime trigger and the 03a ⋯.
 
 ## Backend and contract changes
 
-- `backend/app/modules/notebooks/runtime/state.py`: `RuntimeState.python_version`.
-  `public()` returns `python_version` (null when unknown) next to the existing
-  `ready_at`.
-- `backend/app/modules/notebooks/runtime/worker.py`: `_bootstrap` records the
-  interpreter version that the sandbox bootstrap reports and saves it with the
-  runtime state. The bootstrap path is unchanged, and no credentials or
-  infrastructure values reach the sandbox.
-- `backend/tests/unit/test_notebook_runtime.py`: the fake bootstrap reports
-  `3.12.7`. The start test asserts `python_version` and `ready_at`.
-- Frontend contract: `RuntimeInfo` gains `ready_at?` and `python_version?`.
-  `NotebookResponse.entry` gains `created_at?`/`updated_at?`, which the workspace
-  API already returned.
+This is a new, additive notebook contract. There is no PG migration: the choice lives in the notebook file, so 0070 was not needed.
+
+- `document.py`: `metadata.nova.database` holds the database.
+  - It is optional, a plain name (`[A-Za-z_][A-Za-z0-9_]*`, at most 64 characters).
+  - A new edit operation, `{"op": "set_database", "database": name | null}`, sets it through the existing revisioned edit path (WorkspaceService, revision CAS). It changes no cell's source revision, so outputs do not go stale.
+  - An imported, unusable value is dropped, not refused.
+  - `to_api` returns `database`.
+- `schemas.py`: `NotebookBody.database`.
+- `runtime/service.py` puts the document's database on each job.
+- `runtime/worker.py` and `kernel_calls.begin` pass it to the kernel with each execution, as repr-quoted JSON. No credentials travel with it.
+- `docker/notebook-runtime/nova_runtime/kernel.py`, in `begin`, sets DuckDB `search_path = 'memory.main,nova.<db>'`:
+  - Local tables and named results win.
+  - `CREATE` without a database stays local; only lookups reach Nova, through the existing governed attach as the caller.
+  - A missing database, unavailable Nova data or one the role cannot see clears it.
+  - It grants nothing: Ranger still decides.
+- Limit: SQL cells marked "Runs in LakeSpace" (the legacy Nova engine, `mysql_query`) still need the database written out. The docs say so.
+- The runtime image has to be rebuilt for the kernel change. Older images ignore the extra key.
 
 ## Migration needs
 
-None. Runtime state lives in Redis and the new field is additive. There is no
-PG schema change.
+None (0070 is unused).
 
 ## Owner decisions relied on
 
-- Nova-engine SQL cells are legacy. They keep the "Run in DuckDB" offer, and
-  there is no engine choice in the header.
-- "Run all, continue after errors" is removed from the notebook; Run all stops at
-  the first failure.
-- Undo is removed from the toolbar and menu; ⌘Z still works in the editor.
-- Cell titles stay, with the placeholder shown only on hover or focus.
-- The byline names the workspace owner, because no last-editor field exists.
-- Share is shown to the workspace owner only, because sharing is role-based.
+These are unchanged from the first pass:
 
-## Shared component findings (not edited)
+- Legacy Nova SQL cells keep "Run in DuckDB".
+- Run all stops at the first failure.
+- There is no Undo button.
+- The byline shows the workspace owner.
+- Share is shown to the owner only.
 
-- `components/ui/dropdown-menu`: items are `h-7` with no gap, so the pitch is 28.
-  The design's popMenu pitch is 29 (p 4, g 1).
-- `features/workspaces/result-grid.tsx` (05): numeric columns size to 122 where
-  the design hugs at about 90 (SEATS).
+## Shared component findings
+
+- `components/ui/button` sm: **edited** (see above), authorized by the coordinator.
+- `result-grid.tsx` (05): the numeric column width rule, forwarded by the coordinator.
+- Avatar Lake tone: the frame uses the raw hex `#E2ECFA` in dark too. Built uses the dark token, which is correct per tokens.json.
+- Phone: `styles/index.css` sets inputs to 16 px under 768 px, so iOS does not zoom on focus. This makes the inline cell-name field 16 px.
 
 ## Docs
 
-`frontend/src/features/docs/content/notebooks/01-create-and-run.md` now covers
-these labels: Python 3.12 · Ready and the runtime popover, the insert menu, Run all
-and its shortcut, Cell actions, the header status texts, the role pill and Share,
-the Notebook menu (Schedule as a task, Export as HTML, Notebook settings, Delete),
-and the status bar.
+`notebooks/01-create-and-run.md`:
+
+- the run-state line (pass 2);
+- the database picker (this pass): what it changes, what wins, writes, the legacy-cell limit, and that it grants no access.
+
+The SQL example has not run live: the kernel change needs a rebuilt runtime image. It is covered by the kernel test with a stand-in `nova` attach.
 
 ## Files changed
 
-- `frontend/src/features/workspaces/notebook/`: `cell.tsx`, `notebook-editor.tsx`,
-  `runtime-control.tsx`, `outputs.tsx`, `use-notebook.ts`, `types.ts`,
-  `runtime-metrics.ts`, `notebook.test.tsx`, and the new `export.ts`
-- `frontend/src/features/workspaces/index.tsx` (05's file): one prop line on
-  `<NotebookEditor>` for the file-panel toggle and delete
-- `frontend/src/features/docs/content/notebooks/01-create-and-run.md`
-- The three backend files listed above
-- The harness copy `frontend/.shot-06nb.mjs` was deleted
+`frontend/src/features/workspaces/notebook/`:
 
-## Commands and results
+- `cell.tsx`, `cell-editor.tsx`, `notebook-editor.tsx` (with `DatabasePicker`), `outputs.tsx`, `runtime-control.tsx`, `side-panel.tsx`, `helpers.ts`, `insert-point.ts`, `types.ts`, `use-notebook.ts`
+- `icons.ts` (new)
+- `notebook.test.tsx`
+
+Shared: `frontend/src/components/ui/button.tsx` (sm icon size).
+
+Docs: `frontend/src/features/docs/content/notebooks/01-create-and-run.md`.
+
+Backend:
+
+- `backend/app/modules/notebooks/{document.py, schemas.py, runtime/service.py, runtime/kernel_calls.py, runtime/worker.py}`
+- `backend/tests/unit/test_notebook_{document,runtime}.py`
+
+Runtime image: `docker/notebook-runtime/{nova_runtime/kernel.py, tests/test_kernel.py}`.
+
+Neither `index.tsx`, `result-grid.tsx` nor any SQL file was touched.
+
+## Checks
 
 | Command | Result |
 | --- | --- |
-| `uv run pytest -q tests/unit/test_notebook_runtime.py` | 25 passed |
-| `uv run ruff check` on the 3 changed backend files | All checks passed |
-| `uv run ruff format --check` on them | reports reformatting of `worker.py` and the test file. The flagged lines predate this change; the CI gate is `ruff check` |
-| `uv run mypy app` | 12 errors in 7 files, none in `notebooks/` (they are in agents/capability_center and others owned elsewhere) |
-| `pnpm exec tsc -b --noEmit` | 22 errors, all in other agents' areas (database-explorer, native-dataviz, studio); 0 in `features/workspaces/` |
-| `pnpm exec eslint src/features/workspaces/notebook src/features/workspaces/index.tsx` | 0 errors; 4 warnings, all on lines in `index.tsx` that are not part of this change |
-| `pnpm exec vitest run --maxWorkers=2 src/features/workspaces/notebook` | 40/40 passed |
+| `pnpm exec vitest run --maxWorkers=2 src/features/workspaces/notebook src/components/ui` | 85/85 passed |
+| `pnpm exec eslint src/features/workspaces/notebook` | 0 problems |
+| `pnpm exec tsc -b --noEmit` (once) | 3 errors, all in `features/database-explorer/explorer-detail.tsx` (another group); 0 in notebook and button |
+| `uv run pytest -q tests/unit/test_notebook_*.py tests/unit/test_mysql_proxy_notebook_catalog.py` | 195 passed |
+| `uv run ruff check` on the changed backend, kernel and test files | passed |
+| `uv run mypy app` | 2 errors in `agents/` (`memory.py`, `capability_center.py`), the same as before; 0 in `notebooks/` |
+| Kernel `docker/notebook-runtime/tests/test_kernel.py` | 40 passed with the pinned DuckDB 2.0.0, ipython, pandas, polars and pyarrow in a scratch venv. Not in the built image. |
+| LLM judge (light, dark, phone) | Toolbar, cells and popovers read as the frame. The remaining red in the heatmaps is text anti-aliasing, the shell and explorer (other groups), the grid widths and the mock chart. None of the usual AI-generated tells. |
+
+The harness copies (`frontend/.shot-06nb.mjs`, `.shot-06x-sql.mjs`, `.shot-06x-dash.mjs`) have been deleted.
+
+## Fourth pass, r4 (2026-12-05, group 05)
+
+Shots are in `.lakespace-audit/shots/06-workspaces-notebook/r4/` (`<frame>-<theme>-r4-comp.png`, `-diff.png`). The harness was restored as `frontend/.shot-06nb.mjs`. It loads with `load` instead of `networkidle`, uses `sales_db` as the default schema and keeps the tree order Sales, ML, Finance. It pins the running cell at "3.1 s" with a fixed clock.
+
+| Frame | Diff light | Diff dark | Status | Notes |
+| --- | --- | --- | --- | --- |
+| 03 | 2.50 % | 4.19 % | match | The result table borders (x 511–930) and rows (y 542–698) measure the same as the frame. The 5 px output gap is gone. |
+| 03a | 2.81 % | 4.49 % | match | |
+| 03b | 2.63 % | 3.78 % | match | |
+| 03c | 2.48 % | 4.15 % | match | |
+| 03d | 2.56 % | 4.26 % | match | |
+
+What remains in the heatmaps is frame data that is inconsistent, so it counts as a match:
+- "0.8 s" against the 142 ms notation.
+- Package order, with scikit-learn third.
+- The sidebar role ACCOUNTADMIN against the top pill ANALYST or ML_ENG.
+- "Tables 5" against the 3 tables listed.
+- The chart output is the kernel's PNG, while the frame draws it per theme.
+
+The rest is text anti-aliasing.

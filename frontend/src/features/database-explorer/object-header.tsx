@@ -30,6 +30,8 @@ export type Fact = {
   /** A status dot in place of the icon. */
   dot?: 'success' | 'warning' | 'danger' | 'neutral' | 'info'
   mono?: boolean
+  /** Drawn after the label, such as the Popularity bars. */
+  after?: React.ReactNode
 }
 
 const dotClass = {
@@ -140,7 +142,7 @@ export function ObjectHeader({
       {facts.length > 0 ? (
         <ul aria-label='Facts' className='flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1 ps-[38px]'>
           {facts.map((fact) => (
-            <li key={fact.label} className='flex items-center gap-[5px]'>
+            <li key={fact.label} className='flex h-5 items-center gap-[5px]'>
               {fact.dot ? (
                 <span aria-hidden='true' className={cn('size-1.5 rounded-full', dotClass[fact.dot])} />
               ) : fact.icon ? (
@@ -149,6 +151,7 @@ export function ObjectHeader({
               <span className={cn('tabular-nums text-ink-secondary', fact.mono ? 'type-mono' : 'type-caption')}>
                 {fact.label}
               </span>
+              {fact.after}
             </li>
           ))}
         </ul>
@@ -157,9 +160,13 @@ export function ObjectHeader({
   )
 }
 
-/** Body under the header and tabs (explorer pageBody: padding 14 20 20 20, gap 12). */
-export function ObjectBody({ className, ...props }: React.ComponentProps<'div'>) {
-  return <div className={cn('flex flex-col gap-3 px-5 pt-3.5 pb-5', className)} {...props} />
+/**
+ * Body under the header and tabs. Insights and object pages use the explorer
+ * pageBody (padding 14 20 20 20); the table's other tabs (frames 04a–04e) use
+ * the kit `body` with padding 16 24. Both have a 12 gap.
+ */
+export function ObjectBody({ className, tab, ...props }: React.ComponentProps<'div'> & { tab?: boolean }) {
+  return <div className={cn('flex flex-col gap-3', tab ? 'px-6 pt-4 pb-5' : 'px-5 pt-3.5 pb-5', className)} {...props} />
 }
 
 /** A card inside an object page: r12, 1 px border, padding 14 16, Title/Section. */

@@ -54,6 +54,9 @@ and, for a table, its rows (**142 ms · 3 rows**); **Running · 3.1 s** with
 **Stop** while it runs; or **Not run since edit** when the code changed after
 the output was made. The selected cell also shows **Run this cell**, **Ask
 Astro about this cell** and **Cell actions**; other cells show them on hover.
+A thin line between the line numbers and the code shows the same state at a
+glance: green when the cell ran, blue while it runs, red when it failed and
+grey when the code changed after its last run.
 SQL and Python syntax is highlighted as soon as the notebook opens.
 Syntax colors follow your theme before and during editing.
 
@@ -72,6 +75,24 @@ or **D D**). You can also drag a cell by its handle.
 
 The toolbar shows the role the notebook reads data as; click it to switch
 roles. **Share** (in a workspace you own) shares the workspace with roles.
+
+Beside the role is the notebook's database (**No database** until you pick
+one). Click it to choose from the databases your role can see. The choice is
+saved with the notebook. From the next cell you run, a table named without a
+database is looked up there, in SQL cells and in Python through `db`:
+
+```sql
+SELECT plan, COUNT(*) AS customers
+FROM churn_inputs
+GROUP BY plan
+```
+
+Tables the notebook made itself, and results named by its cells, still come
+first, and a table you create without a database stays in the notebook. Write
+the database out (`ml_db.churn_inputs`) to read from another database. Older
+SQL cells marked **Runs in LakeSpace** also need the database written out.
+Choosing a database grants no access: your role still decides what you can
+read.
 
 On a wide screen the **Outline** runs down the right side of the notebook;
 click an entry to jump to that cell. **Packages** in the toolbar opens the

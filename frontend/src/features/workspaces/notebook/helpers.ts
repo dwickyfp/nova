@@ -124,3 +124,12 @@ export function columnKind(type: string): ColumnKind {
   if (/^(blob|binary|bytea|bytes|varbinary)/.test(t)) return "binary";
   return "other";
 }
+
+/**
+ * Whether a plain key press (Enter, j, k, a, b …) belongs to the control that
+ * has focus rather than to the notebook's cell shortcuts: a button or link
+ * inside the canvas, such as Cell actions, the insert row or the outline.
+ */
+export function controlOwnsKey(target: HTMLElement, canvas: EventTarget): boolean {
+  return target !== canvas && Boolean(target.closest('button, a[href], [role="button"]'));
+}

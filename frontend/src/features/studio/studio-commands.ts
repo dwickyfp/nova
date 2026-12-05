@@ -11,7 +11,25 @@ export interface StudioCommand {
   group: StudioCommandGroup;
 }
 
+/**
+ * RULES §10b: the composer has no Deep research button, so a long
+ * investigation starts from "/" like a skill.
+ */
+export const DEEP_RESEARCH_COMMAND = "/deep-research";
+
+/** The question after "/deep-research", or null when the text is not that command. */
+export function researchQuestion(value: string): string | null {
+  const match = /^\/deep-research(?:\s+([\s\S]*))?$/.exec(value.trim());
+  return match ? (match[1] ?? "").trim() : null;
+}
+
 export const STUDIO_COMMANDS: readonly StudioCommand[] = [
+  {
+    name: DEEP_RESEARCH_COMMAND,
+    argumentHint: "<question>",
+    description: "Break the question into several investigations and write a report. Takes a few minutes.",
+    group: "Commands",
+  },
   {
     name: CREATE_SKILL_COMMAND,
     argumentHint: "<task>",
@@ -19,17 +37,6 @@ export const STUDIO_COMMANDS: readonly StudioCommand[] = [
     group: "Commands",
   },
 ];
-
-export const commandOptionId = (listId: string, index: number) => `${listId}-option-${index}`;
-
-/**
- * The text after "/" while the composer holds a single slash word, or null
- * when the input is not a command being typed.
- */
-export function commandQuery(value: string): string | null {
-  if (!value.startsWith("/") || /\s/.test(value)) return null;
-  return value.slice(1).toLowerCase();
-}
 
 export function matchCommands(
   query: string,

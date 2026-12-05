@@ -11,9 +11,22 @@ import { cn } from "@/lib/utils";
 import type { ArtifactKind } from "./editor-contract";
 import { KIND_LOOK, KindTile } from "./kit";
 
+/** "Sheet · v13", "Doc · v8 · 3 to review", "New doc · v1": the card's second line. */
+export function artifactCardMeta(artifact: {
+  kind: ArtifactKind;
+  revision: number;
+  pending_changes: number;
+  action: "created" | "proposed";
+}): string {
+  const label = KIND_LOOK[artifact.kind].label;
+  const head = artifact.action === "created" ? `New ${label.toLowerCase()}` : label;
+  const review = artifact.pending_changes > 0 ? ` · ${artifact.pending_changes} to review` : "";
+  return `${head} · v${artifact.revision}${review}`;
+}
+
 /** Open, close or expand the artifact beside the current chat, through the URL. */
 export function useArtifactNavigation() {
-  const navigate = useNavigate();
+  const navigate = useNavigate({ from: "/studio" });
   const search = useSearch({ strict: false }) as Record<string, unknown>;
   const openId = typeof search.artifact === "string" ? search.artifact : null;
   return {
@@ -21,6 +34,7 @@ export function useArtifactNavigation() {
     open: (artifactId: string) =>
       void navigate({ to: "/studio", search: (prev) => ({ ...prev, artifact: artifactId, mention: undefined }), replace: true }),
     close: () => void navigate({ to: "/studio", search: (prev) => ({ ...prev, artifact: undefined, mention: undefined }), replace: true }),
+    gallery: () => void navigate({ to: "/studio", search: { view: "artifacts" } }),
     page: (artifactId: string) =>
       void navigate({ to: "/studio", search: { view: "artifacts", artifact: artifactId } }),
     /** AR10b: a new chat with the artifact mentioned and open beside it. */

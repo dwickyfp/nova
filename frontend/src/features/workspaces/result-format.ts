@@ -73,7 +73,18 @@ function shortDate(text: string): string {
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-type Distribution = { bins: number[] | null; note: string };
+type Distribution = {
+  bins: number[] | null;
+  note: string;
+  /** A shorter range for a narrow column (02s: "2.2K – 18.2K" for "2,196 – 18,204"). */
+  shortNote?: string;
+};
+
+/** Thousands as K with three significant digits: 2,196 → 2.2K, 412,077 → 412K. */
+function shortNumber(value: number, scale: number): string {
+  if (scale >= 1e6 || Math.abs(value) < 1000) return compact(value, scale);
+  return `${Number((value / 1000).toPrecision(3))}K`;
+}
 
 /** The strip under a header: value bins for numbers, the range and distinct count. */
 export function columnDistribution(rows: Cell[][], index: number, kind: ColumnKind): Distribution {
@@ -93,6 +104,8 @@ export function columnDistribution(rows: Cell[][], index: number, kind: ColumnKi
     return {
       bins,
       note: min === max ? compact(min, scale) : `${compact(min, scale)} – ${compact(max, scale)}`,
+      shortNote:
+        min === max ? shortNumber(min, scale) : `${shortNumber(min, scale)} – ${shortNumber(max, scale)}`,
     };
   }
   if (kind === "date") {

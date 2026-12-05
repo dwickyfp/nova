@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { LayoutDashboard, Table, Trash2, TriangleAlert, Workflow, type LucideIcon } from 'lucide-react'
+import { Layers, LayoutDashboard, Table, Trash2, TriangleAlert, Workflow, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api-client'
 import { useAuthStore } from '@/stores/auth-store'
@@ -16,6 +16,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { getLineage, resolveSecurable } from './catalog-metadata-api'
 import { tableActionSql } from './helpers'
+import { lineageCaption, lineageIcon } from './table-insights'
 
 import type { TableActionTarget } from './types'
 
@@ -28,6 +29,7 @@ type Dependent = { key: string; label: string; kind: string; icon: LucideIcon }
 function dependentIcon(kind: string): LucideIcon {
   if (/dashboard|chart/i.test(kind)) return LayoutDashboard
   if (/task/i.test(kind)) return Workflow
+  if (/semantic/i.test(kind)) return Layers
   return Table
 }
 
@@ -50,8 +52,10 @@ function useDependents(target: TableActionTarget | null) {
       }))
       const downstream = (lineage?.downstream ?? [])
         .filter((node) => node.status === 'live')
-        .map((node) => ({ key: node.id, label: node.full_name, kind: 'Fed from this table', icon: Table }))
-      return [...used, ...downstream]
+        // Kit 04g: each dependent says what it is, as the Lineage tab does.
+        .map((node) => ({ key: node.id, label: node.full_name, kind: lineageCaption(node), icon: lineageIcon(node.statement_kind) }))
+      const named = new Set(used.map((item) => item.label))
+      return [...used, ...downstream.filter((item) => !named.has(item.label))]
     },
   })
 }
@@ -152,7 +156,7 @@ export function TableActionDialog({
           ) : null}
           {drop ? (
             <p className='type-caption text-muted-foreground'>
-              An administrator can restore a dropped table for 24 hours by default. After that it is gone.
+              An administrator can restore a dropped table for 24 hours. After that it is gone.
             </p>
           ) : null}
           {rename ? (

@@ -10,6 +10,7 @@ must never place a credential-bearing statement here.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -243,8 +244,43 @@ class DatavizTurnInput(BaseModel):
                 if self.native_dashboard is not None else None}
 
 
+class StudioArtifactRegion(BaseModel):
+    """The area of an artifact the person marked for Astro (AR10b)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=120)
+    anchor: dict[str, Any]
+
+    @field_validator("anchor")
+    @classmethod
+    def bounded_anchor(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if value.get("type") not in {"cells", "text", "elements", "area"}:
+            raise ValueError("anchor type is not supported")
+        if len(json.dumps(value, default=str)) > 4_000:
+            raise ValueError("anchor is too large")
+        return value
+
+
+class StudioArtifactTurnInput(BaseModel):
+    """The Studio artifact open beside the chat (L10, AR2–AR9e).
+
+    Untrusted hints: the artifact tools read it again as the caller.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_id: UUID
+    revision: int | None = Field(default=None, ge=1)
+    region: StudioArtifactRegion | None = None
+
+    def turn_hints(self) -> dict[str, Any]:
+        return self.model_dump(mode="json")
+
+
 class AgentMessageRequest(MessageRequest):
     dataviz: DatavizTurnInput | None = None
+    artifact: StudioArtifactTurnInput | None = None
     work_intent: Literal["ANSWER", "ANALYZE", "INVESTIGATE", "PLAN", "RESEARCH", "ACT"] | None = (
         None
     )

@@ -11,6 +11,7 @@ Endpoints:
   GET /databases/{db}/usage              → per-table statements, readers, owner, policy badges
   GET /databases/{db}/tables/{t}/usage   → top statements, roles, people, writes, changes
   GET /databases/{db}/tables/{t}/access  → role grants and mask/row-filter rules
+  GET /databases/{db}/tables/{t}/history → commits from the Iceberg snapshot log
   GET /databases/{db}/routine-loads/{n}  → routine load state, counters and partition lag
 """
 
@@ -29,6 +30,7 @@ from .schemas import (
     DatabaseUsageResponse,
     RoutineLoadDetailResponse,
     TableAccessResponse,
+    TableHistoryResponse,
     TableUsageResponse,
 )
 from .service import explorer_service
@@ -398,6 +400,20 @@ async def get_table_access(
         result = await explorer_service.table_access(database, table, user=user, catalog=catalog)
     except AccessControlError as exc:
         raise HTTPException(status_code=503, detail="Data Access rules are unavailable") from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Table {database}.{table} not found")
+    return result
+
+
+@router.get("/databases/{database}/tables/{table}/history", response_model=TableHistoryResponse)
+async def get_table_history(
+    database: str, table: str, user: CurrentUser, catalog: str | None = None
+):
+    """Load history and row growth from the table's snapshot log (frame 04)."""
+    try:
+        result = await explorer_service.table_history(database, table, user=user, catalog=catalog)
+    except InvalidIdentifierError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if result is None:
         raise HTTPException(status_code=404, detail=f"Table {database}.{table} not found")
     return result

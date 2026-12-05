@@ -57,6 +57,7 @@ from app.modules.viz.contracts.http import (
     RevisionSummary,
 )
 from app.modules.viz.contracts.queries import DatasetQueryRequest, DatasetQueryResult
+from app.modules.viz.contracts.stages import StagePictureAdd, StagePictures
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = ROOT / "frontend/src/features/native-dataviz/contracts"
@@ -104,6 +105,8 @@ class NativeContracts(BaseModel):
     calculation_draft_request: CalculationDraftRequest
     calculation_draft: CalculationDraft
     function_doc: FunctionDoc
+    stage_pictures: StagePictures
+    stage_picture_add: StagePictureAdd
     contract_version: int = Field(default=3)
 
 

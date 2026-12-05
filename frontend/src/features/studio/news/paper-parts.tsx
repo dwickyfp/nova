@@ -692,10 +692,15 @@ export function EditionEnd({
     left === 0
       ? `You read all ${stories.length} stories.`
       : `You read ${seen} of ${stories.length} stories. The ${left} left ${criticalLeft ? `include ${criticalLeft} critical` : "are material, none critical"}.`;
-  const watch = stories
-    .slice(0, 3)
-    .map((story) => story.narrative.what_to_check.split(/(?<=\.)\s/)[0])
-    .filter(Boolean);
+  // Two stories can share a check; say it once.
+  const watch = [
+    ...new Set(
+      stories
+        .slice(0, 3)
+        .map((story) => story.narrative.what_to_check.split(/(?<=\.)\s/)[0])
+        .filter(Boolean),
+    ),
+  ];
   const stats: [string, string][] = [
     [String(stories.length), stories.length === 1 ? "story" : "stories"],
     [String(facts.checks), "checks run"],

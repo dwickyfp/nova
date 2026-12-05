@@ -307,6 +307,8 @@ class PipeDetailResponse(BaseModel):
 class RankedItem(BaseModel):
     label: str
     count: int
+    #: Mostly service traffic (see ``usage.is_service_user``); drawn in teal.
+    service: bool = False
 
 
 class DailyValue(BaseModel):
@@ -335,6 +337,9 @@ class TableUsageResponse(BaseModel):
     top_roles: list[RankedItem]
     top_people: list[RankedItem]
     writes_per_day: list[DailyValue]
+    #: Median and slowest statement time in ms, from statements that record one (frame 04j).
+    median_ms: int | None = None
+    slowest_ms: int | None = None
     changes: list[ChangeItem]
 
 
@@ -351,6 +356,8 @@ class DatabaseUsageResponse(BaseModel):
     days: int
     scope: str
     tables: list[TableUsageRow]
+    #: Objects created, changed or dropped in the database, newest first (frame 04h).
+    changes: list[ChangeItem] = Field(default_factory=list)
 
 
 class AccessGrant(BaseModel):
@@ -409,3 +416,24 @@ class RoutineLoadDetailResponse(BaseModel):
     reason_of_state_changed: str | None = None
     create_ddl: str | None = None
     created_at: datetime | None = None
+
+
+class TableSnapshot(BaseModel):
+    """One commit to a table, from its Iceberg snapshot summary."""
+
+    committed_at: datetime
+    operation: str | None = None
+    added_records: int | None = None
+    deleted_records: int | None = None
+    total_records: int | None = None
+
+
+class TableHistoryResponse(BaseModel):
+    """Load history (frame 04 "Load history", Storage "+2.1%").
+
+    ``available`` is false when the relation has no snapshot log the caller can
+    read (a native table, or an engine without Iceberg metadata tables).
+    """
+
+    available: bool
+    snapshots: list[TableSnapshot] = []

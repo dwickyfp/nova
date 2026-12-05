@@ -1,5 +1,5 @@
 import { useSyncExternalStore, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, CircleCheck, CircleDashed, CircleX, Clock, LoaderCircle, Rows3 } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleCheck, CircleDashed, CircleX, Clock, LoaderCircle, Rows3 } from "./icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { QueryResponse } from "./types";
@@ -52,9 +52,14 @@ export function useOnFail(): OnFail {
 
 /** First and last line (1-based) of a statement that starts and ends at these offsets. */
 export function statementLines(source: string, start: number, end: number) {
-  const line = source.slice(0, start).split("\n").length;
-  const endLine = line + source.slice(start, end).split("\n").length - 1;
-  return { line, endLine };
+  const first = source.slice(0, start).split("\n").length;
+  const lines = source.slice(start, end).split("\n");
+  const endLine = first + lines.length - 1;
+  // The statement starts at its first line of SQL, after blank lines and
+  // "--" comments above it (02y marks line 2 under the file's comment).
+  let skip = 0;
+  while (skip < lines.length - 1 && (lines[skip].trim() === "" || lines[skip].trim().startsWith("--"))) skip++;
+  return { line: first + skip, endLine };
 }
 
 function StepIcon({ state, className }: { state: RunStep["state"]; className?: string }) {
@@ -100,7 +105,8 @@ export function RunAllStrip({
   const finished = steps.map((step, index) => (step.resultIndex !== null ? index : -1)).filter((index) => index >= 0);
   const at = finished.indexOf(selected);
   return (
-    <div className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-border px-2">
+    // ws_astro runAllResults: 40 px on the subtle fill, 6 px apart, 10 px sides.
+    <div className="flex h-10 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border bg-subtle px-2.5">
       <Button
         size="icon-sm"
         variant="ghost"
@@ -134,16 +140,21 @@ export function RunAllStrip({
             disabled={step.resultIndex === null}
             onClick={() => onSelect(index)}
             className={cn(
-              "flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 type-caption outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] pr-[9px] pl-[7px] type-caption outline-none focus-visible:ring-2 focus-visible:ring-ring",
               on
-                ? step.state === "error"
-                  ? "border-status-danger"
-                  : "border-lake"
-                : "border-transparent hover:bg-subtle disabled:hover:bg-transparent",
+                ? cn("bg-surface ring-[1.5px] ring-inset", step.state === "error" ? "ring-status-danger" : "ring-lake")
+                : "hover:bg-muted disabled:hover:bg-transparent",
             )}
           >
             <StepIcon state={step.state} />
-            <span className="type-caption-medium text-foreground">Result {index + 1}</span>
+            <span
+              className={cn(
+                on ? "type-caption-medium" : "type-caption",
+                step.state === "waiting" || step.state === "not-run" ? "text-muted-foreground" : "text-foreground",
+              )}
+            >
+              Result {index + 1}
+            </span>
             <span
               className={cn(
                 "tabular-nums",
@@ -162,12 +173,12 @@ export function RunAllStrip({
 /** Lines of the statement above its rows: "Lines 10–12", then rows and time. */
 export function StepCaption({ step, result }: { step: RunStep; result: QueryResponse }) {
   return (
-    <div className="flex h-8 shrink-0 items-center gap-2 px-3 type-caption text-muted-foreground tabular-nums">
+    <div className="flex h-[34px] shrink-0 items-center gap-1.5 pr-2.5 pl-3 type-caption text-muted-foreground tabular-nums">
       <span>{step.line === step.endLine ? `Line ${step.line}` : `Lines ${step.line}–${step.endLine}`}</span>
       <span className="flex-1" />
-      {result.columns.length ? <span>{rowsLabel(result.row_count)}</span> : null}
+      {result.columns.length ? <span className="text-ink-secondary">{rowsLabel(result.row_count)}</span> : null}
       <span aria-hidden>·</span>
-      <span>{Math.round(result.elapsed_ms)} ms</span>
+      <span className="text-ink-secondary">{Math.round(result.elapsed_ms)} ms</span>
     </div>
   );
 }
@@ -267,7 +278,7 @@ export const STEP_MARK_STYLES = `
     -webkit-mask: var(--nova-step-icon) center / contain no-repeat; mask: var(--nova-step-icon) center / contain no-repeat; }
   .nova-step-success::before { background: var(--status-success); --nova-step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E"); }
   .nova-step-error::before { background: var(--status-danger); --nova-step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m15 9-6 6M9 9l6 6'/%3E%3C/svg%3E"); }
-  .nova-step-running::before { background: var(--lake); animation: nova-step-spin 1s linear infinite; --nova-step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M21 12a9 9 0 1 1-6.2-8.6'/%3E%3C/svg%3E"); }
+  .nova-step-running::before { background: var(--accent-lake); animation: nova-step-spin 1s linear infinite; --nova-step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M21 12a9 9 0 1 1-6.2-8.6'/%3E%3C/svg%3E"); }
   .nova-step-waiting::before, .nova-step-not-run::before { background: var(--muted-foreground); --nova-step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-dasharray='3 3'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3C/svg%3E"); }
   @keyframes nova-step-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .nova-step-running::before { animation: none; } }

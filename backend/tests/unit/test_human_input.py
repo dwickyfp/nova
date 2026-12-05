@@ -339,8 +339,35 @@ def test_a_form_given_as_a_field_list_reads_like_its_json_schema():
     assert request["required"] == ["period", "metric"]
 
 
+def test_a_select_can_describe_each_value_for_the_radio_rows():
+    request = normalize_request({
+        "kind": "form", "title": "Two choices change the numbers.",
+        "fields": [
+            {"name": "revenue", "title": "Revenue definition", "type": "select",
+             "values": ["Net revenue", "Gross merchandise value"],
+             "value_descriptions": ["After discounts and returns", "Before discounts and returns"]},
+            {"name": "compare", "title": "Compare with", "type": "select",
+             "values": ["Q4 2025", "Plan"], "value_descriptions": []},
+            {"name": "cutoff", "title": "Data up to", "type": "date", "value_descriptions": []},
+        ],
+    })
+    revenue, compare, cutoff = request["fields"]
+    assert revenue["value_descriptions"] == [
+        "After discounts and returns", "Before discounts and returns",
+    ]
+    # Empty (a strict provider's filler) or blank descriptions leave a plain select.
+    assert "value_descriptions" not in compare and "value_descriptions" not in cutoff
+    blank = normalize_request({"kind": "form", "title": "T", "fields": [
+        {"name": "x", "title": "X", "type": "select", "values": ["A", "B"],
+         "value_descriptions": ["", " "]}]})
+    assert "value_descriptions" not in blank["fields"][0]
+
+
 @pytest.mark.parametrize("fields, message", [
     ([], "1 to 8"),
+    ([{"name": "x", "title": "X", "type": "select", "values": ["A", "B"],
+       "value_descriptions": ["only one"]}],
+     "one value description per value"),
     ([{"name": "x", "title": "X", "type": "file"}], "type must be one of"),
     ([{"name": "x", "title": "X", "type": "select", "values": []}], "values"),
     ([{"name": "x", "title": "X", "type": "text"}, {"name": "x", "title": "Y", "type": "text"}],

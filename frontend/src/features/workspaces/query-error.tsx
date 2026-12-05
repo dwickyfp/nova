@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Check, CircleX, Copy, MessageSquare, Play } from "lucide-react";
+import { Check, CircleX, Copy, MessageSquare, Play, Sparkle } from "./icons";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
@@ -14,11 +15,16 @@ export type EngineProblem = {
   endColumn: number;
   /** The unknown column as written (`o.ammount`), when that is the failure. */
   column_ref: string | null;
+  /** The unknown table's own name (`returns_q3`), when that is the failure. */
+  table_ref: string | null;
+  /** The database the unknown table was looked for in (`sales_db`). */
+  table_schema: string | null;
   code: number | null;
 };
 
 const POSITION = /line (\d+), column (\d+)(?: to line (\d+), column (\d+))?/i;
 const UNKNOWN_COLUMN = /Column '([^']+)' cannot be resolved|Unknown column '([^']+)'/i;
+const UNKNOWN_TABLE = /Unknown table '([^']+)'|Table '([^']+)' (?:does not exist|not found)/i;
 const CODE = /\((\d{4})\)/;
 
 /** Reads the position and the unknown column out of an engine error message. */
@@ -26,29 +32,28 @@ export function parseEngineProblem(message: string | null | undefined, sql = "")
   if (!message) return null;
   const unknown = UNKNOWN_COLUMN.exec(message);
   const columnRef = unknown ? (unknown[1] ?? unknown[2]) : null;
+  const missingTable = columnRef ? null : UNKNOWN_TABLE.exec(message);
+  const qualified = missingTable ? (missingTable[1] ?? missingTable[2]).replace(/[`"]/g, "") : null;
+  const tableRef = qualified ? (qualified.split(".").pop() ?? qualified) : null;
+  const tableSchema = qualified?.includes(".") ? (qualified.split(".").slice(-2)[0] ?? null) : null;
+  const ref = columnRef ?? tableRef;
   const code = CODE.exec(message);
+  const found = { column_ref: columnRef, table_ref: tableRef, table_schema: tableSchema, code: code ? Number(code[1]) : null };
   const position = POSITION.exec(message);
   if (position) {
     const line = Number(position[1]);
     const column = Number(position[2]);
     const endLine = position[3] ? Number(position[3]) : line;
-    const endColumn = position[4] ? Number(position[4]) : column + (columnRef?.length ?? 1);
-    return { line, column, endLine, endColumn, column_ref: columnRef, code: code ? Number(code[1]) : null };
+    const endColumn = position[4] ? Number(position[4]) : column + (ref?.length ?? 1);
+    return { line, column, endLine, endColumn, ...found };
   }
-  if (columnRef) {
+  if (ref) {
     // No position in the message: find the reference in the statement.
     const lines = sql.split("\n");
     for (let index = 0; index < lines.length; index++) {
-      const at = lines[index].indexOf(columnRef);
+      const at = lines[index].indexOf(ref);
       if (at >= 0)
-        return {
-          line: index + 1,
-          column: at + 1,
-          endLine: index + 1,
-          endColumn: at + 1 + columnRef.length,
-          column_ref: columnRef,
-          code: code ? Number(code[1]) : null,
-        };
+        return { line: index + 1, column: at + 1, endLine: index + 1, endColumn: at + 1 + ref.length, ...found };
     }
   }
   return null;
@@ -125,6 +130,10 @@ export function useColumnSuggestion(
 export function problemTitle(result: QueryResponse, problem: EngineProblem | null, table: string | null): string {
   if (problem?.column_ref)
     return `Column '${problem.column_ref}' was not found${table ? ` in ${table}` : ""}`;
+  if (problem?.table_ref) {
+    const schema = problem.table_schema ?? result.context_schema ?? null;
+    return `Table '${problem.table_ref}' was not found${schema ? ` in ${schema}` : ""}`;
+  }
   return queryErrorMessages(result)[0];
 }
 
@@ -161,15 +170,20 @@ export function QueryErrorView({
   const messages = queryErrorMessages(result);
   const where = problem ? `Line ${problem.line}, column ${problem.column}.` : null;
   const hint = [where, suggestion ? `Did you mean ${suggestion}?` : null].filter(Boolean).join(" ");
+  // A Run all failure (02z) names the database it ran in; a single run (02p) the error code.
+  const database = problem?.table_schema ?? result.context_schema ?? null;
   const facts: Array<[string, string, boolean]> = [
     ...(queryId ? ([["Query ID", queryId, true]] as Array<[string, string, boolean]>) : []),
     ["Run as", role || "No role", true],
-    ...(problem?.code || result.error_code
-      ? ([["Error code", errorCode(problem?.code ?? null, result.error_code ?? null, Boolean(problem?.column_ref)), false]] as Array<[string, string, boolean]>)
-      : []),
+    ...(context && database
+      ? ([["Database", database, true]] as Array<[string, string, boolean]>)
+      : problem?.code || result.error_code
+        ? ([["Error code", errorCode(problem?.code ?? null, result.error_code ?? null, problem), false]] as Array<[string, string, boolean]>)
+        : []),
   ];
   return (
-    <div className="flex flex-col gap-3 px-4 py-3.5">
+    // A Run all failure (02z) uses ws_astro's spacing: 10 px gaps, 12/14 px padding.
+    <div className={cn("flex flex-col", context ? "gap-2.5 px-3.5 py-3" : "gap-3 px-4 py-3.5")}>
       <div role="alert" className="flex gap-2.5 rounded-[10px] bg-status-danger-bg px-3.5 py-3">
         <CircleX aria-hidden className="mt-px size-4 shrink-0 text-status-danger" />
         <div className="flex min-w-0 flex-col gap-1">
@@ -184,10 +198,17 @@ export function QueryErrorView({
                 Replace with {suggestion}
               </Button>
             ) : null}
-            <Button size="sm" variant="ghost" onClick={onAskFix}>
-              <MessageSquare />
-              {context ? "Fix with Astro" : "Ask Astro to fix"}
-            </Button>
+            {context ? (
+              <Button size="sm" variant="secondary" onClick={onAskFix}>
+                <Sparkle />
+                Fix with Astro
+              </Button>
+            ) : (
+              <Button size="sm" variant="ghost" onClick={onAskFix}>
+                <MessageSquare />
+                Ask Astro to fix
+              </Button>
+            )}
             <Button
               size="sm"
               variant="ghost"
@@ -208,11 +229,11 @@ export function QueryErrorView({
           </div>
         </div>
       </div>
-      <dl className={context ? "flex flex-wrap gap-x-6" : "flex flex-col"}>
+      <dl className={context ? "flex flex-wrap gap-x-4 p-0.5" : "flex flex-col"}>
         {facts.map(([label, value, mono]) => (
-          <div key={label} className="flex h-7 items-center gap-3">
+          <div key={label} className={cn("flex items-center", context ? "gap-1.5" : "h-7 gap-3")}>
             <dt className={context ? "type-caption text-muted-foreground" : "w-28 shrink-0 type-body text-muted-foreground"}>{label}</dt>
-            <dd className={mono ? "type-mono text-foreground" : "type-body text-foreground"}>{value}</dd>
+            <dd className={cn(mono ? "type-mono" : "type-body", context ? "text-ink-secondary" : "text-foreground")}>{value}</dd>
           </div>
         ))}
       </dl>
@@ -220,8 +241,14 @@ export function QueryErrorView({
   );
 }
 
-function errorCode(code: number | null, kind: string | null, unknownColumn: boolean): string {
-  const words = unknownColumn ? "unknown column" : kind ? kind.replace(/_/g, " ") : null;
+function errorCode(code: number | null, kind: string | null, problem: EngineProblem | null): string {
+  const words = problem?.column_ref
+    ? "unknown column"
+    : problem?.table_ref
+      ? "unknown table"
+      : kind
+        ? kind.replace(/_/g, " ")
+        : null;
   if (code && words) return `${code} · ${words}`;
   return String(code ?? words ?? "");
 }

@@ -1,12 +1,17 @@
 """Query API router — execute SQL, explain, query history."""
 
+import asyncio
+import logging
 import re
+import weakref
+from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, SecretStr
 
+from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
 from app.common.sql_guard import (
     split_sql_statements,
@@ -22,6 +27,7 @@ from app.modules.query.service import _context_after, query_service
 from app.proxy.session import parse_role_statement
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 #: ``Annotated`` dependency alias (the tree's convention; a ``Depends()`` in an
 #: argument default trips ruff B008).
@@ -55,6 +61,67 @@ def _resolve_active_role(user: dict) -> str:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
+#: One editor-group run at a time per session, so a switch to a group's role
+#: and the switch back never interleave with another group's run in this API
+#: process (frames 02s-02v).
+_GROUP_ROLE_LOCKS: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+
+
+async def _as_group_role(
+    user: dict, group_role: str, run: Callable[[dict], Awaitable[Any]]
+) -> Any:
+    """Run ``run`` with the session switched to an editor group's role.
+
+    The session role is switched through ``auth_service.switch_role``, which
+    checks the role is still assigned and activates it in the engine (Ranger
+    projection included), then switched back once the run ends. A role the user
+    no longer holds fails closed with 403 and nothing runs.
+    """
+    original = _resolve_active_role(user)
+    if group_role == original:
+        return await run(user)
+    session_id = user["session_id"]
+    lock = _GROUP_ROLE_LOCKS.get(session_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _GROUP_ROLE_LOCKS[session_id] = lock
+    async with lock:
+        try:
+            switched = await auth_service.switch_role(session_id, group_role)
+        except InvalidCredentialsError as exc:
+            if exc.message == "Session expired":
+                raise
+            await write_audit_log(
+                event_type="role",
+                user_name=user["username"],
+                action="group_role",
+                object_type="role",
+                object_name=group_role,
+                status="denied",
+                error_message=exc.message,
+                session_id=session_id,
+                active_role=original,
+                security_context_version=user.get("security_context_version"),
+                decision="deny",
+            )
+            raise HTTPException(status_code=403, detail=exc.message) from exc
+        try:
+            return await run(
+                {
+                    **user,
+                    "active_role": switched["active_role"],
+                    "security_context_version": switched["security_context_version"],
+                }
+            )
+        finally:
+            try:
+                await auth_service.switch_role(session_id, original)
+            except InvalidCredentialsError as exc:
+                # The session keeps the group's role, which was just verified;
+                # the next request reads it, so nothing runs as a stale role.
+                logger.warning("Could not restore the session role after a group run: %s", exc)
+
+
 def _requested_role(sql: str) -> str | None:
     """Return the role a ``USE ROLE``/``SET ROLE`` request names, or ``None``.
 
@@ -83,6 +150,10 @@ def _history_subject(user: dict, requested_user: str | None) -> str:
     return requested_user
 
 
+#: The most rows one statement returns to a client.
+MAX_RESULT_ROWS = 10_000
+
+
 class QueryRequest(BaseModel):
     sql: str = Field(..., min_length=1)
     database: str | None = None
@@ -90,7 +161,12 @@ class QueryRequest(BaseModel):
     #: Accepted for backward compatibility but ignored — the active role comes
     #: from the session (:func:`_resolve_active_role`), never the request body.
     role: str | None = None
-    max_rows: int = Field(500, ge=1, le=5000)
+    #: An editor group's own role (02s): the session switches to it for this
+    #: request only, after the same checks as ``POST /auth/switch-role``.
+    group_role: str | None = Field(None, min_length=1, max_length=256)
+    #: The editor's Row limit menu offers 100, 1,000 and 10,000 rows; "No limit"
+    #: asks for this ceiling, so a result never grows past it in API memory.
+    max_rows: int = Field(500, ge=1, le=MAX_RESULT_ROWS)
     file_id: str | None = None
     confirm_destructive: bool = False
     temporary_password: SecretStr | None = Field(None, exclude=True, repr=False)
@@ -207,20 +283,14 @@ async def execute_query(
     Always returns a list (single statement → list with one element).
     """
     sql = _bind_temporary_password(req)
-    if req.temporary_password is not None and _resolve_active_role(user) not in {
-        "ACCOUNTADMIN",
-        "SECURITYADMIN",
-        "user_admin",
-        "security_admin",
-    }:
-        raise HTTPException(
-            status_code=403,
-            detail="Activate a security-admin role before creating a temporary-password account.",
-        )
     try:
         requested_role = _requested_role(req.sql)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if requested_role is not None and req.group_role:
+        raise HTTPException(
+            status_code=400, detail="Run USE ROLE or SET ROLE without a group role"
+        )
     if requested_role is not None:
         target = user.get("default_role") if requested_role.upper() == "DEFAULT" else requested_role
         if not target:
@@ -244,6 +314,25 @@ async def execute_query(
             )
         ]
 
+    if req.group_role:
+        return await _as_group_role(
+            user, req.group_role, lambda run_user: _execute_statements(req, sql, run_user)
+        )
+    return await _execute_statements(req, sql, user)
+
+
+async def _execute_statements(req: QueryRequest, sql: str, user: dict):
+    """Run the request's statements as ``user``'s active role and shape the responses."""
+    if req.temporary_password is not None and _resolve_active_role(user) not in {
+        "ACCOUNTADMIN",
+        "SECURITYADMIN",
+        "user_admin",
+        "security_admin",
+    }:
+        raise HTTPException(
+            status_code=403,
+            detail="Activate a security-admin role before creating a temporary-password account.",
+        )
     results = await query_service.execute_statements(
         source="web",
         tenant=user.get("tenant", "default"),

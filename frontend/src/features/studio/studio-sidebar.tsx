@@ -384,7 +384,7 @@ function ThreadRow({
     <li
       data-active={active}
       className={cn(
-        "group/thread flex h-[26px] min-w-0 items-center rounded-(--radius-nav) transition-colors hover:bg-emphasis",
+        "group/thread relative flex h-[26px] min-w-0 items-center rounded-(--radius-nav) transition-colors hover:bg-emphasis",
         "data-[active=true]:bg-surface data-[active=true]:shadow-(--sidebar-active-shadow)",
       )}
     >
@@ -404,6 +404,10 @@ function ThreadRow({
             aria-current={active ? "true" : undefined}
             className={cn(
               "flex h-full min-w-0 flex-1 items-center rounded-(--radius-nav) px-2 text-start",
+              // SPEC: the title runs the row's full width; on a pointer device
+              // the ⋯ button floats over its end only while the row is hovered.
+              canManage && "[@media(hover:hover)]:group-hover/thread:pe-7 [@media(hover:hover)]:group-focus-within/thread:pe-7",
+              canManage && menuOpen && "[@media(hover:hover)]:pe-7",
               focusRing,
             )}
           >
@@ -437,6 +441,7 @@ function ThreadRow({
               size="icon-sm"
               className={cn(
                 "me-0.5 size-5 shrink-0 text-muted-foreground data-[state=open]:opacity-100",
+                "[@media(hover:hover)]:absolute [@media(hover:hover)]:end-0.5",
                 "opacity-100 [@media(hover:hover)]:opacity-0",
                 "[@media(hover:hover)]:group-hover/thread:opacity-100",
                 "[@media(hover:hover)]:group-focus-within/thread:opacity-100",

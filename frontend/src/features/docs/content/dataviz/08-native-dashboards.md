@@ -31,8 +31,19 @@ you see them. Click the star again, or choose **Remove from favorites** in the
 card's **…** menu, to take it off. Starring never changes who can open a
 dashboard: if your role loses access, it no longer appears.
 
+On a phone, the list shows one row per dashboard. Tap the search button at the
+top to search, or the plus button to create a dashboard. **All**, **Shared**
+and **Drafts** pick what is listed, and a starred dashboard is listed once,
+under **Favorites**.
+
 An open dashboard's header shows when its data was last read (**data as of**)
-and, for people who manage sharing, how many roles it is shared with.
+and, for people who manage sharing, how many roles it is shared with. The bar
+at the top of the page names the dashboard, and adds **Edit** while you edit
+it. While you edit, the header leaves out **Download** and **Refresh data**.
+
+On a phone, the header keeps **Share** and puts the other actions, such as
+**Filters**, **Refresh data**, **Comments**, **Selection and bookmarks** and
+**Add to favorites**, in the **…** menu. The pages are tabs above the filters.
 
 1. Click **New dashboard**.
 2. Type a **Name**, choose a **Workspace**, and click **Create dashboard**.
@@ -56,22 +67,32 @@ You can also build a dataset from a SQL query, with named parameters. See
 1. Go back to **Canvas** and click **Edit**. The page grid and the toolbar
    appear.
 2. Click **Chart**, **KPI** or **Table**. The chart panel opens on the right
-   with a live preview of the new chart. When you edit a chart already on the
-   page, the page shows it after you save. To choose where it goes, drag the button onto the page
+   with a live preview of the new chart. To choose where it goes, drag the button onto the page
    instead: an outline shows the space it will take, and the chart is placed
    there when you add it. **Text** can be dragged the same way.
 3. On **Build**, pick a **Visual type** (KPI, Bar,
-   Line, Area, Combo, Pie, Funnel, Bar list, Table, Pivot, Scatter, Heatmap,
+   Line, Area, Combo, Pie, Funnel, Table, Pivot, Scatter, Heatmap,
    Treemap, Flow, Histogram, Gauge or Map), and choose the fields. Click **Add field**
    or **Add value** to fill a slot. On a wide screen, the **Data** list beside
-   the panel shows the dataset's **Measures** and **Dimensions**; click one to
-   put it in the next free slot. A date field shows its grain inside the slot:
+   the panel shows the dataset's **Measures** and **Dimensions**, each with an
+   icon for what it holds (a city, a region, a store, people, products or a
+   date). Click one to put it in the next free slot, or drag it onto a slot:
+   while you drag, each slot it fits says **Drop** and the field's name. A date field shows its grain inside the slot:
    day, week, month, quarter or year. A value shows how it is added up inside
    its slot: Sum, Average, Minimum, Maximum, Count or Distinct count.
+   **Tooltips** adds values that show only when someone points at the chart,
+   for example the number of orders beside a revenue bar.
 4. On **Format**, type a **Chart name** and choose the legend, data labels,
    **Colours** and **Number format**. A chart you don't name is called after
    its fields, for example **Net revenue by city**.
 5. Click **Add to dashboard**. The chart is placed in the first free space.
+
+To change a chart already on the page, open its **⋯** menu and click **Edit
+chart**. There is no Save button: the chart saves itself when you stop typing
+for a moment, when you close the panel and when you open another chart, so
+each burst of changes becomes one version you can undo. Press Escape to close
+the panel. **Change visual** in the same menu switches the chart to any visual,
+including **Bar list**, which is not among the tiles on **Build**.
 
 ### Calculated fields
 
@@ -93,7 +114,13 @@ on the dashboard can use it.
    insert common functions.
 4. The line under the box says **Valid · returns Number** once the formula
    works, or what is still missing, for example **Incomplete · COUNTD needs an
-   expression**. A valid formula shows its first three results in **Preview**.
+   expression**. **Preview** lists the first three values the field will be
+   shown by, for example three cities, and fills in their results once the
+   formula is valid. Beside a valid formula, the line also shows the total
+   over all the rows you may read. When the dataset has a date, the preview
+   and the total cover the last 30 days of its first date field, and the line
+   says so. If you click **Add field** before the formula
+   is complete, the box that needs work is selected instead.
 5. Click **Add field**. The field appears under **Calculated** in the **Data**
    list, and you can put it in a slot like any other value. A formula that adds
    up on its own shows **Calculated** in its slot instead of Sum or Average.
@@ -102,18 +129,29 @@ On **Describe it**, write what you want in plain words and click **Write
 formula**. Astro writes a formula from the dataset's fields and explains what
 it assumed. **Use formula** keeps it, **Edit formula** opens it on
 **Formula**, and **Try again** asks for another one. Astro only writes the
-formula; it is checked the same way as one you type.
+formula; it is checked the same way as one you type, and the total beside it
+says which rows it covers, for example **Rp 191,280 for all members, last 30
+days**.
 
 The formula runs as your role, so row filters and masks still apply. Each
 viewer sees the result for the rows they may read.
 
 ### Show a value as a calculation
 
-For a bar, line, area, combo, pie, funnel or table chart, each value has a
-**Table calculation** choice under its field: **Value** (the default), **Running total**,
-**Percent of total**, **Difference from previous**, **Percent difference from
-previous**, **Rank**, **Dense rank** or **Moving average** (choose how many
-**Rows** it averages).
+For a bar, line, area, combo, pie, funnel or table chart, the **Table
+calculation** choice at the end of **Build** applies to the chart's values:
+**None** (the default), **Running total**, **Percent of total**, **Difference
+from previous**, **Percent difference from previous**, **Rank**, **Dense rank**
+or **Moving average** (choose how many rows it averages).
+
+### Change a value's aggregation, mark or axis
+
+Each value in **Build** shows its aggregation, for example **Sum**. Click it to
+choose another aggregation or to **Remove** the value. In a combo chart the
+values are listed under **Bars** and **Line**; the same menu moves a value to
+**Bars**, **Line** or **Area** and to the **Left axis** or **Right axis**.
+**Layout and order** on **Format** holds the orientation, stacking, sort order
+and row limit.
 
 - The calculation runs over the rows the chart shows, after your role's data
   access and the filters, so it never adds data you cannot read.
@@ -190,7 +228,8 @@ quickly, and a page you already opened shows again without waiting.
 A **Bar list** ranks one field by one value, largest first, as rows of a name,
 a thin bar and the value, for example refund reasons by share. Each bar is
 scaled to the largest value. Click a row to narrow the other charts to it; the
-other rows are greyed.
+other rows are greyed. To make one, open a chart's **⋯** menu while you edit
+and choose **Change visual** › **Bar list**.
 
 ### Pivot tables
 
@@ -240,12 +279,18 @@ click **Add formatting**:
   the rule it passed, for example **Highlighted: above 1,000**; screen readers
   read the same words. The meaning doesn't depend on telling the colours apart.
 
-For a **KPI** card, **Conditional formatting** takes rules only. Choose the
-value under **Based on**, then click **Add rule**. Each rule compares the
-value with a limit (**Above**, **At least**, **Below**, **At most**, **Equal
-to** or **Between** two limits) and picks a colour and what it colours:
-**Shade the cell**, **Colour the value** or **Border and value**. Rules run
-top to bottom and the first match wins; **Move rule up** changes the order.
+For a **KPI** card, select the card on the page and open the **Rules** tab of
+the **Format and layers** panel. **Based on** names the value the rules read.
+Each rule card shows its condition, such as **> 4.0 %**, its colour and what it
+colours. The rule the current value passes is marked **Matches**, and on the
+page the card shows a small **Rule** chip with its number. Click a rule to
+change its **Comparison** (**Above**, **At least**, **Below**, **At most**,
+**Equal to** or **Between** two limits), its **Limit**, its **Colour** and its
+**Effect**: **Border and value**, **Value** or **Card fill**. Type a limit as a
+number and press Enter. **Add rule** adds a rule at the end. Rules run top to
+bottom and the first match wins; **Move up** and **Move down** in a rule's
+actions menu change the order. **Otherwise** is what the card shows when no
+rule matches.
 
 Click **Text** to add a heading or paragraph. Text is shown exactly as typed.
 
@@ -356,9 +401,25 @@ Keyboard shortcuts in **Edit**:
 | Shift+Space or Ctrl+Space | ⇧Space or ⌘Space | Add the focused item to the selection, or take it out |
 | Ctrl+Z / Ctrl+Shift+Z | ⌘Z / ⌘⇧Z | Undo / Redo |
 
-On a phone-width window, the widgets stack in one column, in reading order: top
-to bottom, then left to right. The layout cannot be changed there, and the saved
-page is kept for larger screens.
+On a phone-width window, the page becomes its phone layout, in reading order:
+top to bottom, then left to right. KPI cards are 84 pixels high; quarter-page
+items sit two per row and everything else takes the full width. A block arrow
+between two items stays in the column, turned to point down (an up arrow keeps
+pointing up), with its words beside it; other shapes and lines are left out
+unless you add them. The saved page is kept for larger screens.
+
+On a tablet-width window, KPI cards sit four in a row and the other visuals
+two per row. The page fits the screen, so there is no zoom.
+
+#### Choose what a phone shows
+
+In **Edit**, choose **Phone** beside **Done** (**Web** returns to the page).
+**Add to phone layout** lists the page's **Visuals** and **Shapes**. A tick
+means the item is on the phone; click it to take the item off. Click **+** to
+add an item, including a callout or other shape. Drag an item on the phone, or
+focus its tick and press **Alt** with the up or down arrow, to change the
+order. The phone beside the list shows the result as one column. Items you
+leave out stay on the web layout.
 
 ### Add shapes, icons and lines
 
@@ -371,8 +432,10 @@ page is kept for larger screens.
   itself, such as the head of an arrow or the tail of a callout. The tooltip
   says what the diamond changes.
 - Shapes are placed freely: they do not snap to the grid. While you drag
-  one, a guide shows how many pixels it is from the nearest item. Hold Alt
-  (⌥ on a Mac) to turn the guides off.
+  one, red guides show the gaps in pixels, and a note beside the shape names
+  the card it is centred on and the nearest card, such as "Centred on Late
+  deliveries · 12 px to Weekly net revenue". Hold Alt (⌥ on a Mac) to turn
+  the guides off.
 - A selected shape opens the **Shape** pane on the right: **Type**, **Fill**,
   **Outline**, **Text** (words shown inside the shape, their size, colour and
   alignment), **Size and rotation**, **Arrange** and **Pin to a card**. Close
@@ -419,13 +482,24 @@ visuals.
 
 ### Add images
 
-- **Image** in the toolbar opens **Add an image**. Choose a PNG, JPEG or WebP
-  picture of up to 2 MB under **Picture**, then describe it under
+- **Image** in the toolbar opens **Add an image**. Choose a PNG, JPEG, WebP or
+  SVG picture of up to 5 MB under **Picture**, then describe it under
   **Description for screen readers**, such as "Jakarta warehouse at night".
   Click **Add image**. The picture goes into free space on the page, up to
   320 × 240 pixels, in its own proportions; resize it like any other item.
-- LakeSpace checks the file itself, not its name. Other files, including SVG
-  drawings, are refused with the reason, and nothing is added.
+- To use a picture already on a stage, open **Shapes** in the toolbar and
+  click **From a stage**, shown with the stage's name such as
+  **@brand_assets**, beside **Upload image**. **Add an image from a stage**
+  lists the folders and pictures on the **Stage** you choose; only stages your
+  role can read are offered. Click a folder to open it, choose a picture,
+  describe it and click **Add image**. LakeSpace copies the picture into the
+  dashboard, so it keeps showing if the stage file changes later.
+- LakeSpace checks the file itself, not its name. Other files are refused with
+  the reason, and nothing is added.
+- An SVG drawing keeps only its shapes, text and colours. Scripts, links to
+  other files or sites, embedded web content and animations are removed before
+  it is saved, so a drawing that relies on them can look different. A drawing
+  needs a width and height or a viewBox.
 - A picture belongs to its dashboard. Everyone who can view the dashboard sees
   it, and nobody else does: each time the page shows a picture, LakeSpace checks
   that the person can still view the dashboard.
@@ -442,29 +516,44 @@ visuals.
 Select a chart, text, filter or image, or several items, and the **Format and
 layers** panel opens beside the page. Close it with its close button; it opens
 again when you select something else. For the page background, right-click
-empty page and choose **Page background…**. The panel has three tabs.
+empty page and choose **Page background…**.
 
-**Format** changes the selected items. With several selected, each change
-applies to all of them.
+With an item selected, the panel's heading names it, for example **Format ·
+KPI · Refund rate**, and the tabs are **Style**, **Text** and **Rules**. With
+several selected, each change applies to all of them. Click a group's heading
+to fold it.
 
-- **Name in the layers list** names the item in **Layers**.
-- **Fill** and **Outline colour** take a colour from the theme, so the
-  dashboard follows light and dark mode. Choose **None** for no fill or no
-  outline. **Line width** and **Line style** (**Solid**, **Dashed** or
-  **Dotted**) shape the outline.
-- **Corners** (from **Square** to **Round**), **Shadow** (**None**, **Soft** or
-  **Raised**) and **Opacity (%)**, a whole number from 0 to 100.
-- **Padding** sets the space inside a chart or text box, from **None** to
-  24 px. Text with no fill, no outline and little padding reads as a plain
-  label.
-- For text, **Text style** is **Title**, **Heading**, **Body** or **Caption**.
-- For a shape, **Shape** changes its form; the **Shape** pane has more. For an icon, **Icon** picks another
-  and **Icon colour** colours it. For a line, **Ending** is **Arrow**, **Dot**
-  or **None**, and **Path** is **Straight**, **Elbow** or **Curved**.
-- **Decorative** decides whether screen readers and the keyboard skip the
-  item.
+**Style** changes how the item looks:
 
-With nothing selected, **Format** sets the **Page background**: **None**, a
+- **Fill and border**: **Fill** and **Border** take a colour from the theme, so
+  the dashboard follows light and dark mode; each shows its swatch and colour
+  code. Choose **None** for no fill or no border. **Border width** (0 to 4),
+  **Corner radius** (0 to 32), **Padding** (0 to 48, for charts, text and
+  filters) and **Opacity** (0 to 100) take whole numbers. A number out of range
+  is refused, and the panel says which range to use.
+- **Shadow**: **Show shadow** turns a soft shadow on or off.
+- For a shape, **Shape** changes its form; the **Shape** pane has more. For an
+  icon, **Icon** picks another, and **Colour and line** colours it. For a line,
+  **Line** sets its colour, width and dash, and **Ends and path** sets the
+  **Ending** (**Arrow**, **Dot** or **None**) and the **Path** (**Straight**,
+  **Elbow** or **Curved**).
+- For a chart, **Tooltip** → **On hover, show** picks **The chart's own
+  tooltip** or one of the dashboard's tooltip pages (see below).
+
+**Text** holds the item's names:
+
+- **Name in the layers list** names the item in **Layers**. For text, **Text
+  style** is **Title**, **Heading**, **Body** or **Caption**. Text with no
+  fill, no border and little padding reads as a plain label.
+- **Screen readers** holds the **Label for screen readers** of an icon, the
+  **Description for screen readers** of a picture, and **Decorative**, which
+  decides whether screen readers and the keyboard skip the item.
+
+**Rules** holds a KPI card's conditional formatting (see **Conditional
+formatting** above).
+
+With nothing selected, the tabs are **Page**, **Layers** and **Tab order**.
+**Page** sets the **Page background**: **None**, a
 **Colour**, a **Gradient** from one colour to another, with a
 **Direction**, or an **Image**. For an image, click **Choose a picture**; the
 background changes once the picture is uploaded. **Fit** is **Fill the page**
@@ -476,7 +565,8 @@ items in one column without it.
 **Layers** lists every item on the page, front to back. Click a name to select
 the item; Shift+click, Ctrl+click, Shift+Enter or Shift+Space adds it to the
 selection. **Bring forward** and **Send backward** on a row, or Alt+Up and
-Alt+Down on a focused name, move the item one step. Each row also has
+Alt+Down on a focused name, move the item one step; the name keeps the
+focus, also when the item moves to another group. Each row also has
 **Hide**/**Show** and **Lock**/**Unlock**.
 
 **Tab order** lists the items that Tab and screen readers reach, in order.
@@ -484,13 +574,23 @@ Decorative items are not listed. **Move earlier** and **Move later** change
 the order. **Follow the page** goes back to reading order: top to bottom,
 then left to right.
 
+### Report theme
+
+A report theme puts your own brand colours on one dashboard. In **Edit**, click
+**Theme** in the toolbar. **Report theme** has a **Name**, **Series 1** to
+**Series 5** for chart colours, and **Page**, **Card border** and **Warning**.
+Pick each colour or type it as `#RRGGBB`, then click **Apply theme**. The
+colours apply to this dashboard's pages only, in light and dark mode, and the
+colour lists in the format pane show them. **Use LakeSpace colours** removes
+the theme.
+
 ## Filters and selections
 
 1. In **Edit**, click **Filter** in the toolbar. The **Filters** pane opens on
    the right. **On this page** shows each filter with its values; a filter that
-   follows another one says **Depends on** and that filter's name. Click the
-   pencil to add or change filters. **On this dashboard** lists the filters
-   already there.
+   follows another one says **Depends on** and that filter's name. To add or
+   change filters, click **Add filter** or **Edit filters** in the filter bar
+   above the canvas. **On this dashboard** lists the filters already there.
 2. Under **Add a filter**, choose a **Dataset** and **Field**, pick a filter
    type (for example **Multiple values**, **Date range** or **Relative
    date**), change the **Label** if you like, and click the **Add … filter**
@@ -545,6 +645,10 @@ Click a bar, point or slice to see what you can do with that value:
   role's row filters and masks. **Show 50 more** reads the next rows, and
   **Export CSV** or **Export Excel** downloads them if your access includes
   downloads.
+  On a phone it opens as a sheet from the bottom: tap a step in the path to go
+  back, tap a bar to pick another value, and use **Export CSV** or **Ask Astro**
+  at the bottom. The table shows the columns the path has not fixed yet and the
+  first value; the exported file keeps every column.
 
 A chart with nothing to drill into filters the dashboard straight away.
 
@@ -559,6 +663,14 @@ selections in other charts. Each value appears as its own **Selected:** chip.
 When a chart has a legend, for example bars split by channel or a pie, clicking
 a legend entry selects that group in the same way.
 
+On a phone, **Filters** in the **…** menu opens a sheet from the bottom. Each
+filter is a row with its current value, such as **All Java** or **Last 30
+days**; tap a row to change it, and tap the back arrow to return to the list.
+Nothing changes on the page until you tap **Show results**. **Reset** returns
+every filter to its default. **Same filters on every page** shows whether the
+filters keep their values on every page; people who can edit the dashboard
+change it while in **Edit**.
+
 ### Filters across pages
 
 In the **Filters** pane, **Sync across pages** lists the dashboard's pages for
@@ -570,6 +682,8 @@ one filter (choose it at the top when there are several):
   a page without showing there, but not show without applying.
 
 Until you change these, a filter applies everywhere its dataset is used.
+Outside **Edit**, people who can edit the dashboard see the same table as
+set, without changing it.
 
 ### What a click on a chart does
 
@@ -581,11 +695,18 @@ select on** and the chart's name lists the other charts on the page, each with
   chart does until you change it.
 - **Highlight** and **None** leave that chart showing all its rows.
 
-Charts built on another dataset cannot be narrowed by the click and stay on
-**None**. This works on charts grouped by one field.
+When a page has two or more KPI cards, one **KPI cards** row sets them all at
+once. Charts built on another dataset cannot be narrowed by the click and stay
+on **None**. This works on charts grouped by one field. Outside **Edit**, the
+pane shows these settings for the chart you last clicked, without changing
+them.
 
 Viewers can open the same pane with the **Filters** button in the header to
-see and change the filter values.
+see and change the filter values. A list filter with up to 12 values shows
+them as a checklist, each with its total for the first measure on the page,
+the values you chose first; below it, a line such as **7 cities in Java · 2
+selected** counts them. A longer list, or a single-value filter, shows one
+button with the value; click it to choose.
 
 ### What-if parameters and tooltip pages
 
@@ -599,15 +720,27 @@ tooltips**.
 - Use it in a calculated field as `[refund_cut]`, for example
   `SUM([net_revenue]) + SUM([refunds]) * [refund_cut]`. The pane shows every
   formula that reads it.
-- **Add a what-if card** puts a card on the page with a slider for the
-  parameter and what the first calculated field that reads it would be, with
-  the change from the default. Moving the slider changes only your own view,
-  and every chart using that calculated field follows it.
-- **Field parameter** groups list the fields a viewer can switch a chart
-  between.
+- Each parameter's **…** menu holds **Add a what-if card**, **New what-if
+  parameter**, **New field parameter** and **Remove**. The **New what-if
+  parameter** and **New field parameter** forms show on their own only while
+  the dashboard has no parameters yet. The pane shows each formula that reads
+  a parameter in plain words, for example `net_revenue + refunds * refund_cut`.
+- **Add a what-if card** puts a card on the page with a slider for the parameter and what the first
+  calculated field that reads it would be, with the change from the default.
+  Moving the slider changes only your own view, and every chart using that
+  calculated field follows it.
+- Under **New field parameter**, choose a **Chart**, tick the **Fields viewers
+  can choose** (the field the chart is split by now is always included), name
+  it and click **Add**. Outside **Edit**, the chart then shows a **By** list,
+  such as **By City**; choosing another field splits the chart by it for your
+  own view only. The saved chart stays the same.
 - **Tooltip pages** lists small pages (270 × 160 to start) meant to show more
   detail about a point. Click **New tooltip page** to add one; it opens for
-  editing. Tooltip pages are not shown in the page tabs.
+  editing. Tooltip pages are not shown in the page tabs. To use one, select a
+  chart and choose the page under **Tooltip** → **On hover, show**. Pointing
+  at a bar or point then shows that page beside the pointer, its charts
+  narrowed to that value. Hold **Ctrl** (**Cmd** on a Mac) to pin it; press
+  **Esc** or click elsewhere to close a pinned one.
 
 ### Link a chart to another dashboard
 
@@ -631,14 +764,17 @@ in the header) to open the pane on the left of the canvas.
 
 - Click a bookmark to apply it. Applying a bookmark only changes your view.
 - If you can edit the dashboard, set up the view and click **Add a bookmark of
-  this view**. Under **Captures**, choose what the selected bookmark brings
+  this view**. Under the bookmarks, choose what the selected bookmark brings
   back: **Data** (filter values), **Display** (which items are shown) and
   **Page**. Its **…** menu has **Update to this view**, **Rename** and
   **Delete**. Bookmarks are saved with the dashboard and published with it.
-- **Selection** lists the page's items, groups first with their contents
+- **Selection** lists the page's items, groups open with their contents
   inside. Click the eye on a row to show or hide that item; **Show all** and
   **Hide all** act on every item. In the view this changes only what you see;
-  in **Edit** it changes the dashboard.
+  in **Edit** it changes the dashboard. In **Edit**, click a row's name to
+  select that item on the page.
+- Click the bookmark icon in the header again, or press **Esc**, to close the
+  pane.
 
 ### Toggle buttons
 
@@ -897,7 +1033,7 @@ an administrator, can remove a schedule.
   make the change again.
 - Charts show up to the row limit you choose. A note under the chart says when
   more rows exist.
-- "Pictures can be up to 2 MB" and "Use a PNG, JPEG or WebP picture" come from
+- "Pictures can be up to 5 MB" and "Use a PNG, JPEG, WebP or SVG picture" come from
   **Add an image**, **Replace picture** or **Choose a picture**. A picture can
   also be at most 8192 pixels on a side and 40 megapixels. Make the picture
   smaller or save it in one of those formats, and try again.

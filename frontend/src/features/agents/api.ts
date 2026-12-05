@@ -27,6 +27,8 @@ export type Agent = {
   instructions_orchestration: string;
   response_style: string | null;
   sample_questions: string[];
+  /** Questions you have asked this agent; absent when the count is unavailable. */
+  question_count?: number | null;
   budget_seconds: number | null;
   budget_tokens: number | null;
   tool_not_accessible: string;
@@ -326,6 +328,8 @@ export type NativeViewFilter = {
 
 export type StreamAgentTurnOptions = {
   dataviz?: DatavizTurnContext | null;
+  /** The Studio artifact open beside the chat and the area the person marked. */
+  artifact?: { artifact_id: string; region?: { label: string; anchor: unknown } } | null;
   signal?: AbortSignal;
   /** Protocol v2 events of the run, deduplicated by `seq`. */
   onEvent: (event: StudioEvent) => void;
@@ -350,7 +354,7 @@ export async function streamAgentTurn(
   agentId: string,
   threadId: string,
   content: string,
-  { signal, onEvent, role, model, providerId, attachments, workIntent, newMission, continueMissionId, onAccepted, onRunId, dataviz }: StreamAgentTurnOptions,
+  { signal, onEvent, role, model, providerId, attachments, workIntent, newMission, continueMissionId, onAccepted, onRunId, dataviz, artifact }: StreamAgentTurnOptions,
 ): Promise<void> {
   const response = await fetch(
     `${apiBase()}/agents/${encodeURIComponent(agentId)}/threads/${encodeURIComponent(threadId)}/messages`,
@@ -362,7 +366,7 @@ export async function streamAgentTurn(
       }),
       body: JSON.stringify({ content, role, model, provider_id: providerId, attachments,
         work_intent: workIntent, new_mission: newMission, continue_mission_id: continueMissionId,
-        ...(dataviz ? { dataviz } : {}) }),
+        ...(dataviz ? { dataviz } : {}), ...(artifact ? { artifact } : {}) }),
       signal,
     },
   );

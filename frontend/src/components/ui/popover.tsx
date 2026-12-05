@@ -9,9 +9,20 @@ function Popover({
 }
 
 function PopoverTrigger({
+  className,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {
-  return <PopoverPrimitive.Trigger data-slot='popover-trigger' {...props} />
+  // The design marks the control a popover opened from with a 2 px lake ring just outside it.
+  return (
+    <PopoverPrimitive.Trigger
+      data-slot='popover-trigger'
+      className={cn(
+        'data-[state=open]:outline-solid data-[state=open]:outline-2 data-[state=open]:outline-offset-0 data-[state=open]:outline-lake',
+        className,
+      )}
+      {...props}
+    />
+  )
 }
 
 function PopoverContent({

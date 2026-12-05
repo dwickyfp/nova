@@ -397,6 +397,18 @@ async def test_sql_cell_errors_are_reported_as_failures(env):
     assert row["status"] == "failed" and "boom" in row["error_message"]
 
 
+async def test_each_cell_starts_in_the_notebooks_database(env):
+    await started(env)
+    env["document"].database = "ml_db"
+    await env["service"].run(env["user"], "nb-1", mode="cell", cell_id="c2",
+                             base_revision=5, on_error="stop", idempotency_key=None)
+    await drain(env["worker"])
+    begins = [json.loads(eval(re.search(r"begin\((.*)\)$", code).group(1)))  # noqa: S307
+              for code in env["provider"].ran if "__nova__.begin(" in code]
+    assert begins and begins[-1]["database"] == "ml_db"
+    assert env["store"].executions[0]["status"] == "succeeded"
+
+
 async def test_running_needs_the_saved_revision_and_a_live_runtime(env):
     with pytest.raises(NotebookRuntimeError) as raised:
         await env["service"].run(env["user"], "nb-1", mode="all", cell_id=None,

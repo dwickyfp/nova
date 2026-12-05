@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 from typing import Any
@@ -234,6 +235,9 @@ class AuditFilter:
     #: Only statements run from a Workspace file (a worksheet tab), not the
     #: queries a notebook runtime, a MySQL client or an agent sends.
     file_present: bool = False
+    #: ``(database, relation)``: statements naming ``database.relation``, or the
+    #: bare ``relation`` when run in that database (Explorer "View all").
+    names_relation: tuple[str, str] | None = None
 
     def __post_init__(self) -> None:
         for name in ("event_type", "user_name", "status", "action", "object_name",
@@ -251,6 +255,12 @@ class AuditFilter:
             raise ValueError("Invalid audit text filter")
         for word in self.sql_contains_any:
             _text(word, 256)
+        if self.names_relation is not None and (
+            not isinstance(self.names_relation, tuple) or len(self.names_relation) != 2
+            or not all(isinstance(p, str) and _IDENTIFIER.fullmatch(p)
+                       for p in self.names_relation)
+        ):
+            raise ValueError("Invalid audit relation filter")
 
     def where(self) -> tuple[str, list[Any]]:
         conditions: list[str] = []
@@ -282,7 +292,23 @@ class AuditFilter:
             conditions.append("sql_text IS NOT NULL")
         if self.file_present:
             conditions.append("file_id IS NOT NULL")
+        if self.names_relation is not None:
+            # The same rule as the Explorer usage counts: qualified anywhere,
+            # bare only in its own database. Identifiers are [A-Za-z0-9_] only.
+            database, relation = self.names_relation
+            conditions.append(
+                "(sql_text ~* %s OR ((database_name IS NULL OR lower(database_name)=lower(%s))"
+                " AND sql_text ~* %s))"
+            )
+            params.extend([
+                rf"(^|[^\w.`])`?{database}`?\s*\.\s*`?{relation}`?([^\w`]|$)",
+                database,
+                rf"(^|[^\w.`])`?{relation}`?([^\w`]|$)",
+            ])
         return (" AND ".join(conditions) or "TRUE"), params
+
+
+_IDENTIFIER = re.compile(r"[A-Za-z0-9_]{1,128}")
 
 
 class InvalidAuditFilter(NovaException):

@@ -47,15 +47,17 @@ export function useFavorites() {
 }
 
 /** SPEC Favorite: a 24 px toggle with a 14 px star, yellow when on (the only yellow in LakeSpace), grey outline when off. */
-export function FavoriteStar({ on, onChange, title, className }: {
+export function FavoriteStar({ on, onChange, title, className, size = 'default' }: {
   on: boolean; onChange: (favorite: boolean) => void; title: string; className?: string
+  /** `tap`: the phone list's 44 px target with a 20 px star (M10). */
+  size?: 'default' | 'tap'
 }) {
   return <button type='button' aria-pressed={on} aria-label={on ? `Remove ${title} from favorites` : `Add ${title} to favorites`}
     title={on ? 'Remove from favorites' : 'Add to favorites'}
     onClick={event => { event.stopPropagation(); onChange(!on) }}
-    className={cn('inline-flex size-6 shrink-0 items-center justify-center rounded-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring', className)}>
+    className={cn('inline-flex shrink-0 items-center justify-center outline-none', size === 'tap' ? 'size-11 rounded-[10px]' : 'size-6 rounded-sm', ' hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring', className)}>
     {/* The favourite star colour (RULES §4). */}
     <Star aria-hidden strokeWidth={on ? 1.5 : 1.6}
-      className={cn('size-3.5', on ? 'fill-star text-star' : 'text-disabled')} />
+      className={cn(size === 'tap' ? 'size-5' : 'size-3.5', on ? cn('text-star', size === 'default' && 'fill-star') : size === 'tap' ? 'text-muted-foreground' : 'text-disabled')} />
   </button>
 }

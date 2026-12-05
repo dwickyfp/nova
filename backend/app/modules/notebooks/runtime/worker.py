@@ -706,7 +706,9 @@ class NotebookRuntimeWorker:
         variables: list[dict[str, Any]] | None = None
         try:
             await self._rotate_if_needed(runtime, job)
-            await self.call(runtime, kernel_calls.begin(execution_id))
+            await self.call(
+                runtime, kernel_calls.begin(execution_id, database=job.get("database"))
+            )
             status, message = await self._run_user_code(runtime, job, collector)
             if status != "lost":
                 try:

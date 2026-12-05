@@ -164,6 +164,55 @@ def test_schema_changes_read_as_plain_text(sql, text):
     assert usage_module.describe_change(sql) == text
 
 
+@pytest.mark.parametrize(
+    ("sql", "event_database", "text"),
+    [
+        (
+            "CREATE STREAM sales_db.orders_changes ON TABLE orders",
+            None,
+            "Created stream orders_changes",
+        ),
+        ("drop table if exists orders_tmp", "sales_db", "Dropped table orders_tmp"),
+        ("CREATE OR REPLACE VIEW `sales_db`.`v_open` AS SELECT 1", None, "Created view v_open"),
+        ("CREATE MATERIALIZED VIEW mv_x AS SELECT 1", "sales_db", "Created materialized view mv_x"),
+        ("ALTER TABLE finance_db.ledger ADD COLUMN x INT", "sales_db", None),
+        ("DROP TABLE orders_tmp", "finance_db", None),
+        ("DROP TABLE orders_tmp", None, None),
+        ("SELECT 1", "sales_db", None),
+    ],
+)
+def test_schema_ddl_names_the_object_only_in_its_database(sql, event_database, text):
+    assert usage_module.schema_change(sql, "sales_db", event_database) == text
+
+
+@pytest.mark.asyncio
+async def test_database_usage_lists_recent_schema_changes_newest_first(monkeypatch):
+    older, newer = NOW - timedelta(days=3), NOW - timedelta(hours=2)
+
+    async def events(user, database, words, since):
+        if words == ("CREATE", "DROP", "ALTER"):
+            stream = "CREATE STREAM orders_changes ON TABLE orders"
+            return [
+                {"event_time": older, "user_name": "jon", "sql_text": stream,
+                 "database_name": "sales_db", "status": "SUCCESS"},
+                {"event_time": newer, "user_name": "sara",
+                 "sql_text": "DROP TABLE sales_db.orders_tmp",
+                 "database_name": None, "status": "SUCCESS"},
+                {"event_time": newer, "user_name": "sara", "sql_text": "DROP TABLE sales_db.nope",
+                 "database_name": None, "status": "ERROR"},
+            ]
+        return []
+
+    monkeypatch.setattr(usage_module, "_events", events)
+    result = await usage_module.database_usage(
+        USER, "default_catalog", "sales_db", ["orders"], 30, {}, {}, NOW
+    )
+    assert [(c.text, c.user_name) for c in result.changes] == [
+        ("Dropped table orders_tmp", "sara"),
+        ("Created stream orders_changes", "jon"),
+    ]
+
+
 @pytest.mark.asyncio
 async def test_table_usage_counts_statements_roles_people_and_writes(monkeypatch):
     day = NOW - timedelta(hours=1)
@@ -213,6 +262,23 @@ async def test_table_usage_counts_statements_roles_people_and_writes(monkeypatch
     assert result.top_queries[0].count == 2
     assert [(r.label, r.count) for r in result.top_roles] == [("ANALYST", 2), ("SALES_ETL", 1)]
     assert len(result.writes_per_day) == 7 and result.writes_per_day[-1].value == 40
+    assert result.median_ms is None and result.slowest_ms is None
+
+
+@pytest.mark.asyncio
+async def test_table_usage_reports_median_and_slowest_time(monkeypatch):
+    events = [
+        {"event_time": NOW, "user_name": "dwicky", "active_role": "ANALYST",
+         "sql_text": "SELECT * FROM orders", "rows_affected": 1, "database_name": "sales_db",
+         "status": "SUCCESS", "duration_ms": ms}
+        for ms in (400, 120, 6100)
+    ] + [{"event_time": NOW, "user_name": "dwicky", "active_role": "ANALYST",
+          "sql_text": "SELECT 1 FROM orders", "rows_affected": 1, "database_name": "sales_db",
+          "status": "SUCCESS", "duration_ms": None}]
+    monkeypatch.setattr(usage_module, "_events", AsyncMock(return_value=events))
+    monkeypatch.setattr(usage_module, "_catalog_changes", AsyncMock(return_value=[]))
+    result = await usage_module.table_usage(USER, "default_catalog", "sales_db", "orders", 7, NOW)
+    assert (result.median_ms, result.slowest_ms) == (400, 6100)
 
 
 @pytest.mark.asyncio
@@ -456,7 +522,7 @@ async def test_summary_counts_the_callers_own_statements_and_tokens(monkeypatch)
             return {"total": 5}
 
         async def buckets(self, selection, unit):
-            return [{"total_rows": 7}, {"total_rows": 3}]
+            raise AssertionError("rows returned are not rows scanned")
 
     class Connection:
         async def execute(self, sql, params):
@@ -481,6 +547,71 @@ async def test_summary_counts_the_callers_own_statements_and_tokens(monkeypatch)
     monkeypatch.setattr(home, "metadata_transaction", transaction)
     monkeypatch.setattr(tasks, "failed_graph_runs", AsyncMock(side_effect=[3, 5]))
     result = await home.summary(USER, "today", "UTC", NOW)
-    assert result.queries.value == 5 and result.rows.value == 10
+    assert result.queries.value == 5
+    # Rows scanned come only from engine statistics; none here, so the figure is unknown.
+    assert (result.rows.value, result.rows.previous) == (None, None)
     assert result.ai_tokens.value == 1200
     assert (result.failed_tasks.value, result.failed_tasks.previous) == (3, 5)
+
+
+# ── Load history from the snapshot log (frame 04) ───────────────────────────
+
+
+def test_snapshot_summary_reads_as_map_or_json_text():
+    when = datetime(2026, 12, 4, 6, tzinfo=UTC)
+    as_map = explorer_module._snapshot(
+        (when, "append", {"added-records": "1200", "total-records": "48210904"}))
+    assert (as_map.added_records, as_map.total_records, as_map.deleted_records) \
+        == (1200, 48210904, None)
+    as_text = explorer_module._snapshot((when, "delete", '{"deleted-records": "12"}'))
+    assert as_text.operation == "delete" and as_text.deleted_records == 12
+    assert explorer_module._snapshot((when, "append", "not json")).added_records is None
+    assert explorer_module._snapshot(("yesterday", "append", {})) is None
+
+
+class _SnapshotMeta:
+    def __init__(self, rows):
+        self.rows = rows
+        self.asked = []
+
+    async def snapshots(self, catalog, database, table):
+        self.asked.append((catalog, database, table))
+        return self.rows
+
+
+@pytest.mark.parametrize("rows, available", [
+    ([(datetime(2026, 12, 4, tzinfo=UTC), "append", {"added-records": "5"})], True),
+    (None, False),
+])
+async def test_table_history_reads_the_log_as_the_caller(monkeypatch, rows, available):
+    meta = _SnapshotMeta(rows)
+    monkeypatch.setattr(explorer_module.explorer_service, "_visible_relations",
+                        AsyncMock(return_value={"orders": "BASE TABLE"}))
+
+    @contextlib.asynccontextmanager
+    async def caller(user):
+        assert user["username"] == "dwicky"
+        yield meta
+
+    monkeypatch.setattr(explorer_module, "caller_metadata", caller)
+    result = await explorer_module.explorer_service.table_history(
+        "sales_db", "orders", user={"username": "dwicky"}, catalog="lake")
+    assert result.available is available
+    assert meta.asked == [("lake", "sales_db", "orders")]
+    assert [s.added_records for s in result.snapshots] == ([5] if available else [])
+
+
+async def test_history_of_a_relation_the_caller_cannot_list_is_not_read(monkeypatch):
+    monkeypatch.setattr(explorer_module.explorer_service, "_visible_relations",
+                        AsyncMock(return_value={}))
+    monkeypatch.setattr(explorer_module, "caller_metadata", None)
+    assert await explorer_module.explorer_service.table_history(
+        "sales_db", "orders", user={"username": "dwicky"}) is None
+
+
+@pytest.mark.parametrize("name, service", [
+    ("lakespace.svc", True), ("svc_loader", True), ("nova_stream_writer", True),
+    ("sara", False), ("Revenue Analyst", False), ("svcadmin", False),
+])
+def test_service_users_follow_the_naming_convention(name, service):
+    assert usage_module.is_service_user(name) is service

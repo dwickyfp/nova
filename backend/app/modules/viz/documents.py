@@ -102,6 +102,17 @@ def _current(document: Submitted) -> Document:
     return document
 
 
+
+#: Visuals on every page of ``v.definition``, groups included (schema 3), plus
+#: the widgets of an older schema 2 revision. Strict paths do not unwrap arrays,
+#: so each element counts once; silent mode skips pages without the field.
+WIDGET_COUNT_SQL = (
+    "((SELECT count(*) FROM jsonb_path_query(v.definition,"
+    "'strict $.pages[*].**.kind ? (@ == \"visual\")','{}',true))+("
+    "SELECT count(*) FROM jsonb_path_query(v.definition,"
+    "'strict $.pages[*].widgets[*]','{}',true)))::int"
+)
+
 class VizDocumentRepository(WorkspaceMetadataScope):
     """No connection owner, commit, external data query or retry lives here."""
 
@@ -215,7 +226,8 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         cursor = await self.connection.execute(
             "SELECT r.resource_id,r.kind,r.owner_name,r.workspace_id,r.updated_at,"
             "r.metadata_revision,r.grants_revision,r.current_publication_id,"
-            "v.revision,v.definition->>'title' AS title "
+            "v.revision,v.definition->>'title' AS title,"
+            "CASE WHEN r.kind='dashboard' THEN " + WIDGET_COUNT_SQL + " END AS widget_count "
             "FROM nova_meta.viz_resources r "
             "LEFT JOIN nova_meta.viz_publications p ON p.publication_id=r.current_publication_id "
             "JOIN nova_meta.viz_revisions v ON v.resource_id=r.resource_id AND "

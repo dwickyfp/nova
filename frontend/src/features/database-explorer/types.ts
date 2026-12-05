@@ -271,7 +271,19 @@ export type TableDetailResponse = {
   update_time?: string | null
 }
 
-export type RankedItem = { label: string; count: number }
+export type RankedItem = { label: string; count: number; service?: boolean }
+
+/** One write to a table, from its Iceberg snapshot summary. */
+export type TableSnapshot = {
+  committed_at: string
+  operation: string | null
+  added_records: number | null
+  deleted_records: number | null
+  total_records: number | null
+}
+
+/** `/explorer/databases/{db}/tables/{t}/history`: `available` is false for tables without snapshots. */
+export type TableHistoryResponse = { available: boolean; snapshots: TableSnapshot[] }
 
 /** `/explorer/databases/{db}/tables/{t}/usage`: `own` when the role reads only its own audit rows. */
 export type TableUsageResponse = {
@@ -284,11 +296,20 @@ export type TableUsageResponse = {
   top_people: RankedItem[]
   writes_per_day: { day: string; value: number }[]
   changes: { text: string; user_name: string | null; event_time: string }[]
+  /** Median and slowest statement time in ms; null when no statement recorded one. */
+  median_ms?: number | null
+  slowest_ms?: number | null
 }
 
 export type TableUsageRow = { name: string; queries: number; readers: number; owner: string | null; policies: string[] }
 
-export type DatabaseUsageResponse = { days: number; scope: 'all' | 'own'; tables: TableUsageRow[] }
+export type DatabaseUsageResponse = {
+  days: number
+  scope: 'all' | 'own'
+  tables: TableUsageRow[]
+  /** Objects created, changed or dropped in the database, newest first. */
+  changes?: Array<{ text: string; user_name: string | null; event_time: string }>
+}
 
 export type TableAccessResponse = {
   scope: 'all' | 'own'

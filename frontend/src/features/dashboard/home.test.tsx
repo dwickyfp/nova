@@ -106,6 +106,8 @@ describe("HomeMetrics", () => {
   };
 
   it("shows the four figures from the home summary with their trends", async () => {
+    // Frame 01 is the desktop card; below 1024 px the compact card applies.
+    await page.viewport(1440, 900);
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
       async () => new Response(JSON.stringify(summary), { status: 200, headers: { "Content-Type": "application/json" } }),
     );
@@ -125,8 +127,8 @@ describe("HomeMetrics", () => {
     );
     await expect.element(page.getByText("120", { exact: true })).toBeVisible();
     await expect.element(page.getByText("+20%")).toBeVisible();
-    await expect.element(page.getByText("Rows returned")).toBeVisible();
-    // A failed-task drop is good news, shown as a count.
+    await expect.element(page.getByText("Rows scanned")).toBeVisible();
+    // Frame 01: a failed-task drop is shown as a count, coloured by direction.
     await expect.element(page.getByText("−2", { exact: true })).toBeVisible();
     await expect.element(page.getByText("AI tokens")).toBeVisible();
     expect(String(fetchMock.mock.calls[0][0])).toContain("/home/summary?period=today&compare=previous");
@@ -141,6 +143,26 @@ describe("HomeMetrics", () => {
     await userEvent.click(page.getByRole("button", { name: "Figure options" }).first());
     await userEvent.click(page.getByRole("menuitem", { name: "Hide from Home" }));
     expect(onHide).toHaveBeenCalledWith("queries");
+  });
+
+  it("words the trend under the value on a phone (frame P1)", async () => {
+    await page.viewport(390, 844);
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(JSON.stringify(summary), { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
+    await render(
+      <QueryClientProvider client={client()}>
+        <HomeMetrics period="today" compare="previous" hidden={[]} onCompare={() => {}} onHide={() => {}} onViewQueries={() => {}} />
+      </QueryClientProvider>,
+    );
+    // A drop in failed tasks is good news: "2 fewer" in green, no chip and no menu.
+    const fewer = page.getByText("2 fewer", { exact: true });
+    await expect.element(fewer).toBeVisible();
+    expect(fewer.element().className).toContain("text-status-success");
+    expect(document.body.textContent).not.toContain("−2");
+    await expect.element(page.getByText("+20%", { exact: true })).toBeVisible();
+    expect(page.getByRole("button", { name: "Figure options" }).elements()).toHaveLength(0);
+    await page.viewport(1440, 900);
   });
 
   it("leaves out hidden figures and says so when the summary cannot be read", async () => {

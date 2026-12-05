@@ -187,6 +187,10 @@ def _legacy_review_draft(view: dict, row: dict, user: dict) -> bool:
     )
 
 
+#: Metric names a view listing carries for the Studio @ menu.
+MAX_LISTED_METRICS = 50
+
+
 class SemanticViewService:
     @staticmethod
     def _parse(text: str, name: str) -> tuple[dict, SemanticModelIR]:
@@ -382,7 +386,14 @@ class SemanticViewService:
             accessible = False
         if not accessible:
             raise HTTPException(status_code=404, detail="Semantic View not found")
-        return view
+        # Home pin captions read "Semantic view · 22 metrics" (frame 01); the
+        # Studio @ menu lists the metrics by name (frame L2). Names only, the
+        # same ones describing the view shows this caller.
+        return {
+            **view,
+            "metric_count": len(ir.metrics),
+            "metric_names": [metric.name for metric in ir.metrics][:MAX_LISTED_METRICS],
+        }
 
     async def is_visible(self, view_id: str, user: dict) -> bool:
         """Whether :meth:`list` would show this view to ``user``."""

@@ -124,10 +124,16 @@ function Reading({
     const onScroll = () => {
       const max = node.scrollHeight - node.clientHeight;
       setProgress(max > 0 ? node.scrollTop / max : 1);
+      // Beside the article the side panels start at the top, so they only
+      // count as reached once the layout stacks them under it.
+      const article = node.querySelector<HTMLElement>("[data-slot='story']");
+      const side = node.querySelector<HTMLElement>("[data-slot='story-side']");
+      const beside = !!article && !!side && side.getBoundingClientRect().top < article.getBoundingClientRect().bottom - 1;
       let current: string = OUTLINE[0][0];
       for (const [id] of OUTLINE) {
         const section = node.querySelector<HTMLElement>(`[data-outline="${id}"]`);
-        if (section && section.getBoundingClientRect().top - node.getBoundingClientRect().top < 140) current = id;
+        if (!section || (beside && side?.contains(section))) continue;
+        if (section.getBoundingClientRect().top - node.getBoundingClientRect().top < 140) current = id;
       }
       setActive(current);
     };
@@ -217,7 +223,7 @@ function Reading({
                   <p className={cn("type-display-large tabular-nums", TONE_CLASS[mood])}>{formatValue(story.after, story.unit, true)}</p>
                   <p className="w-[108px] type-caption text-muted-foreground">{subject(story)} on {dayTitle(story.edition_date)}</p>
                 </div>
-                <p className="min-w-0 flex-1 type-reading text-foreground">
+                <p className="min-w-0 max-w-[530px] flex-1 type-reading text-foreground">
                   <LiveText story={story} text={story.narrative.what_happened} onAsk={(text) => { setDraft(`About ${text}: `); ask.current?.focus(); }} onOpenInStudio={(text) => askAbout(`Explain ${text}.`)} />
                 </p>
               </div>

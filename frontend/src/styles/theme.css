@@ -61,6 +61,16 @@
   --tile-teal-bg: #E7F6F4;
   --tile-slate: #52525B;
   --tile-slate-bg: #F1F1F3;
+  /* Avatar tones (spec "Avatar"): pastel fills with strong initials. The
+     frames keep them unchanged in dark mode; Slate uses bg/emphasis instead. */
+  --avatar-lake: #1553A8;
+  --avatar-lake-bg: #E2ECFA;
+  --avatar-green: #15803D;
+  --avatar-green-bg: #E3F5EA;
+  --avatar-amber: #B45309;
+  --avatar-amber-bg: #FDEFD9;
+  --avatar-rose: #BE185D;
+  --avatar-rose-bg: #FCE7F1;
   --chart-1: #1A66CC;
   /* tokens.json has #F59E0B (2.15:1) and #0EA5B7 (2.96:1) for series 2 and 4;
      a series mark needs 3:1 on the surface (DESIGN.md 2.7). */
@@ -108,7 +118,8 @@
   --shadow-surface: 0 1px 3px rgba(24,24,27,0.07);
   --shadow-popover: 0 8px 24px rgba(24,24,27,0.10);
   --shadow-dialog: 0 16px 48px rgba(24,24,27,0.16);
-  --scrim-dialog: rgba(15,23,42,0.28);
+  /* The frames dim behind a dialog with #18181B at 0x47 (kit.mjs dim()); tokens.json lists a slate tint the frames do not draw. */
+  --scrim-dialog: rgba(24,24,27,0.28);
 }
 
 /* Role names the components use, pointed at LakeSpace tokens. Declared on
@@ -483,6 +494,14 @@
   --color-tile-teal-bg: var(--tile-teal-bg);
   --color-tile-slate: var(--tile-slate);
   --color-tile-slate-bg: var(--tile-slate-bg);
+  --color-avatar-lake: var(--avatar-lake);
+  --color-avatar-lake-bg: var(--avatar-lake-bg);
+  --color-avatar-green: var(--avatar-green);
+  --color-avatar-green-bg: var(--avatar-green-bg);
+  --color-avatar-amber: var(--avatar-amber);
+  --color-avatar-amber-bg: var(--avatar-amber-bg);
+  --color-avatar-rose: var(--avatar-rose);
+  --color-avatar-rose-bg: var(--avatar-rose-bg);
   --color-diff-added-strong: var(--diff-added-strong);
   --color-diff-removed-strong: var(--diff-removed-strong);
 }

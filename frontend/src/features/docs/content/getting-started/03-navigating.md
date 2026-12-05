@@ -10,12 +10,12 @@ changed in your own work. Only you see your Home layout and your pins.
 
 | Part | What it does |
 | --- | --- |
-| Figures | **Queries today** (the queries you ran), **Rows returned** (rows your queries returned or wrote), **Failed tasks** (failed runs of task graphs your role can see) and **AI tokens** (tokens Astro and your agents used for you), each against an earlier period. Each figure's **...** menu has **View queries**, a link to the matching monitoring page, **Compare with** (**Yesterday** or **Same day last week**) and **Hide from Home**. |
+| Figures | **Queries today** (the queries you ran), **Rows scanned** (rows your queries read; shown as a dash where the query engine does not report it), **Failed tasks** (failed runs of task graphs your role can see) and **AI tokens** (tokens Astro and your agents used for you), each against an earlier period. Each figure's **...** menu has **View queries**, a link to the matching monitoring page, **Add to a dashboard**, **Compare with** (**Yesterday** or **Same day last week**) and **Hide from Home**. **Add to a dashboard** puts the figure on the first page of a dashboard you can edit, as a text card with its value at that moment; the card does not update. |
 | **Query volume** | Your queries per hour today, drawn against the same day last week. |
-| **Pinned** | Files, dashboards, agents and semantic views you pinned. Click **+** to search for one and pin it; click a pinned item again in that list to unpin it. You can pin up to 12 items. An item you can no longer open drops off the list. |
+| **Pinned** | Files, dashboards, agents and semantic views you pinned. Each pin shows its kind and a count where there is one: a dashboard's widgets, the questions you asked an agent, or a semantic view's metrics. Click **+** to search for one and pin it; click a pinned item again in that list to unpin it. You can pin up to 12 items. An item you can no longer open drops off the list. |
 | **Recent work** | Your saved files, notebooks and dashboards, newest first. **Queries** lists your recent query runs with the role each ran as, with failed runs marked; **Notebooks** and **Dashboards** show only those. Click a row to open it. |
 | **Activity** | Recent role grants, model training and task runs. Security and user administrators see everyone's; other roles see their own. |
-| **Start with a template** | Hidden at first. Ready-made examples with sample data; click one to open it in a worksheet. |
+| **Astro suggestions** | Hidden at first. Example questions from the agents your role can use; click one to ask Astro. |
 
 **Customize** opens **Customize Home**: switch each part on or off, drag a part
 (or use the arrow keys on its handle) to reorder it, and pick the **Metric
@@ -41,6 +41,14 @@ The sidebar on the left lists every area of LakeSpace:
 Click the panel button at the top (**Collapse sidebar**) to shrink the sidebar
 to a narrow strip of icons, one per section; click a section icon to pick one
 of its pages. **Expand sidebar** brings the names back.
+
+On a tablet-width window the sidebar is a strip of eight labelled items:
+**Home**, **Workspaces**, **Explorer**, **Agents**, **Semantics**, **Monitor**,
+**Govern**, and **Admin**. **Home** and **Workspaces** open their page; the
+others open a menu of their pages. **Explorer** holds **Database Explorer**,
+**Tasks**, and **Connections**; **Agents** holds **Studio** and the AI pages;
+**Semantics** also holds the machine learning pages. **Docs** is in your
+account menu.
 
 See [Welcome to LakeSpace](/docs/getting-started/welcome#map-of-the-app) for
 what each page is for, and how to reach **Stages** and **Functions**, which

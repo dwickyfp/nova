@@ -170,6 +170,21 @@ export type AssistantEvent = (
       published?: boolean;
     }
   | {
+      /**
+       * A Studio artifact (sheet, doc, deck) the assistant made, or changed
+       * with changes waiting for review. Shown as a card in the answer.
+       */
+      type: "studio_artifact";
+      tool_call_id: string;
+      artifact_id: string;
+      kind: "sheet" | "doc" | "slides" | "canvas" | "whiteboard" | "chart";
+      title: string;
+      revision: number;
+      pending_changes: number;
+      action: "created" | "proposed";
+      run_id?: string;
+    }
+  | {
       /** A native dashboard change Neva proposes; saved only on dashboard_changed. */
       type: "dashboard_activity";
       tool_call_id: string;

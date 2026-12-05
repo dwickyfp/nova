@@ -127,9 +127,13 @@ async def get_query_history(
     date_from: str | None = None,
     date_to: str | None = None,
     search: str | None = None,
+    table: str | None = Query(None, max_length=257, pattern=r"^[A-Za-z0-9_]+\.[A-Za-z0-9_]+$"),
     user: dict = require_read,
 ):
-    """Paginated query execution history (event_type='query')."""
+    """Paginated query execution history (event_type='query').
+
+    ``table`` (``database.table``) keeps the statements that name that table.
+    """
     result = await monitoring_service.get_query_history(
         actor=actor_for(user),
         limit=limit,
@@ -141,6 +145,7 @@ async def get_query_history(
         date_from=date_from,
         date_to=date_to,
         search=search,
+        relation=(table.partition(".")[0], table.partition(".")[2]) if table else None,
     )
     return PaginatedResponse(**result)
 

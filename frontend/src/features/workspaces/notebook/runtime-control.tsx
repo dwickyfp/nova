@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, CirclePause, Loader2, Power, RotateCcw } from "lucide-react";
+import { ChevronDown, CirclePause, Loader2, Power, RotateCcw } from "./icons";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -148,10 +148,11 @@ function PackageList({
       {rows.length ? (
         <ul
           aria-label="Installed packages"
-          className="-my-[5px] flex max-h-[108px] flex-col overflow-y-auto"
+          // Frame 03c: rows hug their text (16, or 18 with the tag), 10 apart; four show.
+          className="flex max-h-24 flex-col gap-2.5 overflow-y-auto"
         >
           {rows.map((row) => (
-            <li key={row.name} className="flex min-h-[27px] items-center gap-2">
+            <li key={row.name} className="flex items-center gap-2">
               <span className="min-w-0 flex-1 truncate type-mono text-foreground">{row.name}</span>
               {row.added ? <Badge variant="secondary">Added by you</Badge> : null}
               <span className="shrink-0 type-mono text-muted-foreground">{row.version}</span>
@@ -163,7 +164,9 @@ function PackageList({
         className="flex items-center gap-1.5"
         onSubmit={(event) => {
           event.preventDefault();
-          void install();
+          // Install with an empty field points at the field instead of doing nothing.
+          if (!name.trim()) event.currentTarget.querySelector("input")?.focus();
+          else void install();
         }}
       >
         <Input
@@ -174,13 +177,13 @@ function PackageList({
           autoComplete="off"
           spellCheck={false}
           disabled={!ready || !!operation}
-          className="h-6 rounded-[7px] px-2 type-caption"
+          className="h-[26px] rounded-[8px] px-2 type-body"
         />
         <Button
           type="submit"
           size="sm"
           variant="secondary"
-          disabled={!ready || !name.trim() || !!operation}
+          disabled={!ready || !!operation}
         >
           {operation ? <Loader2 className="animate-spin" /> : null}
           {operation ? "Installing" : "Install"}
@@ -292,7 +295,9 @@ export function RuntimeControl({
           </button>
         </PopoverTrigger>
         <PopoverContent
+          // Frame 03c places the popover at x 478, 5 px left of the trigger.
           align="start"
+          alignOffset={-5}
           sideOffset={6}
           className="w-[340px] overflow-hidden rounded-xl p-0"
         >
@@ -371,7 +376,8 @@ export function RuntimeControl({
                 Shut down
               </Button>
             </div>
-            <div className="-mx-3 h-px bg-border" />
+            {/* Frame 03c: the divider sits inside the body padding. */}
+            <div className="h-px bg-border" />
             <PackageList notebookId={notebookId} ready={ready} packageEvents={packageEvents} />
           </div>
         </PopoverContent>

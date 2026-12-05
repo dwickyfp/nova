@@ -135,6 +135,39 @@ def test_nova_engine_without_nova_data_says_so(shell):
     assert "not available" in out["error"]["message"]
 
 
+def test_the_notebook_database_resolves_names_after_local_tables(shell, monkeypatch):
+    con = shell.user_ns["duckdb"].default_connection()
+    # An in-memory stand-in for the governed ``nova`` attach.
+    con.execute("ATTACH ':memory:' AS nova")
+    try:
+        con.execute("CREATE SCHEMA nova.ml_db")
+        con.execute("CREATE TABLE nova.ml_db.plans AS SELECT 'pro' AS plan")
+        con.execute("CREATE TABLE nova.ml_db.t AS SELECT 'remote' AS n")
+        monkeypatch.setattr(nova_runtime.kernel._STATE, "nova_attached", True)
+
+        nova_runtime.begin(json.dumps({"execution_id": "db1", "database": "ml_db"}))
+        out = _data(nova_runtime.run_sql(json.dumps({"source": "SELECT plan FROM plans"})))
+        assert out["table"]["rows"] == [["pro"]]
+        # A local table of the same name still wins, and a new table stays local.
+        assert run(shell, "db.sql('SELECT count(*) FROM t').fetchall()[0][0]") == 3
+        run(shell, "db.execute('CREATE TABLE made_here AS SELECT 1 AS x')")
+        where = con.sql("SELECT database_name FROM duckdb_tables() "
+                        "WHERE table_name = 'made_here'").fetchall()
+        assert where == [("memory",)]
+        nova_runtime.end()
+
+        # A database the role cannot see, or none, clears the search path.
+        for database in ("not_there", None, "x; DROP TABLE t"):
+            nova_runtime.begin(json.dumps({"execution_id": "db2", "database": database}))
+            assert con.sql("SELECT current_setting('search_path')").fetchall() == [("",)]
+            nova_runtime.end()
+        out = _data(nova_runtime.run_sql(json.dumps({"source": "SELECT plan FROM plans"})))
+        assert "plans" in out["error"]["message"]
+    finally:
+        con.execute("SET search_path = ''")
+        con.execute("DETACH nova")
+
+
 def test_displays_are_captured_in_order_and_returned_by_end(shell):
     nova_runtime.begin(json.dumps({"execution_id": "e1"}))
     run(shell, "from IPython.display import display, HTML\n"

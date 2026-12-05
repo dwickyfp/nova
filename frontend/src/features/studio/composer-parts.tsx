@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   Cpu,
-  Database,
   File,
   FileImage,
   FileSpreadsheet,
@@ -130,19 +129,23 @@ export function MemoryIndicator({ onOpen }: { onOpen?: () => void }) {
   );
 }
 
-/** Frame F4: the composer's Attach menu. */
+/**
+ * Frame F4: the composer's Attach menu. The frame also draws "From a stage";
+ * a chat reads attached files per message, and stage files reach an agent
+ * through `@stage` in its queries, so the menu offers the computer and My
+ * files only.
+ */
 export function AttachMenu({
   disabled,
   myFilesCount,
   onUpload,
   onMyFiles,
-  onStage,
 }: {
   disabled: boolean;
   myFilesCount: number | null;
   onUpload: () => void;
-  onMyFiles: () => void;
-  onStage: () => void;
+  /** Absent where My files is not offered. */
+  onMyFiles?: () => void;
 }) {
   return (
     <DropdownMenu>
@@ -163,6 +166,7 @@ export function AttachMenu({
           <Upload aria-hidden="true" />
           <span className="min-w-0 flex-1">Upload from computer</span>
         </DropdownMenuItem>
+        {onMyFiles ? (
         <DropdownMenuItem onSelect={onMyFiles}>
           <Folder aria-hidden="true" />
           <span className="min-w-0 flex-1">From My files</span>
@@ -172,10 +176,7 @@ export function AttachMenu({
             </span>
           ) : null}
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onStage}>
-          <Database aria-hidden="true" />
-          <span className="min-w-0 flex-1">From a stage</span>
-        </DropdownMenuItem>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

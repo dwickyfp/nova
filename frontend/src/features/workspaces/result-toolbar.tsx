@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Columns3, Plus, Search, X } from "lucide-react";
+import { Columns3, Plus, Search, X } from "./icons";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -82,9 +82,11 @@ export function timeSplit(result: QueryResponse | null) {
   if (!result || result.nova_ms == null || result.engine_roundtrip_ms == null) return null;
   const fetch = Math.max(0, Math.round(result.fetch_ms ?? 0));
   const compile = Math.max(0, Math.round(result.nova_ms));
-  const execute = Math.max(0, Math.round(result.engine_roundtrip_ms) - fetch);
-  const total = Math.max(1, compile + execute + fetch);
-  return { compile, execute, fetch, total };
+  // Time spent waiting for a place in the workload pool, when the engine reports it.
+  const queue = result.queue_ms != null ? Math.max(0, Math.round(result.queue_ms)) : null;
+  const execute = Math.max(0, Math.round(result.engine_roundtrip_ms) - fetch - (queue ?? 0));
+  const total = Math.max(1, compile + (queue ?? 0) + execute + fetch);
+  return { compile, queue, execute, fetch, total };
 }
 
 /** Search the returned rows: an icon that opens a small field in the toolbar. */
@@ -168,6 +170,25 @@ export function ColumnsMenu({
 }
 
 /** Applied filters as chips (column · values, with ×), then a dashed Add filter chip. */
+const quarterOf = (value: string) => {
+  const match = /^(\d{4})-(\d{2})-\d{2}/.exec(value);
+  return match ? `Q${Math.ceil(Number(match[2]) / 3)} ${match[1]}` : null;
+};
+
+/**
+ * A date filter's chip label (02h "Q3 2026"): the quarter, when the kept values
+ * are every returned value of one calendar quarter. Null otherwise.
+ */
+export function dateFilterLabel(kept: ReadonlySet<string>, values: ReadonlySet<string>): string | null {
+  if (kept.size < 2) return null;
+  const quarters = new Set([...kept].map(quarterOf));
+  if (quarters.size !== 1) return null;
+  const [quarter] = quarters;
+  if (!quarter) return null;
+  for (const value of values) if (quarterOf(value) === quarter && !kept.has(value)) return null;
+  return quarter;
+}
+
 export function FilterChips({
   result,
   view,
@@ -179,8 +200,8 @@ export function FilterChips({
   onRemove: (column: number) => void;
   onAdd?: (anchor: HTMLElement) => void;
 }) {
-  const totals = useMemo(
-    () => new Map([...view.filters.keys()].map((column) => [column, new Set(result.rows.map((row) => cellText(row[column] ?? null))).size])),
+  const distinct = useMemo(
+    () => new Map([...view.filters.keys()].map((column) => [column, new Set(result.rows.map((row) => cellText(row[column] ?? null)))])),
     [result.rows, view.filters],
   );
   return (
@@ -192,7 +213,10 @@ export function FilterChips({
         >
           <span className="type-mono text-ink-secondary">{result.columns[column]}</span>
           <span className="text-foreground tabular-nums">
-            {kept.size === 1 ? [...kept][0] : `${kept.size} of ${totals.get(column) ?? kept.size}`}
+            {kept.size === 1
+              ? [...kept][0]
+              : (dateFilterLabel(kept, distinct.get(column) ?? kept) ??
+                `${kept.size} of ${distinct.get(column)?.size ?? kept.size}`)}
           </span>
           <button
             type="button"

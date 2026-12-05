@@ -12,7 +12,10 @@ document. Nova keeps three things in it beyond plain Jupyter:
   the file and see the SQL text;
 * ``metadata.nova.revision``: a counter every saved edit increments. An edit
   names the revision it was made against and is refused when another edit got
-  there first (lost-update protection).
+  there first (lost-update protection);
+* ``metadata.nova.database``: the Nova database the notebook works in. SQL
+  cells and Python's ``db`` find a table name without a database there, after
+  the runtime's own tables. Optional; absent means names are written in full.
 
 Outputs are never stored in the file: they belong to executions, which Nova
 keeps separately with their own retention.
@@ -42,12 +45,16 @@ MAX_CELL_SOURCE_BYTES = 256 * 1024
 MAX_DOCUMENT_BYTES = 8 * 1024 * 1024
 MAX_NAME_LENGTH = 64
 MAX_TITLE_LENGTH = 120
+MAX_DATABASE_LENGTH = 64
 
 #: A cell result name: a plain identifier, usable from Python and as
 #: ``{{name}}`` in a SQL cell.
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: nbformat 4.5 cell id rule.
 _CELL_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+#: A database in Nova's default catalog. Kept to a plain identifier so it is
+#: safe in the runtime's search path without quoting.
+_DATABASE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: Names a cell may not take: the runtime's own globals and Python builtins.
 RESERVED_NAMES = frozenset(
     {"db", "duckdb", "nova", "novaduck", "display", "get_ipython", "In", "Out", "exit", "quit"}
@@ -103,6 +110,8 @@ class Cell:
 class NotebookDocument:
     cells: list[Cell] = field(default_factory=list)
     revision: int = 0
+    #: The Nova database unqualified table names resolve in, if any.
+    database: str | None = None
     #: Notebook-level Jupyter metadata Nova does not interpret.
     extra_metadata: dict[str, Any] = field(default_factory=dict)
 
@@ -119,7 +128,11 @@ class NotebookDocument:
         raise NotebookFormatError("Cell not found")
 
     def to_api(self) -> dict[str, Any]:
-        return {"revision": self.revision, "cells": [cell.to_api() for cell in self.cells]}
+        return {
+            "revision": self.revision,
+            "database": self.database,
+            "cells": [cell.to_api() for cell in self.cells],
+        }
 
 
 def new_cell_id() -> str:
@@ -152,6 +165,21 @@ def validate_title(title: Any) -> str | None:
     if len(title) > MAX_TITLE_LENGTH:
         raise NotebookFormatError(f"A cell title holds at most {MAX_TITLE_LENGTH} characters")
     return title or None
+
+
+def validate_database(database: Any) -> str | None:
+    """A notebook database is optional; when set it is a plain database name."""
+    if database is None or database == "":
+        return None
+    if (
+        not isinstance(database, str)
+        or len(database) > MAX_DATABASE_LENGTH
+        or not _DATABASE.match(database)
+    ):
+        raise NotebookFormatError(
+            "A notebook database is a database name: letters, digits and underscores"
+        )
+    return database
 
 
 def _validate_source(source: str) -> str:
@@ -235,8 +263,13 @@ def parse_ipynb(text: str) -> NotebookDocument:
     metadata = _as_dict(raw.get("metadata"))
     nova_meta = _as_dict(metadata.get("nova"))
     revision = nova_meta.get("revision", 0)
+    try:
+        database = validate_database(nova_meta.get("database"))
+    except NotebookFormatError:
+        database = None
     document = NotebookDocument(
         revision=revision if isinstance(revision, int) and revision >= 0 else 0,
+        database=database,
         extra_metadata={k: v for k, v in metadata.items() if k != "nova"},
     )
     seen_ids: set[str] = set()
@@ -331,7 +364,10 @@ def to_ipynb(document: NotebookDocument) -> str:
         "kernelspec", {"name": "nova-python", "display_name": "Python (Nova)", "language": "python"}
     )
     metadata.setdefault("language_info", {"name": "python"})
-    metadata["nova"] = {"revision": document.revision, "format": 1}
+    nova_meta: dict[str, Any] = {"revision": document.revision, "format": 1}
+    if document.database:
+        nova_meta["database"] = document.database
+    metadata["nova"] = nova_meta
     payload = {"nbformat": 4, "nbformat_minor": 5, "metadata": metadata, "cells": cells}
     text = json.dumps(payload, ensure_ascii=False, indent=1) + "\n"
     if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES:
@@ -370,6 +406,7 @@ def apply_edits(document: NotebookDocument, edits: list[EditOp]) -> list[str]:
     * ``update``: ``{cell_id, source?, name?, title?, kind?, engine?}``
     * ``delete``: ``{cell_id}``
     * ``move``: ``{cell_id, index}`` (the index in the list after removal)
+    * ``set_database``: ``{database}`` (a database name, or ``null`` for none)
 
     The whole list applies or none of it does: the caller edits a copy.
     """
@@ -430,6 +467,10 @@ def apply_edits(document: NotebookDocument, edits: list[EditOp]) -> list[str]:
             cell = document.cells.pop(index)
             target = _bounded_index(edit.get("index"), len(document.cells))
             document.cells.insert(target, cell)
+        elif op == "set_database":
+            if "database" not in edit:
+                raise NotebookFormatError("set_database needs a database")
+            document.database = validate_database(edit["database"])
         else:
             raise NotebookFormatError("Unknown notebook operation")
     _ensure_unique(document)
@@ -451,5 +492,6 @@ def copy_document(document: NotebookDocument) -> NotebookDocument:
             for c in document.cells
         ],
         revision=document.revision,
+        database=document.database,
         extra_metadata=dict(document.extra_metadata),
     )

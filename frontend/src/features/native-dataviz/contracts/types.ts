@@ -96,11 +96,13 @@ export type CalculationCheck = {
   "formula": string;
   "name"?: string | null;
   "preview_by"?: string | null;
+  "preview_window"?: CalculationWindow | null;
 };
 
 export type CalculationDraft = {
   "formula": string;
   "notes"?: Array<string>;
+  "scope"?: string;
   "check": CalculationResult;
 };
 
@@ -110,6 +112,8 @@ export type CalculationDraftRequest = {
   "context": QueryContext;
   "description": string;
   "name"?: string | null;
+  "preview_by"?: string | null;
+  "preview_window"?: CalculationWindow | null;
 };
 
 export type CalculationProblem = {
@@ -125,6 +129,13 @@ export type CalculationResult = {
   "references"?: Array<string>;
   "problem"?: CalculationProblem | null;
   "preview"?: DatasetQueryResult | null;
+  "total"?: DatasetQueryResult | null;
+  "window"?: CalculationWindow | null;
+};
+
+export type CalculationWindow = {
+  "field_id": string;
+  "relative": RelativeWindow;
 };
 
 export type CalculationsReplace = {
@@ -287,6 +298,7 @@ export type DashboardDefinition = {
   "bookmarks"?: Array<Bookmark>;
   "calculations"?: Array<CalculatedField>;
   "parameters"?: Array<WhatIfParameter | FieldParameter>;
+  "theme"?: DashboardTheme | null;
 };
 
 export type DashboardDefinitionV2 = {
@@ -299,6 +311,14 @@ export type DashboardDefinitionV2 = {
   "datasets"?: Array<DatasetReference>;
   "filters"?: Array<FilterDefinition>;
   "actions"?: Array<Interaction>;
+};
+
+export type DashboardTheme = {
+  "name": string;
+  "series": Array<string>;
+  "page"?: string | null;
+  "card_border"?: string | null;
+  "warning"?: string | null;
 };
 
 export type DatasetDefinition = {
@@ -325,6 +345,7 @@ export type DatasetField = {
   "timezone"?: string | null;
   "unit"?: string | null;
   "currency"?: string | null;
+  "semantic"?: "city" | "region" | "country" | "store" | "person" | "product" | "date" | null;
 };
 
 export type DatasetPreview = {
@@ -471,6 +492,7 @@ export type DocumentSummary = {
   "current_publication_id": string | null;
   "revision": number;
   "title": string;
+  "widget_count"?: number | null;
 };
 
 export type ElementEndpoint = {
@@ -529,10 +551,10 @@ export type ElementPlacement = {
 export type ElementStyle = {
   "fill"?: SolidFill | GradientFill | ImageFill | null;
   "stroke"?: Stroke | null;
-  "radius"?: 0 | 4 | 8 | 12 | 16 | 9999;
+  "radius"?: number;
   "shadow"?: "none" | "sm" | "md";
   "opacity"?: number;
-  "padding"?: 0 | 4 | 8 | 12 | 16 | 24;
+  "padding"?: number;
 };
 
 export type ElementUpdate = {
@@ -972,7 +994,7 @@ export type ObjectSource = {
 export type Operation = {
   "operation_id": string;
   "expected_revision": number;
-  "changes": Array<LayoutChange | WidgetAdd | WidgetReplace | WidgetRemove | PageAdd | PageRemove | PageRename | PageOrder | Rename | FiltersReplace | ActionsReplace | DatasetsReplace | BookmarksReplace | CalculationsReplace | ParametersReplace | ElementsAdd | ElementsUpdate | ElementsRemove | ElementsArrange | ElementsReorder | ElementsGroup | ElementsUngroup | PageCanvasSet | PageTabOrderSet | PageMobileSet>;
+  "changes": Array<LayoutChange | WidgetAdd | WidgetReplace | WidgetRemove | PageAdd | PageRemove | PageRename | PageOrder | Rename | FiltersReplace | ActionsReplace | DatasetsReplace | BookmarksReplace | CalculationsReplace | ParametersReplace | ThemeSet | ElementsAdd | ElementsUpdate | ElementsRemove | ElementsArrange | ElementsReorder | ElementsGroup | ElementsUngroup | PageCanvasSet | PageTabOrderSet | PageMobileSet>;
 };
 
 export type OperationReceipt = {
@@ -1392,6 +1414,25 @@ export type StackAbove = {
   "above": string;
 };
 
+export type StagePicture = {
+  "path": string;
+  "name": string;
+  "size": number;
+};
+
+export type StagePictureAdd = {
+  "stage_id": string;
+  "path": string;
+};
+
+export type StagePictures = {
+  "stage_id": string;
+  "stage_name": string;
+  "prefix"?: string;
+  "folders"?: Array<string>;
+  "pictures"?: Array<StagePicture>;
+};
+
 export type StringValue = {
   "type"?: "string";
   "value": string;
@@ -1456,6 +1497,11 @@ export type TextWidget = {
   "style"?: "title" | "body";
 };
 
+export type ThemeSet = {
+  "op"?: "theme.set";
+  "theme"?: DashboardTheme | null;
+};
+
 export type TimestampValue = {
   "type"?: "timestamp";
   "value": string;
@@ -1464,6 +1510,7 @@ export type TimestampValue = {
 export type TooltipStyle = {
   "visible"?: boolean;
   "fields"?: Array<string>;
+  "measures"?: Array<Measure>;
 };
 
 export type TopN = {

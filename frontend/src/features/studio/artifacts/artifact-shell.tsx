@@ -5,7 +5,7 @@
  * the marked area and its popover; an editor (editor-contract.ts) owns only
  * its toolbar, body and footer.
  */
-import { Suspense, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AtSign,
@@ -24,6 +24,7 @@ import {
   Pencil,
   RotateCcw,
   Share,
+  Share2,
   Sparkles,
   X,
 } from "lucide-react";
@@ -38,6 +39,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuthStore } from "@/stores/auth-store";
 import { artifactKeys, studioArtifactsApi, type ArtifactDetail } from "./api";
 import type {
@@ -129,6 +131,20 @@ export function useArtifactSession(artifactId: string) {
   return { query, viewing, setViewing, old, review, restore, propose };
 }
 
+/** A 44 px touch target around a 20 px icon, for the phone app bar. */
+function PhoneTap({ label, children, ...props }: { label: string; children: ReactNode } & Omit<ComponentProps<"button">, "aria-label" | "children">) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      {...props}
+      className="inline-flex size-11 shrink-0 items-center justify-center rounded-[10px] text-ink-secondary outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-5"
+    >
+      {children}
+    </button>
+  );
+}
+
 /** The 34 px bar under the header (AR0 §5). */
 function Bar({ tone, children }: { tone: "lake" | "warning" | "success" | "info"; children: ReactNode }) {
   return (
@@ -218,20 +234,20 @@ function PendingBar({
       className="flex h-11 shrink-0 items-center gap-2 border-t border-border bg-surface ps-3.5 pe-2.5"
     >
       <AstroAvatar size={18} />
-      <span className="shrink-0 type-body-medium">
+      <span className="min-w-0 shrink truncate type-body-medium">
         {count} pending change{count === 1 ? "" : "s"} by Astro
       </span>
       <span className="min-w-0 flex-1 truncate type-caption text-muted-foreground max-sm:hidden">
         Nothing reaches the shared version until you accept.
       </span>
       <span className="flex-1 sm:hidden" />
-      <Button type="button" variant="ghost" size="icon-sm" aria-label="Previous change" disabled={position <= 0} onClick={() => onStep(-1)}>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="Previous change" className="max-sm:hidden" disabled={position <= 0} onClick={() => onStep(-1)}>
         <ChevronLeft aria-hidden="true" />
       </Button>
-      <span className="type-caption text-muted-foreground tabular-nums">
+      <span className="type-caption text-muted-foreground tabular-nums max-sm:hidden">
         {position + 1} of {count}
       </span>
-      <Button type="button" variant="ghost" size="icon-sm" aria-label="Next change" disabled={position >= count - 1} onClick={() => onStep(1)}>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="Next change" className="max-sm:hidden" disabled={position >= count - 1} onClick={() => onStep(1)}>
         <ChevronRight aria-hidden="true" />
       </Button>
       <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => onDecide("reject")}>
@@ -265,6 +281,8 @@ type ShellProps = {
   onClose?: () => void;
   onExpand?: () => void;
   onEditWithAI?: () => void;
+  /** The phone app bar's back button on the full page. */
+  onBack?: () => void;
   /** AR10b: the artifact is mentioned in this chat. */
   mentioned?: boolean;
   /** Reports the editor's selection (the composer shows it as context). */
@@ -277,6 +295,8 @@ export function ArtifactShell(props: ShellProps) {
   const me = useMe();
   const activeRole = useActiveRole();
   const session = useArtifactSession(artifactId);
+  // M18: on a phone the artifact takes the screen with its own app bar.
+  const phone = useIsMobile();
   const { query, viewing, setViewing, old, review, restore, propose } = session;
   const [drawer, setDrawer] = useState<DrawerTab | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -405,6 +425,18 @@ export function ArtifactShell(props: ShellProps) {
         onFollow={() => setFollowing((value) => !value)}
         onStop={props.onStopAstro}
       />
+    ) : layout === "page" && viewOnly ? (
+      <div role="status" className="flex h-[42px] shrink-0 items-center gap-2 border-b border-border bg-status-info-bg ps-4 pe-3">
+        <Eye aria-hidden="true" className="size-3.5 shrink-0 text-status-info" />
+        <span className="type-body-medium">View only · Ask {firstName(owner.display_name)} for edit access</span>
+        <span className="min-w-0 flex-1 truncate type-caption text-muted-foreground">
+          You see the rows {activeRole ?? "your role"} can read.
+        </span>
+        <Button type="button" variant="secondary" size="sm" disabled={requestEdit.isPending || requestEdit.isSuccess} onClick={() => requestEdit.mutate()}>
+          <Pencil aria-hidden="true" />
+          {requestEdit.isSuccess ? "Request sent" : "Request edit access"}
+        </Button>
+      </div>
     ) : pending.length && detail.run ? (
       <Bar tone="success">
         <CircleCheck aria-hidden="true" className="text-status-success" />
@@ -422,26 +454,20 @@ export function ArtifactShell(props: ShellProps) {
         <AtSign aria-hidden="true" className="!size-[13px] text-lake" />
         <span className="min-w-0 flex-1 truncate type-body text-lake-strong">Mentioned in this chat. Astro can read and suggest edits here.</span>
       </Bar>
-    ) : layout === "page" && viewOnly ? (
-      <div role="status" className="flex h-[42px] shrink-0 items-center gap-2 border-b border-border bg-status-info-bg ps-4 pe-3">
-        <Eye aria-hidden="true" className="size-3.5 shrink-0 text-status-info" />
-        <span className="type-body-medium">View only · Ask {firstName(owner.display_name)} for edit access</span>
-        <span className="min-w-0 flex-1 truncate type-caption text-muted-foreground">
-          You see the rows {activeRole ?? "your role"} can read.
-        </span>
-        <Button type="button" variant="secondary" size="sm" disabled={requestEdit.isPending || requestEdit.isSuccess} onClick={() => requestEdit.mutate()}>
-          <Pencil aria-hidden="true" />
-          {requestEdit.isSuccess ? "Request sent" : "Request edit access"}
-        </Button>
-      </div>
     ) : null;
 
-  const moreMenu = (
+  const moreMenu = (touch = false) => (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="More actions">
-          <Ellipsis aria-hidden="true" />
-        </Button>
+        {touch ? (
+          <PhoneTap label="More actions">
+            <Ellipsis aria-hidden="true" />
+          </PhoneTap>
+        ) : (
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="More actions">
+            <Ellipsis aria-hidden="true" />
+          </Button>
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-44">
         <DropdownMenuItem onSelect={() => setDrawer("history")}>
@@ -471,8 +497,31 @@ export function ArtifactShell(props: ShellProps) {
     </DropdownMenu>
   );
 
-  const header =
-    layout === "page" ? (
+  const editedBy =
+    detail.updated_by.type === "astro"
+      ? "Astro"
+      : actorPerson(detail.updated_by).principal === me
+        ? "You"
+        : shortName(actorPerson(detail.updated_by).display_name);
+  const header = phone ? (
+    <div className="flex h-[52px] shrink-0 items-center gap-1 border-b border-divider ps-1 pe-2">
+      <PhoneTap label={layout === "page" ? "Back to Artifacts" : "Close artifact"} onClick={props.onBack ?? props.onClose}>
+        <ChevronLeft aria-hidden="true" />
+      </PhoneTap>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <h1 className="truncate text-base leading-[22px] font-medium">{detail.title}</h1>
+        <span className="truncate text-xs leading-4 text-muted-foreground">
+          {viewing !== null ? `Viewing v${viewing} · read only` : `${activeRole ?? look.label} · ${editedBy} edited ${editedWhen(detail.updated_at)}`}
+        </span>
+      </div>
+      {detail.access === "owner" ? (
+        <PhoneTap label="Share" onClick={() => setSharing(true)}>
+          <Share2 aria-hidden="true" />
+        </PhoneTap>
+      ) : null}
+      {moreMenu(true)}
+    </div>
+  ) : layout === "page" ? (
       <div className="flex h-[58px] shrink-0 items-center gap-2.5 border-b border-border ps-4 pe-3 max-sm:h-auto max-sm:flex-wrap max-sm:py-2">
         <KindTile kind={detail.kind} size={32} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -496,7 +545,7 @@ export function ArtifactShell(props: ShellProps) {
           <Share aria-hidden="true" />
           Share
         </Button>
-        {moreMenu}
+        {moreMenu()}
       </div>
     ) : (
       <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-border ps-3.5 pe-2.5">
@@ -511,7 +560,7 @@ export function ArtifactShell(props: ShellProps) {
           <Share aria-hidden="true" />
           Share
         </Button>
-        {moreMenu}
+        {moreMenu()}
         {props.onExpand ? (
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Open full width" onClick={props.onExpand}>
             <Maximize2 aria-hidden="true" />
@@ -558,7 +607,7 @@ export function ArtifactShell(props: ShellProps) {
                 artifact={detail}
                 revision={revision}
                 readOnly={readOnly}
-                layout={layout}
+                layout={phone ? "phone" : layout}
                 viewer={people[people.length - 1]}
                 onReview={readOnly ? undefined : (decision, ids) => review.mutate({ decision, ids })}
                 region={regionApi}
@@ -631,6 +680,18 @@ export function ArtifactShell(props: ShellProps) {
           }}
           onDecide={(decision) => review.mutate({ decision, ids: [] })}
         />
+      ) : null}
+      {phone && layout === "page" && !viewOnly && props.onEditWithAI ? (
+        <div className="shrink-0 border-t border-border bg-surface px-3 pt-2 pb-[max(8px,env(safe-area-inset-bottom))]">
+          <button
+            type="button"
+            onClick={props.onEditWithAI}
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-primary px-4 text-sm leading-5 font-medium text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-[18px]"
+          >
+            <Sparkles aria-hidden="true" />
+            Edit with AI
+          </button>
+        </div>
       ) : null}
       {detail.access === "owner" ? <ShareDialog artifact={detail} open={sharing} onOpenChange={setSharing} /> : null}
     </section>

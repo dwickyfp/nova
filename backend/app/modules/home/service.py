@@ -82,15 +82,27 @@ def windows(
     return (start, local), (start - back, local - back)
 
 
-async def _query_figures(
+async def _query_count(
     reader: AuditReader, principal: str, window: tuple[datetime, datetime]
-) -> tuple[int, int]:
+) -> int:
     selection = audit_filter(
         event_type="query", user_name=principal, since=window[0], until=window[1]
     )
     summary = await reader.summary(selection)
-    buckets = await reader.buckets(selection, "day")
-    return int(summary["total"] or 0), sum(int(row["total_rows"] or 0) for row in buckets)
+    return int(summary["total"] or 0)
+
+
+async def _rows_scanned(user: dict, window: tuple[datetime, datetime]) -> int | None:
+    """Rows the caller's statements scanned in ``window``, or None when unknown.
+
+    Only the Nova engine records rows scanned per statement (its per-query
+    statistics, ``rows_scanned``); the audit log and the StarRocks SQL protocol
+    carry rows returned, which is a different measure, so it is never shown
+    under this label. This build has no reader for those statistics, so the
+    figure is unknown and Home shows a dash.
+    """
+    del user, window
+    return None
 
 
 async def _tokens(connection: Any, principal: str, window: tuple[datetime, datetime]) -> int:
@@ -116,8 +128,8 @@ async def summary(
     actor = actor_for(user)
     async with metadata_transaction(actor, read_only=True) as scope:
         reader = AuditReader(scope.connection)
-        queries, rows = await _query_figures(reader, actor.principal, current)
-        queries_before, rows_before = await _query_figures(reader, actor.principal, previous)
+        queries = await _query_count(reader, actor.principal, current)
+        queries_before = await _query_count(reader, actor.principal, previous)
         try:
             tokens: int | None = await _tokens(scope.connection, actor.principal, current)
             tokens_before: int | None = await _tokens(scope.connection, actor.principal, previous)
@@ -132,6 +144,8 @@ async def summary(
     except Exception:  # noqa: BLE001
         log.warning("Home: task runs unavailable", exc_info=True)
         failed = failed_before = None
+    rows = await _rows_scanned(user, current)
+    rows_before = await _rows_scanned(user, previous) if rows is not None else None
     return HomeSummary(
         period=period,
         compare=compare,

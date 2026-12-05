@@ -16,14 +16,19 @@ import {
 
 const STATUS: Record<IncidentStatus, { label: string; tone: StatusTone }> = {
   OPEN: { label: "New", tone: "warning" },
-  TRIAGED: { label: "Triaged", tone: "info" },
+  TRIAGED: { label: "Triaged", tone: "neutral" },
   INVESTIGATING: { label: "Investigating", tone: "info" },
-  DECISION_PENDING: { label: "Decision pending", tone: "info" },
+  DECISION_PENDING: { label: "Decision pending", tone: "warning" },
   ACTION_IN_PROGRESS: { label: "Action in progress", tone: "info" },
   OBSERVING: { label: "Observing the outcome", tone: "info" },
   RESOLVED: { label: "Resolved", tone: "success" },
   DISMISSED: { label: "Dismissed", tone: "neutral" },
 };
+
+/** How a reader names an incident state, and the badge tone it takes (N5). */
+export function incidentStatus(status: IncidentStatus) {
+  return STATUS[status];
+}
 
 const CAUSAL: Record<CausalStatus, string> = {
   arithmetic: "Arithmetic breakdown",

@@ -52,6 +52,11 @@ function useSidebar() {
   return context
 }
 
+/** The sidebar's state where a page may also render without the app shell. */
+function useSidebarState(): 'expanded' | 'collapsed' | null {
+  return React.useContext(SidebarContext)?.state ?? null
+}
+
 function SidebarProvider({
   defaultOpen = true,
   open: openProp,
@@ -739,4 +744,5 @@ export {
   SidebarSeparator,
   SidebarTrigger,
   useSidebar,
+  useSidebarState,
 }

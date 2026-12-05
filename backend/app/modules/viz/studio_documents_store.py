@@ -20,7 +20,7 @@ from app.core.exceptions import StorageError
 from app.modules.workspaces.actor import acting_as
 from app.modules.workspaces.service import workspace_service
 
-from .studio_documents import ArtifactError, Stored, parse_envelope
+from .studio_documents import ArtifactError, Stored, StudioArtifactService, parse_envelope
 
 FOLDER = "LakeStudio/Artifacts"
 SUFFIX = ".lsartifact"
@@ -127,3 +127,8 @@ class WorkspaceArtifactRepository:
             return
         with acting_as(user):
             await workspace_service.delete_entry(str(user["username"]), entry["id"])
+
+
+#: The process-wide artifact service: the routes and Astro's artifact tools
+#: both go through it, as the caller.
+studio_artifact_service = StudioArtifactService(WorkspaceArtifactRepository())

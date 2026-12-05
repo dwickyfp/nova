@@ -59,7 +59,7 @@ Right-click a table, view or materialized view in the tree for a menu:
 | **Copy CREATE statement** | (Tables) Copies the statement that creates the table. |
 | **Rename…** | (LakeSpace tables) Asks for a new name and renames the table. |
 | **Truncate…** | (LakeSpace tables) Deletes every row and keeps the table. Type the table's name to confirm. |
-| **Drop table…** | (LakeSpace tables) Lists what reads from the table and stops working, then deletes the table. Type the table's name to confirm. An administrator can restore a dropped table for 24 hours by default. |
+| **Drop table…** | (LakeSpace tables) Lists what reads from the table and stops working (each with its kind, such as a Semantic view or a Dashboard), then deletes the table. Type the table's name to confirm. An administrator can restore a dropped table for 24 hours by default. |
 
 Rename, truncate and drop run as your active role. If your role may not change
 the table, or the table is protected, LakeSpace shows the reason and changes
@@ -70,14 +70,18 @@ nothing.
 Click a table to see its model, row count, size, number of columns and when it
 was last written under its name. **Ask Astro** asks Astro what the table holds;
 **Query** opens `SELECT * ... LIMIT 100` for it in a SQL editor, and its **...**
-menu also has **Copy CREATE statement**. The table has these tabs:
+menu also has **Details and properties** and **Copy CREATE statement**. The
+table has these tabs:
 
 - **Insights** (LakeSpace tables): over the last 30 days, **Top queries**,
   **Top roles reading this table** and **Top people and agents**, with
-  **Classification** (sensitive columns, tags and masks), **Lineage**,
-  **Storage and writes** (rows written per day) and **Changes** (tags,
-  descriptions and owners edited). Security and user administrators see
-  everyone's queries; other roles see their own.
+  **Classification** (sensitive columns, when a column was last classified,
+  tags and masks), **Lineage**, **Storage and writes** (rows, with the change
+  over 30 days for tables that keep load history, and rows written per day)
+  and **Changes** (tags, descriptions and owners edited). Security and user
+  administrators see everyone's queries; other roles see their own. **View all**
+  under **Top queries** opens **Query history** filtered to this table. Bars
+  for service users, such as an ETL role, are teal; people are blue.
 - **Columns**: every column with its type, whether it may be empty, its
   default, its description and its key (for example **Primary key** or
   **Partition**). Type in **Search columns** to narrow the list.
@@ -91,31 +95,52 @@ menu also has **Copy CREATE statement**. The table has these tabs:
   filters). Security administrators see every role; other roles see what
   applies to their active role. **Open in Data Access** opens the rules.
 - **DDL**: the `CREATE TABLE` statement, with **Copy** and **Open in editor**.
-- **Details**: **Business metadata** and the table's **Properties**
-  (distribution, buckets, sort key, partition key, storage properties).
+- **Load history** (LakeSpace tables): every write the table keeps in its
+  snapshot history, newest first, with the rows it added and removed and the
+  total after it. Tables that do not record snapshots show **No load
+  history**.
+- **Details** (from the **...** menu; a tab for tables in other sources):
+  **Business metadata** and the table's **Properties** (distribution,
+  buckets, sort key, partition key, storage properties).
 
 Click a group such as **Tables** or **Functions** to see its objects as a
 table you can search. **Tables** in a LakeSpace database adds each table's
 model, rows, size, queries and readers over 30 days, last write, owner and
-whether a mask or row filter applies.
+whether a mask or row filter applies. Filter it with **Owner** or **Has
+policy**, choose how many rows a page shows under **Rows per page**, and click
+**Create table** to open a `CREATE TABLE` statement to finish in a SQL editor.
 
 A **stream** shows whether it is readable, the changes waiting since it was
 last consumed, its bookmark and its recent consumers; **Read changes** opens a
 query on it. A **routine load** shows its state, rows loaded and rejected,
 how far behind each partition is, and its settings.
 
-Views and materialized views show their definition (the query behind them).
-Materialized views also show their refresh type, whether they are active,
-the last refresh state, and the **Last refresh error** if one failed.
+A **view** opens on **Insights**: its definition, the tables it **Reads from**,
+what it is **Used by**, the **Top roles** that query it and its **Query time**
+(queries, median and slowest over 30 days). **Definition**, **Lineage** and
+**Access** are tabs; **Business metadata** is under **Details and properties**
+in the **...** menu.
 
-Clicking a database shows one card per object type with its count (click a
-card to open that group in the tree), then its tables and other objects;
-clicking a catalog lists its databases. A managed catalog's **...** menu has
+A **materialized view** opens on **Insights**: **Freshness** (base tables, last
+refresh and its duration, refresh state, query rewrite), **Who reads it**, and
+the **Last failure** when a refresh failed. **Refresh now** starts a refresh as
+your active role. **Definition**, **Lineage** and **Access** are tabs.
+
+Clicking a database opens its **Overview**: one card per object type with its
+count (click a card to open that group in the tree), then **Insights** over
+the last 30 days: **Largest tables**, **Most queried**, **Health** (refresh,
+pipe, load and stream states, problems first) and **Recent changes** (objects
+created, changed or dropped). The header shows the owner, the number of
+objects, total size and the last write; **Create** opens a `CREATE TABLE`,
+`CREATE VIEW` or `CREATE MATERIALIZED VIEW` statement in a SQL editor. The
+**Objects** tab lists its tables and other objects. Usage counts only the
+queries your role may see in the audit history. Clicking a catalog lists its
+databases. A managed catalog's **...** menu has
 **Drop catalog**.
 
 ## Business metadata
 
-Under **Details**, the **Business metadata** section lets you describe a
+Under **Details** (in the table's **...** menu), the **Business metadata** section lets you describe a
 table for other people. It does not change who can read the data; access
 rules still decide that.
 

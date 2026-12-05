@@ -205,10 +205,19 @@ class Stroke(Contract):
 class ElementStyle(Contract):
     fill: Fill | None = None
     stroke: Stroke | None = None
-    radius: Literal[0, 4, 8, 12, 16, 9999] = 0
+    #: Corner radius in page pixels, 0 to 32, or 9999 for a pill. D14 takes any
+    #: whole number; the earlier presets (0, 4, 8, 12, 16) remain valid values.
+    radius: int = Field(default=0, strict=True, ge=0, le=9999)
     shadow: Literal["none", "sm", "md"] = "none"
     opacity: int = Field(default=100, strict=True, ge=0, le=100)
-    padding: Literal[0, 4, 8, 12, 16, 24] = 0
+    #: Inner padding in page pixels, 0 to 48 (D14); the earlier presets remain valid.
+    padding: int = Field(default=0, strict=True, ge=0, le=48)
+
+    @model_validator(mode="after")
+    def radius_range(self) -> Self:
+        if self.radius > 32 and self.radius != 9999:
+            raise ValueError("A corner radius is 0 to 32 pixels, or round")
+        return self
 
 
 class DatumAnchor(Contract):
@@ -749,6 +758,27 @@ class FieldParameter(Contract):
 
 DashboardParameter = Annotated[WhatIfParameter | FieldParameter, Field(discriminator="kind")]
 
+#: A brand colour as the customer gives it, "#RRGGBB".
+BrandColor = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
+
+
+class DashboardTheme(Contract):
+    """A report theme (D3): the customer's own brand colours for this dashboard.
+
+    They are data, not app tokens. The page keeps its light theme in dark mode
+    (D7), so one set of colours serves both. Unset colours follow LakeSpace.
+    """
+
+    name: str = Field(min_length=1, max_length=64)
+    #: Series colours, in order; the first is also the single-series mark.
+    series: tuple[BrandColor, ...] = Field(min_length=1, max_length=9)
+    #: The page behind the items.
+    page: BrandColor | None = None
+    #: The edge of every card on the page.
+    card_border: BrandColor | None = None
+    #: The amber of a warning, used by KPI rules.
+    warning: BrandColor | None = None
+
 
 class DashboardDefinition(Contract):
     schema_version: Literal[3] = 3
@@ -771,6 +801,9 @@ class DashboardDefinition(Contract):
     parameters: tuple[DashboardParameter, ...] = Field(
         default=(), max_length=MAX_PARAMETERS, exclude_if=lambda value: not value,
     )
+    #: The report theme (D3). Additive within schema 3: absent, the dashboard
+    #: uses LakeSpace colours and earlier revisions keep their bytes.
+    theme: DashboardTheme | None = Field(default=None, exclude_if=lambda value: value is None)
 
     def visuals(self) -> Iterator[tuple[Page, VisualElement]]:
         for page in self.pages:

@@ -54,8 +54,8 @@ export function QueryVolumeCard({ now }: { now: Date }) {
           <h2 className="type-title-section text-foreground">Query volume</h2>
           <p className="type-caption text-muted-foreground">
             {truncated
-              ? `Your queries per hour, today vs last week (latest ${CHART_RUN_LIMIT} of each day)`
-              : "Your queries per hour, today vs last week"}
+              ? `Queries per hour, today vs last week (latest ${CHART_RUN_LIMIT} of each day)`
+              : "Queries per hour, today vs last week"}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-3">
@@ -134,12 +134,13 @@ function LineChart({ today, lastWeek, hours }: { today: number[]; lastWeek: numb
         {labels.map((label, i) => {
           const hour = i * 4;
           const left = (hour / span) * 100;
+          // The design kit sets a label at the chart's right edge 34 px in.
           const last = i === labels.length - 1 && left > 90;
           return (
             <span
               key={label}
               className="absolute top-0 type-caption text-muted-foreground tabular-nums"
-              style={last ? { right: `${100 - Math.min(left, 100)}%` } : { left: `${left}%` }}
+              style={{ left: last ? `calc(${Math.min(left, 100)}% - 34px)` : `${left}%` }}
             >
               {label}
             </span>

@@ -21,7 +21,7 @@ import {
 import { Sidebar, useSidebar } from '@/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useMediaQuery } from '@/hooks/use-mobile'
-import { activeNavLink, sidebarData } from './data/sidebar-data'
+import { activeNavLink, sidebarData, tabletRail } from './data/sidebar-data'
 import { NavUser } from './nav-user'
 import { type NavLink, type NavSection } from './types'
 
@@ -161,14 +161,15 @@ const railItemClass = cn(
 )
 
 /**
- * Medium (640 to 1023) rail item (RULES §5b, frames T1 to T4): 76 wide, a
- * 44 px target with the icon over a caption label, the icon on `bg/selected`
- * when current.
+ * Medium (640 to 1023) rail item (RULES §5b, frames T1 to T4, mkit `tablet`):
+ * 72 × 56 in a 76 px rail, a 52 × 30 indicator around a 20 px icon over a
+ * caption label. The current item's indicator is white with a border and a
+ * lake icon.
  */
 const labelledRailItemClass = cn(
-  'group/rail flex min-h-11 w-[68px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-(--radius-nav) py-1 text-ink-secondary transition-colors hover:text-foreground',
-  '[&>span:first-child]:flex [&>span:first-child]:h-6 [&>span:first-child]:w-9 [&>span:first-child]:items-center [&>span:first-child]:justify-center [&>span:first-child]:rounded-full [&_svg]:size-4',
-  'data-[active=true]:text-foreground data-[active=true]:[&>span:first-child]:bg-selected data-[active=true]:[&_svg]:text-lake',
+  'group/rail flex h-14 w-[72px] shrink-0 flex-col items-center justify-center gap-1 rounded-(--radius-nav) text-muted-foreground transition-colors hover:text-foreground',
+  '[&>span:first-child]:flex [&>span:first-child]:h-[30px] [&>span:first-child]:w-[52px] [&>span:first-child]:items-center [&>span:first-child]:justify-center [&>span:first-child]:rounded-[15px] [&>span:first-child]:border [&>span:first-child]:border-transparent [&_svg]:size-5 [&_svg]:text-ink-secondary',
+  'data-[active=true]:text-foreground data-[active=true]:[&>span:first-child]:border-border data-[active=true]:[&>span:first-child]:bg-surface data-[active=true]:[&>span:last-child]:type-caption-medium data-[active=true]:[&_svg]:text-lake',
   focusRing
 )
 
@@ -235,11 +236,18 @@ function RailSection({ section, activeUrl, labelled }: { section: NavSection; ac
           const active = String(item.url) === activeUrl
           return (
             <DropdownMenuItem key={String(item.url)} asChild>
-              <Link to={item.url} activeOptions={{ exact: true, includeSearch: false }} aria-current={active ? 'page' : undefined}>
-                <item.icon />
-                <span className='min-w-0 flex-1 truncate'>{item.title}</span>
-                {active ? <Check className='text-lake' /> : null}
-              </Link>
+              {item.newTab ? (
+                <a href={String(item.url)} target='_blank' rel='noopener noreferrer' aria-label={`${item.title} (opens in a new tab)`}>
+                  <item.icon />
+                  <span className='min-w-0 flex-1 truncate'>{item.title}</span>
+                </a>
+              ) : (
+                <Link to={item.url} activeOptions={{ exact: true, includeSearch: false }} aria-current={active ? 'page' : undefined}>
+                  <item.icon />
+                  <span className='min-w-0 flex-1 truncate'>{item.title}</span>
+                  {active ? <Check className='text-lake' /> : null}
+                </Link>
+              )}
             </DropdownMenuItem>
           )
         })}
@@ -260,10 +268,10 @@ function RailSidebar({ activeUrl }: { activeUrl: string | null }) {
       aria-label='Main'
       className={cn(
         'flex h-full min-h-0 flex-col items-center pt-2.5 pb-1',
-        labelled ? 'gap-1 overflow-y-auto' : 'gap-0.5'
+        labelled ? 'gap-1 overflow-y-auto pt-2 pb-3' : 'gap-0.5'
       )}
     >
-      <Link to='/' activeOptions={{ exact: true }} aria-label='LakeSpace home' className={cn('flex h-7 w-8 shrink-0 items-center justify-center rounded-md', focusRing)}>
+      <Link to='/' activeOptions={{ exact: true }} aria-label='LakeSpace home' className={cn('flex h-7 w-8 shrink-0 items-center justify-center rounded-md', labelled && 'size-11', focusRing)}>
         <Logo />
       </Link>
       {wide ? (
@@ -274,19 +282,32 @@ function RailSidebar({ activeUrl }: { activeUrl: string | null }) {
         </RailTip>
       ) : null}
       <div className='h-2 shrink-0' />
-      {sidebarData.top.map((item) => (
-        <RailLink key={String(item.url)} item={item} active={String(item.url) === activeUrl} labelled={labelled} />
-      ))}
-      <div aria-hidden='true' className='my-1.5 h-px w-5 shrink-0 bg-input' />
-      {sidebarData.sections.map((section) => (
-        <RailSection key={section.key} section={section} activeUrl={activeUrl} labelled={labelled} />
-      ))}
-      <div className='flex-1' />
-      {sidebarData.bottom.map((item) => (
-        <RailLink key={String(item.url)} item={item} active={String(item.url) === activeUrl} labelled={labelled} />
-      ))}
+      {labelled ? (
+        tabletRail.map((entry) =>
+          'link' in entry ? (
+            <RailLink key={entry.link.title} item={entry.link} active={String(entry.link.url) === activeUrl} labelled />
+          ) : (
+            <RailSection key={entry.section.key} section={entry.section} activeUrl={activeUrl} labelled />
+          )
+        )
+      ) : (
+        <>
+          {sidebarData.top.map((item) => (
+            <RailLink key={String(item.url)} item={item} active={String(item.url) === activeUrl} labelled={labelled} />
+          ))}
+          <div aria-hidden='true' className='my-1.5 h-px w-5 shrink-0 bg-input' />
+          {sidebarData.sections.map((section) => (
+            <RailSection key={section.key} section={section} activeUrl={activeUrl} labelled={labelled} />
+          ))}
+          <div className='flex-1' />
+          {sidebarData.bottom.map((item) => (
+            <RailLink key={String(item.url)} item={item} active={String(item.url) === activeUrl} labelled={labelled} />
+          ))}
+        </>
+      )}
+      {labelled ? <div className='flex-1' /> : null}
       <div className='h-1.5 shrink-0' />
-      <NavUser user={user} />
+      <NavUser user={user} large={labelled} />
     </nav>
   )
 }
@@ -297,7 +318,7 @@ export function AppSidebar() {
   const active = activeNavLink(href)
   const activeUrl = active ? String(active.link.url) : null
   return (
-    <Sidebar collapsible='icon' className='py-2 ps-2'>
+    <Sidebar collapsible='icon' className='py-2 ps-2 sm:max-lg:py-0 sm:max-lg:ps-0'>
       {state === 'collapsed' && !isMobile ? (
         <RailSidebar activeUrl={activeUrl} />
       ) : (

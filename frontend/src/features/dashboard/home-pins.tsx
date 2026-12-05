@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { ChevronRight, CornerDownLeft, Pin, Plus, Search } from "lucide-react";
+import { ChevronRight, Pin, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -25,9 +25,9 @@ export function PinnedCard({ pinnables, loading }: { pinnables: Pinnable[]; load
   return (
     <section
       aria-labelledby="home-pinned-title"
-      className="flex w-full shrink-0 flex-col gap-2 rounded-xl border border-border bg-surface px-4 pt-3.5 pb-3 lg:w-[360px]"
+      className="flex w-full shrink-0 flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5 md:w-[296px] lg:w-[360px]"
     >
-      <div className="flex min-h-6 items-center justify-between">
+      <div className="flex min-h-[22px] items-center justify-between">
         <h2 id="home-pinned-title" className="type-title-section text-foreground">
           Pinned
         </h2>
@@ -40,13 +40,13 @@ export function PinnedCard({ pinnables, loading }: { pinnables: Pinnable[]; load
           Pin files, dashboards, agents and semantic views you open often. Use + to add one.
         </p>
       ) : (
-        <ul className="-mx-1.5 flex flex-col gap-1">
+        <ul className="-mx-1.5 flex flex-col gap-3">
           {pinned.map((item) => (
             <li key={`${item.ref.kind}:${item.ref.id}`}>
               <Link
                 to={item.to}
                 search={item.search}
-                className="group flex min-h-10 items-center gap-2.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="group flex min-h-8 items-center gap-2.5 rounded-md px-1.5 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span
                   aria-hidden="true"
@@ -123,13 +123,13 @@ function PinPicker({ pinnables }: { pinnables: Pinnable[] }) {
       }}
     >
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="Pin an item" className="-my-1 text-muted-foreground">
-          <Plus />
+        <Button variant="ghost" size="icon-sm" aria-label="Pin an item" className="text-muted-foreground">
+          <Plus className="size-4" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[320px] gap-0 p-0" onKeyDown={onKeyDown}>
-        <div className="flex h-9 items-center gap-2 border-b border-divider px-2.5">
-          <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+      <PopoverContent align="end" sideOffset={6} className="w-[320px] gap-0 p-0" onKeyDown={onKeyDown}>
+        <div className="flex h-[30px] items-center gap-1.5 border-b border-border px-2">
+          <Search aria-hidden="true" className="size-[13px] shrink-0 text-muted-foreground" />
           <input
             autoFocus
             aria-label="Search files, dashboards and agents"
@@ -142,7 +142,7 @@ function PinPicker({ pinnables }: { pinnables: Pinnable[] }) {
             className="h-full min-w-0 flex-1 bg-transparent type-body text-foreground outline-none placeholder:text-muted-foreground"
           />
         </div>
-        <div role="listbox" aria-label="Items you can pin" className="flex max-h-[300px] flex-col overflow-y-auto p-1">
+        <div role="listbox" aria-label="Items you can pin" className="flex max-h-[300px] flex-col gap-px overflow-y-auto p-1">
           {ordered.length === 0 ? (
             <p className="px-2 py-3 type-caption text-muted-foreground">Nothing matches.</p>
           ) : null}
@@ -167,9 +167,11 @@ function PinPicker({ pinnables }: { pinnables: Pinnable[] }) {
             />
           ))}
         </div>
-        <div className="flex h-[38px] items-center gap-1.5 border-t border-divider px-3 type-caption text-muted-foreground">
+        <div className="flex h-10 items-center gap-2 border-t border-border bg-subtle pr-2 pl-3 type-caption text-muted-foreground">
           <span className="me-auto">Only you see your pins</span>
-          <CornerDownLeft aria-hidden="true" className="size-3" />
+          <kbd className="flex h-4 items-center rounded-[5px] bg-muted px-[5px] font-sans type-caption text-muted-foreground">
+            ↵
+          </kbd>
           Pin
         </div>
       </PopoverContent>
@@ -178,7 +180,7 @@ function PinPicker({ pinnables }: { pinnables: Pinnable[] }) {
 }
 
 function PickerLabel({ children }: { children: React.ReactNode }) {
-  return <p className="px-2 pt-2 pb-1 type-caption text-muted-foreground">{children}</p>;
+  return <p className="h-6 px-2 pt-[7px] type-caption text-muted-foreground">{children}</p>;
 }
 
 function PickerRow({
@@ -206,25 +208,25 @@ function PickerRow({
       aria-label={`${pinned ? "Unpin" : "Pin"} ${kindLabel[item.ref.kind]} ${item.title}`}
       onClick={onSelect}
       className={cn(
-        "flex min-h-10 w-full items-center gap-2.5 rounded-md px-2 py-0.5 text-start transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        active && "bg-subtle",
+        "flex min-h-10 w-full shrink-0 items-center gap-2.5 rounded-md px-2 text-start transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        active && "bg-muted",
       )}
     >
       <span
         aria-hidden="true"
         className={cn("flex size-6 shrink-0 items-center justify-center rounded-sm", tileClass[item.tone])}
       >
-        <item.icon className="size-3.5" />
+        <item.icon className="size-4" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate type-body text-foreground">{item.title}</span>
         <span className="truncate type-caption text-muted-foreground">
-          {pinned ? `${item.caption.split(" · ")[0]} · pinned` : item.caption}
+          {pinned ? `${item.pickerCaption.split(" · ")[0]} · pinned` : item.pickerCaption}
         </span>
       </span>
       <Pin
         aria-hidden="true"
-        className={cn("size-3.5 shrink-0", pinned ? "fill-current text-primary" : "text-muted-foreground")}
+        className={cn("size-3.5 shrink-0", pinned ? "text-primary" : "text-muted-foreground")}
       />
     </button>
   );

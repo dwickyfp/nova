@@ -1,6 +1,5 @@
 import { useId, useState } from "react";
 import { Ban, Check, ChevronDown, Clock, Loader2, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { HitlPart } from "../turn-reducer";
 import { hitlKind } from "./registry";
@@ -22,13 +21,6 @@ function statusIcon(status: HitlStatus) {
   if (status === "expired") return Clock;
   if (status === "cancelled" || status === "declined") return Ban;
   return Check;
-}
-
-function expiryText(expiresAt?: string): string | null {
-  if (!expiresAt) return null;
-  const date = new Date(expiresAt);
-  if (Number.isNaN(date.getTime())) return null;
-  return `Waiting for you until ${date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
 }
 
 /** What a settled request asked and how it was answered, for the expanded line. */
@@ -82,7 +74,7 @@ export function HitlRequest({
   const answerable = live && Boolean(definition);
 
   if (part.status === "pending" && answerable && request && definition) {
-    const { Body, Icon } = definition;
+    const { Body } = definition;
     const submit = async (body: HitlAnswerBody) => {
       if (busy) return;
       setBusy(true);
@@ -94,51 +86,39 @@ export function HitlRequest({
         setBusy(false);
       }
     };
-    const expiry = expiryText(part.expiresAt);
+    // L8: the question reads as the agent's own words above a card holding
+    // only what is answered, which ends in the kind's actions row.
     return (
       <section
         aria-labelledby={titleId}
         data-testid="hitl-request"
         data-kind={part.kind}
-        className="nova-chat-item rounded-[10px] border border-border bg-surface px-3 py-2.5"
+        className="nova-chat-item flex flex-col gap-3"
       >
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 type-caption text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5 type-caption-medium">
-            <Icon aria-hidden="true" className="size-3.5 text-lake" />
-            {definition.label}
-          </span>
-          {expiry ? <span>{expiry}</span> : null}
-        </div>
-        <h3 id={titleId} className="mt-2 type-body-medium break-words">
+        <p id={titleId} className="type-body-prose text-foreground break-words">
           {request.title}
-        </h3>
-        {"detail" in request && request.detail ? (
-          <p className="mt-1 type-body text-muted-foreground break-words">{request.detail}</p>
-        ) : null}
-        <Body request={request as never} submit={submit} busy={busy} titleId={titleId} />
-        {busy && !error ? (
-          <p className="mt-2 inline-flex items-center gap-1.5 type-caption text-muted-foreground" role="status">
-            <Loader2 aria-hidden="true" className="size-3 animate-spin" />
-            Sending your answer…
-          </p>
-        ) : null}
-        {error ? (
-          <p role="alert" className="mt-2 type-caption text-destructive">
-            {error}
-          </p>
-        ) : null}
-        {definition.skippable ? (
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className="mt-1 h-auto px-0 type-caption text-muted-foreground"
-            disabled={busy}
-            onClick={() => void submit({ action: "decline" })}
-          >
-            Skip, let the agent assume
-          </Button>
-        ) : null}
+          {"detail" in request && request.detail ? ` ${request.detail}` : null}
+        </p>
+        <div className="flex flex-col gap-3 rounded-(--radius-card) border border-border bg-surface px-4 py-3.5">
+          <Body
+            request={request as never}
+            submit={submit}
+            busy={busy}
+            titleId={titleId}
+            onSkip={definition.skippable ? () => void submit({ action: "decline" }) : undefined}
+          />
+          {busy && !error ? (
+            <p className="inline-flex items-center gap-1.5 type-caption text-muted-foreground" role="status">
+              <Loader2 aria-hidden="true" className="size-3 animate-spin" />
+              Sending your answer…
+            </p>
+          ) : null}
+          {error ? (
+            <p role="alert" className="type-caption text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </div>
       </section>
     );
   }

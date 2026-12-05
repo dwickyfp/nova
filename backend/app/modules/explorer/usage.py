@@ -56,6 +56,18 @@ def names_relation(sql: str, database: str, name: str, event_database: str | Non
     return bool(bare.search(sql))
 
 
+_SERVICE_USER = re.compile(r"(^svc[._-]|[._-]svc$|^nova_)", re.IGNORECASE)
+
+
+def is_service_user(name: str) -> bool:
+    """A service principal by Nova's naming convention (``*.svc``, ``svc_*``, ``nova_*``).
+
+    The kit colours rows that come from services, not people (frame 04: the
+    SALES_ETL bar); Nova keeps no principal type, so the name decides.
+    """
+    return bool(_SERVICE_USER.search(name))
+
+
 def shape(sql: str) -> str:
     """A statement with literals replaced, so repeated queries group together."""
     return _SPACE.sub(" ", _LITERAL.sub("?", sql)).strip()[:240]
@@ -84,6 +96,30 @@ def describe_change(sql: str) -> str | None:
     return None
 
 
+_SCHEMA_DDL = re.compile(
+    r"^\s*(CREATE|DROP|ALTER)\s+(?:OR\s+REPLACE\s+)?(?:EXTERNAL\s+|TEMPORARY\s+|GLOBAL\s+)?"
+    r"(TABLE|VIEW|MATERIALIZED\s+VIEW|STREAM|PIPE|FUNCTION|TASK|STAGE|ROUTINE\s+LOAD|SEMANTIC\s+VIEW)"
+    r"\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?((?:`?\w+`?\s*\.\s*)?`?\w+`?)",
+    re.IGNORECASE,
+)
+_VERBS = {"CREATE": "Created", "DROP": "Dropped", "ALTER": "Changed"}
+
+
+def schema_change(sql: str, database: str, event_database: str | None) -> str | None:
+    """"Created stream orders_changes" for a DDL statement on an object in ``database``."""
+    match = _SCHEMA_DDL.match(sql)
+    if not match:
+        return None
+    parts = [part.strip().strip("`") for part in match.group(3).split(".")]
+    if len(parts) == 2:
+        if parts[0].casefold() != database.casefold():
+            return None
+    elif event_database is None or event_database.casefold() != database.casefold():
+        return None
+    kind = _SPACE.sub(" ", match.group(2)).lower()
+    return f"{_VERBS[match.group(1).upper()]} {kind} {parts[-1]}"
+
+
 def _catalog_change(
     action: str, detail: str | None, object_name: str, full_name: str
 ) -> str | None:
@@ -110,6 +146,7 @@ async def _events(user: dict, database: str, words: tuple[str, ...], since: date
                 "rows_affected",
                 "database_name",
                 "status",
+                "duration_ms",
             ),
             limit=MAX_EVENTS,
         )
@@ -133,6 +170,7 @@ async def table_usage(
     ]
     queries: Counter[str] = Counter()
     roles: Counter[str] = Counter()
+    role_service: Counter[str] = Counter()
     people: Counter[str] = Counter()
     writes: Counter[str] = Counter()
     changes: list[ChangeItem] = []
@@ -141,6 +179,8 @@ async def table_usage(
         queries[shape(sql)] += 1
         if row.get("active_role"):
             roles[str(row["active_role"])] += 1
+            if is_service_user(str(row.get("user_name") or "")):
+                role_service[str(row["active_role"])] += 1
         if row.get("user_name"):
             people[str(row["user_name"])] += 1
         moment: datetime = row["event_time"]
@@ -149,6 +189,9 @@ async def table_usage(
         text = describe_change(sql) if str(row.get("status") or "").upper() != "ERROR" else None
         if text:
             changes.append(ChangeItem(text=text, user_name=row.get("user_name"), event_time=moment))
+    durations = sorted(
+        int(row["duration_ms"]) for row in rows if row.get("duration_ms") is not None
+    )
     changes.extend(await _catalog_changes(user, catalog, database, table, since))
     changes.sort(key=lambda item: item.event_time, reverse=True)
     day_list = [
@@ -162,10 +205,18 @@ async def table_usage(
         top_queries=[
             RankedItem(label=label, count=count) for label, count in queries.most_common(5)
         ],
-        top_roles=[RankedItem(label=label, count=count) for label, count in roles.most_common(5)],
-        top_people=[RankedItem(label=label, count=count) for label, count in people.most_common(5)],
+        top_roles=[
+            RankedItem(label=label, count=count, service=role_service[label] * 2 > count)
+            for label, count in roles.most_common(5)
+        ],
+        top_people=[
+            RankedItem(label=label, count=count, service=is_service_user(label))
+            for label, count in people.most_common(5)
+        ],
         writes_per_day=[DailyValue(day=day, value=writes.get(day, 0)) for day in day_list],
         changes=changes[:6],
+        median_ms=durations[len(durations) // 2] if durations else None,
+        slowest_ms=durations[-1] if durations else None,
     )
 
 
@@ -228,9 +279,20 @@ async def database_usage(
                     counts[name] += 1
                     if row.get("user_name"):
                         readers[name].add(str(row["user_name"]))
+    changes: list[ChangeItem] = []
+    for row in await _events(user, database, ("CREATE", "DROP", "ALTER"), since):
+        if str(row.get("status") or "").upper() == "ERROR":
+            continue
+        text = schema_change(row["sql_text"] or "", database, row.get("database_name"))
+        if text:
+            changes.append(
+                ChangeItem(text=text, user_name=row.get("user_name"), event_time=row["event_time"])
+            )
+    changes.sort(key=lambda item: item.event_time, reverse=True)
     return DatabaseUsageResponse(
         days=days,
         scope=scope_of(user),
+        changes=changes[:6],
         tables=[
             TableUsageRow(
                 name=name,

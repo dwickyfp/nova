@@ -113,8 +113,10 @@ export function marksAt(spans: readonly DocSpan[], start: number, end: number): 
     const s = pos;
     pos += span.text.length;
     if (pos <= from || s >= to || !span.text) continue;
-    const marks = new Set(span.marks ?? []);
-    result = result ? new Set([...result].filter((m) => marks.has(m))) : marks;
+    const marks: ReadonlySet<DocMark> = new Set<DocMark>((span.marks ?? []) as DocMark[]);
+    const keep: DocMark[] = [];
+    if (result) for (const m of result as Set<DocMark>) if (marks.has(m)) keep.push(m);
+    result = result ? new Set<DocMark>(keep) : new Set<DocMark>(marks);
   }
   return result ?? new Set();
 }

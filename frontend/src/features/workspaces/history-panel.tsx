@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
-import { useQueries } from "@tanstack/react-query";
-import { FileCode2, Loader2, RotateCcw, X } from "lucide-react";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { FileCode2, Loader2, RotateCcw, X } from "./icons";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
+import { useAuthStore } from "@/stores/auth-store";
 import { cn } from "@/lib/utils";
 import { diffLines } from "@/features/assistant/query-attach";
 import type { WorkspaceSpace } from "./explorer/api";
-import type { FileVersion, FileVersionResponse, FileVersionsResponse, WorkspaceEntry } from "./types";
+import type { FileVersion, FileVersionResponse, FileVersionsResponse, WorkspaceEntry, WorkspaceEvent } from "./types";
 
 /** A saved version picked in the History panel, shown read-only in the editor. */
 export type PastVersion = {
@@ -17,7 +18,22 @@ export type PastVersion = {
   content: string;
   /** The version before it ("" for the first), for the inline diff. */
   previous: string;
+  /** Who made this version's change and the role active then; unknown for the first or carried-over versions. */
+  editedBy?: string | null;
+  /** The editor's sign-in name, for their avatar tone. */
+  editedByUser?: string | null;
+  editedRole?: string | null;
 };
+
+/**
+ * Who wrote a version's content. A version row records the save that replaced
+ * it, so the change that produced version N is recorded on version N - 1.
+ */
+function editorOf(version: FileVersion, versions: FileVersion[]): FileVersion | undefined {
+  return versions
+    .filter((item) => item.version < version.version)
+    .sort((a, b) => b.version - a.version)[0];
+}
 
 const versionsKey = (entryId: string) => ["workspaces", "file-versions", entryId];
 const fetchVersions = (entryId: string) =>
@@ -48,7 +64,44 @@ export async function loadPastVersion(
     savedAt: version.created_at,
     content: current.content,
     previous: previous?.content ?? "",
+    editedBy: older ? (older.edited_by_name ?? older.edited_by ?? null) : null,
+    editedByUser: older?.edited_by ?? null,
+    editedRole: older?.edited_role ?? null,
   };
+}
+
+/** Lines added and removed by one change, read from the two immutable versions. */
+function ChangeCounts({ entryId, version, older }: { entryId: string; version: number; older: number }) {
+  const [current, previous] = useQueries({
+    queries: [version, older].map((number) => ({
+      queryKey: ["workspaces", "file-version", entryId, number],
+      queryFn: () => fetchVersion(entryId, number),
+      staleTime: Infinity,
+    })),
+  });
+  const counts = useMemo(() => {
+    if (!current.data || !previous.data) return null;
+    const ops = diffLines(previous.data.content.split("\n"), current.data.content.split("\n"));
+    return {
+      added: ops.filter((op) => op.type === "insert").length,
+      removed: ops.filter((op) => op.type === "delete").length,
+    };
+  }, [current.data, previous.data]);
+  if (!counts) return null;
+  return (
+    <>
+      {" "}
+      <span className="text-status-success">+{counts.added}</span>{" "}
+      <span className="text-status-danger">−{counts.removed}</span>
+    </>
+  );
+}
+
+/** "Sara M." → "SM", "sara" → "SA". */
+export function initialsOf(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const letters = words.length > 1 ? words.map((word) => word[0]).join("") : name.trim();
+  return letters.slice(0, 2).toUpperCase();
 }
 
 function dayLabel(value: string | null, now = new Date()): string {
@@ -62,15 +115,84 @@ function dayLabel(value: string | null, now = new Date()): string {
 }
 
 const clock = (value: string | null) =>
-  value ? new Date(value).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
-
-type Row = { entry: WorkspaceEntry; version: FileVersion; first: boolean };
+  value ? new Date(value).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : "";
 
 /**
- * History (frame 02g): the saves of a workspace's SQL files, newest first,
- * grouped by day. "This file" lists the open file's versions. Picking one
- * shows it in the editor next to the version before it. Saves list the file
- * and time; who saved each version is not recorded with the version yet.
+ * Spec "Avatar" tones (02g): you are Lake; everyone else keeps one of the
+ * other tones, picked from their name so a person looks the same everywhere.
+ */
+const OTHER_TONES = [
+  "bg-avatar-green-bg text-avatar-green",
+  "bg-avatar-rose-bg text-avatar-rose",
+  "bg-avatar-amber-bg text-avatar-amber",
+];
+export function avatarTone(name: string, self: boolean): string {
+  if (self) return "bg-avatar-lake-bg text-avatar-lake";
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return OTHER_TONES[hash % OTHER_TONES.length];
+}
+
+type Row = { entry: WorkspaceEntry; version: FileVersion; first: boolean; editor?: FileVersion };
+type Item = { at: string; row?: Row; event?: WorkspaceEvent; shares?: WorkspaceEvent[] };
+
+/** Shares one person made within this long read as one "shared with A, B" row. */
+const SHARE_BURST_MS = 5 * 60_000;
+
+/**
+ * Folds a person's shares made together into one row (02g): the first share
+ * keeps the newest one's place and lists the roles in sharing order.
+ */
+export function mergeShares(items: Item[]): Item[] {
+  const out: Item[] = [];
+  for (const item of items) {
+    const last = out[out.length - 1];
+    const event = item.event;
+    if (
+      event?.event_type === "shared" &&
+      last?.event?.event_type === "shared" &&
+      last.event.actor === event.actor &&
+      Math.abs(Date.parse(last.at) - Date.parse(item.at)) <= SHARE_BURST_MS
+    ) {
+      // Newest first in the list; the roles read in the order they were shared.
+      last.shares = [event, ...(last.shares ?? [last.event])];
+      continue;
+    }
+    out.push({ ...item });
+  }
+  return out;
+}
+
+const ACCESS: Record<string, string> = { view: "Can view", edit: "Can edit" };
+
+/** One event's sentence and the line under it in Mono (02g). */
+function eventText(event: WorkspaceEvent): [string, string] {
+  const d = event.detail;
+  const who = d.principal ?? "";
+  switch (event.event_type) {
+    case "created":
+      return ["created", d.name ?? ""];
+    case "renamed":
+      return ["renamed", `${d.from ?? ""} → ${d.name ?? ""}`];
+    case "moved":
+      return ["moved", `${d.from_path || "/"} → ${d.path || "/"}`];
+    case "deleted":
+      return ["deleted", d.name ?? ""];
+    case "shared":
+      return ["shared the workspace with", `${who}: ${ACCESS[d.permission ?? "view"]}`];
+    case "unshared":
+      return ["stopped sharing with", who];
+    case "access":
+      return ["changed access for", `${who}: ${ACCESS[d.from ?? "view"]} → ${ACCESS[d.permission ?? "view"]}`];
+  }
+}
+
+/**
+ * History (frame 02g): the saves of a workspace's SQL files and what else
+ * happened there (files created, renamed, moved or deleted, sharing changes),
+ * newest first, grouped by day. "This file" keeps the open file's. Picking a
+ * save shows it in the editor next to the version before it. Names are the
+ * people's preferred names, which only members of the workspace receive.
  */
 export function HistoryPanel({
   space,
@@ -102,29 +224,46 @@ export function HistoryPanel({
       staleTime: 15_000,
     })),
   });
-  const loading = queries.some((query) => query.isLoading);
+  // Renames, new files and sharing changes, for members of the workspace.
+  const fileFilter = tab === "file" ? activeEntryId : null;
+  const eventsQuery = useQuery({
+    queryKey: ["workspaces", "events", space.id, fileFilter],
+    queryFn: () =>
+      api.get<{ events: WorkspaceEvent[] }>(
+        `/workspaces/spaces/${encodeURIComponent(space.id)}/events${fileFilter ? `?file_id=${encodeURIComponent(fileFilter)}` : ""}`,
+      ),
+    staleTime: 15_000,
+  });
+  const loading = queries.some((query) => query.isLoading) || eventsQuery.isLoading;
   const rows = useMemo(() => {
     const all: Row[] = [];
     shown.forEach((entry, index) => {
       const versions = queries[index]?.data?.versions ?? [];
       const lowest = Math.min(...versions.map((item) => item.version));
-      for (const version of versions) all.push({ entry, version, first: version.version === lowest });
+      for (const version of versions)
+        all.push({ entry, version, first: version.version === lowest, editor: editorOf(version, versions) });
     });
     return all.sort((a, b) => (b.version.created_at ?? "").localeCompare(a.version.created_at ?? ""));
   }, [shown, queries]);
+  const items = useMemo(() => {
+    const all: Item[] = rows.map((row) => ({ at: row.version.created_at ?? "", row }));
+    for (const event of eventsQuery.data?.events ?? []) all.push({ at: event.created_at ?? "", event });
+    return mergeShares(all.sort((a, b) => b.at.localeCompare(a.at)));
+  }, [rows, eventsQuery.data]);
   const groups = useMemo(() => {
-    const out: Array<{ day: string; rows: Row[] }> = [];
-    for (const row of rows) {
-      const day = dayLabel(row.version.created_at);
+    const out: Array<{ day: string; items: Item[] }> = [];
+    for (const item of items) {
+      const day = dayLabel(item.at || null);
       const last = out[out.length - 1];
-      if (last?.day === day) last.rows.push(row);
-      else out.push({ day, rows: [row] });
+      if (last?.day === day) last.items.push(item);
+      else out.push({ day, items: [item] });
     }
     return out;
-  }, [rows]);
+  }, [items]);
   const versionsOf = (entryId: string) =>
     queries[shown.findIndex((file) => file.id === entryId)]?.data?.versions ?? [];
   const spaceName = space.kind === "personal" ? "My workspace" : space.name;
+  const username = useAuthStore((state) => state.auth.user?.username ?? "");
 
   return (
     <aside
@@ -166,11 +305,11 @@ export function HistoryPanel({
         ))}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-        {loading && !rows.length ? (
+        {loading && !items.length ? (
           <div className="flex h-24 items-center justify-center text-muted-foreground">
             <Loader2 aria-label="Loading history" className="size-4 animate-spin" />
           </div>
-        ) : !rows.length ? (
+        ) : !items.length ? (
           <p className="px-2 py-6 text-center type-body text-muted-foreground">
             {tab === "file" ? "This file has no saved versions yet." : "No saved versions yet."}
           </p>
@@ -179,7 +318,34 @@ export function HistoryPanel({
             <section key={group.day} aria-label={group.day} className="pb-2">
               <h3 className="flex h-7 items-center px-2 type-caption text-muted-foreground">{group.day}</h3>
               <ul className="flex flex-col gap-0.5">
-                {group.rows.map((row) => {
+                {group.items.map(({ row, event, shares }) => {
+                  if (event) {
+                    const [action, single] = eventText(event);
+                    // Several roles shared together: the roles, each one's access in the tooltip.
+                    const line = shares ? shares.map((share) => share.detail.principal ?? "").join(", ") : single;
+                    const lineTitle = shares ? shares.map((share) => eventText(share)[1]).join(", ") : single;
+                    const name = event.actor_name || event.actor;
+                    return (
+                      <li key={`event-${event.id}`} className="flex gap-2.5 px-2 py-2">
+                        <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-full type-caption-medium", avatarTone(name, event.actor === username))}>
+                          {initialsOf(name)}
+                        </span>
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <span className="flex flex-wrap gap-1">
+                            <span className="type-body-medium text-foreground">{name}</span>
+                            <span className="type-body text-ink-secondary">{action}</span>
+                          </span>
+                          {line ? <span title={lineTitle} className="truncate type-mono text-foreground">{line}</span> : null}
+                          <span className="type-caption text-muted-foreground tabular-nums">
+                            {clock(event.created_at)}
+                            {event.actor_role ? ` · as ${event.actor_role}` : ""}
+                          </span>
+                        </span>
+                      </li>
+                    );
+                  }
+                  if (!row) return null;
+                  const editorName = row.editor?.edited_by_name || row.editor?.edited_by;
                   const on =
                     selected?.entryId === row.entry.id && selected.version === row.version.version;
                   return (
@@ -193,16 +359,35 @@ export function HistoryPanel({
                           on ? "bg-selected" : "hover:bg-subtle",
                         )}
                       >
-                        <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted">
-                          <FileCode2 aria-hidden className="size-3.5 text-ink-secondary" />
-                        </span>
-                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <span className="type-body text-foreground">
-                            {row.first ? "Created" : "Saved"} version {row.version.version}
+                        {editorName ? (
+                          <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-full type-caption-medium", avatarTone(editorName, row.editor?.edited_by === username))}>
+                            {initialsOf(editorName)}
                           </span>
+                        ) : (
+                          <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted">
+                            <FileCode2 aria-hidden className="size-3.5 text-ink-secondary" />
+                          </span>
+                        )}
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          {editorName ? (
+                            <span className="flex flex-wrap gap-1">
+                              <span className="type-body-medium text-foreground">{editorName}</span>
+                              <span className="type-body text-ink-secondary">
+                                {row.editor?.edit_source === "astro" ? "accepted an Astro edit in" : "edited"}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="type-body text-foreground">
+                              {row.first ? "Created" : "Saved"} version {row.version.version}
+                            </span>
+                          )}
                           <span className="truncate type-mono text-foreground">{row.entry.name}</span>
                           <span className="type-caption text-muted-foreground tabular-nums">
                             {clock(row.version.created_at)}
+                            {row.editor?.edited_role ? ` · as ${row.editor.edited_role}` : ""}
+                            {row.editor ? (
+                              <ChangeCounts entryId={row.entry.id} version={row.version.version} older={row.editor.version} />
+                            ) : null}
                           </span>
                         </span>
                       </button>
@@ -235,15 +420,30 @@ export function VersionBar({
   onBack: () => void;
   onRestore: () => void;
 }) {
+  const username = useAuthStore((state) => state.auth.user?.username ?? "");
   return (
     <div
       role="status"
       className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-selected pr-2 pl-4"
     >
-      <span className="type-body-medium text-foreground">Version {past.version}</span>
-      <span className="truncate type-caption text-muted-foreground">
-        {past.fileName} · {dayLabel(past.savedAt)} {clock(past.savedAt)}
-      </span>
+      {past.editedBy ? (
+        <>
+          <span className={cn("flex size-5 shrink-0 items-center justify-center rounded-full type-caption-medium", avatarTone(past.editedBy, past.editedByUser === username))}>
+            {initialsOf(past.editedBy)}
+          </span>
+          <span className="truncate type-body-medium text-foreground">{past.editedBy} edited this file</span>
+          <span className="shrink-0 type-caption text-muted-foreground">
+            {dayLabel(past.savedAt)} {clock(past.savedAt)}
+          </span>
+        </>
+      ) : (
+        <>
+          <span className="type-body-medium text-foreground">Version {past.version}</span>
+          <span className="truncate type-caption text-muted-foreground">
+            {past.fileName} · {dayLabel(past.savedAt)} {clock(past.savedAt)}
+          </span>
+        </>
+      )}
       <span className="flex-1" />
       <Button size="sm" variant="ghost" onClick={onBack}>
         Back to latest

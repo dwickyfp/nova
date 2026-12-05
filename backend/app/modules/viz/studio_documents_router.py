@@ -22,15 +22,14 @@ from .studio_documents import (
     ReviseRequest,
     RunRequest,
     SharingRequest,
-    StudioArtifactService,
 )
-from .studio_documents_store import WorkspaceArtifactRepository
+from .studio_documents_store import studio_artifact_service
 
 router = APIRouter()
 CurrentUser = Annotated[dict, Depends(get_current_user)]
 ArtifactPath = Annotated[str, Path(pattern=r"^[0-9a-fA-F\-]{36}$")]
 
-service = StudioArtifactService(WorkspaceArtifactRepository())
+service = studio_artifact_service
 
 
 def _refusal(error: ArtifactError) -> HTTPException:

@@ -9,6 +9,8 @@ import type { ChartDefinition, DashboardDefinitionV2, DatasetField, Geometry } f
 import { initialState, toChart } from '../charts/builder-model'
 import { DashboardEditor } from './editor'
 import { NATIVE_DASHBOARD_ACTIVITY, NATIVE_DASHBOARD_CHANGED, NATIVE_DASHBOARD_OPEN, type LinkedSelection, type NativeDashboardActivity, type NativeDashboardOpen } from './events'
+import { smartSnap } from './authoring'
+import { frameGrid, pageSize, SNAP_DISTANCE } from './frame'
 import { cellOf, upcastDashboard } from './layout'
 import '@/styles/index.css'
 
@@ -263,6 +265,9 @@ async function clickBar(widgetId: string, index: number, value: number) {
   await userEvent.click(page.elementLocator(host), { position: { x, y } })
 }
 
+const barColor = (chart: Instance) =>
+  ((chart.getOption() as { series: { data: ({ itemStyle?: { color?: string } } | number)[] }[] }).series[0].data)
+    .map(datum => typeof datum === 'object' && datum ? datum.itemStyle?.color : undefined)
 const barOpacity = (chart: Instance) =>
   ((chart.getOption() as { series: { data: ({ itemStyle?: { opacity?: number } } | number)[] }[] }).series[0].data)
     .map(datum => typeof datum === 'object' && datum ? datum.itemStyle?.opacity ?? 1 : 1)
@@ -327,11 +332,14 @@ describe('QA grid', { timeout: 30_000 }, () => {
     await expect.element(screen.getByTestId('kpi-value')).toHaveTextContent('15,257')
     const { host, chart } = await echartsIn(BAR_WIDGET)
     const before = queries().length
+    // Selecting the chart docks its Format pane, which rescales the page; measure once that settles.
+    await screen.getByRole('heading', { name: 'Revenue by region' }).click()
+    await expect.poll(() => Math.abs(chart.getWidth() - host.clientWidth)).toBeLessThanOrEqual(1)
+    await wait(200)
     const width = chart.getWidth()
     const height = chart.getHeight()
 
     // A committed resize of the bar chart: one column wider, then one baseline row taller.
-    await screen.getByRole('heading', { name: 'Revenue by region' }).click()
     await userEvent.keyboard('{Alt>}{Shift>}{ArrowRight}{/Shift}{/Alt}')
     await userEvent.keyboard('{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}')
     await expect.poll(() => operations.length).toBe(2)
@@ -364,10 +372,12 @@ describe('QA grid', { timeout: 30_000 }, () => {
     frame(screen).style.width = '400px'
     await expect.poll(() => document.querySelector('[data-layout="phone"]')).not.toBeNull()
     await expect.element(screen.getByText('Widen the window to move or resize items.', { exact: false })).toBeVisible()
-    // One column: both items start at the same left edge and are as wide.
+    // Phone layout (M11): the quarter-page KPI takes half the row, the wide text the whole row below it.
     const kpiBox = item(KPI_WIDGET).getBoundingClientRect()
     const textBox = item(TEXT_WIDGET).getBoundingClientRect()
-    expect([Math.round(kpiBox.left), Math.round(kpiBox.width)]).toEqual([Math.round(textBox.left), Math.round(textBox.width)])
+    expect(Math.round(kpiBox.left)).toBe(Math.round(textBox.left))
+    expect(Math.abs(kpiBox.width - (textBox.width - 8) / 2)).toBeLessThanOrEqual(1)
+    expect(Math.round(kpiBox.height)).toBe(84)
     expect(textBox.top).toBeGreaterThanOrEqual(kpiBox.bottom - 1)
     frame(screen).style.width = '1200px'
     await expect.poll(() => document.querySelector('[data-layout="frame"]')).not.toBeNull()
@@ -559,9 +569,15 @@ describe('QA grid', { timeout: 30_000 }, () => {
     await expect.poll(() => operations.length).toBe(1)
     expect(operations[0]).toMatchObject({ changes: [{ op: 'elements.arrange', placements: [{ element_id: KPI_WIDGET }] }] })
     expect(geometry(KPI_WIDGET).x).toBeGreaterThan(0)
-    // Snapping kept the move on the page grid's 8-pixel baseline, measured from its margin.
+    // Snapping kept the move on a snap line: a column edge, the other item's edges or centre, the page centre
+    // or margins, else the 8-pixel baseline. A snapped box is a fixed point of the same snap, and keeps its size.
     const saved = (operations[0].changes as { placements: { geometry: Geometry }[] }[])[0].placements[0].geometry
-    expect([(saved.x - 6) % 8, (saved.y - 6) % 8, saved.w, saved.h]).toEqual([0, 0, 288, 132])
+    const sheet = upcastDashboard(definition as unknown as DashboardDefinitionV2).pages[0]
+    const { width, height } = pageSize(sheet)
+    const others = (sheet.elements ?? []).filter(element => element.element_id !== KPI_WIDGET).map(element => element.geometry)
+    const box = { x: saved.x, y: saved.y, w: saved.w, h: saved.h }
+    expect(smartSnap(box, { grid: frameGrid(sheet), width, height, others, snapGrid: true, snapElements: true, threshold: SNAP_DISTANCE }, 'move').box).toEqual(box)
+    expect([(saved.y - frameGrid(sheet).margin) % frameGrid(sheet).baseline, saved.w, saved.h]).toEqual([0, 288, 132])
 
     // Back in View mode nothing can be dragged again.
     await screen.getByRole('button', { name: 'Done' }).click()
@@ -607,7 +623,7 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
     expect(chart.getDom()).toBe(host)
     expect(barQueries()).toHaveLength(before)
     await expect.element(screen.getByRole('button', { name: 'Clear selection East' })).toBeVisible()
-    await expect.poll(() => barOpacity(chart)).toEqual([1, 0.3])
+    await expect.poll(() => barOpacity(chart)).toEqual([1, 0.25])
   })
 
   it('NDV-INTER-011: the keyboard reaches a mark and Enter does what a click does', async () => {
@@ -633,7 +649,7 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
     // The same result as clicking the East bar: one selection, the KPI re-queried with it, the source dimmed.
     await expect.element(screen.getByRole('button', { name: 'Clear selection East' })).toBeVisible()
     await expect.element(screen.getByTestId('kpi-value')).toHaveTextContent('4,000')
-    await expect.poll(() => barOpacity(chart)).toEqual([1, 0.3])
+    await expect.poll(() => barOpacity(chart)).toEqual([1, 0.25])
     // Escape leaves the mark; a chart that cannot filter is not a keyboard stop.
     ;(group.element() as HTMLElement).focus()
     await userEvent.keyboard('{ArrowRight}{Escape}')
@@ -667,7 +683,9 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
     expect(filtered).toHaveLength(1)
     expect(filtered[0].body).toMatchObject({ filters: { expression: { type: 'predicate', op: 'eq', field: { field_id: 'region' }, values: [{ type: 'string', value: 'East' }] } } })
     // Highlight only on the source: no new query, unselected marks dimmed.
-    await expect.poll(() => barOpacity(chart)).toEqual([1, 0.3])
+    await expect.poll(() => barOpacity(chart)).toEqual([1, 0.25])
+    // D2: the selected mark is drawn in the ink colour, the rest keep the series colour.
+    expect(barColor(chart)).toEqual([expect.any(String), undefined])
     expect(barQueries()).toHaveLength(1)
     expect(JSON.stringify(barQueries()[0].body)).not.toContain('East')
 
@@ -894,8 +912,10 @@ describe('QA query cache', () => {
   it('NDV-CACHE-005: four widgets of one chart send one query and each renders the value', async () => {
     setWidgets([0, 1, 2, 3].map(index => chartWidget(`ffffffff-0000-4000-8000-00000000010${index}`, KPI_CHART, { x: index * 3, y: 0, w: 3, h: 2 })))
     const screen = await mount()
-    await expect.poll(() => [...screen.container.querySelectorAll('[data-testid="kpi-value"]')].map(node => node.textContent))
-      .toEqual(['15,257', '15,257', '15,257', '15,257'])
+    // Each card draws the compact value and keeps the exact one for screen readers and the hover title.
+    const shown = (node: Element) => [node.querySelector('[aria-hidden]')?.textContent, node.querySelector('.sr-only')?.textContent, node.getAttribute('title')]
+    await expect.poll(() => [...screen.container.querySelectorAll('[data-testid="kpi-value"]')].map(shown))
+      .toEqual(Array.from({ length: 4 }, () => ['15.3K', '15,257', '15,257']))
     await wait(300)
     expect(queries()).toHaveLength(1)
   })
@@ -1110,7 +1130,9 @@ describe('QA scale', { timeout: 90_000 }, () => {
     const drawn = () => screen.container.querySelectorAll('[data-testid="kpi-value"]').length
     const waiting = () => screen.container.querySelectorAll('[data-waiting-chart]').length
     await expect.poll(drawn, { timeout: 15_000 }).toBeGreaterThan(0)
-    await wait(800)
+    // Settled: the rows near the screen have answered and nothing is in flight. Waiting for this
+    // condition instead of a fixed time keeps the test about the behaviour, not the machine's speed.
+    await expect.poll(() => open === 0 && drawn() + waiting() === 150, { timeout: 15_000 }).toBe(true)
     // Every widget is laid out; only the rows near the screen draw and query.
     expect(screen.container.querySelectorAll('.nova-dataviz-canvas > [data-element-id]')).toHaveLength(150)
     const first = drawn()
@@ -1121,8 +1143,11 @@ describe('QA scale', { timeout: 90_000 }, () => {
 
     // Scrolling to the end draws the last widgets; each chart is still asked once.
     const scroller = screen.container.querySelector<HTMLElement>('[data-canvas-scroll]')!
-    for (let step = 0; step < 60 && waiting(); step += 1) {
-      scroller.scrollTop += 600
+    // A chart still being asked when it scrolls away is neither drawn nor waiting, so scroll
+    // until every chart has drawn, going round from the top when the end is reached.
+    for (let step = 0; step < 120 && drawn() < 150; step += 1) {
+      const end = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+      scroller.scrollTop = end ? 0 : scroller.scrollTop + 600
       await wait(150)
     }
     await expect.poll(drawn, { timeout: 30_000 }).toBe(150)

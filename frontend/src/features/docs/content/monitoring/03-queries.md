@@ -57,6 +57,9 @@ The table lists each statement's **Started**, **User**, **Database**,
 
 - Filter with **Search SQL or query ID**, **Status**, **User**, and
   **Database**.
+- **View all** under a table's **Top queries** in Database Explorer opens this
+  tab with a **Table** filter: only statements that name that table. Remove the
+  filter to see every statement.
 - Move between pages at the bottom of the table.
 - Click a row to open its details: the error for a failed query, **User**,
   **Database**, **Schema**, **Started**, **Rows**, **Session**, **File** (the

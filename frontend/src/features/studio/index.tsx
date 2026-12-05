@@ -22,6 +22,7 @@ import { pickDefaultAgent, rememberLastAgent } from "./default-agent";
 import { DatavizWorkspace } from "./dataviz/dataviz-workspace";
 import { StudioTabSwitch, type StudioTab } from "./studio-tabs";
 import { StudioTopBar } from "./studio-top-bar";
+import { ThreadTopActions } from "./thread-actions";
 import { CAPABILITY_LABEL, type CapabilityTab } from "./capability-tabs";
 
 /** RULES §5b: Compact is under 640 px; under 1280 px the sidebar starts as the rail. */
@@ -244,8 +245,8 @@ function StudioAppContent() {
   // Capabilities' tab lives here so the breadcrumb names it and the account
   // menu's Memory shortcut can open it.
   const [capabilityTab, setCapabilityTab] = useState<CapabilityTab>("skills");
-  const openMemory = () => {
-    setCapabilityTab("memory");
+  const openCapabilities = (tab: CapabilityTab) => {
+    setCapabilityTab(tab);
     setMobileSidebarOpen(false);
     navigate({
       to: "/studio",
@@ -253,6 +254,7 @@ function StudioAppContent() {
       replace: true,
     });
   };
+  const openMemory = () => openCapabilities("memory");
 
   // The sidebar's New chat shortcut (⌘K, Ctrl K elsewhere). LakeStudio has no
   // search of its own, so the key is free here.
@@ -322,6 +324,7 @@ function StudioAppContent() {
 
   const refreshIdentity = () =>
     queryClient.invalidateQueries({ queryKey: ["studio", "settings"] });
+  const [dashboardCrumbs, setDashboardCrumbs] = useState<string[] | null>(null);
   const activeThread = threads.find((thread) => thread.thread_id === activeThreadId);
   const artifactTitle = useArtifactTitle(view === "artifacts" ? search.artifact : undefined);
   const newsCrumbs = useNewsCrumbs(view === "news" && (search.desk === "alerts" || !!search.item));
@@ -338,7 +341,7 @@ function StudioAppContent() {
               ? search.artifact ? ["Artifacts", artifactTitle ?? "Artifact"] : ["Artifacts"]
               : view === "files"
                 ? ["My files"]
-                : ["Dashboards"];
+                : ["Dashboards", ...(dashboardCrumbs ?? [])];
 
   return (
     <div
@@ -414,8 +417,16 @@ function StudioAppContent() {
           onIdentityChange={refreshIdentity}
           onOpenMenu={isMobile ? () => setMobileSidebarOpen(true) : undefined}
         >
+          {tab === "agent" && view === "chat" && activeThreadId && activeThread ? (
+            <ThreadTopActions
+              threadId={activeThreadId}
+              title={activeThread.title || "Untitled chat"}
+              onRename={(title) => renameThread.mutate({ threadId: activeThreadId, title })}
+              onDelete={() => removeThread.mutate(activeThreadId)}
+            />
+          ) : null}
           {tab === "agent" && view === "artifacts" && !search.artifact ? <ArtifactsTopAction /> : null}
-          {tab === "agent" && view === "news" && !search.story ? (
+          {tab === "agent" && view === "news" ? (
             <NewsTopControls
               edition={search.edition}
               alerts={search.desk === "alerts" || !!search.item}
@@ -511,6 +522,8 @@ function StudioAppContent() {
             noAgents={agentsQuery.isSuccess && agents.length === 0}
             recentChats={threads.slice(0, 3)}
             onOpenThread={(id) => void selectThread(id)}
+            onOpenMemory={openMemory}
+            onManageSkills={() => openCapabilities("skills")}
           />
           </ArtifactSplit>
         ) : view === "news" && !search.item && search.desk !== "alerts" ? (
@@ -550,7 +563,7 @@ function StudioAppContent() {
         ) : view === "files" ? (
           <StudioMyFiles />
         ) : view === "dashboards" ? (
-          <StudioArtifacts onSelectAgent={selectAgent}
+          <StudioArtifacts onSelectAgent={selectAgent} onCrumbsChange={setDashboardCrumbs}
             onAsk={(prompt) => {
               // D2 Ask Astro: a new chat that starts with the question about this dashboard.
               setInitialPrompt(prompt);

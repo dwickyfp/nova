@@ -732,14 +732,23 @@ export function DatabaseExplorerPage() {
     [catalogsData],
   )
   const selectedQualifiedName = useMemo(() => qualifiedNameOf(selectedNode), [selectedNode])
-  // The top bar shows the object path: Database Explorer > catalog > database > object.
-  const breadcrumbTrail = useMemo(
-    () =>
-      selectedQualifiedName
-        ? ['Database Explorer', ...selectedQualifiedName.split('.')]
-        : null,
-    [selectedQualifiedName],
-  )
+  // The top bar shows the object path as the frames draw it: Database Explorer >
+  // database > object (or group). The default catalog is left out; another
+  // catalog leads the path.
+  const breadcrumbTrail = useMemo(() => {
+    if (selectedNode?.type === 'group' && selectedNode.database) {
+      const catalog = selectedNode.catalog ?? 'default_catalog'
+      return [
+        'Database Explorer',
+        ...(catalog === 'default_catalog' ? [] : [catalog]),
+        selectedNode.database,
+        selectedNode.label,
+      ]
+    }
+    if (!selectedQualifiedName) return null
+    const parts = selectedQualifiedName.split('.')
+    return ['Database Explorer', ...(parts[0] === 'default_catalog' && parts.length > 1 ? parts.slice(1) : parts)]
+  }, [selectedNode, selectedQualifiedName])
   usePageBreadcrumb(breadcrumbTrail)
   const { askNeva } = useNevaSurface({
     id: 'database_explorer',

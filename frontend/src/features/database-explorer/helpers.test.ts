@@ -47,12 +47,16 @@ describe('tree labels', () => {
     expect(catalogSourceLabel(catalog('default_catalog', []))).toBe('LakeSpace')
     expect(compactCount(48_210_904)).toBe('48M')
     expect(compactCount(1_204_330)).toBe('1.2M')
+    expect(compactCount(48_210_904, true)).toBe('48.2M')
+    expect(compactCount(148_210_904, true)).toBe('148M')
     expect(compactCount(6)).toBe('6')
   })
 
   it('names a table model in sentence case', () => {
-    expect(formatModel('DUPLICATE_KEYS')).toBe('Duplicate keys')
-    expect(formatModel('PRIMARY_KEYS')).toBe('Primary keys')
+    expect(formatModel('DUPLICATE_KEYS')).toBe('Duplicate key')
+    expect(formatModel('DUP_KEYS')).toBe('Duplicate key')
+    expect(formatModel('PRIMARY_KEYS')).toBe('Primary key')
+    expect(formatModel('SOME_OTHER_MODEL')).toBe('Some other model')
     expect(formatModel(null)).toBe('Unknown')
   })
 })

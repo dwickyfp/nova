@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowRight, ArrowUpRight, BringToFront, ChartLine, Eye, EyeOff, Filter, GripVertical, Group, Hash, Image, Layers, Lock, LockOpen,
   MessageSquare, SendToBack, Shapes, Square, Type, X, type LucideIcon,
@@ -85,6 +85,15 @@ export function LayersPane({ page, selection, onSelect, run, disabled, onClose, 
   const [dragging, setDragging] = useState<string | null>(null)
   const [target, setTarget] = useState<{ band: insert.Band; position: number } | null>(null)
   const count = (page.elements ?? []).length + (page.canvas?.background ? 1 : 0)
+  // A row moved with Alt+arrow into another group is drawn anew there; the keyboard stays on it.
+  const refocus = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const id = refocus.current
+    if (!id) return
+    const row = document.querySelector<HTMLElement>(`[data-layer-row="${CSS.escape(id)}"] > button`)
+    if (row && document.activeElement !== row) row.focus()
+    if (row) refocus.current = null
+  }, [page])
   const drop = () => {
     if (dragging && target) run(moveLayerCommand(page, dragging, target.band, target.position))
     setDragging(null)
@@ -131,7 +140,9 @@ export function LayersPane({ page, selection, onSelect, run, disabled, onClose, 
                     if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') || disabled) return
                     event.preventDefault()
                     const step = nudgeLayer(groups, band, position, event.key === 'ArrowUp' ? -1 : 1, insert.layered(element))
-                    if (step) run(moveLayerCommand(page, element.element_id, step.band, step.position))
+                    if (!step) return
+                    refocus.current = element.element_id
+                    run(moveLayerCommand(page, element.element_id, step.band, step.position))
                   }}
                   onClick={event => {
                   const additive = event.shiftKey || event.metaKey || event.ctrlKey

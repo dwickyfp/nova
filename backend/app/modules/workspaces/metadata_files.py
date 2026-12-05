@@ -247,6 +247,24 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
             keys += [item["object_key"] for item in items if item["object_key"]]
             return sorted(set(keys))
 
+    async def mark_astro_edit(self) -> None:
+        """The versions this transaction records come from an accepted Astro suggestion."""
+        await self._transaction()
+        await self.connection.execute("SELECT set_config('nova.edit_source','astro',true)")
+
+    async def events(
+        self, namespace: str, *, entry_id: str | None = None, limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """What happened in a workspace besides content saves, newest first (members only)."""
+        await self._transaction()
+        cursor = await self.connection.execute(
+            "SELECT id,entry_id,event_type,actor,actor_role,detail,created_at "
+            "FROM nova_meta.config_workspace_events WHERE namespace=%s "
+            "AND (%s::text IS NULL OR entry_id=%s) ORDER BY created_at DESC,id DESC LIMIT %s",
+            (namespace, entry_id, entry_id, max(1, min(int(limit), 500))),
+        )
+        return list(await cursor.fetchall())
+
     async def reserve_version(
         self, namespace: str, entry_id: str, *, object_key_for: Callable[[int], str],
     ) -> dict[str, Any]:

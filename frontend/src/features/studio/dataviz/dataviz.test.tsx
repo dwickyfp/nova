@@ -144,10 +144,10 @@ describe("the Dataviz assistant composer", () => {
       onRemoveAttachment: () => {}, streaming: false, disabled: false,
       agent: DATAVIZ_ASSISTANT, agents: [DATAVIZ_ASSISTANT], onSelectAgent: () => {},
     };
-    const panel = await render(<Composer {...props} agentPicker={false} />);
+    const panel = await render(withQueries(<Composer {...props} agentPicker={false} />));
     expect(panel.container.textContent).not.toContain("Astro for dashboards");
     await panel.unmount();
-    const agentTab = await render(<Composer {...props} />);
+    const agentTab = await render(withQueries(<Composer {...props} />));
     await expect.element(agentTab.getByText("Astro for dashboards")).toBeVisible();
   });
 });

@@ -18,6 +18,8 @@ Wire format: ``event: <name>\\ndata: <json>\\n\\n``. Payloads are JSON objects.
  * ``tool_progress`` — a live, redacted stage inside one tool execution
  * ``tool_status`` — ``{"tool_call_id", "status", "reason"?}`` (reason: failed only)
  * ``dashboard_changed`` — ``{"tool_call_id", "dashboard_id", "revision"}``
+ * ``studio_artifact`` — a Studio artifact made or changed by a tool (see
+   :data:`EVENT_STUDIO_ARTIFACT`)
    after a tool committed a native Dataviz dashboard revision
  * ``content_block_done`` — closes one ordered response content block
  * ``done``        — ``{"message_id", "finish_reason"}``
@@ -76,6 +78,11 @@ EVENT_DASHBOARD_CHANGED = "dashboard_changed"
 #: "action", "widget_ids", "page_id"}``. Whether it was saved comes from
 #: ``tool_status`` and ``dashboard_changed`` for the same call.
 EVENT_DASHBOARD_ACTIVITY = "dashboard_activity"
+#: A Studio artifact (sheet, doc, deck) was made or got changes waiting for
+#: review through a tool: the transcript shows its card and an open artifact
+#: reloads. ``{"tool_call_id", "artifact_id", "kind", "title", "revision",
+#: "pending_changes", "action": "created"|"proposed", "run_id"?}``.
+EVENT_STUDIO_ARTIFACT = "studio_artifact"
 #: Human in the loop: the turn waits for its user. ``input_required`` carries
 #: ``{"request_id", "kind", "request", "expires_at", "tool_call_id"?}``;
 #: ``input_resolved`` carries ``{"request_id", "status", "summary", "answer"?}``.
@@ -360,6 +367,22 @@ def content_block_done(content_index: int, content_id: str) -> str:
         EVENT_CONTENT_BLOCK_DONE,
         {"content_index": content_index, "content_id": content_id},
     )
+
+
+def studio_artifact(tool_call_id: str, change: dict[str, Any]) -> str:
+    """A saved Studio artifact revision, as the transcript card shows it."""
+    payload: dict[str, Any] = {
+        "tool_call_id": tool_call_id,
+        "artifact_id": str(change["artifact_id"]),
+        "kind": str(change["kind"]),
+        "title": str(change["title"])[:200],
+        "revision": int(change["revision"]),
+        "pending_changes": int(change.get("pending_changes") or 0),
+        "action": "created" if change.get("action") == "created" else "proposed",
+    }
+    if change.get("run_id"):
+        payload["run_id"] = str(change["run_id"])[:128]
+    return format_sse(EVENT_STUDIO_ARTIFACT, payload)
 
 
 def dashboard_changed(tool_call_id: str, change: dict[str, Any]) -> str:

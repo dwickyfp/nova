@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ArtifactListItem } from "./api";
@@ -32,8 +33,9 @@ function wrap(children: React.ReactNode) {
 }
 
 describe("Artifacts home", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.resetAllMocks();
+    await page.viewport(1440, 900);
     mocks.list.mockResolvedValue({
       artifacts: [
         item({}),
@@ -58,5 +60,18 @@ describe("Artifacts home", () => {
     const screen = await render(wrap(<ArtifactsHome onOpen={vi.fn()} />));
     await screen.getByRole("textbox", { name: "Search artifacts" }).fill("nothing like this");
     await expect.element(screen.getByText("No artifacts match")).toBeVisible();
+  });
+
+  it("shows a phone list with type tabs and a search button", async () => {
+    await page.viewport(390, 844);
+    const onOpen = vi.fn();
+    const screen = await render(wrap(<ArtifactsHome onOpen={onOpen} />));
+    await expect.element(screen.getByText("2 artifacts")).toBeVisible();
+    await screen.getByRole("radio", { name: "Docs" }).click();
+    expect(screen.getByText("Q4 store refunds").query()).toBeNull();
+    await screen.getByRole("button", { name: "Search artifacts" }).click();
+    await screen.getByRole("textbox", { name: "Search artifacts" }).fill("nothing like this");
+    await expect.element(screen.getByText("No artifacts match")).toBeVisible();
+    await page.viewport(1440, 900);
   });
 });

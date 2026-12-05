@@ -1,8 +1,10 @@
 """Dashboard images: upload, registry and per-request serving (ADR-001, P2 part 3).
 
-An editor uploads a PNG, JPEG or WebP picture for an image item or a page
-background. The type comes from the bytes, never from the file name or the
-browser's claim, and SVG or anything else is refused. The bytes go to the
+An editor uploads a PNG, JPEG, WebP or SVG picture of up to 5 MB for an image
+item or a page background. The type comes from the bytes, never from the file
+name or the browser's claim, and anything else is refused. An SVG drawing is
+never kept as sent: it is rebuilt from an allowlist (``svg_sanitize``) and the
+rebuilt bytes are what is stored, digested and served. The bytes go to the
 dashboard workspace's storage area through the workspace storage owner, under
 ``.viz-assets/``, before the registry row commits (0064); a failed commit
 removes them, and an unknown outcome leaves them for the reconciler, which
@@ -27,6 +29,7 @@ from app.core.metadata_db import MetadataOutcomeUnknown
 from app.modules.workspaces.spaces import PERSONAL, namespace_of_space
 
 from .document_service import document_transaction
+from .svg_sanitize import SvgRefused, is_svg, sanitize_svg
 
 logger = logging.getLogger(__name__)
 
@@ -37,12 +40,14 @@ def _storage() -> Any:
 
     return workspace_service
 
-MAX_BYTES = 2 * 1024 * 1024
+MAX_BYTES = 5 * 1024 * 1024
+#: The limit in the people's words, for refusals.
+LIMIT_WORDS = "5 MB"
 MAX_SIDE = 8192
 MAX_PIXELS = 40_000_000
 FOLDER = ".viz-assets"
 
-MediaType = Literal["image/png", "image/jpeg", "image/webp"]
+MediaType = Literal["image/png", "image/jpeg", "image/webp", "image/svg+xml"]
 
 
 @dataclass(frozen=True)
@@ -59,7 +64,7 @@ class ImageRefused(NovaException):
         super().__init__(message, status_code=status_code)
 
 
-_WRONG_TYPE = "Use a PNG, JPEG or WebP picture. Other files, including SVG, are not accepted."
+_WRONG_TYPE = "Use a PNG, JPEG, WebP or SVG picture. Other files are not accepted."
 
 
 def _png(data: bytes) -> tuple[int, int]:
@@ -117,7 +122,7 @@ def inspect_image(data: bytes) -> Picture:
     if not data:
         raise ImageRefused("The file is empty", status_code=422)
     if len(data) > MAX_BYTES:
-        raise ImageRefused("Pictures can be up to 2 MB", status_code=413)
+        raise ImageRefused(f"Pictures can be up to {LIMIT_WORDS}", status_code=413)
     media_type: MediaType
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         media_type, (width, height) = "image/png", _png(data)
@@ -132,6 +137,28 @@ def inspect_image(data: bytes) -> Picture:
             f"Pictures can be up to {MAX_SIDE} × {MAX_SIDE} pixels and 40 megapixels",
             status_code=422)
     return Picture(media_type, width, height, len(data), hashlib.sha256(data).hexdigest())
+
+
+def prepare_image(data: bytes) -> tuple[Picture, bytes]:
+    """The bytes to keep and what they are: a raster as sent, an SVG rebuilt from the allowlist."""
+    if not is_svg(data):
+        return inspect_image(data), data
+    if len(data) > MAX_BYTES:
+        raise ImageRefused(f"Pictures can be up to {LIMIT_WORDS}", status_code=413)
+    try:
+        drawing = sanitize_svg(data)
+    except SvgRefused as refused:
+        raise ImageRefused(str(refused), status_code=422) from None
+    width, height = drawing.width, drawing.height
+    if not (1 <= width <= MAX_SIDE and 1 <= height <= MAX_SIDE):
+        raise ImageRefused(f"Pictures can be up to {MAX_SIDE} × {MAX_SIDE} pixels", status_code=422)
+    return (Picture("image/svg+xml", width, height, len(drawing.data),
+                    hashlib.sha256(drawing.data).hexdigest()), drawing.data)
+
+
+def stored_type(data: bytes) -> str:
+    """The type of bytes already kept; an SVG is only ever kept rebuilt, so its start tells."""
+    return "image/svg+xml" if is_svg(data) else inspect_image(data).media_type
 
 
 def public(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -150,7 +177,7 @@ async def _discard(key: str) -> None:
 
 class NativeAssetService:
     async def upload(self, user: Mapping[str, Any], dashboard: UUID, data: bytes) -> dict[str, Any]:
-        picture = inspect_image(data)
+        picture, data = prepare_image(data)
         async with document_transaction(
             user, action="UPLOAD_IMAGE", identity=dashboard, read_only=True,
         ) as repository:
@@ -187,7 +214,7 @@ class NativeAssetService:
             raise
         if (len(data) != row["size_bytes"]
                 or hashlib.sha256(data).hexdigest() != row["content_sha256"]
-                or inspect_image(data).media_type != row["media_type"]):
+                or stored_type(data) != row["media_type"]):
             raise NovaException("This image's stored copy is damaged", status_code=502)
         return data, str(row["media_type"])
 

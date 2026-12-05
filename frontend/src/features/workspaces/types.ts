@@ -1,3 +1,5 @@
+import type { QueryStatistics } from "./query-progress";
+
 export type WorkspaceEntry = {
   id: string;
   name: string;
@@ -5,6 +7,8 @@ export type WorkspaceEntry = {
   path: string;
   entry_type: "file" | "folder";
   size_bytes: number;
+  /** When the file was last saved, by anyone. */
+  updated_at?: string | null;
 };
 
 export type WorkspaceTreeResponse = {
@@ -13,6 +17,8 @@ export type WorkspaceTreeResponse = {
   space?: import("./explorer/api").WorkspaceSpace;
   entries: WorkspaceEntry[];
   open_tabs: string[];
+  /** Open tabs the person pinned; absent from servers before pinning was saved. */
+  pinned_tabs?: string[];
   active_tab: string | null;
   sidebar_collapsed: boolean;
   /** Added with the Stage B assistant field; absent until that lands. */
@@ -59,8 +65,12 @@ export type QueryResponse = {
   nova_ms?: number | null;
   engine_roundtrip_ms?: number | null;
   fetch_ms?: number | null;
+  /** Of the engine round trip, the wait for a place in the workload pool; absent when not reported. */
+  queue_ms?: number | null;
   nova_execution_id?: string | null;
   engine_query_ids?: string[];
+  /** Engine counters for the run (Nova engine only); absent elsewhere. */
+  statistics?: QueryStatistics | null;
   original_sql: string;
   executed_sql: string;
   warnings: string[];
@@ -134,6 +144,34 @@ export type FileVersion = {
   version: number;
   size_bytes: number;
   etag: string | null;
+  created_at: string | null;
+  /** Who saved the change that replaced this content, and the role active then. */
+  edited_by?: string | null;
+  edited_role?: string | null;
+  /** The editor's preferred name (members of the workspace only). */
+  edited_by_name?: string | null;
+  /** "astro" when the save accepted an Astro suggestion. */
+  edit_source?: "person" | "astro";
+};
+
+/** Something that happened in a workspace besides a content save (frame 02g). */
+export type WorkspaceEvent = {
+  id: number;
+  entry_id: string | null;
+  event_type: "created" | "renamed" | "moved" | "deleted" | "shared" | "access" | "unshared";
+  actor: string;
+  actor_name?: string | null;
+  actor_role?: string | null;
+  detail: {
+    name?: string;
+    path?: string;
+    type?: string;
+    from?: string;
+    from_path?: string;
+    kind?: "role" | "user";
+    principal?: string;
+    permission?: "view" | "edit";
+  };
   created_at: string | null;
 };
 

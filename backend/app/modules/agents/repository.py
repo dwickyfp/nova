@@ -540,6 +540,11 @@ class AgentRepository:
         return [_agent_record(row) for row in sorted(
             rows, key=lambda row: (_iso(row["updated_at"]), row["agent_id"]), reverse=True)]
 
+    async def question_counts(self, agent_ids: list[str]) -> dict[str, int]:
+        """How many questions the caller asked each agent (Home pin captions)."""
+        async with agent_metadata(read_only=True) as store:
+            return await store.question_counts(agent_ids)
+
     async def get_agent(self, agent_id: str, *, owner_name: str) -> dict | None:
         async with agent_metadata(read_only=True) as store:
             row = await store.get_agent(agent_id)

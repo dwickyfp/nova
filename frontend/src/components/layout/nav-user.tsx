@@ -60,7 +60,10 @@ export function UserAvatar({
  * The account card at the bottom of the sidebar and its menu (frame 82):
  * the active role with Switch role, Appearance, Docs, Settings and Sign out.
  */
-export function NavUser({ user }: NavUserProps) {
+export function NavUser({ user, large = false }: NavUserProps & {
+  /** The tablet's labelled rail (T3) shows a 32 px avatar. */
+  large?: boolean
+}) {
   const { isMobile, state, setOpenMobile } = useSidebar()
   const [open, setOpen] = useDialogState()
   const [infoOpen, setInfoOpen] = useDialogState()
@@ -77,9 +80,12 @@ export function NavUser({ user }: NavUserProps) {
             <button
               type='button'
               aria-label={`Account: ${username}, role ${activeRole}`}
-              className='flex size-6 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none'
+              className={cn(
+                'flex items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
+                large ? 'size-8' : 'size-6'
+              )}
             >
-              <UserAvatar name={username} />
+              <UserAvatar name={username} className={large ? 'size-8' : undefined} />
             </button>
           ) : (
             <button

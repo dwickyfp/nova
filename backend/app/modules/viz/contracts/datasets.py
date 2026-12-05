@@ -79,6 +79,14 @@ class DatasetField(Contract):
     timezone: str | None = Field(default=None, max_length=64)
     unit: str | None = Field(default=None, max_length=64)
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    #: What a dimension names, for its icon in field lists (D4). Optional and
+    #: additive within dataset schema 2: absent, the browser infers it from the
+    #: field's type and name, and a field without it stores exactly as before.
+    semantic: (
+        Literal["city", "region", "country", "store", "person", "product", "date"] | None
+    ) = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
 
 
 class Metric(Contract):

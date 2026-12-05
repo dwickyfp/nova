@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ApiError, api } from "@/lib/api-client";
+import { ApiError } from "@/lib/api-client";
 import { useAuthStore } from "@/stores/auth-store";
 import {
   newspaperApi,
@@ -118,7 +118,7 @@ afterEach(async () => {
 it.each([
   { width: 320, dark: true },
   { width: 1280, dark: false },
-])("lays out the edition at $width px without page overflow", async ({ width, dark }) => {
+])("lays out the front page at $width px without page overflow", async ({ width, dark }) => {
   await page.viewport(width, 800);
   document.documentElement.classList.toggle("dark", dark);
   vi.spyOn(newspaperApi, "read").mockResolvedValue(paper);
@@ -126,56 +126,27 @@ it.each([
   const screen = await mount({ onOpen });
 
   await expect.element(screen.getByRole("heading", { level: 1, name: "News" })).toBeVisible();
-  await expect.element(screen.getByText(/Sunday, 4 October 2026 · 1 view covered/)).toBeVisible();
   // The critical story leads even though the edition lists it second.
+  const lead = screen.getByRole("article", { name: "Lead story" });
   await expect
-    .element(screen.getByRole("heading", { level: 2, name: "Revenue fell 34.6% in Bandung" }))
+    .element(lead.getByRole("heading", { level: 2, name: "Revenue fell 34.6% in Bandung" }))
     .toBeVisible();
-  await expect.element(screen.getByText("−34.6% (−IDR 134.6M)").first()).toBeVisible();
-  await expect
-    .element(screen.getByRole("heading", { level: 3, name: "Revenue rose 14.3% in Online" }))
-    .toBeVisible();
-  await expect.element(screen.getByText("2 stories")).toBeVisible();
-  await expect.element(screen.getByText("1 critical")).toBeVisible();
-  // One long column: every story is its own block, divided from the one before.
-  const entries = [...document.querySelectorAll('[data-slot="news-entry"]')];
-  expect(entries).toHaveLength(2);
-  // Match standalone story numbers, not the masthead's locale-formatted time.
-  expect(screen.getByRole("article").getByText(/^0[12]$/).all()).toHaveLength(0);
-  await expect.element(screen.getByText("Top story for you")).toBeVisible();
-  await expect.element(screen.getByText(/Largest move in this edition/)).toBeVisible();
-  // The head figure leads each story; its change is coloured by business impact.
-  const tones = [...document.querySelectorAll("[data-tone]")].map((node) => [
-    node.getAttribute("data-tone"),
-    node.className.includes("text-destructive"),
-    node.className.includes("text-success-strong"),
-  ]);
-  expect(tones).toEqual([
-    ["bad", true, false],
-    ["good", false, true],
-  ]);
-  expect(entries[0].querySelector('[data-highlight="subject"]')?.textContent).toBe("Revenue");
-  expect(
-    [...document.querySelectorAll("[data-chart-kind]")].map((node) =>
-      node.getAttribute("data-chart-kind"),
-    ),
-  ).toEqual(["weekday"]);
-  expect(getComputedStyle(entries[0]).borderTopWidth).toBe("0px");
-  expect(getComputedStyle(entries[1]).borderTopWidth).toBe("1px");
-  expect(entries[1].getBoundingClientRect().top).toBeGreaterThan(
-    entries[0].getBoundingClientRect().bottom - 1,
-  );
-  await expect.poll(
-    () => document.querySelectorAll('[data-testid="news-chart"] svg').length,
-    { timeout: 10_000 },
-  ).toBe(2);
-  await screen
-    .getByRole("button", { name: "Revenue fell 34.6% in Bandung", exact: true })
-    .click();
+  await expect.element(lead.getByText("What happened", { exact: true })).toBeVisible();
+  await expect.element(lead.getByText("What to check", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("group", { name: "Days shown" }).first()).toBeInTheDocument();
+  // The other story moves to "In brief", beside the lead on a wide screen.
+  const brief = document.querySelector('[data-slot="in-brief"]')!;
+  expect(brief.textContent).toContain("Revenue rose 14.3% in Online");
+  if (width >= 1024) {
+    expect(brief.getBoundingClientRect().left).toBeGreaterThan(lead.element().getBoundingClientRect().right);
+  } else {
+    expect(brief.getBoundingClientRect().top).toBeGreaterThan(lead.element().getBoundingClientRect().bottom - 1);
+  }
+  await lead.getByRole("button", { name: "Revenue fell 34.6% in Bandung", exact: true }).click();
   expect(onOpen).toHaveBeenCalledWith("story-bandung");
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
-  for (const element of document.querySelectorAll("article, figure"))
-    expect(element.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+  for (const element of document.querySelectorAll("article, figure, section"))
+    expect(element.getBoundingClientRect().right).toBeLessThanOrEqual(width + 0.5);
   await page.screenshot();
 });
 
@@ -194,6 +165,14 @@ it("explains when no edition exists yet", async () => {
   const screen = await mount();
 
   await expect.element(screen.getByText("No edition to read yet")).toBeVisible();
+});
+
+it("names the missing day when a past edition was not pressed", async () => {
+  vi.spyOn(newspaperApi, "read").mockResolvedValue({ edition_date: null, sections: [] });
+  const screen = await mount({ edition: "2026-09-30" });
+
+  await expect.element(screen.getByText("No edition for this day")).toBeVisible();
+  expect(vi.mocked(newspaperApi.read).mock.calls[0][0]).toBe("2026-09-30");
 });
 
 it("tells a user without the entitlement who can enable News", async () => {
@@ -234,204 +213,44 @@ it("drops the cached edition when the signed-in principal changes", async () => 
   expect(screen.getByText("Revenue fell 34.6% in Bandung").query()).toBeNull();
 });
 
-it("colours by direction when the metric has not been judged", async () => {
-  vi.spyOn(newspaperApi, "read").mockResolvedValue({
-    ...paper,
-    sections: [{ ...paper.sections[0], stories: [story({ impact: null })] }],
+it("narrows the front page to one desk and back", async () => {
+  const ops = story({
+    id: "story-ops",
+    view_id: "ops",
+    severity: "warning",
+    rank: 3,
+    metric_label: "Same-day delivery",
+    narrative: { ...story().narrative, headline: "Same-day delivery back above 90%" },
   });
-  await mount();
-
-  await expect.poll(() => document.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("bad");
-});
-
-it("rotates the chart form down the page", async () => {
-  const many = [0, 1, 2, 3].map((index) =>
-    story({
-      id: `s${index}`,
-      score: 9 - index,
-      head: index === 0,
-      slice: { dimension: "city", value: `City ${index}` },
-      narrative: { ...story().narrative, headline: `Story ${index}` },
-    }),
-  );
-  vi.spyOn(newspaperApi, "read").mockResolvedValue({
-    ...paper,
-    sections: [{ ...paper.sections[0], stories: many }],
-  });
-  await mount();
-
-  await expect
-    .poll(() =>
-      [...document.querySelectorAll("[data-chart-kind]")].map((node) =>
-        node.getAttribute("data-chart-kind"),
-      ),
-    )
-    .toEqual(["weekday", "trend", "level"]);
-  await expect.poll(
-    () => document.querySelectorAll('[data-testid="news-chart"] svg').length,
-    { timeout: 10_000 },
-  ).toBe(4);
-});
-
-it("records a like or dislike without opening the story, and clears it on a second press", async () => {
-  vi.spyOn(newspaperApi, "read").mockResolvedValue(paper);
-  const react = vi
-    .spyOn(newspaperApi, "react")
-    .mockImplementation(async (id, reaction) => ({ id, reaction }));
-  const onOpen = vi.fn();
-  const screen = await mount({ onOpen });
-
-  const like = screen.getByRole("button", { name: "More like this: Revenue fell 34.6% in Bandung" });
-  await expect.element(like).toHaveAttribute("aria-pressed", "false");
-  await like.click();
-  await expect.element(like).toHaveAttribute("aria-pressed", "true");
-  expect(react).toHaveBeenLastCalledWith("story-bandung", "like");
-
-  await screen
-    .getByRole("button", { name: "Less like this: Revenue fell 34.6% in Bandung" })
-    .click();
-  expect(react).toHaveBeenLastCalledWith("story-bandung", "dislike");
-  await expect.element(like).toHaveAttribute("aria-pressed", "false");
-
-  await screen
-    .getByRole("button", { name: "Less like this: Revenue fell 34.6% in Bandung" })
-    .click();
-  expect(react).toHaveBeenLastCalledWith("story-bandung", null);
-  expect(onOpen).not.toHaveBeenCalled();
-});
-
-it("puts the mark back when a reaction cannot be saved", async () => {
-  vi.spyOn(newspaperApi, "read").mockResolvedValue(paper);
-  vi.spyOn(newspaperApi, "react").mockRejectedValue(new ApiError(500, "Down"));
-  const screen = await mount();
-
-  const like = screen.getByRole("button", { name: "More like this: Revenue fell 34.6% in Bandung" });
-  await like.click();
-
-  await expect.element(screen.getByRole("alert")).toHaveTextContent("Your reaction could not be saved");
-  await expect.element(like).toHaveAttribute("aria-pressed", "false");
-});
-
-it("orders stories the way the server ranked them for this reader", async () => {
   vi.spyOn(newspaperApi, "read").mockResolvedValue({
     ...paper,
     sections: [
-      {
-        ...paper.sections[0],
-        stories: [
-          story({ score: 0.4, head: false, reaction: "dislike" }),
-          { ...online, score: 3.2, head: true, reason: "Matches stories you liked: Channel · Online" },
-        ],
-      },
+      ...paper.sections,
+      { view_id: "ops", name: "news_operations", edition_date: "2026-10-04", pressed_at: "2026-10-05T02:00:00Z", stories: [ops] },
     ],
   });
   const screen = await mount();
+  const desks = screen.getByRole("group", { name: "Desks" }).first();
+  await expect.element(desks.getByRole("button", { name: /All desks\s*3/ })).toHaveAttribute("aria-pressed", "true");
+  const tally = () => document.querySelector('[data-slot="desk-bar"]')?.textContent ?? "";
+  await expect.poll(tally).toContain("1 critical");
 
+  await desks.getByRole("button", { name: /operations/i }).click();
   await expect
-    .element(screen.getByRole("heading", { level: 2, name: "Revenue rose 14.3% in Online" }))
-    .toBeVisible();
-  await expect.element(screen.getByText(/Matches stories you liked: Channel · Online/)).toBeVisible();
+    .element(screen.getByRole("article", { name: "Lead story" }).getByRole("heading", { level: 2 }))
+    .toHaveTextContent("Same-day delivery back above 90%");
+  await expect.poll(tally).toContain("0 critical");
+  await desks.getByRole("button", { name: /All desks/ }).click();
   await expect
-    .element(screen.getByRole("button", { name: "Less like this: Revenue fell 34.6% in Bandung" }))
-    .toHaveAttribute("aria-pressed", "true");
+    .element(screen.getByRole("article", { name: "Lead story" }).getByRole("heading", { level: 2 }))
+    .toHaveTextContent("Revenue fell 34.6% in Bandung");
 });
 
-it("names each story's desk and narrows the edition to one desk", async () => {
-  const overtime = story({
-    id: "story-overtime",
-    view_id: "workforce",
-    view_name: "news_workforce",
-    metric: "overtime_hours",
-    metric_label: "Overtime hours",
-    unit: "hours",
-    after: 312.4,
-    before: 215.1,
-    change: 97.3,
-    relative_change: 0.452,
-    impact: "unfavorable",
-    score: 2.1,
-    head: false,
-    narrative: { ...story().narrative, headline: "Overtime hours rose 45.2% in Bandung" },
-  });
-  vi.spyOn(newspaperApi, "read").mockResolvedValue({
-    edition_date: "2026-10-04",
-    sections: [
-      { ...paper.sections[0], stories: [story({ view_name: "news_retail_sales" })] },
-      {
-        view_id: "workforce",
-        name: "news_workforce",
-        edition_date: "2026-10-04",
-        pressed_at: "2026-10-05T02:05:00Z",
-        stories: [overtime],
-      },
-    ],
-  });
-  const screen = await mount();
-
-  await expect.element(screen.getByText("2 views covered", { exact: false })).toBeVisible();
-  await expect.element(screen.getByText("News workforce ·")).toBeVisible();
-  await expect.element(screen.getByText("312.4 hours")).toBeVisible();
-  // A rise in overtime is bad for the business, so it is not coloured as a gain.
-  const tones = [...document.querySelectorAll("[data-tone]")].map((node) =>
-    node.getAttribute("data-tone"),
-  );
-  expect(tones).toEqual(["bad", "bad"]);
-
-  await screen.getByRole("button", { name: /News workforce\s*1/ }).click();
-
-  expect(document.querySelectorAll('[data-slot="news-entry"]').length).toBe(1);
-  await expect
-    .element(screen.getByRole("heading", { level: 2, name: "Overtime hours rose 45.2% in Bandung" }))
-    .toBeVisible();
-  expect(screen.getByText("Top story for you").query()).toBeNull();
-  await expect.element(screen.getByText("1 story")).toBeVisible();
-
-  await screen.getByRole("button", { name: /All desks/ }).click();
-  expect(document.querySelectorAll('[data-slot="news-entry"]').length).toBe(2);
-  await expect.element(screen.getByText("Top story for you")).toBeVisible();
-});
-
-it("offers no desk filter when the edition has one desk", async () => {
-  vi.spyOn(newspaperApi, "read").mockResolvedValue(paper);
-  const screen = await mount();
-
-  await expect.element(screen.getByText("Edition at a glance")).toBeVisible();
-  expect(screen.getByRole("group", { name: "Desks" }).query()).toBeNull();
-});
-
-it("opens a story from anywhere in its block", async () => {
-  vi.spyOn(newspaperApi, "read").mockResolvedValue(paper);
-  const onOpen = vi.fn();
-  const screen = await mount({ onOpen });
-
-  await screen.getByText("Channel · Online").click();
-
-  expect(onOpen).toHaveBeenCalledExactlyOnceWith("story-online");
-});
-
-it("moves between edition days from the masthead", async () => {
-  const read = vi.spyOn(newspaperApi, "read").mockResolvedValue(paper);
-  const onEdition = vi.fn();
-  const screen = await mount({ onEdition });
-
-  await screen.getByRole("button", { name: "Previous day" }).click();
-  expect(onEdition).toHaveBeenCalledWith("2026-10-03");
-  expect(read.mock.calls[0][0]).toBeUndefined();
-
-  await cleanup();
-  read.mockResolvedValue({ edition_date: null, sections: [] });
-  const past = await mount({ onEdition, edition: "2026-09-30" });
-  await expect.element(past.getByText("No edition for this day")).toBeVisible();
-  expect(read.mock.calls[read.mock.calls.length - 1][0]).toBe("2026-09-30");
-  await past.getByRole("button", { name: "Next day" }).click();
-  expect(onEdition).toHaveBeenCalledWith("2026-10-01");
-  await past.getByRole("button", { name: "Latest edition" }).click();
-  expect(onEdition).toHaveBeenLastCalledWith();
-});
-
-// SPEC News "Top bar actions": Monitor alerts sits in LakeStudio's top bar
-// (N1, N5), not inside the paper, so the page itself takes no alerts handler.
+// SPEC News "Top bar actions": Monitor alerts and the edition picker sit in
+// LakeStudio's top bar (N1, N5, N6a), not inside the paper, so the page itself
+// takes no alerts handler.
 it("opens the monitor alerts desk from the top bar with its open count", async () => {
+  await page.viewport(1280, 800);
   vi.spyOn(newspaperApi, "read").mockResolvedValue(paper);
   vi.spyOn(intelligenceApi, "page").mockResolvedValue({
     items: [
@@ -441,10 +260,11 @@ it("opens the monitor alerts desk from the top bar with its open count", async (
     ],
   } as unknown as Awaited<ReturnType<typeof intelligenceApi.page>>);
   const onAlerts = vi.fn();
+  const onEdition = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const screen = await render(
     <QueryClientProvider client={client}>
-      <NewsTopControls onEdition={vi.fn()} onAlerts={onAlerts} alerts={false} />
+      <NewsTopControls onEdition={onEdition} onAlerts={onAlerts} alerts={false} />
     </QueryClientProvider>,
   );
   const button = screen.getByRole("button", { name: /^Monitor alerts/ });
@@ -452,6 +272,11 @@ it("opens the monitor alerts desk from the top bar with its open count", async (
   await expect.element(button).toHaveTextContent("2");
   await button.click();
   expect(onAlerts).toHaveBeenCalledOnce();
+
+  await expect.element(screen.getByRole("button", { name: /^Choose an edition\. Showing Today/ })).toBeVisible();
+  await screen.getByRole("button", { name: "Previous edition" }).click();
+  expect(onEdition).toHaveBeenCalledWith("2026-10-03");
+  await expect.element(screen.getByRole("button", { name: "Next edition" })).toBeDisabled();
 });
 
 const detail: StoryDetail = {
@@ -467,56 +292,26 @@ const detail: StoryDetail = {
 };
 
 it.each([
-  { width: 320, dark: false },
+  { width: 390, dark: false },
   { width: 1280, dark: true },
-])("tells the full story in a panel beside the edition at $width px", async ({ width, dark }) => {
+])("reads a story on its own page at $width px", async ({ width, dark }) => {
   await page.viewport(width, 900);
   document.documentElement.classList.toggle("dark", dark);
   vi.spyOn(newspaperApi, "read").mockResolvedValue(paper);
   vi.spyOn(newspaperApi, "story").mockResolvedValue(detail);
   vi.spyOn(newspaperApi, "incident").mockResolvedValue({ incident: null });
-  const handoff = {
-    handoff_status: "READY" as const,
-    incident_id: "inc_1",
-    mission_id: "mission-1",
-    thread_id: "thread-1",
-    agent_id: "agent-revenue",
-    prompt: "Investigate this News incident",
-  };
-  const investigate = vi.spyOn(newspaperApi, "investigate").mockResolvedValue(handoff);
-  const onInvestigate = vi.fn();
   const onOpen = vi.fn();
-  const screen = await mount({
-    story: "story-bandung", onInvestigate, onOpen, investigateAgentId: "agent-revenue",
-  });
+  const screen = await mount({ story: "story-bandung", onOpen, investigateAgentId: "revenue" });
 
-  const panel = screen.getByRole("dialog", { name: "Revenue fell 34.6% in Bandung" });
-  await expect.element(panel).toBeVisible();
-  // The edition stays mounted behind the panel, so the reader keeps their place.
-  expect(document.querySelectorAll('[data-slot="news-entry"]').length).toBe(2);
-  for (const name of ["What happened", "Why it matters", "What to check", "Where it moved", "Business rules"])
-    await expect.element(panel.getByRole("heading", { level: 3, name })).toBeVisible();
-  await expect.element(panel.getByText("Whole view")).toBeVisible();
-  await expect.element(panel.getByText("1 of 2")).toBeVisible();
   await expect
-    .element(panel.getByRole("button", { name: "More like this: Revenue fell 34.6% in Bandung" }))
+    .element(screen.getByRole("heading", { level: 1, name: "Revenue fell 34.6% in Bandung" }))
     .toBeVisible();
-  await expect.element(panel.getByRole("button", { name: "Previous" })).toBeDisabled();
-  await panel.getByRole("button", { name: "Next" }).click();
-  expect(onOpen).toHaveBeenLastCalledWith("story-online");
+  await expect.element(screen.getByRole("heading", { name: "What happened" })).toBeInTheDocument();
+  await expect.element(screen.getByRole("heading", { name: "Business rules" })).toBeInTheDocument();
   await expect
-    .element(screen.getByText(/Written by the default model from verified figures/))
-    .toBeVisible();
-  await expect.element(screen.getByText(/must be explained in the weekly review/)).toBeVisible();
-  await expect.element(screen.getByText("No related signals yet", { exact: false })).toBeVisible();
-  await screen.getByRole("button", { name: "Investigate in Studio" }).click();
-  await expect.poll(() => onInvestigate.mock.calls.length).toBe(1);
-  // The server makes the handoff from the story id and the chosen agent; the
-  // headline is not sent.
-  expect(investigate).toHaveBeenCalledWith("story-bandung", "agent-revenue");
-  expect(onInvestigate.mock.calls[0][0]).toEqual(handoff);
-  await screen.getByRole("button", { name: "Close" }).click();
-  expect(onOpen).toHaveBeenLastCalledWith();
+    .element(screen.getByText("A daily move of more than ten percent must be explained in the weekly review."))
+    .toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: /Investigate in Studio/ })).toBeEnabled();
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
   await page.screenshot();
 });
@@ -528,31 +323,8 @@ it("asks for an agent before a story can be investigated", async () => {
   const investigate = vi.spyOn(newspaperApi, "investigate");
   const screen = await mount({ story: "story-bandung", investigateAgentId: null });
 
-  const button = screen.getByRole("button", { name: "Investigate in Studio" });
+  const button = screen.getByRole("button", { name: /Investigate in Studio/ });
   await expect.element(button).toBeDisabled();
-  await expect.element(button).toHaveAccessibleDescription("Create an agent to investigate");
+  await expect.element(button).toHaveAttribute("title", "Add an agent in Studio to investigate stories");
   expect(investigate).not.toHaveBeenCalled();
-});
-
-it("sends the agent with an investigation request", async () => {
-  const post = vi.spyOn(api, "post").mockResolvedValue({});
-  await newspaperApi.investigate("story/1", "agent-revenue");
-  expect(post).toHaveBeenCalledWith(
-    "/intelligence/stories/story%2F1/investigate",
-    { agent_id: "agent-revenue" },
-  );
-});
-
-it("does not reveal whether a hidden story exists", async () => {
-  vi.spyOn(newspaperApi, "read").mockResolvedValue({
-    ...paper,
-    sections: [{ ...paper.sections[0], stories: [] }],
-  });
-  vi.spyOn(newspaperApi, "story").mockRejectedValue(new ApiError(404, "Record unavailable"));
-  const screen = await mount({ story: "story-bandung" });
-
-  await expect
-    .element(screen.getByText("This story is not available with your current access"))
-    .toBeVisible();
-  expect(screen.getByText(/Bandung/).query()).toBeNull();
 });

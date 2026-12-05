@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent } from "react";
 import { Check, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { HitlActions } from "./form-request";
 import type { HitlBodyProps } from "./registry";
 import type { ChoiceRequest } from "./types";
 
@@ -10,7 +11,7 @@ import type { ChoiceRequest } from "./types";
  * variants). The cards are a radio group: arrows move, Space or a click picks,
  * and Continue sends the pick.
  */
-export function ChoiceBody({ request, submit, busy, titleId }: HitlBodyProps<ChoiceRequest>) {
+export function ChoiceBody({ request, submit, busy, titleId, onSkip }: HitlBodyProps<ChoiceRequest>) {
   const [picked, setPicked] = useState<string | null>(
     () => request.options.find((option) => option.recommended)?.id ?? null,
   );
@@ -39,7 +40,7 @@ export function ChoiceBody({ request, submit, busy, titleId }: HitlBodyProps<Cho
   };
 
   return (
-    <div className="mt-3">
+    <div>
       <div role="radiogroup" aria-labelledby={titleId} className="grid gap-2 sm:grid-cols-2">
         {request.options.map((option, index) => {
           const selected = option.id === picked;
@@ -93,10 +94,14 @@ export function ChoiceBody({ request, submit, busy, titleId }: HitlBodyProps<Cho
           );
         })}
       </div>
-      <Button type="button" size="sm" className="mt-3" disabled={busy || !picked} onClick={() => void send()}>
-        {sending ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin" /> : null}
-        Continue with this option
-      </Button>
+      <div className="mt-3">
+        <HitlActions onSkip={onSkip} busy={busy}>
+          <Button type="button" size="sm" disabled={busy || !picked} onClick={() => void send()}>
+            {sending ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin" /> : null}
+            Continue with this option
+          </Button>
+        </HitlActions>
+      </div>
     </div>
   );
 }

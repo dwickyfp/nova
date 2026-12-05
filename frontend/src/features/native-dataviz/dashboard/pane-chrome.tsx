@@ -22,7 +22,7 @@ export function PaneGroup({ title, right, children, defaultOpen = true }: {
 }) {
   const [open, setOpen] = useState(defaultOpen)
   const Chevron = open ? ChevronDown : ChevronRight
-  return <section aria-label={title} className='flex flex-col gap-2 border-b border-divider px-3.5 pt-2.5 pb-3'>
+  return <section aria-label={title} className='group/pane flex flex-col gap-2 border-b border-divider px-3.5 pt-2.5 pb-3'>
     <div className='flex items-center gap-1.5'>
       <button type='button' aria-expanded={open} onClick={() => setOpen(!open)}
         className='flex min-w-0 flex-1 items-center gap-1.5 rounded-xs text-start outline-none focus-visible:ring-2 focus-visible:ring-ring'>

@@ -11,6 +11,8 @@ export function assistantCollapsedToPersist(open: boolean): boolean {
 export const ASSISTANT_MIN_WIDTH = 320;
 export const ASSISTANT_MAX_WIDTH = 720;
 export const ASSISTANT_DEFAULT_WIDTH = 352;
+/** Beside a SQL file under review (frame 02b), a narrower default that leaves the diff room. */
+export const ASSISTANT_FILE_REVIEW_WIDTH = 300;
 
 export function clampAssistantWidth(width: number): number {
   if (!Number.isFinite(width)) return ASSISTANT_DEFAULT_WIDTH;

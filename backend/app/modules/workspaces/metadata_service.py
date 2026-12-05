@@ -248,17 +248,22 @@ class WorkspaceMetadataService:
 
     async def update_file(
         self, namespace: str, entry_id: str, content: str, *,
-        expected_revision: int | None = None,
+        expected_revision: int | None = None, source: str = "person",
     ) -> dict[str, Any]:
+        if source not in ("person", "astro"):
+            raise StorageError("Unknown edit source", status_code=400)
         entry = await self._entry(namespace, entry_id)
         if entry["entry_type"] != "file":
             raise StorageError("Only files have content", status_code=400)
         if expected_revision is not None and entry["metadata_revision"] != expected_revision:
             raise StorageError(_CHANGED, status_code=409)
-        return await self._save(namespace, entry, content.encode("utf-8"), snapshot=True)
+        return await self._save(
+            namespace, entry, content.encode("utf-8"), snapshot=True, source=source,
+        )
 
     async def _save(
         self, namespace: str, entry: dict[str, Any], data: bytes, *, snapshot: bool,
+        source: str = "person",
     ) -> dict[str, Any]:
         old_key = entry["object_key"]
         try:
@@ -281,6 +286,8 @@ class WorkspaceMetadataService:
                 if keep_old:
                     assert current is not None
                     digest = hashlib.sha256(current).hexdigest()
+                    if source == "astro":
+                        await files.mark_astro_edit()
                     version = await files.reserve_version(
                         namespace, entry["id"], object_key_for=lambda _number: old_key,
                     )
@@ -323,6 +330,50 @@ class WorkspaceMetadataService:
         except (MetadataPermissionDenied, ValueError) as error:
             raise _translate(error) from None
 
+    async def move_file_to(
+        self, namespace: str, entry_id: str, target_namespace: str, parent_path: str = "",
+    ) -> dict[str, Any]:
+        """Move a file into another workspace under a new entry id.
+
+        The content is copied into the target's storage first. One metadata
+        transaction then creates the target entry and retires the source, so the
+        caller's row-level rights are checked on both workspaces at commit and a
+        failure leaves the source untouched. Earlier versions stay with the retired
+        source; the moved file starts its own history.
+        """
+        if target_namespace == namespace:
+            raise StorageError("The file is already in this workspace", status_code=400)
+        entry, data = await self.read_entry_bytes(namespace, entry_id)
+        key, etag = await self._write(target_namespace, uuid4().hex, data)
+        try:
+            async with self._transaction() as files:
+                moved = await files.insert_entry(
+                    target_namespace, parent_path=parent_path, name=entry["name"],
+                    entry_type="file", object_key=key, size_bytes=len(data), etag=etag,
+                    content_sha256=hashlib.sha256(data).hexdigest(),
+                )
+                retired = await files.delete(
+                    namespace, entry_id, expected_revision=entry["metadata_revision"],
+                )
+                await self._record(
+                    "move_to_workspace", "workspace_file", f"{entry['path']} -> {moved['path']}",
+                )
+        except MetadataOutcomeUnknown:
+            raise
+        except MetadataConflict:
+            await self._discard([key])
+            raise StorageError(
+                "A file with this name is already there, or this file changed", status_code=409,
+            ) from None
+        except (MetadataPermissionDenied, ValueError) as error:
+            await self._discard([key])
+            raise _translate(error) from None
+        except BaseException:
+            await self._discard([key])
+            raise
+        await self._discard(retired)
+        return moved
+
     async def delete_entry(self, namespace: str, entry_id: str) -> None:
         entry = await self._entry(namespace, entry_id)
         try:
@@ -334,6 +385,12 @@ class WorkspaceMetadataService:
         except (MetadataConflict, MetadataPermissionDenied, ValueError) as error:
             raise _translate(error) from None
         await self._discard(keys)
+
+    async def list_events(
+        self, namespace: str, *, entry_id: str | None = None, limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        async with self._transaction(read_only=True) as files:
+            return await files.events(namespace, entry_id=entry_id, limit=limit)
 
     async def list_file_versions(
         self, namespace: str, entry_id: str, limit: int = 100,

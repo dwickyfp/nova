@@ -26,6 +26,11 @@ export type AssistantComposerProps = {
   onRemoveAttachment?: (id: string) => void;
   /** Placeholder naming what Astro is looking at. */
   placeholder?: string;
+  /**
+   * 02b: one 34 px row beside a workspace file, with only the message and
+   * Send. Attached queries still show above it.
+   */
+  compact?: boolean;
 };
 
 const chip =
@@ -52,6 +57,7 @@ export function AssistantComposer({
   attachments,
   onRemoveAttachment,
   placeholder = "Ask a question or describe a query",
+  compact,
 }: AssistantComposerProps) {
   const [value, setValue] = useState("");
   const [files, setFiles] = useState<PendingAttachment[]>([]);
@@ -108,6 +114,69 @@ export function AssistantComposer({
     setFileError(null);
     fieldRef.current?.focus();
   };
+
+  if (compact) {
+    return (
+      <div className="flex shrink-0 flex-col gap-1.5 px-3.5 pb-3.5">
+        {attached.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5" aria-label="Attached queries" role="group">
+            {attached.map((attachment) => (
+              <span key={attachment.id} className={chip} title={attachment.sql}>
+                <FileCode aria-hidden="true" className="size-3 shrink-0 text-lake" />
+                <span className="truncate type-caption-medium text-foreground">
+                  {attachment.fileName || "selection"}
+                </span>
+                {onRemoveAttachment ? (
+                  <button
+                    type="button"
+                    className={chipRemove}
+                    aria-label={`Remove ${attachment.fileName || "attached query"}`}
+                    onClick={() => onRemoveAttachment(attachment.id)}
+                  >
+                    <X aria-hidden="true" className="size-[11px]" />
+                  </button>
+                ) : null}
+              </span>
+            ))}
+          </div>
+        ) : null}
+        <div
+          className={cn(
+            "flex min-h-[34px] items-end gap-1.5 rounded-(--radius-menu) border border-input bg-surface ps-2.5 pe-1 py-1 transition-colors",
+            "focus-within:border-lake focus-within:shadow-[0_0_0_0.5px_var(--accent-lake)]",
+            disabled && "opacity-60",
+          )}
+        >
+          <textarea
+            ref={fieldRef}
+            name="assistant-message"
+            rows={1}
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            placeholder={streaming ? "Astro is working. You can still type." : placeholder}
+            aria-label="Message Astro"
+            disabled={disabled || !onSendMessage}
+            className="field-sizing-content max-h-40 min-h-[26px] flex-1 resize-none bg-transparent py-[3px] type-body leading-5 text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                submit();
+              }
+            }}
+          />
+          {streaming ? (
+            <Button type="button" variant="secondary" size="icon-sm" className="shrink-0 max-sm:size-11" onClick={onStop} aria-label="Stop generating">
+              <span aria-hidden="true" className="size-[9px] rounded-[2px] bg-foreground" />
+            </Button>
+          ) : (
+            <Button type="button" variant="secondary" size="icon-sm" className="shrink-0 max-sm:size-11" disabled={!canSend} onClick={submit} aria-label="Send message">
+              <ArrowUp aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     // A1 composer area: padding 6 12 10 12, gap 6; the note sits under it.

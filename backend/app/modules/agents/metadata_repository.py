@@ -208,6 +208,16 @@ class AgentMetadataRepository:
         return await self._all(
             "SELECT * FROM nova_meta.config_agents ORDER BY owner_name,name,agent_id")
 
+    async def question_counts(self, agent_ids: list[str]) -> dict[str, int]:
+        """Runs per agent that the actor may read (row policy: their own runs)."""
+        await self._bound()
+        if not agent_ids:
+            return {}
+        rows = await self._all(
+            "SELECT agent_id,count(*)::int AS questions FROM nova_meta.config_agent_runs "
+            "WHERE agent_id=ANY(%s) GROUP BY agent_id", (agent_ids,))
+        return {str(row["agent_id"]): int(row["questions"]) for row in rows}
+
     async def update_agent(
         self, agent_id: str, changes: dict[str, Any], *, expected_config_revision: str | None,
         snapshots: list[dict[str, Any]] = (),  # type: ignore[assignment]

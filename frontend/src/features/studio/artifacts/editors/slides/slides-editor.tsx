@@ -471,7 +471,7 @@ export function SlidesEditor(props: Props) {
                 onPointerDown={(e) => onElementDown(e, el)}
                 onDoubleClick={() => { if (!readOnly && el.type === "text") setEditingText(el.element_id); }}>
                 <ElementView el={el} scale={s} theme={after.theme} editing={editingText === el.element_id}
-                  onText={(text) => { setEditingText(null); if (text !== el.text) void edits.edit([{ op: "set", path: elPath(el.element_id, "text"), value: text }], target, "Edited text"); }} />
+                  onText={(text) => { setEditingText(null); if (el.type === "text" && text !== el.text) void edits.edit([{ op: "set", path: elPath(el.element_id, "text"), value: text }], target, "Edited text"); }} />
                 {changedIds.has(el.element_id) && !moving.size && <DashedBox x={-1} y={-1} width={r.w * s + 2} height={r.h * s + 2} dash={[4, 3]} />}
               </div>
             );

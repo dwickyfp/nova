@@ -19,7 +19,7 @@ type Verified = { name: string; description: string; checks: Check[] };
 
 export type SkillDraft = ReturnType<typeof useSkillDraft>;
 
-const FRONTMATTER = /^﻿?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n?([\s\S]*)$/;
+const FRONTMATTER = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n?([\s\S]*)$/;
 
 /** Splits SKILL.md into its name, description, other frontmatter lines and instructions. */
 export function splitSkill(document: string) {

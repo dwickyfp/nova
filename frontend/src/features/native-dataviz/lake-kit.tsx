@@ -7,17 +7,21 @@ import { cn } from '@/lib/utils'
  * Segment, Filter chip, Count, Avatar and the editor's small toolbar items.
  */
 
-export type SegmentItem<T extends string> = { value: T; label: string; count?: number }
+/** `short` replaces the label on a phone (M10 "Shared" for "Shared with me"). */
+export type SegmentItem<T extends string> = { value: T; label: string; count?: number; short?: string }
 
 /** SPEC Segmented: a muted 26 px track (radius 7, padding 2, gap 2) with 22 px segments; the active one is white. */
-export function Segmented<T extends string>({ items, value, onChange, label, className, role = 'radiogroup' }: {
+export function Segmented<T extends string>({ items, value, onChange, label, className, role = 'radiogroup', disabled }: {
   items: SegmentItem<T>[]; value: T; onChange: (value: T) => void; label: string; className?: string
+  /** Shown as set but not changeable (D15 interactions in view mode). */
+  disabled?: boolean
   /** `tablist` when the segments switch views (Canvas and Data). */
   role?: 'radiogroup' | 'tablist'
 }) {
   const tabs = role === 'tablist'
   // Tabs and radio groups take one Tab stop; the arrow keys, Home and End move and choose.
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (disabled) return
     const index = items.findIndex(item => item.value === value)
     const last = items.length - 1
     const next = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? (index >= last ? 0 : index + 1)
@@ -32,13 +36,13 @@ export function Segmented<T extends string>({ items, value, onChange, label, cla
     className={cn('inline-flex h-[26px] w-fit max-w-full shrink-0 items-center gap-0.5 overflow-x-auto rounded-(--radius-nav) bg-muted p-0.5 no-scrollbar', className)}>
     {items.map(item => {
       const active = item.value === value
-      return <button key={item.value} type='button' role={tabs ? 'tab' : 'radio'}
+      return <button key={item.value} type='button' role={tabs ? 'tab' : 'radio'} aria-disabled={disabled || undefined}
         aria-checked={tabs ? undefined : active} aria-selected={tabs ? active : undefined}
         tabIndex={active || (!items.some(other => other.value === value) && item === items[0]) ? 0 : -1}
-        onClick={() => onChange(item.value)}
+        onClick={() => { if (!disabled) onChange(item.value) }}
         className={cn('inline-flex h-[22px] shrink-0 items-center gap-[5px] rounded-sm px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring',
           active ? 'bg-surface type-caption-medium text-foreground shadow-[0_1px_2px_rgb(24_24_27/0.08)]' : 'type-caption text-ink-secondary hover:text-foreground')}>
-        {item.label}
+        {item.short ? <><span className='max-sm:hidden'>{item.label}</span><span className='sm:hidden'>{item.short}</span></> : item.label}
         {item.count !== undefined && <span className='type-caption text-muted-foreground tabular-nums'>{item.count}</span>}
       </button>
     })}
@@ -145,7 +149,7 @@ export function InfoCallout({ icon, children }: { icon: ReactNode; children: Rea
 
 /** A dialog header with an icon tile beside the title (LakeSpace dialogs D10, D11). */
 export function TileHeader({ tile, children }: { tile: ReactNode; children: ReactNode }) {
-  return <div className='-mx-5 flex items-center gap-2.5 pt-4 pr-10 pb-0.5 pl-5'>
+  return <div className='-mx-5 flex items-center gap-2.5 pt-4 pr-10 pb-1 pl-5'>
     <IconTile>{tile}</IconTile>
     <div className='flex min-w-0 flex-col gap-0.5'>{children}</div>
   </div>

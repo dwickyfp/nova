@@ -108,8 +108,10 @@ export function FileTree({
 // LakeSpace tree row (kit `tree`): 24 high, radius 6, gap 6, padding 0 8 0
 // 6 + 14 per level, a 12 px chevron and a 14 px icon, Body in the secondary
 // colour. The open file is painted by the caller (bg-selected).
+// A touch layout (frame T3) sets --tree-row-h, --tree-pad, --tree-indent and
+// --tree-file-shift on an ancestor: 44 px rows, 8 + 18 px per level.
 const rowClass =
-  "flex h-6 w-full min-w-0 items-center justify-start gap-1.5 rounded-sm pr-2 text-left type-body text-ink-secondary outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
+  "flex h-[var(--tree-row-h,24px)] w-full min-w-0 items-center justify-start gap-1.5 rounded-sm pr-2 text-left type-body text-ink-secondary outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
 const INDENT = 14;
 
 export function FileTreeFolder({
@@ -140,8 +142,8 @@ export function FileTreeFolder({
           <button
             type="button"
             data-file-tree-row=""
-            className={cn(rowClass, actions && "pr-8")}
-            style={{ paddingLeft: 6 + depth * INDENT }}
+            className={cn(rowClass, actions && RESERVE_ACTIONS)}
+            style={{ paddingLeft: `calc(var(--tree-pad, 6px) + ${depth} * var(--tree-indent, ${INDENT}px))` }}
             onClick={() => select(path)}
             onKeyDown={(event) => {
               if (event.key === "ArrowRight" && !open) {
@@ -165,7 +167,8 @@ export function FileTreeFolder({
         </CollapsibleTrigger>
         {actions ? <FileTreeActions>{actions}</FileTreeActions> : null}
       </div>
-      <CollapsibleContent role="group">
+      {/* The kit tree is one list with 1 px between every row, nested or not. */}
+      <CollapsibleContent role="group" className="flex flex-col gap-px pt-px">
         <DepthContext.Provider value={depth + 1}>{children}</DepthContext.Provider>
       </CollapsibleContent>
     </Collapsible>
@@ -177,6 +180,7 @@ export function FileTreeFile({
   name,
   icon,
   actions,
+  trailing,
   onOpen,
   className,
   rowProps,
@@ -185,6 +189,8 @@ export function FileTreeFile({
   name: ReactNode;
   icon?: ReactNode;
   actions?: ReactNode;
+  /** A short label at the row's end, such as a count; the actions replace it on hover. */
+  trailing?: ReactNode;
   onOpen?: () => void;
   className?: string;
   rowProps?: HTMLAttributes<HTMLButtonElement>;
@@ -198,9 +204,9 @@ export function FileTreeFile({
       <button
         type="button"
         data-file-tree-row=""
-        className={cn(rowClass, actions && "pr-8")}
+        className={cn(rowClass, actions && RESERVE_ACTIONS)}
         // Files line up with folder names: chevron (12) + gap (6).
-        style={{ paddingLeft: 6 + depth * INDENT + 18 }}
+        style={{ paddingLeft: `calc(var(--tree-pad, 6px) + ${depth} * var(--tree-indent, ${INDENT}px) + var(--tree-file-shift, 18px))` }}
         onClick={() => {
           select(path);
           onOpen?.();
@@ -213,6 +219,11 @@ export function FileTreeFile({
           </FileTreeIcon>
         )}
         <FileTreeName>{name}</FileTreeName>
+        {trailing ? (
+          <span className={cn("ml-auto shrink-0 pl-1.5 type-caption text-muted-foreground tabular-nums", actions && "group-focus-within/row:opacity-0 group-hover/row:opacity-0")}>
+            {trailing}
+          </span>
+        ) : null}
       </button>
       {actions ? <FileTreeActions>{actions}</FileTreeActions> : null}
     </div>
@@ -234,6 +245,10 @@ export function FileTreeIcon({ children, className }: { children: ReactNode; cla
 export function FileTreeName({ children }: { children: ReactNode }) {
   return <span className="min-w-0 truncate">{children}</span>;
 }
+
+// The row names use the full width (frame 02y: "orders_by_region.sql" in a
+// 220 px panel); room for the actions opens only while they show.
+const RESERVE_ACTIONS = "group-focus-within/row:pr-8 group-hover/row:pr-8";
 
 /** Row actions: shown on hover or keyboard focus, aligned to the row's end. */
 export function FileTreeActions({ children }: { children: ReactNode }) {

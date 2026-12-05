@@ -27,6 +27,8 @@ const kpi = {
   encoding: { kind: 'single_measure', measure: { field_id: 'units', aggregation: 'sum', format: { kind: 'number', decimals: 0, locale: 'en-US' }, axis: 'left', series: 'bar' } },
 }
 let revision = 4
+let chartRevision = 1
+const chartPatches: { title: string; visual?: string }[] = []
 let definition: Record<string, unknown>
 const operations: Record<string, unknown>[] = []
 const ASSET = '99999999-0000-4000-8000-000000000001'
@@ -59,7 +61,21 @@ async function route(url: string, options: RequestInit = {}) {
     return json({ operation_id: headers['Idempotency-Key'], resource_id: DASHBOARD, base_revision: base, new_revision: revision, event_sequence: revision, committed_at: '2026-11-16T00:00:00Z' })
   }
   if (url.includes(`/viz/dashboards/${DASHBOARD}?`)) return json(dashboard())
-  if (url.includes(`/viz/charts/${CHART}?`)) return json({ resource_id: CHART, revision: 1, metadata_revision: 1, grants_revision: 1, publication_id: null, definition: kpi })
+  if (url.endsWith(`/viz/charts/${CHART}/draft`)) {
+    chartPatches.push(JSON.parse(String(options.body)))
+    chartRevision += 1
+    const headers = options.headers as Record<string, string>
+    return json({ operation_id: headers['Idempotency-Key'], resource_id: CHART, base_revision: chartRevision - 1, new_revision: chartRevision, event_sequence: chartRevision, committed_at: '2026-11-16T00:00:00Z' })
+  }
+  if (url.includes(`/viz/charts/${CHART}?`)) return json({ resource_id: CHART, revision: chartRevision, metadata_revision: 1, grants_revision: 1, publication_id: null, definition: kpi })
+  if (url.includes(`/viz/datasets/${DATASET}?`)) {
+    const field = (field_id: string, logical_type: string, semantic_role: string) =>
+      ({ field_id, name: field_id, source_column: field_id, logical_type, physical_type: logical_type === 'string' ? 'VARCHAR(32)' : 'BIGINT', semantic_role, nullable: true })
+    return json({ resource_id: DATASET, revision: 1, metadata_revision: 1, grants_revision: 1, publication_id: null, definition: {
+      dataset_id: DATASET, title: 'Orders',
+      source: { kind: 'table', catalog: 'default_catalog', database: 'Sales', object_name: 'Orders', physical_id: '1001' },
+      fields: [field('region', 'string', 'dimension'), field('units', 'integer', 'measure')], schema_fingerprint: 'a'.repeat(64) } })
+  }
   if (url.endsWith(`/viz/datasets/${DATASET}/query`)) {
     return json({ dataset_id: DATASET, revision: 1, columns: [{ key: 'm0', name: 'units', logical_type: 'decimal', role: 'measure', field_id: 'units', aggregation: 'sum' }],
       rows: [[{ type: 'decimal', value: '15257' }]], truncated: false })
@@ -81,6 +97,8 @@ beforeEach(() => {
   permissionList = ['view', 'interact', 'comment', 'edit', 'publish', 'manage']
   exports.length = 0
   revision = 4
+  chartRevision = 1
+  chartPatches.length = 0
   operations.length = 0
   uploads.length = 0
   definition = {
@@ -210,8 +228,11 @@ describe('native dashboard editor', () => {
     await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
     await screen.getByRole('button', { name: 'Edit' }).click()
     await screen.getByRole('button', { name: 'Filter', exact: true }).click()
-    await expect.element(screen.getByRole('complementary', { name: 'Filters', exact: true })).toBeVisible()
-    const opener = screen.getByRole('button', { name: 'Edit filters', exact: true })
+    const pane = screen.getByRole('complementary', { name: 'Filters', exact: true })
+    await expect.element(pane).toBeVisible()
+    // D15 draws no pencil in the pane; the filter bar's own button opens the drawer.
+    expect(pane.getByRole('button', { name: 'Edit filters' }).query()).toBeNull()
+    const opener = screen.getByRole('button', { name: /^(Add filter|Edit filters)$/ })
     await opener.click()
     await expect.element(page.getByRole('dialog', { name: 'Filters', exact: true })).toBeVisible()
     await userEvent.keyboard('{Escape}')
@@ -321,6 +342,59 @@ describe('native dashboard editor', () => {
     expect(XLSX.utils.sheet_to_json(book.Sheets['Units sold'], { header: 1 })).toEqual([['Sum of units'], [15257]])
   })
 
+  it('saves an edited chart without a button: one revision per burst of typing, and on close', async () => {
+    const screen = await mount(1440)
+    await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
+    await screen.getByRole('button', { name: 'Edit' }).click()
+    await screen.getByRole('button', { name: 'Units sold actions' }).click()
+    await page.getByRole('menuitem', { name: 'Edit chart' }).click()
+    const inspector = screen.getByRole('complementary', { name: 'Chart inspector' })
+    await expect.element(inspector.getByRole('tab', { name: 'Build' })).toBeVisible()
+    // D4 draws no Save chart footer.
+    expect(inspector.getByRole('button', { name: 'Save chart' }).query()).toBeNull()
+    await inspector.getByRole('tab', { name: 'Format' }).click()
+    const name = inspector.getByRole('textbox', { name: 'Chart name' })
+    await name.click()
+    await userEvent.keyboard('{End} this week')
+    // Ten keystrokes, then a pause: one chart revision, and the widget follows it.
+    await expect.poll(() => chartPatches.length, { timeout: 4000 }).toBe(1)
+    expect(chartPatches[0].title).toBe('Units sold this week')
+    await expect.poll(() => operations.length).toBe(1)
+    expect(operations[0]).toMatchObject({ changes: [{ op: 'widget.replace', page_id: PAGE,
+      widget: { widget_id: KPI_WIDGET, chart_ref: { chart_id: CHART, revision: 2 } } }] })
+    await new Promise(resolve => setTimeout(resolve, 1600))
+    expect(chartPatches).toHaveLength(1)
+
+    // Closing the pane (Escape) right after a change saves it at once.
+    await userEvent.keyboard(' so far{Escape}')
+    await expect.element(inspector).not.toBeInTheDocument()
+    await expect.poll(() => chartPatches.length).toBe(2)
+    expect(chartPatches[1].title).toBe('Units sold this week so far')
+    await expect.poll(() => operations.length).toBe(2)
+    expect(operations[1]).toMatchObject({ changes: [{ op: 'widget.replace', widget: { chart_ref: { revision: 3 } } }] })
+
+    // Opening and closing without a change saves nothing.
+    await screen.getByRole('button', { name: /actions$/ }).first().click()
+    await page.getByRole('menuitem', { name: 'Edit chart' }).click()
+    await screen.getByRole('complementary', { name: 'Chart inspector' }).getByRole('tab', { name: 'Build' }).click()
+    await userEvent.keyboard('{Escape}')
+    await expect.element(screen.getByRole('complementary', { name: 'Chart inspector' })).not.toBeInTheDocument()
+    await new Promise(resolve => setTimeout(resolve, 1600))
+    expect(chartPatches).toHaveLength(2)
+
+    // The Build pane draws D4's sixteen tiles; every visual, Bar list too, is under Change visual.
+    await screen.getByRole('button', { name: /actions$/ }).first().click()
+    await page.getByRole('menuitem', { name: 'Change visual' }).click()
+    await expect.element(page.getByRole('menuitemradio', { name: 'Bar list' })).toBeVisible()
+    await page.getByRole('menuitemradio', { name: 'Gauge' }).click()
+    const switched = screen.getByRole('complementary', { name: 'Chart inspector' })
+    await expect.element(switched.getByRole('radio', { name: 'Gauge' })).toHaveAttribute('aria-checked', 'true')
+    expect(switched.getByRole('radio', { name: 'Bar list' }).query()).toBeNull()
+    expect(switched.getByRole('radio').all()).toHaveLength(16)
+    await expect.poll(() => chartPatches.length, { timeout: 4000 }).toBe(3)
+    expect(chartPatches[2]).toMatchObject({ visual: 'gauge' })
+  })
+
   it('adds an image from the toolbar and shows the viewer\'s copy on the page', async () => {
     const canvas = document.createElement('canvas')
     canvas.width = 2
@@ -365,6 +439,8 @@ describe('native dashboard editor', () => {
 })
 
 describe('canvas authoring in the editor', () => {
+  // The desktop editor; the file's afterEach restores the same window after each test.
+  beforeEach(async () => { await page.viewport(1280, 720) })
   /**
    * Keyboard only: press Tab (or Shift+Tab) until the focused control's
    * accessible name matches, as someone without a pointer would.
@@ -426,13 +502,16 @@ describe('canvas authoring in the editor', () => {
     // Layers: open the pane, then add the text to the selection with Shift+Enter on its row.
     await tabTo('Layers', { back: true })
     await userEvent.keyboard('{Enter}')
-    await expect.element(page.getByRole('complementary', { name: 'Layers' })).toBeVisible()
+    await expect.element(page.getByRole('complementary', { name: 'Layers', exact: true })).toBeVisible()
+    // Tabbing back here passed over canvas items and selected them; pick the rectangle by its row again.
+    await tabTo('Shape Rectangle 1')
+    await userEvent.keyboard('{Enter}')
     await tabTo(/^Text /)
     await userEvent.keyboard('{Shift>}{Enter}{/Shift}')
     await expect.poll(() => document.querySelectorAll('[data-selected]').length).toBe(2)
 
     // Connect the two from the item menu: Shift+F10 on the rectangle, typing to reach the item.
-    await tabTo(/^Shape Rectangle 1, /)
+    await tabTo(/^Rectangle 1, press Alt/)
     await userEvent.keyboard('{Shift>}{F10}{/Shift}')
     await expect.element(page.getByRole('menu')).toBeVisible()
     // Tabbing onto a canvas item kept both selected.
@@ -455,6 +534,9 @@ describe('canvas authoring in the editor', () => {
       { op: 'elements.reorder', element_ids: [rect, KPI_WIDGET, TEXT_WIDGET, line] },
     ])
     await expect.poll(announced).toBe('Rectangle 1 is now 1 in Behind visuals')
+    // The row keeps the keyboard in its new group, and Undo waits for the save that it reverts.
+    await expect.element(page.getByRole('button', { name: 'Shape Rectangle 1' })).toHaveFocus()
+    await expect.element(page.getByText('All changes saved')).toBeVisible()
     await userEvent.keyboard('{Control>}z{/Control}')
     await expect.poll(() => operations.length).toBe(6)
     // Back to the order and layer before the move: back to front, the KPI, the text, the rectangle, the new line.
@@ -534,16 +616,17 @@ describe('canvas authoring in the editor', () => {
   it('hides the grid and turns snapping off for the page, and checks page settings before saving', async () => {
     const screen = await editing()
     await expect.poll(() => document.querySelector('[data-testid="canvas-grid"]')).not.toBeNull()
-    // Right-click on empty page: the page menu.
+    // Right-click on empty page, inside the window: the page menu.
     const frame = document.querySelector<HTMLElement>('[data-canvas-frame]')!
-    await userEvent.click(frame, { button: 'right', position: { x: 600, y: 600 } })
+    const empty = { x: 600, y: Math.min(600, innerHeight - frame.getBoundingClientRect().top - 40) }
+    await page.getByTestId('canvas-frame').click({ button: 'right', position: empty })
     const show = page.getByRole('menuitemcheckbox', { name: 'Show grid' })
     await expect.element(show).toHaveAttribute('aria-checked', 'true')
     await show.click()
     await expect.poll(() => operations.length).toBe(1)
     expect(operations[0]).toMatchObject({ changes: [{ op: 'page.canvas.set', page_id: PAGE, canvas: { width: 1200, grid: { show: false, snap: true, columns: 12 } } }] })
     await expect.poll(() => document.querySelector('[data-testid="canvas-grid"]')).toBeNull()
-    await userEvent.click(frame, { button: 'right', position: { x: 600, y: 600 } })
+    await page.getByTestId('canvas-frame').click({ button: 'right', position: empty })
     await expect.element(page.getByRole('menuitemcheckbox', { name: 'Show grid' })).toHaveAttribute('aria-checked', 'false')
     await userEvent.keyboard('{Escape}')
 
