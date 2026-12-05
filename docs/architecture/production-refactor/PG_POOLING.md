@@ -67,7 +67,7 @@ an empty value, so a service or context without a login cannot inherit one from
 a reused connection. The boundary rejects non-string, blank, over-64-character
 and NUL-containing login IDs before acquiring a connection, with no value readback.
 This carries existing authentication context; PostgreSQL does not authenticate
-Nova users or create a new password store.
+LakeSpace users or create a new password store.
 
 The direct-pool regression uses the same physical backend for two logins of the
 same principal/role, a service actor and a context without a login. It checks the

@@ -49,7 +49,7 @@ The deployment's actual Compose remains outside Git with restricted file access.
 All logins receive CONNECT explicitly. PUBLIC database CONNECT/CREATE/TEMP and
 public-schema privileges are revoked. No managed role has superuser, CREATEDB,
 CREATEROLE or BYPASSRLS. There are 15 logins and two NOLOGIN roles; these are
-infrastructure identities, not a replacement store for Nova user authentication.
+infrastructure identities, not a replacement store for LakeSpace user authentication.
 
 ## Atomic setup and reapplication
 
@@ -63,7 +63,7 @@ Passwords are converted to SCRAM verifiers through
 Plaintext is not placed in DDL. The privileged setup transaction and every
 provisioned login use the fixed [metadata logging policy](PG_LOGGING.md) so
 statement diagnostics cannot disclose verifier or domain values. Database
-background logging retains the operator's server defaults; Nova reports
+background logging retains the operator's server defaults; LakeSpace reports
 sanitized transaction categories and SQLSTATE separately from governed audit.
 
 Reapplication verifies the deployment markers, exact role attributes,

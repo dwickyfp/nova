@@ -84,7 +84,7 @@ create_schema   ::= CREATE [ OR REPLACE ] SCHEMA [ IF NOT EXISTS ] schema_name
   schema holds a table or view; `CASCADE` drops them, and the views in
   other schemas that read them, in one metadata commit. A schema's
   `RETENTION` is the default for its tables that set none. `SHOW SCHEMAS`
-  reads the owner, comment and creation time of schemas Nova made.
+  reads the owner, comment and creation time of schemas LakeSpace made.
 - Not served yet: `CREATE DATABASE` and `DROP DATABASE` are
   `LAKESPACE_FEATURE_UNSUPPORTED`. A database is a catalog the deployment
   configures; creating one is control-plane provisioning, so NSQL-NAME-003
@@ -186,7 +186,7 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
   [properties] AS query` (NSQL-DDL-015) commits the table and its rows
   together. It needs `CREATE` on the schema; the query reads under the
   creating role's row filters and masks, and that role owns the table.
-  Without a column list the table takes the query's column names, Nova
+  Without a column list the table takes the query's column names, LakeSpace
   types and nullability; a column whose type a table cannot hold (an
   untyped `NULL`, `VARIANT`) is `LAKESPACE_TYPE_MISMATCH`, and two columns of
   one name are `LAKESPACE_AMBIGUOUS_NAME`. A column list names one column per
@@ -272,7 +272,7 @@ create_connection ::= CREATE [ OR REPLACE ] CONNECTION [ IF NOT EXISTS ] object_
 -- optional: COMMENT
 ```
 
-`SECRET` holds a reference to a secret stored by Nova's secret service, never
+`SECRET` holds a reference to a secret stored by LakeSpace's secret service, never
 the credential itself. `DESCRIBE CONNECTION` shows the reference name only.
 
 Implemented now (NSQL-DDL-021):
@@ -289,7 +289,7 @@ Implemented now (NSQL-DDL-021):
 - `SECRET` is a reference in the form the control plane resolves storage
   and catalog connections with: `aws://<name>` (or `aws-sm://`,
   `secretsmanager://`, `aws_secrets_manager://`), an AWS Secrets Manager
-  ARN, or `nova://<connection>` for a credential entered through Nova.
+  ARN, or `nova://<connection>` for a credential entered through LakeSpace.
   Anything else is `LAKESPACE_INVALID_PROPERTY`, and so is an `ENDPOINT` with user
   information or a query string; neither error repeats the value written.
   The engine stores and returns only the reference and never resolves it.
@@ -363,7 +363,7 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   The properties are the columns of the object's `SHOW` row, in order;
   `value` is their text (NULL for NULL). `source` is `DEFAULT` for a
   property the creator gives that holds its default, `USER` for one that
-  does not, and `SYSTEM` for a value Nova keeps (state, offsets, owner,
+  does not, and `SYSTEM` for a value LakeSpace keeps (state, offsets, owner,
   times); `default` is set for the given properties only. Implemented now
   (NSQL-SHOW-005): `DATABASE`, `SCHEMA`, `STREAM`, `TASK` and
   `DYNAMIC TABLE`. A database or schema is described while the role reads

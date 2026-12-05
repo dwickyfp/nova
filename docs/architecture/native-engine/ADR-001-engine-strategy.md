@@ -9,7 +9,7 @@
   (steps S1 to S5 below) is in progress; nothing in this ADR changes product
   behavior.
 - Date: 2026-11-30.
-- Scope: the analytical engine behind Nova's governed SQL. StarRocks remains
+- Scope: the analytical engine behind LakeSpace's governed SQL. StarRocks remains
   the only engine in the product path until a later ADR approves otherwise.
 - Inputs: the NOVA NATIVE ENGINE SPEC v2.0 draft in [source/](source/README.md)
   and the analysis in [analysis/](analysis/SUMMARY.md). The spec is a
@@ -22,18 +22,18 @@ The v2.0 spec proposes replacing StarRocks with DataFusion and Ballista, a new
 Rust SQL frontend, Apache Iceberg v2 tables and an Apache Polaris catalog. The
 analysis found:
 
-- Several spec decisions conflict with current Nova contracts in the root
+- Several spec decisions conflict with current LakeSpace contracts in the root
   [AGENTS.md](../../../AGENTS.md): StarRocks authenticates users, Ranger in the
   patched StarRocks FE governs data, each session has exactly one active role,
   `backend/app/sql_frontend/` owns SQL syntax, clients use the MySQL protocol
   through the proxy, and production is one Compose file
-  ([CRITIQUE §1.1](analysis/CRITIQUE.md#11-conflicts-with-current-nova-contracts)).
+  ([CRITIQUE §1.1](analysis/CRITIQUE.md#11-conflicts-with-current-lakespace-contracts)).
 - The upstream write path is not released. iceberg-rust 0.11.0 ships only
   `fast_append`; overwrite and row-delta are unmerged pull requests. The
   Ballista Iceberg integration is unpublished, reads only, plans one task per
   scan and serializes storage credentials in plain text
   ([CRITIQUE §2](analysis/CRITIQUE.md#2-upstream-assumptions-checked-on-2026-11-30)).
-- Nova is coupled to StarRocks as its user store, policy enforcement point,
+- LakeSpace is coupled to StarRocks as its user store, policy enforcement point,
   public SQL dialect, client protocol, storage, transaction manager and task
   scheduler ([GAP §0](analysis/GAP-VS-CURRENT.md#0-coupling-to-starrocks)).
 - No measured baseline exists, so performance gates such as "within 1.5x of
@@ -53,8 +53,8 @@ The owner decided on 2026-11-30:
 | Q10 | Team for R1/R2 | **A separate coding agent with weekly owner review.** R1/R2 are not part of Phase C1. |
 | Q12 | Language scope of "full Rust" | **The engine and the SQL layer are Rust. The app and AI layer (API, Studio, Neva, Dataviz backend) stays Python.** |
 | Q13 | Owner of the SQL language in the end state | **A Rust SQL frontend inside the engine replaces the Python `sql_frontend`.** The end state has one parser, not two. Until that replacement is approved and cut over, `backend/app/sql_frontend/` stays the only owner of SQL syntax, binding and policy. |
-| Q4 | Public SQL dialect | **Nova builds its own SQL dialect, modelled on Snowflake SQL** (clean, consistent, easy to understand). StarRocks compatibility is not the target, and SQL saved in the old syntax needs no migration path (consequence 7). This decides the direction only: the syntax and semantics come from a separate dialect research proposal and need their own approval. |
-| Q14 | Iceberg table format | **Nova uses the latest Iceberg table format, version 3** (deletion vectors, row lineage, the v3 types). This applies to every Iceberg table Nova manages, on any engine. |
+| Q4 | Public SQL dialect | **LakeSpace builds its own SQL dialect, modelled on Snowflake SQL** (clean, consistent, easy to understand). StarRocks compatibility is not the target, and SQL saved in the old syntax needs no migration path (consequence 7). This decides the direction only: the syntax and semantics come from a separate dialect research proposal and need their own approval. |
+| Q14 | Iceberg table format | **LakeSpace uses the latest Iceberg table format, version 3** (deletion vectors, row lineage, the v3 types). This applies to every Iceberg table LakeSpace manages, on any engine. |
 | — | Engine Port (S4) | **`EngineSession` is the app-to-engine boundary that the Python app layer keeps using after the frontend moves to Rust:** connect as the caller, execute, catalog introspection, output schema, capability and transaction runner. It contains no parser or planner logic. StarRocks is the only implementation for now. |
 
 Consequences of these decisions:
@@ -66,12 +66,12 @@ Consequences of these decisions:
    benchmark harness that can drive any engine through the Engine Port, an
    Engine Port with one StarRocks implementation, and type and error contract
    tests. On 2026-11-30 the owner decided that no StarRocks tests are needed
-   for the engine change and that work focuses on Nova: no StarRocks baseline
+   for the engine change and that work focuses on LakeSpace: no StarRocks baseline
    is run and no new StarRocks-specific work starts. The Engine Port stays in
-   scope because it is the seam where the Nova engine plugs in.
+   scope because it is the seam where the LakeSpace engine plugs in.
 3. The research track (R1 isolated DataFusion/Ballista spike, R2 Track B
    benchmark) runs in a separate repository or worktree with an
-   owner-approved stack. It must not duplicate Nova's FE/BE stack and must
+   owner-approved stack. It must not duplicate LakeSpace's FE/BE stack and must
    not enter the product path.
 4. After R2 the owner chooses: stop at C, continue a limited B, or start A
    with an approved team and budget. The criteria to move to A are in
@@ -79,13 +79,13 @@ Consequences of these decisions:
 5. Because the long-term goal is T5, Phase C work must not deepen StarRocks
    coupling where a neutral owner already exists. New engine access goes
    through the Engine Port once it exists.
-6. Because Nova's Iceberg tables are format v3 (Q14), every Iceberg path Nova
+6. Because LakeSpace's Iceberg tables are format v3 (Q14), every Iceberg path LakeSpace
    uses for managed tables must read and write v3, and its support is checked
-   on the Nova engine's Iceberg stack before use. StarRocks Iceberg v3 support
+   on the LakeSpace engine's Iceberg stack before use. StarRocks Iceberg v3 support
    is not verified: the owner dropped that check (V1) with StarRocks testing,
    so the StarRocks Iceberg catalog has no v3 evidence and is not a managed v3
    path unless that decision is revisited.
-7. Because Nova moves to its own dialect on the Rust engine (Q4), the owner
+7. Because LakeSpace moves to its own dialect on the Rust engine (Q4), the owner
    decided on 2026-11-30 that no migration or conversion path for SQL saved
    in today's StarRocks dialect is required. Existing worksheets, tasks,
    pipes, Dataviz datasets, dashboards, semantic views, notebooks and
@@ -100,7 +100,7 @@ Consequences of these decisions:
    frontend already validated and authorized; a future Rust engine accepts
    the same calls. The Rust frontend arrives only through a later approved
    replacement, never as a second parser beside `sql_frontend` in the product
-   path. It implements the Nova dialect (Q4).
+   path. It implements the LakeSpace dialect (Q4).
 
 ### Phase C1 steps
 
@@ -114,13 +114,13 @@ Consequences of these decisions:
 
 C1 exit gate: the inventory is complete; the Engine Port covers QueryService,
 the MySQL proxy, the Dataviz dataset service and assistant `query_execute`;
-all Nova backend gates are green. A signed-off StarRocks baseline was removed
-from the gate on 2026-11-30 (owner: no StarRocks testing, focus on Nova).
+all LakeSpace backend gates are green. A signed-off StarRocks baseline was removed
+from the gate on 2026-11-30 (owner: no StarRocks testing, focus on LakeSpace).
 
 S4 was held briefly while Q12 and Q13 were open and resumed with the narrower
 boundary above. On 2026-11-30 the owner added an administration surface to S4.
 It is a separate, explicitly privileged port interface, apart from the caller
-session, so that administration can later move to the Nova engine. It covers
+session, so that administration can later move to the LakeSpace engine. It covers
 root and system-pool access, users and roles, AI functions, the migration
 target and the export CLI. It is purpose-scoped like service-principal
 sessions and audited, and StarRocks stays its only implementation. The sign-in
@@ -129,11 +129,11 @@ port.
 
 ## Decided in ADR-003
 
-On 2026-11-30 the owner decided Q5, Q6, Q7 and Q9 for the Nova engine. They are
+On 2026-11-30 the owner decided Q5, Q6, Q7 and Q9 for the LakeSpace engine. They are
 recorded in [ADR-003](ADR-003-access-protocol-platform.md):
 - Q5: the MySQL wire protocol stays, and Flight SQL is added.
-- Q6: Nova's own PostgreSQL user store, with OIDC optional later.
-- Q7: a Nova policy engine in Rust plus Polaris RBAC replaces Ranger, and Ranger policies are migrated.
+- Q6: LakeSpace's own PostgreSQL user store, with OIDC optional later.
+- Q7: a LakeSpace policy engine in Rust plus Polaris RBAC replaces Ranger, and Ranger policies are migrated.
 - Q9: single-host Compose.
 The same ADR decides that all StarRocks tables are migrated to Iceberg v3.
 
@@ -154,7 +154,7 @@ a decision. Options are summarized from [PLAN §6](analysis/PLAN.md#6-owner-deci
 |---|---|---|
 | V1 | StarRocks Iceberg catalog support for format v3 on the pinned image | **Dropped on 2026-11-30** with all StarRocks testing for the engine change. What the docs showed: v3 row-lineage columns are queryable from StarRocks 4.1 ([Iceberg metadata tables](https://docs.starrocks.io/docs/data_source/catalog/iceberg/iceberg_meta_table/)); the [Iceberg catalog page](https://docs.starrocks.io/docs/data_source/catalog/iceberg/) does not cover v3 deletion vectors or v3 writes; [StarRocks#63819](https://github.com/StarRocks/starrocks/issues/63819) is closed as not planned. |
 
-The Nova engine's Iceberg stack (iceberg-rust and DataFusion in the research
+The LakeSpace engine's Iceberg stack (iceberg-rust and DataFusion in the research
 track) is checked for v3 read, deletion vectors, row lineage, writes and types.
 
 ## Alternatives considered

@@ -6,7 +6,7 @@ inventory, and the extractor stays as optional tooling. The live engine items
 are not required either, under the same day's decision that the engine change
 needs no StarRocks testing (see [Not required](#not-required)). This
 inventory feeds the [benchmark harness](../../../backend/tests/benchmark/engine/)
-and the ADR-001 C1 exit gate; it describes Nova at commit `9a6c5749` plus the
+and the ADR-001 C1 exit gate; it describes LakeSpace at commit `9a6c5749` plus the
 C1 branches.
 
 Spec references: DISC-001 (workload inventory) and DISC-002 (feature
@@ -15,7 +15,7 @@ inventory) in [IMPLEMENTATION_HANDOFF](source/IMPLEMENTATION_HANDOFF.md).
 ## How the corpus is built
 
 [`extract_corpus.py`](../../../backend/tests/benchmark/engine/extract_corpus.py)
-reads Nova query history from `nova_meta.audit_log` (`event_type = 'query'`)
+reads LakeSpace query history from `nova_meta.audit_log` (`event_type = 'query'`)
 and writes a redacted corpus. It is read-only:
 
 - It uses the web workload login with the deployment's normal metadata
@@ -25,7 +25,7 @@ and writes a redacted corpus. It is read-only:
   `event_time`. It never reads user names, roles, sessions, client addresses,
   error messages or rewritten SQL.
 - [`corpus.py`](../../../backend/tests/benchmark/engine/corpus.py) redacts
-  each statement with the Nova lexer. Every string, number, binary and typed
+  each statement with the LakeSpace lexer. Every string, number, binary and typed
   literal becomes `?s`, `?n` or `?b`. IN-lists become `?list`. Comments and
   optimizer hints are dropped. Only the counts after `LIMIT` and `OFFSET`
   stay. The shape is lexed again, and any remaining literal rejects it.
@@ -95,13 +95,13 @@ equivalent or explicit removal decision before any engine cutover. Counts are
 from [GAP-VS-CURRENT §0](analysis/GAP-VS-CURRENT.md#0-coupling-to-starrocks)
 at `9a6c5749`.
 
-| Area | What Nova exposes | Where |
+| Area | What LakeSpace exposes | Where |
 |---|---|---|
-| Table models | Primary-key and duplicate-key tables in Nova DDL; user tables of any StarRocks model through the Table Manager and SQL | `modules/tables/`, `PRIMARY KEY` 45×, `DUPLICATE KEY` in 5 files |
+| Table models | Primary-key and duplicate-key tables in LakeSpace DDL; user tables of any StarRocks model through the Table Manager and SQL | `modules/tables/`, `PRIMARY KEY` 45×, `DUPLICATE KEY` in 5 files |
 | Materialized views | Async MVs with refresh and transparent rewrite; Autopilot recommends and applies them | `modules/views/`, `modules/query_autopilot/` |
 | Indexes | Bitmap, bloom filter and n-gram bloom indexes | `modules/indexes/`, `docs/24-advanced-indexes.md` |
-| Ingestion | Nova Pipes on `@stage`, `INSERT … FROM FILES`, Broker Load and Routine Load handling (partly refused in the product path), the ingestion worker | `sql_frontend/pipes.py`, `broker_load.py`, `routine_load.py`, `modules/pipes/`, `docs/15-data-loading.md` |
-| Change capture | Nova Streams in one StarRocks transaction; tasks with `WHEN` over streams | `modules/streams/`, `modules/task_orchestration/` |
+| Ingestion | LakeSpace Pipes on `@stage`, `INSERT … FROM FILES`, Broker Load and Routine Load handling (partly refused in the product path), the ingestion worker | `sql_frontend/pipes.py`, `broker_load.py`, `routine_load.py`, `modules/pipes/`, `docs/15-data-loading.md` |
+| Change capture | LakeSpace Streams in one StarRocks transaction; tasks with `WHEN` over streams | `modules/streams/`, `modules/task_orchestration/` |
 | Transactions | Multi-statement `BEGIN … COMMIT` for composite plans and Streams capture | `sql_frontend/execution/transactions.py` |
 | Federation | PostgreSQL and Snowflake external catalogs through the JDBC catalog | `modules/catalog/sources/`, `docs/10-external-catalogs.md` |
 | Governance | Ranger permissions, row filters and masks in the patched FE; one active role | `patches/starrocks/`, `integrations/ranger/` |
@@ -118,5 +118,5 @@ These items were planned and are no longer needed for the inventory
 |---|---|---|
 | Redacted SQL corpus and class shares | `nova_meta.audit_log` through `extract_corpus.py` | **Dropped**; the code-based inventory is enough. The extractor stays as optional tooling with its [run and verify steps](../../../backend/tests/benchmark/engine/README.md#run-the-query-history-extractor). |
 | User tables by model, partitions, buckets, row and size buckets | `information_schema.tables_config` and `partitions_meta`, read as a non-root user | **Not required**: a StarRocks read, and no StarRocks testing is done |
-| Materialized views, indexes, routine loads, pipes and resource groups in use | `information_schema.materialized_views`, `SHOW INDEX`, `SHOW ROUTINE LOAD`, Nova pipe and task metadata | **Not required**, same reason |
+| Materialized views, indexes, routine loads, pipes and resource groups in use | `information_schema.materialized_views`, `SHOW INDEX`, `SHOW ROUTINE LOAD`, LakeSpace pipe and task metadata | **Not required**, same reason |
 | BI client mix on the MySQL protocol | Proxy session metrics (client attribute names only) | **Not required**, same reason |

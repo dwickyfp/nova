@@ -219,7 +219,7 @@ Rules (decision Q4):
    `LAKESPACE_SERIALIZATION_CONFLICT` (SQLSTATE `40001`); the client may retry the
    whole transaction.
 6. **Unknown outcome.** When the commit outcome cannot be confirmed, the
-   statement fails with `LAKESPACE_COMMIT_OUTCOME_UNKNOWN` (SQLSTATE `08007`). Nova
+   statement fails with `LAKESPACE_COMMIT_OUTCOME_UNKNOWN` (SQLSTATE `08007`). LakeSpace
    never retries it automatically; the outcome is checked by query ID.
 7. **One spelling.** `START TRANSACTION`, `BEGIN TRANSACTION`, `BEGIN WORK`,
    `COMMIT WORK`, `END` and named transactions are rejected with

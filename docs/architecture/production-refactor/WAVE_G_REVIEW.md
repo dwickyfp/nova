@@ -1,7 +1,7 @@
 # Catalog, Explorer and query boundary
 
 Catalog repositories persist a materialized inventory, annotations, tags,
-securable links, lineage and sync runs in Nova control metadata. Their batch
+securable links, lineage and sync runs in LakeSpace control metadata. Their batch
 helpers have fixed table callers: objects, columns, sync runs, tags and
 annotations. The credential selector chooses only the separate read or write
 credential table. Both encrypted stores belong in PG with restricted worker

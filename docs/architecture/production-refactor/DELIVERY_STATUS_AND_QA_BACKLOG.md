@@ -49,7 +49,7 @@ repositories are not proof that their runtime callers use PostgreSQL.
 
 The native gateway remains pre-cutover. The [M6 acceptance contract](../native-engine/source/IMPLEMENTATION_HANDOFF.md#h8-m6---production-hardening-and-migration) requires the hard safety gates, a signed capacity report and demonstrated recovery runbooks. The single-host checks cover individual gates; M6 remains open.
 
-The app still reaches StarRocks on every path. The [Engine Port cutover audit](ENGINE_PORT_CUTOVER_AUDIT.md) lists each engine call in the Python app, its state on the Nova gateway and what blocks it.
+The app still reaches StarRocks on every path. The [Engine Port cutover audit](ENGINE_PORT_CUTOVER_AUDIT.md) lists each engine call in the Python app, its state on the LakeSpace gateway and what blocks it.
 
 | Gate | Current evidence | Remaining evidence |
 | --- | --- | --- |
@@ -141,7 +141,7 @@ delete files. Open: subqueries without `FROM`/`USING`.
 
 ## Rebrand to LakeSpace
 
-The owner decided on 4 December 2026 to rename Nova to LakeSpace across the
+The owner decided on 4 December 2026 to rename Nova to LakeSpace across the <!-- rebrand-r6e: keep -->
 whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
 
 - R0: CI's rebrand guard counts, per area, the lines that still carry a name of
@@ -153,12 +153,12 @@ whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
   databases (`lakespace_dr_*`), identity assertion `iss`/`aud`/`typ`, engine
   env (`LAKESPACE_ENGINE_*`, `LAKESPACE_CATALOG_*`, `LAKESPACE_GATEWAY_*`,
   `LAKESPACE_DR_*`, `LAKESPACE_PROXY_E2E_*`) and the proxy's error text.
-  The Nova-prefixed `STREAM_HAS_DATA` was removed. R1 is marked done in the
+  The LakeSpace-prefixed `STREAM_HAS_DATA` was removed. R1 is marked done in the
   guard's phases. Engine tools refuse to start while an
   old engine env name is set; `scripts/rebrand/r1-engine-contracts.sh` renames
   branches and env files. Open: the `/docs` error example for dynamic-table
   time travel runs only on the gateway, which reaches the product path at W5;
-  scratch databases restored under the old Nova prefix are no longer
+  scratch databases restored under the old LakeSpace prefix are no longer
   discarded by `nova-dr` and need a manual drop on local stacks.
 
 ## Implementation order from this checkpoint
@@ -247,7 +247,7 @@ findings. In particular:
   and [the open-findings record](../../reports/production-refactor/open-findings/README.md)):
   the CDN editor dependency, pipe listing, sandbox start timeout, UDF create/drop
   and docs, and four slow endpoints are fixed. The engine shows its recycle bin
-  only to root, so Nova refuses that listing explicitly. With the owner-approved
+  only to root, so LakeSpace refuses that listing explicitly. With the owner-approved
   60-second per-role visibility cache, `ontology/metrics` takes 5.5–8 s warm
   (16 s cold) and `ontology/lint` 1.7 s warm; one page reload did not recur.
 - Historical Agent runs with missing events remain preserved; their provenance

@@ -2,7 +2,7 @@
 
 Measured on 2026-12-01. **No StarRocks primary-key baseline was run** (owner,
 2026-11-30), so this record does not compare the two engines. It measures what
-Nova's Iceberg writer (`lakespace-iceberg-write`) writes for one UPDATE. The gate is
+LakeSpace's Iceberg writer (`lakespace-iceberg-write`) writes for one UPDATE. The gate is
 `engine/crates/lakespace-iceberg-write/tests/it/write_amplification.rs`; it writes the
 evidence file `write-amplification.json`.
 

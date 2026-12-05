@@ -7,7 +7,7 @@ installs the revisions shipped in `backend/metadata_migrations/`. `SHA` is the
 The separate settings class does not load `.env`. Production deployment will
 supply the value only to the migration process through its private Compose file.
 
-This is a tested schema installer, not a completed Nova metadata migration.
+This is a tested schema installer, not a completed LakeSpace metadata migration.
 Revision `0001` creates only `schema_migrations` and `deployment_state`. All
 application domains still use StarRocks. No current API lifecycle invokes this
 installer, and it cannot publish a metadata epoch or import legacy rows.
