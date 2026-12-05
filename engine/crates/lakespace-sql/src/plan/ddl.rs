@@ -380,13 +380,17 @@ pub trait TableDdl: Debug + Send + Sync {
         Err(unsupported("CREATE TASK"))
     }
 
-    /// The tasks of `database`, or only `task` when given.
+    /// The tasks of `database` (its pipes with [`TaskKind::Pipe`]), or
+    /// only `task` when given.
+    ///
+    /// [`TaskKind::Pipe`]: super::tasks::TaskKind::Pipe
     async fn task_status(
         &self,
         database: &str,
         task: Option<&TableReference>,
+        kind: super::tasks::TaskKind,
     ) -> Result<Vec<super::tasks::TaskStatus>> {
-        let _ = (database, task);
+        let _ = (database, task, kind);
         Ok(vec![])
     }
 

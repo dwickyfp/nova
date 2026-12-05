@@ -1,18 +1,18 @@
 # Native engine
 
-Decisions and evidence for changing Nova's analytical engine. StarRocks is
+Decisions and evidence for changing LakeSpace's analytical engine. StarRocks is
 the only engine in the product path; nothing in this folder describes active
 product behavior unless it says so.
 
 - [ADR-001: Engine strategy](ADR-001-engine-strategy.md): owner decisions and
   open questions.
-- [ADR-002: Nova SQL dialect](ADR-002-nova-sql-dialect.md): the public SQL
+- [ADR-002: LakeSpace SQL dialect](ADR-002-nova-sql-dialect.md): the public SQL
   language of the planned Rust SQL frontend, a design target.
 - [ADR-003: Access, protocol and platform](ADR-003-access-protocol-platform.md):
-  the Nova policy engine and Polaris RBAC replacing Ranger, the PostgreSQL user
+  the LakeSpace policy engine and Polaris RBAC replacing Ranger, the PostgreSQL user
   store, MySQL wire plus Flight SQL, migration of all tables to Iceberg v3, and
   single-host Compose.
-- [ADR-004: Spark Connect on the Nova gateway](ADR-004-spark-connect.md):
+- [ADR-004: Spark Connect on the LakeSpace gateway](ADR-004-spark-connect.md):
   proposed. Spark Connect for internal notebooks as a gateway protocol, with
   the [M7-S0 spike report](SPARK_CONNECT_S0.md) (capability matrix,
   evidence, risks, estimates, go/no-go).
@@ -47,7 +47,7 @@ product behavior unless it says so.
 - [StarRocks → Iceberg v3 table migration](TABLE_MIGRATION.md): cutover
   tooling that maps tables exactly or reports them, and verifies each copy
   by row count and content digest (ADR-003 D4).
-- [Ranger → Nova policy migration](RANGER_POLICY_MIGRATION.md): cutover tooling
+- [Ranger → LakeSpace policy migration](RANGER_POLICY_MIGRATION.md): cutover tooling
   that translates Ranger roles and policies exactly or reports them (ADR-003 D1.6).
 
 ## Phase C1 status
@@ -63,11 +63,11 @@ product behavior unless it says so.
 The C1 exit gate is met once administration groups 2 to 4 (#296, #302, #306)
 merge. Every other gate item is merged (see the
 [exit report](C1_EXIT_REPORT.md)). It no longer includes a StarRocks baseline
-(owner, 2026-11-30: no StarRocks testing, focus on Nova).
+(owner, 2026-11-30: no StarRocks testing, focus on LakeSpace).
 
 ## Engine M0 status
 
-On 2026-11-30 the owner started milestone M0 of the Nova engine: the Rust
+On 2026-11-30 the owner started milestone M0 of the LakeSpace engine: the Rust
 workspace lives on `main` under [`engine/`](../../../engine/README.md),
 outside the product path. M0 covers the workspace and its CI gate, the port of
 the proven research crates (Iceberg v3 scan, codecs and writes) and the
@@ -82,7 +82,7 @@ the proven research crates (Iceberg v3 scan, codecs and writes) and the
 | `lakespace-sql` canonical type and function names | In review |
 | `lakespace-sql` DataFusion planner hooks (queries, types, variant paths) | In review |
 | `lakespace-sql` expression semantics (strict typing, checked overflow, exact decimals) | In review |
-| `lakespace-sql` policy-injection hook for the Nova policy engine | In review |
+| `lakespace-sql` policy-injection hook for the LakeSpace policy engine | In review |
 | `lakespace-sql` canonical functions on DataFusion (part of NSQL-FN-001) | In review |
 
 Conformance status per ID, and the lane and wave that closes each unfinished

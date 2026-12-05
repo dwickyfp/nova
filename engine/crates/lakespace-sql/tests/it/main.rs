@@ -18,6 +18,7 @@ mod errors;
 mod frontend;
 mod listing;
 mod parameters;
+mod pipes;
 mod plan_shape;
 mod planner;
 mod policy;

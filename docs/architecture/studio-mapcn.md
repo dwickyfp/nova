@@ -11,11 +11,11 @@
 > geometry validation, the bundled basemap and route layers described here
 > remain current. Old v3 answers replay as read-only pages.
 
-Nova adapts [mapcn](https://github.com/AnmolSaini16/mapcn/tree/40c790f739c058f0f0d22b9287d13fe7cfd4a5bf), pinned at `40c790f739c058f0f0d22b9287d13fe7cfd4a5bf`, on the existing MapLibre 6.13.0 runtime. The upstream MIT notice is bundled in `frontend/public/licenses/mapcn.txt`. This migration changes presentation and map interactions; it does not introduce a tile server, routing engine, inference loop, or metadata database.
+LakeSpace adapts [mapcn](https://github.com/AnmolSaini16/mapcn/tree/40c790f739c058f0f0d22b9287d13fe7cfd4a5bf), pinned at `40c790f739c058f0f0d22b9287d13fe7cfd4a5bf`, on the existing MapLibre 6.13.0 runtime. The upstream MIT notice is bundled in `frontend/public/licenses/mapcn.txt`. This migration changes presentation and map interactions; it does not introduce a tile server, routing engine, inference loop, or metadata database.
 
 ## Component mapping
 
-| Upstream component | Nova use |
+| Upstream component | LakeSpace use |
 | --- | --- |
 | Map, MapRef, useMap | Lazy shared map surface, controlled camera, trusted application layers |
 | MapControls | Not rendered: Studio maps show no zoom, compass, locate or fullscreen buttons |
@@ -30,15 +30,15 @@ Nova adapts [mapcn](https://github.com/AnmolSaini16/mapcn/tree/40c790f739c058f0f
 | MapClusterLayer | Local point clustering, count glyphs and expansion |
 | Advanced APIs | Trusted custom layers, tilt/reset, viewport and layer events |
 
-These primitives live under `frontend/src/components/ui/map/`. The model receives the bounded Nova catalog, not React callbacks or the MapLibre API. Upstream ideas such as live tracking, drawing, geofencing, heatmaps and 3D buildings are outside this migration.
+These primitives live under `frontend/src/components/ui/map/`. The model receives the bounded LakeSpace catalog, not React callbacks or the MapLibre API. Upstream ideas such as live tracking, drawing, geofencing, heatmaps and 3D buildings are outside this migration.
 
 ## Resource and design adaptation
 
 - Worker code remains bundled. Upstream CDN worker fallback and automatic CARTO styles are removed.
-- Since #217 business maps use the same online CARTO street basemap as public maps; the tile coordinates reveal the viewed area to CARTO, while no rows, labels or figures leave Nova. The bundled Natural Earth land geometry and Noto Sans Regular count glyphs remain for `basemap="bundled"` (tests, previews without network), whose request transform rejects every cross-origin resource, including after a theme change.
+- Since #217 business maps use the same online CARTO street basemap as public maps; the tile coordinates reveal the viewed area to CARTO, while no rows, labels or figures leave LakeSpace. The bundled Natural Earth land geometry and Noto Sans Regular count glyphs remain for `basemap="bundled"` (tests, previews without network), whose request transform rejects every cross-origin resource, including after a theme change.
 - Noto glyphs and their license originate from the [MapLibre demo font distribution](https://github.com/maplibre/demotiles/tree/gh-pages/font/Noto%20Sans%20Regular); only the 0–255 range used by cluster counts is bundled.
 - Public maps use the CARTO basemaps from the mapcn examples: Positron for light and Dark Matter for dark, with CARTO and OpenStreetMap attribution from the tile source. Business maps load them too (see above). Public and business maps also offer a 3D view toggle, matching mapcn's "OpenStreetMap 3D" example: it switches to OpenFreeMap Liberty, which carries extruded buildings from zoom 14, and eases to pitch 60° and at least zoom 15. Show all and Reset leave 3D, and a saved camera at 60° reopens in 3D. Liberty has no dark variant. The legacy renderer behind the rollback flag keeps OpenFreeMap. Public driving routes retain the existing bounded OSRM adapter.
-- Colors resolve Nova semantic tokens to MapLibre-compatible RGBA. Popup and attribution CSS is scoped to `.nova-map`; controls use Nova surfaces and visible keyboard focus.
+- Colors resolve LakeSpace semantic tokens to MapLibre-compatible RGBA. Popup and attribution CSS is scoped to `.nova-map`; controls use LakeSpace surfaces and visible keyboard focus.
 - Map actions render inside the map as one icon stack in the top-right corner, clear of the bottom-right attribution: Show all locations, 3D view (a pressed toggle) and, with `advanced`, Tilt view and Reset view. Dashboard maps show Show all locations. Each button has an accessible name and a tooltip and is at least 32 px (40 px on coarse pointers); open popups draw above the stack. Camera fits pad for the attribution, the stack and half a numbered marker. Show all returns to a flat, north-up overview, saves that camera and then follows the data again on resize. When the 3D basemap fails to load, the map returns to the street basemap and the 3D control stays disabled with a tooltip instead of reporting the whole map unavailable.
 - Maps use MapLibre cooperative gestures: a plain wheel scrolls the page, Ctrl/⌘ + wheel zooms, touch pans with two fingers, and keyboard navigation remains.
 - Camera animation respects reduced motion. Popup Escape handling restores its trigger's focus. Failed initialization and resources provide visible outcomes.

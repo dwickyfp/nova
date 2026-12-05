@@ -1147,7 +1147,7 @@ async fn stream_batches_claim_one_range_at_a_time_and_complete_once() {
 async fn task_occurrences_are_fenced_and_never_replay_an_expired_run() {
     use lakespace_gateway::objects::tasks::RunOutcome;
     use lakespace_sql::plan::schedule::Schedule;
-    use lakespace_sql::plan::tasks::{NewTask, Overlap, TaskChange};
+    use lakespace_sql::plan::tasks::{NewTask, Overlap, TaskChange, TaskKind};
     use std::time::Duration;
 
     with_schema(|stack, schema| async move {
@@ -1156,6 +1156,7 @@ async fn task_occurrences_are_fenced_and_never_replay_an_expired_run() {
         let admin = owner(&stack).await;
         let mut new = table("daily");
         new.kind = NewKind::Task(Box::new(NewTask {
+            kind: TaskKind::Task,
             owner_principal: "alice".into(),
             service_purpose: None,
             after: vec![],
@@ -1173,7 +1174,7 @@ async fn task_occurrences_are_fenced_and_never_replay_an_expired_run() {
         }));
         let object = first.create(&new).await.unwrap();
         assert!(
-            first.task_status("lake", None).await.unwrap()[0]
+            first.task_status("lake", None, TaskKind::Task).await.unwrap()[0]
                 .next_run_at
                 .is_none()
         );
@@ -1324,7 +1325,7 @@ async fn task_occurrences_are_fenced_and_never_replay_an_expired_run() {
                 .unwrap()
                 .is_none()
         );
-        assert!(first.task_status("lake", None).await.unwrap().is_empty());
+        assert!(first.task_status("lake", None, TaskKind::Task).await.unwrap().is_empty());
     })
     .await;
 }

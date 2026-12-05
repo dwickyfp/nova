@@ -59,3 +59,12 @@ names = [
   '\bNOVA_(?!TEST_(?:S3_ENDPOINT|POLARIS_URI|CATALOG|BUCKET)\b)(?:TEST|BENCH|ORCH|SMOKE|SQL_TEST|LIVE|RUN_LIVE|INTELLIGENCE|BROWSER|KILL_PROBE|CUSTOM_SQL|QA|STUDIO|STREAM_GATE|MIGRATION_SOURCE|SHARED_DATA|CATALOG_E2E|FRONTEND_RANGER|GOVERNED|ONTOLOGY_EVIDENCE|AUTOPILOT_FIXTURE|RETAIL_LAB|ADMIN_TEST|NEVA_SQL_PLANNING)_[A-Z0-9*]',
   '\bNOVA_(?:BENCH|AI_CASES|GRAMMAR_CASES|RECONCILE_PROBE|POLICY_DECISIONS_BIN|POLICY_EQUIVALENCE_SEEDS|RANGER_ORACLE|EQUIVALENCE_REPORT|INSPECT_TEST_CATALOG|API|API_URL|USER|PASSWORD|ROLE|ACCESS_TOKEN|ADMIN_USER|ADMIN_PASSWORD)\b',
 ]
+
+[[phases]]
+id = "R6e"
+done = true
+scope = "The product name in the prose of the Markdown under docs/architecture (scripts/rebrand/r6e-docs-prose.py): Nova Studio becomes LakeStudio and Nova becomes LakeSpace. Code names such as NovaEngine, NOVA_SYSTEM or nova_meta rename with their own phase."
+paths = ["docs/architecture/**.md"]
+names = [
+  '(?<![\w$./`-])Nova(?![\w$`]|[-.][A-Za-z0-9_]*[A-Z_])(?!\.(?:md|py|rs)\b)',
+]

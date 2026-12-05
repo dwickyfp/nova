@@ -5,7 +5,7 @@ use datafusion::common::TableReference;
 use lakespace_sql::ast::Connective;
 use lakespace_sql::plan::schedule::{Cron, Schedule, WHEN_ONLY_EVERY};
 use lakespace_sql::plan::tasks::{
-    NewTask, Overlap, TaskChange, TaskState, TaskStatus, schedule_text,
+    NewTask, Overlap, TaskChange, TaskKind, TaskState, TaskStatus, schedule_text,
 };
 use std::collections::BTreeMap;
 
@@ -137,10 +137,13 @@ impl ObjectCatalog {
         format!("{}.engine_task_runs", self.schema)
     }
 
+    /// The live tasks of `database`, or its pipes with [`TaskKind::Pipe`];
+    /// only `name` when given.
     pub async fn task_status(
         &self,
         database: &str,
         name: Option<&ObjectName>,
+        kind: TaskKind,
     ) -> Result<Vec<TaskStatus>> {
         let sql = format!(
             "SELECT t.*, o.object_id::text AS id, o.object_name, o.schema_name, o.owner_role, o.comment, o.created_at,
@@ -158,7 +161,7 @@ impl ObjectCatalog {
                     FROM unnest(t.when_stream_ids) WITH ORDINALITY b(id, pos) LEFT JOIN {objects} s ON s.object_id=b.id ORDER BY b.pos) AS stream_names
              FROM {tasks} t JOIN {objects} o ON t.task_id=o.object_id
              LEFT JOIN LATERAL (SELECT state, scheduled_at FROM {runs} WHERE task_id=t.task_id ORDER BY scheduled_at DESC,run_id DESC LIMIT 1) last ON true
-             WHERE o.dropped_at IS NULL AND o.database_name=$1 AND ($2::text IS NULL OR (o.schema_name=$2 AND o.object_name=$3))
+             WHERE o.dropped_at IS NULL AND o.kind=$4 AND o.database_name=$1 AND ($2::text IS NULL OR (o.schema_name=$2 AND o.object_name=$3))
              ORDER BY o.schema_name,o.object_name",
             tasks = self.tasks(),
             objects = self.objects(),
@@ -170,7 +173,16 @@ impl ObjectCatalog {
             .await
             .query(
                 &sql,
-                &[&database, &name.map(|n| &n.schema), &name.map(|n| &n.name)],
+                &[
+                    &database,
+                    &name.map(|n| &n.schema),
+                    &name.map(|n| &n.name),
+                    &match kind {
+                        TaskKind::Task => Kind::Task,
+                        TaskKind::Pipe => Kind::Pipe,
+                    }
+                    .as_str(),
+                ],
             )
             .await
             .map_err(pg)?;
@@ -463,7 +475,10 @@ impl ObjectCatalog {
 
 async fn check_object(tx: &Transaction<'_>, objects: &str, old: &Object) -> Result<()> {
     let current = locked_live(tx, objects, &old.id).await?;
-    if current.kind != Kind::Task || current.revision != old.revision {
+    if !matches!(current.kind, Kind::Task | Kind::Pipe)
+        || current.kind != old.kind
+        || current.revision != old.revision
+    {
         return Err(conflict());
     }
     Ok(())

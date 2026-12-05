@@ -40,17 +40,17 @@ absolute paths, `..` and links that leave it.
 
 ## Type mapping
 
-A column maps to one Nova type exactly or is reported. Nothing is
+A column maps to one LakeSpace type exactly or is reported. Nothing is
 approximated, and a reported type has no mapping to verify.
 
-| StarRocks | Nova | Note |
+| StarRocks | LakeSpace | Note |
 |---|---|---|
 | `BOOLEAN` | `BOOLEAN` | |
 | `SMALLINT` | `SMALLINT` | Stored as `int`; the table declares `SMALLINT` and writes check its range (NSQL-TYPE-003) |
 | `INT`, `BIGINT` | `INT`, `BIGINT` | A display width such as `int(11)` is ignored |
 | `FLOAT`, `DOUBLE` | `REAL`, `DOUBLE` | |
 | `DECIMAL(p,s)`, p ≤ 38 | `DECIMAL(p,s)` | |
-| `VARCHAR(n)` | `VARCHAR(n)` | Info `varchar_length`: StarRocks counts bytes, Nova characters, so every value fits. A target without the declared lengths is `target_schema` |
+| `VARCHAR(n)` | `VARCHAR(n)` | Info `varchar_length`: StarRocks counts bytes, LakeSpace characters, so every value fits. A target without the declared lengths is `target_schema` |
 | `STRING` | `VARCHAR` | |
 | `BINARY`, `VARBINARY` | `BINARY` | Info `binary_length` when `VARBINARY(n)` has a length |
 | `DATE` | `DATE` | |
@@ -61,7 +61,7 @@ approximated, and a reported type has no mapping to verify.
 | `HLL`, `BITMAP`, `PERCENTILE` | — | `aggregate_state_type` |
 | any other type | — | `unknown_type` |
 
-Whether Nova creates a type is not decided by this table: every mapped
+Whether LakeSpace creates a type is not decided by this table: every mapped
 column goes through the gateway's own `CREATE TABLE` schema builder, so a
 type becomes migratable when the gateway serves it.
 
@@ -73,7 +73,7 @@ and noted as info; they hold no table:
 
 | Info | What happens | Later |
 |---|---|---|
-| `primary_key_dropped` | The table moves without its key. Nova does not enforce keys (KEY-001..004) | Carried as an informational `NOT ENFORCED` constraint once `CREATE TABLE` takes one |
+| `primary_key_dropped` | The table moves without its key. LakeSpace does not enforce keys (KEY-001..004) | Carried as an informational `NOT ENFORCED` constraint once `CREATE TABLE` takes one |
 | `column_default_dropped` | The column moves without its default; writes that omit it store NULL | Carried as the Iceberg v3 write-default once `CREATE TABLE` takes `DEFAULT` |
 
 `plan` gives `columns_sql` whenever every source column is mapped, so a
@@ -87,9 +87,9 @@ These need an owner decision before the table moves:
 | Code | Why | Acceptable per table |
 |---|---|---|
 | `aggregate_key` | Merged on write; the copy keeps today's merged rows | yes |
-| `unique_key` | Merged on write by key; Nova does not enforce keys (KEY-001..004) | yes |
-| `auto_increment` | Nova does not generate values | yes |
-| `generated_column` | The stored values are kept; Nova does not compute them | yes |
+| `unique_key` | Merged on write by key; LakeSpace does not enforce keys (KEY-001..004) | yes |
+| `auto_increment` | LakeSpace does not generate values | yes |
+| `generated_column` | The stored values are kept; LakeSpace does not compute them | yes |
 | `external_table` | The data lives outside StarRocks | no |
 | `not_a_table` | A view or materialized view is SQL (ADR-001 consequence 7); [`plan-views` and `apply-views`](#views-and-materialized-views) recreate it | no |
 | type codes above, `name_collision`, `no_columns` | No exact mapping | no |
@@ -105,7 +105,7 @@ verified value for value. A targets file lists accepted codes per table in
 
 1. The export is complete (`export_incomplete`) and each file holds exactly
    the mapped columns (`export_schema`).
-2. Every export value converts exactly to its Nova type, within one kind of
+2. Every export value converts exactly to its LakeSpace type, within one kind of
    type: text never becomes a number, and a timestamp never loses a digit
    (`column_type`, `inexact_value`, `null_in_not_null`). A `JSON` document
    becomes a `VARIANT` exactly as the gateway encodes it, or is
@@ -113,12 +113,12 @@ verified value for value. A targets file lists accepted codes per table in
 3. The target is an Iceberg format 3 table (`target_format_version`) with
    exactly the schema `CREATE TABLE` gives the mapped columns: names, types
    and `NOT NULL` (`target_schema`).
-4. The target, read with Nova's delete-aware scan at its current or a
+4. The target, read with LakeSpace's delete-aware scan at its current or a
    pinned snapshot, holds the same number of rows (`row_count`) and the same
    multiset of rows (`content`, naming the columns that differ).
 
 The content digest is the sum, modulo 2^256, of the SHA-256 hash of each
-row in Arrow's row format after conversion to the Nova type (a `VARIANT`
+row in Arrow's row format after conversion to the LakeSpace type (a `VARIANT`
 by its encoded bytes, so the target's values are compared with the
 export's documents value for value). It ignores row
 order and file layout and counts duplicate rows. Both sides are digested in
@@ -221,7 +221,7 @@ Offline rehearsal: the same steps run against a copy of the warehouse with
 every `lakespace-migrate` step through the binary: a sample export of a
 duplicate key table and a primary key table, `plan`, `CREATE TABLE` with
 each plan's `columns_sql` (declared `VARCHAR(n)` lengths included) through
-a Nova session as the owning role (its DDL hook creates the table in a
+a LakeSpace session as the owning role (its DDL hook creates the table in a
 local warehouse with the gateway's schema builder), `load`, a rerun that
 writes nothing, and `verify` at the loaded snapshots, with the primary key
 decision accepted. A second run moves a table with a `JSON` column and an
@@ -246,7 +246,7 @@ export.
 ## Views and materialized views
 
 Views and materialized views are SQL, not data (ADR-001 consequence 7).
-They are recreated in Nova SQL after their tables are loaded, by
+They are recreated in LakeSpace SQL after their tables are loaded, by
 `lakespace-migrate plan-views` and `apply-views` (`src/views/`).
 
 **Export.** Next to `manifest.json`, the export holds `views.json` (format
@@ -259,13 +259,13 @@ MATERIALIZED VIEW` text. `kind` is one of:
 - `synchronous_materialized_view`, listed with `refresh_type = ROLLUP` in
   `information_schema.materialized_views`.
 
-**Names file.** `databases` maps each StarRocks database to a Nova
+**Names file.** `databases` maps each StarRocks database to a LakeSpace
 `database.schema`. `objects` renames one table or view from
 `database.name` to `database.schema.name`. It holds no credentials.
 
 **Mapping.**
 
-| StarRocks | Nova |
+| StarRocks | LakeSpace |
 |---|---|
 | View | `CREATE VIEW` with the same columns, column comments and comment |
 | Asynchronous materialized view | `CREATE DYNAMIC TABLE` (pipelines.md §6) |
@@ -273,18 +273,18 @@ MATERIALIZED VIEW` text. `kind` is one of:
 | `REFRESH MANUAL` | `TARGET_LAG = DOWNSTREAM` (info `manual_refresh`) |
 | `REFRESH DEFERRED` | `INITIALIZE = ON_SCHEDULE` |
 | `START (...)`, `PARTITION BY`, `DISTRIBUTED BY`, `ORDER BY`, storage, rewrite and `session.` properties | Dropped, each as an info entry |
-| `default_catalog.db.t`, `db.t`, `t` | The full Nova name from the names file |
+| `default_catalog.db.t`, `db.t`, `t` | The full LakeSpace name from the names file |
 | `IF`, `IFNULL`, `SUBSTR` | `IFF`, `COALESCE`, `SUBSTRING` |
-| Backquoted names, double-quoted strings | Nova quoting: bare when lower case and not a keyword, else `"..."`; strings in `'...'` with the same characters |
+| Backquoted names, double-quoted strings | LakeSpace quoting: bare when lower case and not a keyword, else `"..."`; strings in `'...'` with the same characters |
 
 A function is kept only when it is on the list of functions with the same
-meaning in both engines (`translate::SAME`) and in Nova's registry. Every
-statement must then pass Nova's own parser and admission validator.
+meaning in both engines (`translate::SAME`) and in LakeSpace's registry. Every
+statement must then pass LakeSpace's own parser and admission validator.
 
 Every translated materialized view carries the info entry `no_query_rewrite`:
-StarRocks answered queries on the base tables from it, while Nova reads a
+StarRocks answered queries on the base tables from it, while LakeSpace reads a
 dynamic table only when a query names it. Views that did not say `SECURITY
-INVOKER` carry the info entry `invoker_rights`: a Nova view runs with the
+INVOKER` carry the info entry `invoker_rights`: a LakeSpace view runs with the
 reader's rights, so its readers need `SELECT` on the tables it reads.
 
 **Manual items.** An object that cannot be translated exactly gets no
@@ -292,17 +292,17 @@ statement. It is reported as `manual`, with one entry per reason:
 
 | Code | Why |
 |---|---|
-| `synchronous_materialized_view` | A rollup inside its base table; Nova has no rollups |
+| `synchronous_materialized_view` | A rollup inside its base table; LakeSpace has no rollups |
 | `refresh_lag` | `REFRESH ASYNC` without `EVERY`, or a month or year interval: choose a `TARGET_LAG` |
 | `refresh` | Another `REFRESH` form, or one that cannot be read |
 | `property` | `partition_ttl`, `partition_ttl_number`, `excluded_trigger_tables`, or a property this tool does not know |
-| `function` | A function without a known same-meaning Nova function (for example `AVG` of integers, `LENGTH` in bytes, `DATE_FORMAT`, bitmap functions, user-defined functions) |
+| `function` | A function without a known same-meaning LakeSpace function (for example `AVG` of integers, `LENGTH` in bytes, `DATE_FORMAT`, bitmap functions, user-defined functions) |
 | `operator` | `\|\|`, which is OR in StarRocks by default |
-| `cross_database` | It reads a table in another Nova database; a Nova view reads only its own |
-| `external_catalog` | It reads an external catalog; recreate it on the Nova connection |
+| `cross_database` | It reads a table in another LakeSpace database; a LakeSpace view reads only its own |
+| `external_catalog` | It reads an external catalog; recreate it on the LakeSpace connection |
 | `unmapped_database` | The names file does not map a database it reads |
 | `renamed_qualifier` | A column is qualified with the old name of a renamed table |
-| `sql_refused` | Nova's parser or validator refuses the translation; the detail is Nova's message |
+| `sql_refused` | LakeSpace's parser or validator refuses the translation; the detail is LakeSpace's message |
 | `unreadable_definition`, `unreadable_query` | The text is not a definition this tool reads |
 
 An object that reads a manual object is `blocked`. Its statement is still

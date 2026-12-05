@@ -5,8 +5,8 @@ services in the existing `docker` Compose project, with table data in the
 existing MinIO. Existing services and their data are not changed.
 
 These are development test fixtures for Routine Load and Iceberg catalogs
-(see [PLAN.md](PLAN.md)). They are not part of the governed Nova runtime or
-the production Compose target. Nova still refuses native Routine Load and
+(see [PLAN.md](PLAN.md)). They are not part of the governed LakeSpace runtime or
+the production Compose target. LakeSpace still refuses native Routine Load and
 `CREATE EXTERNAL CATALOG` in the product path; everything below was run
 directly on the engine.
 
@@ -176,8 +176,8 @@ the script. Scratch objects only, all removed.
 
 ## Open
 
-- Since W8/W9 (2026-11-16) Nova supports Kafka Routine Load and Iceberg REST
-  catalogs through Nova connections ([ROUTINE_LOAD.md](ROUTINE_LOAD.md),
+- Since W8/W9 (2026-11-16) LakeSpace supports Kafka Routine Load and Iceberg REST
+  catalogs through LakeSpace connections ([ROUTINE_LOAD.md](ROUTINE_LOAD.md),
   `docs/reports/starrocks-compat/w8-routine-load-live.json`,
   `w9-iceberg-live.json`), including Ranger checks as a non-admin role.
   The backend on the host reaches the REST service for object kinds through

@@ -3,14 +3,14 @@
 Target grammar from [ADR-002](../ADR-002-nova-sql-dialect.md). Notation,
 lexical rules, names, `duration` and `property` are in
 [README.md](README.md). These statements are platform commands: they change
-durable Nova metadata and start no query by themselves.
+durable LakeSpace metadata and start no query by themselves.
 
 ## 1. Stage and files
 
 ```ebnf
 -- [v1]
 create_stage ::= CREATE [ OR REPLACE ] STAGE [ IF NOT EXISTS ] object_name property*
--- properties: CONNECTION = object_name (omit for a Nova-managed stage),
+-- properties: CONNECTION = object_name (omit for a LakeSpace-managed stage),
 --             PATH = string, FORMAT = format_spec, COMMENT
 format_spec  ::= '(' TYPE '=' ( PARQUET | CSV | JSON | AVRO | ORC ) property* ')'
 -- CSV: HEADER = boolean, DELIMITER = string, QUOTE = string, NULL_IF = ( list(string) )
@@ -143,6 +143,32 @@ pipe_action ::= RESUME | SUSPEND | REFRESH
 
 A pipe runs its `COPY INTO` as files arrive. It runs as its owner role.
 
+- Implemented now (NSQL-STG-007, `frontend`): `CREATE [OR REPLACE] PIPE
+  [IF NOT EXISTS]` with `AUTO_INGEST` and `COMMENT`, `ALTER PIPE [IF EXISTS]
+  ... RESUME | SUSPEND | REFRESH`, `DROP PIPE [IF EXISTS]`, `SHOW PIPES` and
+  `DESCRIBE PIPE` (the columns of `SHOW TASKS`). A pipe is an object of its
+  schema (migration `0029_pipes.sql`) that runs on the task schedule (§5):
+  its definition is a task whose body is its one `COPY INTO`, and the
+  gateway's task runner runs each load as the creating user under the role
+  that created it, both checked again before every load.
+- The stage has no event feed, so a running pipe looks for new files every
+  minute; `COPY INTO` loads each file once, so a look that finds nothing new
+  commits nothing. `AUTO_INGEST = TRUE` starts the pipe when it is created;
+  otherwise it waits for `RESUME`. `REFRESH` queues one load now, even while
+  the pipe is suspended, and names the run in the statement's notice.
+- The body is `COPY INTO table FROM @stage[/path]` with the options of §2
+  except `FORCE`. Unloading and loading from a query are
+  `LAKESPACE_FEATURE_UNSUPPORTED`. Without `ON_ERROR`, a pipe uses
+  `SKIP_FILE`, so one bad file does not hold back the others; the run
+  records the failure. The table and the stage must be in the pipe's
+  database and are bound by object ID: a rename keeps the pipe on them, a
+  dropped one fails its loads.
+- Privileges: `CREATE PIPE` on the schema, and for the creating role
+  `INSERT` on the table and `READ` on the stage, checked at `CREATE` and by
+  every load. `OPERATE` on the pipe resumes, suspends and refreshes it;
+  `MONITOR` or `OPERATE` lists it; its ownership replaces and drops it. A
+  task and a pipe of one name are different objects.
+
 ## 4. Stream `[v1]`
 
 ```ebnf
@@ -212,9 +238,9 @@ Semantics:
   `LAKESPACE_STREAM_STALE` and `SHOW STREAMS` reports `BROKEN_SOURCE`; a new
   table of the same name is never read instead. `UNDROP` of the same table
   (under any name) binds it again.
-- Snapshot expiry run by Nova keeps each live stream's offset snapshot and
+- Snapshot expiry run by LakeSpace keeps each live stream's offset snapshot and
   every later snapshot of the source's main branch. If that history is
-  removed anyway (for example by maintenance outside Nova), the stream is
+  removed anyway (for example by maintenance outside LakeSpace), the stream is
   stale: reading fails with `LAKESPACE_STREAM_STALE` and it is never reset
   silently. A stream created `AT` an old snapshot while an expiry removes it
   fails the `CREATE` or becomes stale; it never starts elsewhere.
@@ -271,7 +297,7 @@ execute_task_stmt ::= EXECUTE TASK object_name
 - A task runs as its owner principal with the execution role persisted at
   `CREATE`; both are revalidated before every run. There is no
   `EXECUTE AS USER` and no warehouse property; compute placement is decided by
-  Nova admission.
+  LakeSpace admission.
 - A `BEGIN ... END` body runs its statements in order, each with autocommit,
   and stops at the first error. The block is not a transaction, and
   `BEGIN`, `COMMIT` and `ROLLBACK` statements are rejected inside it in
@@ -312,7 +338,7 @@ dynamic_table_action ::= REFRESH | SUSPEND | RESUME
                        | SET property+ | UNSET list(property_key)
 ```
 
-- `TARGET_LAG` is the maximum staleness Nova tries to keep. `DOWNSTREAM`
+- `TARGET_LAG` is the maximum staleness LakeSpace tries to keep. `DOWNSTREAM`
   refreshes only when a dependent dynamic table needs it.
 - `REFRESH_MODE = INCREMENTAL` is rejected at `CREATE` when the query cannot
   be maintained incrementally; `AUTO` chooses and records the choice, visible

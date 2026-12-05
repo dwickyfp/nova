@@ -487,6 +487,8 @@ pub enum PrivilegeKind {
     Connection,
     /// A stage (`database.schema.stage`).
     Stage,
+    /// A pipe (`database.schema.pipe`): `operate`, `monitor`, `ownership`.
+    Pipe,
     /// A user, named with one part: `impersonate` lets the role act as it.
     User,
 }
@@ -783,7 +785,7 @@ impl GatewayConfig {
                         && in_database
                 } else {
                     match p.privilege.as_str() {
-                        "create task" | "create dynamic table" | "create stage" => {
+                        "create task" | "create dynamic table" | "create stage" | "create pipe" => {
                             parts == 2 && in_database
                         }
                         // A model is stored by the LakeSpace app, not in the

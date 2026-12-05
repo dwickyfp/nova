@@ -261,7 +261,7 @@ session variables, query hints, stages, external table functions and unapproved
 functions. Bounds are 32 declarations, 256 references, 500 nonempty list items,
 4,096 expanded arguments and 1 MiB of values, with a 200 KB SQL limit. Strings
 are UTF-8; integers are signed int64; decimal inputs retain up to 38 digits;
-timestamps require an offset and are converted to Nova's session timezone before
+timestamps require an offset and are converted to LakeSpace's session timezone before
 driver encoding. Parameterized projections require aliases to prevent the engine
 from putting input values in generated column labels. Result rows still represent
 the caller-authorized query output.
@@ -273,7 +273,7 @@ its declared row cap before delivering the excess row. Refusal and cancellation
 close the connection without draining the unbounded remainder. Other existing
 stream consumers retain their own bounds. Template lowering runs in the existing SQL CPU worker. Each
 managed session disables query profiles before executing bound SQL and refuses
-execution if that setting fails. Engine errors retain their code with a generic message. Nova
+execution if that setting fails. Engine errors retain their code with a generic message. LakeSpace
 audit/history record symbolic SQL, and Autopilot receives neither values nor a
 replayable sample. These guarantees were exercised through the real QueryService
 under existing QA identities, including Ranger row filters and masks.
@@ -333,7 +333,7 @@ checks showed that their nullability changes with optimizer rewrites. The
 corrected patch reads analyzed output fields, with a separate compiled/live
 gate recorded in the delivery evidence. The corrected image and live HTTP
 checks passed, including stable schema before and after fixture data was inserted. It never runs the result rows to guess
-types. Nova's parser gives this statement its own typed AST and refuses nested,
+types. LakeSpace's parser gives this statement its own typed AST and refuses nested,
 mutating, external-effect and unsupported forms before execution.
 
 Saved SQL definitions contain the validated query token digest, physical
@@ -453,7 +453,7 @@ way SQL dataset authoring does. `NativeDatasetService.query_statement` serves
   held engine session, 4 MiB sink and source fingerprint check (`SCHEMA_STALE`)
   as any dataset query.
 
-The statement comes only from Nova's record of the caller's own message, never
+The statement comes only from LakeSpace's record of the caller's own message, never
 from the client. `viz/studio_drafts.py` owns the signed reference, the owner,
 role and fingerprint checks, and the per-query audit record. In the browser,
 `NativeChart` takes a `draftRef` and reads through
@@ -502,7 +502,7 @@ cancellation on HTTP disconnect requires a separate lifecycle acceptance.
 
 The shared Data tab now composes source selection, dataset creation, revision-pinned
 metadata and explicit row previews. The table/view picker uses Explorer; published
-Semantic Views use their existing registry and version fingerprint; SQL uses Nova's
+Semantic Views use their existing registry and version fingerprint; SQL uses LakeSpace's
 locally bundled Monaco integration. The creation form retains one exact operation
 body/key across an unknown save outcome and clears source/schema state when the
 security epoch changes. A controlled React value round-trip lost characters during
@@ -558,7 +558,7 @@ borrow another engine session. The governed rerun retains audit history without
 the source expression. Prior audit rows are retained; this change is not an
 audit-history deletion. Engine process lists, audit/dump output and sensitive
 parameter values still require their separate redaction acceptance; no complete
-source-confidentiality claim follows from this Nova history correction.
+source-confidentiality claim follows from this LakeSpace history correction.
 
 Semantic authoring now reuses `SemanticViewService.get_version_for_agent` and
 `SemanticCompiler`, with the published view ID/version/fingerprint and current
