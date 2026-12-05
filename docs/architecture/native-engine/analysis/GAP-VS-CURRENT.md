@@ -105,7 +105,7 @@ views, Autopilot) produces StarRocks backtick SQL.
   `DISTRIBUTED BY HASH`/`PRIMARY KEY`/`PROPERTIES` across modules must be
   mapped.
 - **Removed:** JDBC external catalogs (no equivalent in the spec).
-- **New:** Polaris, `NovaDistributedIcebergScan`, writer, commit authority,
+- **New:** Polaris, `LakeSpaceDistributedIcebergScan`, writer, commit authority,
   table modes `NOVA_PROTECTED`/`SHARED_EXTERNAL`/`EXTERNAL_FILES`, snapshot
   pins.
 

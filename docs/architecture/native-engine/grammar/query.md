@@ -137,7 +137,7 @@ changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
 - What the engine serves today: the changes of the commits after the
   snapshot current at `AT` through the one current at `END`, read from the
   table's change records as a stream reads them. An update is a `DELETE`
-  and an `INSERT` with `nova$is_update`; `APPEND_ONLY` returns plain
+  and an `INSERT` with `lakespace$is_update`; `APPEND_ONLY` returns plain
   inserts alone. The role's row filter and masks apply to every event, and
   a role that cannot read the table is refused before its history is
   read. The table must track its changes (a stream on it turns tracking

@@ -1,8 +1,8 @@
 # StarRocks → Iceberg v3 table migration
 
 - Decision: [ADR-003](ADR-003-access-protocol-platform.md) D4.
-- Code: `engine/crates/nova-migrate` (the `nova-migrate` tool).
-- Tests: `engine/crates/nova-migrate/tests/it/` (local files only).
+- Code: `engine/crates/lakespace-migrate` (the `lakespace-migrate` tool).
+- Tests: `engine/crates/lakespace-migrate/tests/it/` (local files only).
 
 This is cutover tooling for roadmap wave W5 (M6-007, the data part).
 StarRocks stays the only product engine until then; nothing here is active
@@ -10,7 +10,7 @@ product behavior. The tool never connects to StarRocks and never deletes a
 source. Only `load` writes, and only into empty target tables that
 `CREATE TABLE` made through the gateway.
 
-The load of a migration belongs to `nova-migrate`. `COPY INTO` in the
+The load of a migration belongs to `lakespace-migrate`. `COPY INTO` in the
 gateway is a separate product path (Lane B) and is not used here.
 
 ## Export
@@ -98,7 +98,7 @@ verified value for value. A targets file lists accepted codes per table in
 
 ## Verification
 
-`nova-migrate verify --export DIR --targets FILE` checks, per table:
+`lakespace-migrate verify --export DIR --targets FILE` checks, per table:
 
 1. The export is complete (`export_incomplete`) and each file holds exactly
    the mapped columns (`export_schema`).
@@ -127,7 +127,7 @@ and column only.
 
 ## Load
 
-`nova-migrate load --export DIR --targets FILE` writes each export table
+`lakespace-migrate load --export DIR --targets FILE` writes each export table
 named in the targets file into its target, as one snapshot:
 
 1. The export is read and digested as `verify` reads it. A value that does
@@ -137,7 +137,7 @@ named in the targets file into its target, as one snapshot:
    `target_format_version` and `target_schema` checks of `verify`) and
    hold no rows: `target_not_empty` otherwise.
 3. The export is read again and written as Parquet data files with the
-   gateway's writer (`nova-iceberg-write`), then committed as one append
+   gateway's writer (`lakespace-iceberg-write`), then committed as one append
    through the writer's snapshot producer (v3 row lineage included). The
    snapshot summary carries `starrocks-migration.export-digest` (the content
    digest) and `starrocks-migration.source`. If the second read differs from
@@ -167,7 +167,7 @@ The run is `LOADED` (exit 0) when every target is `loaded`, `NOT_VERIFIED`
 ## Runbook (M6-007 data migration)
 
 Per migration window, for each StarRocks database to move. The export and
-the gateway statements are operator steps; the `nova-migrate` steps can run
+the gateway statements are operator steps; the `lakespace-migrate` steps can run
 again at any point with the same result.
 
 1. **Stop writes** to the tables being moved (migration window, ADR-003
@@ -182,7 +182,7 @@ again at any point with the same result.
 
    These StarRocks statements are the operator's; this tool and its tests
    never run StarRocks.
-3. **Plan:** `nova-migrate plan --export DIR`. Every table is `exact`, or
+3. **Plan:** `lakespace-migrate plan --export DIR`. Every table is `exact`, or
    its `decisions` go to the table owner. Record accepted decisions in the
    targets file's `accept`; a table with an unacceptable code stays on
    StarRocks.
@@ -193,12 +193,12 @@ again at any point with the same result.
 5. **Targets file:** the gateway's database setting as `catalog`, including
    `ddl_credential`, and one entry per table (`source`, `table`, `accept`).
    It holds credentials: keep it outside Git with restricted permissions.
-6. **Load:** `nova-migrate load --export DIR --targets FILE`. Repeat until
+6. **Load:** `lakespace-migrate load --export DIR --targets FILE`. Repeat until
    the result is `LOADED`. A `mismatch` names what to fix: the export
    (`export_incomplete`, `export_schema`, `column_type`, `inexact_value`) or
    the target (`target_schema`, `target_not_empty`). Fix the input and run
    again; a loaded table is not written twice.
-7. **Verify:** `nova-migrate verify --export DIR --targets FILE`, with each
+7. **Verify:** `lakespace-migrate verify --export DIR --targets FILE`, with each
    table's `snapshot_id` from the load report to pin what is verified. Keep
    the `VERIFIED` report as acceptance evidence for the table.
 8. **Cut over** only tables that are `verified`. Until W5 sign-off, the
@@ -208,7 +208,7 @@ again at any point with the same result.
 Offline rehearsal: the same steps run against a copy of the warehouse with
 `local_root` and each table's `metadata_location` instead of `catalog`.
 `tests/it/rehearsal.rs` runs the runbook end to end on local files in CI,
-every `nova-migrate` step through the binary: a sample export of a
+every `lakespace-migrate` step through the binary: a sample export of a
 duplicate key table and a primary key table, `plan`, `CREATE TABLE` with
 each plan's `columns_sql` (declared `VARCHAR(n)` lengths included) through
 a Nova session as the owning role (its DDL hook creates the table in a
@@ -232,7 +232,7 @@ export.
 
 Views and materialized views are SQL, not data (ADR-001 consequence 7).
 They are recreated in Nova SQL after their tables are loaded, by
-`nova-migrate plan-views` and `apply-views` (`src/views/`).
+`lakespace-migrate plan-views` and `apply-views` (`src/views/`).
 
 **Export.** Next to `manifest.json`, the export holds `views.json` (format
 `lakespace-starrocks-views/1`). It has one entry per object: `database`, `name`,
@@ -295,7 +295,7 @@ printed, but `apply-views` does not send it. `plan-views` is `TRANSLATED`
 (exit 0) only when every object translates, and otherwise `NOT_COMPLETE`
 (exit 2).
 
-**Apply.** `nova-migrate apply-views --export DIR --names FILE --gateway URL
+**Apply.** `lakespace-migrate apply-views --export DIR --names FILE --gateway URL
 --user NAME [--ca FILE]` signs in over Flight SQL as the user who will own
 the objects. The password is read from `LAKESPACE_MIGRATE_PASSWORD`. No
 service credential is used: the gateway authorizes each `CREATE` as that

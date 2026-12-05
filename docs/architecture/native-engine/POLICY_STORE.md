@@ -10,7 +10,7 @@ each engine object, and migration **0068** adds the roles and the role
 hierarchy. Object privileges come in a later migration, keyed by the engine
 object ID as ownership is (decided 2026-12-05); `ALL` and `FUTURE TABLES IN
 SCHEMA` scopes and database privileges stay keyed by name. Until the engine
-reads this store, `nova-policy` answers roles and privileges from a loaded
+reads this store, `lakespace-policy` answers roles and privileges from a loaded
 governance script.
 
 ## Tables and functions (0066)
@@ -56,7 +56,7 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
 - **Callers.** Administrators (active role `accountadmin`, `securityadmin`,
   `user_admin` or `security_admin`) on the web login change roles, through
   the functions only: no login has a grant on the tables. The engine's policy
-  reader, the SERVICE actor `nova-policy` on the maintenance login, may call
+  reader, the SERVICE actor `lakespace-policy` on the maintenance login, may call
   `policy_store_roles()` and read the store revision, and nothing else, until
   the engine gets its own login.
 - Reverse with `rollback/0068_nova_policy_roles.sql` (`--revert 68`). The
@@ -96,14 +96,14 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
 
 ## Engine side
 
-- `nova_policy::ownership` holds the store interface, `grant_on_create`
+- `lakespace_policy::ownership` holds the store interface, `grant_on_create`
   (a failed grant leaves the `CREATE` with the pending warning) and the
   `Reconciler`. One pass grants every catalog object with a recorded
   owner that the store lacks (source `reconcile`; live and dropped objects,
   so `UNDROP` keeps its owner) and retires the owners of objects the
   catalog no longer has (the `DROP ... CASCADE` purge). A failed pass is
   reported and retried at the next one.
-- `nova_gateway::policy_store::PgOwnership` is the PostgreSQL client. Each
+- `lakespace_gateway::policy_store::PgOwnership` is the PostgreSQL client. Each
   call is one transaction under the metadata transaction protocol: the
   server's logging must keep statements private, the actor is the SERVICE
   `nova-object-ownership`, the shared deployment lock is held, and the
@@ -111,7 +111,7 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   or later; writes wait while the store is in maintenance. It connects with
   verified TLS (`sslmode=verify-full`). A commit with an unknown outcome is
   not replayed: the next reconciler pass reads the store again.
-  Its PostgreSQL 17 tests (`nova-gateway` `tests/it/policy_store.rs`) run
+  Its PostgreSQL 17 tests (`lakespace-gateway` `tests/it/policy_store.rs`) run
   through `engine/scripts/policy-store-pg17.py` on a disposable deployment.
 - **Privilege checks.** With `policy_store`, the owner recorded here holds
   `OWNERSHIP` on the object, and with it `ALTER`, `DROP` and `OPERATE`, in
@@ -137,7 +137,7 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   will apply it`; the record keeps the owner, and the next reconciler pass
   grants it. `UNDROP` keeps the object ID, so it needs no grant. Without
   `policy_store` (the static configuration) nothing is granted. The
-  `nova-gateway` test `tests/it/create_ownership.rs` covers this against
+  `lakespace-gateway` test `tests/it/create_ownership.rs` covers this against
   the catalog stack with in-memory stores.
 
 ## Open until W5

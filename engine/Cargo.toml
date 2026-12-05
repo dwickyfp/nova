@@ -1,18 +1,18 @@
-# Nova engine workspace: the Rust engine and SQL layer (ADR-001 Q12, Q13).
+# LakeSpace engine workspace: the Rust engine and SQL layer (ADR-001 Q12, Q13).
 # Nothing in backend/, frontend/ or docker/ uses it yet; StarRocks stays the
 # only product engine until a later ADR approves a cutover.
 [workspace]
 resolver = "3"
 members = [
-  "crates/nova-sql",
-  "crates/nova-iceberg",
-  "crates/nova-iceberg-write",
-  "crates/nova-testkit",
-  "crates/nova-gateway",
-  "crates/nova-policy",
-  "crates/nova-dr",
-  "crates/nova-spark-connect",
-  "crates/nova-migrate",
+  "crates/lakespace-sql",
+  "crates/lakespace-iceberg",
+  "crates/lakespace-iceberg-write",
+  "crates/lakespace-testkit",
+  "crates/lakespace-gateway",
+  "crates/lakespace-policy",
+  "crates/lakespace-dr",
+  "crates/lakespace-spark-connect",
+  "crates/lakespace-migrate",
 ]
 
 [workspace.package]
@@ -41,7 +41,7 @@ iceberg-storage-opendal = { git = "https://github.com/apache/iceberg-rust", rev 
 opendal = { version = "0.59", default-features = false, features = ["services-fs", "services-s3"] }
 prost = "0.14"
 tonic = "0.14"
-# Spark Connect (nova-spark-connect): generated from the pinned Spark
+# Spark Connect (lakespace-spark-connect): generated from the pinned Spark
 # protocol at build time; protox compiles .proto files without protoc.
 prost-types = "0.14"
 tonic-prost = "0.14"
@@ -63,14 +63,14 @@ async-trait = "0.1"
 log = "0.4"
 # The engine's PostgreSQL store (write intents; NOVA-TXN-002 §5).
 tokio-postgres = { version = "0.7", default-features = false, features = ["runtime", "with-serde_json-1"] }
-# Verified TLS (sslmode=verify-full) to the Nova metadata store, on the
+# Verified TLS (sslmode=verify-full) to the LakeSpace metadata store, on the
 # rustls/aws-lc stack tonic and iceberg-rust already bring in.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 # Pinned to the version DataFusion 56 uses (ADR-002 §6.1). An upgrade reruns
 # the parser corpus and the validator inventory (NSQL-PARSE-004).
 sqlparser = { version = "=0.63.0", default-features = false, features = ["std"] }
-# The Arrow 60.2 that DataFusion 56 uses; nova-sql adds DataFusion's `sql`
+# The Arrow 60.2 that DataFusion 56 uses; lakespace-sql adds DataFusion's `sql`
 # feature on its own dependency.
 arrow = { version = "=60.2.0", default-features = false }
 arrow-schema = { version = "=60.2.0", default-features = false, features = ["canonical_extension_types"] }
@@ -90,7 +90,7 @@ unreachable_pub = "warn"
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
-# `NovaError` is the structured, public SQL error (ADR-002 §5). It is returned
+# `LakeSpaceError` is the structured, public SQL error (ADR-002 §5). It is returned
 # on the failure path only; boxing it would allocate on every error and hide
 # the fields callers match on.
 result_large_err = "allow"

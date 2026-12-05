@@ -1,0 +1,324 @@
+//! Schemas in the session (grammar/ddl.md §2): `CREATE SCHEMA` needs
+//! `CREATE` on its database, `DROP SCHEMA` needs `DROP` or `OWNERSHIP` on
+//! the schema, both reach the hook in their checked form, `public` is
+//! dropped only with its database, and `CREATE DATABASE` is refused. The
+//! catalog half is in the gateway's catalog-stack test. `SHOW SCHEMAS`
+//! reads the owner, creation time and comment the hook records.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, UNIX_EPOCH};
+
+use arrow::array::{Array, ArrayRef, Int32Array, RecordBatch, StringArray};
+use arrow::datatypes::{DataType, Field, Schema};
+use async_trait::async_trait;
+use datafusion::common::TableReference;
+use datafusion::datasource::MemTable;
+use lakespace_sql::ErrorCode;
+use lakespace_sql::error::{LakeSpaceError, Result};
+use lakespace_sql::plan::LakeSpaceSession;
+use lakespace_sql::plan::ddl::{
+    Created, NewSchema, NewTable, ObjectInfo, RecordKind, TableChange, TableDdl,
+};
+use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
+
+/// `builder` may create schemas in `nova` and drop `nova.staging`;
+/// `reader` holds no DDL privilege. Every role reads every table.
+#[derive(Debug)]
+struct Grants;
+
+impl PolicyProvider for Grants {
+    fn table_policy(&self, _: &TableReference, _: &str) -> Result<TablePolicy> {
+        Ok(TablePolicy::default())
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn revision(&self) -> Result<String> {
+        Ok("r".into())
+    }
+
+    fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
+        let staging = Securable::Schema {
+            database: "nova".into(),
+            schema: "staging".into(),
+        };
+        let public = Securable::Schema {
+            database: "nova".into(),
+            schema: "public".into(),
+        };
+        Ok(match (role, privilege) {
+            ("builder", Privilege::Create) => object == &Securable::Database("nova".into()),
+            ("builder", Privilege::Drop) => object == &staging || object == &public,
+            _ => false,
+        })
+    }
+}
+
+/// Records what reaches it. `nova.staging` exists; `nova.public` has a
+/// record owned by `builder`.
+#[derive(Debug, Default)]
+struct Recorder {
+    calls: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl TableDdl for Recorder {
+    async fn create_table(&self, _: &TableReference, _: &NewTable) -> Result<Created> {
+        unreachable!()
+    }
+
+    async fn alter_table(&self, _: &TableReference, _: &TableChange) -> Result<()> {
+        unreachable!()
+    }
+
+    async fn drop_table(&self, _: &TableReference, _: bool) -> Result<()> {
+        unreachable!()
+    }
+
+    async fn create_schema(
+        &self,
+        database: &str,
+        schema: &str,
+        new: &NewSchema,
+    ) -> Result<Created> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("create {database}.{schema} {new:?}"));
+        if schema == "staging" {
+            return Err(LakeSpaceError::new(ErrorCode::ObjectExists, "exists"));
+        }
+        Ok(Created {
+            warning: (schema == "late")
+                .then(|| "ownership pending; reconciler will apply it".to_owned()),
+        })
+    }
+
+    async fn drop_schema(&self, database: &str, schema: &str, cascade: bool) -> Result<()> {
+        let cascade = if cascade { " cascade" } else { "" };
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("drop {database}.{schema}{cascade}"));
+        if schema != "staging" {
+            return Err(LakeSpaceError::new(ErrorCode::ObjectNotFound, "missing"));
+        }
+        Ok(())
+    }
+
+    async fn objects(&self, database: &str) -> Result<Vec<ObjectInfo>> {
+        assert_eq!(database, "nova");
+        Ok(vec![ObjectInfo {
+            schema: "public".into(),
+            name: "public".into(),
+            owner_role: Some("builder".into()),
+            created_at: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+            comment: Some("the default".into()),
+            kind: RecordKind::Schema,
+        }])
+    }
+}
+
+fn session(role: &str, hook: Arc<Recorder>) -> LakeSpaceSession {
+    let mut s = LakeSpaceSession::new();
+    let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int32, true)]));
+    let cols: Vec<ArrayRef> = vec![Arc::new(Int32Array::from(vec![1]))];
+    let batch = RecordBatch::try_new(schema.clone(), cols).unwrap();
+    s.context()
+        .register_table(
+            "t",
+            Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap()),
+        )
+        .unwrap();
+    s.set_policy_provider(Arc::new(Grants));
+    s.set_role(role);
+    s.set_table_ddl(hook);
+    s
+}
+
+/// Runs `sql` as `role`; returns the batches, the notice and the hook calls.
+fn run(role: &str, sql: &str) -> (Result<Vec<RecordBatch>>, Option<String>, Vec<String>) {
+    let (role, sql) = (role.to_owned(), sql.to_owned());
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let hook = Arc::new(Recorder::default());
+            let mut s = session(&role, hook.clone());
+            let out = rt.block_on(s.execute(&sql));
+            let calls = hook.calls.lock().unwrap().clone();
+            (out, s.notice(), calls)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+fn code<T>(r: &Result<T>) -> Option<ErrorCode> {
+    r.as_ref().err().map(|e| e.code)
+}
+
+#[test]
+fn create_schema_needs_create_on_its_database() {
+    let (out, notice, calls) = run(
+        "builder",
+        "create schema sales comment = 'sales data' retention = 7 days",
+    );
+    out.unwrap();
+    assert_eq!(notice, None);
+    let expected = NewSchema {
+        owner_role: Some("builder".into()),
+        comment: Some("sales data".into()),
+        retention_days: Some(7),
+    };
+    assert_eq!(calls, [format!("create nova.sales {expected:?}")]);
+    // Two parts name the database.
+    let (out, _, calls) = run("builder", "create schema nova.raw");
+    out.unwrap();
+    assert!(calls[0].starts_with("create nova.raw "), "{calls:?}");
+    // A role without CREATE on the database changes nothing.
+    let (out, _, calls) = run("reader", "create schema sales");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(calls.is_empty());
+    let (out, _, calls) = run("builder", "create schema other.sales");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(calls.is_empty());
+}
+
+#[test]
+fn if_not_exists_on_an_existing_schema_is_a_notice() {
+    let (out, notice, _) = run("builder", "create schema if not exists staging");
+    out.unwrap();
+    assert!(notice.unwrap().contains("already exists"));
+    let (out, _, _) = run("builder", "create schema staging");
+    assert_eq!(code(&out), Some(ErrorCode::ObjectExists));
+}
+
+#[test]
+fn drop_schema_needs_drop_on_the_schema_and_keeps_public() {
+    let (out, _, calls) = run("builder", "drop schema staging");
+    out.unwrap();
+    assert_eq!(calls, ["drop nova.staging"]);
+    let (out, _, calls) = run("builder", "drop schema staging restrict");
+    out.unwrap();
+    assert_eq!(calls, ["drop nova.staging"]);
+    let (out, _, calls) = run("builder", "drop schema nova.staging cascade");
+    out.unwrap();
+    assert_eq!(calls, ["drop nova.staging cascade"]);
+    let (out, _, calls) = run("reader", "drop schema staging");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(calls.is_empty());
+    // public goes only with its database, whoever asks.
+    let (out, _, calls) = run("builder", "drop schema public cascade");
+    let e = out.unwrap_err();
+    assert_eq!(e.code, ErrorCode::FeatureUnsupported);
+    assert!(e.message.contains("only with its database"), "{e}");
+    assert!(calls.is_empty());
+    // Without the privilege, IF EXISTS does not say whether it exists.
+    let (out, notice, _) = run("builder", "drop schema if exists nova.staging_old");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert_eq!(notice, None);
+}
+
+#[test]
+fn drop_schema_if_exists_on_a_missing_schema_is_a_notice() {
+    #[derive(Debug)]
+    struct Owner;
+    impl PolicyProvider for Owner {
+        fn table_policy(&self, _: &TableReference, _: &str) -> Result<TablePolicy> {
+            Ok(TablePolicy::default())
+        }
+        fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
+            Ok(false)
+        }
+        fn revision(&self) -> Result<String> {
+            Ok("r".into())
+        }
+        fn may(&self, _: &str, _: Privilege, _: &Securable) -> Result<bool> {
+            Ok(true)
+        }
+    }
+    let hook = Arc::new(Recorder::default());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut s = session("builder", hook.clone());
+    s.set_policy_provider(Arc::new(Owner));
+    rt.block_on(s.execute("drop schema if exists gone"))
+        .unwrap();
+    assert!(s.notice().unwrap().contains("does not exist"));
+    let e = rt.block_on(s.execute("drop schema gone")).unwrap_err();
+    assert_eq!(e.code, ErrorCode::ObjectNotFound);
+}
+
+#[test]
+fn what_a_schema_cannot_do_yet_is_refused() {
+    for (sql, expected) in [
+        (
+            "create or replace schema sales",
+            ErrorCode::FeatureUnsupported,
+        ),
+        (
+            "create schema sales clone staging",
+            ErrorCode::FeatureUnsupported,
+        ),
+        ("create schema sales tag = 'x'", ErrorCode::InvalidProperty),
+        (
+            "create schema sales retention = 3 hours",
+            ErrorCode::InvalidProperty,
+        ),
+        ("create schema a.b.c", ErrorCode::SyntaxError),
+    ] {
+        let (out, _, calls) = run("builder", sql);
+        assert_eq!(code(&out), Some(expected), "{sql}: {out:?}");
+        assert!(calls.is_empty(), "{sql}");
+    }
+    // A database is a catalog the deployment configures.
+    for sql in ["create database lake2", "drop database lake2"] {
+        let (out, _, calls) = run("builder", sql);
+        let e = out.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{sql}");
+        assert!(e.message.contains("configures"), "{e}");
+        assert!(calls.is_empty());
+    }
+}
+
+#[test]
+fn show_schemas_reads_what_the_object_catalog_recorded() {
+    let (out, _, _) = run("reader", "show schemas");
+    let batch = out.unwrap().remove(0);
+    let text = |n: &str| {
+        let c = batch.column_by_name(n).unwrap();
+        let c = c.as_any().downcast_ref::<StringArray>().unwrap();
+        (!c.is_null(0)).then(|| c.value(0).to_owned())
+    };
+    assert_eq!(
+        (text("name"), text("owner_role"), text("comment")),
+        (
+            Some("public".into()),
+            Some("builder".into()),
+            Some("the default".into())
+        )
+    );
+}
+
+/// A `CREATE SCHEMA` whose hook returns a warning (its ownership grant is
+/// pending) succeeds and leaves the warning as the notice.
+#[test]
+fn create_schema_leaves_the_warning_its_hook_returns() {
+    let (out, notice, _) = run("builder", "create schema late");
+    out.unwrap();
+    assert_eq!(
+        notice.as_deref(),
+        Some("ownership pending; reconciler will apply it")
+    );
+    let (out, notice, _) = run("builder", "create schema early");
+    out.unwrap();
+    assert_eq!(notice, None);
+}

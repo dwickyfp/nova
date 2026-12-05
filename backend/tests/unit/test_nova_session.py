@@ -1,7 +1,7 @@
 """The Nova engine's ``EngineSession`` over the gateway's Flight SQL.
 
 Runs against the in-process gateway stand-in from ``test_gateway_client``
-(nova-gateway's wire behavior, #316) until the gateway binary and its
+(lakespace-gateway's wire behavior, #316) until the gateway binary and its
 ``AssertionVerifier`` are buildable here; the W2 end-to-end test then drives
 the same session through the real binary.
 """

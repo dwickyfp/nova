@@ -7,10 +7,10 @@ cd "$(dirname "$0")"
 r() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "$1"; }
 umask 077
 cat > .env <<E
-NOVA_TEST_S3_ENDPOINT=http://127.0.0.1:29110
-NOVA_TEST_POLARIS_URI=http://127.0.0.1:28191/api/catalog
-NOVA_TEST_CATALOG=nova_test
-NOVA_TEST_BUCKET=nova-test
+LAKESPACE_TEST_S3_ENDPOINT=http://127.0.0.1:29110
+LAKESPACE_TEST_POLARIS_URI=http://127.0.0.1:28191/api/catalog
+LAKESPACE_TEST_CATALOG=nova_test
+LAKESPACE_TEST_BUCKET=nova-test
 MINIO_ROOT_USER=engine-test-root
 MINIO_ROOT_PASSWORD=$(r 32)
 POLARIS_ROOT_SECRET=$(r 32)

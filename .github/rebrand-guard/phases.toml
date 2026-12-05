@@ -23,3 +23,20 @@ names = [
   '\bNOVA_(?:ENGINE_[A-Z]|GATEWAY_[A-Z]|CATALOG_(?:NAME|POLARIS_URI|S3_ENDPOINT)\b|DR_[A-Z]|PROXY_E2E_[A-Z])',
   '\bNOVA_STREAM_HAS_DATA\b',
 ]
+
+[[phases]]
+id = "R2"
+done = true
+scope = "The Rust engine workspace: crates and binaries, types, functions, internal error codes, test settings, the sign-in scheme, the Java fixtures and the reserved nova$ prefix (NSQL-LEX-006) (scripts/rebrand/r2-engine-workspace.sh). Persisted names (nova_engine, Polaris principals, catalog nova) wait for W5; Compose services and runtime env for R5."
+paths = ["engine/**"]  # CI and Docker fail to build on an old crate name
+names = [
+  '(?<![-\w.])nova-(?:sql|iceberg-write|iceberg|testkit|policy|dr|spark-connect|migrate)(?![-\w])',
+  '(?:-p |--bin |crates/|target/(?:debug|release)/|bin/|CARGO_BIN_EXE_)nova-gateway\b',
+  '\bnova_(?:sql|iceberg_write|iceberg|testkit|policy|dr|spark_connect|migrate|gateway)\b',
+  '\bNova[A-Z][a-z]',
+  '(?<![-\w])nova_(?!(?:engine|engine_app|engine_owner|meta\w*|control|planner|writer|executor|maintenance|policy_admin|object_ownership|policy_revision|admin|test|lake|system|demo|analytics|sales|retail_field|starrocks)\b)[a-z0-9]',
+  '\bNova\b(?!-Assertion|_)',
+  '\bNOVA_(?:WRITE_CONFLICT|UNSUPPORTED_ENCRYPTION|INVALID_DELETE_FILE|UNSUPPORTED_DELETE_FORMAT|UNKNOWN_COLUMN|ORPHAN_ABORTED|INVALID_VALUE|INVALID_POLICY|UNSUPPORTED_ROW_LEVEL|UNSUPPORTED_FILE_FORMAT|UNKNOWN_POOL|STREAM_BROKEN_SOURCE|MERGE_CARDINALITY_VIOLATION|JOB_FENCED|INVALID_ALTER|EXPIRY_UNRESOLVED|CHANGES_REQUIRED|RETRYABLE|SCAN_TASK|SCAN_CODEC)\b',
+  '\bNOVA_(?:TEST_(?:S3_ENDPOINT|POLARIS_URI|CATALOG|BUCKET)|POLICY_STORE_TEST_\w+|UPDATE_GOLDEN|MAVEN_MIRROR|CHAOS_(?:SEED|SECS)|WA_ROWS)\b',
+  '\bNova-Assertion\b|\bnova\.fixtures\b|(?<![\w$])nova\$',
+]

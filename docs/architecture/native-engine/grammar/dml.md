@@ -27,7 +27,7 @@ expr_or_default ::= expr | DEFAULT
 - Multi-table insert (`INSERT ALL`, `INSERT FIRST`) is `[P2]`: it needs a
   multi-table commit.
 
-What the engine serves today (`nova-sql` with `nova-gateway`):
+What the engine serves today (`lakespace-sql` with `lakespace-gateway`):
 
 - `INSERT [OVERWRITE] INTO t [(columns) | BY NAME] VALUES ... | query` into
   an Iceberg table, as one snapshot (`OVERWRITE` as one `overwrite`
@@ -86,7 +86,7 @@ If one target row matches more than one source row through `FROM`, the
 statement fails with `LAKESPACE_DML_NONDETERMINISTIC` and writes nothing. No
 parameter turns this check off.
 
-What the engine serves today (`nova-sql` with `nova-gateway`), for `UPDATE`
+What the engine serves today (`lakespace-sql` with `lakespace-gateway`), for `UPDATE`
 and `DELETE` alike:
 
 - One target table. Without `FROM` or `USING`, the `WHERE` condition and

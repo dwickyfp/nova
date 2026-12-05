@@ -367,7 +367,7 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Conformance coverage
-        run: cargo test -p nova-sql --locked --test it conformance_registry::coverage_report -- --nocapture
+        run: cargo test -p lakespace-sql --locked --test it conformance_registry::coverage_report -- --nocapture
 
       - name: Licenses, sources, bans and advisories
         run: cargo deny --locked check
@@ -449,7 +449,7 @@ jobs:
 
       - name: Iceberg Java fixtures and reference rows
         env:
-          NOVA_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+          LAKESPACE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
         run: fixtures/generate.sh
 
       # Saved right after the download, so a later failing step still keeps it.
@@ -475,20 +475,20 @@ jobs:
           ./bootstrap.sh
 
       - name: Build the gateway for native client acceptance
-        run: cargo build --locked -p nova-gateway --bin nova-gateway
+        run: cargo build --locked -p lakespace-gateway --bin lakespace-gateway
 
       - uses: astral-sh/setup-uv@v5
       - name: Inspect governed Iceberg tables through the Dataviz HTTP endpoint
         working-directory: backend
         env:
-          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           NOVA_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
         run: uv run --locked pytest tests/integration/test_nova_dataset_inspection.py -m gateway -v
 
       - name: MySQL client disconnect rollback through Flight SQL
         working-directory: backend
         env:
-          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           LAKESPACE_ENGINE_CATALOG_STACK_DIR: ${{ github.workspace }}/engine/catalog-stack
         run: uv run --locked pytest tests/integration/test_mysql_gateway_transactions.py -m gateway -v
 
@@ -549,7 +549,7 @@ jobs:
         id: build
         working-directory: engine
         run: |
-          binary=$(cargo test -p nova-gateway --test it --locked --no-run --message-format=json \
+          binary=$(cargo test -p lakespace-gateway --test it --locked --no-run --message-format=json \
             | jq -r 'select(.reason == "compiler-artifact" and .target.name == "it" and .executable != null) | .executable' \
             | grep '/it-' | tail -1)
           test -x "$binary"
@@ -677,7 +677,7 @@ jobs:
 
   gateway-e2e:
     # W2 exit: Studio's and Dataviz's query path on the Nova engine, set inside
-    # the test only, against the nova-gateway binary built from this commit.
+    # the test only, against the lakespace-gateway binary built from this commit.
     # Also the policy equivalence check (ADR-003 D1.7). No Docker and no
     # StarRocks. The product engine stays StarRocks until W5.
     name: Nova gateway end to end
@@ -703,8 +703,8 @@ jobs:
       - name: Build nova-gateway and the policy decisions runner
         working-directory: engine
         run: |
-          cargo build --locked -p nova-gateway --bin nova-gateway
-          cargo build --locked -p nova-policy --example policy_decisions
+          cargo build --locked -p lakespace-gateway --bin lakespace-gateway
+          cargo build --locked -p lakespace-policy --example policy_decisions
 
       # The policy equivalence check (ADR-003 D1.7) runs Ranger's own policy
       # engine in a JVM: no Ranger admin, no StarRocks, no Docker.
@@ -734,7 +734,7 @@ jobs:
         id: gateway-e2e
         working-directory: backend
         env:
-          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           # Each test's gateway log: timestamped audit records, no secrets.
           LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
         run: uv run pytest tests/integration/test_nova_gateway_e2e.py -m gateway -v -rs
@@ -759,7 +759,7 @@ jobs:
         id: sign-in-e2e
         working-directory: backend
         env:
-          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
         run: |
           NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
@@ -772,7 +772,7 @@ jobs:
         id: proxy-e2e
         working-directory: backend
         env:
-          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
           MYSQL_CONNECTOR_J_JAR: ${{ runner.temp }}/mysql-connector-j-8.4.0.jar
         run: |
@@ -798,10 +798,10 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      - name: Policy equivalence (Ranger's policy engine against nova-policy)
+      - name: Policy equivalence (Ranger's policy engine against lakespace-policy)
         working-directory: backend
         env:
-          NOVA_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+          LAKESPACE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
           NOVA_POLICY_DECISIONS_BIN: ${{ github.workspace }}/engine/target/debug/examples/policy_decisions
           NOVA_RANGER_ORACLE: ${{ github.workspace }}/engine/fixtures/ranger-oracle.sh
           NOVA_POLICY_EQUIVALENCE_SEEDS: "200"

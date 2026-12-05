@@ -130,7 +130,7 @@ change their password, before anything is signed.
 `backend/tests/unit/test_nova_sign_in.py` covers each refusal, and
 `backend/tests/integration/test_nova_sign_in_e2e.py` runs sign-in, the forced
 change, a role switch, the role list and a governed query against the store on PG17 and the
-`nova-gateway` binary in CI's "Nova gateway end to end" job.
+`lakespace-gateway` binary in CI's "Nova gateway end to end" job.
 
 ## MySQL proxy sign-in
 
@@ -203,7 +203,7 @@ nothing to relay to; the proxy verifies the password with the same
 `backend/tests/unit/test_proxy_engine_login.py` covers each refusal and the
 protocol exchanges. `backend/tests/integration/test_proxy_gateway_e2e.py`
 runs the mysql 8 CLI and MySQL Connector/J over TLS against the store on PG17
-through `nova_meta_proxy` and the `nova-gateway` binary in CI's "Nova gateway
+through `nova_meta_proxy` and the `lakespace-gateway` binary in CI's "Nova gateway
 end to end" job, with a refused plaintext client, a wrong password, a
 disabled user, and a notebook token that reads until its runtime stops.
 `backend/tests/unit/test_proxy_token_tls_login.py` covers the token login's

@@ -27,7 +27,7 @@ one.
 | Owner | Takes |
 |---|---|
 | **Owner** | Go/no-go at each decision point, the migration window, table and policy decisions, the final StarRocks removal |
-| **Lane A** | Gateway (`nova-gateway`, `nova-sql`), `nova-migrate`, `nova-dr`, gateway readiness and monitoring, the UDF sandbox (M6-001) |
+| **Lane A** | Gateway (`lakespace-gateway`, `lakespace-sql`), `lakespace-migrate`, `lakespace-dr`, gateway readiness and monitoring, the UDF sandbox (M6-001) |
 | **Lane B** | Iceberg storage and the write path, session transactions, streams storage, stages and `COPY INTO` |
 | **Lane C** | Python Engine Port paths, the PG user store, the policy store and Ranger migration, the MySQL proxy |
 | **Metadata owners** | Each `NOVA_SYSTEM` domain's verified PG cutover (production refactor) |
@@ -46,7 +46,7 @@ one.
    from the export (step 5) until the point of no return.
 3. **Every gate has evidence.** A gate passes on kept artifacts (reports,
    CI runs, test output), never on a statement that it was checked.
-4. **Repeatable tools.** `nova-migrate`, the Ranger migration and the user
+4. **Repeatable tools.** `lakespace-migrate`, the Ranger migration and the user
    import can run again with the same result. A failed step is fixed and
    rerun, not patched by hand.
 
@@ -70,10 +70,10 @@ of W5.
 | R10 | `NOVA_SYSTEM` metadata off StarRocks | Metadata owners | Every row of `METADATA_OWNERSHIP.csv` is PG authority or retired | 17 rows retained, reserved or absent |
 | R11 | The gateway is the only SQL parser | Lane A (parse, bind and classify API over Flight), then Lane C (app consumers, after roles and views/MVs) | The app parses no SQL. Each consumer in [App users of the SQL parser](#app-users-of-the-sql-parser) calls the gateway API, with tests, or is retired | Decided 2026-12-05. API not built |
 | R12 | Production Compose with the gateway, Polaris, object storage and the engine database | Lane A with the deployment owner | `docker compose config` on the credential-free template. Startup is fail-closed when the gateway is not ready (#499) | Development topology only |
-| R13 | Recovery on the new engine | Lane A (`nova-dr`), Owner (RPO/RTO) | Checkpoint, scratch restore and verify drills pass. Off-host copy tested. RPO/RTO recorded | Drills on the catalog stack. Off-host retention open |
+| R13 | Recovery on the new engine | Lane A (`lakespace-dr`), Owner (RPO/RTO) | Checkpoint, scratch restore and verify drills pass. Off-host copy tested. RPO/RTO recorded | Drills on the catalog stack. Off-host retention open |
 | R14 | Signed benchmark (M6-006) | Owner and Lane A | Signed Tracks A–D report | Needs an approved window |
-| R15 | Migration rehearsal | Lane A | Offline: `nova-migrate` `tests/it/rehearsal.rs` in CI (#507). On a copy: the full runbook on an export of production into a scratch catalog, with every table `VERIFIED` or decided | Offline rehearsal in review. The copy rehearsal has not been run |
-| R16 | VARIANT write path for migrated `JSON` columns | Lane B (NSQL-TYPE-009), then Lane A (`nova-migrate` load and verify of VARIANT) | The gateway creates and writes VARIANT columns. `nova-migrate` loads and verifies a `JSON` export as VARIANT, with tests, and drops the `variant_write_pending` hold | Owner decision 2026-12-05: `JSON` maps to `VARIANT`. Until this lands, `plan` holds each `JSON` table as `variant_write_pending` (#507) |
+| R15 | Migration rehearsal | Lane A | Offline: `lakespace-migrate` `tests/it/rehearsal.rs` in CI (#507). On a copy: the full runbook on an export of production into a scratch catalog, with every table `VERIFIED` or decided | Offline rehearsal in review. The copy rehearsal has not been run |
+| R16 | VARIANT write path for migrated `JSON` columns | Lane B (NSQL-TYPE-009), then Lane A (`lakespace-migrate` load and verify of VARIANT) | The gateway creates and writes VARIANT columns. `lakespace-migrate` loads and verifies a `JSON` export as VARIANT, with tests, and drops the `variant_write_pending` hold | Owner decision 2026-12-05: `JSON` maps to `VARIANT`. Until this lands, `plan` holds each `JSON` table as `variant_write_pending` (#507) |
 
 R1–R13 and R16 are independent and run in parallel across lanes. R15 on a copy
 runs last, once R12 gives a target deployment.
@@ -87,11 +87,11 @@ must hold before moving on, and how to go back.
 |---|---|---|---|---|
 | 1 | **Go.** Confirm R1–R16. Announce the window | Owner | Every readiness gate has evidence | Do not start |
 | 2 | **Freeze writes.** Pause tasks, streams, routine loads and pipes. Refuse writes and DDL in the app. Reads stay open | Operator, Lane C | No write committed on StarRocks after the freeze time (audit log, task and load history) | Lift the freeze |
-| 3 | **Checkpoint.** StarRocks backup by the existing procedure. `nova-dr checkpoint` of the engine stack. Backup of `nova_control` | Operator, Lane A | Each backup restores into scratch and verifies (`nova-dr restore`) | Nothing changed yet |
+| 3 | **Checkpoint.** StarRocks backup by the existing procedure. `lakespace-dr checkpoint` of the engine stack. Backup of `nova_control` | Operator, Lane A | Each backup restores into scratch and verifies (`lakespace-dr restore`) | Nothing changed yet |
 | 4 | **Users and policies.** Import users (R5) and apply the Ranger plan (R3) to the policy store, which stays inactive | Lane C | User and role-assignment counts match. `ACCOUNTADMIN` is intact. The migration report is empty or decided. Equivalence on this snapshot has no mismatch | Remove the imported rows and grants. The store governs nothing yet |
-| 5 | **Export and plan tables.** Runbook steps 2–3: `SHOW CREATE TABLE`, counts and Parquet per table, then `nova-migrate plan` | Operator, table owners | Every table is `exact` or has a recorded decision. Tables that stay are listed | Discard the export |
-| 6 | **Create and load.** Runbook steps 4–6: `CREATE TABLE` through the gateway as each owning role, then `nova-migrate load` until `LOADED` | Operator, Lane A | Every planned table is `LOADED` | Drop the targets. The source is unchanged |
-| 7 | **Verify.** Runbook step 7: `nova-migrate verify` pinned to the loaded snapshots | Operator, Lane A | Run result `VERIFIED`. Reports kept as acceptance evidence | As step 6 |
+| 5 | **Export and plan tables.** Runbook steps 2–3: `SHOW CREATE TABLE`, counts and Parquet per table, then `lakespace-migrate plan` | Operator, table owners | Every table is `exact` or has a recorded decision. Tables that stay are listed | Discard the export |
+| 6 | **Create and load.** Runbook steps 4–6: `CREATE TABLE` through the gateway as each owning role, then `lakespace-migrate load` until `LOADED` | Operator, Lane A | Every planned table is `LOADED` | Drop the targets. The source is unchanged |
+| 7 | **Verify.** Runbook step 7: `lakespace-migrate verify` pinned to the loaded snapshots | Operator, Lane A | Run result `VERIFIED`. Reports kept as acceptance evidence | As step 6 |
 | 8 | **Switch, read-only.** Set the engine to the gateway (`NOVA_ENGINE=nova`) in the deployment file, with the proxy on the gateway. Restart the app processes. Writes stay frozen | Operator, Lane C | Processes start only after gateway readiness (#499). Smoke checks: sign-in for a migrated user (forced reset), worksheet `SELECT`, Studio, Dataviz, a BI client through 4406, monitoring (#500). The canary queries agreed in R15 return the same rows as on StarRocks | Set the engine back to `starrocks` and restart. No write reached Nova |
 | 9 | **Point of no return.** Lift the freeze on the gateway: tasks, streams and ingestion resume there | Owner | Owner sign-off on step 8's evidence | Not by routing. After this step, writes exist only on Nova. Going back means a reverse migration, which is not built |
 | 10 | **Retire.** Stop StarRocks and Ranger. Keep their volumes and backups for the agreed retention | Operator | A retention period runs on Nova with no incident that needs StarRocks | Start StarRocks again for reads of the frozen state only |
@@ -152,10 +152,10 @@ e520ed56. R11 moves each one to the gateway API or retires it.
 
 | Rehearsal | Where | What it proves | State |
 |---|---|---|---|
-| Offline runbook | CI, `engine/crates/nova-migrate/tests/it/rehearsal.rs` | A sample export through `plan`, `CREATE TABLE` from the plan's column list in a Nova session, `load`, rerun, `verify`, on local files | In review (#507), with a `JSON` table held at every step. Its first run found `VARCHAR(n)` refused by `CREATE TABLE`, which #508 resolved |
+| Offline runbook | CI, `engine/crates/lakespace-migrate/tests/it/rehearsal.rs` | A sample export through `plan`, `CREATE TABLE` from the plan's column list in a Nova session, `load`, rerun, `verify`, on local files | In review (#507), with a `JSON` table held at every step. Its first run found `VARCHAR(n)` refused by `CREATE TABLE`, which #508 resolved |
 | Runbook on a copy | Scratch catalog stack, export of production | Steps 4–7 at production size, with timings for the window | Prepared below. Not started: it needs containers and production data, which need the owner's permission |
 | Switch and roll back | Staging deployment | Step 8 and its rollback, twice | Not run |
-| Recovery | Catalog stack (`nova-dr`) | Step 3 checkpoints restore and verify | Drills exist. Off-host copy open |
+| Recovery | Catalog stack (`lakespace-dr`) | Step 3 checkpoints restore and verify | Drills exist. Off-host copy open |
 
 ### Runbook on a copy: steps
 

@@ -22,7 +22,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-LEX-003 | v1 | `''` inside a string is one quote; a backslash is a literal character |
 | NSQL-LEX-004 | v1 | Two names equal after NFC normalization are rejected as duplicates |
 | NSQL-LEX-005 | v1 | Unterminated string, quoted identifier and block comment report the start position |
-| NSQL-LEX-006 | v1 | A user column named `nova$x` is rejected |
+| NSQL-LEX-006 | v1 | A user column named `lakespace$x` is rejected |
 | NSQL-LEX-007 | v1 | Non-reserved keywords (`stream`, `task`, `snapshot`) work as column names |
 | NSQL-LEX-008 | v1 | Parameters `?` and `$1` bind values; values never appear in the SQL text or plan |
 | NSQL-LEX-009 | v1 | Fuzzed input never panics and always returns a position |
@@ -146,7 +146,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 NSQL-TYPE-009, and with it NSQL-TYPE-001, stay pending because iceberg-rust
 (the pinned revision and upstream main) cannot write variant columns to
 Parquet. Nova will write them through its own variant data-file path in
-`nova-iceberg-write`, checked against the Java oracle. StarRocks `JSON`
+`lakespace-iceberg-write`, checked against the Java oracle. StarRocks `JSON`
 migrates to `VARIANT` (owner decision), so NSQL-TYPE-009 blocks the W5
 cutover: migrated `JSON` columns need this write path.
 
@@ -222,7 +222,7 @@ credentials is tested already; the linked-database half lands with DDL-020.
 |---|---|---|
 | NSQL-STRM-001 | v1 | `SELECT` from a stream does not move its offset |
 | NSQL-STRM-002 | v1.x | Committed DML that reads a stream moves its offset; a rolled-back one does not |
-| NSQL-STRM-003 | v1 | `MODE = ALL` reports an update as a delete and an insert with `nova$is_update` |
+| NSQL-STRM-003 | v1 | `MODE = ALL` reports an update as a delete and an insert with `lakespace$is_update` |
 | NSQL-STRM-004 | v1 | `MODE = APPEND_ONLY` ignores deletes |
 | NSQL-STRM-005 | v1 | `INITIAL_ROWS = TRUE` returns the existing rows first |
 | NSQL-STRM-006 | v1 | A stream past source retention is `LAKESPACE_STREAM_STALE` |
@@ -314,7 +314,7 @@ These cases protect against the silent drops measured in
 | ID | Phase | Case |
 |---|---|---|
 | NSQL-PARSE-001 | v1 | The parser corpus parses to the same AST and display on the pinned sqlparser |
-| NSQL-PARSE-002 | v1 | Lossy upstream cases (`CREATE OR ALTER`, `EXECUTE TASK`, generic `SHOW`) are intercepted by `NovaParser` |
+| NSQL-PARSE-002 | v1 | Lossy upstream cases (`CREATE OR ALTER`, `EXECUTE TASK`, generic `SHOW`) are intercepted by `LakeSpaceParser` |
 | NSQL-PARSE-003 | v1 | Round trip: display of a parsed Nova statement parses back to the same AST |
 | NSQL-PARSE-004 | v1 | Upgrading sqlparser re-runs the corpus and the validator inventory as a blocking gate |
 

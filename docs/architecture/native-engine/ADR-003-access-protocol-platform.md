@@ -92,7 +92,7 @@ the Polaris side.
    static storage keys. A test asserts that no credential appears in a
    serialized plan or task.
 
-   Implemented by vended storage profiles in `nova-iceberg`
+   Implemented by vended storage profiles in `lakespace-iceberg`
    (`StorageProfile::vended`). A process names a profile and holds only the
    catalog credential of its principal; the scan executor, the write task, the
    planner and the write coordinator each load a table's credential when they
@@ -101,7 +101,7 @@ the Polaris side.
    (`file_io_for`, `list_prefix`) fail closed on it. Write tasks run as the
    writer principal through the profile their write binding names; the binding
    carries the table name, never a credential. The gate is
-   `nova-iceberg-write/tests/it/vended.rs` against the catalog stack: a
+   `lakespace-iceberg-write/tests/it/vended.rs` against the catalog stack: a
    distributed `INSERT ... SELECT` and scan on three executors, a scan of every
    plan and task payload for principal secrets, stack secrets, vended keys and
    credential property names, a cross-table read and a write with an
@@ -132,7 +132,7 @@ Decision (coordinator, 2026-11-30, option A): the Rust gateway does **not**
 serve MySQL wire. The proxy on port 4406 keeps the MySQL protocol and reaches
 the gateway over Flight SQL, as D2.1 and D2.2 already allow: one wire
 implementation and no new dependency. Lane C owns the proxy side; Lane A
-owns the gateway side (`engine/crates/nova-gateway`). Nothing here is active
+owns the gateway side (`engine/crates/lakespace-gateway`). Nothing here is active
 product behavior before the W5 cutover.
 
 ### Proxy Flight SQL client contract
@@ -145,7 +145,7 @@ product behavior before the W5 cutover.
    opens the gateway session with Lane C's identity assertion (D3.4):
    principal, active role, security context version and session. It never
    relays the client's password. The handshake carries it as
-   `authorization: Nova-Assertion <jws>`; Basic sign-in through the
+   `authorization: LakeSpace-Assertion <jws>`; Basic sign-in through the
    gateway's `Authenticator` is test-only.
 3. **Statements.** A query goes through `GetFlightInfo` (statement) and then
    `DoGet` with the returned ticket. A statement without rows (`USE`,
@@ -196,7 +196,7 @@ SQLSTATE are always ASCII. The codes and keys were renamed from their Nova
 prefixes before the gateway reached the product path, so there are no aliases
 (rebrand R1, 4 December 2026). The
 gateway sends every code in ADR-002 §5 with its own SQLSTATE and retry class
-(`nova-gateway` `status` tests). The proxy builds the MySQL `ERR` packet as
+(`lakespace-gateway` `status` tests). The proxy builds the MySQL `ERR` packet as
 follows:
 
 - The **SQLSTATE** is the engine SQLSTATE, unchanged, so clients see the same
@@ -244,7 +244,7 @@ follows:
 | `LAKESPACE_VALUE_TOO_LONG` | `22001` | 1406 (`ER_DATA_TOO_LONG`) | no |
 | `LAKESPACE_INTERNAL_ERROR` | `XX000` | 1105 (`ER_UNKNOWN_ERROR`) | no |
 
-The table is generated from the error catalog (`engine/crates/nova-sql/src/error.rs`).
+The table is generated from the error catalog (`engine/crates/lakespace-sql/src/error.rs`).
 A new code needs a row here before the proxy can map it; until then it maps
 to 1105.
 
@@ -278,7 +278,7 @@ to 1105.
   roles by opening a new session. Done in the gateway
   (`Sessions::open_fixed_role`).
 - **Assertion verifier**: the gateway verifies identity assertions in the
-  contract's order (`nova_gateway::assertion::AssertionVerifier`): Ed25519
+  contract's order (`lakespace_gateway::assertion::AssertionVerifier`): Ed25519
   key by `kid`, exact claims, lifetime, `iat` not before the gateway
   started, `jti` spent until `exp`, enabled principal of the asserted kind
   and purpose, then the role grant. Every refusal is the same
@@ -302,4 +302,4 @@ to 1105.
   `SELECT *` returns under the role's policy (a masked column can become
   nullable). A provider failure or a session without an active role fails
   the listing instead of returning a partial one
-  (`NovaSession::readable_tables`).
+  (`LakeSpaceSession::readable_tables`).

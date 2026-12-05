@@ -21,7 +21,7 @@ ready() {
 }
 test_phase() {
     local name="$1" output rc=0
-    output=$(cargo test -p nova-dr --test it --locked -- --ignored --exact "$name" --format pretty --color never) || rc=$?
+    output=$(cargo test -p lakespace-dr --test it --locked -- --ignored --exact "$name" --format pretty --color never) || rc=$?
     printf '%s\n' "$output"
     if (( rc != 0 )); then return "$rc"; fi
     if ! grep -Fxq "test $name ... ok" <<<"$output" ||

@@ -68,19 +68,19 @@ On 2026-11-30 the owner started milestone M0 of the Nova engine: the Rust
 workspace lives on `main` under [`engine/`](../../../engine/README.md),
 outside the product path. M0 covers the workspace and its CI gate, the port of
 the proven research crates (Iceberg v3 scan, codecs and writes) and the
-`nova-sql` frontend for the [ADR-002](ADR-002-nova-sql-dialect.md) dialect.
+`lakespace-sql` frontend for the [ADR-002](ADR-002-nova-sql-dialect.md) dialect.
 
 | Item | State |
 |---|---|
 | Workspace, toolchain pin, CI job, cargo-deny and SBOM | In review |
-| `nova-sql` error catalog (ADR-002 §5) and conformance registry | In review |
-| Port of `nova-iceberg`, `nova-iceberg-write` and their tests | Not started |
-| `nova-sql` parser and admission validator | In review |
-| `nova-sql` canonical type and function names | In review |
-| `nova-sql` DataFusion planner hooks (queries, types, variant paths) | In review |
-| `nova-sql` expression semantics (strict typing, checked overflow, exact decimals) | In review |
-| `nova-sql` policy-injection hook for the Nova policy engine | In review |
-| `nova-sql` canonical functions on DataFusion (part of NSQL-FN-001) | In review |
+| `lakespace-sql` error catalog (ADR-002 §5) and conformance registry | In review |
+| Port of `lakespace-iceberg`, `lakespace-iceberg-write` and their tests | Not started |
+| `lakespace-sql` parser and admission validator | In review |
+| `lakespace-sql` canonical type and function names | In review |
+| `lakespace-sql` DataFusion planner hooks (queries, types, variant paths) | In review |
+| `lakespace-sql` expression semantics (strict typing, checked overflow, exact decimals) | In review |
+| `lakespace-sql` policy-injection hook for the Nova policy engine | In review |
+| `lakespace-sql` canonical functions on DataFusion (part of NSQL-FN-001) | In review |
 
 Conformance status per ID, and the lane and wave that closes each unfinished
-ID, is machine-readable in `engine/crates/nova-sql/conformance/registry.tsv`.
+ID, is machine-readable in `engine/crates/lakespace-sql/conformance/registry.tsv`.

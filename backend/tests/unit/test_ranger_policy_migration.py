@@ -132,7 +132,7 @@ def test_wildcards_lists_views_and_schema_privileges():
 #: engine's tests load the same file and decide CREATE MODEL from it.
 MODEL_GRANTS = (
     Path(__file__).parents[3]
-    / "engine/crates/nova-policy/tests/fixtures/migrated_model_grants.sql"
+    / "engine/crates/lakespace-policy/tests/fixtures/migrated_model_grants.sql"
 )
 
 

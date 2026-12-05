@@ -17,13 +17,13 @@ if [ ! -x "$mvn" ]; then
   echo "$expected  $tools/mvn.tgz" | shasum -a 512 -c - >/dev/null
   tar -C "$tools" -xzf "$tools/mvn.tgz"
 fi
-# NOVA_MAVEN_MIRROR (optional) replaces Maven Central for the fixture jars,
+# LAKESPACE_MAVEN_MIRROR (optional) replaces Maven Central for the fixture jars,
 # for example Google's mirror of Central in CI.
 settings=()
-if [ -n "${NOVA_MAVEN_MIRROR:-}" ]; then
+if [ -n "${LAKESPACE_MAVEN_MIRROR:-}" ]; then
   cat >"$tools/settings.xml" <<XML
 <settings><mirrors><mirror><id>nova-central-mirror</id><mirrorOf>central</mirrorOf>
-<url>$NOVA_MAVEN_MIRROR</url></mirror></mirrors></settings>
+<url>$LAKESPACE_MAVEN_MIRROR</url></mirror></mirrors></settings>
 XML
   settings=(-s "$tools/settings.xml")
 fi

@@ -12,12 +12,12 @@ PostgreSQL, one principal per engine function, vended credentials).
 
 | Item | State | Evidence |
 |---|---|---|
-| M1-001 Polaris REST adapter, table resolution, auth | Done | `nova-iceberg` `catalog`; catalog stack acceptance (`acceptance.sh`, 22 checks); engine principals (#312) |
-| M1-002 Snapshot pinning | Done | A binding pins one snapshot and metadata file; `nova-iceberg-write/tests/it/snapshot_pin.rs` (catalog stack): a bound scan keeps its rows while writers commit, including during a running scan; binding by snapshot id |
-| M1-002 Active reader lease and fencing | Done (protocol) | `nova-iceberg-write` `pins` on the PostgreSQL engine store: pin admission and expiry admission serialize on one row per table; a lapsed heartbeat stays protective; reclaim fences the owner. `tests/reader_pins.rs` (catalog stack): admission rules, and SAFE-001 with 32 readers racing an expiry that removes snapshots through the catalog as the maintenance principal. The query lifecycle (pin at bind, release when terminal) is wired when the gateway runs queries; until then no maintenance expires snapshots (M4 is not built) |
-| M1-003 Manifest, partition and file pruning; v2 deletes; multi-spec field mapping | Done | `nova-iceberg/tests/it/pruning.rs`; `g2_lite.rs` (v2 position and equality deletes, v3 deletion vectors, schema and spec evolution fixtures read by every snapshot); partitioned write and pruning gate (#321) |
-| M1-004 `NovaDistributedIcebergScanExec` across executors | Done | `g2_lite.rs` (three executors, every range read exactly once) |
-| M1-005 Codecs in client, scheduler and executor | Done | `nova-iceberg` `codec`; `plan_safety.rs` (checksums, tampered plans, files outside the profile) |
+| M1-001 Polaris REST adapter, table resolution, auth | Done | `lakespace-iceberg` `catalog`; catalog stack acceptance (`acceptance.sh`, 22 checks); engine principals (#312) |
+| M1-002 Snapshot pinning | Done | A binding pins one snapshot and metadata file; `lakespace-iceberg-write/tests/it/snapshot_pin.rs` (catalog stack): a bound scan keeps its rows while writers commit, including during a running scan; binding by snapshot id |
+| M1-002 Active reader lease and fencing | Done (protocol) | `lakespace-iceberg-write` `pins` on the PostgreSQL engine store: pin admission and expiry admission serialize on one row per table; a lapsed heartbeat stays protective; reclaim fences the owner. `tests/reader_pins.rs` (catalog stack): admission rules, and SAFE-001 with 32 readers racing an expiry that removes snapshots through the catalog as the maintenance principal. The query lifecycle (pin at bind, release when terminal) is wired when the gateway runs queries; until then no maintenance expires snapshots (M4 is not built) |
+| M1-003 Manifest, partition and file pruning; v2 deletes; multi-spec field mapping | Done | `lakespace-iceberg/tests/it/pruning.rs`; `g2_lite.rs` (v2 position and equality deletes, v3 deletion vectors, schema and spec evolution fixtures read by every snapshot); partitioned write and pruning gate (#321) |
+| M1-004 `LakeSpaceDistributedIcebergScanExec` across executors | Done | `g2_lite.rs` (three executors, every range read exactly once) |
+| M1-005 Codecs in client, scheduler and executor | Done | `lakespace-iceberg` `codec`; `plan_safety.rs` (checksums, tampered plans, files outside the profile) |
 | M1-006 Version compatibility and credential resolution | Done | Pinned DataFusion/Ballista 56, iceberg-rust rev in `Cargo.lock`; Iceberg Java 1.12 read-back gate (`write_gate.rs`); vended credentials (`vended.rs`, #329) |
 | M1-007 Read metrics and baseline | Partial | Scan metrics (bytes, rows, wall time) per partition; the SF10 TPC-H report is in progress. No StarRocks baseline is run (owner, 2026-11-30) |
 

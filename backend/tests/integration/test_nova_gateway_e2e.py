@@ -1,6 +1,6 @@
 """W2 exit: the first SELECT from Studio and Dataviz runs end to end on Nova.
 
-Starts the ``nova-gateway`` binary (engine/crates/nova-gateway) on loopback
+Starts the ``lakespace-gateway`` binary (engine/crates/lakespace-gateway) on loopback
 with one Parquet table under a static policy, selects the Nova engine the
 way a deployment does (``NOVA_ENGINE=nova`` with the gateway location and the
 assertion key, read by ``current_engine()``), and drives:
@@ -71,12 +71,14 @@ def _binary() -> Path:
             pytest.fail(f"LAKESPACE_GATEWAY_BIN is not an executable: {path}")
         return path
     for candidate in (
-        ROOT / "engine/target/release/nova-gateway",
-        ROOT / "engine/target/debug/nova-gateway",
+        ROOT / "engine/target/release/lakespace-gateway",
+        ROOT / "engine/target/debug/lakespace-gateway",
     ):
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate
-    pytest.skip("nova-gateway is not built (cargo build -p nova-gateway, or LAKESPACE_GATEWAY_BIN)")
+    pytest.skip(
+        "the gateway is not built (cargo build -p lakespace-gateway, or LAKESPACE_GATEWAY_BIN)"
+    )
 
 
 @pytest.fixture
@@ -146,7 +148,7 @@ def running_gateway(settings: dict, tmp_path: Path, gateway_audit: Path) -> Iter
         while True:
             line = process.stdout.readline() if process.stdout else ""
             startup.append(line)
-            if line.startswith("nova-gateway listening on "):
+            if line.startswith("lakespace-gateway listening on "):
                 yield line.strip().rsplit(" ", 1)[-1]
                 break
             if not line:
@@ -522,9 +524,9 @@ async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
     # Each answer is the caller's own session, never a service principal's.
     assert nova.opened == [("alice", "analyst", 3), ("alice", "analyst", 3), ("bob", "reader", 3)]
     records = [
-        json.loads(line.removeprefix("nova-gateway audit: "))
+        json.loads(line.removeprefix("lakespace-gateway audit: "))
         for line in gateway_audit.read_text().splitlines()
-        if line.startswith("nova-gateway audit: ")
+        if line.startswith("lakespace-gateway audit: ")
     ]
     decisions = [r for r in records if r.get("event") == "authorize_create_model"]
     assert [(d.get("principal"), d.get("role"), d.get("outcome")) for d in decisions] == [
