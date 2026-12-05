@@ -101,7 +101,8 @@ A Ranger role can list another role as a member: role `analyst` with member
 role `senior`. The plan does not write `GRANT ROLE analyst TO ROLE senior`.
 It reports one `member_role` entry per member role, naming both roles, for
 an owner decision at the W5 cutover (decided 2026-12-01). The role itself and
-its user members are still translated.
+its user members are still translated. Decided 2026-12-05 (W5 plan, R3): member
+roles are not translated, and each `member_role` entry is recorded as decided.
 
 The reason is that the grant would widen access. In Nova, `senior` would
 inherit the grants, row filters and masks of `analyst` (the policy engine
