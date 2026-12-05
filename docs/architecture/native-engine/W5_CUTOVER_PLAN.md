@@ -73,7 +73,7 @@ of W5.
 | R13 | Recovery on the new engine | Lane A (`lakespace-dr`), Owner (RPO/RTO) | Checkpoint, scratch restore and verify drills pass. Off-host copy tested. RPO/RTO recorded | Drills on the catalog stack. Off-host retention open |
 | R14 | Signed benchmark (M6-006) | Owner and Lane A | Signed Tracks A–D report | Needs an approved window |
 | R15 | Migration rehearsal | Lane A | Offline: `lakespace-migrate` `tests/it/rehearsal.rs` in CI (#507). On a copy: the full runbook on an export of production into a scratch catalog, with every table `VERIFIED` or decided | Offline rehearsal in review. The copy rehearsal has not been run |
-| R16 | VARIANT write path for migrated `JSON` columns | Lane B (NSQL-TYPE-009), then Lane A (`lakespace-migrate` load and verify of VARIANT) | The gateway creates and writes VARIANT columns. `lakespace-migrate` loads and verifies a `JSON` export as VARIANT, with tests, and drops the `variant_write_pending` hold | Owner decision 2026-12-05: `JSON` maps to `VARIANT`. Until this lands, `plan` holds each `JSON` table as `variant_write_pending` (#507) |
+| R16 | VARIANT write path for migrated `JSON` columns | Lane B (NSQL-TYPE-009), then Lane A (`lakespace-migrate` load and verify of VARIANT) | The gateway creates and writes VARIANT columns. `lakespace-migrate` loads and verifies a `JSON` export as VARIANT, with tests, and drops the `variant_write_pending` hold | Built. Owner decision 2026-12-05: `JSON` maps to `VARIANT`. The gateway writes VARIANT (#522); `lakespace-migrate` maps `JSON` exactly (info `json_as_variant`), loads each document as a variant and verifies row count and content digest, refusing a document that does not convert exactly as `inexact_value`. The offline rehearsal moves a `JSON` table end to end. The `variant_write_pending` hold is gone |
 
 R1–R13 and R16 are independent and run in parallel across lanes. R15 on a copy
 runs last, once R12 gives a target deployment.
@@ -108,9 +108,9 @@ step 9 needs the owner's sign-off.
 ### Tables that stay
 
 A table with an unacceptable code (`external_table`, `not_a_table`, a type
-without an exact mapping) is not migrated. A `JSON` table held as
-`variant_write_pending` moves only once R16 has landed; until then it counts
-as a table that stays. Before step 9 the owner decides,
+without an exact mapping) is not migrated, and neither is a `JSON` table
+whose export holds a document that does not convert exactly to `VARIANT`
+(`inexact_value`). Before step 9 the owner decides,
 for each one, to recreate it on Nova by another route (a view as Nova SQL, a
 reload from its upstream) or to retire it. Step 9 does not start while such
 a table still has readers.

@@ -55,7 +55,7 @@ approximated, and a reported type has no mapping to verify.
 | `BINARY`, `VARBINARY` | `BINARY` | Info `binary_length` when `VARBINARY(n)` has a length |
 | `DATE` | `DATE` | |
 | `DATETIME` | `TIMESTAMP` | Wall-clock time, microseconds |
-| `JSON` | `VARIANT` | Owner decision, 2026-12-05. Held as `variant_write_pending` until the VARIANT write path exists (below) |
+| `JSON` | `VARIANT` | Owner decision, 2026-12-05. Info `json_as_variant`. Each document is read from the export's JSON text and must convert exactly: every number keeps its decimal value (an integer that fits 64 bits, or the double nearest to it) and no object repeats a key; otherwise `inexact_value` (W5 R16) |
 | `ARRAY<T>`, `MAP<K,V>`, `STRUCT<...>` | `ARRAY(T)`, `MAP(K, V)`, `STRUCT(...)` | Element types map by the same rules |
 | `TINYINT`, `LARGEINT`, `CHAR(n)`, `DECIMAL` with p > 38 | — | `no_exact_type` |
 | `HLL`, `BITMAP`, `PERCENTILE` | — | `aggregate_state_type` |
@@ -93,14 +93,6 @@ These need an owner decision before the table moves:
 | `external_table` | The data lives outside StarRocks | no |
 | `not_a_table` | A view or materialized view is SQL (ADR-001 consequence 7); [`plan-views` and `apply-views`](#views-and-materialized-views) recreate it | no |
 | type codes above, `name_collision`, `no_columns` | No exact mapping | no |
-| `variant_write_pending` | A column maps to `VARIANT` (a `JSON` column, nested or not), and `load` does not write VARIANT yet. The gateway creates and writes VARIANT columns (NSQL-TYPE-009); `load` and its verification are Lane A's part of W5 R16 | no: the table waits |
-
-A table with `variant_write_pending` is held at every step. `plan` names
-the column and gives no `columns_sql`. `load` and `verify` report the table
-as `decision_needed` before they read its target. A targets file that
-accepts the code refuses the run. When the VARIANT write path lands, the
-hold is replaced by the load and verification of VARIANT values in the
-same change, with tests.
 
 An accepted code leaves every stored value unchanged, so the copy is still
 verified value for value. A targets file lists accepted codes per table in
@@ -115,7 +107,9 @@ verified value for value. A targets file lists accepted codes per table in
    the mapped columns (`export_schema`).
 2. Every export value converts exactly to its Nova type, within one kind of
    type: text never becomes a number, and a timestamp never loses a digit
-   (`column_type`, `inexact_value`, `null_in_not_null`).
+   (`column_type`, `inexact_value`, `null_in_not_null`). A `JSON` document
+   becomes a `VARIANT` exactly as the gateway encodes it, or is
+   `inexact_value` (see the type table).
 3. The target is an Iceberg format 3 table (`target_format_version`) with
    exactly the schema `CREATE TABLE` gives the mapped columns: names, types
    and `NOT NULL` (`target_schema`).
@@ -124,7 +118,9 @@ verified value for value. A targets file lists accepted codes per table in
    multiset of rows (`content`, naming the columns that differ).
 
 The content digest is the sum, modulo 2^256, of the SHA-256 hash of each
-row in Arrow's row format after conversion to the Nova type. It ignores row
+row in Arrow's row format after conversion to the Nova type (a `VARIANT`
+by its encoded bytes, so the target's values are compared with the
+export's documents value for value). It ignores row
 order and file layout and counts duplicate rows. Both sides are digested in
 the same run, so the digest is never compared across tool versions.
 
@@ -228,7 +224,11 @@ each plan's `columns_sql` (declared `VARCHAR(n)` lengths included) through
 a Nova session as the owning role (its DDL hook creates the table in a
 local warehouse with the gateway's schema builder), `load`, a rerun that
 writes nothing, and `verify` at the loaded snapshots, with the primary key
-decision accepted. It also holds a `JSON` table at every step.
+decision accepted. A second run moves a table with a `JSON` column and an
+`ARRAY<JSON>` column the same way, as `VARIANT`: `plan` maps it exactly,
+`load` writes it and `verify` finds the same row count and content digest;
+an export with a number a double does not keep, or with a repeated key, is
+`inexact_value` at `load` and `verify`.
 `tests/it/load.rs` covers the refusals: a target that holds rows or another
 export.
 
@@ -237,9 +237,9 @@ export.
 - The export itself is not automated: the operator runs the StarRocks
   statements of step 2.
 - Partition layout and sort order of the target: physical, not verified.
-- Loading and verifying `JSON` as `VARIANT`. The data-file write path
-  exists (`lakespace_iceberg_write::parquet_files`, NSQL-TYPE-009); `load` does
-  not use it for `JSON` yet (W5 R16, Lane A).
+- A `JSON` number that only a decimal would keep (more digits than a
+  double, or an integer beyond 64 bits) is refused, not stored as a variant
+  decimal: the VARIANT encoder reads such a number as a double.
 - Canary, shadow reads and the read/write switch of M6-007 belong to the
   cutover of the proxy and the app path, not to this tool.
 
