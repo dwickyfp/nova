@@ -73,7 +73,7 @@ def test_strip_ansi():
 def test_sql_cells_reach_the_kernel_only_as_quoted_json():
     code = run_sql(source="SELECT '\"); import os; os.system(\"x' AS s", name=None,
                    engine="duckdb", preview_rows=10)
-    literal = code.split("__nova__.run_sql(", 1)[1][:-1]
+    literal = code.split("__lakespace__.run_sql(", 1)[1][:-1]
     import ast
 
     assert json.loads(ast.literal_eval(literal))["source"].startswith("SELECT '\");")
