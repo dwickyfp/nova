@@ -1,0 +1,180 @@
+# LakeSpace production Compose (W5 R12)
+
+[`compose.yaml`](compose.yaml) is the single-host production deployment for
+after the W5 cutover. Governed SQL runs on the LakeSpace engine
+(`NOVA_ENGINE=nova`) through `lakespace-gateway`. Polaris is the Iceberg
+catalog, MinIO is the object storage, and PostgreSQL 17 holds `nova_control`
+and the engine database. The file has no StarRocks and no Ranger.
+
+The file in Git is a credential-free template. The deployment copy lives
+outside Git, in a directory only the operator can read, next to its
+`secrets/` directory:
+
+```text
+/srv/lakespace/            mode 700, root
+├── compose.yaml           this template, with every __REQUIRED__ replaced
+└── secrets/               mode 711; one file per secret (init-secrets.sh)
+```
+
+Status: CI checks that the file resolves, follows the rules under
+[What CI checks](#what-ci-checks), refuses to start without its secrets, and
+starts its infrastructure from generated secrets. The application roles, the
+gateway, Polaris and OpenSandbox have not yet started together from this file
+on a production host: see [Open items](#open-items).
+
+## Services
+
+| Service | Role | Network |
+|---|---|---|
+| `lakespace-edge` | nginx: HTTPS on 443 (`/` to the frontend, `/api` to the app) and the MySQL protocol on 4406. The only published ports | front |
+| `lakespace-frontend` | The single-page app ([`docker/frontend.Dockerfile`](../../docker/frontend.Dockerfile)) | front |
+| `lakespace-web`, `lakespace-query`, `lakespace-proxy` | The API's web and query roles and the MySQL proxy | front, app, egress |
+| `lakespace-scheduler`, `lakespace-*-worker` | The scheduler and one container per worker role | app, egress |
+| `lakespace-metadata-db` | PostgreSQL 17, `nova_control`, TLS only | app |
+| `lakespace-metadata-bootstrap`, `lakespace-metadata-migrate` | One-shot: the `nova_control` logins ([PG_BOOTSTRAP.md](../../docs/architecture/production-refactor/PG_BOOTSTRAP.md)) and its schema ([PG_MIGRATIONS.md](../../docs/architecture/production-refactor/PG_MIGRATIONS.md)) | app |
+| `lakespace-redis` | Sessions, caches and wakeups; append-only, no eviction | app |
+| `lakespace-lake`, `lakespace-lake-init` | MinIO: the lake bucket, the app's bucket and their storage users | app, catalog |
+| `lakespace-catalog-db` | PostgreSQL 17: the Polaris database and the engine database | catalog |
+| `lakespace-polaris-bootstrap`, `lakespace-polaris` | The Iceberg REST catalog | catalog |
+| `lakespace-engine-bootstrap` | One-shot ([`bootstrap.py`](../../docker/nova-engine/bootstrap.py)): engine database migrations, engine principals, the engine's TLS and the gateway configuration with the stage vendor | catalog |
+| `lakespace-gateway` | The engine's Flight SQL gateway | app, catalog |
+| `lakespace-opensandbox` | Notebook runtimes. The only container with the Docker socket | app, egress |
+
+`app` and `catalog` are internal networks with no route to the host or the
+internet. PostgreSQL, Redis, Polaris and MinIO publish no port.
+
+Every service has a memory and CPU limit, a process limit, rotated logs and
+`no-new-privileges`. Long-running services have a health check and
+`restart: unless-stopped`. Services run as an unprivileged user on a
+read-only root file system, except these:
+
+- The two PostgreSQL services and Redis start as root and switch to their
+  image's user.
+- The volume, lake and engine one-shots run as root, with few capabilities,
+  to hand files to their readers.
+- OpenSandbox holds the Docker socket.
+
+## Settings the owner fills in
+
+Replace every `__REQUIRED__` in the deployment copy. A container whose
+environment still holds one exits with code 78 and names the variable.
+
+| Setting | Where | Value |
+|---|---|---|
+| `lakespace-backend:__REQUIRED__`, `lakespace-frontend:__REQUIRED__`, `lakespace-gateway:__REQUIRED__` | `image:` | The release tag of each image built from this repository: `docker/backend.Dockerfile`, `docker/frontend.Dockerfile`, `docker/nova-gateway.Dockerfile` |
+| `NOTEBOOK_RUNTIME_IMAGE` | `x-app-environment` | The notebook runtime image and tag (`docker/notebook-runtime`) |
+| `PROXY_PUBLIC_HOST` | `x-app-environment` | The host name users connect to for the app and for MySQL clients. It also goes on the MySQL proxy's certificate |
+| `WORKER_IMPERSONATION_USER`, `WORKER_IMPERSONATION_ROLE` | `x-app-environment` | The dedicated account and role that scheduled work runs through, impersonating each owner. Never an administrator |
+| `NOVA_METADATA_SCHEMA_VERSION`, `NOVA_METADATA_EPOCH` (twice: the app and the outbox worker) | `x-app-environment`, `lakespace-outbox-worker` | The `nova_control` schema revision and the epoch this release serves. See [First start](#first-start) |
+| `NOVA_METADATA_BOOTSTRAP_DEPLOYMENT_ID` | `lakespace-metadata-bootstrap` | A random UUID, generated once and kept for the life of the deployment |
+| `LAKESPACE_RELEASE` | `lakespace-metadata-migrate` | The release commit, recorded with the schema |
+
+Capacity (`mem_limit`, `cpus`, `pids_limit`, `tmpfs` sizes) and the
+`lakespace-engine-policy` users and roles are adjustable in the same file.
+
+## Secrets
+
+Each secret is a file in `secrets/`, mounted read-only at
+`/run/secrets/<name>` in the services that use it, and nowhere else.
+`docker compose config` shows file paths, never values.
+
+```sh
+sudo sh init-secrets.sh /srv/lakespace
+```
+
+[`init-secrets.sh`](init-secrets.sh) needs OpenSSL 1.1.1 or later. It
+writes every secret that can be random. Each file belongs to the one
+container user that reads it and is mode 600; certificates are mode 644. It
+never prints a value and never replaces an existing file. Keep the directory
+in the deployment's off-host backup: a lost key cannot be recovered.
+
+| Secret | Owner (uid) | Holds |
+|---|---|---|
+| `app_secret_key`, `app_fernet_key` | 10001 | Session signing and the encryption key for stored credentials |
+| `assertion_signing_key` | 10001 | The Ed25519 key the app signs identity assertions to the gateway with; the engine bootstrap gives the gateway its public half |
+| `app_redis_url` | 10001 | `redis://:<redis_password>@lakespace-redis:6379/0` |
+| `app_s3_secret_key` | 10001 | The app's storage user `lakespace-app` (its own bucket only) |
+| `opensandbox_api_key` | 10001 | The notebook runtime server's API key |
+| `worker_impersonation_password` | 10001 | **Owner supplies.** The password of `WORKER_IMPERSONATION_USER` |
+| `metadata_bootstrap_dsn`, `metadata_role_passwords`, `metadata_migrator_dsn` | 10001 | `nova_control` administration: the bootstrap's DSN and login passwords, and the migrator's DSN |
+| `metadata_login_<role>` | 10001 | One JSON file per workload with only that workload's `nova_control` password |
+| `metadata_tls_ca` | 10001, 644 | The CA that `nova_control` clients verify against |
+| `metadata_tls_cert`, `metadata_tls_key` | 0 | `nova_control`'s server certificate (for `lakespace-metadata-db`) and key |
+| `metadata_admin_password`, `redis_password` | 0 | The `nova_control` superuser and the Redis password |
+| `catalog_db_admin_password`, `engine_db_owner_password`, `engine_db_app_password` | 0 | The catalog database's admin and the engine database's owner and gateway logins |
+| `polaris_owner_password`, `polaris_app_password`, `polaris_root_secret`, `polaris_token_key`, `polaris_s3_secret_key` | 10020 | Polaris's schema owner, server login, realm root, token signing key and storage user |
+| `lake_root_password` | 1000 | MinIO's root login |
+| `stage_vendor_secret_key` | 10010 | The gateway's stage vendor (W5 R17): a storage user limited to the lake's `_stages/` folder |
+| `edge_tls_cert`, `edge_tls_key` | 101 | **Owner supplies.** The public HTTPS certificate chain and key for `PROXY_PUBLIC_HOST` |
+
+`init-secrets.sh` writes `__REQUIRED__` into the three files the owner
+supplies. A service whose secret is missing, empty or still `__REQUIRED__`
+exits with code 78 and names the secret.
+
+## First start
+
+1. Build and tag the three images for the release and set their tags.
+2. Run `init-secrets.sh`, then replace the three owner-supplied secrets.
+3. Start the metadata store and install its schema:
+
+   ```sh
+   docker compose up -d --wait lakespace-metadata-db
+   docker compose run --rm lakespace-metadata-migrate
+   ```
+
+   The bootstrap provisions the logins first. The migrator then installs the
+   schema and leaves the deployment in maintenance with no epoch.
+4. Publish the epoch through the cutover procedure
+   ([`metadata_cutover`](../../backend/app/core/metadata_cutover.py),
+   [W5 runbook](../../docs/architecture/native-engine/W5_CUTOVER_PLAN.md)),
+   then set `NOVA_METADATA_SCHEMA_VERSION` and `NOVA_METADATA_EPOCH`.
+   Application roles refuse to become ready without a published epoch that
+   matches.
+5. Start everything: `docker compose up -d --wait`.
+
+## What CI checks
+
+The `Production Compose` job runs on every change under `deploy/`:
+
+- `docker compose config` resolves the file without `.env`.
+- [`check-compose.py`](check-compose.py) checks the resolved file:
+  - Only `lakespace-edge` publishes ports, and only 443 and 4406.
+  - The state services sit on internal networks only.
+  - Every service has limits, rotated logs and `no-new-privileges`. Each
+    long-running service has a health check and a restart policy.
+  - Services run as non-root on a read-only file system, apart from the
+    exceptions listed above.
+  - Third-party images are pinned by digest. This repository's images carry
+    the `__REQUIRED__` tag.
+  - No credential is written in the environment, and every secret a service
+    loads is mounted in it.
+  - Only OpenSandbox gets the Docker socket.
+- [`check-startup.sh`](check-startup.sh) runs containers, in CI only:
+  - Without secret files, startup is refused.
+  - With every secret still `__REQUIRED__`, each infrastructure service and
+    the edge exit 78 at once, naming the secret.
+  - An environment value left `__REQUIRED__` stops the container, naming the
+    variable.
+  - With secrets from `init-secrets.sh`, the following start healthy:
+    PostgreSQL (TLS only, verified against the CA), Redis (password
+    required, not on a command line), the lake with its storage users, and
+    the catalog database.
+  - No secret value appears in the logs.
+
+## Open items
+
+- The app, the engine gateway, Polaris and OpenSandbox have not started
+  together from this file. CI does not build the three images here.
+  Acceptance on the production host is part of the W5 go decision.
+- Redis is one instance. The app reads one `REDIS_URL`, so critical state and
+  caches cannot be split yet.
+- AI SQL functions on the engine (R9) need `ai_functions` in the gateway
+  configuration. That is added to the engine bootstrap once the AI
+  functions change is merged.
+- Notebook runtimes reach the MySQL proxy through `host.docker.internal:4406`.
+  The proxy's certificate carries that name only when it is added to
+  `LAKESPACE_PROXY_TLS_NAMES`; the first notebook check on the host decides
+  this.
+- Backups: `nova_control`, the catalog and engine databases, the lake and
+  `secrets/` need off-host copies and a tested restore. That runbook is
+  separate.

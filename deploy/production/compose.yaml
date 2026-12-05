@@ -1,0 +1,1194 @@
+# LakeSpace production deployment (W5 R12), single host.
+#
+# The post-cutover target: governed SQL runs on the LakeSpace engine
+# (NOVA_ENGINE=nova) through lakespace-gateway, with Polaris as the Iceberg
+# catalog, MinIO as object storage and PostgreSQL 17 for nova_control and the
+# engine database. There is no StarRocks and no Ranger in this file.
+#
+# This file is a credential-free template. Copy it next to a private
+# `secrets/` directory, replace every __REQUIRED__ and start it:
+#
+#   docker compose -f compose.yaml up -d --wait
+#
+# - Passwords, keys and certificates are Compose secrets: files under
+#   ./secrets, mounted at /run/secrets/<name>. They never appear in this
+#   file, in `docker compose config` or in an image.
+# - Every container that takes settings starts through `secret-env.sh`
+#   (configs below). It stops the container, naming the variable, when any
+#   environment value still contains __REQUIRED__ or when a secret file is
+#   missing, empty or still __REQUIRED__.
+# - Only the edge gateway publishes ports: 443 (HTTPS, the app and the API)
+#   and 4406 (the MySQL protocol). PostgreSQL, Redis, Polaris and MinIO sit on
+#   internal networks without a route to the host.
+#
+# deploy/production/README.md lists what the owner fills in and how the
+# first start, the metadata epoch and the checks go.
+
+name: lakespace
+
+# ── shared fragments ────────────────────────────────────────────────
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+# Hardened defaults for a container that never needs root.
+x-unprivileged: &unprivileged
+  logging: *logging
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:size=256m,mode=1777
+
+x-secret-env: &secret-env
+  source: lakespace-secret-env
+  target: /lakespace/secret-env.sh
+  mode: 0444
+
+# The LakeSpace application image (docker/backend.Dockerfile). Every role
+# below runs the same image with its own process role, metadata login and
+# limits.
+x-app: &app
+  <<: *unprivileged
+  image: lakespace-backend:__REQUIRED__
+  user: "10001:10001"
+  init: true
+  restart: unless-stopped
+  entrypoint: ["sh", "/lakespace/secret-env.sh"]
+  configs: [*secret-env]
+  stop_grace_period: 60s
+  pids_limit: 512
+  depends_on: &app-depends
+    lakespace-metadata-migrate:
+      condition: service_completed_successfully
+    lakespace-redis:
+      condition: service_healthy
+    lakespace-gateway:
+      condition: service_healthy
+  networks: [app, egress]
+  volumes:
+    # The engine's CA (to verify lakespace-gateway) and the MySQL proxy's
+    # certificate and key, from the engine bootstrap.
+    - type: volume
+      source: engine_state
+      target: /lakespace-engine/tls
+      read_only: true
+      volume:
+        subpath: tls
+
+x-app-environment: &app-environment
+  HOME: /tmp
+  LOG_LEVEL: INFO
+  NOVA_ENGINE: nova
+  LAKESPACE_GATEWAY_LOCATION: grpc+tls://lakespace-gateway:32010
+  LAKESPACE_GATEWAY_TLS_ROOT_CERTS: /lakespace-engine/tls/ca.crt
+  NOVA_ASSERTION_KEY_ID: &assertion-key-id lakespace-app-1
+  # Files, notebooks and models: the app's own bucket and storage user.
+  S3_ENDPOINT: http://lakespace-lake:9000
+  S3_BUCKET: lakespace-files
+  S3_ACCESS_KEY: lakespace-app
+  # The app and its API share one origin behind the edge gateway.
+  CORS_ORIGINS: "[]"
+  ML_TRAINING_EXECUTOR: worker
+  PROXY_ENABLED: "false"
+  PROXY_PUBLIC_HOST: &public-host __REQUIRED__
+  PROXY_TLS_CA_FILE: /lakespace-engine/tls/ca.crt
+  OPENSANDBOX_DOMAIN: lakespace-opensandbox:8090
+  NOTEBOOK_RUNTIME_IMAGE: lakespace-notebook-runtime:__REQUIRED__
+  NOTEBOOK_PROXY_ADDRESS: host.docker.internal
+  NOTEBOOK_PROXY_PORT: "4406"
+  WORKER_IMPERSONATION_USER: __REQUIRED__
+  WORKER_IMPERSONATION_ROLE: __REQUIRED__
+  NOVA_METRICS_HOST: 0.0.0.0
+  # nova_control: verified TLS, one workload login per role, at the schema
+  # revision and epoch this release serves.
+  NOVA_METADATA_HOST: lakespace-metadata-db
+  NOVA_METADATA_PORT: "5432"
+  NOVA_METADATA_SSLROOTCERT: /run/secrets/metadata_tls_ca
+  NOVA_METADATA_SCHEMA_VERSION: &schema-version __REQUIRED__
+  NOVA_METADATA_EPOCH: __REQUIRED__
+
+# Secrets every application role reads, as environment variables.
+x-app-secrets: &app-secrets >-
+  SECRET_KEY=app_secret_key
+  FERNET_KEY=app_fernet_key
+  NOVA_ASSERTION_SIGNING_KEY=assertion_signing_key
+  REDIS_URL=app_redis_url
+  S3_SECRET_KEY=app_s3_secret_key
+  OPENSANDBOX_API_KEY=opensandbox_api_key
+  WORKER_IMPERSONATION_PASSWORD=worker_impersonation_password
+
+x-http-ready: &http-ready
+  test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3).read()"]
+  interval: 10s
+  timeout: 5s
+  retries: 30
+  start_period: 60s
+
+x-worker: &worker
+  <<: *app
+  stop_grace_period: 45s
+  mem_limit: 1g
+  cpus: 1.0
+  networks: [app, egress]
+
+services:
+
+  # ── edge ──────────────────────────────────────────────────────────
+
+  # The only published ports. `/` goes to the frontend image, `/api` to the
+  # web and query roles, 4406 to the MySQL proxy (TLS end to end).
+  lakespace-edge:
+    <<: *unprivileged
+    image: nginxinc/nginx-unprivileged:1.29-alpine-slim@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842
+    user: "101:101"
+    restart: unless-stopped
+    entrypoint: ["sh", "/lakespace/secret-env.sh"]
+    command: ["nginx", "-g", "daemon off;"]
+    environment:
+      LAKESPACE_SECRET_FILES: edge_tls_cert edge_tls_key
+    configs:
+      - *secret-env
+      - source: lakespace-edge-nginx
+        target: /etc/nginx/nginx.conf
+        mode: 0444
+    secrets: [edge_tls_cert, edge_tls_key]
+    ports:
+      - "443:8443"
+      - "4406:4406"
+    depends_on:
+      lakespace-frontend: { condition: service_healthy }
+      lakespace-web: { condition: service_healthy }
+      lakespace-query: { condition: service_healthy }
+      lakespace-proxy: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 30s
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 256
+    networks: [front]
+
+  # The single-page app (docker/frontend.Dockerfile).
+  lakespace-frontend:
+    <<: *unprivileged
+    image: lakespace-frontend:__REQUIRED__
+    user: "101:101"
+    restart: unless-stopped
+    environment:
+      # true, false or empty (the build's default).
+      LAKESPACE_STUDIO_MAPCN_ENABLED: ""
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
+    networks: [front]
+
+  # ── application roles ─────────────────────────────────────────────
+
+  lakespace-web:
+    <<: *app
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *app-environment
+      NOVA_PROCESS_ROLE: web
+      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_web
+      LAKESPACE_SECRETS: *app-secrets
+      LAKESPACE_SECRET_FILES: metadata_login_web
+    secrets: [metadata_login_web, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
+    healthcheck: *http-ready
+    mem_limit: 2g
+    cpus: 2.0
+    networks: [app, egress, front]
+
+  lakespace-query:
+    <<: *app
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *app-environment
+      NOVA_PROCESS_ROLE: query
+      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_query
+      LAKESPACE_SECRETS: *app-secrets
+      LAKESPACE_SECRET_FILES: metadata_login_query
+    secrets: [metadata_login_query, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
+    healthcheck: *http-ready
+    mem_limit: 4g
+    cpus: 4.0
+    networks: [app, egress, front]
+
+  lakespace-proxy:
+    <<: *app
+    command: ["python", "-m", "app.proxy"]
+    environment:
+      <<: *app-environment
+      PROXY_ENABLED: "true"
+      PROXY_TLS_CERT_FILE: /lakespace-engine/tls/proxy.crt
+      PROXY_TLS_KEY_FILE: /lakespace-engine/tls/proxy.key
+      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_proxy
+      LAKESPACE_SECRETS: *app-secrets
+      LAKESPACE_SECRET_FILES: metadata_login_proxy
+    secrets: [metadata_login_proxy, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 4406), timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    mem_limit: 1g
+    cpus: 2.0
+    networks: [app, front]
+
+  lakespace-scheduler:
+    <<: *app
+    command: ["python", "-m", "app.scheduler"]
+    environment:
+      <<: *app-environment
+      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_scheduler
+      LAKESPACE_SECRETS: *app-secrets
+      LAKESPACE_SECRET_FILES: metadata_login_scheduler
+    secrets: [metadata_login_scheduler, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/metrics', timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    mem_limit: 512m
+    cpus: 0.5
+
+  lakespace-task-worker:
+    <<: *worker
+    command: ["python", "-m", "app.worker", "--role", "task"]
+    environment:
+      <<: *app-environment
+      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_task
+      LAKESPACE_SECRETS: *app-secrets
+      LAKESPACE_SECRET_FILES: metadata_login_task
+    secrets: [metadata_login_task, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker.health", "task", "--ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  lakespace-ingestion-worker:
+    <<: *worker
+    command: ["python", "-m", "app.worker", "--role", "ingestion"]
+    environment:
+      <<: *app-environment
+      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_ingestion
+      LAKESPACE_SECRETS: *app-secrets
+      LAKESPACE_SECRET_FILES: metadata_login_ingestion
+    secrets: [metadata_login_ingestion, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker.health", "ingestion", "--ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  lakespace-ml-worker:
+    <<: *worker
+    command: ["python", "-m", "app.worker", "--role", "ml"]
+    environment:
+      <<: *app-environment
+      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_ml
+      LAKESPACE_SECRETS: *app-secrets
+      LAKESPACE_SECRET_FILES: metadata_login_ml
+    secrets: [metadata_login_ml, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker.health", "ml", "--ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    tmpfs:
+      - /tmp:size=2g,mode=1777
+    mem_limit: 4g
+    cpus: 2.0
+
+  lakespace-notebook-worker:
+    <<: *worker
+    command: ["python", "-m", "app.worker", "--role", "notebook"]
+    environment:
+      <<: *app-environment
+      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_notebook
+      LAKESPACE_SECRETS: *app-secrets
+      LAKESPACE_SECRET_FILES: metadata_login_notebook
+    secrets: [metadata_login_notebook, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker.health", "notebook", "--ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    depends_on:
+      <<: *app-depends
+      lakespace-opensandbox: { condition: service_healthy }
+
+  lakespace-automation-worker:
+    <<: *worker
+    command: ["python", "-m", "app.worker", "--role", "automation"]
+    environment:
+      <<: *app-environment
+      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_automation
+      LAKESPACE_SECRETS: *app-secrets
+      LAKESPACE_SECRET_FILES: metadata_login_automation
+    secrets: [metadata_login_automation, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker.health", "automation", "--ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  # Query Autopilot shares the automation login (PG_QUERY_AUTOPILOT.md).
+  lakespace-autopilot-worker:
+    <<: *worker
+    command: ["python", "-m", "app.worker", "--role", "autopilot"]
+    environment:
+      <<: *app-environment
+      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_automation
+      LAKESPACE_SECRETS: *app-secrets
+      LAKESPACE_SECRET_FILES: metadata_login_automation
+    secrets: [metadata_login_automation, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker.health", "autopilot", "--ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    mem_limit: 512m
+    cpus: 0.5
+
+  lakespace-maintenance-worker:
+    <<: *worker
+    command: ["python", "-m", "app.worker", "--role", "maintenance"]
+    environment:
+      <<: *app-environment
+      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_maintenance
+      LAKESPACE_SECRETS: *app-secrets
+      LAKESPACE_SECRET_FILES: metadata_login_maintenance
+    secrets: [metadata_login_maintenance, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker.health", "maintenance", "--ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    mem_limit: 512m
+    cpus: 0.5
+
+  # The outbox reads only Redis and nova_control.
+  lakespace-outbox-worker:
+    <<: *worker
+    command: ["python", "-m", "app.worker", "--role", "outbox"]
+    environment:
+      HOME: /tmp
+      NOVA_METRICS_HOST: 0.0.0.0
+      NOVA_METADATA_HOST: lakespace-metadata-db
+      NOVA_METADATA_PORT: "5432"
+      NOVA_METADATA_SSLROOTCERT: /run/secrets/metadata_tls_ca
+      NOVA_METADATA_SCHEMA_VERSION: *schema-version
+      NOVA_METADATA_EPOCH: __REQUIRED__
+      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_outbox
+      NOVA_METADATA_POOL_MAX_SIZE: "2"
+      LAKESPACE_SECRETS: REDIS_URL=app_redis_url
+      LAKESPACE_SECRET_FILES: metadata_login_outbox metadata_tls_ca
+    secrets: [metadata_login_outbox, app_redis_url, metadata_tls_ca]
+    volumes: []
+    depends_on:
+      lakespace-metadata-migrate: { condition: service_completed_successfully }
+      lakespace-redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker.health", "outbox", "--ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    mem_limit: 256m
+    cpus: 0.25
+    pids_limit: 128
+    networks: [app]
+
+  # ── nova_control metadata (PostgreSQL 17) ─────────────────────────
+
+  lakespace-metadata-db:
+    logging: *logging
+    image: postgres:17-bookworm@sha256:665dc7b37ac52a17e298511414c21d23ffa4e6a6ef6225b3e5d59c7afb35e994
+    restart: unless-stopped
+    # Starts as root to prepare its key and data directory, then runs as
+    # the image's postgres user.
+    entrypoint:
+      - sh
+      - /lakespace/secret-env.sh
+      - sh
+      - -c
+      - install -d -o postgres -g postgres -m 0700 /run/lakespace-tls
+        && install -o postgres -g postgres -m 0600 /run/secrets/metadata_tls_key /run/lakespace-tls/server.key
+        && exec docker-entrypoint.sh "$$@"
+      - docker-entrypoint.sh
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/secrets/metadata_tls_cert
+      - -c
+      - ssl_key_file=/run/lakespace-tls/server.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+      - -c
+      - hba_file=/etc/lakespace/pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256
+    environment:
+      POSTGRES_DB: nova_control
+      POSTGRES_USER: nova_control_admin
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+      # Loaded by secret-env.sh: the image re-reads a *_FILE secret after it
+      # switches to the postgres user, which cannot read root's files.
+      LAKESPACE_SECRETS: POSTGRES_PASSWORD=metadata_admin_password
+      LAKESPACE_SECRET_FILES: metadata_tls_cert metadata_tls_key
+    configs:
+      - *secret-env
+      - source: lakespace-pg-hba
+        target: /etc/lakespace/pg_hba.conf
+        mode: 0444
+    secrets: [metadata_admin_password, metadata_tls_cert, metadata_tls_key]
+    volumes:
+      - metadata_db:/var/lib/postgresql/data
+    tmpfs:
+      - /run/lakespace-tls:size=1m
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U nova_control_admin -d nova_control"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+    stop_grace_period: 60s
+    shm_size: 256m
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 512
+    networks: [app]
+
+  # One-shot: the nova_control logins and grants (PG_BOOTSTRAP.md). It
+  # never publishes an epoch.
+  lakespace-metadata-bootstrap:
+    <<: *unprivileged
+    image: lakespace-backend:__REQUIRED__
+    user: "10001:10001"
+    restart: "no"
+    entrypoint: ["sh", "/lakespace/secret-env.sh"]
+    command: ["python", "-m", "app.core.metadata_bootstrap"]
+    configs: [*secret-env]
+    environment:
+      HOME: /tmp
+      NOVA_METADATA_BOOTSTRAP_DEPLOYMENT_ID: __REQUIRED__
+      LAKESPACE_SECRETS: >-
+        NOVA_METADATA_BOOTSTRAP_DSN=metadata_bootstrap_dsn
+        NOVA_METADATA_BOOTSTRAP_ROLE_PASSWORDS=metadata_role_passwords
+      LAKESPACE_SECRET_FILES: metadata_tls_ca
+    secrets: [metadata_bootstrap_dsn, metadata_role_passwords, metadata_tls_ca]
+    depends_on:
+      lakespace-metadata-db: { condition: service_healthy }
+    mem_limit: 256m
+    cpus: 0.5
+    networks: [app]
+
+  # One-shot: installs or upgrades the nova_control schema as the migrator
+  # login (PG_MIGRATIONS.md). Application processes never migrate.
+  lakespace-metadata-migrate:
+    <<: *unprivileged
+    image: lakespace-backend:__REQUIRED__
+    user: "10001:10001"
+    restart: "no"
+    entrypoint: ["sh", "/lakespace/secret-env.sh"]
+    command: ["sh", "-c", "exec python -m app.core.metadata_migrations --app-version \"$$LAKESPACE_RELEASE\""]
+    configs: [*secret-env]
+    environment:
+      HOME: /tmp
+      # The release (commit) this deployment runs; recorded with the schema.
+      LAKESPACE_RELEASE: __REQUIRED__
+      LAKESPACE_SECRETS: NOVA_METADATA_MIGRATOR_DSN=metadata_migrator_dsn
+      LAKESPACE_SECRET_FILES: metadata_tls_ca
+    secrets: [metadata_migrator_dsn, metadata_tls_ca]
+    depends_on:
+      lakespace-metadata-bootstrap: { condition: service_completed_successfully }
+    mem_limit: 256m
+    cpus: 0.5
+    networks: [app]
+
+  # ── sessions and wakeups (Redis) ──────────────────────────────────
+
+  lakespace-redis:
+    logging: *logging
+    image: redis:7.4.7-alpine@sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    # The password goes to a private file on tmpfs, not the command line.
+    # The image's entrypoint then runs redis-server as the redis user.
+    entrypoint:
+      - sh
+      - /lakespace/secret-env.sh
+      - sh
+      - -c
+      - umask 077
+        && printf 'requirepass "%s"\n' "$$REDIS_PASSWORD" > /tmp/redis.conf
+        && chown redis:redis /tmp/redis.conf
+        && unset REDIS_PASSWORD
+        && exec docker-entrypoint.sh redis-server /tmp/redis.conf --appendonly yes --maxmemory 768mb --maxmemory-policy noeviction
+    environment:
+      LAKESPACE_SECRETS: REDIS_PASSWORD=redis_password
+    configs: [*secret-env]
+    secrets: [redis_password]
+    volumes:
+      - redis_data:/data
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    stop_grace_period: 30s
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 128
+    networks: [app]
+
+  # ── object storage (MinIO) ────────────────────────────────────────
+
+  # One-shot: gives the storage volume to MinIO's unprivileged user.
+  lakespace-volume-init:
+    logging: *logging
+    image: redis:7.4.7-alpine@sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
+    restart: "no"
+    entrypoint: ["chown", "1000:1000", "/lake"]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - lake_data:/lake
+    mem_limit: 32m
+    network_mode: none
+
+  lakespace-lake:
+    <<: *unprivileged
+    image: ghcr.io/teableio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e
+    user: "1000:1000"
+    restart: unless-stopped
+    entrypoint: ["sh", "/lakespace/secret-env.sh", "/usr/bin/docker-entrypoint.sh"]
+    command: ["server", "/data"]
+    environment:
+      HOME: /tmp
+      MINIO_ROOT_USER: lakespace-lake-root
+      MINIO_BROWSER: "off"
+      LAKESPACE_SECRETS: MINIO_ROOT_PASSWORD=lake_root_password
+    configs: [*secret-env]
+    secrets: [lake_root_password]
+    volumes:
+      - lake_data:/data
+    depends_on:
+      lakespace-volume-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    stop_grace_period: 30s
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 512
+    networks: [app, catalog]
+
+  # One-shot, idempotent: the lake bucket, Polaris's storage user, the
+  # gateway's stage vendor (W5 R17: only <lake root>/_stages/) and the app's
+  # bucket and user.
+  lakespace-lake-init:
+    logging: *logging
+    image: ghcr.io/teableio/minio-mc@sha256:aead63c77f9db9107f1696fb08ecb0faeda23729cde94b0f663edf4fe09728e3
+    restart: "no"
+    entrypoint: ["sh", "/lakespace/secret-env.sh", "sh", "/lakespace/lake-init.sh"]
+    environment:
+      HOME: /tmp
+      LAKE_BUCKET: lakespace-lake
+      APP_BUCKET: lakespace-files
+      MINIO_ROOT_USER: lakespace-lake-root
+      POLARIS_S3_ACCESS_KEY: lakespace-polaris
+      STAGE_VENDOR_ACCESS_KEY: lakespace-stage-vendor
+      APP_ACCESS_KEY: lakespace-app
+      LAKESPACE_SECRETS: >-
+        MINIO_ROOT_PASSWORD=lake_root_password
+        POLARIS_S3_SECRET_KEY=polaris_s3_secret_key
+        STAGE_VENDOR_SECRET_KEY=stage_vendor_secret_key
+        APP_SECRET_KEY=app_s3_secret_key
+    configs:
+      - *secret-env
+      - source: lakespace-lake-init
+        target: /lakespace/lake-init.sh
+        mode: 0444
+    secrets: [lake_root_password, polaris_s3_secret_key, stage_vendor_secret_key, app_s3_secret_key]
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      lakespace-lake: { condition: service_healthy }
+    mem_limit: 128m
+    cpus: 0.5
+    networks: [catalog]
+
+  # ── the Iceberg catalog (Polaris) and the engine database ─────────
+
+  lakespace-catalog-db:
+    logging: *logging
+    image: postgres:17-bookworm@sha256:665dc7b37ac52a17e298511414c21d23ffa4e6a6ef6225b3e5d59c7afb35e994
+    restart: unless-stopped
+    entrypoint: ["sh", "/lakespace/secret-env.sh", "docker-entrypoint.sh"]
+    command: ["postgres", "-c", "password_encryption=scram-sha-256"]
+    environment:
+      POSTGRES_DB: polaris
+      POSTGRES_USER: catalog_admin
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+      LAKESPACE_SECRETS: >-
+        POSTGRES_PASSWORD=catalog_db_admin_password
+        POLARIS_OWNER_PASSWORD=polaris_owner_password
+        POLARIS_APP_PASSWORD=polaris_app_password
+    configs:
+      - *secret-env
+      - source: lakespace-catalog-db-init
+        target: /docker-entrypoint-initdb.d/10-polaris.sh
+        mode: 0444
+    secrets: [catalog_db_admin_password, polaris_owner_password, polaris_app_password]
+    volumes:
+      - catalog_db:/var/lib/postgresql/data
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U catalog_admin -d polaris"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+    stop_grace_period: 60s
+    shm_size: 256m
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
+    networks: [catalog]
+
+  # One-shot, idempotent: the Polaris tables and the realm's root principal.
+  lakespace-polaris-bootstrap:
+    <<: *unprivileged
+    image: apache/polaris-admin-tool@sha256:813fddcd6e335e31e754d50fd47c3a3fb3e7fbbd20f015556a45990152c57e56
+    user: "10020:0"
+    restart: "no"
+    entrypoint: ["sh", "/lakespace/secret-env.sh", "sh", "-c"]
+    command:
+      - exec java -jar /deployments/polaris-admin-tool.jar bootstrap -r nova -c "nova,root,$${POLARIS_ROOT_SECRET}"
+    environment:
+      HOME: /tmp
+      POLARIS_PERSISTENCE_TYPE: relational-jdbc
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://lakespace-catalog-db:5432/polaris?currentSchema=polaris_schema
+      QUARKUS_DATASOURCE_USERNAME: polaris_owner
+      LAKESPACE_SECRETS: >-
+        QUARKUS_DATASOURCE_PASSWORD=polaris_owner_password
+        POLARIS_ROOT_SECRET=polaris_root_secret
+    configs: [*secret-env]
+    secrets: [polaris_owner_password, polaris_root_secret]
+    depends_on:
+      lakespace-catalog-db: { condition: service_healthy }
+    mem_limit: 512m
+    cpus: 1.0
+    networks: [catalog]
+
+  lakespace-polaris:
+    <<: *unprivileged
+    image: apache/polaris@sha256:f2a9a03f4e6ef40045c629bbd0d83d404f638e5900759438f5f4b6711a93d61c
+    user: "10020:0"
+    restart: unless-stopped
+    entrypoint: ["sh", "/lakespace/secret-env.sh", "/opt/jboss/container/java/run/run-java.sh"]
+    environment:
+      HOME: /tmp
+      POLARIS_PERSISTENCE_TYPE: relational-jdbc
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://lakespace-catalog-db:5432/polaris?currentSchema=polaris_schema
+      QUARKUS_DATASOURCE_USERNAME: polaris_app
+      POLARIS_REALM_CONTEXT_REALMS: nova
+      POLARIS_AUTHENTICATION_TOKEN_BROKER_TYPE: symmetric-key
+      POLARIS_AUTHENTICATION_TOKEN_BROKER_MAX_TOKEN_GENERATION: PT1H
+      POLARIS_STORAGE_AWS_ACCESS_KEY: lakespace-polaris
+      AWS_REGION: us-east-1
+      QUARKUS_OTEL_SDK_DISABLED: "true"
+      JAVA_OPTS_APPEND: "-Xmx1g"
+      LAKESPACE_SECRETS: >-
+        QUARKUS_DATASOURCE_PASSWORD=polaris_app_password
+        POLARIS_AUTHENTICATION_TOKEN_BROKER_SYMMETRIC_KEY_SECRET=polaris_token_key
+        POLARIS_STORAGE_AWS_SECRET_KEY=polaris_s3_secret_key
+    configs: [*secret-env]
+    secrets: [polaris_app_password, polaris_token_key, polaris_s3_secret_key]
+    depends_on:
+      lakespace-polaris-bootstrap: { condition: service_completed_successfully }
+      lakespace-lake-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8182/q/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 30s
+    stop_grace_period: 30s
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 512
+    networks: [catalog]
+
+  # One-shot, idempotent (docker/nova-engine/bootstrap.py, in the app
+  # image): the engine database and its migrations, the lake catalog and
+  # the engine principals, the engine's TLS and the gateway configuration.
+  # Root only to hand each key to its reader: the gateway's to the gateway,
+  # the MySQL proxy's to the app.
+  lakespace-engine-bootstrap:
+    logging: *logging
+    image: lakespace-backend:__REQUIRED__
+    restart: "no"
+    entrypoint: ["sh", "/lakespace/secret-env.sh"]
+    command: ["python", "-I", "/opt/lakespace-engine/bootstrap.py"]
+    environment:
+      HOME: /tmp
+      LAKESPACE_ENGINE_STATE: /lakespace-engine
+      LAKESPACE_ENGINE_DB_HOST: lakespace-catalog-db
+      NOVA_POLARIS_URI: http://lakespace-polaris:8181/api/catalog
+      NOVA_POLARIS_MANAGEMENT_URI: http://lakespace-polaris:8181
+      NOVA_POLARIS_HEALTH_URI: http://lakespace-polaris:8182
+      NOVA_LAKE_ENDPOINT: http://lakespace-lake:9000
+      LAKE_BUCKET: lakespace-lake
+      LAKESPACE_APP_UID: "10001"
+      LAKESPACE_STAGE_VENDOR_ACCESS_KEY: lakespace-stage-vendor
+      LAKESPACE_STAGE_VENDOR_SECRET_FILE: /run/secrets/stage_vendor_secret_key
+      # The name MySQL clients use for port 4406, on the proxy's certificate.
+      LAKESPACE_PROXY_TLS_NAMES: *public-host
+      NOVA_ASSERTION_KEY_ID: *assertion-key-id
+      LAKESPACE_ENGINE_POLICY: /lakespace/engine-policy.json
+      LAKESPACE_SECRETS: >-
+        CATALOG_DB_ADMIN_PASSWORD=catalog_db_admin_password
+        LAKESPACE_ENGINE_DB_OWNER_PASSWORD=engine_db_owner_password
+        LAKESPACE_ENGINE_DB_APP_PASSWORD=engine_db_app_password
+        POLARIS_ROOT_SECRET=polaris_root_secret
+        NOVA_ASSERTION_SIGNING_KEY=assertion_signing_key
+      LAKESPACE_SECRET_FILES: stage_vendor_secret_key
+    configs:
+      - *secret-env
+      - source: lakespace-engine-policy
+        target: /lakespace/engine-policy.json
+        mode: 0444
+    secrets: [catalog_db_admin_password, engine_db_owner_password, engine_db_app_password, polaris_root_secret, assertion_signing_key, stage_vendor_secret_key]
+    volumes:
+      - engine_state:/lakespace-engine
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      lakespace-catalog-db: { condition: service_healthy }
+      lakespace-polaris: { condition: service_healthy }
+    mem_limit: 512m
+    cpus: 1.0
+    networks: [catalog]
+
+  # The LakeSpace engine's Flight SQL gateway (docker/nova-gateway.Dockerfile).
+  lakespace-gateway:
+    <<: *unprivileged
+    image: lakespace-gateway:__REQUIRED__
+    user: "10010:10010"
+    restart: unless-stopped
+    entrypoint: ["sh", "/lakespace/secret-env.sh", "/usr/local/bin/lakespace-gateway"]
+    command: ["--config", "/lakespace-engine/gateway.json"]
+    environment:
+      LAKESPACE_SECRET_FILES: stage_vendor_secret_key
+    configs: [*secret-env]
+    secrets: [stage_vendor_secret_key]
+    volumes:
+      - engine_state:/lakespace-engine:ro
+    depends_on:
+      lakespace-engine-bootstrap: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:32011/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 30s
+    stop_grace_period: 60s
+    tmpfs:
+      - /tmp:size=4g,mode=1777
+    mem_limit: 8g
+    cpus: 4.0
+    pids_limit: 1024
+    networks: [app, catalog]
+
+  # ── notebook runtimes (OpenSandbox) ───────────────────────────────
+
+  # The only container with the Docker socket. It starts one sandbox per
+  # active notebook runtime; sandboxes get no socket, host mount or
+  # infrastructure credential.
+  lakespace-opensandbox:
+    logging: *logging
+    image: opensandbox/server:release-1.2.0@sha256:25bebdcf1cf7724eb923faecbdbbf82d4038c6ab35c736151574726d14006f30
+    restart: unless-stopped
+    entrypoint: ["sh", "/lakespace/secret-env.sh", "opensandbox-server"]
+    command: ["--config", "/etc/opensandbox/config.toml"]
+    environment:
+      SANDBOX_CONFIG_PATH: /etc/opensandbox/config.toml
+      LAKESPACE_SECRETS: OPENSANDBOX_SERVER_API_KEY=opensandbox_api_key
+    configs:
+      - *secret-env
+      - source: lakespace-opensandbox
+        target: /etc/opensandbox/config.toml
+        mode: 0444
+    secrets: [opensandbox_api_key]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - opensandbox_data:/var/lib/opensandbox
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8090), timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    networks: [app, egress]
+
+# ── networks ──────────────────────────────────────────────────────────
+
+networks:
+  # The edge gateway, the frontend and the roles it routes to.
+  front: {}
+  # Outbound access for model providers and notebook sandboxes.
+  egress: {}
+  # The app's own state: nova_control, Redis, the gateway, storage.
+  app:
+    internal: true
+  # Polaris, its database and the lake.
+  catalog:
+    internal: true
+
+volumes:
+  metadata_db: {}
+  redis_data: {}
+  lake_data: {}
+  catalog_db: {}
+  engine_state: {}
+  opensandbox_data: {}
+
+# ── secrets: files next to this file, never in Git ────────────────────
+# deploy/production/README.md says what each holds and which user owns it;
+# deploy/production/init-secrets.sh generates the ones that can be random.
+
+secrets:
+  app_secret_key: { file: ./secrets/app_secret_key }
+  app_fernet_key: { file: ./secrets/app_fernet_key }
+  assertion_signing_key: { file: ./secrets/assertion_signing_key }
+  app_redis_url: { file: ./secrets/app_redis_url }
+  app_s3_secret_key: { file: ./secrets/app_s3_secret_key }
+  opensandbox_api_key: { file: ./secrets/opensandbox_api_key }
+  worker_impersonation_password: { file: ./secrets/worker_impersonation_password }
+  redis_password: { file: ./secrets/redis_password }
+  metadata_admin_password: { file: ./secrets/metadata_admin_password }
+  metadata_bootstrap_dsn: { file: ./secrets/metadata_bootstrap_dsn }
+  metadata_role_passwords: { file: ./secrets/metadata_role_passwords }
+  metadata_migrator_dsn: { file: ./secrets/metadata_migrator_dsn }
+  metadata_tls_ca: { file: ./secrets/metadata_tls_ca }
+  metadata_tls_cert: { file: ./secrets/metadata_tls_cert }
+  metadata_tls_key: { file: ./secrets/metadata_tls_key }
+  metadata_login_web: { file: ./secrets/metadata_login_web }
+  metadata_login_query: { file: ./secrets/metadata_login_query }
+  metadata_login_proxy: { file: ./secrets/metadata_login_proxy }
+  metadata_login_scheduler: { file: ./secrets/metadata_login_scheduler }
+  metadata_login_task: { file: ./secrets/metadata_login_task }
+  metadata_login_ingestion: { file: ./secrets/metadata_login_ingestion }
+  metadata_login_ml: { file: ./secrets/metadata_login_ml }
+  metadata_login_notebook: { file: ./secrets/metadata_login_notebook }
+  metadata_login_automation: { file: ./secrets/metadata_login_automation }
+  metadata_login_maintenance: { file: ./secrets/metadata_login_maintenance }
+  metadata_login_outbox: { file: ./secrets/metadata_login_outbox }
+  catalog_db_admin_password: { file: ./secrets/catalog_db_admin_password }
+  polaris_owner_password: { file: ./secrets/polaris_owner_password }
+  polaris_app_password: { file: ./secrets/polaris_app_password }
+  polaris_root_secret: { file: ./secrets/polaris_root_secret }
+  polaris_token_key: { file: ./secrets/polaris_token_key }
+  polaris_s3_secret_key: { file: ./secrets/polaris_s3_secret_key }
+  engine_db_owner_password: { file: ./secrets/engine_db_owner_password }
+  engine_db_app_password: { file: ./secrets/engine_db_app_password }
+  lake_root_password: { file: ./secrets/lake_root_password }
+  stage_vendor_secret_key: { file: ./secrets/stage_vendor_secret_key }
+  edge_tls_cert: { file: ./secrets/edge_tls_cert }
+  edge_tls_key: { file: ./secrets/edge_tls_key }
+
+# ── configuration files, inline so this one file is the deployment ────
+
+configs:
+  # Runs before every service's own command. Refuses to start while any
+  # environment value still holds __REQUIRED__, then loads
+  # LAKESPACE_SECRETS ("VARIABLE=secret ...") from /run/secrets and checks
+  # the LAKESPACE_SECRET_FILES that the service reads as files. Errors name
+  # the variable or the secret, never a value.
+  lakespace-secret-env:
+    content: |
+      #!/bin/sh
+      # Shell builtins and cat only: some images carry no grep or sed.
+      set -eu
+      fail() { echo "lakespace: $$*" >&2; exit 78; }
+      unset_names=$$(export -p | while IFS= read -r line; do
+        case "$$line" in
+          (export\ *__REQUIRED__* | declare\ -x\ *__REQUIRED__*)
+            line=$${line#export }; line=$${line#declare -x }; printf ' %s' "$${line%%=*}" ;;
+        esac
+      done)
+      [ -z "$$unset_names" ] || fail "replace __REQUIRED__ in the deployment file:$$unset_names"
+      check() {
+        [ -f "/run/secrets/$$1" ] && [ -r "/run/secrets/$$1" ] || fail "secret $$1 is missing or unreadable by this container's user"
+        [ -s "/run/secrets/$$1" ] || fail "secret $$1 is empty"
+        case "$$(cat "/run/secrets/$$1")" in *__REQUIRED__*) fail "secret $$1 still holds __REQUIRED__" ;; esac
+      }
+      for secret in $${LAKESPACE_SECRET_FILES:-}; do check "$$secret"; done
+      for pair in $${LAKESPACE_SECRETS:-}; do
+        name=$${pair%%=*}
+        secret=$${pair#*=}
+        check "$$secret"
+        value=$$(cat "/run/secrets/$$secret")
+        export "$$name=$$value"
+      done
+      unset LAKESPACE_SECRETS LAKESPACE_SECRET_FILES unset_names line pair name secret value
+      exec "$$@"
+
+  # TLS only for every network login; local socket logins need a password.
+  lakespace-pg-hba:
+    content: |
+      local   all  all               scram-sha-256
+      hostssl all  all  0.0.0.0/0    scram-sha-256
+      hostssl all  all  ::/0         scram-sha-256
+
+  # First start of lakespace-catalog-db only: the Polaris schema, its owner
+  # login (the admin tool) and the server's data-only login.
+  lakespace-catalog-db-init:
+    content: |
+      #!/bin/sh
+      set -eu
+      psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" \
+        -v owner_pw="$$POLARIS_OWNER_PASSWORD" -v app_pw="$$POLARIS_APP_PASSWORD" <<'SQL'
+      CREATE ROLE polaris_owner LOGIN PASSWORD :'owner_pw';
+      CREATE ROLE polaris_app LOGIN PASSWORD :'app_pw';
+      REVOKE ALL ON DATABASE polaris FROM PUBLIC;
+      GRANT CONNECT ON DATABASE polaris TO polaris_owner, polaris_app;
+      REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+      CREATE SCHEMA polaris_schema AUTHORIZATION polaris_owner;
+      GRANT USAGE ON SCHEMA polaris_schema TO polaris_app;
+      ALTER DEFAULT PRIVILEGES FOR ROLE polaris_owner IN SCHEMA polaris_schema
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO polaris_app;
+      ALTER DEFAULT PRIVILEGES FOR ROLE polaris_owner IN SCHEMA polaris_schema
+        GRANT USAGE, SELECT ON SEQUENCES TO polaris_app;
+      SQL
+
+  lakespace-lake-init:
+    content: |
+      #!/bin/sh
+      set -eu
+      mc alias set lake http://lakespace-lake:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null
+      mc mb --ignore-existing "lake/$$LAKE_BUCKET" >/dev/null
+      mc mb --ignore-existing "lake/$$APP_BUCKET" >/dev/null
+      user() {  # name, access key, secret key, policy file
+        mc admin policy create lake "$$1" "$$4" >/dev/null
+        mc admin user add lake "$$2" "$$3" >/dev/null
+        mc admin policy attach lake "$$1" --user "$$2" >/dev/null 2>&1 || true
+      }
+      # Polaris: every table file; each credential it vends is narrowed to one table.
+      cat > /tmp/polaris.json <<P
+      {"Version":"2012-10-17","Statement":[
+       {"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:AbortMultipartUpload","s3:ListMultipartUploadParts"],"Resource":["arn:aws:s3:::$$LAKE_BUCKET/*"]},
+       {"Effect":"Allow","Action":["s3:ListBucket","s3:GetBucketLocation","s3:ListBucketMultipartUploads"],"Resource":["arn:aws:s3:::$$LAKE_BUCKET"]}]}
+      P
+      user lakespace-polaris "$$POLARIS_S3_ACCESS_KEY" "$$POLARIS_S3_SECRET_KEY" /tmp/polaris.json
+      # The gateway's stage vendor (W5 R17): the internal stages folder only.
+      cat > /tmp/stage-vendor.json <<P
+      {"Version":"2012-10-17","Statement":[
+       {"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:AbortMultipartUpload","s3:ListMultipartUploadParts"],"Resource":["arn:aws:s3:::$$LAKE_BUCKET/warehouse/_stages/*"]},
+       {"Effect":"Allow","Action":["s3:ListBucket"],"Resource":["arn:aws:s3:::$$LAKE_BUCKET"],"Condition":{"StringLike":{"s3:prefix":["warehouse/_stages/*"]}}}]}
+      P
+      user lakespace-stage-vendor "$$STAGE_VENDOR_ACCESS_KEY" "$$STAGE_VENDOR_SECRET_KEY" /tmp/stage-vendor.json
+      # The app: its own bucket for files, notebooks and models, not the lake.
+      cat > /tmp/app.json <<P
+      {"Version":"2012-10-17","Statement":[
+       {"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:AbortMultipartUpload","s3:ListMultipartUploadParts"],"Resource":["arn:aws:s3:::$$APP_BUCKET/*"]},
+       {"Effect":"Allow","Action":["s3:ListBucket","s3:GetBucketLocation","s3:ListBucketMultipartUploads"],"Resource":["arn:aws:s3:::$$APP_BUCKET"]}]}
+      P
+      user lakespace-app "$$APP_ACCESS_KEY" "$$APP_SECRET_KEY" /tmp/app.json
+      echo "lake-init: buckets and storage users ready"
+
+  # Users and roles the gateway accepts until the policy store serves them
+  # (docker/nova-engine/README.md). An empty list refuses every identity.
+  lakespace-engine-policy:
+    content: |
+      {"users": [], "roles": []}
+
+  lakespace-edge-nginx:
+    content: |
+      worker_processes auto;
+      pid /tmp/nginx.pid;
+      error_log /dev/stderr warn;
+      events { worker_connections 4096; }
+
+      http {
+        client_body_temp_path /tmp/client_temp;
+        proxy_temp_path /tmp/proxy_temp;
+        fastcgi_temp_path /tmp/fastcgi_temp;
+        uwsgi_temp_path /tmp/uwsgi_temp;
+        scgi_temp_path /tmp/scgi_temp;
+        access_log /dev/stdout;
+        server_tokens off;
+        # Docker's embedded DNS: replicas added with --scale join without a restart.
+        resolver 127.0.0.11 valid=10s ipv6=off;
+
+        upstream lakespace_frontend { zone lakespace_frontend 64k; server lakespace-frontend:8080 resolve; }
+        upstream lakespace_web { zone lakespace_web 64k; server lakespace-web:8000 resolve; }
+        upstream lakespace_query { zone lakespace_query 64k; server lakespace-query:8000 resolve; }
+        # Assistant and agent runs keep consent and cancel state in the
+        # process that runs them: one session stays on one web replica
+        # (docker/gateway/nginx.conf explains why not `hash ... consistent`).
+        upstream lakespace_execution {
+          zone lakespace_execution 64k;
+          hash $$http_authorization;
+          server lakespace-web:8000 resolve;
+        }
+
+        # Health only; not published.
+        server {
+          listen 8080;
+          location = /healthz { access_log off; return 200 "ok\n"; }
+          location / { return 404; }
+        }
+
+        server {
+          listen 8443 ssl;
+          http2 on;
+          ssl_certificate /run/secrets/edge_tls_cert;
+          ssl_certificate_key /run/secrets/edge_tls_key;
+          ssl_protocols TLSv1.2 TLSv1.3;
+          ssl_session_cache shared:lakespace_tls:10m;
+          add_header Strict-Transport-Security "max-age=31536000" always;
+
+          proxy_http_version 1.1;
+          proxy_set_header Host $$http_host;
+          proxy_set_header X-Forwarded-Proto https;
+          proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+          proxy_set_header Connection "";
+          proxy_connect_timeout 5s;
+
+          location / {
+            proxy_pass http://lakespace_frontend;
+          }
+
+          location /api/ {
+            # The API imposes no body limit; Studio streams; a query can run long.
+            client_max_body_size 0;
+            proxy_buffering off;
+            proxy_request_buffering off;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+            # Only requests that are safe to repeat are retried.
+            proxy_next_upstream error timeout http_502 http_503;
+            proxy_next_upstream_tries 3;
+            proxy_pass http://lakespace_web;
+
+            # Machine-to-machine routes stay on the internal network.
+            location ^~ /api/v1/internal/ { return 404; }
+            location ~ ^/api/v1/(query|ml)(/|$$) { proxy_pass http://lakespace_query; }
+            location ~ "^/api/v1/viz/datasets/(inspect|[0-9a-fA-F-]{36}/(preview|query))/?$$" {
+              proxy_pass http://lakespace_query;
+            }
+            location ~ ^/api/v1/(assistant|agents|intelligence/actions)(/|$$) {
+              proxy_pass http://lakespace_execution;
+            }
+          }
+        }
+      }
+
+      # MySQL protocol, passed through: the proxy terminates TLS and
+      # authenticates every client.
+      stream {
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        server {
+          listen 4406;
+          proxy_connect_timeout 5s;
+          proxy_timeout 1h;
+          set $$lakespace_mysql lakespace-proxy:4406;
+          proxy_pass $$lakespace_mysql;
+        }
+      }
+
+  lakespace-opensandbox:
+    content: |
+      # OpenSandbox release-1.2.0: the notebook runtime control plane
+      # (docker/opensandbox/config.toml explains each setting).
+      [server]
+      host = "0.0.0.0"
+      port = 8090
+      max_sandbox_timeout_seconds = 18000
+
+      [proxy]
+      resolve_internal = false
+
+      [log]
+      level = "INFO"
+
+      [runtime]
+      type = "docker"
+      execd_image = "opensandbox/execd:release-1.2.0@sha256:c75836c46ef4302afccec182d5d7339eb2f905f51e3d73b7aa17bb76c832526c"
+
+      [storage]
+      allowed_host_paths = ["/nonexistent-lakespace-no-host-binds"]
+
+      [store]
+      type = "sqlite"
+      path = "/var/lib/opensandbox/opensandbox.db"
+
+      [docker]
+      network_mode = "bridge"
+      host_ip = "host.docker.internal"
+      port_range_min = 40000
+      port_range_max = 40999
+      drop_capabilities = ["AUDIT_WRITE", "MKNOD", "NET_ADMIN", "NET_RAW", "SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "SYS_TIME", "SYS_TTY_CONFIG"]
+      no_new_privileges = true
+      pids_limit = 1024
+      seccomp_profile = ""
+
+      [ingress]
+      mode = "direct"
+
+      [egress]
+      image = "opensandbox/egress:release-1.2.0@sha256:a3d30246e557525f3fa44d16226258268cea175532e652822bd1eb4e83e0f54d"
+      mode = "dns+nft"
+      readiness_timeout_seconds = 30.0
