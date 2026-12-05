@@ -107,7 +107,11 @@ pub trait LiveObjects: Send + Sync {
 impl LiveObjects for ObjectCatalog {
     async fn live(&self, object: &Securable) -> Result<Option<String>> {
         let live = match object {
-            Securable::Database(_) => return Ok(None),
+            // Not catalog objects: a connection's owner is the role its
+            // row records.
+            Securable::Database(_) | Securable::Account | Securable::Connection(_) => {
+                return Ok(None);
+            }
             Securable::Schema { database, schema } => self.schema(database, schema).await?,
             Securable::Table(t) | Securable::Task(t) | Securable::DynamicTable(t) => {
                 let (Some(database), Some(schema)) = (t.catalog(), t.schema()) else {

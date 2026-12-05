@@ -46,6 +46,7 @@ pub mod queries;
 mod query_history;
 pub mod schema_version;
 pub mod sessions;
+pub mod source_connections;
 pub mod spark;
 pub mod static_policy;
 pub mod status;
@@ -67,6 +68,7 @@ pub const MIGRATIONS: &[&str] = &[
     "nova-gateway/0022_dynamic_refresh_mode.sql",
     "nova-gateway/0023_query_snapshots.sql",
     "nova-gateway/0024_merge_query_receipts.sql",
+    "nova-gateway/0025_connections.sql",
     "nova-gateway/0026_query_statistics.sql",
 ];
 

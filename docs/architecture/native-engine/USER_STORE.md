@@ -210,6 +210,60 @@ disabled user, and a notebook token that reads until its runtime stops.
 refusals. `backend/tests/integration/test_metadata_nova_users.py` covers
 0067's grants and its reversal.
 
+## Importing StarRocks users
+
+`backend/app/modules/auth/starrocks_import.py` moves StarRocks users into
+this store at the W5 cutover (D3.6, W5 plan R5). No password moves:
+StarRocks hashes cannot be reused. Each user is created without a password
+and with `must_change_password`. They cannot sign in until an administrator
+sets a first password, which they must then replace.
+
+```bash
+cd backend
+python -m app.modules.auth.starrocks_import export --out users.json     # reads StarRocks
+python -m app.modules.auth.starrocks_import plan   --export users.json [--default-roles F]
+python -m app.modules.auth.starrocks_import apply  --export users.json --actor NAME [...]
+python -m app.modules.auth.starrocks_import verify --export users.json --actor NAME [...]
+```
+
+**Export.** The users service reads `SHOW USERS`, the role edges and
+`information_schema.applicable_roles`. The file (`lakespace-starrocks-users/1`)
+holds each user's name, host, roles and default roles, and nothing about
+authentication. It is written with owner-only permissions.
+
+**Plan.** The plan reads only the file and writes nothing. Each identity is
+`ready`, `skipped` or `held` with a reason:
+
+| Code | When | Result |
+|---|---|---|
+| `reserved_user` | The user `root` | Skipped. The store refuses it |
+| `host_collision` | One name with several hosts | Held. Nova users have no host |
+| `host_dropped` | One host other than `%` | Info. The host is not kept |
+| `system_role_dropped` | A grant of `root`, `db_admin` or `cluster_admin` | Info. These roles administer StarRocks itself. Dropping one only narrows access |
+| `invalid_name`, `invalid_role` | A name the store refuses (`all`, `none`, `default`, a comma) | Held |
+| `no_role` | No role is left | Held |
+| `default_role_inferred` | No default role, and exactly one role | Info. That role is the default |
+| `default_role_ambiguous`, `default_role_missing` | Several default roles, or none among several roles | Held. Nova activates exactly one role, so an ambiguous default fails closed. `--default-roles` (a JSON object from user name to role) records the owner's choice |
+| `default_role_not_held` | The chosen default role is not granted | Held |
+
+Role names are folded to lowercase, as the store keeps them.
+
+**Apply.**
+- Apply runs as `--actor`, a stored, unlocked user holding `accountadmin`, with `ACCOUNTADMIN` active. The audit trail names that administrator.
+- Each ready user gets its own metadata transaction. Apply only creates.
+- A user already in the store is left as it is: `present` when it matches the export, `mismatch` when it does not. So the import never removes, demotes or changes a user, and the `ACCOUNTADMIN` protections are never in play.
+- A rerun creates nothing new.
+
+**Verify.** Verify reads each ready user back in a read-only transaction and compares their roles and default role with the export. It notes `password_set` for a user who has a password by then.
+
+**Reports.** Every command prints a report (`lakespace-user-import/1`). The report names users, roles, reason codes and the `accountadmin` holders it moves. It never contains a password, a hash or authentication details. The exit code is 0 for `READY`, `APPLIED` or `VERIFIED`, 2 otherwise, and 1 for a refused input.
+
+**In the W5 window (step 4).** The Ranger plan's `CREATE ROLE` statements run first. Then the import writes the users, their direct grants and their default roles. The Ranger plan's `GRANT ROLE ... TO USER` then finds those grants present. A later metadata migration (D1.1) ties user roles to the policy store's roles. Once it lands, the import refuses a user whose role is not there, and it never creates roles itself.
+
+**Tests.**
+- `backend/tests/unit/test_starrocks_user_import.py` covers the plan rules, apply and rerun, verify, the actor check, the export fields and refused inputs.
+- `backend/tests/integration/test_metadata_user_import.py` runs on PG17 in CI's metadata job. It covers creation without a password, a stored `accountadmin` holder left unchanged, a refused sign-in, the rerun, audit without a hash, verify, and the actor check.
+
 ## Audit
 
 Row changes write `metadata` audit events in the same transaction:
@@ -254,7 +308,8 @@ stays.
   Administrative reads through `current_engine().admin(...)` use service
   credentials, not the caller's, and are tracked in
   `ENGINE_PORT_CUTOVER_AUDIT.md`.
-- Importing StarRocks users with their role assignments and default roles,
-  each marked for a forced reset (D3.6), is a cutover task.
+- Importing StarRocks users is a cutover task. The tool exists
+  ([Importing StarRocks users](#importing-starrocks-users)). It runs in the
+  W5 window, after the Ranger plan's roles.
 - A role revoked after sign-in stays on open sessions until the session's
   security context version changes, as it does today.

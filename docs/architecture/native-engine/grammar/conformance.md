@@ -143,6 +143,13 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-TYPE-013 | v1 | `UUID` round-trips as Iceberg `uuid` and Arrow `arrow.uuid` |
 | NSQL-TYPE-014 | v1 | Nested struct fields evolve by field ID after rename |
 
+NSQL-TYPE-009, and with it NSQL-TYPE-001, stay pending because iceberg-rust
+(the pinned revision and upstream main) cannot write variant columns to
+Parquet. Nova will write them through its own variant data-file path in
+`nova-iceberg-write`, checked against the Java oracle. StarRocks `JSON`
+migrates to `VARIANT` (owner decision), so NSQL-TYPE-009 blocks the W5
+cutover: migrated `JSON` columns need this write path.
+
 ## FN: functions (LANG-002, LANG-005)
 
 | ID | Phase | Case |
@@ -173,6 +180,10 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-DML-012 | v1 | `TRUNCATE TABLE` is rejected with a hint |
 | NSQL-DML-013 | v1 | DML on a dynamic table or a linked database is rejected |
 | NSQL-DML-014 | v1 | Iceberg v3 row lineage (`_row_id`, `_last_updated_sequence_number`) is correct after update and merge |
+
+NSQL-DML-013 stays pending until linked databases (NSQL-DDL-020) exist. The
+refusal for dynamic tables and for databases configured without write
+credentials is tested already; the linked-database half lands with DDL-020.
 
 ## TXN: transactions (LANG-005)
 

@@ -255,10 +255,13 @@ impl PolicyProvider for StaticPolicy {
             Securable::Database(database) => database.clone(),
             Securable::Schema { database, schema } => format!("{database}.{schema}"),
             Securable::Table(t) | Securable::Task(t) | Securable::DynamicTable(t) => t.to_string(),
+            Securable::Account => "account".to_owned(),
+            Securable::Connection(c) => c.clone(),
         };
         let kind = match object {
             Securable::Task(_) => Some(PrivilegeKind::Task),
             Securable::DynamicTable(_) => Some(PrivilegeKind::DynamicTable),
+            Securable::Connection(_) => Some(PrivilegeKind::Connection),
             _ => None,
         };
         Ok(self
@@ -371,6 +374,8 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                     "insert" => Privilege::Insert,
                     "update" => Privilege::Update,
                     "delete" => Privilege::Delete,
+                    "usage" => Privilege::Usage,
+                    "create connection" => Privilege::CreateConnection,
                     _ => Privilege::Ownership,
                 };
                 (p.kind, privilege, p.on.clone())
@@ -539,6 +544,16 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
             .collect();
         m.run_workers(|database| workers.get(database).copied().unwrap_or(0));
     }
+    // The account's connections live in the coordinator's engine database.
+    let connections: Option<Arc<dyn nova_sql::plan::connections::ConnectionCatalog>> =
+        match &config.coordinator {
+            Some(c) => Some(Arc::new(
+                crate::source_connections::SourceConnections::connect(&c.db)
+                    .await
+                    .map_err(|_| "the connection catalog cannot be reached".to_owned())?,
+            )),
+            None => None,
+        };
     let open: Arc<dyn Fn() -> NovaSession + Send + Sync> = Arc::new(move || {
         let mut session = NovaSession::new();
         let ctx = session.context();
@@ -581,6 +596,9 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         }
         if let Some(m) = &maintenance {
             session.set_table_maintenance(m.clone());
+        }
+        if let Some(c) = &connections {
+            session.set_connections(c.clone());
         }
         session
     });

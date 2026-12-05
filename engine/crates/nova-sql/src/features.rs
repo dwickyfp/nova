@@ -54,7 +54,7 @@ features! {
     "ddl.secure_view", P2, "SECURE VIEW", None;
     "ddl.linked_database", V1x, "CREATE DATABASE ... FROM CONNECTION", None;
     "ddl.database_refresh", V1x, "ALTER DATABASE ... REFRESH", None;
-    "ddl.connection", V1x, "CONNECTION", None;
+    "ddl.connection", V1, "CONNECTION", None;
     "ddl.model", V1x, "MODEL", None;
     "ddl.semantic_view", P2, "SEMANTIC VIEW", None;
     "ddl.column_masking_policy", V1x, "WITH MASKING POLICY", None;

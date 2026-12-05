@@ -158,6 +158,10 @@ pub enum Privilege {
     Update,
     /// Remove rows from a table (`INSERT OVERWRITE` removes every row).
     Delete,
+    /// Create a connection, on the account (grammar/governance.md §2).
+    CreateConnection,
+    /// Use a connection (grammar/governance.md §2).
+    Usage,
 }
 
 impl Privilege {
@@ -176,6 +180,8 @@ impl Privilege {
             Privilege::Insert => "INSERT",
             Privilege::Delete => "DELETE",
             Privilege::Update => "UPDATE",
+            Privilege::CreateConnection => "CREATE CONNECTION",
+            Privilege::Usage => "USAGE",
         }
     }
 }
@@ -194,6 +200,10 @@ pub enum Securable {
     Table(TableReference),
     Task(TableReference),
     DynamicTable(TableReference),
+    /// The account, for account-level privileges (`CREATE CONNECTION`).
+    Account,
+    /// An account-level connection, by its one-part name.
+    Connection(String),
 }
 
 impl std::fmt::Display for Securable {
@@ -204,6 +214,8 @@ impl std::fmt::Display for Securable {
             Securable::Table(t) => write!(f, "table {t}"),
             Securable::DynamicTable(t) => write!(f, "dynamic table {t}"),
             Securable::Task(t) => write!(f, "task {t}"),
+            Securable::Account => write!(f, "the account"),
+            Securable::Connection(c) => write!(f, "connection {c}"),
         }
     }
 }
