@@ -33,9 +33,9 @@ NOVA = "http://127.0.0.1:5173"
 def _password(user: str) -> str:
     if user == "nova_admin":
         for line in (ROOT / "docker/.env").read_text().splitlines():
-            if line.startswith("NOVA_ADMIN_TEST_PASSWORD="):
+            if line.startswith("LAKESPACE_ADMIN_TEST_PASSWORD="):
                 return line.split("=", 1)[1].strip().strip('"').strip("'")
-        raise SystemExit("NOVA_ADMIN_TEST_PASSWORD is not set in docker/.env")
+        raise SystemExit("LAKESPACE_ADMIN_TEST_PASSWORD is not set in docker/.env")
     text = (ROOT / "docker/init-nova.sql").read_text()
     match = re.search(
         rf"CREATE USER IF NOT EXISTS '{re.escape(user)}' IDENTIFIED BY '([^']*)'", text

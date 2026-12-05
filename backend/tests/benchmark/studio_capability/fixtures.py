@@ -59,7 +59,7 @@ async def _client(identity: settings.Identity) -> StudioClient:
 async def setup(out: Path) -> dict[str, Any]:
     if load(out):
         raise SystemExit(f"{state_path(out)} exists: run teardown first")
-    endpoint = os.environ.get("NOVA_BENCH_MCP_URL", "http://127.0.0.1:8299/mcp")
+    endpoint = os.environ.get("LAKESPACE_BENCH_MCP_URL", "http://127.0.0.1:8299/mcp")
     stamp = time.strftime("%Y%m%d%H%M%S")
     state: dict[str, Any] = {"stamp": stamp}
     admin = await _client(settings.admin())

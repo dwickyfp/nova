@@ -10,7 +10,7 @@ from pathlib import Path
 
 from tests.benchmark.business_intelligence.generate import tables
 
-DATABASE = "NOVA_INTELLIGENCE_BENCH"
+DATABASE = "LAKESPACE_INTELLIGENCE_BENCH"
 Execute = Callable[[str, list | None], Awaitable[dict]]
 
 

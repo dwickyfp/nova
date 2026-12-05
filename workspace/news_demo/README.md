@@ -93,7 +93,7 @@ default LLM under AI Providers if the stories should be model-written. From
 
 ```sh
 uv run python scripts/seed_news_demo.py
-NOVA_ADMIN_PASSWORD=... uv run python scripts/verify_news_demo.py
+LAKESPACE_ADMIN_PASSWORD=... uv run python scripts/verify_news_demo.py
 ```
 
 The seed generates user passwords into `/tmp/nova-news-demo.env` with mode

@@ -17,7 +17,7 @@ Two 4.1 behaviours the unit tests cannot see are asserted here:
    asserted rather than described.
 
 StarRocks is optional: when unreachable the module skips rather than fails.
-Point at an already-running engine via ``NOVA_ORCH_SR_PORT`` (default 29030).
+Point at an already-running engine via ``LAKESPACE_ORCH_SR_PORT`` (default 29030).
 """
 
 from __future__ import annotations
@@ -35,11 +35,11 @@ from tests.integration._stack import (
     shared_stack_host_port,
 )
 
-_EXPLICIT_PORT = os.getenv("NOVA_ORCH_SR_PORT")
-SR_HOST = os.getenv("NOVA_ORCH_SR_HOST", "127.0.0.1")
-SR_PORT = _EXPLICIT_PORT or shared_stack_host_port("NOVA_TEST_FE_MYSQL_PORT", 29030)
-SR_USER = os.getenv("NOVA_ORCH_SR_USER", "root")
-SR_PASSWORD = os.getenv("NOVA_ORCH_SR_PASSWORD") or root_password()
+_EXPLICIT_PORT = os.getenv("LAKESPACE_ORCH_SR_PORT")
+SR_HOST = os.getenv("LAKESPACE_ORCH_SR_HOST", "127.0.0.1")
+SR_PORT = _EXPLICIT_PORT or shared_stack_host_port("LAKESPACE_TEST_FE_MYSQL_PORT", 29030)
+SR_USER = os.getenv("LAKESPACE_ORCH_SR_USER", "root")
+SR_PASSWORD = os.getenv("LAKESPACE_ORCH_SR_PASSWORD") or root_password()
 
 DB = "nova_inverted_probe"
 TABLE = "articles"

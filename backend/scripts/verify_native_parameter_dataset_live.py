@@ -1,6 +1,6 @@
 """Author and preview one parameterized SQL dataset through the normal HTTP API.
 
-Uses existing QA identities (NOVA_QA_OWNER_PASSWORD, NOVA_QA_OUTSIDER_PASSWORD).
+Uses existing QA identities (LAKESPACE_QA_OWNER_PASSWORD, LAKESPACE_QA_OUTSIDER_PASSWORD).
 Run it through verify_native_source_identity_live --parameter-dataset-output: that
 fixture owns the database, role and rows. This check creates one personal native
 dataset and soft-deletes it; it changes no grants, policies or deployment state.
@@ -122,8 +122,8 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     async with httpx.AsyncClient(base_url=args.base_url, timeout=60) as client:
         probe = LiveCheck(client)
         try:
-            for username, variable in ((args.owner, "NOVA_QA_OWNER_PASSWORD"),
-                                       (args.outsider, "NOVA_QA_OUTSIDER_PASSWORD")):
+            for username, variable in ((args.owner, "LAKESPACE_QA_OWNER_PASSWORD"),
+                                       (args.outsider, "LAKESPACE_QA_OUTSIDER_PASSWORD")):
                 response = await client.post("/api/v1/auth/login", json={
                     "username": username, "password": os.environ[variable]})
                 probe.check("QA login", response.status_code == 200)

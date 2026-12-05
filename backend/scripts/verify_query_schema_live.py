@@ -54,7 +54,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                 "/api/v1/auth/login",
                 json={
                     "username": args.owner,
-                    "password": os.environ["NOVA_QA_OWNER_PASSWORD"],
+                    "password": os.environ["LAKESPACE_QA_OWNER_PASSWORD"],
                 },
             )
             probe.check("login", login.status_code == 200)

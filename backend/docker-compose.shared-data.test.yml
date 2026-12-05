@@ -3,7 +3,7 @@ services:
   minio:
     image: ghcr.io/teableio/minio:RELEASE.2025-04-22T22-12-26Z
     command: server /data --address :9000
-    ports: ["${NOVA_SHARED_DATA_STORAGE_PORT:-49000}:9000"]
+    ports: ["${LAKESPACE_SHARED_DATA_STORAGE_PORT:-49000}:9000"]
     environment:
       MINIO_ROOT_USER: hardening
       MINIO_ROOT_PASSWORD: hardening-test-only
@@ -21,7 +21,7 @@ services:
       - |
         printf '\nrun_mode = shared_data\ncloud_native_storage_type = S3\n' >> /opt/starrocks/fe/conf/fe.conf
         /opt/starrocks/fe/bin/start_fe.sh --host_type IP --logconsole
-    ports: ["${NOVA_SHARED_DATA_PORT:-49030}:9030"]
+    ports: ["${LAKESPACE_SHARED_DATA_PORT:-49030}:9030"]
     environment: {AWS_EC2_METADATA_DISABLED: "true"}
     depends_on:
       minio: {condition: service_healthy}

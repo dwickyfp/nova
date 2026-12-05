@@ -13,7 +13,7 @@ acceptance criteria that only a real engine can:
 StarRocks is optional: when it is unreachable the module skips rather than
 fails. Point at an already-running engine via::
 
-    NOVA_ORCH_SR_PORT=9030 uv run pytest tests/integration/test_task_reconciler.py -v
+    LAKESPACE_ORCH_SR_PORT=9030 uv run pytest tests/integration/test_task_reconciler.py -v
 """
 
 from __future__ import annotations
@@ -45,11 +45,11 @@ from tests.integration._stack import (
 )
 from tests.integration._task_runs import create_graph_run, create_task_run
 
-_EXPLICIT_PORT = os.getenv("NOVA_ORCH_SR_PORT")
-SR_HOST = os.getenv("NOVA_ORCH_SR_HOST", "127.0.0.1")
-SR_PORT = engine_port(_EXPLICIT_PORT, "NOVA_TEST_FE_MYSQL_PORT", 29030)
-SR_USER = os.getenv("NOVA_ORCH_SR_USER", "root")
-SR_PASSWORD = os.getenv("NOVA_ORCH_SR_PASSWORD") or root_password()
+_EXPLICIT_PORT = os.getenv("LAKESPACE_ORCH_SR_PORT")
+SR_HOST = os.getenv("LAKESPACE_ORCH_SR_HOST", "127.0.0.1")
+SR_PORT = engine_port(_EXPLICIT_PORT, "LAKESPACE_TEST_FE_MYSQL_PORT", 29030)
+SR_USER = os.getenv("LAKESPACE_ORCH_SR_USER", "root")
+SR_PASSWORD = os.getenv("LAKESPACE_ORCH_SR_PASSWORD") or root_password()
 _USE_SHARED_STACK = _EXPLICIT_PORT is None
 
 pytestmark = pytest.mark.engine
@@ -110,7 +110,7 @@ async def engine_infra(request):
 async def cleanup_runs(engine_infra, task_definitions):
     created: dict[str, list[str]] = {"graph": [], "task": []}
     await db.execute_system(
-        "CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.NOVA_RECONCILE_PROBE ("
+        "CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.LAKESPACE_RECONCILE_PROBE ("
         " id INT NOT NULL"
         ") PRIMARY KEY(id) DISTRIBUTED BY HASH(id) BUCKETS 1 "
         'PROPERTIES("replication_num"="1")'
@@ -122,7 +122,7 @@ async def cleanup_runs(engine_infra, task_definitions):
         await repo.get_graph_run(run)
     for task in created["task"]:
         await task_definitions.delete_task(task)
-    await db.execute_system("DROP TABLE IF EXISTS NOVA_SYSTEM.NOVA_RECONCILE_PROBE")
+    await db.execute_system("DROP TABLE IF EXISTS NOVA_SYSTEM.LAKESPACE_RECONCILE_PROBE")
 
 
 @pytest_asyncio.fixture
@@ -267,7 +267,7 @@ class TestLostTraceAgainstEngine:
             {
                 "name": name,
                 "timezone": "UTC",
-                "definition": "INSERT INTO NOVA_SYSTEM.NOVA_RECONCILE_PROBE SELECT 1",
+                "definition": "INSERT INTO NOVA_SYSTEM.LAKESPACE_RECONCILE_PROBE SELECT 1",
                 "database_name": "NOVA_SYSTEM",
                 "schedule_kind": "manual",
             },
@@ -317,7 +317,7 @@ class TestLostTraceAgainstEngine:
             {
                 "name": name,
                 "timezone": "UTC",
-                "definition": "INSERT INTO NOVA_SYSTEM.NOVA_RECONCILE_PROBE SELECT 1",
+                "definition": "INSERT INTO NOVA_SYSTEM.LAKESPACE_RECONCILE_PROBE SELECT 1",
                 "database_name": "NOVA_SYSTEM",
                 "schedule_kind": "manual",
             },
@@ -661,7 +661,7 @@ class TestAutoPauseThresholdAgainstEngine:
             {
                 "name": name,
                 "timezone": "UTC",
-                "definition": "INSERT INTO NOVA_SYSTEM.NOVA_RECONCILE_PROBE SELECT 1",
+                "definition": "INSERT INTO NOVA_SYSTEM.LAKESPACE_RECONCILE_PROBE SELECT 1",
                 "database_name": "NOVA_SYSTEM",
                 "schedule_kind": "manual",
             },
@@ -721,7 +721,7 @@ class TestLostTraceIsHeldByWorkerService:
             {
                 "name": name,
                 "timezone": "UTC",
-                "definition": "INSERT INTO NOVA_SYSTEM.NOVA_RECONCILE_PROBE SELECT 1",
+                "definition": "INSERT INTO NOVA_SYSTEM.LAKESPACE_RECONCILE_PROBE SELECT 1",
                 "database_name": "NOVA_SYSTEM",
                 "schedule_kind": "manual",
             },

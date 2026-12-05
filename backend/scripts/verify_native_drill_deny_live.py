@@ -11,7 +11,7 @@ detail a drill from region to order would show). Through the normal gateway:
   observed, since the dataset reads every one of its fields.
 
 Everything created is removed afterwards. Credentials come from
-NOVA_QA_OWNER_PASSWORD and the administrator's test password used by the
+LAKESPACE_QA_OWNER_PASSWORD and the administrator's test password used by the
 StarRocks compatibility scripts; none is printed.
 """
 
@@ -82,7 +82,7 @@ class Client:
 
     def sign_in(self) -> None:
         response = self.http.post("/api/v1/auth/login", json={
-            "username": "alice", "password": os.environ["NOVA_QA_OWNER_PASSWORD"]})
+            "username": "alice", "password": os.environ["LAKESPACE_QA_OWNER_PASSWORD"]})
         response.raise_for_status()
         self.token = response.json()["access_token"]
         self.call("POST", "/api/v1/auth/switch-role", {"role": ROLE})

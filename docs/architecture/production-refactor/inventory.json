@@ -31718,7 +31718,7 @@
     },
     "backend/tests/integration/test_task_reconciler.py": {
       "references": {
-        "NOVA_RECONCILE_PROBE": [
+        "LAKESPACE_RECONCILE_PROBE": [
           "backend/tests/integration/test_task_reconciler.py:127",
           "backend/tests/integration/test_task_reconciler.py:139",
           "backend/tests/integration/test_task_reconciler.py:284",
@@ -31758,10 +31758,10 @@
           "function": "cleanup_runs",
           "statement_kind": "CREATE",
           "literal_tables": [
-            "NOVA_RECONCILE_PROBE"
+            "LAKESPACE_RECONCILE_PROBE"
           ],
           "function_candidate_tables": [
-            "NOVA_RECONCILE_PROBE"
+            "LAKESPACE_RECONCILE_PROBE"
           ],
           "source_file_sha256": "8fd4f25b1e55718960936c5f2ffb8228337e0ff734e1c6a6aa8d9fa50ea848de",
           "callsite_sha256": "4b342e8f93c29be20ddf4da56c0fcef1c52a25f46bb180a8a1c2d5b72e4ea165",
@@ -31780,10 +31780,10 @@
           "function": "cleanup_runs",
           "statement_kind": "DROP",
           "literal_tables": [
-            "NOVA_RECONCILE_PROBE"
+            "LAKESPACE_RECONCILE_PROBE"
           ],
           "function_candidate_tables": [
-            "NOVA_RECONCILE_PROBE"
+            "LAKESPACE_RECONCILE_PROBE"
           ],
           "source_file_sha256": "8fd4f25b1e55718960936c5f2ffb8228337e0ff734e1c6a6aa8d9fa50ea848de",
           "callsite_sha256": "55726fda5b586cfce520f03b287177994280ebddb27c0425054106dcdf8cf55f",

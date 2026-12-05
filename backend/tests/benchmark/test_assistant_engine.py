@@ -53,15 +53,15 @@ pytestmark = pytest.mark.engine
 #: (see ``docker-compose.test.yml``); the same values ``tests/conftest.py``
 #: uses for its session fixtures. Disposable Compose credentials, not secrets.
 #: Overridable so a machine whose default port is occupied by another project
-#: can run this checkout's stack elsewhere (``NOVA_ORCH_SR_PORT`` etc. mirror
+#: can run this checkout's stack elsewhere (``LAKESPACE_ORCH_SR_PORT`` etc. mirror
 #: the integration suite's variables).
-_ENGINE_HOST = os.getenv("NOVA_ORCH_SR_HOST", "127.0.0.1")
-_ENGINE_PORT = int(os.getenv("NOVA_ORCH_SR_PORT", "29030"))
-_ENGINE_USER = os.getenv("NOVA_ORCH_SR_USER", "root")
-_ENGINE_PASSWORD = os.getenv("NOVA_ORCH_SR_PASSWORD", "")
-_BENCH_USER = os.getenv("NOVA_ORCH_BENCH_USER", "nova_admin")
+_ENGINE_HOST = os.getenv("LAKESPACE_ORCH_SR_HOST", "127.0.0.1")
+_ENGINE_PORT = int(os.getenv("LAKESPACE_ORCH_SR_PORT", "29030"))
+_ENGINE_USER = os.getenv("LAKESPACE_ORCH_SR_USER", "root")
+_ENGINE_PASSWORD = os.getenv("LAKESPACE_ORCH_SR_PASSWORD", "")
+_BENCH_USER = os.getenv("LAKESPACE_ORCH_BENCH_USER", "nova_admin")
 _BENCH_PASSWORD = os.getenv(
-    "NOVA_ORCH_BENCH_PASSWORD", os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+    "LAKESPACE_ORCH_BENCH_PASSWORD", os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
 )
 
 #: The compose file the integration fixtures bring up. Its absence means the

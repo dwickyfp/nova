@@ -8,12 +8,13 @@ reason. CI is unaffected — it starts the stack itself and the L3 job refuses a
 all-skipped run, so a skip here can never pass for green there.
 
 A machine runs one StarRocks stack. Point the suite at a running one with the
-``NOVA_TEST_*`` ports and credentials below; the fixture starts the compose
+``LAKESPACE_TEST_*`` ports and credentials below; the fixture starts the compose
 test stack only when no StarRocks FE container runs at all.
 """
 
 import asyncio
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -27,6 +28,30 @@ import boto3
 import pytest
 import redis.asyncio as aioredis
 
+#: Test settings renamed NOVA_* -> LAKESPACE_* in rebrand R3d. There is no
+#: fallback: an opt-in test that read only the old name would skip silently.
+RENAMED_TEST_SETTING = re.compile(
+    r"NOVA_(?:(?:TEST|BENCH|ORCH|SMOKE|SQL_TEST|LIVE|RUN_LIVE|INTELLIGENCE|BROWSER|KILL_PROBE"
+    r"|CUSTOM_SQL|QA|STUDIO|STREAM_GATE|MIGRATION_SOURCE|SHARED_DATA|CATALOG_E2E|FRONTEND_RANGER"
+    r"|GOVERNED|ONTOLOGY_EVIDENCE|AUTOPILOT_FIXTURE|RETAIL_LAB|ADMIN_TEST|NEVA_SQL_PLANNING)_\w+"
+    r"|BENCH|AI_CASES|GRAMMAR_CASES|RECONCILE_PROBE|POLICY_DECISIONS_BIN|POLICY_EQUIVALENCE_SEEDS"
+    r"|RANGER_ORACLE|EQUIVALENCE_REPORT|INSPECT_TEST_CATALOG)"
+)
+
+
+def renamed_test_settings(keys: object) -> list[str]:
+    """The old test setting names among ``keys``, sorted."""
+    return sorted(key for key in keys if RENAMED_TEST_SETTING.fullmatch(str(key)))
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    old = renamed_test_settings(os.environ)
+    if old:
+        raise pytest.UsageError(
+            f"{', '.join(old)} renamed to LAKESPACE_*: rename them in the environment or run "
+            "scripts/rebrand/r3d-test-env.sh --env-file <file> on your env files"
+        )
+
 #: Repository's backend/ directory — the compose file and uv project live here.
 #: Resolved from this file so the fixtures work regardless of the directory
 #: pytest was launched from (CI runs `pytest tests/integration` from backend/).
@@ -36,11 +61,11 @@ COMPOSE_FILE = "docker-compose.test.yml"
 #: Compose file keys, NOT service keys: the values published on the host. They
 #: keep the stock numbers unless a run overrides them (see :func:`engine_host_ports`).
 PORT_ENV = {
-    "starrocks-fe": "NOVA_TEST_FE_MYSQL_PORT",
-    "starrocks-fe-http": "NOVA_TEST_FE_HTTP_PORT",
-    "starrocks-fe-arrow": "NOVA_TEST_FE_ARROW_PORT",
-    "minio": "NOVA_TEST_MINIO_PORT",
-    "redis": "NOVA_TEST_REDIS_PORT",
+    "starrocks-fe": "LAKESPACE_TEST_FE_MYSQL_PORT",
+    "starrocks-fe-http": "LAKESPACE_TEST_FE_HTTP_PORT",
+    "starrocks-fe-arrow": "LAKESPACE_TEST_FE_ARROW_PORT",
+    "minio": "LAKESPACE_TEST_MINIO_PORT",
+    "redis": "LAKESPACE_TEST_REDIS_PORT",
 }
 PORT_DEFAULTS = {
     "starrocks-fe": 29030,
@@ -53,20 +78,20 @@ PORT_DEFAULTS = {
 
 def root_password() -> str:
     """StarRocks root password of the stack under test (empty on the compose stack)."""
-    return os.getenv("NOVA_TEST_ROOT_PASSWORD", "")
+    return os.getenv("LAKESPACE_TEST_ROOT_PASSWORD", "")
 
 
 def s3_credentials() -> tuple[str, str]:
     """Access and secret key of the stack's MinIO (compose defaults otherwise)."""
     return (
-        os.getenv("NOVA_TEST_S3_ACCESS_KEY", "minioadmin"),
-        os.getenv("NOVA_TEST_S3_SECRET_KEY", "minioadmin"),
+        os.getenv("LAKESPACE_TEST_S3_ACCESS_KEY", "minioadmin"),
+        os.getenv("LAKESPACE_TEST_S3_SECRET_KEY", "minioadmin"),
     )
 
 
 def redis_url(port: int | None = None, db: int = 0) -> str:
     """Redis URL of the stack under test, with its password when it has one."""
-    password = os.getenv("NOVA_TEST_REDIS_PASSWORD")
+    password = os.getenv("LAKESPACE_TEST_REDIS_PASSWORD")
     auth = f":{password}@" if password else ""
     return f"redis://{auth}127.0.0.1:{port or engine_host_ports()['redis']}/{db}"
 
@@ -242,7 +267,8 @@ def docker_services() -> StackStatus:
             reason=(
                 f"StarRocks container {running} is already running; point "
                 f"{PORT_ENV['starrocks-fe']} / {PORT_ENV['minio']} / {PORT_ENV['redis']} "
-                "and NOVA_TEST_ROOT_PASSWORD / NOVA_TEST_S3_* / NOVA_TEST_REDIS_PASSWORD "
+                "and LAKESPACE_TEST_ROOT_PASSWORD / LAKESPACE_TEST_S3_* / "
+                "LAKESPACE_TEST_REDIS_PASSWORD "
                 "at it instead of starting another stack"
             )
         )
@@ -316,8 +342,8 @@ async def sr_root(docker_services):
         if docker_services.owned:
             # Only a stack this session started is reset to the suite's admin
             # password; a reused stack keeps its own (pass it in
-            # NOVA_ADMIN_TEST_PASSWORD).
-            admin_password = os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+            # LAKESPACE_ADMIN_TEST_PASSWORD).
+            admin_password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
             await cur.execute(
                 "CREATE USER IF NOT EXISTS 'nova_admin' IDENTIFIED BY %s", (admin_password,)
             )
@@ -419,7 +445,7 @@ async def admin_token(client):
         "/api/v1/auth/login",
         json={
             "username": "nova_admin",
-            "password": os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!"),
+            "password": os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!"),
         },
     )
     assert resp.status_code == 200

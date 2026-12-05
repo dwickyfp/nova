@@ -12,7 +12,7 @@ the inline script metadata above, so the backend lock file is unchanged):
 It serves Streamable HTTP at ``http://127.0.0.1:8299/mcp``. ``--transport stdio``
 serves the same tools over stdio, which Nova stores but never executes.
 
-``--token VALUE`` (or ``NOVA_TEST_MCP_TOKEN``) makes every HTTP request require
+``--token VALUE`` (or ``LAKESPACE_TEST_MCP_TOKEN``) makes every HTTP request require
 ``Authorization: Bearer VALUE``; use it to test stored connector headers.
 
 Tools, all deterministic:
@@ -154,7 +154,7 @@ def main() -> None:
     parser.add_argument("--transport", choices=["http", "stdio"], default="http")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8299)
-    parser.add_argument("--token", default=os.environ.get("NOVA_TEST_MCP_TOKEN", ""))
+    parser.add_argument("--token", default=os.environ.get("LAKESPACE_TEST_MCP_TOKEN", ""))
     args = parser.parse_args()
     server = build_server(args.host, args.port)
     if args.transport == "stdio":

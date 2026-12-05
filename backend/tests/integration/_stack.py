@@ -25,9 +25,9 @@ def shared_stack_host_port(env: str, default: int) -> int:
     Several modules connect directly (a raw ``asyncmy`` connection, a MinIO
     client) instead of going through a fixture. When the run uses the shared
     compose stack, those connections must resolve the *same* host port the
-    stack publishes, including any ``NOVA_TEST_*`` override — otherwise a
+    stack publishes, including any ``LAKESPACE_TEST_*`` override — otherwise a
     checkout that shifted its ports collides with another stack again. An
-    explicit per-module env (``NOVA_ORCH_*``) still wins.
+    explicit per-module env (``LAKESPACE_ORCH_*``) still wins.
     """
     override = os.getenv(env)
     return int(override) if override else default
@@ -36,7 +36,7 @@ def shared_stack_host_port(env: str, default: int) -> int:
 def engine_port(explicit: str | None, env: str, default: int) -> int:
     """Resolve a StarRocks FE port to an ``int``.
 
-    ``NOVA_ORCH_SR_PORT`` is read as a string by ``os.getenv``; passing that
+    ``LAKESPACE_ORCH_SR_PORT`` is read as a string by ``os.getenv``; passing that
     straight to ``asyncmy.connect`` fails with ``ValueError('port should be of
     type int')``, which the reachability probe reports as "StarRocks not
     reachable" — so the documented override silently skipped every integration
@@ -52,7 +52,7 @@ def require_shared_stack(request: FixtureRequest, *, enabled: bool = True) -> No
     """Bring up the shared stack and skip when it is unavailable.
 
     ``enabled`` mirrors ``_USE_SHARED_STACK``: a module pointed at an
-    already-running engine (``NOVA_ORCH_SR_PORT``) manages its own stack and
+    already-running engine (``LAKESPACE_ORCH_SR_PORT``) manages its own stack and
     must not start or require the compose one. ``docker_services`` is only
     resolved when the fixture is actually in play, matching the previous
     behaviour of calling ``request.getfixturevalue("docker_services")``.

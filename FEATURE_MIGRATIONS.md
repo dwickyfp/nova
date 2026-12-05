@@ -467,13 +467,13 @@ cd backend && uv run pytest tests/unit/test_migration_connector.py \
     tests/unit/test_migration_retarget.py -q
 
 # L3 against a real engine on port 29030
-cd backend && NOVA_ORCH_SR_PORT=29030 uv run pytest tests/integration/test_migration_l3.py -q
+cd backend && LAKESPACE_ORCH_SR_PORT=29030 uv run pytest tests/integration/test_migration_l3.py -q
 
 # Opt-in: source cluster 29030, separate target test stack on 39030
-cd backend && NOVA_MIGRATION_SOURCE_PORT=29030 \
-  NOVA_TEST_FE_MYSQL_PORT=39030 NOVA_TEST_FE_HTTP_PORT=38030 \
-  NOVA_TEST_FE_ARROW_PORT=39408 NOVA_TEST_MINIO_PORT=39000 \
-  NOVA_TEST_REDIS_PORT=36379 \
+cd backend && LAKESPACE_MIGRATION_SOURCE_PORT=29030 \
+  LAKESPACE_TEST_FE_MYSQL_PORT=39030 LAKESPACE_TEST_FE_HTTP_PORT=38030 \
+  LAKESPACE_TEST_FE_ARROW_PORT=39408 LAKESPACE_TEST_MINIO_PORT=39000 \
+  LAKESPACE_TEST_REDIS_PORT=36379 \
   uv run pytest tests/integration/test_migration_worker_cross_cluster.py -q
 ```
 
@@ -483,7 +483,7 @@ The existing `test_migration_l3.py` registers the test engine as both source
 and target. `test_migration_worker_cross_cluster.py` starts a separate
 `app.worker` process, submits one two-database batch, and verifies schema and
 copied rows on a distinct target cluster. It skips unless
-`NOVA_MIGRATION_SOURCE_PORT` is set, so a skipped run is not evidence of a
+`LAKESPACE_MIGRATION_SOURCE_PORT` is set, so a skipped run is not evidence of a
 working cross-cluster transfer.
 Report skipped tests explicitly, especially the data-copy case that skips when
 the test object store cannot be reached.

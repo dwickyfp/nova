@@ -11,7 +11,7 @@ from app.modules.assistant.provider import AssistantProviderClient
 from app.modules.assistant.registry import build_registry
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("NOVA_LIVE_ASSISTANT_TEST") != "1",
+    os.environ.get("LAKESPACE_LIVE_ASSISTANT_TEST") != "1",
     reason="Live Assistant provider test is opt-in",
 )
 

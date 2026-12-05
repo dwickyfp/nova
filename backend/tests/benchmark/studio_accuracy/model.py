@@ -15,7 +15,7 @@ import yaml
 from app.modules.agents.semantic.ir import SemanticModelIR
 from app.modules.agents.semantic.ossie import parse_ossie
 
-DATABASE = "NOVA_BENCH"
+DATABASE = "LAKESPACE_BENCH"
 
 CITIES = ("Jakarta", "Bandung", "Surabaya", "Medan", "Makassar")
 CHANNELS = ("Website", "Mobile App", "Marketplace", "Store")

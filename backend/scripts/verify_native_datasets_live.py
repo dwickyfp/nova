@@ -168,8 +168,8 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         probe = LiveCheck(client)
         try:
             for username, variable in (
-                (args.owner, "NOVA_QA_OWNER_PASSWORD"),
-                (args.outsider, "NOVA_QA_OUTSIDER_PASSWORD"),
+                (args.owner, "LAKESPACE_QA_OWNER_PASSWORD"),
+                (args.outsider, "LAKESPACE_QA_OUTSIDER_PASSWORD"),
             ):
                 response = await client.post(
                     "/api/v1/auth/login",

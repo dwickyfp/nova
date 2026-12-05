@@ -97,7 +97,7 @@ An opt-in integration test runs the actual FastAPI routes through ASGI with a sy
 Run this integration check against a locally configured StarRocks instance with:
 
 ```sh
-NOVA_RUN_LIVE_AGENT_VERSIONS=1 .venv/bin/python -m pytest tests/integration/test_agent_versions_live.py -q
+LAKESPACE_RUN_LIVE_AGENT_VERSIONS=1 .venv/bin/python -m pytest tests/integration/test_agent_versions_live.py -q
 ```
 
 Antislop review for this correction: no UI changes, no new visual assets, and no redundant code comments. The fix is confined to the two version audit calls, their regression tests, and this report.

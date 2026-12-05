@@ -12,7 +12,7 @@ database**, which is a runtime connection concern, not a string-assembly one.
 
 Runs against a real StarRocks. Point at a running engine with::
 
-    NOVA_ORCH_SR_PORT=9030 uv run pytest tests/integration/test_tasks_native_lifecycle.py
+    LAKESPACE_ORCH_SR_PORT=9030 uv run pytest tests/integration/test_tasks_native_lifecycle.py
 
 When StarRocks is unreachable the module skips rather than fails.
 """
@@ -32,11 +32,11 @@ from app.modules.tasks.service import task_service
 from tests.conftest import root_password
 from tests.integration._stack import engine_port, require_shared_stack
 
-_EXPLICIT_PORT = os.getenv("NOVA_ORCH_SR_PORT")
-SR_HOST = os.getenv("NOVA_ORCH_SR_HOST", "127.0.0.1")
-SR_PORT = engine_port(_EXPLICIT_PORT, "NOVA_TEST_FE_MYSQL_PORT", 29030)
-SR_USER = os.getenv("NOVA_ORCH_SR_USER", "root")
-SR_PASSWORD = os.getenv("NOVA_ORCH_SR_PASSWORD") or root_password()
+_EXPLICIT_PORT = os.getenv("LAKESPACE_ORCH_SR_PORT")
+SR_HOST = os.getenv("LAKESPACE_ORCH_SR_HOST", "127.0.0.1")
+SR_PORT = engine_port(_EXPLICIT_PORT, "LAKESPACE_TEST_FE_MYSQL_PORT", 29030)
+SR_USER = os.getenv("LAKESPACE_ORCH_SR_USER", "root")
+SR_PASSWORD = os.getenv("LAKESPACE_ORCH_SR_PASSWORD") or root_password()
 _USE_SHARED_STACK = _EXPLICIT_PORT is None
 
 pytestmark = pytest.mark.engine

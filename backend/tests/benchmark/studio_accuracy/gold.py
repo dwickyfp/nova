@@ -2,7 +2,7 @@
 
 This module must not import Nova's semantic planner, compiler, or time-range
 grammar. It re-derives calendar windows with plain ``datetime`` arithmetic and
-writes SQL by hand against the physical ``NOVA_BENCH`` tables, so an execution
+writes SQL by hand against the physical ``LAKESPACE_BENCH`` tables, so an execution
 match is evidence that the compiler is right, not that it agrees with itself.
 """
 

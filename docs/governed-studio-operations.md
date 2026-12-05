@@ -300,13 +300,13 @@ for Python analysis.
 
 ```bash
 export COMPOSE_PROJECT_NAME=nova-governed-studio-l3
-export NOVA_TEST_FE_HEAP_MB=2048
-export NOVA_TEST_FE_MYSQL_PORT=45930
-export NOVA_TEST_FE_HTTP_PORT=45830
-export NOVA_TEST_FE_ARROW_PORT=45940
-export NOVA_TEST_REDIS_PORT=45379
-export NOVA_TEST_MINIO_PORT=45900
-export NOVA_TEST_MINIO_CONSOLE_PORT=45901
+export LAKESPACE_TEST_FE_HEAP_MB=2048
+export LAKESPACE_TEST_FE_MYSQL_PORT=45930
+export LAKESPACE_TEST_FE_HTTP_PORT=45830
+export LAKESPACE_TEST_FE_ARROW_PORT=45940
+export LAKESPACE_TEST_REDIS_PORT=45379
+export LAKESPACE_TEST_MINIO_PORT=45900
+export LAKESPACE_TEST_MINIO_CONSOLE_PORT=45901
 export STARROCKS_HOST=127.0.0.1
 export STARROCKS_FE_MYSQL_PORT=45930
 export STARROCKS_HTTP_PORT=45830
@@ -345,7 +345,7 @@ The integration CI job and the commands above use a 2 GiB FE heap. The complete
 metadata journey encountered sustained GC pressure with the default 1 GiB heap:
 recorded pauses
 occupied about 57 seconds of the minute in which a source-access check timed
-out. `NOVA_TEST_FE_HEAP_MB` changes only the isolated test FE's heap; application
+out. `LAKESPACE_TEST_FE_HEAP_MB` changes only the isolated test FE's heap; application
 deadlines, auditing, and authorization checks stay unchanged. Other invocations
 retain the 1 GiB default. Reserve sufficient host memory for the FE, BE, and the
 test runner before increasing this value.
@@ -354,7 +354,7 @@ The pinned stock FE needs `enable_udf=true` in its test configuration to apply
 the bootstrap's existing AI/ML function declarations. Configure and restart only
 the isolated FE before checking the complete bootstrap. Inspect its SQL errors
 directly; a successful seed exit does not establish successful function creation.
-Set `NOVA_CUSTOM_SQL_LIVE=1` for the additional live custom-SQL acceptance checks.
+Set `LAKESPACE_CUSTOM_SQL_LIVE=1` for the additional live custom-SQL acceptance checks.
 
 Tear down only this project using the same exported environment:
 
@@ -387,28 +387,28 @@ Patch application check, from the repository root:
 ```
 
 For reproducible isolation on the same Docker host, set
-`NOVA_GOVERNED_COMPOSE_FILE` to that untracked full configuration and
-`NOVA_GOVERNED_ACCEPTANCE_ENV` to its untracked Compose environment. Use
-`NOVA_GOVERNED_PROJECT` as the prefix of every explicit container/volume/network
+`LAKESPACE_GOVERNED_COMPOSE_FILE` to that untracked full configuration and
+`LAKESPACE_GOVERNED_ACCEPTANCE_ENV` to its untracked Compose environment. Use
+`LAKESPACE_GOVERNED_PROJECT` as the prefix of every explicit container/volume/network
 name. Configure the host test environment to use FE `47930`, Redis `47379`, and
 storage `47900`, with distinct auxiliary ports. From the repository root, check
 isolation without printing the interpolated configuration or credentials:
 
 ```bash
-: "${NOVA_GOVERNED_COMPOSE_FILE:?set the isolated full Compose configuration}"
-: "${NOVA_GOVERNED_ACCEPTANCE_ENV:?set the isolated Compose environment}"
-export NOVA_GOVERNED_PROJECT="${NOVA_GOVERNED_PROJECT:-nova-studio-ranger-acceptance}"
+: "${LAKESPACE_GOVERNED_COMPOSE_FILE:?set the isolated full Compose configuration}"
+: "${LAKESPACE_GOVERNED_ACCEPTANCE_ENV:?set the isolated Compose environment}"
+export LAKESPACE_GOVERNED_PROJECT="${LAKESPACE_GOVERNED_PROJECT:-nova-studio-ranger-acceptance}"
 uv run --directory backend python - <<'PY'
 import json
 import os
 import subprocess
 from pathlib import Path
 
-prefix = os.environ["NOVA_GOVERNED_PROJECT"]
+prefix = os.environ["LAKESPACE_GOVERNED_PROJECT"]
 command = [
     "docker", "compose", "--project-directory", str(Path.cwd().parent / "docker"),
-    "--project-name", prefix, "--env-file", os.environ["NOVA_GOVERNED_ACCEPTANCE_ENV"],
-    "-f", os.environ["NOVA_GOVERNED_COMPOSE_FILE"], "--profile", "app", "config",
+    "--project-name", prefix, "--env-file", os.environ["LAKESPACE_GOVERNED_ACCEPTANCE_ENV"],
+    "-f", os.environ["LAKESPACE_GOVERNED_COMPOSE_FILE"], "--profile", "app", "config",
 ]
 result = subprocess.run(command + ["--format", "json"], check=True, capture_output=True)
 config = json.loads(result.stdout)
@@ -425,13 +425,13 @@ for section in ("volumes", "networks"):
 print("Isolated governed configuration checked; runtime acceptance remains required.")
 PY
 docker compose --project-directory "$PWD/docker" \
-  --project-name "$NOVA_GOVERNED_PROJECT" \
-  --env-file "$NOVA_GOVERNED_ACCEPTANCE_ENV" \
-  -f "$NOVA_GOVERNED_COMPOSE_FILE" --profile app config --quiet
+  --project-name "$LAKESPACE_GOVERNED_PROJECT" \
+  --env-file "$LAKESPACE_GOVERNED_ACCEPTANCE_ENV" \
+  -f "$LAKESPACE_GOVERNED_COMPOSE_FILE" --profile app config --quiet
 docker compose --project-directory "$PWD/docker" \
-  --project-name "$NOVA_GOVERNED_PROJECT" \
-  --env-file "$NOVA_GOVERNED_ACCEPTANCE_ENV" \
-  -f "$NOVA_GOVERNED_COMPOSE_FILE" --profile app up -d --wait
+  --project-name "$LAKESPACE_GOVERNED_PROJECT" \
+  --env-file "$LAKESPACE_GOVERNED_ACCEPTANCE_ENV" \
+  -f "$LAKESPACE_GOVERNED_COMPOSE_FILE" --profile app up -d --wait
 ```
 
 With that isolated app profile running, the existing role/proxy/filter/mask/root
@@ -439,9 +439,9 @@ guard check uses the same configuration:
 
 ```bash
 docker compose --project-directory "$PWD/docker" \
-  --project-name "$NOVA_GOVERNED_PROJECT" \
-  --env-file "$NOVA_GOVERNED_ACCEPTANCE_ENV" \
-  -f "$NOVA_GOVERNED_COMPOSE_FILE" exec nova-backend \
+  --project-name "$LAKESPACE_GOVERNED_PROJECT" \
+  --env-file "$LAKESPACE_GOVERNED_ACCEPTANCE_ENV" \
+  -f "$LAKESPACE_GOVERNED_COMPOSE_FILE" exec nova-backend \
   python scripts/verify_ranger_e2e.py
 ```
 
@@ -452,11 +452,11 @@ Ranger Admin URL/service/credentials/TLS settings. Do not reuse the stock L3
 environment. Then, from `backend/`:
 
 ```bash
-: "${NOVA_GOVERNED_ACCEPTANCE_ENV:?set the path to the isolated acceptance environment}"
+: "${LAKESPACE_GOVERNED_ACCEPTANCE_ENV:?set the path to the isolated acceptance environment}"
 set -a
-source "$NOVA_GOVERNED_ACCEPTANCE_ENV"
+source "$LAKESPACE_GOVERNED_ACCEPTANCE_ENV"
 set +a
-export NOVA_GOVERNED_STUDIO_RANGER_ACCEPTANCE=1
+export LAKESPACE_GOVERNED_STUDIO_RANGER_ACCEPTANCE=1
 uv run pytest tests/integration/test_governed_studio_ranger.py -m engine -v -rs \
   --log-cli-level=WARNING --junit-xml=governed-studio-ranger.xml
 ```

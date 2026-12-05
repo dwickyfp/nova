@@ -7,7 +7,7 @@ way a careful maintainer would: read-only checks are allowed once, anything that
 changes Nova is declined (the request itself is recorded, because asking first
 is part of the grade). Nothing is changed on the shared stack.
 
-    NOVA_ADMIN_TEST_PASSWORD=... uv run python scripts/neva_golden_run.py \
+    LAKESPACE_ADMIN_TEST_PASSWORD=... uv run python scripts/neva_golden_run.py \
         --runs 3 --out ../docs/testing/neva/runs/phase-0.jsonl
 
 The password is read from the environment and never printed or written.
@@ -89,9 +89,9 @@ def app_context(task: dict[str, Any]) -> dict[str, Any]:
 
 
 async def sign_in(client: httpx.AsyncClient, username: str) -> str:
-    password = os.environ.get("NOVA_ADMIN_TEST_PASSWORD")
+    password = os.environ.get("LAKESPACE_ADMIN_TEST_PASSWORD")
     if not password:
-        raise SystemExit("Set NOVA_ADMIN_TEST_PASSWORD (read from docker/.env).")
+        raise SystemExit("Set LAKESPACE_ADMIN_TEST_PASSWORD (read from docker/.env).")
     response = await client.post(
         "/api/v1/auth/login", json={"username": username, "password": password}
     )

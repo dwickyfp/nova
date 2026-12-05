@@ -79,7 +79,7 @@ async def main(args) -> None:
 async def execute(args, *, boundary=None) -> None:
     root = Path(__file__).resolve().parents[4]
     dataset = json.loads(args.dataset_manifest.read_text())
-    if dataset.get("schema") != "NOVA_INTELLIGENCE_BENCH":
+    if dataset.get("schema") != "LAKESPACE_INTELLIGENCE_BENCH":
         raise ValueError("Use the isolated benchmark observation database")
     await db.init_system_pool()
     await session_store.init()
@@ -106,10 +106,12 @@ async def execute(args, *, boundary=None) -> None:
         verify(root, manifest, dataset, provider)
         username, password, role = (
             os.environ.get(key)
-            for key in ("NOVA_BENCH_USER", "NOVA_BENCH_PASSWORD", "NOVA_BENCH_ROLE")
+            for key in ("LAKESPACE_BENCH_USER", "LAKESPACE_BENCH_PASSWORD", "LAKESPACE_BENCH_ROLE")
         )
         if not all((username, password, role)):
-            raise ValueError("Set the benchmark identity through NOVA_BENCH_USER/PASSWORD/ROLE")
+            raise ValueError(
+                "Set the benchmark identity through LAKESPACE_BENCH_USER/PASSWORD/ROLE"
+            )
         budget = (
             LiveBudget(
                 args.maximum_dollars,

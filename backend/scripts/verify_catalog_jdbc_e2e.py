@@ -19,10 +19,10 @@ customer_email) and ``public.customers``; ``docker/catalog-test/`` seeds them.
 
 Environment (nothing here is printed):
 
-* ``NOVA_ADMIN_TEST_PASSWORD``: ``nova_admin``'s password (``docker/.env``).
-* ``NOVA_CATALOG_E2E_PG_ENDPOINT``: the source as the FE and BE reach it,
+* ``LAKESPACE_ADMIN_TEST_PASSWORD``: ``nova_admin``'s password (``docker/.env``).
+* ``LAKESPACE_CATALOG_E2E_PG_ENDPOINT``: the source as the FE and BE reach it,
   ``host:port/database``.
-* ``NOVA_CATALOG_E2E_PG_USER`` / ``NOVA_CATALOG_E2E_PG_PASSWORD``: a read-only
+* ``LAKESPACE_CATALOG_E2E_PG_USER`` / ``LAKESPACE_CATALOG_E2E_PG_PASSWORD``: a read-only
   account on the source.
 
 Alice and Bob are the local acceptance principals from ``docker/ranger``; their
@@ -108,10 +108,10 @@ async def main() -> None:
     from app.modules.catalog.service import catalog_service
 
     await db.init_system_pool()
-    admin = ("nova_admin", _env("NOVA_ADMIN_TEST_PASSWORD"))
-    endpoint = _env("NOVA_CATALOG_E2E_PG_ENDPOINT")
-    source_user = _env("NOVA_CATALOG_E2E_PG_USER")
-    source_password = _env("NOVA_CATALOG_E2E_PG_PASSWORD")
+    admin = ("nova_admin", _env("LAKESPACE_ADMIN_TEST_PASSWORD"))
+    endpoint = _env("LAKESPACE_CATALOG_E2E_PG_ENDPOINT")
+    source_user = _env("LAKESPACE_CATALOG_E2E_PG_USER")
+    source_password = _env("LAKESPACE_CATALOG_E2E_PG_PASSWORD")
     started = time.strftime("%Y-%m-%d %H:%M:%S")
 
     from app.core.security import encrypt_password

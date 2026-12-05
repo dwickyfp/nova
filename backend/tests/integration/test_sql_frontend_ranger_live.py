@@ -7,10 +7,11 @@ import pytest
 pytestmark = [
     pytest.mark.engine,
     pytest.mark.skipif(
-        not os.getenv("NOVA_FRONTEND_RANGER_URL") or not os.getenv("NOVA_FRONTEND_RANGER_TOKEN"),
+        not os.getenv("LAKESPACE_FRONTEND_RANGER_URL")
+        or not os.getenv("LAKESPACE_FRONTEND_RANGER_TOKEN"),
         reason=(
-            "Requires isolated patched StarRocks/Ranger fixture: NOVA_FRONTEND_RANGER_URL "
-            "and NOVA_FRONTEND_RANGER_TOKEN (security-admin session)"
+            "Requires isolated patched StarRocks/Ranger fixture: LAKESPACE_FRONTEND_RANGER_URL "
+            "and LAKESPACE_FRONTEND_RANGER_TOKEN (security-admin session)"
         ),
     ),
 ]
@@ -19,8 +20,8 @@ pytestmark = [
 async def test_frontend_ranger_managed_role_and_strict_rejection():
     role = "frontend_ranger_" + uuid4().hex[:12]
     async with httpx.AsyncClient(
-        base_url=os.environ["NOVA_FRONTEND_RANGER_URL"],
-        headers={"Authorization": "Bearer " + os.environ["NOVA_FRONTEND_RANGER_TOKEN"]},
+        base_url=os.environ["LAKESPACE_FRONTEND_RANGER_URL"],
+        headers={"Authorization": "Bearer " + os.environ["LAKESPACE_FRONTEND_RANGER_TOKEN"]},
         timeout=30,
     ) as client:
 

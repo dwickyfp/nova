@@ -19,9 +19,9 @@ from tests.benchmark.query_autopilot.retail import SCALES, SCHEMA, generate
 
 
 async def load(directory: Path, *, database: str, sandbox: str, scale: str) -> dict:
-    if os.getenv("NOVA_AUTOPILOT_FIXTURE_STACK") != "1":
+    if os.getenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK") != "1":
         raise ValueError(
-            "Set NOVA_AUTOPILOT_FIXTURE_STACK=1 only for an isolated seeded test stack"
+            "Set LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 only for an isolated seeded test stack"
         )
     for name in (database, sandbox):
         check_identifier(name, field="fixture database")
@@ -31,7 +31,7 @@ async def load(directory: Path, *, database: str, sandbox: str, scale: str) -> d
         raise ValueError("Use the separate patched-FE fixture setup for Ranger acceptance")
     manifest = generate(directory, SCALES[scale])
     await db.init_system_pool()
-    password = os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     role = "autopilot_fixture_admin"
     try:
         # Fixture provisioning is the only system-principal operation. All

@@ -308,6 +308,6 @@ jars into `engine/.tools`):
 
 ```bash
 cargo build -p lakespace-policy --example policy_decisions   # in engine/
-NOVA_RANGER_ORACLE=../engine/fixtures/ranger-oracle.sh \
+LAKESPACE_RANGER_ORACLE=../engine/fixtures/ranger-oracle.sh \
     uv run pytest tests/policy_equivalence -m policy_equivalence   # in backend/
 ```

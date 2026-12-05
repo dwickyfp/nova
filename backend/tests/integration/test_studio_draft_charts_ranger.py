@@ -47,7 +47,7 @@ from tests.benchmark.business_intelligence.client import StudioClient
 # other opt-in Ranger acceptance checks; threads it writes are deleted again.
 pytestmark = [
     pytest.mark.skipif(
-        os.getenv("NOVA_STUDIO_DRAFT_CHARTS_RANGER_ACCEPTANCE") != "1",
+        os.getenv("LAKESPACE_STUDIO_DRAFT_CHARTS_RANGER_ACCEPTANCE") != "1",
         reason="Creates users, roles and Ranger policies on a patched FE; opt in explicitly",
     ),
 ]

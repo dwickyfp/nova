@@ -37,12 +37,12 @@ from app.sql_frontend.fingerprint import fingerprint
 
 
 async def run(manifest: Path, output: Path) -> dict:
-    if os.getenv("NOVA_AUTOPILOT_FIXTURE_STACK") != "1" or settings.RANGER_ENABLED:
+    if os.getenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK") != "1" or settings.RANGER_ENABLED:
         raise ValueError("Explicit isolated native fixture stack required")
     fixture = json.loads(manifest.read_text())
     if not all(fixture[k].startswith("autopilot_") for k in ("database", "sandbox")):
         raise ValueError("Not an Autopilot fixture")
-    password = os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     runtime = AuthorizedSQL(
         DelegateExecutor(
             StaticCredentialProvider(
