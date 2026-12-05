@@ -2505,6 +2505,198 @@ mod iceberg_stack {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// SQL functions through the gateway (grammar/ddl.md §10, NSQL-DDL-022
+    /// and NSQL-DDL-024): the engine database keeps a function as an object
+    /// of its schema with its arguments, return type and body as written,
+    /// owned by the creating role. A role with `USAGE` calls it and lists
+    /// it; a role without it is told it does not exist; a body that reads a
+    /// table is refused; only the owner replaces or drops it, and a
+    /// replaced function is a new object used from the next statement.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn sql_functions_are_schema_objects_called_under_the_caller() {
+        let stack = CatalogStack::load();
+        let db = format!("functions_{}", uuid::Uuid::now_v7().simple());
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let writer = catalog::connect(&write).await.unwrap();
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let schema = format!("{db}.{WRITE_NS}");
+        let function = format!("{schema}.add_one");
+        let settings = serde_json::json!({
+            "listen":"127.0.0.1:0",
+            "coordinator":{"name":db,"db":stack.engine_db_config()},
+            "databases":[{"name":db,"iceberg":{"uri":read.uri,"warehouse":read.warehouse,"credential":read.credential,
+                "scope":read.scope,"lake_root":stack.lake_root(),"storage":{"s3.region":"us-east-1","s3.path-style-access":"true"},
+                "ddl_credential":write.credential,"engine_db":stack.engine_db_config()}}],
+            "users":[
+                {"name":"mia","salt":"0a0b","password_sha256":password_hash("0a0b","mia-pw"),"default_role":"maker","roles":["maker"]},
+                {"name":"rui","salt":"0c0d","password_sha256":password_hash("0c0d","rui-pw"),"default_role":"caller","roles":["caller"]},
+                {"name":"sid","salt":"0e0f","password_sha256":password_hash("0e0f","sid-pw"),"default_role":"stranger","roles":["stranger"]}],
+            "roles":[
+                {"name":"maker","grants":[],"privileges":[{"privilege":"create function","on":schema}]},
+                {"name":"caller","grants":[],"privileges":[{"kind":"function","privilege":"usage","on":function}]},
+                {"name":"stranger","grants":[]}]
+        });
+        let dir = dir();
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, settings.to_string()).unwrap();
+        let (mut child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut mia = FlightSqlServiceClient::new(channel.clone());
+        mia.handshake("mia", "mia-pw").await.unwrap();
+        let mut rui = FlightSqlServiceClient::new(channel.clone());
+        rui.handshake("rui", "rui-pw").await.unwrap();
+        let mut sid = FlightSqlServiceClient::new(channel);
+        sid.handshake("sid", "sid-pw").await.unwrap();
+        let (pg, connection) =
+            tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+                .await
+                .unwrap();
+        tokio::spawn(connection);
+        async fn stored(pg: &tokio_postgres::Client, db: &str) -> Vec<String> {
+            pg.query(
+                "SELECT o.object_id::text, o.object_name, coalesce(o.owner_role, '-'), \
+                   o.revision::text, array_to_string(f.parameter_names, ','), \
+                   array_to_string(f.parameter_types, ','), f.return_type, f.body, \
+                   coalesce(o.comment, '-') \
+                 FROM nova_engine.engine_objects o \
+                 JOIN nova_engine.engine_functions f ON f.function_id = o.object_id \
+                 WHERE o.database_name = $1 AND o.dropped_at IS NULL",
+                &[&db],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (0..9)
+                    .map(|i| r.get::<_, String>(i))
+                    .collect::<Vec<_>>()
+                    .join("|")
+            })
+            .collect()
+        }
+
+        // Creating needs CREATE FUNCTION on the schema; the creator owns it.
+        let create = format!(
+            "create function {function}(x bigint) returns bigint \
+             comment = 'the next number' as 'x + 1'"
+        );
+        assert_eq!(
+            lakespace_code(&mut rui, &create).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        query(&mut mia, &create).await.unwrap();
+        let rows = stored(&pg, &db).await;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let (first_id, rest) = rows[0].split_once('|').unwrap();
+        assert_eq!(
+            rest,
+            "add_one|maker|1|x|BIGINT|BIGINT|x + 1|the next number"
+        );
+        assert_eq!(
+            lakespace_code(&mut mia, &create).await,
+            "LAKESPACE_OBJECT_EXISTS"
+        );
+        // A body that reads a table is refused and not recorded.
+        assert_eq!(
+            lakespace_code(
+                &mut mia,
+                &format!("create function {schema}.peek() returns bigint as '(select 1)'")
+            )
+            .await,
+            "LAKESPACE_FEATURE_UNSUPPORTED"
+        );
+        assert_eq!(stored(&pg, &db).await.len(), 1);
+
+        // A role with USAGE calls and lists it; one without learns nothing.
+        assert_eq!(
+            query(&mut rui, &format!("select {function}(41)"))
+                .await
+                .unwrap(),
+            ["42"]
+        );
+        assert_eq!(
+            lakespace_code(&mut sid, &format!("select {function}(41)")).await,
+            "LAKESPACE_OBJECT_NOT_FOUND"
+        );
+        let shown = query(&mut rui, &format!("show user functions in schema {schema}"))
+            .await
+            .unwrap();
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert!(
+            shown[0].starts_with(&format!(
+                "add_one|{db}|{WRITE_NS}|(x BIGINT)|BIGINT|SQL|x + 1|maker|"
+            )),
+            "{shown:?}"
+        );
+        assert!(
+            query(&mut sid, &format!("show user functions in database {db}"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // A function is not a table.
+        let tables = query(&mut mia, &format!("show tables in schema {schema}"))
+            .await
+            .unwrap();
+        assert!(
+            tables.iter().all(|r| !r.starts_with("add_one|")),
+            "{tables:?}"
+        );
+
+        // Only the owner replaces or drops it; a replacement is a new
+        // object, used from the next statement.
+        assert_eq!(
+            lakespace_code(&mut rui, &format!("drop function {function}")).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        query(
+            &mut mia,
+            &format!("create or replace function {function}(x bigint) returns bigint as 'x + 10'"),
+        )
+        .await
+        .unwrap();
+        let rows = stored(&pg, &db).await;
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].starts_with(first_id), "{rows:?}");
+        assert_eq!(
+            query(&mut rui, &format!("select {function}(41)"))
+                .await
+                .unwrap(),
+            ["51"]
+        );
+        query(&mut mia, &format!("drop function {function}"))
+            .await
+            .unwrap();
+        assert!(stored(&pg, &db).await.is_empty());
+        assert_eq!(
+            lakespace_code(&mut rui, &format!("select {function}(41)")).await,
+            "LAKESPACE_OBJECT_NOT_FOUND"
+        );
+        query(&mut mia, &format!("drop function if exists {function}"))
+            .await
+            .unwrap();
+
+        child.kill().ok();
+        child.wait().ok();
+        let logs = child.take_stderr();
+        for (key, value) in stack.secrets() {
+            assert!(!logs.contains(&value), "the gateway's output carries {key}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// Stage files through the gateway with credentials issued per stage
     /// (grammar/pipelines.md §1, NSQL-STG-002). `LIST` needs `READ` and `REMOVE` needs
     /// `WRITE`, each checked before any credential is issued. Each issued

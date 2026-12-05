@@ -262,7 +262,8 @@ impl PolicyProvider for StaticPolicy {
             | Securable::Task(t)
             | Securable::Pipe(t)
             | Securable::DynamicTable(t)
-            | Securable::Stage(t) => t.to_string(),
+            | Securable::Stage(t)
+            | Securable::Function(t) => t.to_string(),
             Securable::Account => "account".to_owned(),
             Securable::Connection(c) => c.clone(),
         };
@@ -272,6 +273,7 @@ impl PolicyProvider for StaticPolicy {
             Securable::DynamicTable(_) => Some(PrivilegeKind::DynamicTable),
             Securable::Connection(_) => Some(PrivilegeKind::Connection),
             Securable::Stage(_) => Some(PrivilegeKind::Stage),
+            Securable::Function(_) => Some(PrivilegeKind::Function),
             _ => None,
         };
         Ok(self
@@ -387,6 +389,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                     "usage" => Privilege::Usage,
                     "create connection" => Privilege::CreateConnection,
                     "create stage" => Privilege::CreateStage,
+                    "create function" => Privilege::CreateFunction,
                     "create pipe" => Privilege::CreatePipe,
                     "read" => Privilege::Read,
                     "write" => Privilege::Write,
@@ -634,6 +637,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         }
         if let Some(ddl) = &ddl {
             session.set_stages(ddl.clone());
+            session.set_functions(ddl.clone());
         }
         if let Some(storage) = &stage_storage {
             session.set_stage_storage(storage.clone());

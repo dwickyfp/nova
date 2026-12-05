@@ -106,7 +106,9 @@ pub(crate) fn table_for(kind: ObjectKind) -> Table {
         ObjectKind::View | ObjectKind::SecureView | ObjectKind::Role | ObjectKind::SemanticView => {
             &[COMMENT]
         }
-        ObjectKind::RowAccessPolicy | ObjectKind::MaskingPolicy => &[COMMENT],
+        ObjectKind::RowAccessPolicy | ObjectKind::MaskingPolicy | ObjectKind::Function => {
+            &[COMMENT]
+        }
         ObjectKind::DynamicTable => &[
             ("TARGET_LAG", ValueKind::DurationOr(&["DOWNSTREAM"])),
             (

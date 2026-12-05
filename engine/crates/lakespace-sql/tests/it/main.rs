@@ -28,6 +28,7 @@ mod row_change;
 mod schedule;
 mod schemas;
 mod session;
+mod sql_functions;
 mod stages;
 mod streams;
 mod support;

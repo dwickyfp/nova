@@ -784,6 +784,7 @@ impl Analyzer<'_> {
                 e = e.or(READS);
             }
             CreateBody::Role { .. }
+            | CreateBody::Function(_)
             | CreateBody::RowAccessPolicy(_)
             | CreateBody::MaskingPolicy(_)
             | CreateBody::Tag { .. } => {}
