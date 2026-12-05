@@ -36,7 +36,7 @@
 
 | Item | Verified | Open |
 |---|---|---|
-| M6-001 private network, RLS/CLS, storage scoping | Identity assertions, planner filters and masks, vended table-scoped credentials | Final private deployment; UDF sandbox |
+| M6-001 private network, RLS/CLS, storage scoping | Identity assertions, planner filters and masks, vended table-scoped credentials | Final private deployment ([W5 R12](W5_CUTOVER_PLAN.md): production Compose, with the FE served by its own nginx image, owner scope 2026-12-05); UDF sandbox |
 | M6-002 durable coordinator | Query records, instance fencing, interrupted writes never replayed (migration 0018) | Scheduler failover; external writer fencing |
 | M6-003 pools, quotas, cancellation | Admission, queue timeout, memory and spill caps, statement timeout, cancel by Flight, `CANCEL QUERY`, session close, disconnect | Cancel while a statement waits in the pool queue or plans (`CANCEL QUERY` sees only kept or streaming statements); no load evidence |
 | M6-004 observability | Prometheus on loopback, JSON audit, `SHOW QUERIES` | Trace export; operator dashboard |
