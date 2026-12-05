@@ -182,6 +182,31 @@ CREATE TABLE big_orders AS
 SELECT order_id, amount FROM orders WHERE amount > 100;
 ```
 
+### Copy from a query in native Flight SQL
+
+On a native Flight connection, `CREATE TABLE ... AS SELECT` makes the table
+and saves its rows in one step. Other sessions see the new table with every
+row, or no table at all if the statement fails part-way.
+
+```sql
+CREATE TABLE big_orders PARTITION BY (region) COMMENT = 'orders over 100'
+AS SELECT order_id, region, amount FROM orders WHERE amount > 100;
+
+-- Name and type the columns yourself; the query's columns are matched by position
+CREATE TABLE order_totals (order_id BIGINT NOT NULL, amount DECIMAL(12, 2))
+AS SELECT order_id, amount FROM orders;
+```
+
+- Without a column list, the table takes the query's column names and types.
+- Your active role needs permission to create tables in the schema. The query
+  reads only the rows and values your role can see, and your role owns the
+  new table.
+- `CREATE TABLE IF NOT EXISTS ... AS SELECT` does nothing when the table
+  exists. Without `IF NOT EXISTS`, an existing name is an error.
+- `CREATE OR REPLACE TABLE ... AS SELECT` and a query that reads a stream are
+  not supported yet. Drop the table first, or create it and then insert the
+  stream's rows.
+
 ## Look at what exists
 
 ```sql
@@ -235,3 +260,5 @@ Each of these asks you to confirm in the worksheet before it runs.
 | `table customers does not support update` | `UPDATE` works only on `PRIMARY KEY` tables. Use a primary-key table for data you edit. |
 | `Access denied ...` | Your active role cannot create or change this object. |
 | `Unknown table ...` | Check the name and the selected database. |
+| `the table declares 2 columns but its query returns 3` | In a native Flight SQL session, a column list in `CREATE TABLE ... AS SELECT` names one column for each column the query returns. |
+| `the query's column x has no type a table column can take` | In a native Flight SQL session, give the column a type with `CAST`, for example `CAST(NULL AS INT) AS x`. |

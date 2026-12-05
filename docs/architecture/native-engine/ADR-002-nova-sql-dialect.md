@@ -378,9 +378,12 @@ Rules:
   and `OWNERSHIP` of the existing table, the replacing role owns the new
   one, and grants on the old table do not carry over (`COPY GRANTS` is a
   follow-up). A table a view reads, or one whose columns a row access or
-  masking policy reads, is `LAKESPACE_DEPENDENT_OBJECTS`. Forms that need more
-  of the object store or the grammar (`AS query`, `DEFAULT` in `CREATE TABLE`,
-  `PRIMARY KEY`, `CLUSTER BY`, other properties, masking policies,
+  masking policy reads, is `LAKESPACE_DEPENDENT_OBJECTS`. `CREATE TABLE ... AS
+  query` (NSQL-DDL-015) commits the table and its rows together: the table
+  is filled under a staged name and renamed once it holds every row, and a
+  failure drops the staged table (grammar/ddl.md §3). Forms that need more
+  of the object store or the grammar (`OR REPLACE ... AS query`, `DEFAULT`
+  in `CREATE TABLE`, `PRIMARY KEY`, `CLUSTER BY`, other properties, masking policies,
   `UNDROP` of other kinds, `DATE` to `TIMESTAMP`) are
   `LAKESPACE_FEATURE_UNSUPPORTED`.
 - **Dynamic table reads (M5 invoker contract).** The reader needs current

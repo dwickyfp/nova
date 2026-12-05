@@ -1736,6 +1736,125 @@ fn creation(
         .build())
 }
 
+/// Records the table `ident` the catalog just created with `uuid` as
+/// `table`, and grants it to its owner. When the record fails the table is
+/// dropped again and the statement fails as a whole.
+async fn record_created(
+    writer: &Writer,
+    table: &TableReference,
+    ident: &TableIdent,
+    uuid: &str,
+    definition: &NewTable,
+) -> LakeSpaceResult<Created> {
+    let new = NewObject {
+        name: object_name(table),
+        kind: NewKind::Table {
+            table_uuid: uuid.to_owned(),
+        },
+        owner_role: definition.owner_role.clone(),
+        comment: definition.comment.clone(),
+        retention_days: retention(definition.retention_days),
+        created_at: None,
+    };
+    let recorded = match writer.objects.create(&new).await {
+        // A record left by an earlier table of this name, which the catalog
+        // no longer has: retire it and record again.
+        Err(e) if e.code == ErrorCode::ObjectExists => match writer.objects.get(&new.name).await {
+            Ok(Some(stale)) if stale.kind == Kind::Table => match writer
+                .objects
+                .drop_object(&stale.id, stale.revision, false, None)
+                .await
+            {
+                Ok(_) => writer.objects.create(&new).await,
+                Err(e) => Err(e),
+            },
+            Ok(Some(_)) => Err(e),
+            Ok(None) => writer.objects.create(&new).await,
+            Err(e) => Err(e),
+        },
+        other => other,
+    };
+    let recorded = match recorded {
+        Ok(recorded) => recorded,
+        Err(e) => {
+            if writer.catalog.drop_table(ident).await.is_err() {
+                log::warn!(
+                    "table {table} was created but not recorded, and could not be dropped again; its next DDL statement records it"
+                );
+            }
+            return Err(e);
+        }
+    };
+    Ok(writer
+        .grant_on_create(&recorded.id, definition.owner_role.as_deref())
+        .await)
+}
+
+/// Writes `rows` into the new table `staged` in one commit, and returns how
+/// many rows it wrote; no rows commit nothing.
+async fn fill(
+    writer: &Writer,
+    table: &TableReference,
+    staged: &TableIdent,
+    rows: SendableRecordBatchStream,
+) -> LakeSpaceResult<u64> {
+    let c = &writer.coordinator;
+    let name = format!("{}.{}", staged.namespace().join("."), staged.name());
+    let mut txn = c
+        .begin(&name, "append")
+        .await
+        .map_err(|e| write_failed(&e))?;
+    let (files, count) = write_rows(c, &mut txn, rows).await?;
+    if count == 0 {
+        let _ = c.abort(&mut txn, "the query returned no rows").await;
+        return Ok(0);
+    }
+    let change = lakespace_iceberg_write::producer::Change {
+        added_data: files,
+        ..Default::default()
+    };
+    let report = c
+        .commit(&mut txn, change)
+        .await
+        .map_err(|e| write_failed(&e))?;
+    committed(table, report).map(|()| count)
+}
+
+/// `LAKESPACE_OBJECT_EXISTS` when another kind of object holds `table`'s name.
+async fn not_reserved(writer: &Writer, table: &TableReference) -> LakeSpaceResult<()> {
+    if writer
+        .objects
+        .get(&object_name(table))
+        .await?
+        .is_some_and(|o| o.kind != Kind::Table)
+    {
+        return Err(LakeSpaceError::new(
+            ErrorCode::ObjectExists,
+            format!("{table} is reserved by another object"),
+        ));
+    }
+    Ok(())
+}
+
+/// The client error of a catalog `create_table` of `table` that failed.
+fn create_failed(table: &TableReference, e: &iceberg::Error) -> LakeSpaceError {
+    match e.kind() {
+        ErrorKind::TableAlreadyExists => LakeSpaceError::new(
+            ErrorCode::ObjectExists,
+            format!("table {table} already exists"),
+        ),
+        ErrorKind::NamespaceNotFound => LakeSpaceError::new(
+            ErrorCode::ObjectNotFound,
+            format!(
+                "schema {}.{} does not exist",
+                table.catalog().unwrap_or_default(),
+                table.schema().unwrap_or_default()
+            ),
+        ),
+        _ => unavailable("create the table"),
+    }
+}
+
 #[async_trait]
 impl TableDdl for IcebergDdl {
     async fn dynamic_status(
@@ -1832,17 +1951,7 @@ impl TableDdl for IcebergDdl {
         definition: &NewTable,
     ) -> LakeSpaceResult<Created> {
         let (writer, ident) = self.writer(table)?;
-        if writer
-            .objects
-            .get(&object_name(table))
-            .await?
-            .is_some_and(|o| o.kind != Kind::Table)
-        {
-            return Err(LakeSpaceError::new(
-                ErrorCode::ObjectExists,
-                format!("{table} is reserved by another object"),
-            ));
-        }
+        not_reserved(writer, table).await?;
         let creation = creation(writer, &ident, ident.name(), definition)?;
         match writer
             .catalog
@@ -1850,68 +1959,78 @@ impl TableDdl for IcebergDdl {
             .await
         {
             Ok(created) => {
-                let new = NewObject {
-                    name: object_name(table),
-                    kind: NewKind::Table {
-                        table_uuid: created.metadata().uuid().to_string(),
-                    },
-                    owner_role: definition.owner_role.clone(),
-                    comment: definition.comment.clone(),
-                    retention_days: retention(definition.retention_days),
-                    created_at: None,
-                };
-                let recorded = match writer.objects.create(&new).await {
-                    // A record left by an earlier table of this name, which
-                    // the catalog no longer has: retire it and record again.
-                    Err(e) if e.code == ErrorCode::ObjectExists => {
-                        match writer.objects.get(&new.name).await {
-                            Ok(Some(stale)) if stale.kind == Kind::Table => match writer
-                                .objects
-                                .drop_object(&stale.id, stale.revision, false, None)
-                                .await
-                            {
-                                Ok(_) => writer.objects.create(&new).await,
-                                Err(e) => Err(e),
-                            },
-                            Ok(Some(_)) => Err(e),
-                            Ok(None) => writer.objects.create(&new).await,
-                            Err(e) => Err(e),
-                        }
-                    }
-                    other => other,
-                };
-                let recorded = match recorded {
-                    Ok(recorded) => recorded,
-                    Err(e) => {
-                        // Undo the create; the statement fails as a whole.
-                        if writer.catalog.drop_table(&ident).await.is_err() {
-                            log::warn!(
-                                "table {table} was created but not recorded, and could not be dropped again; its next DDL statement records it"
-                            );
-                        }
-                        return Err(e);
-                    }
-                };
-                Ok(writer
-                    .grant_on_create(&recorded.id, definition.owner_role.as_deref())
-                    .await)
+                record_created(
+                    writer,
+                    table,
+                    &ident,
+                    &created.metadata().uuid().to_string(),
+                    definition,
+                )
+                .await
             }
-            Err(e) => Err(match e.kind() {
-                ErrorKind::TableAlreadyExists => LakeSpaceError::new(
-                    ErrorCode::ObjectExists,
-                    format!("table {table} already exists"),
-                ),
-                ErrorKind::NamespaceNotFound => LakeSpaceError::new(
-                    ErrorCode::ObjectNotFound,
-                    format!(
-                        "schema {}.{} does not exist",
-                        table.catalog().unwrap_or_default(),
-                        table.schema().unwrap_or_default()
-                    ),
-                ),
-                _ => unavailable("create the table"),
-            }),
+            Err(e) => Err(create_failed(table, &e)),
         }
+    }
+
+    async fn create_table_as(
+        &self,
+        table: &TableReference,
+        definition: &NewTable,
+        rows: SendableRecordBatchStream,
+    ) -> LakeSpaceResult<(Created, u64)> {
+        let (writer, ident) = self.writer(table)?;
+        not_reserved(writer, table).await?;
+        // The table is made and filled under a name of its own, and takes
+        // its name only once it holds every row: under the name there is
+        // the whole table or none.
+        let staged = TableIdent::new(
+            ident.namespace().clone(),
+            format!(
+                "{}_nova_creating_{}",
+                ident.name(),
+                uuid::Uuid::now_v7().simple()
+            ),
+        );
+        let uuid = writer
+            .catalog
+            .create_table(
+                ident.namespace(),
+                creation(writer, &ident, staged.name(), definition)?,
+            )
+            .await
+            .map_err(|e| create_failed(table, &e))?
+            .metadata()
+            .uuid()
+            .to_string();
+        let drop_staged = || async {
+            if writer.catalog.drop_table(&staged).await.is_err() {
+                log::warn!("table {table}: a table being created could not be removed");
+            }
+        };
+        let filled = fill(writer, table, &staged, rows).await;
+        let count = match filled {
+            Ok(count) => count,
+            Err(e) => {
+                drop_staged().await;
+                // The staged table is gone with whatever it held: the
+                // statement created nothing, whatever its write's outcome.
+                return Err(if e.code == ErrorCode::CommitOutcomeUnknown {
+                    LakeSpaceError::new(
+                        ErrorCode::CatalogConflict,
+                        format!("table {table} was not created"),
+                    )
+                    .with_hint("run the statement again")
+                } else {
+                    e
+                });
+            }
+        };
+        if let Err(e) = writer.catalog.rename_table(&staged, &ident).await {
+            drop_staged().await;
+            return Err(create_failed(table, &e));
+        }
+        let created = record_created(writer, table, &ident, &uuid, definition).await?;
+        Ok((created, count))
     }
 
     async fn replace_table(

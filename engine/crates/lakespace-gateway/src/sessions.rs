@@ -529,24 +529,33 @@ mod tests {
 
     #[test]
     fn a_fixed_role_session_refuses_use_role() {
-        let live = Sessions::new(Duration::from_secs(60));
-        let fixed = live
-            .find(&live.open_fixed_role(alice(), LakeSpaceSession::new()))
+        // Statements run with the gateway's runtime thread stack (main.rs):
+        // an unoptimized build plans deeper than a test thread's 2 MiB.
+        let role = std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(|| {
+                let live = Sessions::new(Duration::from_secs(60));
+                let fixed = live
+                    .find(&live.open_fixed_role(alice(), LakeSpaceSession::new()))
+                    .unwrap();
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap();
+                let mut nova = rt.block_on(fixed.nova.lock());
+                let refused = rt.block_on(nova.execute("use role auditor")).unwrap_err();
+                assert_eq!(refused.code, lakespace_sql::ErrorCode::PermissionDenied);
+                let role = rt.block_on(nova.execute("select current_role()")).unwrap();
+                arrow::util::display::ArrayFormatter::try_new(
+                    role[0].column(0).as_ref(),
+                    &Default::default(),
+                )
+                .unwrap()
+                .value(0)
+                .to_string()
+            })
+            .unwrap()
+            .join()
             .unwrap();
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let mut nova = rt.block_on(fixed.nova.lock());
-        let refused = rt.block_on(nova.execute("use role auditor")).unwrap_err();
-        assert_eq!(refused.code, lakespace_sql::ErrorCode::PermissionDenied);
-        let role = rt.block_on(nova.execute("select current_role()")).unwrap();
-        let role = arrow::util::display::ArrayFormatter::try_new(
-            role[0].column(0).as_ref(),
-            &Default::default(),
-        )
-        .unwrap()
-        .value(0)
-        .to_string();
         assert_eq!(role, "analyst");
     }
 
