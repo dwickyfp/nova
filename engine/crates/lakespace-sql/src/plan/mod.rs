@@ -15,6 +15,7 @@
 //! natively; its default null order (`ASC NULLS LAST`, `DESC NULLS FIRST`) is
 //! LakeSpace's. The conformance tests in `tests/it/planner.rs` check the results.
 
+pub mod ai_functions;
 mod asof;
 pub mod connections;
 mod context;
@@ -50,6 +51,7 @@ mod sample;
 pub mod schedule;
 pub mod schemas;
 mod semantics;
+pub mod sql_functions;
 pub mod stages;
 pub mod streams;
 pub mod tasks;
@@ -143,6 +145,9 @@ pub struct LakeSpaceSession {
     /// Names (folded) of the user functions registered with
     /// [`LakeSpaceSession::register_user_function`].
     user_functions: std::collections::BTreeSet<String>,
+    /// The registered AI functions' provider, limits and statement budget
+    /// ([`ai_functions`]).
+    ai: Option<Arc<ai_functions::AiSession>>,
     time_travel: Option<Arc<dyn travel::TimeTravel>>,
     /// The most rows `SHOW` returns.
     show_limit: usize,
@@ -155,6 +160,11 @@ pub struct LakeSpaceSession {
     /// Keeps the databases' stages, and reads their files.
     stages: Option<Arc<dyn stages::StageCatalog>>,
     stage_storage: Option<Arc<dyn stages::StageStorage>>,
+    /// Keeps the databases' SQL functions.
+    functions: Option<Arc<dyn sql_functions::FunctionCatalog>>,
+    /// The SQL functions being planned, outermost first, so a function
+    /// that calls itself is refused ([`sql_functions`]).
+    function_stack: std::sync::Mutex<Vec<String>>,
     queries: Option<Arc<dyn queries::QueryInspector>>,
     /// The latest statement's notice, if it left one.
     notice: std::sync::Mutex<Option<String>>,
@@ -236,6 +246,7 @@ impl LakeSpaceSession {
             query_history: None,
             statement_observer: None,
             user_functions: std::collections::BTreeSet::new(),
+            ai: None,
             time_travel: None,
             show_limit: discovery::SERVER_LIMIT,
             table_ddl: None,
@@ -244,6 +255,8 @@ impl LakeSpaceSession {
             connections: None,
             stages: None,
             stage_storage: None,
+            functions: None,
+            function_stack: std::sync::Mutex::new(Vec::new()),
             queries: None,
             notice: std::sync::Mutex::new(None),
         }
@@ -308,6 +321,22 @@ impl LakeSpaceSession {
         self.ctx.register_udf(udf);
     }
 
+    /// Registers the AI functions (`AI_COMPLETE` and the others;
+    /// [`ai_functions`]), answered by `provider` within `limits` per
+    /// statement. Without it, a call is an unknown function.
+    pub fn set_ai_functions(
+        &mut self,
+        provider: Arc<dyn ai_functions::AiProvider>,
+        limits: ai_functions::AiLimits,
+    ) {
+        let ai = Arc::new(ai_functions::AiSession::new(provider, limits));
+        for udf in ai.udfs() {
+            self.user_functions.insert(udf.name().to_lowercase());
+            self.ctx.register_udf(udf);
+        }
+        self.ai = Some(ai);
+    }
+
     /// Runs a query's frame. With an observer, the query runs on its own
     /// view of the session's memory pool, counts its user functions'
     /// evaluations ([`function_calls`]) and the observer gets its plan.
@@ -319,6 +348,9 @@ impl LakeSpaceSession {
             return frame.execute_stream().await;
         };
         let calls = Arc::new(function_calls::FunctionCalls::default());
+        if let Some(ai) = &self.ai {
+            ai.count_in(&calls);
+        }
         let (state, logical) = frame.into_parts();
         let frame = datafusion::dataframe::DataFrame::new(
             state,
@@ -381,6 +413,11 @@ impl LakeSpaceSession {
 
     /// Serves `LIST` and `REMOVE` and the files of a resolved stage.
     /// Without it, they are `LAKESPACE_FEATURE_UNSUPPORTED`.
+    /// Keeps SQL functions in `catalog` (`CREATE FUNCTION`; [`sql_functions`]).
+    pub fn set_functions(&mut self, catalog: Arc<dyn sql_functions::FunctionCatalog>) {
+        self.functions = Some(catalog);
+    }
+
     pub fn set_stage_storage(&mut self, storage: Arc<dyn stages::StageStorage>) {
         self.stage_storage = Some(storage);
     }
@@ -896,7 +933,18 @@ impl LakeSpaceSession {
         let samples = sample::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         let flattens =
             flatten::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
-        lower::lower_expressions(&mut query, &stmt.type_refs, &self.user_functions)
+        let resolved = self
+            .resolve_functions(&mut query)
+            .await
+            .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        let callable = if resolved.is_empty() {
+            std::borrow::Cow::Borrowed(&self.user_functions)
+        } else {
+            let mut all = self.user_functions.clone();
+            all.extend(resolved);
+            std::borrow::Cow::Owned(all)
+        };
+        lower::lower_expressions(&mut query, &stmt.type_refs, &callable)
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         if pivot::find(&query).is_some() {
             // Boxed: most queries have no pivot and keep a small future.
@@ -1103,6 +1151,9 @@ impl LakeSpaceSession {
             .register_udf(context::current_query_id(Some(id.clone())));
         if let Ok(mut q) = self.query_id.lock() {
             *q = Some(id.clone());
+        }
+        if let Some(ai) = &self.ai {
+            ai.begin(&id, self.user.as_deref(), self.role.as_deref());
         }
         if let Ok(mut n) = self.notice.lock() {
             *n = None;
@@ -1848,6 +1899,7 @@ impl LakeSpaceSession {
                 | policy::Privilege::CreateModel
                 | policy::Privilege::CreateConnection
                 | policy::Privilege::CreateStage
+                | policy::Privilege::CreateFunction
                 | policy::Privilege::CreatePipe
         );
         if provider.may(role, privilege, object)?
@@ -2656,17 +2708,24 @@ fn maintenance_of(a: &crate::ast::Alter) -> Option<&crate::ast::Maintenance> {
 fn account_or_stage(statement: &Statement) -> bool {
     use crate::ast::{CreateBody, ObjectKind};
     match statement {
-        Statement::Show(show) => show.kind == ["CONNECTIONS"] || show.kind == ["STAGES"],
+        Statement::Show(show) => {
+            show.kind == ["CONNECTIONS"]
+                || show.kind == ["STAGES"]
+                || show.kind == ["USER", "FUNCTIONS"]
+        }
         Statement::Describe(Describe::Object(kind, _)) => {
             matches!(kind, ObjectKind::Connection | ObjectKind::Stage)
         }
         Statement::Create(c) => {
             matches!(
                 c.body,
-                CreateBody::Connection { .. } | CreateBody::Stage { .. }
+                CreateBody::Connection { .. } | CreateBody::Stage { .. } | CreateBody::Function(_)
             )
         }
-        Statement::Drop(d) => matches!(d.kind, ObjectKind::Connection | ObjectKind::Stage),
+        Statement::Drop(d) => matches!(
+            d.kind,
+            ObjectKind::Connection | ObjectKind::Stage | ObjectKind::Function
+        ),
         Statement::Alter(a) => matches!(a.kind, ObjectKind::Connection | ObjectKind::Stage),
         Statement::List(_) | Statement::Remove(_) => true,
         _ => false,
@@ -2681,6 +2740,9 @@ impl LakeSpaceSession {
             Statement::Show(show) if show.kind == ["CONNECTIONS"] => {
                 rows_of(self.show_connections(show).await?)
             }
+            Statement::Show(show) if show.kind == ["USER", "FUNCTIONS"] => {
+                rows_of(self.show_user_functions(show).await?)
+            }
             Statement::Show(show) => rows_of(self.show_stages(show).await?),
             Statement::Describe(Describe::Object(ObjectKind::Connection, name)) => {
                 rows_of(self.describe_connection(name).await?)
@@ -2692,12 +2754,20 @@ impl LakeSpaceSession {
                 self.create_connection(c).await?;
                 Output::Done
             }
+            Statement::Create(c) if matches!(c.body, CreateBody::Function(_)) => {
+                self.create_function(c).await?;
+                Output::Done
+            }
             Statement::Create(c) => {
                 self.create_stage(c).await?;
                 Output::Done
             }
             Statement::Drop(d) if d.kind == ObjectKind::Connection => {
                 self.drop_connection(d).await?;
+                Output::Done
+            }
+            Statement::Drop(d) if d.kind == ObjectKind::Function => {
+                self.drop_function(d).await?;
                 Output::Done
             }
             Statement::Drop(d) => {

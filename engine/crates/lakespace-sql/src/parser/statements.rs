@@ -383,6 +383,7 @@ fn parse_create(p: &mut Parser, ctx: &mut Ctx) -> Result<Statement> {
         ObjectKind::Stage => CreateBody::Stage {
             properties: parse_properties(p, table)?,
         },
+        ObjectKind::Function => CreateBody::Function(parse_create_function(p, ctx, table)?),
         ObjectKind::Pipe => {
             let properties = parse_properties(p, table)?;
             expect_word(p, "AS")?;
@@ -436,6 +437,79 @@ fn parse_create(p: &mut Parser, ctx: &mut Ctx) -> Result<Statement> {
         name,
         body,
     })))
+}
+
+/// The rest of `CREATE FUNCTION f`: `(x type, ...) RETURNS type [LANGUAGE
+/// SQL] [COMMENT = '...'] AS '<expression>'`, or the body between `$$` and
+/// `$$` (ddl.md §10). SQL is the only language: Python, Java and
+/// JavaScript functions are not served.
+fn parse_create_function(
+    p: &mut Parser,
+    ctx: &mut Ctx,
+    table: properties::Table,
+) -> Result<CreateFunction> {
+    expect_token(p, Token::LParen)?;
+    let mut params: Vec<(Ident, LakeSpaceType)> = Vec::new();
+    if !p.consume_token(&Token::RParen) {
+        loop {
+            let name = parse_ident(p)?;
+            if params.iter().any(|(n, _)| folded(n) == folded(&name)) {
+                return Err(LakeSpaceError::new(
+                    ErrorCode::SyntaxError,
+                    format!("argument {} is named twice", folded(&name)),
+                )
+                .at_if_unset(span_position(name.span)));
+            }
+            let t = lakespace_type(p, ctx)?;
+            params.push((name, t));
+            if !p.consume_token(&Token::Comma) {
+                break;
+            }
+        }
+        expect_token(p, Token::RParen)?;
+    }
+    expect_word(p, "RETURNS")?;
+    let at = p.peek_token();
+    if peek_is(p, "TABLE") {
+        return Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "a function that returns a table is not served",
+        )
+        .with_hint("return one value, or create a view")
+        .at(location(&at)));
+    }
+    let returns = lakespace_type(p, ctx)?;
+    if eat(p, "LANGUAGE") {
+        let language = p.next_token();
+        if word_upper(&language).as_deref() != Some("SQL") {
+            return Err(LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "only SQL functions are served",
+            )
+            .with_hint("write the body as one SQL expression")
+            .at(location(&language)));
+        }
+    }
+    let properties = parse_properties(p, table)?;
+    expect_word(p, "AS")?;
+    let tok = p.next_token();
+    let body = match &tok.token {
+        Token::SingleQuotedString(s) => s.clone(),
+        Token::DollarQuotedString(s) => s.value.clone(),
+        _ => {
+            return Err(syntax_at(&tok, "a function body is a string")
+                .with_hint("write AS '<expression>' or AS $$<expression>$$"));
+        }
+    };
+    if body.trim().is_empty() {
+        return Err(syntax_at(&tok, "a function body is one expression"));
+    }
+    Ok(CreateFunction {
+        params,
+        returns,
+        properties,
+        body,
+    })
 }
 
 fn reject_clone(p: &mut Parser) -> Result<()> {
@@ -1256,6 +1330,7 @@ const SHOW_KINDS: &[(&[&str], Option<&str>)] = &[
     (&["STREAMS"], Some("pipeline.stream")),
     (&["TASKS"], Some("pipeline.task")),
     (&["STAGES"], None),
+    (&["USER", "FUNCTIONS"], None),
     (&["PIPES"], Some("pipeline.pipe")),
     (&["CONNECTIONS"], Some("ddl.connection")),
     (&["ROLES"], None),
@@ -1497,7 +1572,7 @@ fn privileges_for(kind: Option<ObjectKind>) -> &'static [&'static str] {
         Some(ObjectKind::DynamicTable) => &["SELECT", "OPERATE", "MONITOR"],
         Some(ObjectKind::Stage) => &["READ", "WRITE", "USAGE"],
         Some(ObjectKind::Task | ObjectKind::Pipe) => &["OPERATE", "MONITOR"],
-        Some(ObjectKind::Connection | ObjectKind::Model) => &["USAGE"],
+        Some(ObjectKind::Connection | ObjectKind::Model | ObjectKind::Function) => &["USAGE"],
         Some(ObjectKind::RowAccessPolicy | ObjectKind::MaskingPolicy) => &["APPLY"],
         // A service principal's role acts as the user (IDENTITY_ASSERTION.md).
         Some(ObjectKind::User) => &["IMPERSONATE"],
@@ -1521,6 +1596,7 @@ fn create_privileges_for(kind: Option<ObjectKind>) -> &'static [ObjectKind] {
             ObjectKind::Stream,
             ObjectKind::Task,
             ObjectKind::Stage,
+            ObjectKind::Function,
             ObjectKind::Pipe,
             ObjectKind::Model,
             ObjectKind::RowAccessPolicy,

@@ -48,7 +48,7 @@ pub fn user_function(qualified: impl Into<String>, inner: ScalarUDF) -> ScalarUD
 pub struct FunctionCalls(Mutex<BTreeMap<String, u64>>);
 
 impl FunctionCalls {
-    fn add(&self, name: &str, rows: usize) {
+    pub(crate) fn add(&self, name: &str, rows: usize) {
         if let Ok(mut calls) = self.0.lock() {
             let n = calls.entry(name.to_owned()).or_default();
             *n = n.saturating_add(rows as u64);

@@ -639,7 +639,17 @@ class GraphRunWorker:
         self, job: GraphRunJob, task: dict[str, Any], run_id: str, lease: int, owner: str,
     ) -> None:
         """Load a pipe's new files as the owner role's scheduled-task account."""
+        from app.modules.pipes.gateway import on_gateway
         from app.modules.pipes.runner import run_pipe_task
+
+        if on_gateway():
+            # On LakeSpace a pipe is the gateway's: the gateway loads its files.
+            await self._finalize(
+                job, task, run_id, lease, owner, NodeState.FAILED,
+                error="This pipe was made for StarRocks; on LakeSpace the gateway runs "
+                      "pipes. Create it again with CREATE PIPE ... AS COPY INTO",
+            )
+            return
 
         async def heartbeat() -> None:
             await self._heartbeat(job, run_id, lease)

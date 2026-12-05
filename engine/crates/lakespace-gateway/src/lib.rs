@@ -23,6 +23,7 @@
 //!
 //! [`LakeSpaceSession`]: lakespace_sql::plan::LakeSpaceSession
 
+pub mod ai_functions;
 pub mod analyze;
 pub mod assertion;
 pub mod audit;
@@ -76,6 +77,7 @@ pub const MIGRATIONS: &[&str] = &[
     "lakespace-gateway/0027_stages.sql",
     "lakespace-gateway/0028_query_function_calls.sql",
     "lakespace-gateway/0029_pipes.sql",
+    "lakespace-gateway/0030_functions.sql",
 ];
 
 pub use auth::{Authenticator, Principal};

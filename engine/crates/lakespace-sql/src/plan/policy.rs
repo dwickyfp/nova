@@ -181,6 +181,8 @@ pub enum Privilege {
     Write,
     /// Create a stage, on a schema.
     CreateStage,
+    /// Create a SQL function, on a schema (ddl.md §10).
+    CreateFunction,
     /// Create a pipe, on a schema (grammar/pipelines.md §3).
     CreatePipe,
 }
@@ -206,6 +208,7 @@ impl Privilege {
             Privilege::Read => "READ",
             Privilege::Write => "WRITE",
             Privilege::CreateStage => "CREATE STAGE",
+            Privilege::CreateFunction => "CREATE FUNCTION",
             Privilege::CreatePipe => "CREATE PIPE",
         }
     }
@@ -233,6 +236,8 @@ pub enum Securable {
     Connection(String),
     /// A stage by its full name.
     Stage(TableReference),
+    /// A SQL function by its full name: `USAGE` calls it (ddl.md §10).
+    Function(TableReference),
 }
 
 impl std::fmt::Display for Securable {
@@ -247,6 +252,7 @@ impl std::fmt::Display for Securable {
             Securable::Account => write!(f, "the account"),
             Securable::Connection(c) => write!(f, "connection {c}"),
             Securable::Stage(s) => write!(f, "stage {s}"),
+            Securable::Function(s) => write!(f, "function {s}"),
         }
     }
 }

@@ -304,7 +304,8 @@ fn path_keys(path: &str) -> Result<Vec<Expr>, LakeSpaceError> {
 
 /// Checks a call against the registry and rewrites it for DataFusion. A
 /// name outside the registry passes as written when it is one of the
-/// session's `user_functions` (folded names).
+/// session's `user_functions` (folded names), or the quoted qualified name
+/// of a SQL function the statement resolved.
 pub(crate) fn lower_call(
     e: &mut Expr,
     user_functions: &std::collections::BTreeSet<String>,
@@ -312,6 +313,15 @@ pub(crate) fn lower_call(
     let Expr::Function(f) = e else {
         return Ok(());
     };
+    // A SQL function the statement resolved, by its qualified name
+    // (sql_functions.rs).
+    if let [ObjectNamePart::Identifier(id)] = f.name.0.as_slice()
+        && id.quote_style.is_some()
+        && id.value.contains('.')
+        && user_functions.contains(&id.value)
+    {
+        return Ok(());
+    }
     let Some(written) = simple_name(f).map(str::to_owned) else {
         return Err(err(
             ErrorCode::ObjectNotFound,

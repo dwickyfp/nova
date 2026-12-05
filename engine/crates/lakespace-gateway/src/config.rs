@@ -77,6 +77,71 @@ pub struct GatewayConfig {
     /// rest are cancelled (0 to 3600).
     #[serde(default = "default_drain_secs")]
     pub drain_secs: u64,
+    /// The AI functions (`AI_COMPLETE` and the others): the app's internal
+    /// AI function API that answers them, and what one statement may
+    /// spend. Without it, a call is an unknown function.
+    #[serde(default)]
+    pub ai_functions: Option<AiFunctionsConfig>,
+}
+
+/// Where the AI functions are answered, and the limits of one statement
+/// (grammar/ai_functions.md).
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AiFunctionsConfig {
+    /// The app's base URL, `http://` or `https://`, on the private network.
+    pub endpoint: String,
+    /// Where the app's internal service token is read from at start: an
+    /// environment variable or a file. It is never written in this file.
+    pub token: SecretSource,
+    /// Rows per request (1 to 256).
+    #[serde(default = "default_ai_batch_rows")]
+    pub batch_rows: usize,
+    /// Requests in flight per statement (1 to 64).
+    #[serde(default = "default_ai_concurrency")]
+    pub concurrency: usize,
+    /// How long one request may take (1 to 600 seconds).
+    #[serde(default = "default_ai_timeout_secs")]
+    pub timeout_secs: u64,
+    /// Rows one statement may send.
+    #[serde(default = "default_ai_max_rows")]
+    pub max_rows: u64,
+    /// Tokens one statement may spend: its cost cap.
+    #[serde(default = "default_ai_max_tokens")]
+    pub max_tokens: u64,
+}
+
+impl AiFunctionsConfig {
+    /// The limits of one statement.
+    pub fn limits(&self) -> lakespace_sql::plan::ai_functions::AiLimits {
+        lakespace_sql::plan::ai_functions::AiLimits {
+            batch_rows: self.batch_rows,
+            concurrency: self.concurrency,
+            timeout: std::time::Duration::from_secs(self.timeout_secs),
+            max_rows: self.max_rows,
+            max_tokens: self.max_tokens,
+        }
+    }
+}
+
+fn default_ai_batch_rows() -> usize {
+    16
+}
+
+fn default_ai_concurrency() -> usize {
+    4
+}
+
+fn default_ai_timeout_secs() -> u64 {
+    60
+}
+
+fn default_ai_max_rows() -> u64 {
+    10_000
+}
+
+fn default_ai_max_tokens() -> u64 {
+    1_000_000
 }
 
 fn default_drain_secs() -> u64 {
@@ -422,6 +487,8 @@ pub enum PrivilegeKind {
     Connection,
     /// A stage (`database.schema.stage`).
     Stage,
+    /// A SQL function (`database.schema.function`): `usage` calls it.
+    Function,
     /// A pipe (`database.schema.pipe`): `operate`, `monitor`, `ownership`.
     Pipe,
 }
@@ -588,6 +655,25 @@ impl GatewayConfig {
         if self.drain_secs > 3600 {
             return Err("drain_secs must be at most 3600".into());
         }
+        if let Some(ai) = &self.ai_functions {
+            let e = ai.endpoint.as_str();
+            if !(e.starts_with("http://") || e.starts_with("https://")) || e.contains('@') {
+                return Err(
+                    "ai_functions: endpoint must be an http:// or https:// URL without user information"
+                        .into(),
+                );
+            }
+            if !matches!(&ai.token, SecretSource::Env(n) if !n.is_empty())
+                && !matches!(&ai.token, SecretSource::File(p) if p.is_absolute())
+            {
+                return Err(
+                    "ai_functions: token is {\"env\": NAME} or {\"file\": absolute path}".into(),
+                );
+            }
+            ai.limits()
+                .check()
+                .map_err(|e| format!("ai_functions: {e}"))?;
+        }
         if let Some(c) = &self.coordinator
             && (!crate::queries::valid_name(&c.name)
                 || !(1..=60).contains(&c.heartbeat_secs)
@@ -684,6 +770,10 @@ impl GatewayConfig {
                         .is_some_and(|d| databases.contains(d));
                 let fits = if p.kind == Some(PrivilegeKind::Connection) {
                     matches!(p.privilege.as_str(), "usage" | "ownership") && parts == 1
+                } else if p.kind == Some(PrivilegeKind::Function) {
+                    matches!(p.privilege.as_str(), "usage" | "ownership")
+                        && parts == 3
+                        && in_database
                 } else if p.kind == Some(PrivilegeKind::Stage) {
                     matches!(
                         p.privilege.as_str(),
@@ -697,9 +787,11 @@ impl GatewayConfig {
                         && in_database
                 } else {
                     match p.privilege.as_str() {
-                        "create task" | "create dynamic table" | "create stage" | "create pipe" => {
-                            parts == 2 && in_database
-                        }
+                        "create task"
+                        | "create dynamic table"
+                        | "create stage"
+                        | "create pipe"
+                        | "create function" => parts == 2 && in_database,
                         // A model is stored by the LakeSpace app, not in the
                         // catalog: its schema is one the gateway serves.
                         "create model" => {
@@ -872,6 +964,34 @@ mod tests {
         for bad in ["nova", "nova.public.t", "nova.other", "elsewhere.public"] {
             let e = with(bad).err().unwrap();
             assert!(e.contains("not on"), "{bad}: {e}");
+        }
+    }
+
+    /// The AI functions need a plain URL, a token kept outside the file and
+    /// limits in range; the defaults are the engine's.
+    #[test]
+    fn the_ai_functions_are_checked() {
+        let with = |extra: &str| GatewayConfig::parse(&config("127.0.0.1:0", extra));
+        assert!(with("").unwrap().ai_functions.is_none());
+        let c = with(
+            r#", "ai_functions": {"endpoint": "http://app:8000", "token": {"env": "LAKESPACE_TEST_AI_TOKEN"}}"#,
+        )
+        .unwrap();
+        let ai = c.ai_functions.unwrap();
+        assert_eq!(
+            ai.limits(),
+            lakespace_sql::plan::ai_functions::AiLimits::default()
+        );
+        for bad in [
+            r#", "ai_functions": {"endpoint": "ftp://app", "token": {"env": "T"}}"#,
+            r#", "ai_functions": {"endpoint": "http://u:p@app", "token": {"env": "T"}}"#,
+            r#", "ai_functions": {"endpoint": "http://app", "token": {"file": "relative"}}"#,
+            r#", "ai_functions": {"endpoint": "http://app", "token": "inline"}"#,
+            r#", "ai_functions": {"endpoint": "http://app", "token": {"env": "T"}, "batch_rows": 0}"#,
+            r#", "ai_functions": {"endpoint": "http://app", "token": {"env": "T"}, "timeout_secs": 601}"#,
+            r#", "ai_functions": {"endpoint": "http://app", "token": {"env": "T"}, "max_tokens": 0}"#,
+        ] {
+            assert!(with(bad).is_err(), "{bad}");
         }
     }
 

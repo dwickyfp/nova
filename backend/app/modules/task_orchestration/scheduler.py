@@ -220,6 +220,17 @@ def build_graphs(tasks: list[dict[str, Any]], edges: list[dict[str, Any]]) -> di
     return graphs
 
 
+def _scheduled_here(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The tasks this process schedules. On LakeSpace a pipe is the gateway's
+    and the gateway runs its loads: the app's ``pipe.load`` tasks (StarRocks
+    pipes, W5 R8) are not started."""
+    from app.modules.pipes.gateway import on_gateway
+
+    if not on_gateway():
+        return tasks
+    return [task for task in tasks if task.get("handler") != "pipe.load"]
+
+
 def _task_scope(task: dict[str, Any]) -> tuple[str, str] | None:
     database = task.get("database_name")
     schema = task.get("schema_name")
@@ -377,7 +388,7 @@ class SchedulerTick:
     async def tick(self, now: datetime | None = None) -> SchedulerPlan:
         moment = now or datetime.now(UTC)
         engine_timezone = await resolve_engine_timezone(self._repository)
-        tasks = await self._repository.list_tasks()
+        tasks = _scheduled_here(await self._repository.list_tasks())
         edges = await self._repository.list_all_edges()
         plan = plan_tick(tasks, edges, moment, engine_timezone)
         self._roots = {}

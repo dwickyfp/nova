@@ -134,6 +134,8 @@ pub enum ObjectKind {
     Stream,
     Task,
     Stage,
+    /// A SQL user-defined function (ddl.md §10).
+    Function,
     Pipe,
     Connection,
     Role,
@@ -156,6 +158,7 @@ impl ObjectKind {
         ObjectKind::Stream,
         ObjectKind::Task,
         ObjectKind::Stage,
+        ObjectKind::Function,
         ObjectKind::Pipe,
         ObjectKind::Connection,
         ObjectKind::Role,
@@ -179,6 +182,7 @@ impl ObjectKind {
             ObjectKind::Stream => &["STREAM"],
             ObjectKind::Task => &["TASK"],
             ObjectKind::Stage => &["STAGE"],
+            ObjectKind::Function => &["FUNCTION"],
             ObjectKind::Pipe => &["PIPE"],
             ObjectKind::Connection => &["CONNECTION"],
             ObjectKind::Role => &["ROLE"],
@@ -211,6 +215,7 @@ impl ObjectKind {
             | ObjectKind::Table
             | ObjectKind::View
             | ObjectKind::Stage
+            | ObjectKind::Function
             | ObjectKind::Role
             | ObjectKind::User => None,
         }
@@ -362,6 +367,7 @@ impl Create {
             CreateBody::Stream { .. } => ObjectKind::Stream,
             CreateBody::Task(_) => ObjectKind::Task,
             CreateBody::Stage { .. } => ObjectKind::Stage,
+            CreateBody::Function(_) => ObjectKind::Function,
             CreateBody::Pipe { .. } => ObjectKind::Pipe,
             CreateBody::Connection { .. } => ObjectKind::Connection,
             CreateBody::Role { .. } => ObjectKind::Role,
@@ -401,6 +407,7 @@ pub enum CreateBody {
     Stage {
         properties: Vec<Property>,
     },
+    Function(CreateFunction),
     Pipe {
         properties: Vec<Property>,
         copy: Box<Copy>,
@@ -423,6 +430,18 @@ pub enum CreateBody {
     Tag {
         properties: Vec<Property>,
     },
+}
+
+/// `CREATE FUNCTION f(x type, ...) RETURNS type [COMMENT = '...'] AS
+/// '<expression>'` (ddl.md §10). The body is kept as written: it is
+/// parsed and planned when the function is created and again when it is
+/// called.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CreateFunction {
+    pub params: Vec<(Ident, LakeSpaceType)>,
+    pub returns: LakeSpaceType,
+    pub properties: Vec<Property>,
+    pub body: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1398,6 +1417,16 @@ impl fmt::Display for Create {
             | CreateBody::Role { properties }
             | CreateBody::User { properties }
             | CreateBody::Tag { properties } => props(f, properties),
+            CreateBody::Function(func) => {
+                let params: Vec<String> = func
+                    .params
+                    .iter()
+                    .map(|(n, t)| format!("{n} {t}"))
+                    .collect();
+                write!(f, " ({}) RETURNS {}", params.join(", "), func.returns)?;
+                props(f, &func.properties)?;
+                write!(f, " AS {}", quote_string(&func.body))
+            }
             CreateBody::Pipe { properties, copy } => {
                 props(f, properties)?;
                 write!(f, " AS {copy}")

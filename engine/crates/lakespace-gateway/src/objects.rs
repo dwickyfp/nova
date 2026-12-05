@@ -23,6 +23,7 @@ use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, IsolationLevel, Row, Transaction};
 
 pub mod dynamic;
+pub mod functions;
 mod graphs;
 pub mod stages;
 pub mod tasks;
@@ -47,6 +48,8 @@ pub enum Kind {
     /// A pipe: a task whose body is one `COPY INTO` (migration
     /// `0029_pipes.sql`).
     Pipe,
+    /// A SQL function (migration `0030_functions.sql`).
+    Function,
 }
 
 impl Kind {
@@ -60,6 +63,7 @@ impl Kind {
             Kind::DynamicTable => "dynamic_table",
             Kind::Stage => "stage",
             Kind::Pipe => "pipe",
+            Kind::Function => "function",
         }
     }
 
@@ -73,6 +77,7 @@ impl Kind {
             "dynamic_table" => Ok(Kind::DynamicTable),
             "stage" => Ok(Kind::Stage),
             "pipe" => Ok(Kind::Pipe),
+            "function" => Ok(Kind::Function),
             _ => Err(unreadable()),
         }
     }
@@ -148,6 +153,7 @@ pub enum NewKind {
     Task(Box<lakespace_sql::plan::tasks::NewTask>),
     DynamicTable(Box<dynamic::Definition>),
     Stage(Box<lakespace_sql::plan::stages::NewStage>),
+    Function(Box<lakespace_sql::plan::sql_functions::NewFunction>),
 }
 
 /// What a stream returns.
@@ -1715,6 +1721,7 @@ async fn insert(
         NewKind::DynamicTable(_) => (Kind::DynamicTable, None, None, None, vec![]),
         NewKind::Schema => (Kind::Schema, None, None, None, vec![]),
         NewKind::Stage(_) => (Kind::Stage, None, None, None, vec![]),
+        NewKind::Function(_) => (Kind::Function, None, None, None, vec![]),
         NewKind::Stream(_) => (Kind::Stream, None, None, None, vec![]),
     };
     if let NewKind::Stream(st) = &new.kind {
@@ -1820,6 +1827,10 @@ async fn insert(
     }
     if let NewKind::Stage(stage) = &new.kind {
         stages::insert_definition(tx, &format!("{schema}.engine_stages"), &id, stage).await?;
+    }
+    if let NewKind::Function(function) = &new.kind {
+        functions::insert_definition(tx, &format!("{schema}.engine_functions"), &id, function)
+            .await?;
     }
     read(&row)
 }
