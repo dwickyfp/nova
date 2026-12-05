@@ -90,7 +90,7 @@ class EngineIdentityRefused(StarRocksError):
 
 class ModelCreationRefused(StarRocksError):
     """The gateway's policy engine refused ``CREATE MODEL`` to the active role
-    (``NOVA_PERMISSION_DENIED``). A refusal, answered 403, never an outage."""
+    (``LAKESPACE_PERMISSION_DENIED``). A refusal, answered 403, never an outage."""
 
     def __init__(self, message: str) -> None:
         super().__init__(message, status_code=403)
@@ -392,7 +392,7 @@ class NovaSession:
             try:
                 gateway.authorize_create_model()
             except GatewayFailure as failure:
-                if failure.code != "NOVA_PERMISSION_DENIED":
+                if failure.code != "LAKESPACE_PERMISSION_DENIED":
                     raise
                 raise ModelCreationRefused(_engine_error(failure).message) from None
 

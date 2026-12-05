@@ -42,11 +42,11 @@ What the engine serves today (`nova-sql` with `nova-gateway`):
   is committed. `DEFAULT` in `VALUES` writes `NULL`.
 - The writer checks every row it writes, for every statement and rewrite,
   naming the column, never the value; nothing is committed:
-  - a `MAP` that repeats a key fails with `NOVA_CONSTRAINT_VIOLATION`. (No
+  - a `MAP` that repeats a key fails with `LAKESPACE_CONSTRAINT_VIOLATION`. (No
     Arrow map holds a `NULL` key.)
   - a `SMALLINT` value outside -32768..32767 fails with
-    `NOVA_NUMERIC_OUT_OF_RANGE`, and a `VARCHAR(n)` value longer than `n`
-    characters with `NOVA_VALUE_TOO_LONG`. Iceberg stores these columns as
+    `LAKESPACE_NUMERIC_OUT_OF_RANGE`, and a `VARCHAR(n)` value longer than `n`
+    characters with `LAKESPACE_VALUE_TOO_LONG`. Iceberg stores these columns as
     `int` and `string`; the declared type is kept by field ID in the table
     property `nova.declared-types`, which `CREATE TABLE` sets and
     `ALTER TABLE` changes in the same commit as the schema (`ADD COLUMN`

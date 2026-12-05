@@ -488,7 +488,7 @@ class GatewaySession:
 
         The gateway's policy engine decides (``CREATE MODEL`` on the schema,
         granted or through its ownership) and audits the answer; a refusal is
-        a ``GatewayFailure`` with ``NOVA_PERMISSION_DENIED``.
+        a ``GatewayFailure`` with ``LAKESPACE_PERMISSION_DENIED``.
         """
 
         def ask() -> list:

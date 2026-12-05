@@ -1762,7 +1762,7 @@ impl NovaSession {
     /// Whether the active role may create an ML model in the current schema:
     /// `CREATE MODEL` on it, granted or through its ownership. Models are
     /// trained and stored by the Nova app, which asks here before training;
-    /// the answer is the schema checked, or `NOVA_PERMISSION_DENIED`.
+    /// the answer is the schema checked, or `LAKESPACE_PERMISSION_DENIED`.
     pub async fn authorize_create_model(&self) -> Result<(String, String)> {
         let (database, schema) = self.current();
         self.authorize(

@@ -517,7 +517,7 @@ async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
     await authorize(_studio_user("alice", "analyst"), None)  # the session's current schema
     with pytest.raises(ModelCreationRefused) as refused:
         await authorize(_studio_user("bob", "reader"), "public")
-    assert "NOVA_PERMISSION_DENIED" in refused.value.message
+    assert "LAKESPACE_PERMISSION_DENIED" in refused.value.message
     assert refused.value.status_code == 403
     # Each answer is the caller's own session, never a service principal's.
     assert nova.opened == [("alice", "analyst", 3), ("alice", "analyst", 3), ("bob", "reader", 3)]

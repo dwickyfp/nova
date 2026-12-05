@@ -263,10 +263,13 @@ async def test_create_model_without_a_schema_asks_about_the_current_one(server, 
 
 
 async def test_a_refused_create_model_keeps_the_permission_code(server, session) -> None:
-    server.action_reply = {"nova-code": "NOVA_PERMISSION_DENIED", "nova-sqlstate": "42501"}
+    server.action_reply = {
+        "lakespace-code": "LAKESPACE_PERMISSION_DENIED",
+        "lakespace-sqlstate": "42501",
+    }
     with pytest.raises(StarRocksError) as refused:
         await session.authorize_create_model("sales", None)
-    assert "NOVA_PERMISSION_DENIED" in refused.value.message
+    assert "LAKESPACE_PERMISSION_DENIED" in refused.value.message
 
 
 async def test_create_model_refuses_a_schema_that_is_not_a_name(server, session) -> None:

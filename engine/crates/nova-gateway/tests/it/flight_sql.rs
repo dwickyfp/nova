@@ -1480,7 +1480,7 @@ fn modeling(p: &Principal) -> NovaSession {
 
 /// `AuthorizeCreateModel` answers for the caller's own session: an empty
 /// result when its role holds `CREATE MODEL` on its current schema,
-/// `NOVA_PERMISSION_DENIED` otherwise, and nothing without a session.
+/// `LAKESPACE_PERMISSION_DENIED` otherwise, and nothing without a session.
 #[test]
 fn authorize_create_model_answers_for_the_active_role() {
     with_gateway_on(
@@ -1508,7 +1508,7 @@ fn authorize_create_model_answers_for_the_active_role() {
             .await
             .unwrap_err();
             assert_eq!(refused.code(), Code::PermissionDenied);
-            assert_eq!(nova_code(&refused), "NOVA_PERMISSION_DENIED");
+            assert_eq!(nova_code(&refused), "LAKESPACE_PERMISSION_DENIED");
 
             let nobody = raw_action(&channel, "not-a-token", "AuthorizeCreateModel", vec![])
                 .await
