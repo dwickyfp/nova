@@ -77,7 +77,8 @@ create_schema   ::= CREATE [ OR REPLACE ] SCHEMA [ IF NOT EXISTS ] schema_name
   read-only database. Writes to it are `LAKESPACE_FEATURE_UNSUPPORTED`.
 - Implemented now (ADR-002 "Schemas"): `CREATE SCHEMA [IF NOT EXISTS]
   [database.]schema` with `COMMENT` and `RETENTION`, which needs `CREATE`
-  on the database, and `DROP SCHEMA [IF EXISTS] ... [RESTRICT | CASCADE]`,
+  on the database (under a governance store: `USAGE` on the database and
+  `CREATE SCHEMA` or `OWNERSHIP` on it), and `DROP SCHEMA [IF EXISTS] ... [RESTRICT | CASCADE]`,
   which needs `DROP` or `OWNERSHIP` on the schema. `DROP SCHEMA` is
   `RESTRICT` by default and fails with `LAKESPACE_DEPENDENT_OBJECTS` while the
   schema holds a table or view; `CASCADE` drops them, and the views in

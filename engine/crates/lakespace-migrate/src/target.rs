@@ -11,7 +11,7 @@
 //!                "credential": "...", "lake_root": "s3://..." } },
 //!   "tables": [
 //!     { "source": "sales.orders", "table": "sales.orders",
-//!       "snapshot_id": 123, "accept": ["primary_key"] }
+//!       "snapshot_id": 123, "accept": ["unique_key"] }
 //!   ]
 //! }
 //! ```

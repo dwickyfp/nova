@@ -157,8 +157,8 @@ async fn nothing_is_written_for_an_incomplete_export_a_decision_or_a_wrong_targe
     assert_eq!(codes(t, "mismatches"), ["target_format_version"]);
     assert_eq!(metadata(&v2).await.snapshots().count(), 0);
 
-    // A primary-key table loads only once its decision is accepted.
-    let keyed = ORDERS.replace("DUPLICATE KEY", "PRIMARY KEY");
+    // A unique-key table loads only once its decision is accepted.
+    let keyed = ORDERS.replace("DUPLICATE KEY", "UNIQUE KEY");
     let export = f.export(&[ExportSpec {
         table: "orders",
         ddl: &keyed,
@@ -173,13 +173,13 @@ async fn nothing_is_written_for_an_incomplete_export_a_decision_or_a_wrong_targe
     assert!(!ok);
     let t = table(&report, "sales.orders");
     assert_eq!(t["status"], "decision_needed");
-    assert_eq!(codes(t, "decisions"), ["primary_key"]);
+    assert_eq!(codes(t, "decisions"), ["unique_key"]);
     assert_eq!(metadata(&pk).await.snapshots().count(), 0);
-    let (report, ok) = load_into(&f, &export, target("orders_pk", &pk, &["primary_key"])).await;
+    let (report, ok) = load_into(&f, &export, target("orders_pk", &pk, &["unique_key"])).await;
     assert!(ok, "{report:#}");
     assert_eq!(
         table(&report, "sales.orders")["accepted"],
-        json!(["primary_key"])
+        json!(["unique_key"])
     );
 }
 

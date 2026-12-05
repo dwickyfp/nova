@@ -112,24 +112,28 @@ fn reports_table_models_and_column_attributes() {
     assert_eq!(
         codes(&pk),
         vec![
-            (None, "primary_key"),
             (Some("id"), "auto_increment"),
-            (Some("n"), "column_default"),
             (Some("g"), "generated_column"),
         ]
     );
-    // Accepted decisions leave the mapping exact; the columns still map.
-    let all = BTreeSet::from(
-        [
-            "primary_key",
-            "auto_increment",
-            "column_default",
-            "generated_column",
+    // The key and the default are dropped by rule and noted, not decided.
+    let info: Vec<_> = pk
+        .info
+        .iter()
+        .map(|d| (d.column.as_deref(), d.code))
+        .collect();
+    assert_eq!(
+        info,
+        vec![
+            (None, "primary_key_dropped"),
+            (Some("n"), "column_default_dropped")
         ]
-        .map(String::from),
     );
+    // Accepted decisions leave the mapping exact; the columns still map.
+    let all = BTreeSet::from(["auto_increment", "generated_column"].map(String::from));
     assert!(pk.is_exact(&all));
     assert_eq!(pk.columns.len(), 3);
+    assert!(pk.all_columns_mapped());
 
     for (model, code) in [
         ("AGGREGATE", "aggregate_key"),

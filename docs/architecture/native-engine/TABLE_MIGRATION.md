@@ -20,7 +20,7 @@ directory with `manifest.json`:
 
 ```json
 {
-  "format": "nova-starrocks-export/1",
+  "format": "lakespace-starrocks-export/1",
   "tables": [
     {"database": "sales", "table": "orders", "rows": 12000,
      "ddl": "sales/orders.sql",
@@ -68,6 +68,18 @@ type becomes migratable when the gateway serves it.
 Names fold to lower case (info `name_folded`); two names that fold to one
 are `name_collision`.
 
+Two source features are dropped by rule (W5 decision T1, 5 December 2026)
+and noted as info; they hold no table:
+
+| Info | What happens | Later |
+|---|---|---|
+| `primary_key_dropped` | The table moves without its key. Nova does not enforce keys (KEY-001..004) | Carried as an informational `NOT ENFORCED` constraint once `CREATE TABLE` takes one |
+| `column_default_dropped` | The column moves without its default; writes that omit it store NULL | Carried as the Iceberg v3 write-default once `CREATE TABLE` takes `DEFAULT` |
+
+`plan` gives `columns_sql` whenever every source column is mapped, so a
+table with a dropped default, an open `auto_increment` or `generated_column`
+decision, or a table-level decision still has its column list.
+
 ## Decisions
 
 These need an owner decision before the table moves:
@@ -75,8 +87,7 @@ These need an owner decision before the table moves:
 | Code | Why | Acceptable per table |
 |---|---|---|
 | `aggregate_key` | Merged on write; the copy keeps today's merged rows | yes |
-| `unique_key`, `primary_key` | Nova does not enforce keys (KEY-001..004) | yes |
-| `column_default` | The default is not carried over | yes |
+| `unique_key` | Merged on write by key; Nova does not enforce keys (KEY-001..004) | yes |
 | `auto_increment` | Nova does not generate values | yes |
 | `generated_column` | The stored values are kept; Nova does not compute them | yes |
 | `external_table` | The data lives outside StarRocks | no |
@@ -172,7 +183,10 @@ again at any point with the same result.
 
 1. **Stop writes** to the tables being moved (migration window, ADR-003
    D4). Writes after the export are not migrated.
-2. **Export** each table into one directory, from StarRocks:
+2. **Export** per database: each StarRocks database gets its own export
+   directory, targets file and gateway database (catalog), because a
+   targets file names one catalog. Export each table of the database into
+   its directory, from StarRocks:
    - `SHOW CREATE TABLE db.t` into `db/t.sql`;
    - `SELECT COUNT(*) FROM db.t` into the manifest's `rows`;
    - the rows as Parquet, for example

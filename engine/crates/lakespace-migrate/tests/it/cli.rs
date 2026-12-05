@@ -23,7 +23,7 @@ fn exit_codes_follow_the_result() {
     std::fs::create_dir_all(export.join("sales")).unwrap();
     let write = |ddl: &str| {
         std::fs::write(export.join("sales/t.sql"), ddl).unwrap();
-        let manifest = json!({"format": "nova-starrocks-export/1", "tables": [
+        let manifest = json!({"format": "lakespace-starrocks-export/1", "tables": [
             {"database": "sales", "table": "t", "rows": 0, "ddl": "sales/t.sql", "files": []}
         ]});
         std::fs::write(export.join("manifest.json"), manifest.to_string()).unwrap();
@@ -55,7 +55,7 @@ fn a_bad_targets_file_is_refused_without_echoing_it() {
     std::fs::create_dir_all(&export).unwrap();
     std::fs::write(
         export.join("manifest.json"),
-        json!({"format": "nova-starrocks-export/1", "tables": []}).to_string(),
+        json!({"format": "lakespace-starrocks-export/1", "tables": []}).to_string(),
     )
     .unwrap();
     let targets = dir.path().join("targets.json");

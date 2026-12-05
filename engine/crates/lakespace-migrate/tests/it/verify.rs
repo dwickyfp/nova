@@ -350,7 +350,25 @@ async fn the_target_must_be_iceberg_v3_with_the_mapped_columns() {
 #[tokio::test]
 async fn decisions_block_verification_until_accepted() {
     let f = Fixture::new().await;
-    let ddl = ORDERS.replace("DUPLICATE KEY", "PRIMARY KEY");
+    // A primary key is dropped by rule: the plan is exact and says so.
+    let keyed = ORDERS.replace("DUPLICATE KEY", "PRIMARY KEY");
+    let export = f.export(&[ExportSpec {
+        table: "orders",
+        ddl: &keyed,
+        rows: 10,
+        files: vec![vec![batch(Side::Export, &ids(0..10))]],
+    }]);
+    let (planned, exact) = plan(&export);
+    assert!(exact, "{planned:#}");
+    let t = table(&planned, "sales.orders");
+    assert_eq!(t["status"], "exact");
+    assert!(
+        codes(t, "info").contains(&"primary_key_dropped".to_owned()),
+        "{t:#}"
+    );
+    assert!(t["columns_sql"].is_string());
+
+    let ddl = ORDERS.replace("DUPLICATE KEY", "UNIQUE KEY");
     let export = f.export(&[ExportSpec {
         table: "orders",
         ddl: &ddl,
@@ -361,7 +379,7 @@ async fn decisions_block_verification_until_accepted() {
     assert!(!exact);
     let t = table(&planned, "sales.orders");
     assert_eq!(t["status"], "decision_needed");
-    assert_eq!(codes(t, "decisions"), ["primary_key"]);
+    assert_eq!(codes(t, "decisions"), ["unique_key"]);
 
     let target = local_target(
         &f,
@@ -383,13 +401,13 @@ async fn decisions_block_verification_until_accepted() {
     );
 
     let mut accepted = target;
-    accepted["accept"] = json!(["primary_key"]);
+    accepted["accept"] = json!(["unique_key"]);
     let (report, ok) = verify(&export, &f.targets(json!([accepted])))
         .await
         .unwrap();
     assert!(ok, "{report:#}");
     let t = table(&report, "sales.orders");
-    assert_eq!(t["accepted"], json!(["primary_key"]));
+    assert_eq!(t["accepted"], json!(["unique_key"]));
     assert!(t.get("decisions").is_none());
 }
 

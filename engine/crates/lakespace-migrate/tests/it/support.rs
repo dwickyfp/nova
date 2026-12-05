@@ -54,7 +54,7 @@ pub(crate) fn write_export(dir: &Path, tables: &[ExportSpec]) {
             "files": names,
         }));
     }
-    let manifest = json!({"format": "nova-starrocks-export/1", "tables": listed});
+    let manifest = json!({"format": "lakespace-starrocks-export/1", "tables": listed});
     std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
 }
 

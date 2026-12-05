@@ -184,7 +184,7 @@ pub fn plan(export: &Export) -> (Value, bool) {
             },
         );
         r.source_rows = Some(t.rows);
-        if m.decisions.iter().all(|d| d.column.is_none()) {
+        if m.all_columns_mapped() {
             r.columns_sql = Some(m.columns_sql());
         }
         r.decisions = m.decisions;
