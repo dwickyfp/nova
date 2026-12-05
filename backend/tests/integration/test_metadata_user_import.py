@@ -113,3 +113,18 @@ async def test_only_a_stored_accountadmin_may_run_it(store):  # noqa: F811
     await store.create("nova_admin", ["analyst"], "analyst")
     with pytest.raises(imp.ImportRefused):
         await imp.check_actor(transactions(store), ADMIN)
+
+
+async def test_a_role_the_policy_store_lacks_holds_the_user(store):  # noqa: F811
+    # 0069: a user is granted only roles the policy store has, and the
+    # import never creates one.
+    await store.create("nova_admin", ["ACCOUNTADMIN"], "ACCOUNTADMIN")
+    planned = imp.plan([user("ghosted", ["analyst", "ghost"], ["analyst"])], {})
+    rows = await imp.apply(planned, transactions(store), ADMIN)
+    assert [(r["status"], [f["code"] for f in r["findings"]]) for r in rows] == [
+        ("held", ["role_not_in_store"]),
+    ]
+    assert await store.inspect(
+        "SELECT user_name FROM nova_meta.nova_users WHERE user_name='ghosted' "
+        "UNION ALL SELECT role_name FROM nova_meta.nova_roles WHERE role_name='ghost'"
+    ) == []

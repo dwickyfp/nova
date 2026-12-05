@@ -232,7 +232,12 @@ def _default_role(p: PlannedUser, entry: dict[str, Any], chosen: str | None) -> 
 
 async def apply(planned: list[PlannedUser], transaction: Transaction, actor: SecurityContext
                 ) -> list[dict[str, Any]]:
-    """Create each ready user; a user already in the store is never changed."""
+    """Create each ready user; a user already in the store is never changed.
+
+    A user is granted only roles the policy store has (metadata 0069): a new
+    user with a role the store lacks is held with ``role_not_in_store``, as
+    the Ranger plan creates the roles. The import never creates a role.
+    """
     out: list[dict[str, Any]] = []
     for p in planned:
         row = p.as_dict()
@@ -243,6 +248,15 @@ async def apply(planned: list[PlannedUser], transaction: Transaction, actor: Sec
             async with transaction(actor) as users:
                 existing = await users.user(p.user)
                 if existing is None:
+                    missing = sorted(set(p.roles) - await users.known_roles())
+                    if missing:
+                        row["status"] = "held"
+                        row.setdefault("findings", []).append(Finding(
+                            "role_not_in_store",
+                            f"the policy store has no role {', '.join(missing)}; "
+                            "apply the Ranger plan first",
+                        ).as_dict())
+                        continue
                     await users.create_user(
                         p.user, roles=p.roles, default_role=p.default_role or "",
                         password=None, must_change_password=True,
