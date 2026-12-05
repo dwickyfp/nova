@@ -23,6 +23,7 @@ use nova_sql::plan::merge::{BoundMerge, MatchedAction, MergeBase, MergeTarget};
 use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 
 mod merge_authorization;
+mod merge_values;
 
 /// `owner` owns `t`; `writer` may insert into `t` and reads `src`;
 /// `analyst` reads `src` through a row filter and a mask, may insert into
@@ -233,6 +234,17 @@ fn src() -> Arc<MemTable> {
     Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap())
 }
 
+/// `t` as a query reads it. Its rows live in the hook, not here.
+fn t_read() -> Arc<MemTable> {
+    let schema = Arc::new(Schema::new(
+        t_columns()
+            .into_iter()
+            .map(|c| Field::new(c.name, c.data_type, c.nullable))
+            .collect::<Vec<_>>(),
+    ));
+    Arc::new(MemTable::try_new(schema, vec![vec![]]).unwrap())
+}
+
 /// Runs `sqls` in order as `role` in one session; returns the last one's
 /// rows, `|`-joined, with whether its schema names an affected-row count.
 fn session_run(store: &Arc<Store>, role: &str, sqls: &[&str]) -> Result<(Vec<String>, bool)> {
@@ -247,6 +259,8 @@ fn session_run(store: &Arc<Store>, role: &str, sqls: &[&str]) -> Result<(Vec<Str
                 .unwrap();
             let mut s = NovaSession::new();
             s.context().register_table("src", src()).unwrap();
+            // `t` is read to plan MERGE's `UPDATE SET` values.
+            s.context().register_table("t", t_read()).unwrap();
             s.set_policy_provider(Arc::new(Grants));
             s.set_role(&role);
             s.set_table_write(store);
@@ -486,14 +500,15 @@ fn merge_binds_the_target_version_and_only_the_visible_source() {
         }
     );
     assert_eq!(request.keys, ["id"]);
-    assert_eq!(
-        request.matched,
-        Some(MatchedAction::Update(vec!["qty".into()]))
-    );
+    let Some(MatchedAction::Update(update)) = &request.matched else {
+        panic!("expected an update, got {:?}", request.matched)
+    };
+    assert_eq!(update.columns, ["qty"]);
     assert!(request.insert);
+    // The key and insert values, then the source column the update reads.
     let mut rows = format_rows(&request.source);
     rows.sort();
-    assert_eq!(rows, ["1|ana|NULL", "1|bo|NULL"]);
+    assert_eq!(rows, ["1|ana|NULL|NULL", "1|bo|NULL|NULL"]);
 }
 
 #[test]

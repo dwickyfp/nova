@@ -137,7 +137,7 @@ fn of_delete(d: &Delete) -> Result<RowStatement<'_>> {
 }
 
 /// `SET` with `DEFAULT`: `NULL` for a nullable column without a default.
-fn assigned_value(expr: &Expr, column: &InsertColumn) -> Result<Expr> {
+pub(super) fn assigned_value(expr: &Expr, column: &InsertColumn) -> Result<Expr> {
     let is_default = matches!(
         expr,
         Expr::Identifier(id) if id.quote_style.is_none() && id.value.eq_ignore_ascii_case("default")
@@ -242,16 +242,7 @@ fn over_target(
     if !scan.filters.is_empty() || scan.fetch.is_some() {
         return Err(unsupported(&format!("this {kind} target")));
     }
-    let subquery = projection.expr.iter().any(|e| {
-        e.exists(|e| {
-            Ok(matches!(
-                e,
-                DfExpr::ScalarSubquery(_) | DfExpr::Exists(_) | DfExpr::InSubquery(_)
-            ))
-        })
-        .unwrap_or(true)
-    });
-    if subquery {
+    if projection.expr.iter().any(has_subquery) {
         return Err(unsupported(&format!("a subquery in {kind}")));
     }
     Ok((
@@ -261,8 +252,19 @@ fn over_target(
     ))
 }
 
+/// Whether `expr` reads a subquery.
+pub(super) fn has_subquery(expr: &DfExpr) -> bool {
+    expr.exists(|e| {
+        Ok(matches!(
+            e,
+            DfExpr::ScalarSubquery(_) | DfExpr::Exists(_) | DfExpr::InSubquery(_)
+        ))
+    })
+    .unwrap_or(true)
+}
+
 /// Whether `expr` calls a function whose result can change between calls.
-fn volatile(expr: &DfExpr) -> bool {
+pub(super) fn volatile(expr: &DfExpr) -> bool {
     expr.exists(|e| {
         Ok(matches!(
             e,
@@ -275,13 +277,26 @@ fn volatile(expr: &DfExpr) -> bool {
 
 /// Evaluates bound expressions over a batch of target rows.
 #[derive(Debug)]
-struct Evaluator {
+pub(super) struct Evaluator {
     /// The columns the expressions read, by name, in the order they read them.
-    input: SchemaRef,
+    pub(super) input: SchemaRef,
     exprs: Vec<Arc<dyn PhysicalExpr>>,
 }
 
 impl Evaluator {
+    /// The expressions' values over `input`, whose columns are
+    /// [`Self::input`]'s by position.
+    pub(super) fn over(&self, input: &RecordBatch) -> Result<Vec<ArrayRef>> {
+        self.exprs
+            .iter()
+            .map(|e| {
+                e.evaluate(input)
+                    .and_then(|v| v.into_array(input.num_rows()))
+                    .map_err(engine_error)
+            })
+            .collect()
+    }
+
     fn evaluate(&self, batch: &RecordBatch) -> Result<Vec<ArrayRef>> {
         let columns = self
             .input
@@ -302,14 +317,7 @@ impl Evaluator {
                 "the target's columns changed since the statement was bound",
             )
         })?;
-        self.exprs
-            .iter()
-            .map(|e| {
-                e.evaluate(&input)
-                    .and_then(|v| v.into_array(input.num_rows()))
-                    .map_err(engine_error)
-            })
-            .collect()
+        self.over(&input)
     }
 }
 
@@ -562,7 +570,7 @@ impl NovaSession {
 
     /// Type-checks, simplifies (`CURRENT_TIMESTAMP` is fixed for the
     /// statement) and compiles `exprs` over the target's columns.
-    fn evaluator(&self, exprs: Vec<DfExpr>, read: &Arc<DFSchema>) -> Result<Evaluator> {
+    pub(super) fn evaluator(&self, exprs: Vec<DfExpr>, read: &Arc<DFSchema>) -> Result<Evaluator> {
         let state = self.ctx.state();
         let simplifier = ExprSimplifier::new(
             SimplifyContext::builder()

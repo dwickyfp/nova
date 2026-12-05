@@ -94,8 +94,16 @@ rows and target UUID, schema and snapshot to the Iceberg writer. The session
 suite covers projection under a mask and filter, per-action authorization and
 refusals. The gateway catalog-stack test exercises Flight affected-row counts,
 a historical source, duplicate matches, snapshot counts and unchanged rows
-after refusal. Conditional actions, general predicates, omitted/default values,
-`ALL BY NAME`, consuming streams and explicit write transactions remain open.
+after refusal. `UPDATE SET` values are expressions over the matched target
+row and its source row (target and source columns, scalar functions,
+`DEFAULT`), which the writer evaluates on the rows it matches. The session
+suite (`dml/merge_values.rs`, `row_change.rs`) covers such values, NOT NULL,
+casts, subquery and volatile refusals; the writer stack test covers a computed
+update with a wider source; `binary.rs` covers an expression and a failing
+cast through Flight, and `binary/transaction_rows.rs` restores
+`SET qty = s.qty + 1` inside `BEGIN`. Conditional actions, general
+predicates, omitted INSERT values, `ALL BY NAME` and consuming streams remain
+open.
 
 The session also binds single-table `UPDATE` and `DELETE` (no `FROM`, `USING`
 or subqueries) as row functions over the bound table version, with the same

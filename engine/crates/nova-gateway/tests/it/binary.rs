@@ -3087,7 +3087,7 @@ mod iceberg_stack {
         );
 
         let merge = format!(
-            "merge into {dst} d using (select id, region, qty + cast(1000 as int) as qty from {src}) s on d.id = s.id when matched then update set qty = s.qty {insert}"
+            "merge into {dst} d using (select id, region, qty + cast(1000 as int) as qty from {src}) s on d.id = s.id when matched then update set qty = coalesce(s.qty, d.qty) {insert}"
         );
         let mut prepared = cy.prepare(merge, None).await.unwrap();
         assert_eq!(prepared.execute_update().await.unwrap(), 10);
@@ -3101,6 +3101,13 @@ mod iceberg_stack {
             .await,
             Ok(vec!["8|1008".into(), "9|1009".into()])
         );
+        // A value that fails as the writer applies it is the client's error,
+        // and nothing is committed.
+        let bad_value = format!(
+            "merge into {dst} d using {src} s on d.id = s.id when matched then update set qty = cast(s.region as int)"
+        );
+        assert_eq!(nova_code(&mut cy, &bad_value).await, "NOVA_INVALID_CAST");
+        assert_eq!(snapshots().await, 8);
         let noop = format!("merge into {dst} d using {src} s on d.id = s.id {insert}");
         assert_eq!(cy.execute_update(noop, None).await.unwrap(), 0);
         let rows_before = query(&mut cy, &all).await.unwrap();

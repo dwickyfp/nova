@@ -10,7 +10,7 @@
 //!   the statement inserts) and its target row is untouched.
 //! - A target row matched by more than one source row is a cardinality
 //!   violation ([`MERGE_CARDINALITY`]); the transaction is aborted. Duplicate
-//!   source keys that match no target row are inserted as they are.
+//!   source keys that match no target row are each inserted.
 //! - A source row that matches several target rows updates (or deletes) each
 //!   of them.
 //! - Without a WHEN MATCHED clause, matched target rows are not rewritten.
@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 
 use datafusion::arrow::array::{Array, ArrayRef, BooleanArray, UInt32Array};
 use datafusion::arrow::compute::{cast, concat_batches, take_record_batch};
-use datafusion::arrow::datatypes::DataType;
+use datafusion::arrow::datatypes::{DataType, SchemaRef};
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::arrow::row::{OwnedRow, RowConverter, Rows, SortField};
 use iceberg::{Error, ErrorKind, Result};
@@ -51,7 +51,8 @@ pub struct Merge {
     pub on: Vec<String>,
     pub source: Vec<RecordBatch>,
     pub when_matched: Option<WhenMatched>,
-    /// `WHEN NOT MATCHED THEN INSERT` (the source row as it is).
+    /// `WHEN NOT MATCHED THEN INSERT`: the source row's columns named for
+    /// the target's, cast to its types. Other source columns are not written.
     pub insert_not_matched: bool,
     pub merge_on_read: bool,
 }
@@ -72,6 +73,21 @@ pub fn set_from_source(columns: &[&str]) -> MergeUpdate {
         }
         RecordBatch::try_new(schema, cols).map_err(err)
     })
+}
+
+/// `rows`' columns named for `target`'s, in its order and types.
+fn as_target_rows(rows: &RecordBatch, target: &SchemaRef) -> Result<RecordBatch> {
+    let columns = target
+        .fields()
+        .iter()
+        .map(|f| {
+            let c = rows
+                .column_by_name(f.name())
+                .ok_or_else(|| err(format!("source has no column '{}'", f.name())))?;
+            cast(c, f.data_type()).map_err(err)
+        })
+        .collect::<Result<Vec<ArrayRef>>>()?;
+    RecordBatch::try_new(target.clone(), columns).map_err(err)
 }
 
 struct Keys {
@@ -285,9 +301,8 @@ async fn merge_with_base(
             let idx: Vec<u32> = (0..state.source.num_rows() as u32)
                 .filter(|i| !matched.source_indices.contains(i))
                 .collect();
-            Ok(vec![
-                take_record_batch(&state.source, &UInt32Array::from(idx)).map_err(err)?,
-            ])
+            let rows = take_record_batch(&state.source, &UInt32Array::from(idx)).map_err(err)?;
+            Ok(vec![as_target_rows(&rows, &target_schema)?])
         }))
     } else {
         None
