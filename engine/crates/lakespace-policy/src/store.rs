@@ -482,8 +482,8 @@ impl Governance {
             | Object::Task((d, s, _))
             | Object::DynamicTable((d, s, _))
             | Object::Stage((d, s, _))
-            | Object::Function((d, s, _)) => (d, s),
-            Object::Pipe((d, s, _)) => (d, s),
+            | Object::Function((d, s, _))
+            | Object::Pipe((d, s, _)) => (d, s),
             _ => return false,
         };
         let usage = self.has_privilege(role, "USAGE", &Object::Database(d.clone()))
@@ -495,8 +495,8 @@ impl Governance {
                     | "CREATE DYNAMIC TABLE"
                     | "CREATE MODEL"
                     | "CREATE STAGE"
-                    | "CREATE FUNCTION",
-                    "CREATE PIPE",
+                    | "CREATE FUNCTION"
+                    | "CREATE PIPE",
                     Object::Schema(..),
                 ) => {
                     self.has_privilege(role, privilege, object)
