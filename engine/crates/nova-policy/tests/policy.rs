@@ -1212,3 +1212,68 @@ fn migrated_create_table_carries_create_model_and_reading_does_not() {
     assert!(!policy.may_ddl("analyst", "CREATE MODEL", &schema));
     assert!(!policy.may_ddl("analyst", "CREATE", &schema));
 }
+
+/// Connections are account-level (grammar/governance.md §2, NSQL-DDL-021):
+/// `CREATE CONNECTION` is granted on the account, `USAGE` on a connection,
+/// and its ownership covers using, altering and dropping it. None of them
+/// needs a database or schema.
+#[test]
+fn connections_are_governed_on_the_account() {
+    let script = "
+        CREATE ROLE admin;
+        CREATE ROLE user_role;
+        CREATE ROLE heir;
+        CREATE ROLE owner;
+        GRANT CREATE CONNECTION ON ACCOUNT TO ROLE admin;
+        GRANT USAGE ON CONNECTION shared TO ROLE user_role;
+        GRANT ROLE user_role TO ROLE heir;
+        GRANT OWNERSHIP ON CONNECTION shared TO ROLE owner;";
+    let g = Governance::load(script).unwrap();
+    let shared = Object::Connection("shared".into());
+    let other = Object::Connection("other".into());
+    assert!(g.may_ddl("admin", "CREATE CONNECTION", &Object::Account));
+    assert!(!g.may_ddl("user_role", "CREATE CONNECTION", &Object::Account));
+    assert!(g.may_ddl("user_role", "USAGE", &shared));
+    assert!(g.may_ddl("heir", "USAGE", &shared), "inherited");
+    assert!(!g.may_ddl("user_role", "USAGE", &other));
+    assert!(
+        !g.may_ddl("user_role", "DROP", &shared),
+        "usage is not ownership"
+    );
+    assert!(
+        !g.may_ddl("admin", "USAGE", &shared),
+        "creating is not using"
+    );
+    for privilege in ["USAGE", "ALTER", "DROP", "OWNERSHIP"] {
+        assert!(g.may_ddl("owner", privilege, &shared), "{privilege}");
+    }
+    assert!(!g.may_ddl("owner", "SELECT", &shared));
+    // The provider asks the same question.
+    let policy = block_on(async { compiled(script).await.unwrap() });
+    use nova_sql::plan::policy::{Privilege, Securable};
+    assert!(
+        policy
+            .may("admin", Privilege::CreateConnection, &Securable::Account)
+            .unwrap()
+    );
+    assert!(
+        policy
+            .may(
+                "heir",
+                Privilege::Usage,
+                &Securable::Connection("shared".into())
+            )
+            .unwrap()
+    );
+    assert!(
+        !policy
+            .may(
+                "admin",
+                Privilege::Usage,
+                &Securable::Connection("shared".into())
+            )
+            .unwrap()
+    );
+    // A connection name has one part.
+    assert!(Governance::load("CREATE ROLE r; GRANT USAGE ON CONNECTION a.b TO ROLE r;").is_err());
+}

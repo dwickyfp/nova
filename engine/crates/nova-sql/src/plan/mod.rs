@@ -16,6 +16,7 @@
 //! Nova's. The conformance tests in `tests/it/planner.rs` check the results.
 
 mod asof;
+pub mod connections;
 mod context;
 mod datetime;
 pub mod ddl;
@@ -141,6 +142,8 @@ pub struct NovaSession {
     table_ddl: Option<Arc<dyn ddl::TableDdl>>,
     table_write: Option<Arc<dyn dml::TableWrite>>,
     table_maintenance: Option<Arc<dyn maintenance::TableMaintenance>>,
+    /// Keeps the account's connections.
+    connections: Option<Arc<dyn connections::ConnectionCatalog>>,
     queries: Option<Arc<dyn queries::QueryInspector>>,
     /// The latest statement's notice, if it left one.
     notice: std::sync::Mutex<Option<String>>,
@@ -225,6 +228,7 @@ impl NovaSession {
             table_ddl: None,
             table_write: None,
             table_maintenance: None,
+            connections: None,
             queries: None,
             notice: std::sync::Mutex::new(None),
         }
@@ -324,6 +328,12 @@ impl NovaSession {
     /// `LAKESPACE_FEATURE_UNSUPPORTED`.
     pub fn set_table_maintenance(&mut self, m: Arc<dyn maintenance::TableMaintenance>) {
         self.table_maintenance = Some(m);
+    }
+
+    /// Serves `CREATE`, `ALTER`, `DROP`, `SHOW` and `DESCRIBE CONNECTION`.
+    /// Without it, they are `LAKESPACE_FEATURE_UNSUPPORTED`.
+    pub fn set_connections(&mut self, catalog: Arc<dyn connections::ConnectionCatalog>) {
+        self.connections = Some(catalog);
     }
 
     /// Serves `SHOW QUERIES`, `DESCRIBE QUERY` and `CANCEL QUERY`. Without
@@ -1230,6 +1240,38 @@ impl NovaSession {
                     stream: Box::pin(futures::stream::iter([Ok(batch)])),
                 })
             }
+            Statement::Show(show) if show.kind == ["CONNECTIONS"] => {
+                let batch = self
+                    .show_connections(show)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
+            Statement::Describe(Describe::Object(crate::ast::ObjectKind::Connection, name)) => {
+                let batch = self
+                    .describe_connection(name)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
+            Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::Connection { .. }) => {
+                self.create_connection(c)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Drop(d) if d.kind == crate::ast::ObjectKind::Connection => {
+                self.drop_connection(d)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Alter(a) if a.kind == crate::ast::ObjectKind::Connection => {
+                self.alter_connection(a)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
             Statement::Show(show) if show.kind == ["STREAMS"] => {
                 let batch = self
                     .show_streams(show)
@@ -1757,6 +1799,7 @@ impl NovaSession {
                 | policy::Privilege::CreateTask
                 | policy::Privilege::CreateDynamicTable
                 | policy::Privilege::CreateModel
+                | policy::Privilege::CreateConnection
         );
         if provider.may(role, privilege, object)?
             || (!creating && provider.may(role, policy::Privilege::Ownership, object)?)

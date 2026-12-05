@@ -326,6 +326,8 @@ pub struct PrivilegeConfig {
 pub enum PrivilegeKind {
     Task,
     DynamicTable,
+    /// An account-level connection, named with one part.
+    Connection,
 }
 
 /// Read access to one table, with its policies as SQL expressions over the
@@ -545,7 +547,9 @@ impl GatewayConfig {
                     p.on.split('.')
                         .next()
                         .is_some_and(|d| databases.contains(d));
-                let fits = if p.kind.is_some() {
+                let fits = if p.kind == Some(PrivilegeKind::Connection) {
+                    matches!(p.privilege.as_str(), "usage" | "ownership") && parts == 1
+                } else if p.kind.is_some() {
                     (matches!(p.privilege.as_str(), "operate" | "monitor" | "ownership")
                         || (p.kind == Some(PrivilegeKind::DynamicTable) && p.privilege == "select"))
                         && parts == 3
@@ -562,6 +566,7 @@ impl GatewayConfig {
                                         t.rsplit_once('.').is_some_and(|(s, _)| s == p.on)
                                     }))
                         }
+                        "create connection" => p.on == "account",
                         "create" => (parts == 1 || parts == 2) && in_database,
                         "drop" | "ownership" => {
                             (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))

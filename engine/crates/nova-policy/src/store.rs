@@ -40,6 +40,10 @@ pub enum Object {
     Table(TableName),
     Task(TableName),
     DynamicTable(TableName),
+    /// The account, for `CREATE CONNECTION` (grammar/governance.md §2).
+    Account,
+    /// An account-level connection.
+    Connection(String),
     /// `ALL TABLES IN SCHEMA` or `FUTURE TABLES IN SCHEMA`: every table of the
     /// schema, whenever it was created, as a Ranger table wildcard is.
     TablesIn(String, String),
@@ -412,6 +416,21 @@ impl Governance {
     /// and `DELETE` are asked on a table and need that privilege on it or on
     /// all tables of its schema, or its ownership. Anything else is refused.
     pub fn may_ddl(&self, role: &str, privilege: &str, object: &Object) -> bool {
+        // Account-level objects: no database or schema to use.
+        match (privilege, object) {
+            ("CREATE CONNECTION", Object::Account) => {
+                return self.has_privilege(role, privilege, object);
+            }
+            ("USAGE", Object::Connection(_)) => {
+                return self.has_privilege(role, privilege, object)
+                    || self.has_privilege(role, OWNERSHIP, object);
+            }
+            ("ALTER" | "DROP" | OWNERSHIP, Object::Connection(_)) => {
+                return self.has_privilege(role, OWNERSHIP, object);
+            }
+            (_, Object::Account | Object::Connection(_)) => return false,
+            _ => {}
+        }
         let (d, s) = match object {
             Object::Schema(d, s) => (d, s),
             Object::Table((d, s, _))
@@ -501,6 +520,13 @@ fn object(target: &GrantTarget) -> Result<Object> {
             Ok(Object::DynamicTable(full_table(name)?))
         }
         GrantTarget::Object(ObjectKind::Task, name) => Ok(Object::Task(full_table(name)?)),
+        GrantTarget::Object(ObjectKind::Connection, name) => match parts(name)?.as_slice() {
+            [c] => Ok(Object::Connection(c.clone())),
+            _ => Err(refused(format!(
+                "connection name {name} has more than one part"
+            ))),
+        },
+        GrantTarget::Account => Ok(Object::Account),
         GrantTarget::Object(ObjectKind::Table | ObjectKind::View, name) => {
             Ok(Object::Table(full_table(name)?))
         }
@@ -513,7 +539,8 @@ fn object(target: &GrantTarget) -> Result<Object> {
             Ok(Object::TablesIn(d, s))
         }
         _ => Err(refused(
-            "privileges are loaded on databases, schemas, tables, views and all tables in a schema",
+            "privileges are loaded on the account, databases, schemas, tables, views, \
+             connections and all tables in a schema",
         )),
     }
 }
