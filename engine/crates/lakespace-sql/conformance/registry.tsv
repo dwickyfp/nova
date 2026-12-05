@@ -150,11 +150,11 @@ NSQL-STRM-006	v1	pass	gateway:binary.rs	-
 NSQL-STRM-007	v1	pass	tests/it/frontend.rs	-
 NSQL-TASK-001	v1.x	pass	gateway:binary.rs	-
 NSQL-TASK-002	v1	pass	tests/it/schedule.rs	-
-NSQL-TASK-003	v1.x	pending	-	A-W4
+NSQL-TASK-003	v1.x	pass	gateway:binary.rs	-
 NSQL-TASK-004	v1	pass	gateway:binary.rs	-
 NSQL-TASK-005	v1.x	pass	gateway:binary.rs	-
 NSQL-TASK-006	v1.x	pass	gateway:binary.rs	-
-NSQL-TASK-007	v1.x	pending	-	A-W4
+NSQL-TASK-007	v1.x	pass	gateway:binary.rs	-
 NSQL-TASK-008	v1.x	pass	gateway:binary.rs	-
 NSQL-TASK-009	v1.x	pass	tests/it/frontend.rs	-
 NSQL-DT-001	v1.x	pass	../lakespace-gateway/tests/it/binary.rs	-
