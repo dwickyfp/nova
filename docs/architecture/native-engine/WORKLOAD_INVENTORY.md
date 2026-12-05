@@ -75,7 +75,7 @@ executor writes a `query` audit event. Direct engine connections do not.
 | Entry point | Engine path | In query history? |
 |---|---|---|
 | SQL worksheets (HTTP Query API) | `QueryService` → `sql_frontend` executor | Yes; `file_id` is set for a worksheet tab |
-| MySQL protocol clients (BI tools, JDBC, notebook `novaduck`) | `app/proxy/` → `QueryService` | Yes |
+| MySQL protocol clients (BI tools, JDBC, notebook `lakespace`) | `app/proxy/` → `QueryService` | Yes |
 | Studio assistant `query_execute` | `query_service.execute_statements` | Yes |
 | Dataviz datasets, charts and dashboards | `viz/dataset_service.py` and `viz/service.py` → `QueryService` | Yes |
 | Task runs, Streams, custom agent tools, admission refusals | `sql_frontend/execution/adapters.py`, `streams/sql.py`, `agents/tools/custom_tool.py`, `query/admission.py` | Yes |
@@ -107,7 +107,7 @@ at `9a6c5749`.
 | Governance | Ranger permissions, row filters and masks in the patched FE; one active role | `patches/starrocks/`, `integrations/ranger/` |
 | Operations | Resource groups, backup/restore snapshots, cluster monitor, compaction manager, storage volumes, query profiles, Java UDFs | `modules/resource_groups/`, `modules/backup/`, `modules/monitoring/`, `backend/java-udf` |
 | SQL generators | Dataviz compiler, semantic compiler, assistant tools, views, Autopilot; all emit StarRocks backtick SQL | `modules/viz/compiler.py`, `modules/agents/semantic/compiler.py` |
-| Clients | HTTP Query API, MySQL protocol proxy, notebook `novaduck` via the proxy | `modules/query/`, `app/proxy/`, `docker/notebook-runtime/` |
+| Clients | HTTP Query API, MySQL protocol proxy, notebook `lakespace` via the proxy | `modules/query/`, `app/proxy/`, `docker/notebook-runtime/` |
 
 ## Not required
 
