@@ -188,7 +188,6 @@ async def test_a_notebook_token_reads_through_the_gateway_over_tls(
 
     from app.core.config import settings
     from app.core.redis import session_store
-    from app.core.security import encrypt_password
     from app.modules.access_control import data_tokens
 
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
@@ -196,7 +195,8 @@ async def test_a_notebook_token_reads_through_the_gateway_over_tls(
     monkeypatch.setattr(settings, "NOTEBOOK_SANDBOX_NETWORKS", "127.0.0.0/8")
     try:
         session_id = await session_store.create(
-            "alice", encrypt_password("unused"), ["analyst"],
+            # On the gateway engine the web session holds no password (D3.3).
+            "alice", "", ["analyst"],
             default_role="analyst", active_role="analyst",
         )
         await redis.set(f"{data_tokens.NOTEBOOK.subject_key_prefix}rt-1", "live")
