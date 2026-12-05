@@ -40,6 +40,11 @@ What the engine serves today (`nova-sql` with `nova-gateway`):
 - Values are cast to the column types. A `NOT NULL` column with no value,
   or a `NULL` in one, fails with `NOVA_CONSTRAINT_VIOLATION` and nothing
   is committed. `DEFAULT` in `VALUES` writes `NULL`.
+- The writer checks every row it writes, for every statement and rewrite:
+  a `MAP` that repeats a key fails with `NOVA_CONSTRAINT_VIOLATION` naming
+  the column, never the value, and nothing is committed. (No Arrow map holds
+  a `NULL` key.) A row another engine wrote with such a map can be read but
+  not written again, so a rewrite of its file fails the same way.
 - The result is one row, `rows_inserted`; a Flight SQL update returns the
   same count. An `INSERT` into a change-tracked table is a change that its
   streams return.

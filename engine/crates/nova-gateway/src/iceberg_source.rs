@@ -3065,11 +3065,26 @@ impl IcebergSource {
 /// Rows an `INSERT` buffers before it writes them as data files.
 const INSERT_BUFFER_BYTES: usize = 64 << 20;
 
-/// A failed write: a commit whose outcome is unknown says so; a conflict
-/// the coordinator could not resolve is retryable; anything else is the
-/// store being unavailable. Never quotes paths or store details.
+/// A failed write: a value its column's type refuses is a constraint
+/// violation; a commit whose outcome is unknown says so; a conflict the
+/// coordinator could not resolve is retryable; anything else is the store
+/// being unavailable. Never quotes paths, store details or values.
 pub fn write_failed(e: &iceberg::Error) -> NovaError {
+    use nova_iceberg_write::values::INVALID_VALUE;
+    if let Some(rule) = e.message().strip_prefix(INVALID_VALUE) {
+        // Names the column and the rule, never the value.
+        return NovaError::new(
+            ErrorCode::ConstraintViolation,
+            rule.trim_start_matches(':').trim(),
+        );
+    }
     let text = e.to_string();
+    if text.contains(INVALID_VALUE) {
+        return NovaError::new(
+            ErrorCode::ConstraintViolation,
+            "a value does not fit its column's type",
+        );
+    }
     if text.contains(nova_iceberg_write::txn::OUTCOME_UNKNOWN) {
         return NovaError::new(
             ErrorCode::CommitOutcomeUnknown,
