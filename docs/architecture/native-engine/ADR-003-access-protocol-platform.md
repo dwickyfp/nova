@@ -43,7 +43,7 @@
 7. **Equivalence.** Before cutover, the policy engine has to produce the same decisions as Ranger with the patched FE on the governed test corpus (permissions, row filters, masks, roles and attributes). Any difference blocks cutover or needs a recorded decision.
 8. **Transition.** Ranger and the patched FE keep governing the StarRocks path until W5. No production path uses both decision points for the same object (ADR-001 Q8 still applies), and no Ranger-disabled bypass is added.
 
-Status: object ownership in the policy store (part of D1.1) is prepared in [POLICY_STORE.md](POLICY_STORE.md) (migration 0066). Roles, the role hierarchy and other privileges are still to come; nothing governs the product through this store before W5.
+Status: object ownership (migration 0066), roles and the role hierarchy (migration 0068) in the policy store (part of D1.1) are prepared in [POLICY_STORE.md](POLICY_STORE.md). Object privileges are still to come, keyed by engine object ID (decided 2026-12-05); nothing governs the product through this store before W5.
 
 ### D2: Protocols
 

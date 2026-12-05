@@ -1,14 +1,17 @@
-# Nova policy store: object ownership
+# Nova policy store: ownership, roles and the role hierarchy
 
 Status: **prepared, not active.** Ranger and the patched StarRocks FE keep
 governing the product until the W5 cutover (ADR-003 D1.8). Nothing in the
 product path reads this store yet.
 
 ADR-003 D1.1 puts roles, the role hierarchy and object privileges in Nova
-PostgreSQL (`nova_control.nova_meta`). Migration **0066** adds the first part:
-which role owns each engine object. Roles, the hierarchy and the other
-privileges come in a later migration. Until then, `nova-policy` answers them
-from a loaded governance script.
+PostgreSQL (`nova_control.nova_meta`). Migration **0066** adds which role owns
+each engine object, and migration **0068** adds the roles and the role
+hierarchy. Object privileges come in a later migration, keyed by the engine
+object ID as ownership is (decided 2026-12-05); `ALL` and `FUTURE TABLES IN
+SCHEMA` scopes and database privileges stay keyed by name. Until the engine
+reads this store, `nova-policy` answers roles and privileges from a loaded
+governance script.
 
 ## Tables and functions (0066)
 
@@ -25,6 +28,41 @@ transaction: `OWNERSHIP_GRANTED`, `OWNERSHIP_TRANSFERRED` (with the previous
 owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
 `reconcile`. Reverse with `rollback/0066_nova_policy_grants.sql`
 (`--revert 66`, see [PG_MIGRATIONS.md](../production-refactor/PG_MIGRATIONS.md)).
+
+## Roles and the role hierarchy (0068)
+
+| Object | Purpose |
+| --- | --- |
+| `nova_roles` | One row per role: the name (folded to lowercase, with the user store's rules), an optional comment, `built_in`, a row revision, who created and changed it and when. `accountadmin` is created by the migration as built in |
+| `nova_role_grants` | The hierarchy: `grantee_role` inherits the privileges of `granted_role` |
+| `create_role(role, comment)` | `created`, or `exists` when a role of that name (in any case) exists; `IF NOT EXISTS` is the caller's choice of whether that is an error |
+| `set_role_comment(role, comment, revision)` | Compare-and-swap on the row revision (`40001` when it changed); returns the new revision |
+| `drop_role(role, revision)` | Compare-and-swap on the row revision. Refused while a user holds the role (`nova_user_roles`) or it owns an engine object (`nova_object_ownership`), with `23503`. Its hierarchy edges are removed with it, each audited |
+| `grant_role_to_role(granted, grantee)` | `granted` or `already_granted`. A grant that makes a cycle is refused (`23514`) |
+| `revoke_role_from_role(granted, grantee)` | `revoked` or `not_granted` |
+| `policy_store_roles()` | Every role with what it inherits directly, its revision and the store revision the graph was read at |
+
+- **ACCOUNTADMIN.** It cannot be dropped or commented, and no role can be
+  revoked from it (`42501`, "protected role", as governance.md section 1
+  requires). Roles may be granted to it. Only an `ACCOUNTADMIN` actor grants
+  `accountadmin` to a role or revokes it from one.
+- **Serialised changes.** Every change takes one advisory lock first, so a
+  cycle check or a dependency check never races another change: two
+  opposite grants at once leave one edge and refuse the other.
+- **Revision and audit.** Every change bumps `nova_policy_revision` (0066) and
+  writes an `audit_log` event in the same transaction: `CREATE_ROLE`,
+  `ALTER_ROLE`, `DROP_ROLE`, `GRANT_ROLE` and `REVOKE_ROLE` (object type
+  `nova_role`; a hierarchy edge is recorded under its grantee).
+- **Callers.** Administrators (active role `accountadmin`, `securityadmin`,
+  `user_admin` or `security_admin`) on the web login change roles, through
+  the functions only: no login has a grant on the tables. The engine's policy
+  reader, the SERVICE actor `nova-policy` on the maintenance login, may call
+  `policy_store_roles()` and read the store revision, and nothing else, until
+  the engine gets its own login.
+- Reverse with `rollback/0068_nova_policy_roles.sql` (`--revert 68`). The
+  audit history and the store revision stay.
+- Tests: `backend/tests/integration/test_metadata_policy_roles.py` on PG17 in
+  CI's metadata job.
 
 ## Why object IDs, and why no shared transaction
 
@@ -113,4 +151,10 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
     deployment's bootstrap credentials.
   - The login then takes the reconciler grants from `nova_meta_maintenance`,
     and `EXECUTE` on `transfer_ownership` for `GRANT OWNERSHIP`.
-- **The rest of D1.1:** roles, the role hierarchy and object privileges.
+- **The rest of D1.1:** object privileges (by engine object ID, scopes and
+  databases by name), and the engine reading roles, the hierarchy and
+  privileges from this store instead of a governance script.
+- **User role grants against the role table.** `nova_user_roles` (0065) does
+  not reference `nova_roles` yet, so a user can be granted a role name the
+  store has no row for; the user import (D3.6) creates the roles first.
+  `drop_role` refuses a role a user still holds.
