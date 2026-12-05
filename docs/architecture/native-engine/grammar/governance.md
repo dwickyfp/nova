@@ -82,7 +82,7 @@ Privileges per kind:
 | `TASK`, `PIPE`, `DYNAMIC TABLE` | `OPERATE`, `MONITOR` |
 | `CONNECTION`, `MODEL` | `USAGE` |
 | `ROW ACCESS POLICY`, `MASKING POLICY` | `APPLY` |
-| `USER` | `IMPERSONATE`: the role may act as that user, which the task worker does to run a task as its owner ([IDENTITY_ASSERTION.md](../IDENTITY_ASSERTION.md)). Granted by name only: `ALL` and ownership do not apply to a user |
+| `USER` | `IMPERSONATE`: the role may act as that user, which the task worker does to run a task as its owner ([IDENTITY_ASSERTION.md](../IDENTITY_ASSERTION.md)). It is granted in the policy store (metadata 0070, [POLICY_STORE.md](../POLICY_STORE.md)), not in a governance script: a script that grants `IMPERSONATE`, `ALL` or `OWNERSHIP` on a user is refused |
 | `ACCOUNT` | `CREATE DATABASE`, `CREATE ROLE`, `CREATE USER`, `CREATE CONNECTION`, `MONITOR` |
 
 ## 3. Row access policy `[v1.x]`
