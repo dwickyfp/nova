@@ -15,14 +15,16 @@ page.on("console", (message) => {
 });
 await page.addInitScript(() => {
   document.addEventListener("securitypolicyviolation", (event) => {
-    console.error(`Refused to load: CSP ${event.violatedDirective} ${event.blockedURI}`);
+    console.error(
+      `Refused to load: CSP ${event.violatedDirective} ${event.blockedURI} at ${event.sourceFile}:${event.lineNumber}`,
+    );
   });
 });
 
 await page.goto(`${base}/workspaces/deep/link`, { waitUntil: "networkidle" });
-await page.waitForFunction(() => (document.getElementById("root")?.childElementCount ?? 0) > 0, null, {
-  timeout: 30_000,
-});
+// A locator wait, not waitForFunction: Playwright evaluates a waitForFunction
+// predicate as a string in the page, which this policy rightly refuses.
+await page.locator("#root > *").first().waitFor({ timeout: 30_000 });
 const config = await page.evaluate(() => window.__LAKESPACE_CONFIG__);
 if (config?.studioMapcnEnabled !== "false") throw new Error("the runtime config did not load");
 
