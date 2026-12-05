@@ -1,6 +1,6 @@
-# Nova user store (ADR-003 D3.1, D3.2)
+# LakeSpace user store (ADR-003 D3.1, D3.2)
 
-Status: active on the Nova engine. With `NOVA_ENGINE=nova`, HTTP sign-in,
+Status: active on the LakeSpace engine. With `NOVA_ENGINE=nova`, HTTP sign-in,
 role switch and password change go through this store and the gateway
 confirms each identity by assertion (see [Product sign-in](#product-sign-in)).
 StarRocks, the default engine until the W5 cutover, still authenticates users
@@ -16,7 +16,7 @@ Migration `backend/metadata_migrations/0065_nova_users.sql`, in
 | `nova_users` | User name, Argon2id password hash, `must_change_password`, `locked`, `failed_sign_ins`, the default role, a revision, and who changed the row and when |
 | `nova_user_roles` | One row per user and role, with who granted it and when |
 
-Role names are stored folded to lowercase, as Nova names roles (ADR-002 Q1,
+Role names are stored folded to lowercase, as LakeSpace names roles (ADR-002 Q1,
 `fold_role`). `all`, `none`, `default`, empty names, names with a comma and
 the user `root` are refused. At commit, a user's default role must be one of
 their roles (a deferred constraint trigger).
@@ -99,7 +99,7 @@ change their password, before anything is signed.
 
 ## Product sign-in
 
-`backend/app/modules/auth/service.py`, when the engine is Nova:
+`backend/app/modules/auth/service.py`, when the engine is LakeSpace:
 
 - **Sign-in** authenticates with `LakeSpaceSignIn`. A refused password and an
   unknown user read the same (401); a store outage is "sign-in unavailable"
@@ -130,18 +130,18 @@ change their password, before anything is signed.
 `backend/tests/unit/test_nova_sign_in.py` covers each refusal, and
 `backend/tests/integration/test_nova_sign_in_e2e.py` runs sign-in, the forced
 change, a role switch, the role list and a governed query against the store on PG17 and the
-`lakespace-gateway` binary in CI's "Nova gateway end to end" job.
+`lakespace-gateway` binary in CI's "LakeSpace gateway end to end" job.
 
 ## MySQL proxy sign-in
 
-`backend/app/proxy/engine_login.py`, when the engine is Nova. StarRocks no
+`backend/app/proxy/engine_login.py`, when the engine is LakeSpace. StarRocks no
 longer holds the password, so the relay in `backend/app/proxy/auth.py` has
 nothing to relay to; the proxy verifies the password with the same
 `LakeSpaceSignIn`, so lockout, audit and timing match the web sign-in.
 
 - The proxy accepts TLS connections only. Its certificate chain and key come
   from `PROXY_TLS_CERT_FILE` and `PROXY_TLS_KEY_FILE`; it does not start on
-  the Nova engine without them. A client that does not upgrade is refused
+  the LakeSpace engine without them. A client that does not upgrade is refused
   with error 3159 before it sends a credential.
 - The handshake offers `caching_sha2_password` and always asks for full
   authentication: its fast path compares against a cache of unsalted
@@ -203,7 +203,7 @@ nothing to relay to; the proxy verifies the password with the same
 `backend/tests/unit/test_proxy_engine_login.py` covers each refusal and the
 protocol exchanges. `backend/tests/integration/test_proxy_gateway_e2e.py`
 runs the mysql 8 CLI and MySQL Connector/J over TLS against the store on PG17
-through `nova_meta_proxy` and the `lakespace-gateway` binary in CI's "Nova gateway
+through `nova_meta_proxy` and the `lakespace-gateway` binary in CI's "LakeSpace gateway
 end to end" job, with a refused plaintext client, a wrong password, a
 disabled user, and a notebook token that reads until its runtime stops.
 `backend/tests/unit/test_proxy_token_tls_login.py` covers the token login's
@@ -254,7 +254,7 @@ python -m app.modules.auth.starrocks_import apply  --export users.json --actor N
 python -m app.modules.auth.starrocks_import verify --export users.json --actor NAME [...]
 ```
 
-**Export.** The export reads StarRocks only, as root, and no Nova metadata.
+**Export.** The export reads StarRocks only, as root, and no LakeSpace metadata.
 It reads `SHOW USERS` and the role edges (`sys.role_edges`). For each user's
 default roles it opens a root connection, runs `EXECUTE AS` that user and
 reads `CURRENT_ROLE()`. That gives the roles the user signs in with.
@@ -271,13 +271,13 @@ It is created with owner-only permissions.
 |---|---|---|
 | `reserved_user` | The user `root` | Skipped. The store refuses it |
 | `service_principal` | A service account: the configured task worker (`WORKER_IMPERSONATION_USER`) and stream writer (`STREAM_WRITER_USER`), or the names given with `--service-principal` | Skipped. W5 recreates it as a service principal through the run grant mechanism, not as a user (decision T3) |
-| `host_collision` | One name with several hosts | Held. Nova users have no host |
+| `host_collision` | One name with several hosts | Held. LakeSpace users have no host |
 | `host_dropped` | One host other than `%` | Info. The host is not kept |
 | `system_role_dropped` | A grant of `root`, `db_admin` or `cluster_admin` | Info. These roles administer StarRocks itself. Dropping one only narrows access |
 | `invalid_name`, `invalid_role` | A name the store refuses (`all`, `none`, `default`, a comma) | Held |
 | `no_role` | No role is left | Held |
 | `default_role_inferred` | No default role, and exactly one role | Info. That role is the default |
-| `default_role_ambiguous`, `default_role_missing` | Several default roles, or none among several roles | Held. Nova activates exactly one role, so an ambiguous default fails closed. `--default-roles` (a JSON object from user name to role) records the owner's choice |
+| `default_role_ambiguous`, `default_role_missing` | Several default roles, or none among several roles | Held. LakeSpace activates exactly one role, so an ambiguous default fails closed. `--default-roles` (a JSON object from user name to role) records the owner's choice |
 | `default_role_not_held` | The chosen default role is not granted | Held |
 
 Role names are folded to lowercase, as the store keeps them.

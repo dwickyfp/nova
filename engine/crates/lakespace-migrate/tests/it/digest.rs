@@ -141,3 +141,95 @@ fn nested_values_convert_whatever_their_field_names() {
     assert_eq!(got.data_type(), nova.data_type());
     assert_eq!(got.null_count(), 1);
 }
+
+#[test]
+fn json_converts_exactly_or_is_refused() {
+    use lakespace_migrate::digest::json_exact;
+    for exact in [
+        r#"{"a":1,"b":[true,null,"x"],"c":{"d":-2.5}}"#,
+        "1.10",
+        "0.1",
+        "-0",
+        "9223372036854775807",
+        "1e300",
+        r#""a string with \" and \\ and , : { }""#,
+        r#"{"a":{"k":1},"b":{"k":2}}"#,
+        "[]",
+        "null",
+    ] {
+        assert!(json_exact(exact), "{exact}");
+    }
+    for inexact in [
+        // More digits than a double keeps.
+        r#"{"n":3.141592653589793238}"#,
+        // An integer beyond 64 bits.
+        "[12345678901234567890123]",
+        "18446744073709551616",
+        // A repeated key, also when written with an escape.
+        r#"{"a":1,"a":2}"#,
+        r#"{"a":1,"a":2}"#,
+        // Not JSON.
+        "{",
+        "nope",
+    ] {
+        assert!(!json_exact(inexact), "{inexact}");
+    }
+}
+
+/// A `VARIANT` column reads JSON text, nested in an array too; SQL `NULL`
+/// stays `NULL`, and a document that does not convert exactly is refused.
+#[test]
+fn json_text_becomes_a_variant() {
+    use datafusion::arrow::array::{Array, ListArray};
+    use datafusion::arrow::datatypes::Int32Type;
+
+    let cols = vec![
+        column("doc", LakeSpaceType::Variant, true),
+        column(
+            "docs",
+            LakeSpaceType::Array(Box::new(LakeSpaceType::Variant)),
+            true,
+        ),
+    ];
+    let d = Digester::new(&cols).unwrap();
+    let text: ArrayRef = Arc::new(StringArray::from(vec![
+        Some(r#"{"a":1}"#),
+        None,
+        Some("null"),
+    ]));
+    let v = d.conform(0, &text).unwrap();
+    assert_eq!(
+        v.data_type(),
+        lakespace_sql::plan::types::arrow_field("doc", &LakeSpaceType::Variant).data_type()
+    );
+    // SQL NULL is null; a JSON null is a value.
+    assert_eq!((v.is_null(1), v.is_null(2)), (true, false));
+
+    let docs: ArrayRef = Arc::new(ListArray::from_iter_primitive::<Int32Type, _, _>(vec![
+        Some(vec![Some(1)]),
+    ]));
+    // Not text inside: another kind of type.
+    assert!(matches!(
+        d.conform(1, &docs),
+        Err(ColumnError::Incompatible { .. })
+    ));
+    let values: ArrayRef = Arc::new(StringArray::from(vec!["1", r#"{"b":[2]}"#]));
+    let list: ArrayRef = Arc::new(ListArray::new(
+        Arc::new(datafusion::arrow::datatypes::Field::new(
+            "item",
+            DataType::Utf8,
+            true,
+        )),
+        datafusion::arrow::buffer::OffsetBuffer::from_lengths([2]),
+        values,
+        None,
+    ));
+    let docs = d.conform(1, &list).unwrap();
+    assert_eq!(
+        docs.data_type(),
+        lakespace_sql::plan::types::arrow_field("docs", &cols[1].data_type).data_type()
+    );
+
+    let lossy: ArrayRef = Arc::new(StringArray::from(vec![r#"{"n":0.1000000000000000055511}"#]));
+    assert!(matches!(d.conform(0, &lossy), Err(ColumnError::Inexact)));
+}

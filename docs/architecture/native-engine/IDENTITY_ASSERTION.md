@@ -1,4 +1,4 @@
-# Identity assertion: Nova app to the Nova gateway
+# Identity assertion: LakeSpace app to the LakeSpace gateway
 
 Status: contract agreed with Lane A (2026-11-30) for
 [ADR-003](ADR-003-access-protocol-platform.md)
@@ -11,8 +11,8 @@ so both can be built and tested against the same rules.
 ## Why an assertion
 
 After cutover the engine no longer authenticates users with engine passwords
-(D3.3). The app has already signed the user in against the Nova user store and
-holds a Nova session: principal, assigned roles, exactly one active role and a
+(D3.3). The app has already signed the user in against the LakeSpace user store and
+holds a LakeSpace session: principal, assigned roles, exactly one active role and a
 security context version. The gateway needs that identity for each session it
 opens, without receiving the user's password. The app therefore signs a
 short-lived statement of the identity, and the gateway verifies it before it
@@ -45,11 +45,11 @@ Claims:
 |---|---|---|
 | `iss` | `lakespace-app` | Exact match |
 | `aud` | `lakespace-gateway` | Exact match |
-| `sub` | Principal: the Nova user name, or the service principal's name | Must exist and be enabled in the user store |
+| `sub` | Principal: the LakeSpace user name, or the service principal's name | Must exist and be enabled in the user store |
 | `kind` | `user` or `service` | A `service` assertion names its `purpose` |
-| `role` | The one active role, folded to lowercase as Nova stores role names (ADR-002 Q1) | Must be granted to `sub` now; never empty |
+| `role` | The one active role, folded to lowercase as LakeSpace stores role names (ADR-002 Q1) | Must be granted to `sub` now; never empty |
 | `scv` | Security context version, an integer ≥ 1 | Bound to the gateway session (see below) |
-| `sid` | The Nova session the identity comes from; for service work, the purpose and run | Opaque to the gateway; recorded in its audit |
+| `sid` | The LakeSpace session the identity comes from; for service work, the purpose and run | Opaque to the gateway; recorded in its audit |
 | `purpose` | Service principals only: `task_worker_impersonation`, `stream_writer`, … | One of the gateway's configured purposes |
 | `act` | `task_worker_impersonation` only: the task's owner, as `{"sub", "role", "task"}` (owner, the owner's role, task ID) | Present exactly on that purpose; only the `task_worker` service signs it. The owner is an enabled user who holds the role now, and the service's `role` holds `IMPERSONATE` on the owner |
 | `iat` | Issued at, seconds | Not in the future, allowing 5 seconds of clock skew |
@@ -71,7 +71,7 @@ an opaque bearer token. The session's `Principal` carries `user`, `role`,
 `kind`, `scv`, `sid` and `purpose` from the assertion. The bearer token stays
 opaque: `scv` lives on the server-side session and in audit records, never in
 the token. Basic sign-in (#316) stays for tests until W3 replaces it with the
-Nova user store.
+LakeSpace user store.
 
 The handshake is one exchange.
 1. The gateway checks the credentials in the request headers. A refusal
@@ -153,26 +153,26 @@ token.
 
 ## Security context version
 
-`scv` increases when a Nova session's identity changes; today that is a role
+`scv` increases when a LakeSpace session's identity changes; today that is a role
 switch (`SessionStore.set_active_role` in `backend/app/core/redis.py`). A
 gateway session is bound to the `scv` it was opened with:
 
-- The app opens a new gateway session, with a new assertion, when the Nova
+- The app opens a new gateway session, with a new assertion, when the LakeSpace
   session's `scv` changes, and closes the old one. It never reuses a gateway
   session across versions.
 - A session opened by assertion refuses `USE ROLE`. Its role is the
-  assertion's role; a role switch goes through Nova, which raises `scv` and
+  assertion's role; a role switch goes through LakeSpace, which raises `scv` and
   signs a new assertion for a new session. The gateway enforces this; a
   session opened by Basic sign-in (tests only) is not affected.
 - The gateway records `scv` on the session and returns it in its audit
-  records. It does not keep its own copy of the Nova session store.
+  records. It does not keep its own copy of the LakeSpace session store.
 - Revocation does not depend on `scv`: under D1 the policy engine checks the
   current grants on every statement, so a revoked role stops working at the
   next statement, whatever session it runs on.
 
 ## Keys
 
-- The signing key is an Ed25519 private key that only Nova's app processes
+- The signing key is an Ed25519 private key that only LakeSpace's app processes
   hold: the API, the MySQL proxy and the workers. It is resolved through the
   existing secret resolution. It never reaches notebooks, Python or MCP
   execution, sandboxes, logs, responses or the frontend.
@@ -188,7 +188,7 @@ gateway session is bound to the `scv` it was opened with:
   most 64 characters). The gateway's `assertion_keys` holds the public key in
   the same encoding. `configured_assertion_key()` in `assertion.py` loads them
   and fails closed, naming the setting but never its value, when either is
-  missing or malformed. Only the Nova engine reads them, so they are not
+  missing or malformed. Only the LakeSpace engine reads them, so they are not
   required while StarRocks is the engine; the deployment template gains them
   with the gateway service at the W5 cutover.
 - One way to make a pair, on the operator's machine, with OpenSSL 1.1.1 or
@@ -205,12 +205,12 @@ gateway session is bound to the `scv` it was opened with:
 | Caller | `kind` | `sub` and `role` | Gateway session lifetime |
 |---|---|---|---|
 | MySQL proxy (port 4406) | `user` | The signed-in client and its active role | One per client connection; closed when the connection closes |
-| API, Studio, Dataviz | `user` | The request's Nova session | Per request, or pooled by `(sub, role, scv, sid)` |
+| API, Studio, Dataviz | `user` | The request's LakeSpace session | Per request, or pooled by `(sub, role, scv, sid)` |
 | Notebook data tokens | `user` | The token's principal and role, through the proxy | As for the proxy |
 | Task worker impersonation | `service` | `sub` `task_worker` with its own role, `purpose` `task_worker_impersonation`, and `act` naming the task's owner, the owner's role and the task (decided 2026-12-05, option B: StarRocks' `EXECUTE AS` with `IMPERSONATE`) | One per task operation |
 | Stream writer | `service` | The stream writer account; `purpose` `stream_writer` | One per capture |
 
-The Engine Port is where the app builds assertions: a Nova implementation of
+The Engine Port is where the app builds assertions: a LakeSpace implementation of
 `connect_as_caller` and `connect_as_service_principal` signs one and opens the
 gateway session. No other code signs assertions. The signer is
 `backend/app/sql_frontend/engine/assertion.py`; it refuses to sign anything the
@@ -228,7 +228,7 @@ the Ranger role `ANALYST` is asserted as `analyst`, the name the migration
 gives it (decided 2026-12-01; no quoting, no case-preserving names).
 Its `connect_as_caller` signs for the caller's security context, passed as
 `identity` or taken from the actor bound to the request, and fails closed
-when there is none or it names another principal; Nova never receives the
+when there is none or it names another principal; LakeSpace never receives the
 caller's login password. `connect_as_service_principal` and
 `adopt_authenticated` are refused until the W5 cutover; the gateway already
 verifies the task worker's `act` assertion, and the app's task and stream
@@ -237,7 +237,7 @@ selects `NovaEngine`: the W2 end-to-end test
 (`backend/tests/integration/test_nova_gateway_e2e.py`) sets it inside the
 test and runs Studio's and Dataviz's query path against the `lakespace-gateway`
 binary.
-A password sign-in against the Nova user store reaches the same signer:
+A password sign-in against the LakeSpace user store reaches the same signer:
 `open_user_session` (`backend/app/modules/auth/user_store.py`) checks the
 signed-in user, the active role folded and among their stored roles, and no
 forced password change, then calls `open_nova_session`

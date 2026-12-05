@@ -1,7 +1,7 @@
 # Credential-safe metadata logging
 
 The local credential scan found the synthetic invalid-integer canary in a
-PostgreSQL ERROR message. Nova's API exception was already sanitized. Earlier
+PostgreSQL ERROR message. LakeSpace's API exception was already sanitized. Earlier
 provider-only scans did not include this marker; those results do not establish
 that the complete database log was free of credential-shaped values. The failed
 scan is retained in the AI configuration evidence.
@@ -17,7 +17,7 @@ are role defaults, so database background processes retain the operator's
 server policy. The privileged provisioning transaction uses the same policy
 before processing password verifiers.
 
-Ordinary metadata SQL errors are reported by Nova using a fixed category and
+Ordinary metadata SQL errors are reported by LakeSpace using a fixed category and
 validated SQLSTATE. No SQL text, bind value, driver diagnostic or exception
 traceback enters that log record. This loses PostgreSQL's detailed statement
 diagnostics for these accounts; monitoring must use the sanitized application

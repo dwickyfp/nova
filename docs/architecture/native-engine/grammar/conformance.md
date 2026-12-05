@@ -1,4 +1,4 @@
-# Nova SQL conformance test IDs
+# LakeSpace SQL conformance test IDs
 
 Each ID names one conformance case for the dialect in
 [ADR-002](../ADR-002-nova-sql-dialect.md). IDs are stable: a case can be
@@ -133,7 +133,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-EXPR-008 | v1 | `!=` is rejected with hint `<>`; chained comparisons are a syntax error |
 | NSQL-EXPR-009 | v1 | Integer division returns DECIMAL; division by zero is `LAKESPACE_DIVISION_BY_ZERO` |
 | NSQL-EXPR-010 | v1 | `IS [NOT] DISTINCT FROM` and `EQUAL_NULL` agree on NULL inputs |
-| NSQL-TYPE-001 | v1 | Each Nova type round-trips through an Iceberg v3 table and Arrow without loss |
+| NSQL-TYPE-001 | v1 | Each LakeSpace type round-trips through an Iceberg v3 table and Arrow without loss |
 | NSQL-TYPE-002 | v1 | `INT`, `BIGINT`, `SMALLINT` overflow is `LAKESPACE_NUMERIC_OUT_OF_RANGE`, never wraps |
 | NSQL-TYPE-003 | v1 | `SMALLINT` stored as Iceberg `int` rejects out-of-range writes |
 | NSQL-TYPE-004 | v1 | `DECIMAL` without precision and scale is a syntax error with a hint |
@@ -150,7 +150,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 
 NSQL-TYPE-009, and with it NSQL-TYPE-001, stay pending because iceberg-rust
 (the pinned revision and upstream main) cannot write variant columns to
-Parquet. Nova will write them through its own variant data-file path in
+Parquet. LakeSpace will write them through its own variant data-file path in
 `lakespace-iceberg-write`, checked against the Java oracle. StarRocks `JSON`
 migrates to `VARIANT` (owner decision), so NSQL-TYPE-009 blocks the W5
 cutover: migrated `JSON` columns need this write path.
@@ -320,7 +320,7 @@ These cases protect against the silent drops measured in
 |---|---|---|
 | NSQL-PARSE-001 | v1 | The parser corpus parses to the same AST and display on the pinned sqlparser |
 | NSQL-PARSE-002 | v1 | Lossy upstream cases (`CREATE OR ALTER`, `EXECUTE TASK`, generic `SHOW`) are intercepted by `LakeSpaceParser` |
-| NSQL-PARSE-003 | v1 | Round trip: display of a parsed Nova statement parses back to the same AST |
+| NSQL-PARSE-003 | v1 | Round trip: display of a parsed LakeSpace statement parses back to the same AST |
 | NSQL-PARSE-004 | v1 | Upgrading sqlparser re-runs the corpus and the validator inventory as a blocking gate |
 
 ## ERR: error format (LANG-006)

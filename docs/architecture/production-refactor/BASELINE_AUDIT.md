@@ -23,7 +23,7 @@ not a transactionally consistent export and must never authorize cutover.
 - Current Streams add CONFIG_STREAM_SOURCES, CONFIG_STREAM_DEFINITIONS and
   AUDIT_STREAM_SOURCE_COMMITS, absent from the supplied CSV. Source journal and
   lineage tables live beside user data so they can commit in the engine
-  transaction; they are not a second Nova control-plane database.
+  transaction; they are not a second LakeSpace control-plane database.
 - Dynamic f-string DDL resolves CONFIG_DATAVIZ_PUBLICATIONS and
   CONFIG_SEMANTIC_BI_DATASETS. ML `*_PK` names are migration helpers, not three
   additional live stores. Prefixes and docstring words are not table names.
@@ -51,7 +51,7 @@ leadership/transport uses Redis, while records live
 in StarRocks. These must move to the approved explicit workload owners.
 
 Preserve the existing SQL frontend and shared agent loop. Files and notebook
-revisions span object storage and metadata; Dataviz spans Superset and Nova;
+revisions span object storage and metadata; Dataviz spans Superset and LakeSpace;
 Ranger writes require FE propagation proof; Stream consumption requires engine
 commit evidence before cursor publication. PG transactions alone cannot make
 these external effects atomic.

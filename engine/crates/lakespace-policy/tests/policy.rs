@@ -1553,3 +1553,60 @@ fn acting_as_a_user_needs_impersonate_on_that_user() {
             .unwrap()
     );
 }
+
+/// Pipes have their own privileges: `CREATE PIPE` on the schema, `OPERATE`
+/// and `MONITOR` on the pipe, and its ownership for the rest; a task of the
+/// same name is another object (grammar/governance.md §2).
+#[test]
+fn pipes_are_governed_in_their_schema() {
+    let script = "
+        CREATE ROLE loader;
+        CREATE ROLE ops;
+        CREATE ROLE watcher;
+        GRANT USAGE ON DATABASE sales TO ROLE loader;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE loader;
+        GRANT CREATE PIPE ON SCHEMA sales.public TO ROLE loader;
+        GRANT OWNERSHIP ON PIPE sales.public.feed TO ROLE loader;
+        GRANT USAGE ON DATABASE sales TO ROLE ops;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE ops;
+        GRANT OPERATE ON PIPE sales.public.feed TO ROLE ops;
+        GRANT USAGE ON DATABASE sales TO ROLE watcher;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE watcher;
+        GRANT MONITOR ON PIPE sales.public.feed TO ROLE watcher;";
+    let g = Governance::load(script).unwrap();
+    let schema = Object::Schema("sales".into(), "public".into());
+    let feed = Object::Pipe(("sales".into(), "public".into(), "feed".into()));
+    assert!(g.may_ddl("loader", "CREATE PIPE", &schema));
+    assert!(!g.may_ddl("loader", "CREATE TASK", &schema));
+    assert!(!g.may_ddl("ops", "CREATE PIPE", &schema));
+    for privilege in ["OPERATE", "MONITOR", "ALTER", "DROP", "OWNERSHIP"] {
+        assert!(g.may_ddl("loader", privilege, &feed), "{privilege}");
+    }
+    assert!(g.may_ddl("ops", "OPERATE", &feed));
+    assert!(!g.may_ddl("ops", "DROP", &feed));
+    assert!(g.may_ddl("watcher", "MONITOR", &feed));
+    assert!(!g.may_ddl("watcher", "OPERATE", &feed));
+    assert!(!g.may_ddl(
+        "ops",
+        "OPERATE",
+        &Object::Task(("sales".into(), "public".into(), "feed".into()))
+    ));
+    let policy = block_on(async { compiled(script).await.unwrap() });
+    use datafusion::common::TableReference;
+    use lakespace_sql::plan::policy::{Privilege, Securable};
+    let pipe = Securable::Pipe(TableReference::full("sales", "public", "feed"));
+    assert!(policy.may("ops", Privilege::Operate, &pipe).unwrap());
+    assert!(!policy.may("watcher", Privilege::Operate, &pipe).unwrap());
+    assert!(
+        policy
+            .may(
+                "loader",
+                Privilege::CreatePipe,
+                &Securable::Schema {
+                    database: "sales".into(),
+                    schema: "public".into(),
+                },
+            )
+            .unwrap()
+    );
+}

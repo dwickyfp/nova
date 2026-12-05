@@ -13,7 +13,7 @@ Polaris on PostgreSQL, vended credentials and the PostgreSQL engine store.
 `write_gate.rs` and `write_partitioned.rs` also re-read every snapshot with
 Iceberg Java 1.12 as an oracle.
 
-The writer is a library. It is not wired into the Nova product path yet;
+The writer is a library. It is not wired into the LakeSpace product path yet;
 SQL entry comes with the gateway (Lane A).
 
 ## Handoff items
@@ -54,7 +54,7 @@ SQL entry comes with the gateway (Lane A).
 
 ## Recommended default write mode (later; nothing changes now)
 
-Based on the [write amplification record](M3_WRITE_AMPLIFICATION.md), Nova
+Based on the [write amplification record](M3_WRITE_AMPLIFICATION.md), LakeSpace
 should later default its tables to **v3 with merge-on-read** for UPDATE,
 DELETE and MERGE. The numbers behind that:
 

@@ -424,6 +424,8 @@ pub enum PrivilegeKind {
     Stage,
     /// A SQL function (`database.schema.function`): `usage` calls it.
     Function,
+    /// A pipe (`database.schema.pipe`): `operate`, `monitor`, `ownership`.
+    Pipe,
     /// A user, named with one part: `impersonate` lets the role act as it.
     User,
 }
@@ -708,6 +710,7 @@ impl GatewayConfig {
                         "create task"
                         | "create dynamic table"
                         | "create stage"
+                        | "create pipe"
                         | "create function" => parts == 2 && in_database,
                         // A model is stored by the LakeSpace app, not in the
                         // catalog: its schema is one the gateway serves.

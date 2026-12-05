@@ -39,6 +39,7 @@ pub mod materialized;
 pub mod merge;
 mod object;
 mod params;
+pub mod pipes;
 mod pivot;
 pub mod policy;
 pub mod progress;
@@ -659,7 +660,7 @@ impl LakeSpaceSession {
                     let show = view.show(&info.database);
                     Some(match view {
                         ObjectView::Streams => self.list_streams(&show).await?,
-                        ObjectView::Tasks => self.list_tasks(&show).await?,
+                        ObjectView::Tasks => self.list_tasks(&show, tasks::TaskKind::Task).await?,
                         ObjectView::DynamicTables => self.dynamic_rows(Some(&show), None).await?,
                     })
                 }
@@ -1368,16 +1369,23 @@ impl LakeSpaceSession {
                     .await?;
                 Ok(Output::Done)
             }
-            Statement::Show(show) if show.kind == ["TASKS"] => {
+            Statement::Show(show) if show.kind == ["TASKS"] || show.kind == ["PIPES"] => {
+                let kind = if show.kind == ["PIPES"] {
+                    tasks::TaskKind::Pipe
+                } else {
+                    tasks::TaskKind::Task
+                };
                 let batch = self
-                    .show_tasks(show)
+                    .show_tasks(show, kind)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
             }
-            Statement::Describe(Describe::Object(crate::ast::ObjectKind::Task, name)) => {
+            Statement::Describe(Describe::Object(kind, name))
+                if tasks::TaskKind::of(*kind).is_some() =>
+            {
                 let batch = self
-                    .describe_task(name)
+                    .describe_task(name, tasks::TaskKind::of(*kind).unwrap_or_default())
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
@@ -1476,13 +1484,19 @@ impl LakeSpaceSession {
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)
             }
-            Statement::Drop(d) if d.kind == crate::ast::ObjectKind::Task => {
+            Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::Pipe { .. }) => {
+                self.create_pipe(c)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Drop(d) if tasks::TaskKind::of(d.kind).is_some() => {
                 self.drop_task(d)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)
             }
-            Statement::Alter(a) if a.kind == crate::ast::ObjectKind::Task => {
+            Statement::Alter(a) if tasks::TaskKind::of(a.kind).is_some() => {
                 self.alter_task(a)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
@@ -1859,6 +1873,7 @@ impl LakeSpaceSession {
                 | policy::Privilege::CreateConnection
                 | policy::Privilege::CreateStage
                 | policy::Privilege::CreateFunction
+                | policy::Privilege::CreatePipe
         );
         if provider.may(role, privilege, object)?
             || (!creating && provider.may(role, policy::Privilege::Ownership, object)?)

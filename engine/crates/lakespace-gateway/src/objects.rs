@@ -17,6 +17,7 @@
 use std::time::{Duration, SystemTime};
 
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
+use lakespace_sql::plan::tasks::TaskKind;
 use tokio::sync::Mutex;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, IsolationLevel, Row, Transaction};
@@ -44,7 +45,10 @@ pub enum Kind {
     DynamicTable,
     /// A stage (migration `0027_stages.sql`).
     Stage,
-    /// A SQL function (migration `0029_functions.sql`).
+    /// A pipe: a task whose body is one `COPY INTO` (migration
+    /// `0029_pipes.sql`).
+    Pipe,
+    /// A SQL function (migration `0030_functions.sql`).
     Function,
 }
 
@@ -58,6 +62,7 @@ impl Kind {
             Kind::Task => "task",
             Kind::DynamicTable => "dynamic_table",
             Kind::Stage => "stage",
+            Kind::Pipe => "pipe",
             Kind::Function => "function",
         }
     }
@@ -71,6 +76,7 @@ impl Kind {
             "task" => Ok(Kind::Task),
             "dynamic_table" => Ok(Kind::DynamicTable),
             "stage" => Ok(Kind::Stage),
+            "pipe" => Ok(Kind::Pipe),
             "function" => Ok(Kind::Function),
             _ => Err(unreadable()),
         }
@@ -1708,7 +1714,10 @@ async fn insert(
             Some(columns.clone()),
             sources.clone(),
         ),
-        NewKind::Task(_) => (Kind::Task, None, None, None, vec![]),
+        NewKind::Task(task) => match task.kind {
+            TaskKind::Task => (Kind::Task, None, None, None, vec![]),
+            TaskKind::Pipe => (Kind::Pipe, None, None, None, vec![]),
+        },
         NewKind::DynamicTable(_) => (Kind::DynamicTable, None, None, None, vec![]),
         NewKind::Schema => (Kind::Schema, None, None, None, vec![]),
         NewKind::Stage(_) => (Kind::Stage, None, None, None, vec![]),

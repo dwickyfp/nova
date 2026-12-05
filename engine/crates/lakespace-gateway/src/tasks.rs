@@ -8,14 +8,14 @@ use futures::TryStreamExt;
 use lakespace_sql::ast::Statement;
 use lakespace_sql::error::{CommitOutcome, ErrorCode, LakeSpaceError, Result, Retry};
 use lakespace_sql::plan::policy::PolicyProvider;
-use lakespace_sql::plan::tasks::render_statement;
+use lakespace_sql::plan::tasks::{TaskKind, render_statement};
 use lakespace_sql::plan::{LakeSpaceSession, Output};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::assertion::{Kind, PrincipalStore};
 use crate::coordinator::Coordinator;
-use crate::objects::ObjectCatalog;
 use crate::objects::tasks::{RunOutcome, TaskRun};
+use crate::objects::{Kind as ObjectKind, ObjectCatalog};
 use crate::static_policy::Built;
 use crate::{Principal, SessionFactory, Sessions};
 
@@ -265,8 +265,15 @@ impl Runner {
             })?;
             let admission = session.pool.admit().await?;
             let mut nova = session.nova.lock().await;
-            nova.authorize_task_run(current_name(store, &run.task_id).await?)
-                .await?;
+            let (name, kind) = current_object(store, &run.task_id).await?;
+            nova.authorize_task_run(
+                name,
+                match kind {
+                    ObjectKind::Pipe => TaskKind::Pipe,
+                    _ => TaskKind::Task,
+                },
+            )
+            .await?;
             let statements = async {
                 let mut disjunction = false;
                 let mut conjunction = true;
@@ -339,6 +346,11 @@ impl Drop for SessionGuard<'_> {
 }
 
 async fn current_name(store: &ObjectCatalog, id: &str) -> Result<TableReference> {
+    Ok(current_object(store, id).await?.0)
+}
+
+/// The current name and kind of the live object `id`.
+async fn current_object(store: &ObjectCatalog, id: &str) -> Result<(TableReference, ObjectKind)> {
     let object = store
         .by_id(id)
         .await?
@@ -349,10 +361,9 @@ async fn current_name(store: &ObjectCatalog, id: &str) -> Result<TableReference>
                 "an object bound by the task was dropped",
             )
         })?;
-    Ok(TableReference::full(
-        object.name.database,
-        object.name.schema,
-        object.name.name,
+    Ok((
+        TableReference::full(object.name.database, object.name.schema, object.name.name),
+        object.kind,
     ))
 }
 

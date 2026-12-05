@@ -38,7 +38,7 @@ legacy MigrationRepository factory currently hardcodes a blank root password
 and also observes target engine backends. This path must be removed by the
 metadata/admin split; it cannot support a secured deployment unchanged. Source
 database connections are separate, explicitly configured user-data adapters,
-and are not Nova PG metadata connections.
+and are not LakeSpace PG metadata connections.
 
 User administration's raw factory is mixed: SHOW USERS/AUTHENTICATION/role
 edges remain engine observations, while last-login aggregation moves to PG

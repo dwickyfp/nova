@@ -36,7 +36,7 @@
 
 | Item | Verified | Open |
 |---|---|---|
-| M6-001 private network, RLS/CLS, storage scoping | Identity assertions, planner filters and masks, vended table-scoped credentials | Final private deployment; UDF sandbox |
+| M6-001 private network, RLS/CLS, storage scoping | Identity assertions, planner filters and masks, vended table-scoped credentials | Final private deployment ([W5 R12](W5_CUTOVER_PLAN.md): production Compose, with the FE served by its own nginx image, owner scope 2026-12-05); UDF sandbox |
 | M6-002 durable coordinator | Query records, instance fencing, interrupted writes never replayed (migration 0018) | Scheduler failover; external writer fencing |
 | M6-003 pools, quotas, cancellation | Admission, queue timeout, memory and spill caps, statement timeout, cancel by Flight, `CANCEL QUERY`, session close, disconnect | Cancel while a statement waits in the pool queue or plans (`CANCEL QUERY` sees only kept or streaming statements); no load evidence |
 | M6-004 observability | Prometheus on loopback, JSON audit, `SHOW QUERIES` | Trace export; operator dashboard |
@@ -53,7 +53,7 @@ against W1, which this audit reads as the C1 and M0 foundation.
 | Wave | Exit gate (ADR-003) | State | Evidence | Open |
 |---|---|---|---|---|
 | W1 | Foundation (C1, M0) | Met | Above | — |
-| W2 | Nova Engine Port implementation with identity assertions; first `SELECT` from Studio and Dataviz | Met for the gate as written | `backend/app/sql_frontend/engine/nova.py`, `gateway.py`, `assertion.py`; #364 end-to-end test | Proxy hop cost measurement (Lane C); prepared statements through the Python port (`nova.py` refuses bound parameters); 19 `B-W2` registry IDs |
+| W2 | LakeSpace Engine Port implementation with identity assertions; first `SELECT` from Studio and Dataviz | Met for the gate as written | `backend/app/sql_frontend/engine/nova.py`, `gateway.py`, `assertion.py`; #364 end-to-end test | Proxy hop cost measurement (Lane C); prepared statements through the Python port (`nova.py` refuses bound parameters); 19 `B-W2` registry IDs |
 | W3 | Policy engine, grants in PG, RLS/masking in the planner, audit, Ranger migration tool, user store, Flight SQL auth | Mostly built, not cut over | `lakespace-policy` (#374), policy equivalence (#381), [Ranger migration](RANGER_POLICY_MIGRATION.md), [user store](USER_STORE.md) (0065), [policy store](POLICY_STORE.md) (0066) ownership only | Roles, hierarchy and privileges in the PG policy store (D1.1); `member_role` translation waits on an owner decision; 17 `A-W3` and 13 `B-W3` registry IDs |
 | W4 | Workload pools, monitoring, HA on one host | Built for the single gateway | M6-002/003/004 above | Cancel in queue/planning; scheduler failover; 11 `A-W4` IDs |
 | W5 | User, policy and table migration, proxy on the gateway, StarRocks and Ranger removed | Not started as a cutover | User and policy tooling exist; the proxy client is Lane C | **Table migration tool (D4) is absent**; dedicated `nova_meta_engine` login; root `AGENTS.md` contract changes; signed benchmark |
@@ -101,7 +101,7 @@ ID to be named in the evidence file) before it can be `pass`:
 Genuinely unimplemented in SQL (`CHANGES`, TT-006/007 and VAL-007, has
 since been served): `CREATE DATABASE` (NAME-003), stages and `COPY INTO`
 (STG-001..007), connections and linked databases (DDL-020/021, DML-013
-half), the C-W2 governance statements in the Nova dialect, and several
+half), the C-W2 governance statements in the LakeSpace dialect, and several
 write-side type checks (TYPE-003, -010, -011).
 
 ## Draft #460
@@ -140,7 +140,7 @@ Estimates are engineering days for one agent, including tests and review.
 ## What Lane A takes next
 
 1. The D4 verifier, offline: it reads a StarRocks export (table DDL and
-   Parquet files) and a Nova Iceberg v3 table, maps every column exactly or
+   Parquet files) and a LakeSpace Iceberg v3 table, maps every column exactly or
    reports it, and compares row counts and an order-independent content
    checksum. It never runs StarRocks.
 2. Cancellation while a statement is queued or planning (M6-003).

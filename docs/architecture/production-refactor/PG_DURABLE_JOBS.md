@@ -26,7 +26,7 @@ archival must preserve the unique key and permanent receipt identity.
 Workers use their own workload login and a SERVICE actor for queue control.
 Forced RLS permits mutation only in that workload's queue. It does not give the
 worker permission to execute the caller's data operation. The participant adapter
-must revalidate the captured caller context through Nova's existing governed
+must revalidate the captured caller context through LakeSpace's existing governed
 execution path. A service credential must never replace a revoked caller.
 
 ## Claims and external effects

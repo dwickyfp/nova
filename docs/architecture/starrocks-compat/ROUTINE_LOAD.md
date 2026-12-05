@@ -1,4 +1,4 @@
-# Routine Load from Kafka in Nova (W8)
+# Routine Load from Kafka in LakeSpace (W8)
 
 Status: implemented on `feat/dataviz-native` (2026-11-16), metadata migration
 0057. Plan context: [PLAN.md](PLAN.md) W8; test services: [INFRA.md](INFRA.md).
@@ -6,7 +6,7 @@ Status: implemented on `feat/dataviz-native` (2026-11-16), metadata migration
 ## Problem
 
 StarRocks Routine Load is a job the engine keeps running in the background,
-long after the statement that created it. Three things made Nova refuse it:
+long after the statement that created it. Three things made LakeSpace refuse it:
 
 1. The job runs without the caller's sign-in, active role or security-context
    version. Ranger authorizes `CREATE ROUTINE LOAD` once, as the creator, and
@@ -22,22 +22,22 @@ long after the statement that created it. Three things made Nova refuse it:
 | Option | Why not chosen |
 | --- | --- |
 | Keep refusing; point to `CREATE TASK` polling | No streaming semantics, offsets or exactly-once commit. |
-| Nova worker consumes Kafka and inserts as the owner role's task account | A second consumer framework next to the engine's own; duplicates offset management and loses the engine's transactional commit. |
+| LakeSpace worker consumes Kafka and inserts as the owner role's task account | A second consumer framework next to the engine's own; duplicates offset management and loses the engine's transactional commit. |
 | Admin-only routine loads, no ownership record | Safe but blocks the main use (a team loading its own table); revocation still not enforced. |
-| **Engine job created as the caller, connection-scoped by Nova, recorded and reconciled by Nova** | Chosen. The engine keeps doing what it is good at; Nova adds identity, secrets and lifetime. |
+| **Engine job created as the caller, connection-scoped by LakeSpace, recorded and reconciled by LakeSpace** | Chosen. The engine keeps doing what it is good at; LakeSpace adds identity, secrets and lifetime. |
 
 ## Design
 
 ### Kafka connection
 
-A Kafka connection is a Nova connection of type `kafka`
+A Kafka connection is a LakeSpace connection of type `kafka`
 (`app/modules/catalog/sources/kafka.py`, a `CatalogSource` subclass that backs
 no catalog: `provides_catalog = False`).
 
 - Endpoint: `host:port[,host:port...][?security_protocol=...&sasl_mechanism=...]`,
   up to 32 brokers. Protocols `PLAINTEXT`, `SSL`, `SASL_PLAINTEXT`, `SASL_SSL`;
   mechanisms `PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`. No `user@`, no scheme.
-- With a SASL protocol the connection credential (Nova's existing encrypted
+- With a SASL protocol the connection credential (LakeSpace's existing encrypted
   `catalog_connection_credentials`, or a secret-store reference) is the SASL
   username and password. `PLAINTEXT` and `SSL` take no credential
   (`credential_source = none`).
@@ -108,14 +108,14 @@ verified on the pinned 4.1.4 image).
 
 ### Control
 
-- A job Nova manages is paused, resumed, altered or stopped only by its owner
+- A job LakeSpace manages is paused, resumed, altered or stopped only by its owner
   role or a security admin; others are refused (even if the engine would allow
   them because they can write the table).
 - `RESUME` re-runs the access checks for the **owner** (connection exists, the
   owner role is still allowed on it, the owner principal still holds the owner
   role, the owner role still may write the table). When the owner resumes, the
   recorded security-context version is renewed.
-- `RESUME` and `ALTER` of a job not created through Nova are refused; `PAUSE`
+- `RESUME` and `ALTER` of a job not created through LakeSpace are refused; `PAUSE`
   and `STOP` of such a job are left to the engine (it authorizes them as the
   caller), so existing jobs can always be stopped.
 
@@ -144,7 +144,7 @@ same checks pass.
   delete only by a bound USER actor in a security-admin role. Deleted with its
   connection.
 - `nova_meta.routine_load_jobs`: every signed-in USER actor reads which jobs
-  Nova manages (so a non-owner's statement is refused, not passed through);
+  LakeSpace manages (so a non-owner's statement is refused, not passed through);
   insert only as yourself for your active role; update only by the owner role
   or administrators; the reconciler (`nova-routine-load` SERVICE actor on the
   maintenance login) reads all and updates state columns. Row guard: identity
@@ -160,8 +160,8 @@ same checks pass.
   certificates or custom CA files.
 - Revocation takes effect at the next reconciler pass (about a minute); rows
   already loaded stay.
-- A job created directly on the engine outside Nova (not through the worksheet
-  or Nova's MySQL endpoint) is not reconciled.
+- A job created directly on the engine outside LakeSpace (not through the worksheet
+  or LakeSpace's MySQL endpoint) is not reconciled.
 - Single development host verified; no multi-instance reconciler fault test.
 
 ## Evidence

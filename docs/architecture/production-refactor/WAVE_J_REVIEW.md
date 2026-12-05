@@ -29,12 +29,12 @@ Modes have these meanings:
   and write only their `_PK` target.
 - `DDL`: bootstrap or schema change. Retire these runtime duties at cutover;
   the one-shot migrator becomes the schema owner.
-- `OBSERVE`: reads engine schema facts about Nova tables. It does not read
+- `OBSERVE`: reads engine schema facts about LakeSpace tables. It does not read
   control-row values and is retired or replaced with schema-epoch checks.
 - `DELEGATE`: context manager whose nested cursor operations are also listed.
 - `ADAPTER`: connection or generic executor; terminal consumers are classified
   separately. Mixed adapters cannot be switched wholesale to PG.
-- `ENGINE_OBSERVATION`: the corrected Explorer paths; no Nova target table.
+- `ENGINE_OBSERVATION`: the corrected Explorer paths; no LakeSpace target table.
 
 The four corrected Explorer calls use local variables containing queries of
 `information_schema.tables_config`, `views`, `materialized_views` and `pipes`.

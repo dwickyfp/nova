@@ -46,7 +46,7 @@ missing from a scan of direct method invocations. The inventory now records
 indirect candidates as well as their adapter bindings; a candidate still needs
 semantic review.
 
-These three repositories address Nova control tables only:
+These three repositories address LakeSpace control tables only:
 `AUDIT_STREAM_CLAIMS`, `CONFIG_STREAMS`,
 `AUDIT_STREAM_NAMESPACE_OPERATIONS`, `AUDIT_STREAM_CONSUMPTION_OPERATIONS` and
 `AUDIT_STREAM_CONSUMPTIONS`. Their immutable operation facts, claim digests,
@@ -79,11 +79,11 @@ reviewed individually. Their `_execute` wrappers are explicitly mixed adapters,
 not PG repository methods. Registry identity/column/partition reads and
 `StreamService._table_exists` stay in the engine observer. Registry creation of
 the source journal/lineage tables stays in restricted engine administration.
-Every other call in those two files addresses the named Nova control tables.
+Every other call in those two files addresses the named LakeSpace control tables.
 Stream SQL name resolution also reads control metadata only.
 
 `TargetCommitVerifier` reads `information_schema.loads` and `SHOW TRANSACTION`,
-not Nova control rows or target data. Preserve its exact database/table/label/
+not LakeSpace control rows or target data. Preserve its exact database/table/label/
 principal/load/transaction checks, refusal of ambiguous evidence and the
 distinction between COMMITTED and VISIBLE. Never treat CANCELLED alone or
 expired engine evidence as proof that an INSERT did not commit.

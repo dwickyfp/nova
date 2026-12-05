@@ -554,6 +554,10 @@ impl PolicyProvider for LakeSpacePolicy {
                 Some(name) => Object::Task(name),
                 None => return Ok(false),
             },
+            Securable::Pipe(pipe) => match full_name(pipe) {
+                Some(name) => Object::Pipe(name),
+                None => return Ok(false),
+            },
             Securable::Table(table) => match full_name(table) {
                 Some(name) => Object::Table(name),
                 None => return Ok(false),

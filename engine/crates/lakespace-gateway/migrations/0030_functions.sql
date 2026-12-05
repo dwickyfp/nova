@@ -12,7 +12,7 @@
 -- privileges of the schema).
 ALTER TABLE nova_engine.engine_objects DROP CONSTRAINT engine_objects_kind_check,
     ADD CONSTRAINT engine_objects_kind_check
-        CHECK (kind IN ('table','view','schema','stream','task','dynamic_table','stage','function'));
+        CHECK (kind IN ('table','view','schema','stream','task','dynamic_table','stage','pipe','function'));
 
 CREATE TABLE nova_engine.engine_functions (
     function_id     uuid    PRIMARY KEY

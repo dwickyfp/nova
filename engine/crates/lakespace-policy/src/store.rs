@@ -48,6 +48,8 @@ pub enum Object {
     Stage(TableName),
     /// A SQL function (grammar/ddl.md §10).
     Function(TableName),
+    /// A pipe (grammar/pipelines.md §3).
+    Pipe(TableName),
     /// `ALL TABLES IN SCHEMA` or `FUTURE TABLES IN SCHEMA`: every table of the
     /// schema, whenever it was created, as a Ranger table wildcard is.
     TablesIn(String, String),
@@ -435,7 +437,8 @@ impl Governance {
     /// all tables of its schema, or its ownership. `CREATE` asked on a
     /// database (`CREATE SCHEMA`) needs `USAGE` on the database and
     /// `CREATE SCHEMA` (or `ALL`) on it, or its ownership. `CREATE STAGE`
-    /// is asked on a schema; `USAGE`, `READ` and `WRITE` on a stage need
+    /// and `CREATE PIPE` are asked on a schema; `OPERATE` and `MONITOR` on a
+    /// pipe need that privilege or its ownership; `USAGE`, `READ` and `WRITE` on a stage need
     /// that privilege or its ownership. `CREATE FUNCTION` is asked on a
     /// schema; `USAGE` on a function (calling it) needs that privilege or
     /// its ownership. `IMPERSONATE` on a user needs
@@ -480,6 +483,7 @@ impl Governance {
             | Object::DynamicTable((d, s, _))
             | Object::Stage((d, s, _))
             | Object::Function((d, s, _)) => (d, s),
+            Object::Pipe((d, s, _)) => (d, s),
             _ => return false,
         };
         let usage = self.has_privilege(role, "USAGE", &Object::Database(d.clone()))
@@ -492,6 +496,7 @@ impl Governance {
                     | "CREATE MODEL"
                     | "CREATE STAGE"
                     | "CREATE FUNCTION",
+                    "CREATE PIPE",
                     Object::Schema(..),
                 ) => {
                     self.has_privilege(role, privilege, object)
@@ -515,13 +520,17 @@ impl Governance {
                 ("DROP" | OWNERSHIP, Object::Function(_)) => {
                     self.has_privilege(role, OWNERSHIP, object)
                 }
-                ("OPERATE" | "MONITOR", Object::Task(_) | Object::DynamicTable(_)) => {
+                (
+                    "OPERATE" | "MONITOR",
+                    Object::Task(_) | Object::Pipe(_) | Object::DynamicTable(_),
+                ) => {
                     self.has_privilege(role, privilege, object)
                         || self.has_privilege(role, OWNERSHIP, object)
                 }
-                ("ALTER" | "DROP" | OWNERSHIP, Object::Task(_) | Object::DynamicTable(_)) => {
-                    self.has_privilege(role, OWNERSHIP, object)
-                }
+                (
+                    "ALTER" | "DROP" | OWNERSHIP,
+                    Object::Task(_) | Object::Pipe(_) | Object::DynamicTable(_),
+                ) => self.has_privilege(role, OWNERSHIP, object),
                 ("CREATE", Object::Schema(..)) => {
                     self.has_privilege(role, "CREATE TABLE", object)
                         || self.has_privilege(role, OWNERSHIP, object)
@@ -590,6 +599,7 @@ fn object(target: &GrantTarget) -> Result<Object> {
         GrantTarget::Object(ObjectKind::Task, name) => Ok(Object::Task(full_table(name)?)),
         GrantTarget::Object(ObjectKind::Stage, name) => Ok(Object::Stage(full_table(name)?)),
         GrantTarget::Object(ObjectKind::Function, name) => Ok(Object::Function(full_table(name)?)),
+        GrantTarget::Object(ObjectKind::Pipe, name) => Ok(Object::Pipe(full_table(name)?)),
         GrantTarget::Object(ObjectKind::Connection, name) => match parts(name)?.as_slice() {
             [c] => Ok(Object::Connection(c.clone())),
             _ => Err(refused(format!(

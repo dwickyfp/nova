@@ -1,6 +1,6 @@
 # Pipes over stages (W3)
 
-StarRocks `CREATE PIPE` syntax and semantics, run by Nova. The engine never
+StarRocks `CREATE PIPE` syntax and semantics, run by LakeSpace. The engine never
 stores or runs a pipe: an engine pipe would run without the caller's sign-in
 and role and would keep storage credentials. Users and the user page:
 [Load files continuously with pipes](../../../frontend/src/features/docs/content/sql/12-pipes.md).
@@ -11,7 +11,7 @@ and role and would keep storage credentials. Users and the user page:
 | --- | --- |
 | SQL (Workspace, MySQL proxy, task scripts, HTTP `POST /query/execute`) | Pinned grammar rules `createPipeStatement`, `alterPipeStatement`, `dropPipeStatement`, `showPipeStatement`, `descPipeStatement` → `sql_frontend/pipes.py` (`PipeStatement`, `validate_pipe`, `PipePlanner`) → `NovaActionPlan("pipe", PipePayload)` → `FeatureAdapters.pipe_statement` → `modules/pipes/sql.py` → `modules/pipes/control.py` |
 | `information_schema.pipes` / `pipe_files` in a query | `FeatureAdapters.execute_engine` → `modules/pipes/sql.py:intercept` renders the caller's visible rows as a typed derived table and runs the caller's SQL over it on the engine |
-| HTTP Pipe API (`/api/v1/pipes`, pre-existing) | Unchanged; it issues the same SQL through `query_service`, so it now drives Nova pipes |
+| HTTP Pipe API (`/api/v1/pipes`, pre-existing) | Unchanged; it issues the same SQL through `query_service`, so it now drives LakeSpace pipes |
 | Database Explorer (`/explorer/databases/{db}`, pipe detail) | `explorer/repository.py:list_pipes/get_pipe_detail` → `modules/pipes/views.py:explorer_pipes` (caller's role) |
 | Worker | Scheduler plans the pipe's `pipe.load` task (interval = `POLL_INTERVAL`); `GraphRunWorker._execute_pipe` → `modules/pipes/runner.py` |
 | Native fallback | `analysis/validation.py:_native_pipe_execution` refuses every pipe statement that would reach the engine |
@@ -105,7 +105,7 @@ never contain them.
 - Unit: `tests/unit/test_nova_pipes.py` (statement forms, native refusal, validation,
   batching, labels, duplicate labels, lost outcome, split on bad file, revoked
   access, lease, credential absence, replaced file versions, cancelled labels) and
-  `tests/unit/test_pipes.py` (the HTTP Pipe API over Nova pipes).
+  `tests/unit/test_pipes.py` (the HTTP Pipe API over LakeSpace pipes).
 - PG17: `tests/integration/test_metadata_pipes.py` (RLS by role, column grants,
   CAS race, two workers one winner, stale lease refused, ledger transitions,
   drop, task-login suspension only) and `test_metadata_tasks.py` for the
@@ -119,7 +119,7 @@ never contain them.
 
 - S3-compatible stages only; at most 100,000 matching files per listing.
 - Pipes created natively in the engine before this change are not shown or
-  managed by Nova statements (Nova never created them; `CREATE PIPE` was refused).
+  managed by LakeSpace statements (LakeSpace never created them; `CREATE PIPE` was refused).
 - `ALTER PIPE ... RESUME IF SUSPENDED` is in the StarRocks docs but not in the
   pinned grammar.
 - Kick runs (create, resume, retry) are `schedule`-trigger graph runs created

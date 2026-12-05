@@ -19,6 +19,10 @@
 //!   lists tasks visible through `MONITOR` or `OPERATE`.
 //! - Graph predecessors and the finalizer root bind to stable task IDs.
 //!   The gateway validates and snapshots the graph before running it.
+//! - **Pipes.** A pipe ([`TaskKind::Pipe`], `super::pipes`) runs on the
+//!   same schedule and runner. `DROP`, `ALTER ... RESUME | SUSPEND`,
+//!   `SHOW` and `DESCRIBE` serve both kinds here, each in its own name
+//!   space of privileges: a pipe's are asked on the pipe.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -31,8 +35,8 @@ use datafusion::common::TableReference;
 use sqlparser::ast::ObjectName;
 
 use crate::ast::{
-    Alter, AlterAction, Connective, Create, CreateBody, Drop, Property, PropertyValue, Show,
-    TaskBody,
+    Alter, AlterAction, Connective, Create, CreateBody, Drop, ObjectKind, Property, PropertyValue,
+    Show, TaskBody,
 };
 use crate::error::{ErrorCode, LakeSpaceError, Result};
 
@@ -74,6 +78,42 @@ impl Overlap {
     }
 }
 
+/// What runs on the task schedule: a task, or a pipe (grammar/pipelines.md
+/// §3), which is a task whose body is one `COPY INTO`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TaskKind {
+    #[default]
+    Task,
+    Pipe,
+}
+
+impl TaskKind {
+    /// The kind's word in messages: `task` or `pipe`.
+    pub fn noun(self) -> &'static str {
+        match self {
+            TaskKind::Task => "task",
+            TaskKind::Pipe => "pipe",
+        }
+    }
+
+    /// The object privileges are asked on.
+    pub fn securable(self, name: TableReference) -> policy::Securable {
+        match self {
+            TaskKind::Task => policy::Securable::Task(name),
+            TaskKind::Pipe => policy::Securable::Pipe(name),
+        }
+    }
+
+    /// The kind of a statement's object kind, if it runs on the schedule.
+    pub(crate) fn of(kind: ObjectKind) -> Option<Self> {
+        match kind {
+            ObjectKind::Task => Some(TaskKind::Task),
+            ObjectKind::Pipe => Some(TaskKind::Pipe),
+            _ => None,
+        }
+    }
+}
+
 /// Whether a task's schedule runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskState {
@@ -93,6 +133,8 @@ impl TaskState {
 /// A task `CREATE TASK` defines, ready to record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewTask {
+    /// A task, or a pipe.
+    pub kind: TaskKind,
     /// The signed-in user the task runs as.
     pub owner_principal: String,
     pub service_purpose: Option<String>,
@@ -197,17 +239,17 @@ fn invalid(msg: impl Into<String>) -> LakeSpaceError {
     LakeSpaceError::new(ErrorCode::InvalidProperty, msg)
 }
 
-fn no_ddl(name: &TableReference) -> LakeSpaceError {
+pub(super) fn no_ddl(kind: TaskKind, name: &TableReference) -> LakeSpaceError {
     LakeSpaceError::new(
         ErrorCode::FeatureUnsupported,
-        format!("the database of task {name} does not take DDL"),
+        format!("the database of {} {name} does not take DDL", kind.noun()),
     )
 }
 
-fn not_found(name: &TableReference) -> LakeSpaceError {
+fn not_found(kind: TaskKind, name: &TableReference) -> LakeSpaceError {
     LakeSpaceError::new(
         ErrorCode::ObjectNotFound,
-        format!("task {name} does not exist"),
+        format!("{} {name} does not exist", kind.noun()),
     )
 }
 
@@ -291,11 +333,27 @@ fn relations(
 /// Resolves the stored names through their object IDs before execution.
 pub fn render_statement(sql: &str, current: &HashMap<String, TableReference>) -> Result<String> {
     let mut stmt = crate::LakeSpaceParser::default().parse_one(sql)?.statement;
-    let (target, query) = relations(&mut stmt)?;
     let mapped = current
         .iter()
         .map(|(name, table)| (name.clone(), super::views::object_name(table)))
         .collect::<HashMap<_, _>>();
+    // A pipe's load: its table and its stage.
+    if let crate::ast::Statement::Copy(copy) = &mut stmt
+        && let crate::ast::Copy::Load {
+            table,
+            from: crate::ast::CopySource::Stage(stage),
+            ..
+        } = copy.as_mut()
+    {
+        for name in [table, &mut stage.stage] {
+            *name = mapped
+                .get(&name.to_string())
+                .ok_or_else(not_found_binding)?
+                .clone();
+        }
+        return Ok(stmt.to_string());
+    }
+    let (target, query) = relations(&mut stmt)?;
     for name in super::views::table_names(query) {
         if !mapped.contains_key(&name.to_string()) {
             return Err(not_found_binding());
@@ -320,8 +378,8 @@ fn not_found_binding() -> LakeSpaceError {
 
 impl LakeSpaceSession {
     /// Revalidate the recorded role's ownership before admitting a background run.
-    pub async fn authorize_task_run(&self, task: TableReference) -> Result<()> {
-        self.authorize(policy::Privilege::Ownership, &policy::Securable::Task(task))
+    pub async fn authorize_task_run(&self, task: TableReference, kind: TaskKind) -> Result<()> {
+        self.authorize(policy::Privilege::Ownership, &kind.securable(task))
             .await
     }
 
@@ -335,9 +393,9 @@ impl LakeSpaceSession {
             &policy::Securable::Task(parent.clone()),
         )
         .await?;
-        self.task_id(&parent)
+        self.task_id(&parent, TaskKind::Task)
             .await?
-            .ok_or_else(|| not_found(&parent))
+            .ok_or_else(|| not_found(TaskKind::Task, &parent))
     }
 
     async fn graph_parents(
@@ -356,19 +414,23 @@ impl LakeSpaceSession {
         Ok(ids)
     }
 
-    async fn task_id(&self, name: &TableReference) -> Result<Option<String>> {
+    pub(super) async fn task_id(
+        &self,
+        name: &TableReference,
+        kind: TaskKind,
+    ) -> Result<Option<String>> {
         let Some(hook) = &self.table_ddl else {
             return Ok(None);
         };
         Ok(hook
-            .task_status(name.catalog().unwrap_or_default(), Some(name))
+            .task_status(name.catalog().unwrap_or_default(), Some(name), kind)
             .await?
             .pop()
             .map(|s| s.id))
     }
 
     /// The signed-in user and active role a new task runs as.
-    fn task_identity(&self) -> Result<(String, String)> {
+    pub(super) fn task_identity(&self) -> Result<(String, String)> {
         match (&self.user, &self.role) {
             (Some(u), Some(r)) => Ok((u.clone(), r.clone())),
             _ => Err(LakeSpaceError::new(
@@ -410,7 +472,10 @@ impl LakeSpaceSession {
             }
         };
         let (owner_principal, run_role) = self.task_identity()?;
-        let hook = self.table_ddl.clone().ok_or_else(|| no_ddl(&reference))?;
+        let hook = self
+            .table_ddl
+            .clone()
+            .ok_or_else(|| no_ddl(TaskKind::Task, &reference))?;
         let mut when_streams = vec![];
         let mut when_connectives = vec![];
         if let Some((first, rest)) = &t.when {
@@ -459,6 +524,7 @@ impl LakeSpaceSession {
             }
         }
         let new = NewTask {
+            kind: TaskKind::Task,
             service_purpose: self.service_purpose.clone(),
             after,
             finalizer_of: s.finalizer_of.flatten(),
@@ -475,7 +541,7 @@ impl LakeSpaceSession {
             comment: s.comment.flatten(),
         };
         let replace = if c.or_replace {
-            self.task_id(&reference).await?
+            self.task_id(&reference, TaskKind::Task).await?
         } else {
             None
         };
@@ -497,23 +563,26 @@ impl LakeSpaceSession {
         }
     }
 
-    /// `DROP TASK [IF EXISTS] t`. A running run finishes; no new one starts.
+    /// `DROP TASK | PIPE [IF EXISTS] t`. A running run finishes; no new
+    /// one starts.
     pub(crate) async fn drop_task(&self, d: &Drop) -> Result<()> {
+        let kind = TaskKind::of(d.kind).unwrap_or_default();
         let reference = self.full_name(&d.name)?;
-        let id = self.task_id(&reference).await?;
-        self.authorize(
-            policy::Privilege::Drop,
-            &policy::Securable::Task(reference.clone()),
-        )
-        .await?;
-        let hook = self.table_ddl.clone().ok_or_else(|| no_ddl(&reference))?;
+        let id = self.task_id(&reference, kind).await?;
+        self.authorize(policy::Privilege::Drop, &kind.securable(reference.clone()))
+            .await?;
+        let hook = self
+            .table_ddl
+            .clone()
+            .ok_or_else(|| no_ddl(kind, &reference))?;
         match hook
             .drop_task(&reference, id.as_deref().unwrap_or_default())
             .await
         {
             Err(e) if e.code == ErrorCode::ObjectNotFound && d.if_exists => {
                 self.leave_notice(format!(
-                    "task {reference} does not exist; nothing was dropped"
+                    "{} {reference} does not exist; nothing was dropped",
+                    kind.noun()
                 ));
                 Ok(())
             }
@@ -521,18 +590,23 @@ impl LakeSpaceSession {
         }
     }
 
-    /// `ALTER TASK [IF EXISTS] t RESUME | SUSPEND | SET ... | UNSET ...`.
+    /// `ALTER TASK [IF EXISTS] t RESUME | SUSPEND | SET ... | UNSET ...`,
+    /// and `ALTER PIPE [IF EXISTS] p RESUME | SUSPEND | REFRESH`.
     pub(crate) async fn alter_task(&self, a: &Alter) -> Result<()> {
+        let kind = TaskKind::of(a.kind).unwrap_or_default();
         let reference = self.full_name(&a.name)?;
-        let id = self.task_id(&reference).await?;
-        let (privilege, change) = match &a.action {
-            AlterAction::Resume => (policy::Privilege::Operate, TaskChange::Resume),
-            AlterAction::Suspend => (policy::Privilege::Operate, TaskChange::Suspend),
-            AlterAction::Set(props) => (
+        let id = self.task_id(&reference, kind).await?;
+        let (privilege, change) = match (&a.action, kind) {
+            (AlterAction::Resume, _) => (policy::Privilege::Operate, TaskChange::Resume),
+            (AlterAction::Suspend, _) => (policy::Privilege::Operate, TaskChange::Suspend),
+            (AlterAction::Refresh(None), TaskKind::Pipe) => {
+                return self.refresh_pipe(&reference, id, a.if_exists).await;
+            }
+            (AlterAction::Set(props), TaskKind::Task) => (
                 policy::Privilege::Alter,
                 TaskChange::Set(self.settings(&reference, props).await?),
             ),
-            AlterAction::Unset(keys) => {
+            (AlterAction::Unset(keys), TaskKind::Task) => {
                 let mut s = TaskSettings::default();
                 for k in keys {
                     match k.as_str() {
@@ -551,26 +625,31 @@ impl LakeSpaceSession {
                 }
                 (policy::Privilege::Alter, TaskChange::Set(s))
             }
-            AlterAction::AddAfter(names) => (
+            (AlterAction::AddAfter(names), TaskKind::Task) => (
                 policy::Privilege::Alter,
                 TaskChange::AddAfter(self.graph_parents(&reference, names).await?),
             ),
-            AlterAction::RemoveAfter(names) => (
+            (AlterAction::RemoveAfter(names), TaskKind::Task) => (
                 policy::Privilege::Alter,
                 TaskChange::RemoveAfter(self.graph_parents(&reference, names).await?),
             ),
-            _ => return Err(unsupported("this ALTER TASK action")),
+            (_, TaskKind::Task) => return Err(unsupported("this ALTER TASK action")),
+            (_, TaskKind::Pipe) => return Err(unsupported("this ALTER PIPE action")),
         };
-        self.authorize(privilege, &policy::Securable::Task(reference.clone()))
+        self.authorize(privilege, &kind.securable(reference.clone()))
             .await?;
-        let hook = self.table_ddl.clone().ok_or_else(|| no_ddl(&reference))?;
+        let hook = self
+            .table_ddl
+            .clone()
+            .ok_or_else(|| no_ddl(kind, &reference))?;
         match hook
             .alter_task(&reference, id.as_deref().unwrap_or_default(), &change)
             .await
         {
             Err(e) if e.code == ErrorCode::ObjectNotFound && a.if_exists => {
                 self.leave_notice(format!(
-                    "task {reference} does not exist; nothing was altered"
+                    "{} {reference} does not exist; nothing was altered",
+                    kind.noun()
                 ));
                 Ok(())
             }
@@ -578,27 +657,60 @@ impl LakeSpaceSession {
         }
     }
 
-    /// `EXECUTE TASK t`: one run now, even while the task is suspended.
-    /// Returns the run's ID.
-    pub(crate) async fn execute_task(&self, name: &ObjectName) -> Result<RecordBatch> {
-        let reference = self.full_name(name)?;
-        let id = self.task_id(&reference).await?;
+    /// `ALTER PIPE p REFRESH`: one load now, even while the pipe is
+    /// suspended. The notice names the run.
+    async fn refresh_pipe(
+        &self,
+        reference: &TableReference,
+        id: Option<String>,
+        if_exists: bool,
+    ) -> Result<()> {
+        match self.queue_run(TaskKind::Pipe, reference, id).await {
+            Ok(run_id) => {
+                self.leave_notice(format!("pipe {reference} queued load {run_id}"));
+                Ok(())
+            }
+            Err(e) if e.code == ErrorCode::ObjectNotFound && if_exists => {
+                self.leave_notice(format!(
+                    "pipe {reference} does not exist; nothing was refreshed"
+                ));
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Records one run of the task or pipe `reference` due now, after the
+    /// `OPERATE` check; returns the run's ID.
+    async fn queue_run(
+        &self,
+        kind: TaskKind,
+        reference: &TableReference,
+        id: Option<String>,
+    ) -> Result<String> {
         self.authorize(
             policy::Privilege::Operate,
-            &policy::Securable::Task(reference.clone()),
+            &kind.securable(reference.clone()),
         )
         .await?;
         let hook = self
             .table_ddl
             .clone()
-            .ok_or_else(|| not_found(&reference))?;
-        let run_id = hook
-            .execute_task(
-                &reference,
-                id.as_deref().unwrap_or_default(),
-                &self.task_identity()?.0,
-            )
-            .await?;
+            .ok_or_else(|| not_found(kind, reference))?;
+        hook.execute_task(
+            reference,
+            id.as_deref().unwrap_or_default(),
+            &self.task_identity()?.0,
+        )
+        .await
+    }
+
+    /// `EXECUTE TASK t`: one run now, even while the task is suspended.
+    /// Returns the run's ID.
+    pub(crate) async fn execute_task(&self, name: &ObjectName) -> Result<RecordBatch> {
+        let reference = self.full_name(name)?;
+        let id = self.task_id(&reference, TaskKind::Task).await?;
+        let run_id = self.queue_run(TaskKind::Task, &reference, id).await?;
         let schema = Arc::new(Schema::new(vec![
             Field::new("task", DataType::Utf8, false),
             Field::new("run_id", DataType::Utf8, false),
@@ -613,9 +725,10 @@ impl LakeSpaceSession {
         .map_err(|e| engine_error(e.into()))
     }
 
-    /// Whether the active role may see `task`: it may operate it.
-    async fn may_operate(&self, task: &TableReference) -> Result<bool> {
-        let object = policy::Securable::Task(task.clone());
+    /// Whether the active role may see the task or pipe `task`: it may
+    /// monitor or operate it.
+    async fn may_operate(&self, kind: TaskKind, task: &TableReference) -> Result<bool> {
+        let object = kind.securable(task.clone());
         for privilege in [policy::Privilege::Monitor, policy::Privilege::Operate] {
             match self.authorize(privilege, &object).await {
                 Ok(()) => return Ok(true),
@@ -626,15 +739,15 @@ impl LakeSpaceSession {
         Ok(false)
     }
 
-    /// `SHOW TASKS [LIKE '...'] [IN ACCOUNT | DATABASE d | SCHEMA s]`.
-    pub(crate) async fn show_tasks(&self, show: &Show) -> Result<RecordBatch> {
-        let listed = self.list_tasks(show).await?;
+    /// `SHOW TASKS | PIPES [LIKE '...'] [IN ACCOUNT | DATABASE d | SCHEMA s]`.
+    pub(crate) async fn show_tasks(&self, show: &Show, kind: TaskKind) -> Result<RecordBatch> {
+        let listed = self.list_tasks(show, kind).await?;
         super::discovery::limited(listed, show.limit, self.show_limit)
     }
 
-    /// The rows of `SHOW TASKS`, before `LIMIT` and the server limit; also
-    /// `information_schema.tasks`.
-    pub(crate) async fn list_tasks(&self, show: &Show) -> Result<RecordBatch> {
+    /// The rows of `SHOW TASKS` (or `SHOW PIPES`), before `LIMIT` and the
+    /// server limit; also `information_schema.tasks`.
+    pub(crate) async fn list_tasks(&self, show: &Show, kind: TaskKind) -> Result<RecordBatch> {
         let (database, schema) = self.current();
         let within = super::discovery::object_scope(show, (&database, &schema))?;
         let Some(hook) = self.table_ddl.clone() else {
@@ -651,13 +764,13 @@ impl LakeSpaceSession {
         };
         let mut rows = vec![];
         for database in databases {
-            for t in hook.task_status(&database, None).await? {
+            for t in hook.task_status(&database, None, kind).await? {
                 if let Within::Schema(_, schema) = &within
                     && t.name.schema() != Some(schema.as_str())
                 {
                     continue;
                 }
-                if self.may_operate(&t.name).await? {
+                if self.may_operate(kind, &t.name).await? {
                     rows.push(t);
                 }
             }
@@ -683,23 +796,31 @@ impl LakeSpaceSession {
         status_batch(&rows)
     }
 
-    /// `DESCRIBE TASK t`: the properties of its `SHOW TASKS` row.
-    pub(crate) async fn describe_task(&self, name: &ObjectName) -> Result<RecordBatch> {
+    /// `DESCRIBE TASK | PIPE t`: the properties of its `SHOW` row.
+    pub(crate) async fn describe_task(
+        &self,
+        name: &ObjectName,
+        kind: TaskKind,
+    ) -> Result<RecordBatch> {
         let reference = self.full_name(name)?;
         let hook = self
             .table_ddl
             .clone()
-            .ok_or_else(|| not_found(&reference))?;
+            .ok_or_else(|| not_found(kind, &reference))?;
         // A role that may not operate it learns nothing about whether it
         // exists.
-        if !self.may_operate(&reference).await? {
-            return Err(not_found(&reference));
+        if !self.may_operate(kind, &reference).await? {
+            return Err(not_found(kind, &reference));
         }
         let rows = hook
-            .task_status(reference.catalog().unwrap_or_default(), Some(&reference))
+            .task_status(
+                reference.catalog().unwrap_or_default(),
+                Some(&reference),
+                kind,
+            )
             .await?;
         if rows.is_empty() {
-            return Err(not_found(&reference));
+            return Err(not_found(kind, &reference));
         }
         super::discovery::properties(&status_batch(&rows)?, GIVEN)
     }

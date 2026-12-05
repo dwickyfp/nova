@@ -1,5 +1,5 @@
 //! SQL function definitions in the engine catalog (`engine_functions`,
-//! migration `0029_functions.sql`; grammar/ddl.md §10). A function is an
+//! migration `0030_functions.sql`; grammar/ddl.md §10). A function is an
 //! object of kind `function`: its name, owner, comment and revision are its
 //! object's, and its row holds the arguments, return type and body as
 //! written. Every change is a compare-and-swap on the object's revision.

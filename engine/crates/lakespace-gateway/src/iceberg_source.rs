@@ -984,12 +984,9 @@ impl IcebergDdl {
             .objects
             .get(&object_name(task))
             .await?
-            .filter(|o| o.kind == Kind::Task && o.id == id)
+            .filter(|o| matches!(o.kind, Kind::Task | Kind::Pipe) && o.id == id)
             .ok_or_else(|| {
-                LakeSpaceError::new(
-                    ErrorCode::ObjectNotFound,
-                    format!("task {task} does not exist"),
-                )
+                LakeSpaceError::new(ErrorCode::ObjectNotFound, format!("{task} does not exist"))
             })
     }
 
@@ -2714,9 +2711,9 @@ impl TableDdl for IcebergDdl {
                     Kind::Stream => RecordKind::Stream,
                     Kind::Task => RecordKind::Task,
                     Kind::DynamicTable => RecordKind::DynamicTable,
-                    // Listed by SHOW STAGES and SHOW USER FUNCTIONS, never
-                    // as a table.
-                    Kind::Stage | Kind::Function => return None,
+                    // Listed by SHOW STAGES, SHOW PIPES and SHOW USER
+                    // FUNCTIONS, never as a table.
+                    Kind::Stage | Kind::Pipe | Kind::Function => return None,
                 };
                 Some(ObjectInfo {
                     kind,
@@ -2899,11 +2896,12 @@ impl TableDdl for IcebergDdl {
         &self,
         database: &str,
         task: Option<&TableReference>,
+        kind: lakespace_sql::plan::tasks::TaskKind,
     ) -> LakeSpaceResult<Vec<lakespace_sql::plan::tasks::TaskStatus>> {
         match self.sources.get(database).and_then(|s| s.writer.as_ref()) {
             Some(w) => {
                 w.objects
-                    .task_status(database, task.map(object_name).as_ref())
+                    .task_status(database, task.map(object_name).as_ref(), kind)
                     .await
             }
             None => Ok(vec![]),

@@ -1,6 +1,6 @@
-# Nova SQL grammar
+# LakeSpace SQL grammar
 
-This folder holds the normative grammar for the Nova SQL dialect decided in
+This folder holds the normative grammar for the LakeSpace SQL dialect decided in
 [ADR-002](../ADR-002-nova-sql-dialect.md). It is a **target**: no parser in the
 product path implements it yet, and today's StarRocks dialect stays the only
 product dialect until the cutover in [ADR-001](../ADR-001-engine-strategy.md)
@@ -16,7 +16,7 @@ is approved.
 | [maintenance.md](maintenance.md) | `ALTER TABLE ... OPTIMIZE`, `EXPIRE SNAPSHOTS`, table health |
 | [conformance.md](conformance.md) | Conformance test IDs per family |
 
-The grammar was written for Nova from the owner decisions and Nova's own
+The grammar was written for LakeSpace from the owner decisions and LakeSpace's own
 contracts. It does not reproduce or translate any vendor's documentation.
 
 ## Notation
@@ -159,6 +159,6 @@ ILIKE IN INNER INSERT INTERSECT INTO IS JOIN LATERAL LEFT LIKE LIMIT MERGE
 NATURAL NOT NULL OFFSET ON OR ORDER OUTER QUALIFY RECURSIVE RIGHT SAMPLE SELECT
 SET TABLE THEN TRUE TRY_CAST UNION UPDATE USING VALUES WHEN WHERE WINDOW WITH`.
 
-Every Nova keyword outside this list (`STREAM`, `TASK`, `TARGET_LAG`,
+Every LakeSpace keyword outside this list (`STREAM`, `TASK`, `TARGET_LAG`,
 `SNAPSHOT`, `OPTIMIZE`, ...) is non-reserved and can be used as a column or
 object name without quotes.

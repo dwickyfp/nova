@@ -79,10 +79,10 @@ for the owner of each schema.
 |---|---|---|---|
 | Engine calls of the app (sign-in, sessions, worksheet, Studio, Dataviz, Explorer, tasks, streams, proxy, Autopilot, objects, ML reads) | [Engine Port cutover audit](../production-refactor/ENGINE_PORT_CUTOVER_AUDIT.md) | Lane C (named paths); others per that audit | Yes, behind `NOVA_ENGINE=nova`, one path per PR (Lane C) |
 | StarRocks ANTLR grammar and StarRocks binding/capabilities in the Python SQL frontend | `backend/app/sql_dialect/grammar/` (`StarRocks.g4`, generated parser), `sql_frontend/binding/starrocks.py`, `sql_frontend/capabilities/starrocks.py` | Unassigned: depends on whether the app keeps parsing before the gateway (ADR-002) | No: every statement still parses through it |
-| Native StarRocks ingestion: routine load, pipes, stages (`FILES()`) | `modules/routine_load/`, `modules/pipes/`, `modules/stages/`, `sql_frontend/routine_load.py`, `pipes.py`, `stage_parser.py` | Unassigned (M4/M5 ingestion) | No Nova equivalent yet |
+| Native StarRocks ingestion: routine load, pipes, stages (`FILES()`) | `modules/routine_load/`, `modules/pipes/`, `modules/stages/`, `sql_frontend/routine_load.py`, `pipes.py`, `stage_parser.py` | Unassigned (M4/M5 ingestion) | No LakeSpace equivalent yet |
 | Stream journal committed with StarRocks data | `modules/streams/`, `sql_frontend/streams.py` | Lane B (transactions and streams) | No: the journal must commit in the same engine transaction |
-| AI functions registered as StarRocks UDFs with a root connection | `modules/llm_functions/` | Lane A (UDF sandbox, M6-001) | No Nova UDF sandbox yet |
-| Engine lifecycle: FE start, time zone check, stop | `main.py`, `proxy/__main__.py`, `worker/__main__.py`, `scheduler/__main__.py` | Lane C audit, "Other callers" | Candidate: a Nova process checks gateway readiness instead (see below) |
+| AI functions registered as StarRocks UDFs with a root connection | `modules/llm_functions/` | Lane A (UDF sandbox, M6-001) | No LakeSpace UDF sandbox yet |
+| Engine lifecycle: FE start, time zone check, stop | `main.py`, `proxy/__main__.py`, `worker/__main__.py`, `scheduler/__main__.py` | Lane C audit, "Other callers" | Candidate: a LakeSpace process checks gateway readiness instead (see below) |
 | FE monitoring | `modules/monitoring/repository.py`, `routine_load/reconciler.py` | Lane C audit, "Other callers"; gateway metrics are Lane A | Candidate (see below) |
 
 ## Objects only in StarRocks `default_catalog`
@@ -102,13 +102,13 @@ on the StarRocks path), and what `lakespace-migrate` does with each:
 | Kind | Where StarRocks lists it | Owner | `lakespace-migrate` today |
 |---|---|---|---|
 | Native table (duplicate, aggregate, unique or primary key model), its partitions and buckets | `SHOW FULL TABLES`, `information_schema.tables_config`, `partitions_meta` | Lane A (`lakespace-migrate`, W5) | Export, load and verify into an empty Iceberg v3 table. Key models and defaults are owner decisions per table (`aggregate_key`, `unique_key`, `primary_key`, `column_default`, `auto_increment`, `generated_column`). Partition layout and sort order of the target are physical and not verified |
-| View | `information_schema.views`, `SHOW CREATE VIEW` | Lane A (W5) | `not_a_table` for the table steps (a view is SQL, not data; ADR-001 consequence 7). `plan-views` translates it to a Nova `CREATE VIEW` or reports manual items, and `apply-views` creates it as its owner (TABLE_MIGRATION.md, "Views and materialized views") |
-| Asynchronous materialized view | `information_schema.materialized_views`, `SHOW CREATE MATERIALIZED VIEW` | Lane A (W5) | `not_a_table` for the table steps. `plan-views` translates it to a Nova dynamic table (`EVERY` becomes `TARGET_LAG`) or reports manual items, and `apply-views` creates it. A synchronous (rollup) materialized view is always a manual item |
+| View | `information_schema.views`, `SHOW CREATE VIEW` | Lane A (W5) | `not_a_table` for the table steps (a view is SQL, not data; ADR-001 consequence 7). `plan-views` translates it to a LakeSpace `CREATE VIEW` or reports manual items, and `apply-views` creates it as its owner (TABLE_MIGRATION.md, "Views and materialized views") |
+| Asynchronous materialized view | `information_schema.materialized_views`, `SHOW CREATE MATERIALIZED VIEW` | Lane A (W5) | `not_a_table` for the table steps. `plan-views` translates it to a LakeSpace dynamic table (`EVERY` becomes `TARGET_LAG`) or reports manual items, and `apply-views` creates it. A synchronous (rollup) materialized view is always a manual item |
 | Table in `default_catalog` whose data is outside StarRocks (external table, resource) | `SHOW FULL TABLES` | Lane A (W5) | Reported as `external_table`, not acceptable: the data lives outside StarRocks; needs an owner decision per table |
-| User-defined function, including AI functions registered as UDFs | `SHOW FULL FUNCTIONS` | Lane A (UDF sandbox, M6-001) | Not covered: functions are not data. They wait for the Nova UDF sandbox (see "SQL and app engine calls") |
+| User-defined function, including AI functions registered as UDFs | `SHOW FULL FUNCTIONS` | Lane A (UDF sandbox, M6-001) | Not covered: functions are not data. They wait for the LakeSpace UDF sandbox (see "SQL and app engine calls") |
 
-Not in this list: Nova's own tasks, streams, stages and pipes, whose
-definitions are Nova control metadata (`METADATA_OWNERSHIP.csv`), and
+Not in this list: LakeSpace's own tasks, streams, stages and pipes, whose
+definitions are LakeSpace control metadata (`METADATA_OWNERSHIP.csv`), and
 objects in external catalogs, which the gateway serves through its own
 catalogs.
 
@@ -160,7 +160,7 @@ on the gateway (`NOVA_ENGINE=nova`) and the default path is left as it is:
    session (`modules/monitoring/gateway.py`). Only `ACCOUNTADMIN` reads the
    metrics; other roles get an empty summary. Task runs, loads, alerts,
    readiness and the node lists stay on StarRocks. The user guide
-   (`/docs` monitoring pages) changes at the W5 cutover, when the Nova
+   (`/docs` monitoring pages) changes at the W5 cutover, when the LakeSpace
    engine becomes what users run. Per-query statistics for Workspaces SQL
    (rows scanned, data read, peak memory, progress) are a separate
    Lane A change to the gateway's query records.
@@ -172,7 +172,7 @@ removed by W5 in one cutover change, after the owner's decision.
 ## Open decisions
 
 - Owner of the Python StarRocks grammar after cutover (ADR-002): keep a
-  Nova-dialect parser in the app, or let the gateway parse.
+  LakeSpace-dialect parser in the app, or let the gateway parse.
 - Owner of native ingestion (routine load, pipes, stages) on the gateway.
 - Whether items 2 and 3 above belong to Lane C, which listed them, or to
   Lane A, which owns gateway readiness and metrics.
