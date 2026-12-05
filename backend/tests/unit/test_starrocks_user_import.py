@@ -74,15 +74,20 @@ def test_an_owner_choice_settles_an_ambiguous_default_and_must_be_granted():
 class FakeStore:
     """The user store's calls the import makes, with its refusals."""
 
-    def __init__(self, users=None, refuse=()):
+    def __init__(self, users=None, refuse=(), roles=("accountadmin", "analyst", "public",
+                                                       "reader", "a", "b")):
         self.users = dict(users or {})
         self.refuse = set(refuse)
+        self.roles = set(roles)
         self.created = []
 
     def transaction(self, actor):
         store = self
 
         class Repo:
+            async def known_roles(self):
+                return set(store.roles)
+
             async def user(self, name):
                 u = store.users.get(name)
                 return None if u is None else dict(u)
@@ -134,6 +139,27 @@ async def test_apply_creates_users_without_a_password_and_never_changes_one():
     assert [f["code"] for f in ana["findings"]] == ["roles_differ"]
     assert next(r for r in rows if r["user"] == "denied")["error"] == "MetadataPermissionDenied"
     assert result["accountadmin_holders"] == ["boss"]
+
+
+async def test_a_role_the_policy_store_lacks_holds_a_new_user_only():
+    # The Ranger plan creates roles; the import never does. A stored user is
+    # still compared, whatever roles the store has.
+    store = FakeStore(users={
+        "ana": {"roles": ["ghost"], "default_role": "ghost", "has_password": False},
+    }, roles=("accountadmin", "analyst"))
+    planned = imp.plan(
+        [user("new", ["analyst", "ghost", "spirit"], ["analyst"]), user("ana", ["ghost"]),
+         user("fine", ["analyst"])],
+        {},
+    )
+    rows = await imp.apply(planned, store.transaction, ADMIN)
+    result, ok = imp.report("apply", rows)
+    assert not ok and result["counts"] == {"created": 1, "held": 1, "present": 1}
+    held = next(r for r in rows if r["user"] == "new")
+    assert held["status"] == "held"
+    assert [f["code"] for f in held["findings"]] == ["role_not_in_store"]
+    assert "ghost, spirit" in held["findings"][0]["detail"]
+    assert store.created == [("fine", None, True)]
 
 
 async def test_a_rerun_creates_nothing_and_verify_compares_with_the_export():

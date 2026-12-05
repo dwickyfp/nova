@@ -1,4 +1,4 @@
-# Nova policy store: ownership, roles and the role hierarchy
+# Nova policy store: ownership, roles, the role hierarchy and privileges
 
 Status: **prepared, not active.** Ranger and the patched StarRocks FE keep
 governing the product until the W5 cutover (ADR-003 D1.8). Nothing in the
@@ -6,10 +6,10 @@ product path reads this store yet.
 
 ADR-003 D1.1 puts roles, the role hierarchy and object privileges in Nova
 PostgreSQL (`nova_control.nova_meta`). Migration **0066** adds which role owns
-each engine object, and migration **0068** adds the roles and the role
-hierarchy. Object privileges come in a later migration, keyed by the engine
-object ID as ownership is (decided 2026-12-05); `ALL` and `FUTURE TABLES IN
-SCHEMA` scopes and database privileges stay keyed by name. Until the engine
+each engine object, migration **0068** adds the roles and the role
+hierarchy, and migration **0069** adds privileges: on one object keyed by the
+engine object ID as ownership is (decided 2026-12-05), and on the account, a
+database and the `ALL` and `FUTURE` scopes keyed by name. Until the engine
 reads this store, `lakespace-policy` answers roles and privileges from a loaded
 governance script.
 
@@ -63,6 +63,58 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   audit history and the store revision stay.
 - Tests: `backend/tests/integration/test_metadata_policy_roles.py` on PG17 in
   CI's metadata job.
+
+## Privileges (0069)
+
+| Object | Purpose |
+| --- | --- |
+| `nova_object_privileges` | A privilege on one engine object: its object ID (`nova_engine.engine_objects`), its kind, the privilege, the grantee role, `grant_option`, who granted it and when |
+| `nova_scope_privileges` | A privilege by name: on the account, on a database, or on `ALL` or `FUTURE` objects of one kind in a database or schema |
+| `grant_object_privilege(object, kind, privilege, role, grant_option)` | `granted`, or `already_granted` when nothing changes; granting with grant option a privilege held without it adds the option |
+| `revoke_object_privilege(object, privilege, role, grant_option_only)` | `revoked` or `not_granted`; `REVOKE GRANT OPTION FOR` keeps the privilege |
+| `grant_scope_privilege(scope, database, schema, kind, privilege, role, grant_option)` and `revoke_scope_privilege(...)` | The same for grants by name; `scope` is `account`, `database`, `all` or `future` |
+| `retire_object_privileges(objects)` | Removes the grants of objects the catalog no longer has; returns the objects that had grants |
+| `policy_store_privileges()` | Every grant, with the store revision it was read at (`scope` `object` for a grant on one object) |
+
+- **Kinds and privileges.** A privilege is stored only for a kind the parser
+  allows it on (`privileges_for` and `create_privileges_for` in lakespace-sql,
+  governance.md section 2), or as `ALL`. Anything else is `23514`. Privilege
+  names are stored in upper case with single spaces. One object keeps one
+  kind (`22023` otherwise). `OWNERSHIP` is never a privilege row: it is
+  `nova_object_ownership` (0066).
+- **Who grants.** Administrators on the web login grant anything. On one
+  object, a USER actor on the web login also grants or revokes when its
+  active role owns the object (0066) or holds that privilege with grant
+  option. Grants by name are for administrators only. Everyone else gets
+  `42501`.
+- **Roles.** A grant names a role of `nova_roles` (`23503` otherwise).
+  Dropping a role drops its grants, each audited. Nothing is revoked from
+  `accountadmin` (`42501`, "protected role").
+- **Revision and audit.** Every change bumps `nova_policy_revision` and
+  writes an `audit_log` event in the same transaction: `GRANT_PRIVILEGE`,
+  `ALTER_GRANT` (grant option added or removed) and `REVOKE_PRIVILEGE`
+  (object type `nova_privilege`, object name the object ID, `database.schema`
+  or `account`). Two identical grants at once store one row.
+- **Callers.** No login has a grant on the tables. The policy reader
+  (`lakespace-policy` on the maintenance login) and administrators call
+  `policy_store_privileges()`. The ownership actor (`nova-object-ownership`)
+  calls `retire_object_privileges`.
+- **Resolving the Ranger plan.** The plan names objects. At apply time each
+  object grant is resolved to the live object's ID in the object catalog;
+  the D1.7 equivalence check runs after apply as the gate (ADR-003 D1.7).
+- **User role grants.** `nova_user_roles.role_name` references `nova_roles`,
+  so a user is granted only a role the store has. The migration creates no
+  role: once the epoch is published the migrator cannot write the audit log.
+  While a user holds a role the store lacks, the migration fails (`23503`)
+  and changes nothing; an administrator creates that role with
+  `create_role` (audited) and runs the migration again. The user import
+  (D3.6) holds a user whose role is not in the store (`role_not_in_store`)
+  and never creates roles.
+- Reverse with `rollback/0069_nova_policy_privileges.sql` (`--revert 69`). It
+  drops the key and the privilege tables. Roles, the audit history and the
+  store revision stay.
+- Tests: `backend/tests/integration/test_metadata_policy_privileges.py` on
+  PG17 in CI's metadata job.
 
 ## Why object IDs, and why no shared transaction
 
@@ -160,10 +212,11 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
     deployment's bootstrap credentials.
   - The login then takes the reconciler grants from `nova_meta_maintenance`,
     and `EXECUTE` on `transfer_ownership` for `GRANT OWNERSHIP`.
-- **The rest of D1.1:** object privileges (by engine object ID, scopes and
-  databases by name), and the engine reading roles, the hierarchy and
-  privileges from this store instead of a governance script.
-- **User role grants against the role table.** `nova_user_roles` (0065) does
-  not reference `nova_roles` yet, so a user can be granted a role name the
-  store has no row for; the user import (D3.6) creates the roles first.
-  `drop_role` refuses a role a user still holds.
+- **The rest of D1.1:**
+  - The engine reads roles, the hierarchy and privileges from this store
+    instead of a governance script.
+  - The Ranger plan's apply resolves object names to IDs and writes the
+    grants here, and the D1.7 check runs after apply.
+  - The ownership reconciler also calls `retire_object_privileges`.
+  - Row access and masking policies are not in this store yet, so they still
+    come from the governance script.

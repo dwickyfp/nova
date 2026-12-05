@@ -51,6 +51,8 @@ PASSWORD = "correct horse battery"
 ADMIN = SecurityContext("nova_admin", "ACCOUNTADMIN", session_id="login-admin")
 SECURITY = SecurityContext("sec_officer", "SECURITYADMIN", session_id="login-sec")
 VERSION = len(load_migrations())
+#: The roles the shared fixture creates in the policy store before any user.
+ROLES = ("analyst", "public", "reader")
 
 
 def person(name, role="analyst"):
@@ -99,6 +101,10 @@ async def store(environment):  # noqa: F811
     )
     fixture = Store(environment, epoch)
     await fixture.web.open(schema_version=VERSION, metadata_epoch=epoch)
+    # A user is granted only roles the policy store has (0069).
+    async with fixture.web.transaction(ADMIN) as connection:
+        for role in ROLES:
+            await connection.execute("SELECT nova_meta.create_role(%s,NULL)", (role,))
     try:
         yield fixture
     finally:
@@ -520,7 +526,7 @@ async def test_the_proxy_login_cannot_read_users_or_act_for_one(store):
                 await conn.execute(statement)
 
 
-async def test_0067_reverts_to_sign_in_on_the_web_login_only(store):
+async def test_0067_reverts_to_sign_in_on_the_web_login_only(store, tmp_path):
     deployment = store.environment
     migrator = deployment.role_config("nova_meta_migrator")
     credential = "SELECT * FROM nova_meta.user_sign_in_credential('alice')"
@@ -535,7 +541,19 @@ async def test_0067_reverts_to_sign_in_on_the_web_login_only(store):
             await conn.execute(credential)
     async with deployment.actor_transaction("nova_meta_web", SIGN_IN_ACTOR) as conn:
         assert len(await (await conn.execute(credential)).fetchall()) == 1
+    # Up to 0068, which starts the role table again; alice's role is created
+    # (audited) before 0069 requires it.
+    (tmp_path / "rollback").mkdir()
+    migrations = sorted(MIGRATION_DIRECTORY.glob("*.sql"))
+    for path in migrations[:68]:
+        (tmp_path / path.name).write_bytes(path.read_bytes())
+    assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)
+            ).applied_versions == (67, 68)
+    await deployment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+    async with deployment.actor_transaction("nova_meta_web", ADMIN) as conn:
+        await conn.execute("SELECT nova_meta.create_role('analyst',NULL)")
+    await deployment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
     assert (await migrate(migrator, app_version="d" * 40)).applied_versions == tuple(
-        range(67, VERSION + 1))
+        range(69, VERSION + 1))
     async with deployment.actor_transaction("nova_meta_proxy", SIGN_IN_ACTOR) as conn:
         assert len(await (await conn.execute(credential)).fetchall()) == 1

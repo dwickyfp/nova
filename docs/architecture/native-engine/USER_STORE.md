@@ -258,11 +258,11 @@ Role names are folded to lowercase, as the store keeps them.
 
 **Reports.** Every command prints a report (`lakespace-user-import/1`). The report names users, roles, reason codes and the `accountadmin` holders it moves. It never contains a password, a hash or authentication details. The exit code is 0 for `READY`, `APPLIED` or `VERIFIED`, 2 otherwise, and 1 for a refused input.
 
-**In the W5 window (step 4).** The Ranger plan's `CREATE ROLE` statements run first. Then the import writes the users, their direct grants and their default roles. The Ranger plan's `GRANT ROLE ... TO USER` then finds those grants present. A later metadata migration (D1.1) ties user roles to the policy store's roles. Once it lands, the import refuses a user whose role is not there, and it never creates roles itself.
+**In the W5 window (step 4).** The Ranger plan's `CREATE ROLE` statements run first. Then the import writes the users, their direct grants and their default roles. The Ranger plan's `GRANT ROLE ... TO USER` then finds those grants present. Metadata migration 0069 (D1.1) ties user roles to the policy store's roles: `apply` holds a new user whose role is not in the store, with the code `role_not_in_store`, and it never creates roles itself. Apply the Ranger plan's roles first, then run `apply` again.
 
 **Tests.**
 - `backend/tests/unit/test_starrocks_user_import.py` covers the plan rules, apply and rerun, verify, the actor check, the export fields and refused inputs.
-- `backend/tests/integration/test_metadata_user_import.py` runs on PG17 in CI's metadata job. It covers creation without a password, a stored `accountadmin` holder left unchanged, a refused sign-in, the rerun, audit without a hash, verify, and the actor check.
+- `backend/tests/integration/test_metadata_user_import.py` runs on PG17 in CI's metadata job. It covers creation without a password, a stored `accountadmin` holder left unchanged, a refused sign-in, the rerun, audit without a hash, verify, the actor check, and a user held for a role the store lacks.
 
 ## Audit
 
