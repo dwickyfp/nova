@@ -16,6 +16,7 @@ use futures::TryStreamExt;
 use lakespace_sql::ErrorCode;
 use lakespace_sql::error::{LakeSpaceError, Result};
 use lakespace_sql::parser::LakeSpaceParser;
+use lakespace_sql::plan::ai_functions::{AiAnswer, AiLimits, AiProvider, AiRequest};
 use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 use lakespace_sql::plan::progress::{StatementObserver, StatementPlan};
 use lakespace_sql::plan::sql_functions::{
@@ -498,4 +499,46 @@ fn recorded_types_read_back() {
     }
     assert!(parse_type_text("BIGINT extra").is_err());
     assert!(parse_type_text("NUMBER").is_err());
+}
+
+/// Refuses every request: a function body never reaches the AI provider.
+#[derive(Debug)]
+struct NoAi;
+
+#[async_trait]
+impl AiProvider for NoAi {
+    async fn invoke(&self, _: AiRequest) -> std::result::Result<AiAnswer, LakeSpaceError> {
+        panic!("a SQL function's body called the AI provider");
+    }
+}
+
+/// An AI function runs in batches under the statement's AI limits
+/// (ai_functions.md), so a SQL function's body may not call one: refused
+/// when the function is created, and nothing is recorded. The query itself
+/// still calls AI functions.
+#[test]
+fn a_body_may_not_call_an_ai_function() {
+    on_large_stack(ai_in_body);
+}
+
+async fn ai_in_body() {
+    let store = Arc::new(Store::default());
+    let mut s = session("maker", &store);
+    s.set_user("alice");
+    s.set_ai_functions(Arc::new(NoAi), AiLimits::default());
+    let refused = s
+        .execute("create function mood(x varchar) returns varchar as 'ai_sentiment(x)'")
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::FeatureUnsupported, "{refused:?}");
+    assert!(
+        refused.message.contains("AI function"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(
+        code(rows(&mut s, "select mood('fine')").await),
+        ErrorCode::ObjectNotFound,
+        "nothing was recorded"
+    );
 }

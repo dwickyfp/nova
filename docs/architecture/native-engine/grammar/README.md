@@ -13,6 +13,7 @@ is approved.
 | [dml.md](dml.md) | `INSERT [OVERWRITE]`, `UPDATE`, `DELETE`, `MERGE`, transactions |
 | [pipelines.md](pipelines.md) | Stage, `COPY INTO`, pipe, stream, task, dynamic table |
 | [governance.md](governance.md) | Roles, users, grants, row access and masking policies, tags |
+| [ai_functions.md](ai_functions.md) | The registered AI functions (`AI_COMPLETE` and the others): what they do, the gateway's calls to the app and the limits per statement |
 | [maintenance.md](maintenance.md) | `ALTER TABLE ... OPTIMIZE`, `EXPIRE SNAPSHOTS`, table health |
 | [conformance.md](conformance.md) | Conformance test IDs per family |
 

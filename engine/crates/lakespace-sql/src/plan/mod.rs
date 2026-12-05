@@ -15,6 +15,7 @@
 //! natively; its default null order (`ASC NULLS LAST`, `DESC NULLS FIRST`) is
 //! LakeSpace's. The conformance tests in `tests/it/planner.rs` check the results.
 
+pub mod ai_functions;
 mod asof;
 pub mod connections;
 mod context;
@@ -144,6 +145,9 @@ pub struct LakeSpaceSession {
     /// Names (folded) of the user functions registered with
     /// [`LakeSpaceSession::register_user_function`].
     user_functions: std::collections::BTreeSet<String>,
+    /// The registered AI functions' provider, limits and statement budget
+    /// ([`ai_functions`]).
+    ai: Option<Arc<ai_functions::AiSession>>,
     time_travel: Option<Arc<dyn travel::TimeTravel>>,
     /// The most rows `SHOW` returns.
     show_limit: usize,
@@ -242,6 +246,7 @@ impl LakeSpaceSession {
             query_history: None,
             statement_observer: None,
             user_functions: std::collections::BTreeSet::new(),
+            ai: None,
             time_travel: None,
             show_limit: discovery::SERVER_LIMIT,
             table_ddl: None,
@@ -316,6 +321,22 @@ impl LakeSpaceSession {
         self.ctx.register_udf(udf);
     }
 
+    /// Registers the AI functions (`AI_COMPLETE` and the others;
+    /// [`ai_functions`]), answered by `provider` within `limits` per
+    /// statement. Without it, a call is an unknown function.
+    pub fn set_ai_functions(
+        &mut self,
+        provider: Arc<dyn ai_functions::AiProvider>,
+        limits: ai_functions::AiLimits,
+    ) {
+        let ai = Arc::new(ai_functions::AiSession::new(provider, limits));
+        for udf in ai.udfs() {
+            self.user_functions.insert(udf.name().to_lowercase());
+            self.ctx.register_udf(udf);
+        }
+        self.ai = Some(ai);
+    }
+
     /// Runs a query's frame. With an observer, the query runs on its own
     /// view of the session's memory pool, counts its user functions'
     /// evaluations ([`function_calls`]) and the observer gets its plan.
@@ -327,6 +348,9 @@ impl LakeSpaceSession {
             return frame.execute_stream().await;
         };
         let calls = Arc::new(function_calls::FunctionCalls::default());
+        if let Some(ai) = &self.ai {
+            ai.count_in(&calls);
+        }
         let (state, logical) = frame.into_parts();
         let frame = datafusion::dataframe::DataFrame::new(
             state,
@@ -1127,6 +1151,9 @@ impl LakeSpaceSession {
             .register_udf(context::current_query_id(Some(id.clone())));
         if let Ok(mut q) = self.query_id.lock() {
             *q = Some(id.clone());
+        }
+        if let Some(ai) = &self.ai {
+            ai.begin(&id, self.user.as_deref(), self.role.as_deref());
         }
         if let Ok(mut n) = self.notice.lock() {
             *n = None;

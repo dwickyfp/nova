@@ -50,6 +50,7 @@ from app.modules.intelligence.entities import router as entities_router
 from app.modules.intelligence.feature_store import router as feature_store_router
 from app.modules.intelligence.search import router as search_router
 from app.modules.intelligence.semantic_views import router as semantic_views_router
+from app.modules.llm_functions.engine_api import router as llm_engine_router
 from app.modules.llm_functions.gateway import llm_gateway
 from app.modules.llm_functions.gateway import router as llm_gateway_router
 from app.modules.llm_functions.router import router as llm_fn_router
@@ -308,6 +309,9 @@ def create_app() -> FastAPI:
     # Called by the engine's ``ai_query()``, not by browsers. Authenticated by
     # the per-alias token in the function body; keep it off the public gateway.
     app.include_router(llm_gateway_router, prefix=f"{prefix}/internal/llm", tags=["internal"])
+    # Called by the LakeSpace gateway for its AI functions, with the caller's
+    # identity; checked like every internal endpoint (engine_api.py).
+    app.include_router(llm_engine_router, prefix=f"{prefix}/internal/llm", tags=["internal"])
     app.include_router(workspaces_router, prefix=f"{prefix}/workspaces", tags=["workspaces"])
     app.include_router(native_viz_router, prefix=f"{prefix}/viz", tags=["native-dataviz"])
     app.include_router(native_viz_assets_router, prefix=f"{prefix}/viz", tags=["native-dataviz"])

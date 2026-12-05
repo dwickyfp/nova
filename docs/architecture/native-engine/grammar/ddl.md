@@ -401,7 +401,8 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   `{"sales.public.net_price":120}`. User functions are SQL functions
   ([section 10](#10-sql-function-v1)), counted as
   `database.schema.function`, and the registered AI functions, counted as
-  `database.function`; built-in functions are not counted. It is `{}`
+  `lakespace.ai_<name>` ([ai_functions.md](ai_functions.md)); built-in
+  functions are not counted. It is `{}`
   for a query that ran no user function and `NULL` for a statement without
   a query plan (DDL, DML without one) or a running statement of another
   instance. Like the counts, it is so far while the statement runs on the
@@ -503,9 +504,10 @@ way as who may read a view.
   ([governance.md section 2](governance.md#2-grants-v1)).
 - **The body is one expression of the arguments.** It may use the
   arguments, literals, built-in functions and other SQL functions. It may
-  not read a table, hold a subquery or use an aggregate or window
-  function: reading tables is what a view is for, and a function called on
-  each row must not hide a query. Such a body is
+  not read a table, hold a subquery, or use an aggregate, a window function
+  or an AI function ([ai_functions.md](ai_functions.md)): reading tables is
+  what a view is for, a function called on each row must not hide a query,
+  and AI functions run in the statement's batches and limits. Such a body is
   `LAKESPACE_FEATURE_UNSUPPORTED` at `CREATE`, and nothing is recorded. A
   function may call others at most 8 deep and never itself, directly or
   through another.

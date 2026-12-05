@@ -49,6 +49,7 @@ use arrow::array::{ArrayRef, StringArray, TimestampMicrosecondArray};
 use arrow::datatypes::{DataType, Field, FieldRef, Schema, SchemaRef, TimeUnit};
 use arrow::record_batch::{RecordBatch, RecordBatchOptions};
 use async_trait::async_trait;
+use datafusion::common::tree_node::TreeNode;
 use datafusion::common::{DFSchema, Result as DfResult, TableReference};
 use datafusion::logical_expr::physical_planning_context::PhysicalPlanningContext;
 use datafusion::logical_expr::{
@@ -738,6 +739,25 @@ impl LakeSpaceSession {
                     "it aggregates or reads more than its arguments",
                 ));
             };
+            // An AI function runs in batches through the statement's AI budget
+            // (ai_functions.md), which a function body evaluated row by row
+            // cannot join: refused when the function is created or called.
+            let calls_ai = expr
+                .exists(|e| {
+                    Ok(matches!(
+                        e,
+                        datafusion::logical_expr::Expr::ScalarFunction(f)
+                            if f.func.as_async().is_some()
+                    ))
+                })
+                .map_err(engine_error)?;
+            if calls_ai {
+                return Err(LakeSpaceError::new(
+                    ErrorCode::FeatureUnsupported,
+                    format!("function {} calls an AI function", function.name),
+                )
+                .with_hint("call AI functions in the query, not in a SQL function's body"));
+            }
             // The body reads the arguments by position; with none, it reads
             // nothing of the one-row relation it was planned over.
             let input: SchemaRef = if function.params.is_empty() {
