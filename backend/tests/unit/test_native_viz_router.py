@@ -470,7 +470,7 @@ async def test_export_needs_the_export_permission_and_is_audited(monkeypatch):
     monkeypatch.setattr(service, "permissions", AsyncMock(return_value=["view", "export"]))
     assert (await service.authorize_export(user, dashboard, file_format="png"))["allowed"]
     monkeypatch.setattr(service, "permissions", AsyncMock(return_value=["view", "edit"]))
-    with pytest.raises(module.NovaException) as refused:
+    with pytest.raises(module.LakeSpaceException) as refused:
         await service.authorize_export(user, dashboard, file_format="csv")
     assert refused.value.status_code == 403 and "downloading" in refused.value.message
     assert [(item["action"], item["decision"]) for item in audits] == [

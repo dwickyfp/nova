@@ -30,7 +30,7 @@ from .ml import MLFixtures
 from .mysql_client import compatibility_cases
 from .provenance import source_snapshot
 from .reporting import write_reports
-from .runtime import NovaAPI, Target
+from .runtime import ApiClient, Target
 from .scenarios import core_cases
 from .stages import StageFixtures
 from .tasks import TaskFixtures
@@ -205,7 +205,7 @@ async def run(args) -> int:
     outcomes: list[Outcome] = []
     document: dict = {}
     database = "nova_sql_test_" + uuid4().hex[:12]
-    api = NovaAPI(target)
+    api = ApiClient(target)
     created = False
     metadata = {
         "run_id": run_id,

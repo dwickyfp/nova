@@ -420,7 +420,7 @@ configuration identity, deployment mode and overrides, never credentials. A
 single-flight lock per target/configuration prevents concurrent duplicate probes;
 successful identity lasts 15 minutes and
 failure retries after 30 seconds. The combined probe budget is two seconds.
-Startup warms the cache. `reload_nova_app_config()` clears config/capability caches;
+Startup warms the cache. `reload_lakespace_app_config()` clears config/capability caches;
 `capability_provider.invalidate(target)` supports an engine switch. Detection
 failure returns conservative capabilities so ordinary SQL can proceed.
 Native queries, including SELECT 1, perform zero binding and no capability network

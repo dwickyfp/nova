@@ -9,7 +9,7 @@ from uuid import UUID
 from .contracts import Outcome
 from .ml import MLFixtures
 from .reporting import write_reports
-from .runtime import NovaAPI, Target
+from .runtime import ApiClient, Target
 from .stages import StageFixtures
 from .tasks import TaskFixtures
 
@@ -42,7 +42,7 @@ def validate_journal(journal: dict, target: Target) -> None:
 async def recover(path: Path, target: Target) -> int:
     journal = json.loads(path.read_text())
     outcomes = []
-    api = NovaAPI(target)
+    api = ApiClient(target)
     directory = path.parent / ("recovery_" + datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ"))
     try:
         validate_journal(journal, target)

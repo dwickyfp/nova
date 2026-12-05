@@ -3,11 +3,11 @@ from __future__ import annotations
 from uuid import uuid4
 
 from .contracts import Case
-from .runtime import NovaAPI
+from .runtime import ApiClient
 
 
 class MLFixtures:
-    def __init__(self, api: NovaAPI, database: str, checkpoint=lambda: None, mode="balanced"):
+    def __init__(self, api: ApiClient, database: str, checkpoint=lambda: None, mode="balanced"):
         self.api = api
         self.database = database
         self.checkpoint = checkpoint

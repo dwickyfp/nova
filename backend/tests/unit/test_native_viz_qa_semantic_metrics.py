@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.agents.semantic.compiler import SemanticCompiler, UnsafeFanoutError
 from app.modules.agents.semantic.ir import (
     SemanticDatasetIR,
@@ -165,7 +165,7 @@ async def test_a_native_semantic_dataset_over_many_to_many_is_refused_before_any
     many_to_many_source,
 ):
     case = many_to_many_source
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await case.service.inspect(case.user, case.request)
     assert error.value.status_code == 422
     assert "unavailable or unsupported" in str(error.value)

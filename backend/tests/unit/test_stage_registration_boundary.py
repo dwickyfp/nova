@@ -81,7 +81,7 @@ def registration(monkeypatch, fake_metadata_db):
     monkeypatch.setattr(metadata_module, "check_stage_access", AsyncMock())
     monkeypatch.setattr(
         config,
-        "load_nova_app_config",
+        "load_lakespace_app_config",
         lambda: SimpleNamespace(
             storage_connections={"production": SimpleNamespace(name="production")},
         ),

@@ -1401,7 +1401,7 @@ class MLService:
                 await self.repo.create_model(model_id, model_name, database,
                     model_type=model_type, algorithm=algorithm,
                     status='failed', owner=owner)
-            raise NovaException(f"Training failed: {e}", status_code=422)
+            raise LakeSpaceException(f"Training failed: {e}", status_code=422)
 ```
 
 ### 7.5 Python UDF for Inference

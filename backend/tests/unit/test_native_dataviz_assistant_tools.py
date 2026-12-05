@@ -13,7 +13,7 @@ from uuid import UUID, uuid4, uuid5
 import pytest
 from pydantic import ValidationError
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_db import MetadataConflict
 from app.modules.agents.tools import native_dataviz as native
 from app.modules.assistant import events
@@ -121,9 +121,9 @@ class FakeDocuments:
 
     async def read(self, user, identity, *, draft=False, revision=None):
         if identity not in self.docs:
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
         if draft and not self.editable:
-            raise NovaException("Metadata operation is not authorized", status_code=403)
+            raise LakeSpaceException("Metadata operation is not authorized", status_code=403)
         history = self.docs[identity]
         number = revision or len(history)
         return {"resource_id": identity, "revision": number, "metadata_revision": 1,
@@ -178,7 +178,7 @@ class FakeDocuments:
 
     async def receipt(self, user, identity, operation_id):
         if operation_id not in self.receipts:
-            raise NovaException("Operation receipt not found", status_code=404)
+            raise LakeSpaceException("Operation receipt not found", status_code=404)
         return self.receipts[operation_id]
 
     async def browse(self, user, workspace_id, *, kind, draft, limit):
@@ -799,7 +799,7 @@ async def test_querying_uses_the_pinned_revision_and_typed_filters(docs, data):
 @pytest.mark.asyncio
 async def test_a_query_refusal_is_plain(docs, data, monkeypatch):
     async def refuse(user, identity, request):
-        raise NovaException("Dataset query is unavailable or unsupported", status_code=422)
+        raise LakeSpaceException("Dataset query is unavailable or unsupported", status_code=422)
 
     monkeypatch.setattr(data, "query", refuse)
     outcome = await _run("native_dataset_query", {
@@ -861,7 +861,7 @@ def test_previews_and_descriptions_are_plain():
         # Descriptions go to the model; they may name sibling tools, nothing else.
         assert all(leak.kind == "tool_name" for leak in _leaks(tool.description))
     for status in (401, 403, 404, 409, 422, 500, 503, 504):
-        assert not _leaks(native._explain(NovaException("x", status_code=status)))
+        assert not _leaks(native._explain(LakeSpaceException("x", status_code=status)))
 
 
 def test_the_new_tool_names_are_kept_out_of_answers():

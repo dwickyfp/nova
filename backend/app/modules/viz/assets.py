@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from app.core.exceptions import NovaException, StorageError
+from app.core.exceptions import LakeSpaceException, StorageError
 from app.core.metadata_db import MetadataOutcomeUnknown
 from app.modules.workspaces.spaces import PERSONAL, namespace_of_space
 
@@ -54,7 +54,7 @@ class Picture:
     sha256: str
 
 
-class ImageRefused(NovaException):
+class ImageRefused(LakeSpaceException):
     def __init__(self, message: str, status_code: int = 415) -> None:
         super().__init__(message, status_code=status_code)
 
@@ -183,12 +183,12 @@ class NativeAssetService:
             data = await _storage().read_internal_object(str(row["object_key"]))
         except StorageError as error:
             if error.status_code == 404:
-                raise NovaException("Image not found", status_code=404) from None
+                raise LakeSpaceException("Image not found", status_code=404) from None
             raise
         if (len(data) != row["size_bytes"]
                 or hashlib.sha256(data).hexdigest() != row["content_sha256"]
                 or inspect_image(data).media_type != row["media_type"]):
-            raise NovaException("This image's stored copy is damaged", status_code=502)
+            raise LakeSpaceException("This image's stored copy is damaged", status_code=502)
         return data, str(row["media_type"])
 
 

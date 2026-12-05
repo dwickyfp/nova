@@ -13,8 +13,8 @@ import pytest
 from app.modules.auth import first_admin as fa
 from app.modules.auth import starrocks_import as imp
 from app.modules.auth.user_store import (
-    NovaSignIn,
-    NovaUserRepository,
+    LakeSpaceSignIn,
+    LakeSpaceUserRepository,
     PasswordChangeRequired,
     open_user_session,
 )
@@ -28,7 +28,7 @@ def transactions(fixture):
     @asynccontextmanager
     async def transaction(actor):
         async with fixture.web.transaction(actor) as connection:
-            yield NovaUserRepository(connection, actor)
+            yield LakeSpaceUserRepository(connection, actor)
 
     return transaction
 
@@ -48,7 +48,7 @@ async def test_the_first_admin_is_created_once_and_can_run_the_import(store, tmp
     assert stored == [{"must_change_password": True, "default_role": "accountadmin",
                        "role_name": "accountadmin"}]
     # The temporary password signs in only to be changed: no session opens.
-    signed_in = await NovaSignIn(store.web).authenticate("nova_admin", password)
+    signed_in = await LakeSpaceSignIn(store.web).authenticate("nova_admin", password)
     assert signed_in.must_change_password
     with pytest.raises(PasswordChangeRequired):
         open_user_session(None, None, signed_in, signed_in.identity(session_id="s"))

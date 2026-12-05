@@ -23,7 +23,7 @@ from pydantic import ValidationError
 from app.core import metadata_db as metadata_db_module
 from app.core import metadata_scope, security
 from app.core.config import settings
-from app.core.exceptions import NovaException, register_exception_handlers
+from app.core.exceptions import LakeSpaceException, register_exception_handlers
 from app.core.metadata_db import (
     MetadataConflict,
     MetadataDatabase,
@@ -237,7 +237,7 @@ async def test_dashboard_dataset_registry_refuses_hidden_source_for_workspace_ed
     })
     async with viz.transaction() as (repository, _):
         await repository.create(viz.workspace_id, source, operation_id=uuid4())
-    with pytest.raises(NovaException) as refused:
+    with pytest.raises(LakeSpaceException) as refused:
         async with viz.transaction(session("editor", active="EDITOR")) as (repository, _):
             await repository.create(viz.workspace_id, board, operation_id=uuid4())
     assert refused.value.status_code == 404
@@ -311,7 +311,7 @@ async def test_dataset_intent_replay_survives_source_loss_and_later_edits(
     update = ObjectDatasetUpdate(**create.model_dump(exclude={"workspace_id"}))
     second = await author.update(user, update, operation_id=edit_key, expected_revision=1)
     inspect.reset_mock()
-    inspect.side_effect = NovaException("Source access refused", status_code=403)
+    inspect.side_effect = LakeSpaceException("Source access refused", status_code=403)
     replay = (
         await author.update(user, update, operation_id=edit_key, expected_revision=1) if edit
         else await author.create(user, create, operation_id=create_key)
@@ -402,7 +402,7 @@ async def test_dataset_intent_replay_refuses_revoked_editor(dataset_author, viz,
             if retain_view else [],
         }))
     inspect.reset_mock()
-    with pytest.raises(NovaException) as refused:
+    with pytest.raises(LakeSpaceException) as refused:
         await author.update(records["login-reader"], update, operation_id=key, expected_revision=1)
     assert refused.value.status_code in {403, 404}
     inspect.assert_not_awaited()
@@ -425,7 +425,7 @@ async def test_dataset_source_error_resolves_concurrent_commit(dataset_author, v
                                          intent=intent)
             else:
                 await repository.create(viz.workspace_id, source, operation_id=key, intent=intent)
-        raise NovaException("SCHEMA_STALE", status_code=409)
+        raise LakeSpaceException("SCHEMA_STALE", status_code=409)
 
     inspect.side_effect = committed_then_source_changed
     receipt = (
@@ -451,7 +451,7 @@ async def test_dashboard_dataset_creation_is_atomic_and_replayable(dataset_autho
     )
     assert (await service.read(user, source.dataset_id, draft=True))["revision"] == 1
     inspect.reset_mock()
-    inspect.side_effect = NovaException("Source no longer available", status_code=403)
+    inspect.side_effect = LakeSpaceException("Source no longer available", status_code=403)
     assert await author.create_in_dashboard(user, board.dashboard_id, request,
                                            operation_id=key, expected_revision=1) == receipt
     changed = request.model_copy(update={
@@ -477,10 +477,10 @@ async def test_dashboard_dataset_creation_rolls_back_child_on_parent_failure(
     async def failed_parent(repository, *_args, **_kwargs):
         child = await repository.read(source.dataset_id, draft=True)
         assert child["revision"] == 1
-        raise NovaException("Injected parent failure", status_code=503)
+        raise LakeSpaceException("Injected parent failure", status_code=503)
 
     monkeypatch.setattr(VizDocumentRepository, "_replace", failed_parent)
-    with pytest.raises(NovaException, match="Injected parent failure"):
+    with pytest.raises(LakeSpaceException, match="Injected parent failure"):
         await author.create_in_dashboard(user, board.dashboard_id, request,
                                          operation_id=uuid4(), expected_revision=1)
     assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_resources") == [{"n": 1}]
@@ -556,7 +556,7 @@ async def test_dashboard_dataset_creation_recovers_commit_during_source_failure(
         async with viz.transaction() as (repository, _):
             await repository.create_dashboard_dataset(board.dashboard_id, request, source,
                                                       operation_id=key, expected_revision=1)
-        raise NovaException("SCHEMA_STALE", status_code=409)
+        raise LakeSpaceException("SCHEMA_STALE", status_code=409)
 
     inspect.side_effect = committed
     receipt = await author.create_in_dashboard(user, board.dashboard_id, request,
@@ -916,7 +916,7 @@ async def test_delete_commit_prevents_concurrent_new_reference(viz):
                 entered.set()
                 await repository.create(viz.workspace_id, chart(source, dataset_revision=1),
                                          operation_id=uuid4())
-        except NovaException as error:
+        except LakeSpaceException as error:
             return error.status_code
 
     async with viz.transaction() as (repository, _):
@@ -1172,7 +1172,7 @@ async def test_service_workspace_admission_denials_commit_a_redacted_audit(
     service, records = native_service
     reader = records["login-reader"]
     document = dashboard("private-title-canary")
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         if action == "CREATE":
             await service.create_visual(reader, viz.workspace_id, document, operation_id=uuid4())
         else:
@@ -1229,7 +1229,7 @@ async def test_personal_documents_use_existing_private_workspace_namespace(viz):
     })
     async with viz.transaction(session("reader", active="VIEWER")) as (repository, _):
         assert await repository.browse("personal") == []
-        with pytest.raises(NovaException, match="Document not found"):
+        with pytest.raises(LakeSpaceException, match="Document not found"):
             await repository.read(document.dashboard_id)
         own = dashboard("Reader's personal document")
         await repository.create("personal", own, operation_id=uuid4())
@@ -1249,7 +1249,7 @@ async def test_personal_binding_cannot_borrow_another_principals_dataset(viz):
     await grant(viz, source.dataset_id, {
         "subject_type": "user", "subject_id": "reader", "permissions": ["edit"],
     })
-    with pytest.raises(NovaException, match="Document not found"):
+    with pytest.raises(LakeSpaceException, match="Document not found"):
         async with viz.transaction(session("reader", active="VIEWER")) as (repository, _):
             await repository.create("personal", chart(source, dataset_revision=1),
                                     operation_id=uuid4())
@@ -1555,13 +1555,13 @@ async def test_role_grant_is_active_only_and_workspace_membership_is_separate(vi
         with pytest.raises(MetadataPermissionDenied):
             await repo.read(identity, draft=True)
     inactive = session("viewer", active="ANALYST", roles=["ANALYST", "VIEWER"])
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         async with viz.transaction(inactive) as (repo, _):
             await repo.read(identity)
     assert error.value.status_code == 404
     await grant(viz, identity, {"subject_type": "user", "subject_id": "outsider",
                                 "permissions": ["view"]}, revision=2)
-    with pytest.raises(NovaException):
+    with pytest.raises(LakeSpaceException):
         async with viz.transaction(session("outsider")) as (repo, _):
             await repo.read(identity)
 
@@ -1580,7 +1580,7 @@ async def test_grant_to_a_role_outside_the_workspace_confers_nothing_until_share
     before = await viz.inspect(shares, (viz.workspace_id,))
     assert [row["role_name"] for row in before] == ["EDITOR", "VIEWER"]
     for draft in (False, True):
-        with pytest.raises(NovaException) as error:
+        with pytest.raises(LakeSpaceException) as error:
             async with viz.transaction(outsider) as (repo, _):
                 await repo.read(identity, draft=draft)
         assert error.value.status_code == 404
@@ -1592,7 +1592,7 @@ async def test_grant_to_a_role_outside_the_workspace_confers_nothing_until_share
             (identity, identity, viz.workspace_id))
         assert await cursor.fetchone() == {"view": False, "edit": False, "visible": 0,
                                            "workspaces": 0}
-    with pytest.raises((MetadataPermissionDenied, NovaException)):
+    with pytest.raises((MetadataPermissionDenied, LakeSpaceException)):
         async with viz.transaction(outsider) as (repo, _):
             await repo.replace(document.model_copy(update={"title": "Taken"}),
                                operation_id=uuid4(), expected_revision=1)
@@ -1607,7 +1607,7 @@ async def test_grant_to_a_role_outside_the_workspace_confers_nothing_until_share
         assert (await repo.read(identity))["definition"].title == "Sales"
         assert (await repo.read(identity, draft=True))["revision"] == 1
     other = session("stranger", active="STRANGERS")
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         async with viz.transaction(other) as (repo, _):
             await repo.read(identity)
     assert error.value.status_code == 404
@@ -1674,7 +1674,7 @@ async def test_interact_permission_reads_but_never_changes_the_draft(viz):
     async with viz.transaction(viewer) as (repo, _):
         assert await repo.permissions(identity) == ["view", "interact"]
         assert (await repo.read(identity))["definition"].title == document.title
-    with pytest.raises((MetadataPermissionDenied, NovaException)):
+    with pytest.raises((MetadataPermissionDenied, LakeSpaceException)):
         async with viz.transaction(viewer) as (repo, _):
             await repo.replace(document.model_copy(update={"title": "Viewer edit"}),
                                operation_id=uuid4(), expected_revision=1)
@@ -1722,7 +1722,7 @@ async def test_listing_never_exposes_unpublished_titles_to_viewers(viz):
             await repo.history(identity)
         with pytest.raises(MetadataPermissionDenied):
             await repo.grants(identity)
-        with pytest.raises(NovaException, match="revision not found"):
+        with pytest.raises(LakeSpaceException, match="revision not found"):
             await repo.revision(identity, 2)
         assert (await repo.revision(identity, 1)).title == "Sales"
     async with viz.transaction() as (repo, _):
@@ -1730,7 +1730,7 @@ async def test_listing_never_exposes_unpublished_titles_to_viewers(viz):
     await grant(viz, identity, revision=2)
     async with viz.transaction(viewer) as (repo, _):
         assert await repo.browse(viz.workspace_id) == []
-        with pytest.raises(NovaException, match="Document not found"):
+        with pytest.raises(LakeSpaceException, match="Document not found"):
             await repo.events(identity)
 
 
@@ -1774,12 +1774,12 @@ async def test_receipt_lookup_is_bound_to_the_original_security_context(viz):
     for changes in ({"session_id": "new-login"}, {"security_context_version": 6},
                     {"active": "EDITOR", "roles": ["ANALYST", "EDITOR"]}):
         async with viz.transaction(session("owner", **changes)) as (repo, _):
-            with pytest.raises(NovaException, match="receipt not found"):
+            with pytest.raises(LakeSpaceException, match="receipt not found"):
                 await repo.receipt(identity, operation_id)
     await grant(viz, identity, {"subject_type": "role", "subject_id": "EDITOR",
                                 "permissions": ["edit"]})
     async with viz.transaction(session("other-editor", active="EDITOR")) as (repo, _):
-        with pytest.raises(NovaException, match="receipt not found"):
+        with pytest.raises(LakeSpaceException, match="receipt not found"):
             await repo.receipt(identity, operation_id)
 
 
@@ -1865,7 +1865,7 @@ async def test_manager_can_replace_acl_and_remove_their_own_access_atomically(vi
         receipt = await repo.replace_grants(document.dashboard_id, request)
         assert receipt["event_sequence"] == 3
     async with viz.transaction(session("manager", active="EDITOR")) as (repo, _):
-        with pytest.raises(NovaException):
+        with pytest.raises(LakeSpaceException):
             await repo.read(document.dashboard_id, draft=True)
     rows = await viz.inspect("SELECT subject_id,permission FROM nova_meta.viz_acl_grants")
     assert rows == [{"subject_id": "VIEWER", "permission": "view"}]
@@ -2114,16 +2114,16 @@ async def test_viewer_reads_only_the_revisions_a_visible_publication_pins(viz):
         pinned = await repository.read(figure.chart_id, revision=1)
         assert pinned["revision"] == 1 and pinned["definition"].title == figure.title
         assert (await repository.read(source.dataset_id, revision=1))["revision"] == 1
-    with pytest.raises(NovaException) as unpublished:
+    with pytest.raises(LakeSpaceException) as unpublished:
         async with viz.transaction(reader) as (repository, _):
             await repository.read(figure.chart_id, revision=2)
     assert unpublished.value.status_code == 404
-    with pytest.raises(NovaException) as draft:
+    with pytest.raises(LakeSpaceException) as draft:
         async with viz.transaction(reader) as (repository, _):
             await repository.read(figure.chart_id, draft=True, revision=1)
     assert draft.value.status_code in {403, 404}
     stranger = session("stranger", active="VIEWER")
-    with pytest.raises(NovaException):
+    with pytest.raises(LakeSpaceException):
         async with viz.transaction(stranger) as (repository, _):
             await repository.read(figure.chart_id, revision=1)
 

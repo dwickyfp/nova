@@ -1,7 +1,7 @@
 """The MySQL proxy's sign-in on the Nova engine: TLS-only ``caching_sha2_password``.
 
 The proxy listens on loopback with a certificate generated for the test. The
-user store and the gateway are replaced at their boundaries (``NovaSignIn``
+user store and the gateway are replaced at their boundaries (``LakeSpaceSignIn``
 and the engine's ``connect_as_caller``); the real store and gateway are
 exercised by ``tests/integration/test_nova_proxy_e2e.py``.
 """
@@ -79,7 +79,7 @@ def _certificate(directory) -> tuple[str, str]:
 
 
 class Store:
-    """``NovaSignIn`` at its boundary: what it was asked and what it answers."""
+    """``LakeSpaceSignIn`` at its boundary: what it was asked and what it answers."""
 
     def __init__(self) -> None:
         self.users = {
@@ -160,7 +160,7 @@ def certificate(tmp_path):
 @pytest.fixture
 def store(monkeypatch) -> Store:
     held = Store()
-    monkeypatch.setattr(engine_login, "NovaSignIn", held)
+    monkeypatch.setattr(engine_login, "LakeSpaceSignIn", held)
     monkeypatch.setattr(engine_login, "metadata_db", lambda: None)
     return held
 

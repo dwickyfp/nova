@@ -135,7 +135,7 @@ def signs_in(monkeypatch):
                 raise outcome
             return outcome
 
-    monkeypatch.setattr(service_module, "NovaSignIn", FakeSignIn)
+    monkeypatch.setattr(service_module, "LakeSpaceSignIn", FakeSignIn)
     monkeypatch.setattr(service_module, "metadata_db", lambda: object())
 
     async def starrocks_checked(*_):
@@ -273,7 +273,7 @@ def own_password(monkeypatch):
             return 2
 
     monkeypatch.setattr(service_module, "metadata_db", Database)
-    monkeypatch.setattr(service_module, "NovaUserRepository", Repository)
+    monkeypatch.setattr(service_module, "LakeSpaceUserRepository", Repository)
 
     async def flag_cleared(actor):
         raise AssertionError("the StarRocks-era flag is not the Nova store's")
@@ -328,7 +328,7 @@ async def test_the_starrocks_engine_never_asks_the_user_store(monkeypatch) -> No
         def __init__(self, database) -> None:
             raise AssertionError("the user store was asked on StarRocks")
 
-    monkeypatch.setattr(service_module, "NovaSignIn", Untouched)
+    monkeypatch.setattr(service_module, "LakeSpaceSignIn", Untouched)
 
     async def refused(username, password):
         return False
@@ -374,7 +374,7 @@ def stored_roles(monkeypatch, gateway):
         raise AssertionError("StarRocks was asked for roles on the gateway engine")
 
     monkeypatch.setattr(service_module, "metadata_db", lambda: Database())
-    monkeypatch.setattr(service_module, "NovaUserRepository", Repository)
+    monkeypatch.setattr(service_module, "LakeSpaceUserRepository", Repository)
     monkeypatch.setattr(service_module.asyncmy, "connect", starrocks_read)
     return reads
 

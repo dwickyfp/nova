@@ -62,7 +62,7 @@ class Target:
         return connection
 
 
-class NovaAPI:
+class ApiClient:
     def __init__(self, target: Target):
         self.target = target
         self.client = httpx.AsyncClient(base_url=target.api_url, timeout=120)

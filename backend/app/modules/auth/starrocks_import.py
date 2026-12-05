@@ -46,9 +46,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.auth.user_store import NovaUserRepository
+from app.modules.auth.user_store import LakeSpaceUserRepository
 from app.sql_frontend.engine.assertion import fold_role
 
 #: What a users file says it is; another format is refused.
@@ -65,7 +65,7 @@ _RESERVED_ROLES = frozenset({"all", "none", "default"})
 ACCOUNTADMIN = "accountadmin"
 
 #: A metadata transaction as ``actor``, yielding the user store in it.
-Transaction = Callable[[SecurityContext], AbstractAsyncContextManager[NovaUserRepository]]
+Transaction = Callable[[SecurityContext], AbstractAsyncContextManager[LakeSpaceUserRepository]]
 
 
 class ImportRefused(ValueError):
@@ -294,7 +294,7 @@ async def apply(planned: list[PlannedUser], transaction: Transaction, actor: Sec
             row["status"] = "mismatch" if differences else "present"
             if differences:
                 row["findings"] = [f.as_dict() for f in differences]
-        except (NovaException, ValueError) as error:
+        except (LakeSpaceException, ValueError) as error:
             row["status"] = "error"
             row["error"] = type(error).__name__
     return out
@@ -312,7 +312,7 @@ async def verify(planned: list[PlannedUser], transaction: Transaction, actor: Se
         try:
             async with transaction(actor) as users:
                 stored = await users.user(p.user)
-        except (NovaException, ValueError) as error:
+        except (LakeSpaceException, ValueError) as error:
             row["status"] = "error"
             row["error"] = type(error).__name__
             continue
@@ -423,9 +423,9 @@ async def _with_store(run: Callable[[Transaction], Any], *, read_only: bool) -> 
         raise ImportRefused("the metadata store did not start")
 
     @asynccontextmanager
-    async def transaction(actor: SecurityContext) -> AsyncIterator[NovaUserRepository]:
+    async def transaction(actor: SecurityContext) -> AsyncIterator[LakeSpaceUserRepository]:
         async with database.transaction(actor, read_only=read_only) as connection:
-            yield NovaUserRepository(connection, actor)
+            yield LakeSpaceUserRepository(connection, actor)
 
     try:
         return await run(transaction)

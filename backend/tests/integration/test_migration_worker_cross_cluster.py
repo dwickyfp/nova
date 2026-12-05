@@ -19,7 +19,7 @@ import asyncmy
 import pytest
 import yaml
 
-from app.core.config import load_nova_app_config, settings
+from app.core.config import load_lakespace_app_config, settings
 from app.modules.migration.jobs import migration_job_repo
 from tests.conftest import BACKEND_DIR, engine_host_ports, redis_url, root_password, s3_credentials
 
@@ -104,9 +104,9 @@ def cross_cluster_storage(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     monkeypatch.setattr(settings, "NOVA_CONFIG_PATH", str(config_path))
-    load_nova_app_config.cache_clear()
+    load_lakespace_app_config.cache_clear()
     yield config_path, bucket
-    load_nova_app_config.cache_clear()
+    load_lakespace_app_config.cache_clear()
 
 
 @pytest.mark.asyncio

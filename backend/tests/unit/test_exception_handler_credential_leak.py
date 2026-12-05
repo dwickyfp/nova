@@ -1,4 +1,4 @@
-"""Regression tests for the credential leak via the ``NovaException`` handler.
+"""Regression tests for the credential leak via the ``LakeSpaceException`` handler.
 
 The bug these cover: ``nova_exception_handler`` returned a plain
 ``JSONResponse``, so it never reached ``SanitizingJSONResponse``. StarRocks
@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 
 from app.core.exceptions import (
     ForbiddenSQLError,
-    NovaException,
+    LakeSpaceException,
     SessionExpiredError,
     SetupRequiredError,
     StarRocksError,
@@ -51,7 +51,7 @@ def error_client():
     """A real app whose handlers are registered exactly as production does.
 
     No engine, stage metadata or session lookup is involved: each probe route
-    raises the ``NovaException`` the handler must sanitise, so the only thing
+    raises the ``LakeSpaceException`` the handler must sanitise, so the only thing
     under test is the handler's own response path.
     """
     app = FastAPI()
@@ -156,7 +156,7 @@ class TestHandlerStaysOnTheSanitizingBoundary:
 
         @app.get("/__base")
         async def _base():
-            raise NovaException(f"rejected: {ENGINE_STATEMENT}", status_code=400)
+            raise LakeSpaceException(f"rejected: {ENGINE_STATEMENT}", status_code=400)
 
         with TestClient(app, raise_server_exceptions=False) as client:
             resp = client.get("/__base")
@@ -171,7 +171,7 @@ class TestHandlerStaysOnTheSanitizingBoundary:
         app = FastAPI()
         register_exception_handlers(app)
 
-        handler = app.exception_handlers[NovaException]
+        handler = app.exception_handlers[LakeSpaceException]
         # The handler closes over the class; asserting on the registered handler
         # itself is what makes a revert to ``JSONResponse`` fail here.
         assert SanitizingJSONResponse.__name__ in handler.__code__.co_names

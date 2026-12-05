@@ -40,3 +40,13 @@ names = [
   '\bNOVA_(?:TEST_(?:S3_ENDPOINT|POLARIS_URI|CATALOG|BUCKET)|POLICY_STORE_TEST_\w+|UPDATE_GOLDEN|MAVEN_MIRROR|CHAOS_(?:SEED|SECS)|WA_ROWS)\b',
   '\bNova-Assertion\b|\bnova\.fixtures\b|(?<![\w$])nova\$',
 ]
+
+[[phases]]
+id = "R3b"
+done = true
+scope = "The backend's core types (NovaException, NovaSignIn, NovaUserRepository, NovaAppConfig, NovaSqlSkill, the test client NovaAPI) and its distribution name lakespace-server (scripts/rebrand/r3b-backend-types.sh). SQL frontend types wait for R3a."
+names = [
+  '\bNova(?:Exception|SignIn|UserRepository|AppConfig|SqlSkill|API)\b',
+  '\b(?:re)?load_nova_app_config\b',
+  '^name = "nova"$',
+]

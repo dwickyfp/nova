@@ -39,7 +39,7 @@ from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.core.config import settings
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_scope import actor_for, metadata_transaction
 from app.modules.assistant.metadata_repository import AssistantMetadataRepository
 
@@ -59,7 +59,7 @@ DRAFT_NAMESPACE = uuid5(NAMESPACE_URL, "https://nova/studio/draft-dataset")
 DRAFT_REVISION = 1
 
 
-class DraftError(NovaException):
+class DraftError(LakeSpaceException):
     """A refusal with a plain message; never names SQL or another user's data."""
 
     def __init__(self, message: str, *, status_code: int = 404) -> None:
@@ -281,7 +281,7 @@ async def query(
             user, identity=draft.chart.dataset_id, database=draft.database,
             sql=draft.sql, request=request,
         )
-    except NovaException as error:
+    except LakeSpaceException as error:
         await _audit(user, locator, "DENIED" if error.status_code in (401, 403, 404, 409)
                      else "FAILED")
         raise
