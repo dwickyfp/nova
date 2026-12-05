@@ -425,16 +425,19 @@ impl DatabaseVendor {
             )
             .with_hint("try again; if it persists, check the stage credential settings")
         };
-        let mut form = form_urlencoded::Serializer::new(String::new());
-        form.append_pair("Action", "AssumeRole")
-            .append_pair("Version", "2011-06-15")
-            .append_pair("DurationSeconds", &self.duration_secs.to_string())
-            .append_pair("RoleSessionName", &session_name(&stage.id))
-            .append_pair("Policy", &self.session_policy(key, access));
-        if let Some(arn) = &self.role_arn {
-            form.append_pair("RoleArn", arn);
-        }
-        let body = form.finish();
+        // Built in its own scope: the serializer is not `Send`.
+        let body = {
+            let mut form = form_urlencoded::Serializer::new(String::new());
+            form.append_pair("Action", "AssumeRole")
+                .append_pair("Version", "2011-06-15")
+                .append_pair("DurationSeconds", &self.duration_secs.to_string())
+                .append_pair("RoleSessionName", &session_name(&stage.id))
+                .append_pair("Policy", &self.session_policy(key, access));
+            if let Some(arn) = &self.role_arn {
+                form.append_pair("RoleArn", arn);
+            }
+            form.finish()
+        };
         let mut request = http::Request::builder()
             .method(http::Method::POST)
             .uri(&self.sts_endpoint)

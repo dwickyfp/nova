@@ -1183,6 +1183,8 @@ mod tests {
     /// never a value.
     #[test]
     fn a_stage_vendor_secret_is_never_inline() {
+        use super::SecretSource;
+
         let database = |vendor: &str| {
             config(
                 "127.0.0.1:0",
