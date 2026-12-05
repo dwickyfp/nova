@@ -9,6 +9,7 @@
 //! | `principal`, `role` | the signed-in principal and its active role |
 //! | `session` | the gateway session ID: not the bearer token, and useless as one |
 //! | `lakespace_session`, `scv`, `purpose` | from the identity assertion (`sid`, security context version, service purpose) |
+//! | `service`, `service_role`, `owner`, `task` | a task worker acting as a task's owner: the service and its role, the owner (the session's `principal` once signed in) and the task |
 //! | `method` | sign-in by `basic` or `assertion` |
 //! | `query_id` | the statement's LakeSpace query ID |
 //! | `code`, `sqlstate` | the LakeSpace error of a failed statement |
@@ -43,6 +44,15 @@ pub struct AuditRecord<'a> {
     pub scv: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub purpose: Option<&'a str>,
+    /// The service principal acting as `owner` for `task`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_role: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]

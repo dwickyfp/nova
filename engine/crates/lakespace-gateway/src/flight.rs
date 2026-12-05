@@ -119,6 +119,7 @@ pub(crate) fn session_record<'a>(
     role: &'a str,
 ) -> AuditRecord<'a> {
     let asserted: Option<&AssertedIdentity> = session.asserted.as_ref();
+    let delegation = asserted.and_then(|a| a.delegation.as_ref());
     AuditRecord {
         event,
         outcome,
@@ -128,6 +129,10 @@ pub(crate) fn session_record<'a>(
         lakespace_session: asserted.map(|a| a.sid.as_str()),
         scv: asserted.map(|a| a.scv),
         purpose: asserted.and_then(|a| a.purpose.as_deref()),
+        service: delegation.map(|d| d.service.as_str()),
+        service_role: delegation.map(|d| d.service_role.as_str()),
+        owner: delegation.map(|_| session.principal.user.as_str()),
+        task: delegation.map(|d| d.task.as_str()),
         pool: Some(&session.pool.name),
         ..AuditRecord::default()
     }
@@ -439,6 +444,8 @@ impl FlightSqlGateway {
                     reason: Some(reason.as_str()),
                     kid: c.kid.as_deref(),
                     principal: c.sub.as_deref(),
+                    owner: c.owner.as_deref(),
+                    task: c.task.as_deref(),
                     jti: c.jti.as_deref(),
                     lakespace_session: c.sid.as_deref(),
                     ..AuditRecord::default()

@@ -109,7 +109,10 @@ impl LiveObjects for ObjectCatalog {
         let live = match object {
             // Not catalog objects: a connection's owner is the role its
             // row records.
-            Securable::Database(_) | Securable::Account | Securable::Connection(_) => {
+            Securable::Database(_)
+            | Securable::Account
+            | Securable::Connection(_)
+            | Securable::User(_) => {
                 return Ok(None);
             }
             Securable::Schema { database, schema } => self.schema(database, schema).await?,

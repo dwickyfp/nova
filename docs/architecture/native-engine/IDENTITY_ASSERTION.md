@@ -51,6 +51,7 @@ Claims:
 | `scv` | Security context version, an integer ≥ 1 | Bound to the gateway session (see below) |
 | `sid` | The Nova session the identity comes from; for service work, the purpose and run | Opaque to the gateway; recorded in its audit |
 | `purpose` | Service principals only: `task_worker_impersonation`, `stream_writer`, … | One of the gateway's configured purposes |
+| `act` | `task_worker_impersonation` only: the task's owner, as `{"sub", "role", "task"}` (owner, the owner's role, task ID) | Present exactly on that purpose; only the `task_worker` service signs it. The owner is an enabled user who holds the role now, and the service's `role` holds `IMPERSONATE` on the owner |
 | `iat` | Issued at, seconds | Not in the future, allowing 5 seconds of clock skew |
 | `exp` | Expiry, seconds | At most 60 seconds after `iat` |
 | `jti` | 128 random bits, base64url | Accepted once; the gateway keeps used IDs until they expire |
@@ -111,8 +112,9 @@ reason for each step is in brackets.
    [`bad_header`], and `kid` names a configured public key [`unknown_kid`].
 2. The signature verifies [`bad_signature`].
 3. The claims are exactly the contract's set, `iss` and `aud` match, `role`
-   is not empty, and only a `service` assertion has `purpose`
-   [`bad_claims`].
+   is not empty, only a `service` assertion has `purpose`, and `act` is
+   present exactly when `purpose` is `task_worker_impersonation`, with
+   non-empty `sub`, `role` and `task` and nothing else [`bad_claims`].
 4. `exp` is at most 60 seconds after `iat` [`bad_lifetime`], `iat` is not more
    than 5 seconds in the future [`not_yet_valid`], `exp` has not passed
    [`expired`], and `iat` is not earlier than the gateway process's start
@@ -123,14 +125,31 @@ reason for each step is in brackets.
 6. `sub` exists, is enabled and is of the asserted `kind`
    [`unknown_principal`]; a `service` assertion names a purpose configured
    for that principal [`bad_purpose`].
+   A `task_worker_impersonation` assertion is accepted only from the
+   service principal `task_worker` [`bad_purpose`].
 7. `PolicyProvider::may_activate(sub, role)` allows exactly that role: an
    exact match, with no role hierarchy, default-role or case substitution
    [`role_not_granted`].
+8. For an `act` claim, the task worker acts as the task's owner:
+   - the owner exists, is enabled and is a user, not a service
+     [`owner_unavailable`];
+   - the service's `role` holds `IMPERSONATE` on that user, granted by name
+     with `GRANT IMPERSONATE ON USER <owner> TO ROLE <role>` to that role or
+     one it inherits; `ALL` on a user is not loaded and a user has no owner
+     [`impersonation_not_granted`];
+   - `PolicyProvider::may_activate(owner, act.role)` allows that role now
+     [`role_not_granted`].
+
+   The session then runs as the owner under `act.role`, in the owner's
+   workload pool. Its sign-in and statement audit records name the owner as
+   `principal` and `role`, and add `service`, `service_role` and `task`. A
+   refusal's record adds `owner` and `task` to `sub`.
 
 Every failure returns `Unauthenticated` with the same message, "invalid
 identity assertion". The reason (for example `expired`, `replayed`,
 `role_not_granted`) goes only to the gateway's audit record, with `sub`, `kid`,
-`jti` and `sid`, never the token.
+`jti` and `sid`, and the `act` owner and task when there is one, never the
+token.
 
 ## Security context version
 
@@ -188,7 +207,7 @@ gateway session is bound to the `scv` it was opened with:
 | MySQL proxy (port 4406) | `user` | The signed-in client and its active role | One per client connection; closed when the connection closes |
 | API, Studio, Dataviz | `user` | The request's Nova session | Per request, or pooled by `(sub, role, scv, sid)` |
 | Notebook data tokens | `user` | The token's principal and role, through the proxy | As for the proxy |
-| Task worker impersonation | `service` | The bound execution account and role; `purpose` `task_worker_impersonation` | One per task operation |
+| Task worker impersonation | `service` | `sub` `task_worker` with its own role, `purpose` `task_worker_impersonation`, and `act` naming the task's owner, the owner's role and the task (decided 2026-12-05, option B: StarRocks' `EXECUTE AS` with `IMPERSONATE`) | One per task operation |
 | Stream writer | `service` | The stream writer account; `purpose` `stream_writer` | One per capture |
 
 The Engine Port is where the app builds assertions: a Nova implementation of
@@ -211,7 +230,9 @@ Its `connect_as_caller` signs for the caller's security context, passed as
 `identity` or taken from the actor bound to the request, and fails closed
 when there is none or it names another principal; Nova never receives the
 caller's login password. `connect_as_service_principal` and
-`adopt_authenticated` are refused until the W5 cutover. No product setting
+`adopt_authenticated` are refused until the W5 cutover; the gateway already
+verifies the task worker's `act` assertion, and the app's task and stream
+callers move to it in R7. No product setting
 selects `NovaEngine`: the W2 end-to-end test
 (`backend/tests/integration/test_nova_gateway_e2e.py`) sets it inside the
 test and runs Studio's and Dataviz's query path against the `lakespace-gateway`
@@ -226,8 +247,9 @@ forced password change, then calls `open_nova_session`
 
 The shared vectors are in `backend/tests/fixtures/identity_assertion/vectors.json`.
 They are signed by the Python signer with a test-only key, and they hold the
-public key, the gateway start time, the verification time, and the users and
-role grants to verify against. Each case states the expected outcome and the
+public key, the gateway start time, the verification time, the users and
+role grants to verify against, and the users each role may act as
+(`impersonation_grants`). Each case states the expected outcome and the
 audit reason. `backend/tests/unit/test_identity_assertion.py` rebuilds the
 file and checks every case in the order above; the gateway's tests verify the
 same file, in order, with one replay cache. The cases cover:
@@ -241,6 +263,13 @@ same file, in order, with one replay cache. The cases cover:
 - an unknown or disabled `sub`, an empty or ungranted `role`, a role that
   differs from the granted one only in case, an unknown claim, and a service
   assertion without a configured purpose, are refused;
+- the task worker's assertion opens a session as the task's owner under the
+  owner's role, naming the service and the task, and is refused when its
+  `jti` is reused, when `act` is missing, incomplete or on another purpose or
+  a user assertion, when another service signs it, when the owner is
+  disabled, unknown or a service, when the service's role has no
+  `IMPERSONATE` on the owner, and when the owner or the service lacks the
+  role it names;
 - `USE ROLE` on a session opened by assertion is refused;
 - every refusal has the same client message, and the audit record names the
   reason without the token.

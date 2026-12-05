@@ -7,9 +7,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use datafusion::common::TableReference;
-use lakespace_gateway::assertion::{AssertionVerifier, Kind, PrincipalRecord, PrincipalStore};
+use lakespace_gateway::assertion::{
+    AssertionVerifier, Delegation, Kind, PrincipalRecord, PrincipalStore,
+};
 use lakespace_sql::error::Result as LakeSpaceResult;
-use lakespace_sql::plan::policy::{PolicyProvider, TablePolicy};
+use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 use serde_json::Value;
 
 fn vectors() -> Value {
@@ -26,8 +28,9 @@ impl PrincipalStore for Principals {
     }
 }
 
+/// Role grants by user, and the users each role may act as.
 #[derive(Debug)]
-struct Grants(BTreeMap<String, Vec<String>>);
+struct Grants(BTreeMap<String, Vec<String>>, BTreeMap<String, Vec<String>>);
 
 impl PolicyProvider for Grants {
     fn table_policy(&self, _: &TableReference, _: &str) -> LakeSpaceResult<TablePolicy> {
@@ -44,6 +47,32 @@ impl PolicyProvider for Grants {
     fn revision(&self) -> LakeSpaceResult<String> {
         Ok("vectors".into())
     }
+
+    fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> LakeSpaceResult<bool> {
+        Ok(match (privilege, object) {
+            (Privilege::Impersonate, Securable::User(user)) => {
+                self.1.get(role).is_some_and(|u| u.contains(user))
+            }
+            _ => false,
+        })
+    }
+}
+
+fn names(v: &Value) -> BTreeMap<String, Vec<String>> {
+    v.as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, list)| {
+            (
+                k.clone(),
+                list.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| r.as_str().unwrap().to_owned())
+                    .collect(),
+            )
+        })
+        .collect()
 }
 
 fn verifier(v: &Value) -> AssertionVerifier {
@@ -74,27 +103,14 @@ fn verifier(v: &Value) -> AssertionVerifier {
             )
         })
         .collect();
-    let grants = v["role_grants"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .map(|(u, roles)| {
-            (
-                u.clone(),
-                roles
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|r| r.as_str().unwrap().to_owned())
-                    .collect(),
-            )
-        })
-        .collect();
     AssertionVerifier::new(
         &keys,
         v["gateway_started_at"].as_u64().unwrap(),
         Arc::new(Principals(principals)),
-        Arc::new(Grants(grants)),
+        Arc::new(Grants(
+            names(&v["role_grants"]),
+            names(&v["impersonation_grants"]),
+        )),
     )
     .unwrap()
 }
@@ -151,12 +167,44 @@ fn the_verified_identity_is_the_signed_one() {
         (user.kind, user.scv, user.sid.as_str()),
         (Kind::User, 3, "session-1")
     );
-    assert_eq!(user.purpose, None);
+    assert_eq!((user.purpose, user.delegation), (None, None));
+    // The task worker's session runs as the task's owner under the owner's
+    // role, and names the service and the task.
     let service = checker.verify(&token("valid_service"), now).unwrap();
+    assert_eq!(
+        (
+            service.principal.user.as_str(),
+            service.principal.role.as_str()
+        ),
+        ("alice", "ANALYST")
+    );
     assert_eq!(service.kind, Kind::Service);
     assert_eq!(
         service.purpose.as_deref(),
         Some("task_worker_impersonation")
+    );
+    assert_eq!(
+        service.delegation,
+        Some(Delegation {
+            service: "task_worker".into(),
+            service_role: "TASK_ROLE".into(),
+            task: "task-7".into(),
+        })
+    );
+
+    // A refusal's audit context names the owner and the task acted for.
+    let (reason, context) = checker
+        .verify(&token("impersonation_not_granted"), now)
+        .err()
+        .unwrap();
+    assert_eq!(reason.as_str(), "impersonation_not_granted");
+    assert_eq!(
+        (
+            context.sub.as_deref(),
+            context.owner.as_deref(),
+            context.task.as_deref()
+        ),
+        (Some("task_worker"), Some("carol"), Some("task-7"))
     );
 
     // A fresh verifier started after the vectors were signed refuses them.
