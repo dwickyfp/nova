@@ -555,3 +555,39 @@ async def test_a_refused_role_trains_nothing(nova, monkeypatch) -> None:
         )
     columns.assert_not_awaited()
     local.assert_not_awaited()
+
+
+async def _validate(user: dict, sql: str):
+    from types import SimpleNamespace
+
+    from app.modules.assistant.tools import ToolInvocation
+    from app.modules.assistant.tools.validate_sql import validate_sql_tool
+
+    return await validate_sql_tool.run(
+        ToolInvocation("v1", "validate_sql", {"sql": sql}),
+        SimpleNamespace(user=user, database=None, schema_name=None),
+    )
+
+
+async def test_the_assistant_checks_sql_with_the_gateways_own_analysis(nova) -> None:
+    # W5 R11: the gateway parses and binds as the caller; the app parses nothing.
+    checked = await _validate(_studio_user(), "SELECT name, salary FROM nova.public.emp")
+    assert checked.ok and checked.data["valid"] and checked.data["objects_verified"]
+    assert checked.data["statements"][0]["dialect"] == "LakeSpace query"
+    assert nova.opened == [("alice", "analyst", 3)]
+
+    missing = await _validate(_studio_user(), "SELECT nope FROM nova.public.emp")
+    assert not missing.data["valid"] and missing.data["statements"][0]["errors"]
+
+    # bob's role may not read the table: the same wording as a missing one.
+    refused = await _validate(_studio_user("bob", "reader"), "SELECT name FROM nova.public.emp")
+    unknown = await _validate(_studio_user("bob", "reader"), "SELECT name FROM nova.public.ghost")
+    assert not refused.data["valid"]
+    assert refused.data["statements"][0]["errors"] == unknown.data["statements"][0]["errors"]
+
+    script = await _validate(
+        _studio_user(), "SELECT name FROM nova.public.emp; DELETE FROM nova.public.emp"
+    )
+    assert [s["dialect"] for s in script.data["statements"]] == [
+        "LakeSpace query", "LakeSpace delete"]
+    assert not script.data["objects_verified"]

@@ -568,6 +568,10 @@ impl PolicyProvider for LakeSpacePolicy {
                 Some(name) => Object::Stage(name),
                 None => return Ok(false),
             },
+            Securable::Function(function) => match full_name(function) {
+                Some(name) => Object::Function(name),
+                None => return Ok(false),
+            },
         };
         Ok(self.governance.may_ddl(role, privilege.as_str(), &object))
     }

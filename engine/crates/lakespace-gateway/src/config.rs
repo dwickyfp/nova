@@ -487,6 +487,8 @@ pub enum PrivilegeKind {
     Connection,
     /// A stage (`database.schema.stage`).
     Stage,
+    /// A SQL function (`database.schema.function`): `usage` calls it.
+    Function,
     /// A pipe (`database.schema.pipe`): `operate`, `monitor`, `ownership`.
     Pipe,
 }
@@ -768,6 +770,10 @@ impl GatewayConfig {
                         .is_some_and(|d| databases.contains(d));
                 let fits = if p.kind == Some(PrivilegeKind::Connection) {
                     matches!(p.privilege.as_str(), "usage" | "ownership") && parts == 1
+                } else if p.kind == Some(PrivilegeKind::Function) {
+                    matches!(p.privilege.as_str(), "usage" | "ownership")
+                        && parts == 3
+                        && in_database
                 } else if p.kind == Some(PrivilegeKind::Stage) {
                     matches!(
                         p.privilege.as_str(),
@@ -781,9 +787,11 @@ impl GatewayConfig {
                         && in_database
                 } else {
                     match p.privilege.as_str() {
-                        "create task" | "create dynamic table" | "create stage" | "create pipe" => {
-                            parts == 2 && in_database
-                        }
+                        "create task"
+                        | "create dynamic table"
+                        | "create stage"
+                        | "create pipe"
+                        | "create function" => parts == 2 && in_database,
                         // A model is stored by the LakeSpace app, not in the
                         // catalog: its schema is one the gateway serves.
                         "create model" => {

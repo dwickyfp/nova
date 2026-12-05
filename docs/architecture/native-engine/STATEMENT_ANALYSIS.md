@@ -1,9 +1,12 @@
 # Statement analysis over Flight (R11)
 
 Status: **stage 1 built, 5 December 2026.** It has the gateway action, the
-Python client and the contract tests. No app consumer uses it yet; moving
-consumers is Lane C's work (W5 R11). Autopilot shapes and rewrites are a
-later stage.
+Python client and the contract tests. The Engine Port exposes it as
+`EngineSession.analyze`, on engines whose `analyzes_statements` holds.
+Consumers move one at a time (Lane C, W5 R11); the checklist is in
+W5_CUTOVER_PLAN.md, "App users of the SQL parser". The first to move is the
+Studio assistant's `validate_sql`. Autopilot shapes and rewrites are a later
+stage.
 
 The gateway is meant to be the only SQL parser (W5 decision R11). The app
 classifies SQL through the `AnalyzeStatements` Flight action, which runs the
@@ -83,6 +86,16 @@ dataclasses: `effects` is a `PlanEffects` and `target` is the object itself.
 It refuses a payload outside the format with `AnalysisFormatError`. A
 transport error is a `GatewayFailure`. Nothing falls back to the ANTLR
 grammar.
+
+## Engine Port
+
+`EngineSession.analyze(sql, bind=, names=)` (`app/sql_frontend/engine/port.py`)
+answers on the caller's own session. `Engine.analyzes_statements` tells a
+consumer whether to use it. The LakeSpace engine's session calls the gateway
+and renews an expired session as for statements. A StarRocks session raises
+`AnalysisUnavailable`, and nothing falls back to the app's grammar. A consumer
+branches on that capability, never on the engine's name, and keeps its
+current path on StarRocks until the grammar is deleted (W5 step 11).
 
 ## Tests
 

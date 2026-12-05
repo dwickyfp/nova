@@ -1438,6 +1438,72 @@ fn stages_are_governed_in_their_schema() {
     );
 }
 
+/// SQL functions are schema objects (grammar/ddl.md §10): `CREATE
+/// FUNCTION` is granted on a schema and `USAGE` on a function, which calls
+/// it; its ownership covers calling, replacing and dropping it. Every one
+/// needs `USAGE` on the database and schema.
+#[test]
+fn functions_are_governed_in_their_schema() {
+    let script = "
+        CREATE ROLE maker;
+        CREATE ROLE caller;
+        CREATE ROLE owner;
+        CREATE ROLE outsider;
+        GRANT USAGE ON DATABASE sales TO ROLE maker;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE maker;
+        GRANT CREATE FUNCTION ON SCHEMA sales.public TO ROLE maker;
+        GRANT USAGE ON DATABASE sales TO ROLE caller;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE caller;
+        GRANT USAGE ON FUNCTION sales.public.net TO ROLE caller;
+        GRANT USAGE ON DATABASE sales TO ROLE owner;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE owner;
+        GRANT OWNERSHIP ON FUNCTION sales.public.net TO ROLE owner;
+        GRANT USAGE ON FUNCTION sales.public.net TO ROLE outsider;";
+    let g = Governance::load(script).unwrap();
+    let schema = Object::Schema("sales".into(), "public".into());
+    let net = Object::Function(("sales".into(), "public".into(), "net".into()));
+    assert!(g.may_ddl("maker", "CREATE FUNCTION", &schema));
+    assert!(!g.may_ddl("maker", "CREATE", &schema));
+    assert!(!g.may_ddl("caller", "CREATE FUNCTION", &schema));
+    assert!(
+        !g.may_ddl("maker", "USAGE", &net),
+        "creating is not calling"
+    );
+    assert!(g.may_ddl("caller", "USAGE", &net));
+    assert!(!g.may_ddl("caller", "DROP", &net), "calling is not owning");
+    for privilege in ["USAGE", "DROP", "OWNERSHIP"] {
+        assert!(g.may_ddl("owner", privilege, &net), "{privilege}");
+    }
+    assert!(
+        !g.may_ddl("outsider", "USAGE", &net),
+        "a function needs USAGE on its database and schema"
+    );
+    // A function and a stage of the same name are different objects.
+    assert!(!g.may_ddl(
+        "caller",
+        "USAGE",
+        &Object::Stage(("sales".into(), "public".into(), "net".into()))
+    ));
+    let policy = block_on(async { compiled(script).await.unwrap() });
+    use datafusion::common::TableReference;
+    use lakespace_sql::plan::policy::{Privilege, Securable};
+    let function = Securable::Function(TableReference::full("sales", "public", "net"));
+    assert!(policy.may("caller", Privilege::Usage, &function).unwrap());
+    assert!(!policy.may("caller", Privilege::Drop, &function).unwrap());
+    assert!(
+        policy
+            .may(
+                "maker",
+                Privilege::CreateFunction,
+                &Securable::Schema {
+                    database: "sales".into(),
+                    schema: "public".into()
+                }
+            )
+            .unwrap()
+    );
+}
+
 /// Who may act as a user is kept in the policy store (metadata 0070), where
 /// the gateway reads it (IDENTITY_ASSERTION.md): a governance script that
 /// grants anything on a user is refused, so no second source can answer.

@@ -69,8 +69,9 @@ each statement.
   under `lakespace.ai_<name>` (for example `lakespace.ai_classify`) by the
   rows it evaluated, `NULL` arguments included.
 - **Where they can be called.** In a query's select list, `WHERE`, `GROUP
-  BY` and aggregate arguments. Anywhere else (a SQL function's body, for
-  example) the call fails with `LAKESPACE_FEATURE_UNSUPPORTED`.
+  BY` and aggregate arguments. A SQL function's body may not call one:
+  `CREATE FUNCTION` refuses it with `LAKESPACE_FEATURE_UNSUPPORTED`, because
+  the body runs row by row outside the statement's AI batches and limits.
 - **Identity.** A session without a signed-in user and an active role cannot
   call them (`LAKESPACE_PERMISSION_DENIED`).
 

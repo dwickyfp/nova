@@ -38,7 +38,7 @@ import hashlib
 import json
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -48,6 +48,7 @@ import pyarrow as pa
 from app.common.identifiers import check_identifier
 from app.common.sql_guard import strip_sql_comments
 from app.core.exceptions import StarRocksError
+from app.sql_frontend.engine.analysis import AnalysisFormatError
 from app.sql_frontend.engine.assertion import AssertionKey, Kind, fold_role, sign_assertion
 from app.sql_frontend.engine.gateway import (
     GatewayClient,
@@ -68,6 +69,7 @@ if TYPE_CHECKING:
     from app.sql_frontend.binding.models import BoundColumn, BoundTable, TableName
     from app.sql_frontend.capabilities.starrocks import EngineCapabilities
     from app.sql_frontend.context import ExecutionContext
+    from app.sql_frontend.engine.analysis import StatementAnalysis
     from app.sql_frontend.engine.port import Engine, EngineAdmin
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters
@@ -293,6 +295,17 @@ class NovaSession:
 
     async def _update(self, sql: str) -> int:
         return await self._run(partial(GatewaySession.update, sql=sql))
+
+    async def analyze(
+        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
+    ) -> StatementAnalysis:
+        """The gateway's analysis of ``sql`` on this session (STATEMENT_ANALYSIS.md)."""
+        try:
+            return await self._run(
+                partial(GatewaySession.analyze, sql=sql, bind=bind, names=names)
+            )
+        except AnalysisFormatError:
+            raise StarRocksError("The engine's statement analysis could not be read") from None
 
     async def gateway_metrics(self) -> str:
         """The gateway's Prometheus exposition, for a session under ``accountadmin``."""
@@ -712,6 +725,7 @@ class NovaEngine:
 
     name = "nova"
     signs_in_by_identity = True
+    analyzes_statements = True
 
     def __init__(self, client: GatewayClient, key: AssertionKey, *, system: Engine) -> None:
         self._client = client
