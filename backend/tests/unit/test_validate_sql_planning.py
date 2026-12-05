@@ -97,3 +97,131 @@ async def test_an_engine_refusal_raised_by_the_query_service_is_the_result(
     assert outcome.data["valid"] is (reason is None)
     if reason:
         assert outcome.data["statements"][0]["errors"] == [reason]
+
+
+# ── on the LakeSpace engine: its own analysis, as the caller (W5 R11) ──
+
+
+def _statement(index, kind, *, columns=None, error=None):
+    from app.sql_frontend.analysis.effects import PlanEffects
+    from app.sql_frontend.engine.analysis import AnalyzedStatement, OutputColumn
+
+    return AnalyzedStatement(
+        index=index, start=0, end=1, line=1, column=1, kind=kind,
+        effects=PlanEffects(reads_data=kind == "query"), read_only=kind == "query",
+        transaction_control=False, session_state=False, allowed_in_transaction=True,
+        carries_secret=False, objects=(), target=None, positional_parameters=0,
+        named_parameters=(),
+        columns=tuple(OutputColumn(c, "VARCHAR", True) for c in columns) if columns else None,
+        error=error,
+    )
+
+
+def _analysis(*statements, error=None):
+    from app.sql_frontend.engine.analysis import StatementAnalysis
+
+    return StatementAnalysis("sales", "public", tuple(statements), error)
+
+
+class _Engine:
+    """An engine whose sessions analyse; records how each session opened."""
+
+    analyzes_statements = True
+
+    def __init__(self, analysis):
+        self.analysis = analysis
+        self.opened = []
+        self.asked = []
+
+    def connect_as_caller(self, username, password, *, database=None, identity=None):
+        from contextlib import asynccontextmanager
+
+        self.opened.append((username, password, database, identity.active_role))
+        engine = self
+
+        class Session:
+            async def analyze(self, sql, *, bind=False, names=None):
+                engine.asked.append((sql, bind))
+                return engine.analysis
+
+        @asynccontextmanager
+        async def opened():
+            yield Session()
+
+        return opened()
+
+
+async def _check_on(monkeypatch, sql, analysis):
+    engine = _Engine(analysis)
+    monkeypatch.setattr(module, "current_engine", lambda: engine)
+    explain = AsyncMock()
+    monkeypatch.setattr("app.modules.query.service.query_service.explain", explain)
+    outcome = await module.validate_sql_tool.run(
+        ToolInvocation("v1", "validate_sql", {"sql": sql}), _context()
+    )
+    explain.assert_not_awaited()  # no EXPLAIN and no local grammar on this engine
+    return outcome, engine
+
+
+async def test_the_engine_binds_a_query_as_the_caller(monkeypatch):
+    outcome, engine = await _check_on(
+        monkeypatch, "SELECT city FROM outlets", _analysis(_statement(0, "query", columns=["city"]))
+    )
+    assert outcome.ok and outcome.data["valid"] and outcome.data["objects_verified"]
+    assert outcome.data["statements"] == [
+        {"statement": 1, "valid": True, "dialect": "LakeSpace query", "errors": []}]
+    # The caller's own session: no password, the active role, the context database.
+    assert engine.opened == [("alice", "", "sales", "analyst")]
+    assert engine.asked == [("SELECT city FROM outlets", True)]
+
+
+async def test_a_binding_error_fails_the_statement_with_the_engines_words(monkeypatch):
+    from app.sql_frontend.engine.analysis import AnalysisError
+
+    missing = AnalysisError("LAKESPACE_OBJECT_NOT_FOUND", "42P01",
+                            "Object does not exist or is not authorized")
+    outcome, _ = await _check_on(
+        monkeypatch, "SELECT * FROM payroll; INSERT INTO t VALUES (1)",
+        _analysis(_statement(0, "query", error=missing), _statement(1, "insert")),
+    )
+    assert not outcome.data["valid"] and not outcome.data["objects_verified"]
+    assert [s["valid"] for s in outcome.data["statements"]] == [False, True]
+    assert outcome.data["statements"][0]["errors"] == [
+        "Object does not exist or is not authorized"]
+    assert outcome.data["statements"][1]["dialect"] == "LakeSpace insert"
+
+
+async def test_a_parse_error_is_one_failed_check(monkeypatch):
+    from app.sql_frontend.engine.analysis import AnalysisError
+
+    outcome, _ = await _check_on(
+        monkeypatch, "SELEC 1",
+        _analysis(error=AnalysisError("LAKESPACE_SYNTAX_ERROR", "42601", "syntax error at SELEC")),
+    )
+    assert outcome.data["statements"] == [
+        {"statement": 1, "valid": False, "dialect": "LakeSpace",
+         "errors": ["syntax error at SELEC"]}]
+
+
+@pytest.mark.parametrize(
+    "sql", ["", "SELECT * FROM FILES('path'='s3://b/x','aws.s3.secret_key'='abc123')"]
+)
+async def test_a_draft_that_fails_screening_never_reaches_the_engine(monkeypatch, sql):
+    outcome, engine = await _check_on(monkeypatch, sql, _analysis())
+    assert not outcome.ok and outcome.error == "SQL could not be checked safely."
+    assert engine.opened == []
+
+
+async def test_more_than_eight_statements_are_refused(monkeypatch):
+    nine = _analysis(*(_statement(i, "query", columns=["a"]) for i in range(9)))
+    outcome, _ = await _check_on(monkeypatch, "SELECT 1;" * 9, nine)
+    assert not outcome.ok
+
+
+async def test_an_engine_without_analysis_refuses_explicitly():
+    from app.sql_frontend.engine.port import AnalysisUnavailable
+    from app.sql_frontend.engine.starrocks import StarRocksEngine, StarRocksSession
+
+    assert StarRocksEngine.analyzes_statements is False
+    with pytest.raises(AnalysisUnavailable):
+        await StarRocksSession("alice", object()).analyze("SELECT 1")

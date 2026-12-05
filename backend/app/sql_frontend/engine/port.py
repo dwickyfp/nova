@@ -24,7 +24,7 @@ implementation and Nova (``app.sql_frontend.engine.nova``) the other;
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -35,8 +35,13 @@ if TYPE_CHECKING:
     from app.sql_frontend.binding.models import BoundColumn, BoundTable
     from app.sql_frontend.capabilities.starrocks import EngineCapabilities
     from app.sql_frontend.context import ExecutionContext
+    from app.sql_frontend.engine.analysis import StatementAnalysis
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters
+
+
+class AnalysisUnavailable(RuntimeError):
+    """This engine's sessions do not analyse statements (``analyze``)."""
 
 
 class EngineCursor(Protocol):
@@ -110,6 +115,19 @@ class EngineSession(Protocol):
         """Close the session so it is never reused, for example after an unknown commit."""
         ...
 
+    async def analyze(
+        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
+    ) -> StatementAnalysis:
+        """Parse, validate and classify ``sql`` as this session, without running it.
+
+        The engine's own frontend answers (STATEMENT_ANALYSIS.md): names
+        resolve in the session's database and schema, and ``bind`` reads a
+        query's output columns under its active role. On an engine whose
+        ``analyzes_statements`` is false it raises ``AnalysisUnavailable``;
+        nothing falls back to the app's grammar.
+        """
+        ...
+
     def wire_values(self, enabled: bool) -> AbstractContextManager[bool]:
         """While active, results keep the engine's wire encoding for a MySQL-wire client.
 
@@ -166,6 +184,13 @@ class Engine(Protocol):
     @property
     def signs_in_by_identity(self) -> bool:
         """Whether a caller's session opens by identity assertion, without a password."""
+        ...
+
+    @property
+    def analyzes_statements(self) -> bool:
+        """Whether its sessions answer ``analyze`` (W5 R11). A consumer of the
+        app's grammar moves to ``analyze`` where this holds, and keeps its
+        current path elsewhere until the grammar is deleted at W5."""
         ...
 
     def connect_as_caller(

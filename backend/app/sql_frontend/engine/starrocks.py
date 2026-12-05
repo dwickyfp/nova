@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
+from app.sql_frontend.engine.port import AnalysisUnavailable
 
 if TYPE_CHECKING:
     from app.modules.access_control.role_activation import RoleAssignments
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
     from app.sql_frontend.capabilities.starrocks import EngineCapabilities
     from app.sql_frontend.context import ExecutionContext
     from app.sql_frontend.engine.admin import StarRocksAdmin
+    from app.sql_frontend.engine.analysis import StatementAnalysis
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters
 
@@ -107,6 +109,11 @@ class StarRocksSession:
     async def select_database(self, name: str) -> None:
         await self._handle.select_db(name)
 
+    async def analyze(
+        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
+    ) -> StatementAnalysis:
+        raise AnalysisUnavailable("Statement analysis runs on the LakeSpace engine only")
+
     @contextmanager
     def wire_values(self, enabled: bool) -> Iterator[bool]:
         """Keep text values as the engine sent them, for a MySQL-wire client.
@@ -163,6 +170,8 @@ class StarRocksEngine:
 
     name = "starrocks"
     signs_in_by_identity = False
+    #: Statement analysis is the gateway's (W5 R11); StarRocks has none.
+    analyzes_statements = False
 
     @asynccontextmanager
     async def _connect(
