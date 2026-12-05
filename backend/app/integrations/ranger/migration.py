@@ -87,6 +87,12 @@ MASK_HASH_AS_NULL_DETAIL = (
 TABLE_PRIVILEGES = {"select": "SELECT", "insert": "INSERT", "update": "UPDATE", "delete": "DELETE"}
 VIEW_PRIVILEGES = {"select": "SELECT"}
 SCHEMA_PRIVILEGES = {"create table": "CREATE TABLE", "create view": "CREATE VIEW"}
+#: Nova privileges a migrated one carries with it. Ranger has no model
+#: privilege, and on StarRocks anyone who could read the training data could
+#: create an ML model. Nova asks for ``CREATE MODEL`` on the schema, so a role
+#: that may create tables there keeps training models there; a role that only
+#: reads the data does not (cutover decision, 2026-12-05).
+IMPLIED_PRIVILEGES = {"CREATE TABLE": ("CREATE MODEL",)}
 
 POLICY_TYPE_ACCESS = 0
 POLICY_TYPE_DATAMASK = 1
@@ -481,6 +487,7 @@ class Translator:
                                 f"Access '{access_type}' has no Nova privilege on this object",
                             )
                         names.append(privileges[access_type])
+                        names.extend(IMPLIED_PRIVILEGES.get(privileges[access_type], ()))
                     if not names:
                         raise _Refused(label, "no_access", "The item grants no access")
                     for role in roles:

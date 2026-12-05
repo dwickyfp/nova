@@ -75,6 +75,14 @@ class Gateway(FakeGateway):
             "table_schema": pa.array([encoded] * len(rows), pa.binary()),
         })
 
+    def do_action(self, context, action):
+        if action.type == "AuthorizeCreateModel":
+            self.statements.append(("AuthorizeCreateModel", action.body.to_pybytes().decode()))
+            if self.action_reply:
+                raise flight.FlightServerError("role analyst lacks CREATE MODEL")
+            return []
+        return super().do_action(context, action)
+
     def do_get(self, context, ticket):
         if ticket.ticket.startswith(b"listing-"):
             return flight.RecordBatchStream(self.results.pop(ticket.ticket))
@@ -238,6 +246,33 @@ async def test_select_database_validates_the_name(server, session) -> None:
     with pytest.raises(InvalidIdentifierError):
         await session.select_database("sales; DROP TABLE t")
     assert server.statements == [("CommandStatementUpdate", "USE DATABASE sales")]
+
+
+async def test_create_model_is_asked_on_the_named_schema(server, session) -> None:
+    await session.authorize_create_model("sales", "public")
+    assert server.statements == [
+        ("CommandStatementUpdate", "USE DATABASE sales"),
+        ("CommandStatementUpdate", "USE SCHEMA public"),
+        ("AuthorizeCreateModel", ""),
+    ]
+
+
+async def test_create_model_without_a_schema_asks_about_the_current_one(server, session) -> None:
+    await session.authorize_create_model(None, None)
+    assert server.statements == [("AuthorizeCreateModel", "")]
+
+
+async def test_a_refused_create_model_keeps_the_permission_code(server, session) -> None:
+    server.action_reply = {"nova-code": "NOVA_PERMISSION_DENIED", "nova-sqlstate": "42501"}
+    with pytest.raises(StarRocksError) as refused:
+        await session.authorize_create_model("sales", None)
+    assert "NOVA_PERMISSION_DENIED" in refused.value.message
+
+
+async def test_create_model_refuses_a_schema_that_is_not_a_name(server, session) -> None:
+    with pytest.raises(InvalidIdentifierError):
+        await session.authorize_create_model(None, "public; DROP SCHEMA x")
+    assert server.statements == []
 
 
 def test_discard_closes_the_gateway_session_and_repr_hides_it(server, session) -> None:

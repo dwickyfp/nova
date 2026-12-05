@@ -88,6 +88,14 @@ class EngineIdentityRefused(StarRocksError):
         super().__init__("The engine refused the caller's identity")
 
 
+class ModelCreationRefused(StarRocksError):
+    """The gateway's policy engine refused ``CREATE MODEL`` to the active role
+    (``NOVA_PERMISSION_DENIED``). A refusal, answered 403, never an outage."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, status_code=403)
+
+
 def _returns_rows(sql: str) -> bool:
     words = strip_sql_comments(sql).lstrip(" \t\r\n(").split(None, 1)
     return bool(words) and words[0].upper() in _ROW_STATEMENTS
@@ -365,6 +373,30 @@ class NovaSession:
         name = check_identifier(name, field="database")
         await self._update(f"USE DATABASE {name}")
         self._database = name  # selected again on a renewed session
+
+    async def authorize_create_model(self, database: str | None, schema: str | None) -> None:
+        """Whether this session's role may create an ML model in ``database.schema``.
+
+        The schema is selected on the session first, so the gateway resolves
+        and checks it as it would any name; without one, the session's current
+        schema is asked. A refusal raises ``ModelCreationRefused``; any other
+        failure, such as an unreachable gateway, the usual ``StarRocksError``.
+        """
+        if database:
+            await self.select_database(database)
+        if schema:
+            name = check_identifier(schema, field="schema")
+            await self._update(f"USE SCHEMA {name}")
+
+        def ask(gateway: GatewaySession) -> None:
+            try:
+                gateway.authorize_create_model()
+            except GatewayFailure as failure:
+                if failure.code != "NOVA_PERMISSION_DENIED":
+                    raise
+                raise ModelCreationRefused(_engine_error(failure).message) from None
+
+        await self._run(ask)
 
     def pin_to_client(self) -> None:
         # A new bearer would silently lose the MySQL client's open transaction.

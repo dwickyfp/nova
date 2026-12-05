@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -123,8 +124,39 @@ def test_wildcards_lists_views_and_schema_privileges():
         "GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA sales.MAIN TO ROLE analyst;",
         "GRANT SELECT ON VIEW sales.MAIN.v_orders TO ROLE analyst;",
         "GRANT SELECT ON VIEW hr.MAIN.v_orders TO ROLE analyst;",
-        "GRANT CREATE TABLE, CREATE VIEW ON SCHEMA sales.MAIN TO ROLE engineer;",
+        "GRANT CREATE TABLE, CREATE MODEL, CREATE VIEW ON SCHEMA sales.MAIN TO ROLE engineer;",
     ]
+
+
+#: The plan ``test_model_creation_follows_create_table`` expects; the policy
+#: engine's tests load the same file and decide CREATE MODEL from it.
+MODEL_GRANTS = (
+    Path(__file__).parents[3]
+    / "engine/crates/nova-policy/tests/fixtures/migrated_model_grants.sql"
+)
+
+
+def test_model_creation_follows_create_table():
+    # Ranger has no model privilege, and StarRocks let anyone who could read
+    # the training data create a model. The plan grants CREATE MODEL on a
+    # schema only with CREATE TABLE there: the engineer keeps training, the
+    # analyst who only reads the data does not.
+    plan = translate(
+        [{"name": "ENGINEER", "users": [{"name": "eve"}]},
+         {"name": "ANALYST", "users": [{"name": "alice"}]}],
+        [
+            access(1, {"catalog": ["default_catalog"], "database": ["sales"]},
+                   [item(["ENGINEER"], ["create table"])]),
+            access(2, table(), [item(["ANALYST", "ENGINEER"])]),
+        ],
+    )
+    assert plan.report == []
+    assert plan.object_grants == [
+        "GRANT CREATE TABLE, CREATE MODEL ON SCHEMA sales.PUBLIC TO ROLE engineer;",
+        "GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE analyst;",
+        "GRANT SELECT ON TABLE sales.PUBLIC.orders TO ROLE engineer;",
+    ]
+    assert render_sql(plan) == MODEL_GRANTS.read_text()
 
 
 @pytest.mark.parametrize(("policy", "expected"), [

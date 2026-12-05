@@ -305,7 +305,9 @@ pub struct RoleConfig {
 
 /// A DDL privilege: `create` on a catalog database (`database`, for
 /// CREATE SCHEMA) or on a schema (`database.schema`), `drop` or
-/// `ownership` on a schema or a table (`database.schema.table`), or
+/// `ownership` on a schema or a table (`database.schema.table`), `create
+/// model` on a schema the gateway serves (of a catalog database, or holding
+/// a configured table), or
 /// `alter`, `insert`, `update` or `delete` on a table (`INSERT` needs `insert`, and
 /// `INSERT OVERWRITE` also `delete`). Table
 /// maintenance needs `alter`, and `ownership` when destructive; `OPERATE`
@@ -551,6 +553,15 @@ impl GatewayConfig {
                 } else {
                     match p.privilege.as_str() {
                         "create task" | "create dynamic table" => parts == 2 && in_database,
+                        // A model is stored by the Nova app, not in the
+                        // catalog: its schema is one the gateway serves.
+                        "create model" => {
+                            parts == 2
+                                && (in_database
+                                    || tables.iter().any(|t| {
+                                        t.rsplit_once('.').is_some_and(|(s, _)| s == p.on)
+                                    }))
+                        }
                         "create" => (parts == 1 || parts == 2) && in_database,
                         "drop" | "ownership" => {
                             (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))
@@ -560,7 +571,9 @@ impl GatewayConfig {
                         }
                         _ => {
                             return Err(format!(
-                                "role {}: privilege {} is not create, alter, drop, ownership, insert or delete",
+                                "role {}: privilege {} is not create, create task, create \
+                                 dynamic table, create model, alter, drop, ownership, insert, \
+                                 update or delete",
                                 r.name, p.privilege
                             ));
                         }
@@ -688,6 +701,29 @@ mod tests {
                 GatewayConfig::parse(&c.replacen(from, to, 1)).is_err(),
                 "{to}"
             );
+        }
+    }
+
+    /// `create model` is held on a schema the gateway serves: one holding a
+    /// configured table here; a table, a database or an unknown schema is
+    /// refused.
+    #[test]
+    fn create_model_is_held_on_a_served_schema() {
+        let with = |on: &str| {
+            GatewayConfig::parse(&config("127.0.0.1:0", "").replacen(
+                r#""grants": [{"table": "nova.public.t"}]"#,
+                &format!(
+                    r#""grants": [{{"table": "nova.public.t"}}],
+                       "privileges": [{{"privilege": "create model", "on": "{on}"}}]"#
+                ),
+                1,
+            ))
+        };
+        let c = with("nova.public").unwrap();
+        assert_eq!(c.roles[0].privileges[0].privilege, "create model");
+        for bad in ["nova", "nova.public.t", "nova.other", "elsewhere.public"] {
+            let e = with(bad).err().unwrap();
+            assert!(e.contains("not on"), "{bad}: {e}");
         }
     }
 
@@ -925,7 +961,7 @@ mod tests {
             // `OPERATE` is not grantable on a table (governance.md).
             (
                 maintained.replacen(r#""privilege": "alter""#, r#""privilege": "operate""#, 1),
-                "is not create, alter, drop, ownership, insert or delete",
+                "privilege operate is not create,",
             ),
         ] {
             let e = GatewayConfig::parse(&bad).err().unwrap();

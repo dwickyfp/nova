@@ -143,6 +143,8 @@ pub enum Privilege {
     Create,
     CreateTask,
     CreateDynamicTable,
+    /// Create an ML model in a schema; models are trained by the Nova app.
+    CreateModel,
     Select,
     Monitor,
     Alter,
@@ -163,6 +165,7 @@ impl Privilege {
         match self {
             Privilege::Create => "CREATE",
             Privilege::CreateDynamicTable => "CREATE DYNAMIC TABLE",
+            Privilege::CreateModel => "CREATE MODEL",
             Privilege::Select => "SELECT",
             Privilege::CreateTask => "CREATE TASK",
             Privilege::Monitor => "MONITOR",

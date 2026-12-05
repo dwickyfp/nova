@@ -149,6 +149,8 @@ async def test_query_service_routes_create_ml_model_to_ml_engine(monkeypatch):
         assert kwargs["username"] == "analyst"
         assert kwargs["password"] == "secret"
         assert kwargs["role"] == "analyst_role"
+        # The session's schema: where the gateway checks CREATE MODEL.
+        assert kwargs["schema_name"] == "mart"
         return {
             "model_id": "model-1",
             "model_name": "churn_model",
@@ -192,6 +194,7 @@ async def test_query_service_routes_create_ml_model_to_ml_engine(monkeypatch):
         encrypted_password="encrypted",
         database="analytics",
         role="analyst_role",
+        schema="mart",
     )
 
     assert isinstance(result, QueryResult)

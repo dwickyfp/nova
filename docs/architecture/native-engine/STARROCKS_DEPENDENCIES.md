@@ -45,9 +45,33 @@ Source: `docker/docker-compose-engine.yml` (development topology),
 |---|---|---|---|
 | Users sign in as StarRocks users; `SHOW GRANTS` role discovery | `modules/auth`, `modules/users`, `access_control/role_activation.py`, proxy `StarRocksLogin` | Lane C (PG user store, ADR-003 D3; cutover audit) | Behind `NOVA_ENGINE=nova`, path by path (Lane C) |
 | Ranger decides filters, masks and privileges; Ranger REST client and policy sync | `backend/app/integrations/ranger/`, `modules/access_control/service.py` | Lane C (policy store roles and privileges, D1.1) | No until the policy store governs; equivalence (D1.7) must pass first |
+| ML training needs no model privilege: any role that can read the training data trains a model | `modules/ml_engine/service.py` on the StarRocks path | Lane C: on the gateway, `CREATE MODEL` on the schema, checked by the policy engine ([CREATE MODEL grants](#create-model-grants-at-cutover)) | Yes, behind `NOVA_ENGINE=nova` |
 | Ranger policy equivalence oracle | `engine/fixtures/ranger-java/`, `engine/fixtures/ranger-oracle.sh`, CI "Policy equivalence" step | W5 | No: it is the D1.7 cutover evidence |
 | `NOVA_SYSTEM` control metadata | 163 tables in [METADATA_OWNERSHIP.csv](../production-refactor/METADATA_OWNERSHIP.csv): 146 `PG_AUTHORITY_ACTIVE`; 17 retained, reserved or absent (agents 5, ml_engine 3, viz 2, monitoring 2, catalog, assistant, query, pipes, stages 1 each) | Production refactor (metadata owners) | Each domain at its verified PG cutover; `admin("system_metadata")` reads stay until then |
 | Existing analytical tables and other objects only in `default_catalog` | StarRocks storage ([by kind](#objects-only-in-starrocks-default_catalog)) | Lane A (`nova-migrate`, [TABLE_MIGRATION.md](TABLE_MIGRATION.md)): plan, load, verify | Tooling ready for tables; data moves in the migration window |
+
+### `CREATE MODEL` grants at cutover
+
+On the gateway engine, training asks the policy engine for `CREATE MODEL`
+on the model's schema in the caller's own session, before any data is read,
+and the gateway audits the answer (`authorize_create_model`). StarRocks and
+Ranger have no such privilege, so the Ranger policy migration maps it
+(decided 2026-12-05,
+[RANGER_POLICY_MIGRATION.md](RANGER_POLICY_MIGRATION.md#create-model-follows-create-table)):
+
+| Ranger access on a database | Grants in `nova_grants.sql` |
+|---|---|
+| `create table` | `GRANT CREATE TABLE, CREATE MODEL ON SCHEMA <database>.<schema> TO ROLE <role>;` |
+| `create table` and `create view` | `GRANT CREATE TABLE, CREATE MODEL, CREATE VIEW ON SCHEMA <database>.<schema> TO ROLE <role>;` |
+| `create view` only, or table access only (`select`, `insert`, …) | No `CREATE MODEL` |
+
+The resulting grant list is every `CREATE MODEL` line of the plan the tool
+writes from the deployment's Ranger snapshot at cutover; it is exactly the
+roles and schemas holding `CREATE TABLE`. The development Ranger bootstrap
+(`docker/ranger/bootstrap.py`) grants only `select`, so its plan grants no
+`CREATE MODEL`. A role that trains today with only read access must be
+granted `CREATE MODEL` explicitly after cutover; that is a decision per role
+for the owner of each schema.
 
 ## SQL and app engine calls
 

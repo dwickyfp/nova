@@ -37,6 +37,12 @@
 //!   whose active role is `accountadmin`, and `PermissionDenied` to any
 //!   other. Nova's monitoring reads it through its caller's own session.
 //!
+//! - The `AuthorizeCreateModel` action asks the policy engine whether the
+//!   session's active role may create an ML model in its current schema
+//!   (`CREATE MODEL`, granted or through the schema's ownership). An empty
+//!   result allows it; `NOVA_PERMISSION_DENIED` refuses it. Each answer is
+//!   audited (`authorize_create_model`).
+//!
 //! Transactions are not served yet and fail as unimplemented.
 
 use std::pin::Pin;
@@ -513,6 +519,11 @@ pub const CANCEL_FLIGHT_INFO: &str = "CancelFlightInfo";
 
 /// The gateway's metrics, for `accountadmin`; see the module documentation.
 pub const METRICS: &str = "Metrics";
+
+/// Asks whether the session's active role may create an ML model in its
+/// current schema (`CREATE MODEL`), before the Nova app trains one. An empty
+/// result allows it; `NOVA_PERMISSION_DENIED` refuses it. Audited either way.
+pub const AUTHORIZE_CREATE_MODEL: &str = "AuthorizeCreateModel";
 
 /// Flight's `CloseSessionResult` with status `CLOSED` (field 1, value 1),
 /// encoded by hand: arrow-flight does not generate the session messages.
@@ -1216,6 +1227,29 @@ impl FlightSqlService for FlightSqlGateway {
                 })]));
             return Ok(Response::new(output));
         }
+        if request.get_ref().r#type == AUTHORIZE_CREATE_MODEL {
+            let session = self.session(request.metadata())?;
+            let decided = {
+                let nova = session.nova.lock().await;
+                nova.authorize_create_model().await
+            };
+            let role = active_role(&session).await;
+            let error = decided.as_ref().err();
+            AuditRecord {
+                code: error.map(|e| e.code.as_str()),
+                sqlstate: error.map(|e| e.sqlstate()),
+                ..session_record(
+                    "authorize_create_model",
+                    if error.is_some() { "denied" } else { "ok" },
+                    &session,
+                    &role,
+                )
+            }
+            .emit();
+            decided.map_err(|e| status(&e))?;
+            let output: <Self as FlightService>::DoActionStream = Box::pin(stream::empty());
+            return Ok(Response::new(output));
+        }
         if request.get_ref().r#type != CLOSE_SESSION {
             return Err(Status::unimplemented(format!(
                 "the gateway does not serve the {} action",
@@ -1264,6 +1298,11 @@ impl FlightSqlService for FlightSqlGateway {
             Ok(ActionType {
                 r#type: METRICS.into(),
                 description: "The gateway's Prometheus metrics, for accountadmin".into(),
+            }),
+            Ok(ActionType {
+                r#type: AUTHORIZE_CREATE_MODEL.into(),
+                description: "Whether the active role may create an ML model in its current schema"
+                    .into(),
             }),
         ])
     }

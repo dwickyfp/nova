@@ -60,6 +60,7 @@ impl PolicyProvider for Grants {
         let t = Securable::Table(TableReference::full("nova", "public", "t"));
         Ok(match (role, privilege) {
             ("builder" | "maker", Privilege::Create) => object == &schema,
+            ("modeler", Privilege::CreateModel) => object == &schema,
             ("builder", Privilege::Ownership) => {
                 object == &t
                     || object == &Securable::Table(TableReference::full("nova", "public", "g"))
@@ -986,6 +987,37 @@ fn undrop_needs_create_on_its_schema_and_stays_in_it() {
         let (out, _, calls) = run("builder", sql);
         assert_eq!(code(&out), Some(ErrorCode::FeatureUnsupported), "{sql}");
         assert!(calls.is_empty(), "{sql}");
+    }
+}
+
+/// An ML model is created in the current schema only with `CREATE MODEL`
+/// on it (governance.md, `CREATE <kind>`): `CREATE` (tables) or read access
+/// is not enough, and the check names the schema it allowed.
+#[test]
+fn creating_a_model_needs_create_model_on_the_current_schema() {
+    let decide = |role: &'static str| {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let s = session(role, Arc::new(Recorder::default()), &["t"]);
+                rt.block_on(s.authorize_create_model())
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+    assert_eq!(
+        decide("modeler").unwrap(),
+        ("nova".to_owned(), "public".to_owned())
+    );
+    for role in ["builder", "reader", "janitor"] {
+        let refused = decide(role).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::PermissionDenied, "{role}");
+        assert!(refused.message.contains("CREATE MODEL"), "{role}");
     }
 }
 

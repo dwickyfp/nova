@@ -90,7 +90,8 @@ def gateway_ttl() -> int:
 def gateway(
     tmp_path: Path, gateway_audit: Path, gateway_ttl: int, request: pytest.FixtureRequest
 ) -> Iterator[str]:
-    """The gateway on loopback: alice's analyst role reads eng rows, salary masked."""
+    """The gateway on loopback: alice's analyst role reads eng rows, salary
+    masked, and may create models in ``nova.public``; bob's reader may not."""
     emp = tmp_path / "emp.parquet"
     pq.write_table(
         pa.table({
@@ -110,7 +111,8 @@ def gateway(
         "users": [{"name": "alice", "roles": ["analyst"]}, {"name": "bob", "roles": ["reader"]}],
         "roles": [
             {"name": "analyst", "grants": [{"table": "nova.public.emp",
-             "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}]},
+             "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}],
+             "privileges": [{"privilege": "create model", "on": "nova.public"}]},
             {"name": "reader", "grants": []},
         ],
     }
@@ -489,3 +491,61 @@ async def test_the_explorer_lists_what_the_role_may_read_from_the_gateway(nova) 
     assert (await explorer_service.get_catalogs(bob)).catalogs == []
     assert await explorer_service.get_table_detail("public", "emp", user=bob,
                                                    catalog="nova") is None
+
+
+async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
+    nova, gateway_audit
+) -> None:
+    from app.modules.ml_engine.service import ml_engine_service
+    from app.sql_frontend.engine.nova import ModelCreationRefused
+
+    async def authorize(user: dict, schema: str | None) -> None:
+        await ml_engine_service._authorize_create_model(
+            username=user["username"],
+            role=user["active_role"],
+            session_id=user["session_id"],
+            security_context_version=user["security_context_version"],
+            database="nova",
+            schema=schema,
+        )
+
+    await authorize(_studio_user("alice", "analyst"), "public")
+    await authorize(_studio_user("alice", "analyst"), None)  # the session's current schema
+    with pytest.raises(ModelCreationRefused) as refused:
+        await authorize(_studio_user("bob", "reader"), "public")
+    assert "NOVA_PERMISSION_DENIED" in refused.value.message
+    assert refused.value.status_code == 403
+    # Each answer is the caller's own session, never a service principal's.
+    assert nova.opened == [("alice", "analyst", 3), ("alice", "analyst", 3), ("bob", "reader", 3)]
+    records = [
+        json.loads(line.removeprefix("nova-gateway audit: "))
+        for line in gateway_audit.read_text().splitlines()
+        if line.startswith("nova-gateway audit: ")
+    ]
+    decisions = [r for r in records if r.get("event") == "authorize_create_model"]
+    assert [(d.get("principal"), d.get("role"), d.get("outcome")) for d in decisions] == [
+        ("alice", "analyst", "ok"), ("alice", "analyst", "ok"), ("bob", "reader", "denied"),
+    ]
+
+
+async def test_a_refused_role_trains_nothing(nova, monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from app.modules.ml_engine.service import ml_engine_service
+    from app.sql_frontend.engine.nova import ModelCreationRefused
+
+    columns = AsyncMock()
+    local = AsyncMock()
+    monkeypatch.setattr(ml_engine_service, "_check_named_columns", columns)
+    monkeypatch.setattr(ml_engine_service, "train_model_locally", local)
+    with pytest.raises(ModelCreationRefused):
+        await ml_engine_service.train_model(
+            model_name="pay", model_type="regression", algorithm="linear",
+            training_sql="SELECT dept, salary FROM nova.public.emp",
+            target_column="salary", feature_columns=["dept"], hyperparameters=None,
+            test_size=0.2, database_name="nova", schema_name="public", created_by="bob",
+            username="bob", password="", role="reader",
+            security_context_version=3, session_id="sid-bob",
+        )
+    columns.assert_not_awaited()
+    local.assert_not_awaited()

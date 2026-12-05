@@ -44,6 +44,7 @@ from app.modules.ml_engine.service import ml_engine_service
 from app.modules.ml_engine.spec import MLExecutionSpec, MLMode, MLSecurityContext, MLTask
 from app.modules.query.admission import Admitted
 from app.modules.query.sql_pipeline import redact_for_output
+from app.sql_frontend.engine.nova import ModelCreationRefused
 
 router = APIRouter()
 
@@ -122,6 +123,8 @@ async def train_model(
             **_tenant_options(user),
         )
         return result
+    except ModelCreationRefused as e:
+        raise HTTPException(status_code=403, detail=redact_for_output(e.message)) from e
     except ValueError as e:
         raise HTTPException(status_code=400, detail=redact_for_output(str(e))) from e
     except Exception as e:

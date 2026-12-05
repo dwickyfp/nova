@@ -19,7 +19,8 @@
 //! | `plan_digest` | SHA-256 of the Spark plan as sent: identifies it, shows nothing of it |
 //!
 //! Never in a record: a password, a token, an assertion, a statement's text
-//! or a value it reads. Events: `sign_in`, `statement`, `session_closed`.
+//! or a value it reads. Events: `sign_in`, `statement`, `session_closed`,
+//! `authorize_create_model`.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

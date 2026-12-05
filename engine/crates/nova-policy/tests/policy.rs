@@ -1165,3 +1165,50 @@ fn task_grants_are_scoped_to_the_task_and_schema() {
     assert!(!policy.may_ddl("runner", "OWNERSHIP", &task));
     assert!(!policy.may_ddl("runner", "OPERATE", &Object::Table(name)));
 }
+
+/// `CREATE MODEL` is asked on a schema: granted there, or held as the
+/// schema's owner, and always with `USAGE` on the database and the schema.
+/// `CREATE TABLE` or reading the training data is not enough.
+#[test]
+fn model_creation_needs_create_model_on_the_schema() {
+    let policy = Governance::load(
+        "CREATE ROLE modeler; CREATE ROLE owner; CREATE ROLE builder; CREATE ROLE reader;
+        CREATE ROLE stranger;
+        GRANT USAGE ON DATABASE sales TO ROLE modeler; GRANT USAGE ON DATABASE sales TO ROLE owner;
+        GRANT USAGE ON DATABASE sales TO ROLE builder; GRANT USAGE ON DATABASE sales TO ROLE reader;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE modeler;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE owner;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE builder;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE reader;
+        GRANT CREATE MODEL ON SCHEMA sales.public TO ROLE modeler;
+        GRANT CREATE MODEL ON SCHEMA sales.public TO ROLE stranger;
+        GRANT OWNERSHIP ON SCHEMA sales.public TO ROLE owner;
+        GRANT CREATE TABLE ON SCHEMA sales.public TO ROLE builder;
+        GRANT SELECT ON TABLE sales.public.orders TO ROLE reader;",
+    )
+    .unwrap();
+    let schema = Object::Schema("sales".into(), "public".into());
+    assert!(policy.may_ddl("modeler", "CREATE MODEL", &schema));
+    assert!(policy.may_ddl("owner", "CREATE MODEL", &schema));
+    assert!(!policy.may_ddl("builder", "CREATE MODEL", &schema));
+    assert!(!policy.may_ddl("reader", "CREATE MODEL", &schema));
+    // Granted, but without USAGE on the database and the schema.
+    assert!(!policy.may_ddl("stranger", "CREATE MODEL", &schema));
+    // Only on the schema it was granted on.
+    let other = Object::Schema("sales".into(), "staging".into());
+    assert!(!policy.may_ddl("modeler", "CREATE MODEL", &other));
+}
+
+/// The Ranger migration's plan for an engineer who may create tables in
+/// `sales` and an analyst who only reads `sales.orders`
+/// (`test_model_creation_follows_create_table` writes the same file): the
+/// engineer may create ML models there, the analyst may not.
+#[test]
+fn migrated_create_table_carries_create_model_and_reading_does_not() {
+    let policy = Governance::load(include_str!("fixtures/migrated_model_grants.sql")).unwrap();
+    let schema = Object::Schema("sales".into(), "public".into());
+    assert!(policy.may_ddl("engineer", "CREATE MODEL", &schema));
+    assert!(policy.may_ddl("engineer", "CREATE", &schema));
+    assert!(!policy.may_ddl("analyst", "CREATE MODEL", &schema));
+    assert!(!policy.may_ddl("analyst", "CREATE", &schema));
+}
