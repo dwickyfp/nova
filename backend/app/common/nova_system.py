@@ -12,6 +12,10 @@ from asyncmy.errors import ProgrammingError
 
 from app.modules.access_control.security_context import SecurityContext
 
+#: The StarRocks database that holds the legacy system tables. It retires
+#: with StarRocks at the W5 cutover; callers outside this module use the name.
+SYSTEM_DATABASE = "NOVA_SYSTEM"
+
 
 def _admin():
     """Engine administration for this module (system_metadata)."""

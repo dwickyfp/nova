@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import replace
 from decimal import Decimal
 from hashlib import sha256
@@ -18,7 +18,8 @@ from fastapi import HTTPException
 
 from app.core.database import configured_timezone
 from app.core.exceptions import NovaException, SessionExpiredError, StarRocksError
-from app.core.security import decrypt_password
+from app.core.security import session_can_connect, session_password
+from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.agents.semantic.compiler import SemanticCompiler
 from app.modules.agents.semantic.ir import SemanticModelIR
 from app.modules.agents.semantic.planning import SemanticPlan
@@ -36,6 +37,9 @@ from app.sql_frontend.binding.starrocks import (
 )
 from app.sql_frontend.context import ExecutionContext
 from app.sql_frontend.engine import current_engine
+from app.sql_frontend.engine.nova import EngineIdentityRefused
+from app.sql_frontend.engine.port import EngineSession
+from app.sql_frontend.engine.starrocks import StarRocksEngine
 from app.sql_frontend.errors import SemanticError, SQLFrontendError
 from app.sql_frontend.parameters import BoundParameters, parameter_slots
 from app.sql_frontend.parser import parse_statement_async, run_sql_cpu
@@ -143,18 +147,36 @@ async def held_engine_session(user: Mapping[str, Any]) -> AsyncIterator[None]:
     role is still set before each statement and the session is closed when the
     request ends, timed out or not. A scheduled run already holds its worker's
     session for this account and keeps it.
+
+    StarRocks signs the session in with the caller's stored password; without
+    one nothing is held. The gateway engine signs it in by the caller's
+    identity, so it needs no password, and an identity it refuses ends the
+    session as a changed password does.
     """
     from app.modules.query.service import delegated_connection, delegated_connection_for
 
     username = str(user.get("username") or "")
-    encrypted = user.get("encrypted_password")
-    if delegated_connection_for(username) is not None or not isinstance(encrypted, str) \
-            or not encrypted:
+    if delegated_connection_for(username) is not None:
         yield
         return
+    engine = current_engine()
+    encrypted = user.get("encrypted_password")
+    opened: AbstractAsyncContextManager[EngineSession]
+    if isinstance(engine, StarRocksEngine):
+        if not isinstance(encrypted, str) or not encrypted:
+            yield
+            return
+        opened = engine.connect_as_caller(username, session_password(encrypted))
+    else:
+        try:
+            identity = SecurityContext.from_session(dict(user))
+        except (SecurityContextError, TypeError, ValueError):
+            raise SessionExpiredError() from None
+        opened = engine.connect_as_caller(username, "", identity=identity)
     try:
-        opened = current_engine().connect_as_caller(username, decrypt_password(encrypted))
         connection = await opened.__aenter__()
+    except EngineIdentityRefused:
+        raise SessionExpiredError() from None
     except asyncmy.errors.OperationalError as error:
         code = error.args[0] if error.args and isinstance(error.args[0], int) else None
         if code == 1045:  # The password changed since sign-in: the session is over.
@@ -780,7 +802,7 @@ class NativeDatasetService:
             return await self._inspect_semantic(user, request, saved=saved)
         session = await current_session(user)
         encrypted = user.get("encrypted_password")
-        if not isinstance(encrypted, str) or not encrypted:
+        if not isinstance(encrypted, str) or not session_can_connect(encrypted):
             raise SessionExpiredError()
         # A scheduled run has no password: the task worker's engine session,
         # impersonating exactly this account with its role, answers catalog reads.
@@ -799,7 +821,7 @@ class NativeDatasetService:
         )
         provider = current_engine().catalog(
             context,
-            (lambda: "") if delegated is not None else (lambda: decrypt_password(encrypted)),
+            (lambda: "") if delegated is not None else (lambda: session_password(encrypted)),
         )
         if isinstance(request, SqlInspect):
             return await self._inspect_sql(user, request, provider, context, encrypted,
@@ -832,21 +854,9 @@ class NativeDatasetService:
         for column in columns:
             _field(request.dataset_id, table, column)
         selected = tuple(column.name for column in columns)
-        projection = source_projection(table, selected, limit=0)
-        parsed = await parse_statement_async(projection)
-        sql = await run_sql_cpu(len(projection), schema_query, parsed)
-        result = await query_service.execute(
-            sql=sql,
-            username=context.username,
-            encrypted_password=encrypted,
-            database=context.database,
-            schema=context.schema,
-            role=context.role,
-            max_rows=512,
-            session_id=context.session_id,
-            security_context_version=context.security_context_version,
+        output_columns = _as_saved(
+            await current_engine().describe_table_projection(table, selected, context), saved
         )
-        output_columns = _as_saved(current_engine().output_schema(result), saved)
         if tuple(column.name for column in output_columns) != selected:
             raise SemanticError("Source projection changed during inspection")
         fields = tuple(_field(request.dataset_id, table, column) for column in output_columns)

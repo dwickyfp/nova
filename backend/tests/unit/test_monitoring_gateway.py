@@ -1,0 +1,275 @@
+"""Monitoring on the Nova gateway: SHOW QUERIES, CANCEL QUERY and its metrics.
+
+Everything runs in the caller's own gateway session; the gateway decides what
+the caller sees or stops. StarRocks stays the default and is unchanged.
+"""
+
+from __future__ import annotations
+
+import shutil
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+
+import pyarrow.flight as flight
+import pytest
+
+from app.core.exceptions import StarRocksError
+from app.modules.access_control.security_context import SecurityContext
+from app.modules.monitoring import gateway as monitoring_gateway
+from app.modules.monitoring.service import monitoring_service
+from app.modules.query.repository import QueryResult
+from app.sql_frontend.engine.gateway import GatewayClient, GatewayFailure
+from tests.unit.test_gateway_client import FakeGateway
+
+ADMIN = SecurityContext(principal="alice", active_role="ACCOUNTADMIN", session_id="sid-1",
+                        security_context_version=3)
+QUERY_ID = "0b6f1d1e-8c1e-4d5c-9a51-6d3f0e2b7a10"
+
+EXPOSITION = """\
+# HELP lakespace_gateway_statements_total Statements run, by active role and outcome.
+# TYPE lakespace_gateway_statements_total counter
+lakespace_gateway_statements_total{role="analyst",outcome="ok"} 7
+lakespace_gateway_statements_total{role="analyst",outcome="error"} 2
+lakespace_gateway_statements_total{role="accountadmin",outcome="ok"} 1
+lakespace_gateway_statement_errors_total{role="analyst",code="LAKESPACE_TIMEOUT"} 2
+# TYPE lakespace_gateway_statement_seconds histogram
+lakespace_gateway_statement_seconds_bucket{role="analyst",le="0.005"} 4
+lakespace_gateway_statement_seconds_bucket{role="analyst",le="0.1"} 8
+lakespace_gateway_statement_seconds_bucket{role="analyst",le="+Inf"} 9
+lakespace_gateway_statement_seconds_sum{role="analyst"} 0.9
+lakespace_gateway_statement_seconds_count{role="analyst"} 9
+lakespace_gateway_statement_seconds_bucket{role="accountadmin",le="0.005"} 1
+lakespace_gateway_statement_seconds_bucket{role="accountadmin",le="0.1"} 1
+lakespace_gateway_statement_seconds_bucket{role="accountadmin",le="+Inf"} 1
+lakespace_gateway_statement_seconds_sum{role="accountadmin"} 0.1
+lakespace_gateway_statement_seconds_count{role="accountadmin"} 1
+lakespace_gateway_statements_cancelled_total{reason="client"} 3
+# TYPE lakespace_gateway_sessions_active gauge
+lakespace_gateway_sessions_active 4
+# TYPE lakespace_gateway_result_cache_hits_total counter
+lakespace_gateway_result_cache_hits_total 5
+lakespace_gateway_pool_running{pool="default"} 2
+lakespace_gateway_pool_running{pool="etl"} 1
+lakespace_gateway_pool_queued{pool="default"} 3
+"""
+
+
+class Session:
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+
+    async def execute(self, sql: str, *, role: str, **_: object) -> QueryResult:
+        self.engine.statements.append((sql, role))
+        if self.engine.refuse:
+            raise StarRocksError("SQL error: refused (LAKESPACE_PERMISSION_DENIED)")
+        result = QueryResult(executed_sql=sql)
+        if sql == "SHOW QUERIES":
+            result.columns = ["query_id", "user_name", "role_name", "pool", "kind", "state",
+                              "error_code", "reason", "started_at", "finished_at",
+                              "rows_scanned", "bytes_read", "estimated_rows",
+                              "peak_memory_bytes"]
+            result.rows = self.engine.records
+        return result
+
+    async def gateway_metrics(self) -> str:
+        if self.engine.refuse:
+            raise StarRocksError("SQL error: only accountadmin reads the gateway's metrics")
+        return EXPOSITION
+
+
+class Engine:
+    name = "nova"
+
+    def __init__(self) -> None:
+        self.statements: list[tuple[str, str]] = []
+        self.opened: list[tuple[str, str, SecurityContext | None]] = []
+        self.records: list[list] = []
+        self.refuse = False
+
+    def connect_as_caller(self, username, password, *, database=None, identity=None):
+        self.opened.append((username, password, identity))
+
+        @asynccontextmanager
+        async def session():
+            yield Session(self)
+
+        return session()
+
+
+@pytest.fixture
+def engine(monkeypatch) -> Engine:
+    from app.sql_frontend import engine as engine_package
+
+    fake = Engine()
+    monkeypatch.setattr(engine_package, "current_engine", lambda: fake)
+    return fake
+
+
+# ── running statements ────────────────────────────────────────────────
+
+
+async def test_running_statements_come_from_the_callers_show_queries(engine) -> None:
+    started = datetime.now(UTC) - timedelta(seconds=42)
+    engine.records = [
+        [QUERY_ID, "bob", "analyst", "default", "read", "running", None, None, started, None,
+         2_100_000, 134_000_000, 4_900_000, 64_000_000],
+        ["11111111-2222-3333-4444-555555555555", "bob", "analyst", "etl", "write",
+         "succeeded", None, None, started, started, None, None, None, None],
+        ["22222222-3333-4444-5555-666666666666", "carol", "analyst", "etl", "write",
+         "running", None, None, started, None, None, None, None, None],
+    ]
+    rows = await monitoring_service.get_active_queries(actor=ADMIN)
+    # The caller's own identity, never a password or an administrative login.
+    assert engine.opened == [("alice", "", ADMIN)]
+    assert engine.statements == [("SHOW QUERIES", "ACCOUNTADMIN")]
+    assert len(rows) == 2
+    row, without_rows = rows
+    assert row["progress"] == {"rows_scanned": 2_100_000, "estimated_rows": 4_900_000,
+                               "bytes_read": 134_000_000, "peak_memory_bytes": 64_000_000}
+    assert without_rows["progress"] is None
+    assert row["id"] == row["query_id"] == QUERY_ID
+    assert (row["user"], row["role"], row["pool"], row["state"]) == (
+        "bob", "analyst", "default", "running"
+    )
+    assert row["command"] == "Query" and 41 <= row["time"] <= 60
+    assert row["info"] is None  # the gateway never keeps statement text
+
+
+async def test_cancel_runs_cancel_query_in_the_callers_session(engine) -> None:
+    assert await monitoring_service.kill_query(QUERY_ID, actor=ADMIN) is True
+    assert engine.statements == [(f"CANCEL QUERY '{QUERY_ID}'", "ACCOUNTADMIN")]
+
+
+@pytest.mark.parametrize("query_id", ["12", "x' OR '1'='1", "", QUERY_ID + "'"])
+async def test_only_a_query_id_reaches_cancel_query(engine, query_id) -> None:
+    assert await monitoring_service.kill_query(query_id, actor=ADMIN) is False
+    assert engine.statements == [] and engine.opened == []
+
+
+async def test_a_cancel_the_gateway_refuses_is_reported_as_failed(engine) -> None:
+    engine.refuse = True
+    assert await monitoring_service.kill_query(QUERY_ID, actor=ADMIN) is False
+
+
+# ── metrics ───────────────────────────────────────────────────────────
+
+
+def test_the_summary_totals_statements_latency_sessions_and_pools() -> None:
+    summary = monitoring_gateway.summarize(EXPOSITION)
+    assert summary["query_total"] == 10
+    assert summary["query_success"] == 8
+    assert summary["query_err"] == 2
+    assert summary["query_cancelled"] == 3
+    assert summary["connection_total"] == 4
+    assert summary["result_cache_hits"] == 5
+    assert summary["queries_running"] == 3 and summary["queries_queued"] == 3
+    assert summary["query_latency_ms"] == 100.0  # 1.0 s over 10 statements
+    # 9 of 10 within 100 ms; the 95th and 99th fall in the open bucket.
+    assert "query_latency_95th_ms" not in summary
+
+
+def test_quantiles_use_the_bucket_bounds() -> None:
+    text = (
+        'lakespace_gateway_statement_seconds_bucket{role="r",le="0.005"} 96\n'
+        'lakespace_gateway_statement_seconds_bucket{role="r",le="0.1"} 99\n'
+        'lakespace_gateway_statement_seconds_bucket{role="r",le="+Inf"} 100\n'
+    )
+    summary = monitoring_gateway.summarize(text)
+    assert summary["query_latency_95th_ms"] == 5.0
+    assert summary["query_latency_99th_ms"] == 100.0
+
+
+def test_an_empty_or_malformed_exposition_gives_zero_totals() -> None:
+    summary = monitoring_gateway.summarize("garbage line\nlakespace_gateway_sessions_active x\n")
+    assert summary == {"query_total": 0, "query_success": 0, "query_err": 0,
+                       "query_cancelled": 0}
+
+
+async def test_metrics_are_read_in_the_callers_session(engine) -> None:
+    summary = await monitoring_service.get_fe_metrics_summary(actor=ADMIN)
+    assert summary["query_total"] == 10
+    assert engine.opened == [("alice", "", ADMIN)]
+
+
+async def test_a_caller_who_may_not_read_metrics_gets_none(engine) -> None:
+    engine.refuse = True
+    assert await monitoring_service.get_fe_metrics_summary(actor=ADMIN) == {}
+
+
+# ── the default engine ────────────────────────────────────────────────
+
+
+async def test_starrocks_keeps_its_process_list_kill_and_frontend_metrics(monkeypatch) -> None:
+    from app.modules.monitoring import service as service_module
+    from app.sql_frontend import engine as engine_package
+    from app.sql_frontend.engine.starrocks import StarRocksEngine
+
+    monkeypatch.setattr(engine_package, "current_engine", lambda: StarRocksEngine())
+    calls: list[tuple] = []
+
+    async def active() -> list:
+        calls.append(("active",))
+        return []
+
+    async def kill(connection_id: int) -> bool:
+        calls.append(("kill", connection_id))
+        return True
+
+    async def metrics() -> dict:
+        calls.append(("fe",))
+        return {}
+
+    repo = service_module.monitoring_repo
+    monkeypatch.setattr(repo, "get_active_queries", active)
+    monkeypatch.setattr(repo, "kill_query", kill)
+    monkeypatch.setattr(repo, "get_fe_metrics_summary", metrics)
+    await monitoring_service.get_active_queries(actor=ADMIN)
+    assert await monitoring_service.kill_query(17, actor=ADMIN) is True
+    assert await monitoring_service.kill_query("17", actor=ADMIN) is True
+    assert await monitoring_service.kill_query(QUERY_ID, actor=ADMIN) is False
+    await monitoring_service.get_fe_metrics_summary(actor=ADMIN)
+    assert calls == [("active",), ("kill", 17), ("kill", 17), ("fe",)]
+
+
+# ── the gateway client ────────────────────────────────────────────────
+
+
+@pytest.fixture
+def server():
+    fake = FakeGateway()  # runs from construction; see test_gateway_client.server
+    try:
+        yield fake
+    finally:
+        fake.shutdown()
+        shutil.rmtree(fake._directory, ignore_errors=True)
+
+
+def test_the_gateway_session_reads_the_metrics_action(server, monkeypatch) -> None:
+    real = server.do_action
+
+    def do_action(context, action):
+        if action.type == "Metrics":
+            return [flight.Result(EXPOSITION.encode())]
+        return real(context, action)
+
+    monkeypatch.setattr(server, "do_action", do_action)
+    client = GatewayClient(server.uri, timeout_seconds=5)
+    try:
+        with client.open_session(server.accepted_assertion) as session:
+            assert session.metrics() == EXPOSITION
+    finally:
+        client.close()
+
+
+def test_a_refused_metrics_action_is_a_gateway_failure(server, monkeypatch) -> None:
+    def do_action(context, action):
+        raise flight.FlightUnauthorizedError("only accountadmin reads the gateway's metrics")
+
+    client = GatewayClient(server.uri, timeout_seconds=5)
+    try:
+        with client.open_session(server.accepted_assertion) as session:
+            monkeypatch.setattr(server, "do_action", do_action)
+            with pytest.raises(GatewayFailure, match="only accountadmin"):
+                session.metrics()
+    finally:
+        client.close()

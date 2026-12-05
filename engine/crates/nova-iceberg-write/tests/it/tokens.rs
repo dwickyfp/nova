@@ -23,7 +23,7 @@ use nova_testkit::write_support::*;
 const REJECTED: &str = "nova-test-rejected-token";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs the Polaris + MinIO test stack (NOVA_ENGINE_TEST_STACK_ENV)"]
+#[ignore = "needs the Polaris + MinIO test stack (LAKESPACE_ENGINE_TEST_STACK_ENV)"]
 async fn a_rejected_token_is_replaced_and_the_request_sent_once_more() {
     let stack = TestStack::load();
     let polaris = catalog::connect(&stack.catalog_config()).await.unwrap();

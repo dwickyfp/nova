@@ -17,7 +17,13 @@
 //!   not name, and a column default (not served yet), fail at planning. A
 //!   `NULL` in a `NOT NULL` column fails while the rows stream, before the
 //!   commit; nothing is committed.
-//! - **Autocommit only.** DML inside `BEGIN ... COMMIT` is not served yet.
+//! - Explicit transactions stage bounded VALUES appends until COMMIT.
+//! - **Consuming a stream.** An `INSERT` whose query reads a stream
+//!   consumes the range it read: the hook moves each stream's offset to the
+//!   end of that range once the write commits (or writes nothing), never
+//!   when it fails or its outcome is unknown. The whole range is consumed,
+//!   also the events a filter in the query left out. `INSERT OVERWRITE`
+//!   that reads a stream is not served yet.
 
 use std::fmt::Debug;
 use std::sync::Arc;
@@ -26,6 +32,8 @@ use arrow::array::{Array, Int64Array, RecordBatch};
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use async_trait::async_trait;
 use datafusion::common::{ScalarValue, TableReference};
+
+use super::streams::ConsumedStream;
 use datafusion::execution::SendableRecordBatchStream;
 use datafusion::logical_expr::{Expr, LogicalPlanBuilder, cast, lit};
 use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
@@ -46,7 +54,7 @@ pub const ROWS_INSERTED: &str = "rows_inserted";
 pub const ROWS_AFFECTED: &str = "nova.rows_affected";
 
 /// One column of an `INSERT` target, in table order.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct InsertColumn {
     pub name: String,
     pub data_type: DataType,
@@ -55,22 +63,99 @@ pub struct InsertColumn {
     pub has_default: bool,
 }
 
+#[derive(Debug)]
+pub enum MergeOutcome {
+    Aborted,
+    Committed {
+        table_uuid: String,
+        snapshot_id: i64,
+        txn_id: String,
+    },
+}
+
+/// Reconciliation preserves the statement kind in query history.
+pub enum VerifiedWrite {
+    Merge(MergeOutcome),
+    Append(MergeOutcome),
+    /// A pinned `UPDATE` or `DELETE`.
+    RowChange(MergeOutcome),
+}
+
 /// Writes rows into the tables of a store. The session has authorized the
 /// statement and shaped the rows to the target's columns.
 #[async_trait]
 pub trait TableWrite: Debug + Send + Sync {
+    fn transactional_append(&self) -> Option<&dyn super::transactions::TransactionalAppend> {
+        None
+    }
+
+    /// Observes a MERGE intent without submitting or replaying its change.
+    /// A missing proof leaves the original outcome unresolved.
+    async fn observed_merge(
+        &self,
+        _catalog: &str,
+        _table_uuid: &str,
+        _txn_id: &str,
+    ) -> Result<Option<MergeOutcome>> {
+        Ok(None)
+    }
+
+    async fn observed_write(
+        &self,
+        catalog: &str,
+        table_uuid: &str,
+        txn_id: &str,
+    ) -> Result<Option<VerifiedWrite>> {
+        Ok(self
+            .observed_merge(catalog, table_uuid, txn_id)
+            .await?
+            .map(VerifiedWrite::Merge))
+    }
+
+    /// Reads target columns and the writer fence from the same table version.
+    async fn merge_target(
+        &self,
+        _table: &TableReference,
+    ) -> Result<Option<super::merge::MergeTarget>> {
+        Err(unsupported("MERGE for this database"))
+    }
+
+    /// Matches against the bound base and commits all actions atomically.
+    async fn merge(
+        &self,
+        _table: &TableReference,
+        _merge: super::merge::BoundMerge,
+    ) -> Result<u64> {
+        Err(unsupported("MERGE for this database"))
+    }
+
+    /// Applies a bound `UPDATE` or `DELETE` to the version it was bound
+    /// against, in one commit, and returns how many rows it changed. A table
+    /// that changed since is `LAKESPACE_SERIALIZATION_CONFLICT`.
+    async fn change_rows(
+        &self,
+        _table: &TableReference,
+        _change: super::row_change::BoundRowChange,
+    ) -> Result<u64> {
+        Err(unsupported("UPDATE and DELETE for this database"))
+    }
+
     /// The columns of `table`, or `None` when there is no table of that
-    /// name. A view or stream of the name is `NOVA_FEATURE_UNSUPPORTED`.
+    /// name. A view or stream of the name is `LAKESPACE_FEATURE_UNSUPPORTED`.
     async fn insert_target(&self, table: &TableReference) -> Result<Option<Vec<InsertColumn>>>;
 
     /// Adds `rows` to `table` (replaces its rows with `overwrite`) in one
     /// commit, and returns how many rows were written. An error in `rows`
-    /// fails the statement and commits nothing.
+    /// fails the statement and commits nothing. `consumes` are the stream
+    /// ranges the rows were read from: each stream's offset moves to the
+    /// end of its range once the write is verified committed, or when it
+    /// writes no rows; never when it fails or its outcome is unknown.
     async fn insert(
         &self,
         table: &TableReference,
         overwrite: bool,
         rows: SendableRecordBatchStream,
+        consumes: &[ConsumedStream],
     ) -> Result<u64>;
 }
 
@@ -210,15 +295,24 @@ fn values_defaults(source: &mut Query, target: &[InsertColumn], slots: &[usize])
 }
 
 impl NovaSession {
-    /// Runs an `INSERT`; returns its one-row result.
-    pub(crate) async fn run_insert(
-        &self,
+    /// Runs a supported DML statement and returns its affected-row count.
+    pub(crate) async fn run_dml(
+        &mut self,
         stmt: &ParsedStatement,
         params: &Parameters,
     ) -> Result<RecordBatch> {
-        if self.transaction.is_some() {
-            return Err(unsupported("DML inside a transaction")
-                .with_hint("run it outside BEGIN ... COMMIT; each statement commits on its own"));
+        if let Statement::Dml(dml) = &stmt.statement
+            && let sqlparser::ast::Statement::Merge(merge) = dml.as_ref()
+        {
+            return self.run_merge(stmt, merge, params).await;
+        }
+        if let Statement::Dml(dml) = &stmt.statement
+            && matches!(
+                dml.as_ref(),
+                sqlparser::ast::Statement::Update(_) | sqlparser::ast::Statement::Delete(_)
+            )
+        {
+            return self.run_row_change(stmt, dml, params).await;
         }
         let insert = insert_of(stmt)?;
         let reference = self.full_name(&insert.table)?;
@@ -249,7 +343,34 @@ impl NovaSession {
                 format!("the database of {reference} does not take writes"),
             )
         })?;
-        let target = hook.insert_target(&reference).await?.ok_or_else(|| {
+        let mut stream_source = None;
+        let binding = if let Some(txn) = &self.transaction {
+            if insert.overwrite {
+                return Err(unsupported(
+                    "INSERT OVERWRITE inside an explicit transaction",
+                ));
+            }
+            // A stream is consumed only when it is the direct source.
+            if !matches!(insert.source.body.as_ref(), SetExpr::Values(_))
+                && let Some(name) = super::streams::direct_source(&insert.source)
+            {
+                stream_source = Some(self.full_name(name)?);
+            }
+            let store = hook
+                .transactional_append()
+                .ok_or_else(|| unsupported("transactional append for this database"))?;
+            let target = store.append_target(&reference).await?;
+            txn.check_target(&reference, &target.base)?;
+            Some((target, self.refresh_context()?))
+        } else {
+            None
+        };
+        let target = if let Some((b, _)) = &binding {
+            Some(b.columns.clone())
+        } else {
+            hook.insert_target(&reference).await?
+        }
+        .ok_or_else(|| {
             NovaError::new(
                 ErrorCode::ObjectNotFound,
                 format!("table {reference} does not exist"),
@@ -285,7 +406,20 @@ impl NovaSession {
             statement: Statement::Query(Box::new(source)),
             ..stmt.clone()
         };
-        let plan = self.plan_with(&parsed, params).await?;
+        let (plan, consumes, access) = self.plan_consuming(&parsed, params).await?;
+        if binding.is_some() && !consumes.is_empty() {
+            let direct = stream_source.as_ref().is_some_and(|stream| {
+                matches!(consumes.as_slice(), [range] if range.stream.name == *stream && stream.catalog() == reference.catalog())
+            });
+            if !direct {
+                return Err(unsupported(
+                    "transactional INSERT that reads a stream other than as its one direct source in the target database",
+                ));
+            }
+        }
+        if insert.overwrite && !consumes.is_empty() {
+            return Err(unsupported("INSERT OVERWRITE that reads a stream"));
+        }
         let fields: Vec<String> = plan
             .schema()
             .fields()
@@ -349,7 +483,7 @@ impl NovaSession {
 
         let df = self
             .ctx
-            .execute_logical_plan(plan)
+            .execute_logical_plan(self.pin_read_inputs(plan)?)
             .await
             .map_err(engine_error)?;
         let stream = df.execute_stream().await.map_err(engine_error)?;
@@ -363,6 +497,9 @@ impl NovaSession {
         let shaped = {
             let schema = schema.clone();
             stream.map(move |b| {
+                if let Some(access) = &access {
+                    access.check().map_err(super::semantics::nova)?;
+                }
                 let b = b?;
                 for (i, c) in b.columns().iter().enumerate() {
                     if !schema.field(i).is_nullable() && c.null_count() > 0 {
@@ -377,23 +514,49 @@ impl NovaSession {
                 RecordBatch::try_new(schema.clone(), b.columns().to_vec()).map_err(Into::into)
             })
         };
+        if let Some((target, context)) = binding {
+            let rows = Box::pin(RecordBatchStreamAdapter::new(schema, shaped));
+            let transaction = self.transaction.as_mut().ok_or_else(|| {
+                NovaError::new(
+                    ErrorCode::Internal,
+                    "the transactional INSERT has no open transaction",
+                )
+            })?;
+            let count = transaction
+                .stage(
+                    reference,
+                    target.base,
+                    context.clone(),
+                    rows,
+                    consumes.into_iter().next(),
+                )
+                .await?;
+            if self.refresh_context()? != context {
+                return Err(NovaError::new(
+                    ErrorCode::PermissionDenied,
+                    "the transaction's security context changed",
+                ));
+            }
+            return rows_result(ROWS_INSERTED, count);
+        }
         let rows = hook
             .insert(
                 &reference,
                 insert.overwrite,
                 Box::pin(RecordBatchStreamAdapter::new(schema, shaped)),
+                &consumes,
             )
             .await?;
-        rows_result(rows)
+        rows_result(ROWS_INSERTED, rows)
     }
 }
 
-/// The one-row result of an `INSERT`.
-fn rows_result(rows: u64) -> Result<RecordBatch> {
+/// A Flight SQL affected-row count.
+pub(super) fn rows_result(column: &str, rows: u64) -> Result<RecordBatch> {
     let metadata: std::collections::HashMap<String, String> =
-        [(ROWS_AFFECTED.to_owned(), ROWS_INSERTED.to_owned())].into();
-    let schema = Schema::new(vec![Field::new(ROWS_INSERTED, DataType::Int64, false)])
-        .with_metadata(metadata);
+        [(ROWS_AFFECTED.to_owned(), column.to_owned())].into();
+    let schema =
+        Schema::new(vec![Field::new(column, DataType::Int64, false)]).with_metadata(metadata);
     RecordBatch::try_new(
         Arc::new(schema),
         vec![Arc::new(Int64Array::from(vec![rows as i64]))],

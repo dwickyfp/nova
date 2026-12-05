@@ -46,7 +46,7 @@ def _client(monkeypatch, *, roles, active_role):
     engine = RecordingEngine()
 
     monkeypatch.setattr(query_service, "_repo", engine)
-    monkeypatch.setattr(service_module, "decrypt_password", lambda value: "pw")
+    monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
 
     async def no_audit(**kwargs):
         return None

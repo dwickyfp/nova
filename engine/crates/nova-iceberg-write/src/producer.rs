@@ -25,7 +25,7 @@ pub const TXN_PROPERTY: &str = "nova.txn-id";
 pub const CONFLICT: &str = "NOVA_WRITE_CONFLICT";
 
 /// One live manifest entry of the current snapshot.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveEntry {
     pub file: DataFile,
     /// `DataFile` keeps its spec id private; the manifest's spec is the file's spec.
@@ -63,8 +63,15 @@ pub fn delete_key(f: &DataFile) -> String {
 }
 
 pub async fn live_files(table: &Table) -> Result<LiveFiles> {
+    live_files_at(table, table.metadata().snapshot_for_ref(MAIN_BRANCH)).await
+}
+
+pub(crate) async fn live_files_at(
+    table: &Table,
+    snapshot: Option<&iceberg::spec::SnapshotRef>,
+) -> Result<LiveFiles> {
     let mut live = LiveFiles::default();
-    let Some(snapshot) = table.metadata().snapshot_for_ref(MAIN_BRANCH) else {
+    let Some(snapshot) = snapshot else {
         return Ok(live);
     };
     let list = table.manifest_list_reader(snapshot).load().await?;
@@ -112,6 +119,8 @@ pub struct Change {
     /// that applies to a removed data file and is newer than this was added
     /// concurrently; committing would resurrect its rows, so it is a conflict.
     pub validate_deletes_after: Option<i64>,
+    /// A result computed against a bound target may commit only on that base.
+    pub write_base: Option<WriteBase>,
     /// Rewrite small manifests of the parent (M4-007). Applied to whatever
     /// parent the attempt is produced on, so concurrent commits never
     /// conflict with it.
@@ -119,6 +128,47 @@ pub struct Change {
     /// Extra snapshot summary properties every attempt carries (the change
     /// marker of a tracked table, [`crate::changes`]).
     pub summary: BTreeMap<String, String>,
+}
+
+/// Stable Nova object ID of a managed refresh target.
+pub const DYNAMIC_OBJECT: &str = "nova.dynamic-table.object-id";
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WriteBase {
+    pub table_uuid: String,
+    pub schema_id: i32,
+    pub snapshot_id: Option<i64>,
+}
+
+/// The base against which a dynamic refresh was evaluated.
+pub type RefreshBase = WriteBase;
+
+impl WriteBase {
+    pub fn from_table(table: &Table) -> Self {
+        let md = table.metadata();
+        Self {
+            table_uuid: md.uuid().to_string(),
+            schema_id: md.current_schema_id(),
+            snapshot_id: md.snapshot_for_ref(MAIN_BRANCH).map(|s| s.snapshot_id()),
+        }
+    }
+
+    pub(crate) fn verify(&self, table: &Table) -> Result<()> {
+        if self != &Self::from_table(table) {
+            return Err(conflict("the bound write target changed".into()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verify_table(&self, table: &Table) -> Result<()> {
+        if self.table_uuid != table.metadata().uuid().to_string() {
+            return Err(Error::new(
+                ErrorKind::DataInvalid,
+                "the bound write target was replaced",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// A manifest rewrite: per (content, spec), manifests smaller than
@@ -223,6 +273,9 @@ pub async fn produce(
     let file_io = table.file_io();
     let parent = metadata.snapshot_for_ref(MAIN_BRANCH).cloned();
     let parent_id = parent.as_ref().map(|s| s.snapshot_id());
+    if let Some(base) = &change.write_base {
+        base.verify(table)?;
+    }
     let snapshot_id = new_snapshot_id(table);
     let seq = metadata.next_sequence_number();
     let schema = metadata.current_schema().clone();

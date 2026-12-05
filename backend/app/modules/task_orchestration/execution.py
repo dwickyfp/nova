@@ -35,7 +35,7 @@ from asyncmy.errors import MySQLError
 from app.common.identifiers import check_identifier
 from app.core.config import settings
 from app.core.redis import session_store
-from app.core.security import decrypt_password
+from app.core.security import session_password
 from app.modules.task_orchestration.credentials import (
     CredentialUnavailable,
     OwnerCredentialProvider,
@@ -388,7 +388,7 @@ class DelegateExecutor:
             if not session or session.get("username") != owner:
                 raise CredentialUnavailable("The triggering session expired; sign in and run again")
             try:
-                password = decrypt_password(session["encrypted_password"])
+                password = session_password(session["encrypted_password"])
                 connection = current_engine().connect_as_caller(owner, password)
                 conn = await connection.__aenter__()
                 del password

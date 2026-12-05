@@ -4,9 +4,9 @@ The contract is docs/architecture/native-engine/IDENTITY_ASSERTION.md
 (ADR-003 D3.4). The app signs a short-lived compact JWS (Ed25519) that names
 one principal, its one active role, the Nova session's security context
 version and the session; the Nova gateway verifies it before it opens a
-session. Nothing in the product path calls this yet: StarRocks is the only
-engine until the W5 cutover, and the Nova implementation of the Engine Port is
-the one caller that will sign.
+session. The Nova implementation of the Engine Port, selected with
+``NOVA_ENGINE=nova`` (``selection.py``), is the one caller that signs;
+StarRocks stays the default engine until the W5 cutover.
 
 An assertion never carries a password or any other credential, and the
 signing key never leaves Nova's app processes.
@@ -28,9 +28,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from app.common.secret_keys import MissingSecretError
 from app.sql_frontend.engine.starrocks import SERVICE_PURPOSES
 
-ISSUER = "nova-app"
-AUDIENCE = "nova-gateway"
-TYPE = "nova-assertion+jwt"
+ISSUER = "lakespace-app"
+AUDIENCE = "lakespace-gateway"
+TYPE = "lakespace-assertion+jwt"
 #: The gateway refuses a longer lifetime.
 MAX_LIFETIME_SECONDS = 60
 

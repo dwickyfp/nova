@@ -1,0 +1,4 @@
+{
+  "databases": { "sales": "lake.sales", "crm": "crm.public" },
+  "objects": { "sales.customers": "lake.sales.customer" }
+}

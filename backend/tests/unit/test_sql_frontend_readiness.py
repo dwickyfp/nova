@@ -127,7 +127,7 @@ async def test_warm_native_lifecycle_has_zero_binding_and_capability_network_cal
     )
     service._repo.execute_as_user = AsyncMock(return_value=QueryResult(rows=[[1]]))
     monkeypatch.setattr("app.modules.query.service.write_audit_log", AsyncMock())
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda _: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "pw")
     for _ in range(10):
         result = await service.execute_statements("SELECT 1", "alice", "enc", role="analyst")
         assert result[0].success

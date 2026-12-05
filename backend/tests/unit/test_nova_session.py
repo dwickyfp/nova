@@ -75,6 +75,14 @@ class Gateway(FakeGateway):
             "table_schema": pa.array([encoded] * len(rows), pa.binary()),
         })
 
+    def do_action(self, context, action):
+        if action.type == "AuthorizeCreateModel":
+            self.statements.append(("AuthorizeCreateModel", action.body.to_pybytes().decode()))
+            if self.action_reply:
+                raise flight.FlightServerError("role analyst lacks CREATE MODEL")
+            return []
+        return super().do_action(context, action)
+
     def do_get(self, context, ticket):
         if ticket.ticket.startswith(b"listing-"):
             return flight.RecordBatchStream(self.results.pop(ticket.ticket))
@@ -92,10 +100,10 @@ class Gateway(FakeGateway):
             self.statements.append(("CommandStatementQuery", query))
             context.get_middleware("calls").reply.update(
                 {
-                    "nova-code": "NOVA_OBJECT_NOT_FOUND",
-                    "nova-sqlstate": "42P01",
-                    "nova-query-id": "q-err",
-                    "nova-retryable": "yes",
+                    "lakespace-code": "LAKESPACE_OBJECT_NOT_FOUND",
+                    "lakespace-sqlstate": "42P01",
+                    "lakespace-query-id": "q-err",
+                    "lakespace-retryable": "yes",
                 }
             )
             raise flight.FlightServerError("table missing does not exist")
@@ -201,9 +209,9 @@ async def test_a_gateway_error_keeps_its_nova_code_and_sqlstate(session) -> None
     with pytest.raises(StarRocksError) as failed:
         await session.execute("SELECT * FROM missing", role="ANALYST")
     assert failed.value.message == (
-        "SQL error: table missing does not exist (NOVA_OBJECT_NOT_FOUND, SQLSTATE 42P01)"
+        "SQL error: table missing does not exist (LAKESPACE_OBJECT_NOT_FOUND, SQLSTATE 42P01)"
     )
-    assert failed.value.overloaded is True  # nova-retryable: yes
+    assert failed.value.overloaded is True  # lakespace-retryable: yes
 
 
 async def test_cursors_fetch_tuples_or_dicts_batch_by_batch(session) -> None:
@@ -238,6 +246,36 @@ async def test_select_database_validates_the_name(server, session) -> None:
     with pytest.raises(InvalidIdentifierError):
         await session.select_database("sales; DROP TABLE t")
     assert server.statements == [("CommandStatementUpdate", "USE DATABASE sales")]
+
+
+async def test_create_model_is_asked_on_the_named_schema(server, session) -> None:
+    await session.authorize_create_model("sales", "public")
+    assert server.statements == [
+        ("CommandStatementUpdate", "USE DATABASE sales"),
+        ("CommandStatementUpdate", "USE SCHEMA public"),
+        ("AuthorizeCreateModel", ""),
+    ]
+
+
+async def test_create_model_without_a_schema_asks_about_the_current_one(server, session) -> None:
+    await session.authorize_create_model(None, None)
+    assert server.statements == [("AuthorizeCreateModel", "")]
+
+
+async def test_a_refused_create_model_keeps_the_permission_code(server, session) -> None:
+    server.action_reply = {
+        "lakespace-code": "LAKESPACE_PERMISSION_DENIED",
+        "lakespace-sqlstate": "42501",
+    }
+    with pytest.raises(StarRocksError) as refused:
+        await session.authorize_create_model("sales", None)
+    assert "LAKESPACE_PERMISSION_DENIED" in refused.value.message
+
+
+async def test_create_model_refuses_a_schema_that_is_not_a_name(server, session) -> None:
+    with pytest.raises(InvalidIdentifierError):
+        await session.authorize_create_model(None, "public; DROP SCHEMA x")
+    assert server.statements == []
 
 
 def test_discard_closes_the_gateway_session_and_repr_hides_it(server, session) -> None:
@@ -281,7 +319,7 @@ async def test_open_nova_session_signs_one_identity_and_opens_its_session(
         session="sid-1",
     )
     header, claims = _claims(signed[0])
-    assert header["kid"] == "k1" and header["typ"] == "nova-assertion+jwt"
+    assert header["kid"] == "k1" and header["typ"] == "lakespace-assertion+jwt"
     # The asserted role is folded to lowercase, as Nova stores role names.
     assert (claims["sub"], claims["role"], claims["scv"], claims["sid"], claims["kind"]) == (
         "alice",
@@ -480,13 +518,13 @@ def test_the_binder_catalog_comes_from_the_current_engine(monkeypatch) -> None:
     from app.modules.query import service
     from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
     from app.sql_frontend.context import ExecutionContext
-    from app.sql_frontend.engine import starrocks
+    from app.sql_frontend.engine import selection
 
     context = ExecutionContext(username="alice")
     provider = service._engine_catalog(MagicMock(), context, lambda: "")
     assert isinstance(provider, StarRocksCatalogProvider)  # unchanged on StarRocks
     other = MagicMock()
-    monkeypatch.setattr(starrocks, "_ENGINE", other)
+    monkeypatch.setattr(selection, "_ENGINE", other)
     assert service._engine_catalog(MagicMock(), context, lambda: "") is \
         other.catalog.return_value
 
@@ -628,3 +666,16 @@ def test_a_gateway_failure_leaves_a_with_block_intact() -> None:
             raise failure
         assert raised.value is failure and raised.value.__traceback__ is not None
         assert failure in {failure}  # hashable by identity
+
+
+@pytest.mark.parametrize(
+    ("failure", "unavailable"),
+    [
+        (gateway.GatewayFailure("failed to connect", unreachable=True), True),
+        (gateway.GatewayFailure("busy", {"retryable": "yes"}), True),
+        (gateway.GatewayFailure("denied", {"code": "LAKESPACE_PERMISSION_DENIED"}), False),
+    ],
+)
+def test_an_outage_is_unavailable_and_a_refusal_is_not(failure, unavailable) -> None:
+    # Callers answer 503 for an unavailable engine and 403 for a refusal.
+    assert nova._engine_error(failure).engine_unavailable is unavailable

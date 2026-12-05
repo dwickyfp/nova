@@ -27,11 +27,24 @@ class MonitoringService:
 
     # ── Active Queries ───────────────────────────────────────────────
 
-    async def get_active_queries(self) -> list[dict]:
+    async def get_active_queries(self, *, actor: SecurityContext) -> list[dict]:
+        from app.modules.monitoring import gateway
+
+        if gateway.on_nova():
+            return await gateway.active_queries(actor)
         return await monitoring_repo.get_active_queries()
 
-    async def kill_query(self, connection_id: int) -> bool:
-        return await monitoring_repo.kill_query(connection_id)
+    async def kill_query(self, connection_id: int | str, *, actor: SecurityContext) -> bool:
+        """Stop a statement: a StarRocks connection ID, or a Nova query ID."""
+        from app.modules.monitoring import gateway
+
+        if gateway.on_nova():
+            return await gateway.cancel_query(actor, str(connection_id))
+        try:
+            connection = int(connection_id)
+        except (TypeError, ValueError):
+            return False
+        return await monitoring_repo.kill_query(connection)
 
     # ── Tasks ────────────────────────────────────────────────────────
 
@@ -49,7 +62,11 @@ class MonitoringService:
     async def get_cost_aggregation(self, **kwargs) -> list[dict]:
         return await monitoring_repo.get_cost_aggregation(**kwargs)
 
-    async def get_fe_metrics_summary(self) -> dict:
+    async def get_fe_metrics_summary(self, *, actor: SecurityContext) -> dict:
+        from app.modules.monitoring import gateway
+
+        if gateway.on_nova():
+            return await gateway.metrics_summary(actor)
         return await monitoring_repo.get_fe_metrics_summary()
 
     async def get_runtime_health(self, *, actor: SecurityContext) -> RuntimeHealthResponse:

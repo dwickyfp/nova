@@ -10,7 +10,7 @@ use nova_sql::{CommitOutcome, ErrorCode, NovaError, Position, Retry};
 #[test]
 fn nsql_err_004_catalog_matches_adr_002() {
     let adr = support::read_doc("ADR-002-nova-sql-dialect.md");
-    let rows = support::table_rows(&adr, |c| c.starts_with("`NOVA_"));
+    let rows = support::table_rows(&adr, |c| c.starts_with("`LAKESPACE_"));
     assert_eq!(
         rows.len(),
         ErrorCode::ALL.len(),
@@ -70,9 +70,7 @@ fn nsql_err_001_structured_fields() {
     assert_eq!(get("sqlstate"), Some("08007"));
     assert_eq!(get("retryable"), Some("never_automatically"));
     assert_eq!(get("commit_outcome"), Some("unknown"));
-    assert!(
-        e.to_string().starts_with(
-            "NOVA_COMMIT_OUTCOME_UNKNOWN (08007) in statement 2 at line 2, column 5: "
-        )
-    );
+    assert!(e.to_string().starts_with(
+        "LAKESPACE_COMMIT_OUTCOME_UNKNOWN (08007) in statement 2 at line 2, column 5: "
+    ));
 }

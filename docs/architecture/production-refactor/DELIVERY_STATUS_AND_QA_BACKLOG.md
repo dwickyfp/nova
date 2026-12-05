@@ -32,7 +32,8 @@ production refactor are not ready for release.**
 | Workload processes | API supports `all`, `web`, `query`; eight workload roles now have separate processes and supervised default startup; maintenance owns Search builds, Catalog/News refresh, ML retention, durable AI function registration and Workspace orphan-object reconciliation (schema 60); a starting role now waits up to 180 s for an unavailable engine, Redis or held metrics port instead of exiting and taking every sibling down with it, and supervised roles stop when their launcher exits | Remaining interactive agent separation; per-role admission, dependency readiness, fenced claims, isolation and validated limits across the full deployment |
 | Execution security | Existing delegated SQL and Ranger path retained | Isolated ML execution/provenance, notebook/Python/MCP credential and network isolation, atomic role changes and revocation boundaries |
 | Native engine policy store | Object ownership is prepared in PG (schema 0066, [POLICY_STORE.md](../native-engine/POLICY_STORE.md)). It is granted to the `nova-object-ownership` service actor on `nova_meta_maintenance`, and real-PG tests cover refusals, compare-and-swap, concurrency, audit and revert. The engine side is built: the ownership reconciler (`nova-policy`), and in `nova-gateway` the PG client (metadata transaction protocol, verified TLS) and the reconciler started with an optional `policy_store` setting. Real-PG17 tests of the client (grant/page/retire/audit, maintenance, foreign epoch, host-name verification, a reconciler pass) run on a disposable migrated deployment through `engine/scripts/policy-store-pg17.py`, locally and in the CI job "Engine policy store (PostgreSQL 17)". It is not active before W5 | W5 open: a dedicated `nova_meta_engine` login with a bootstrap upgrade path (bootstrap today refuses an existing deployment whose role set changed) and a new password in every deployment's credentials; `transfer_ownership` granted to that login; the rest of D1.1 (roles, hierarchy, privileges); the `CREATE` grant call (Lane A) |
-| Native engine workload pools (M6-003) | `nova-gateway` admits each statement through its user's workload pool (`pools` setting, built-in `default` otherwise): bounded concurrency and queue with a queue timeout, a per-pool DataFusion memory pool and spill cap, and a statement timeout. Refusals and overruns are structured `NOVA_RESOURCE_EXHAUSTED` / `NOVA_QUERY_CANCELLED`; pool gauges and counters are on the metrics endpoint and the pool is in each audit record. Flight SQL tests cover queueing, queue timeout and full queue, statement timeout, a spilling sort, spill disabled and the spill cap; the gateway binary test covers configured pools, metrics and audit. Cancellation: Flight SQL `CancelFlightInfo` and `CancelQuery` from any session of the same principal, session close and a client going away stop a statement's rows, free its place and are audited `statement`/`cancelled` with a reason; Flight SQL tests cover each path and another principal's refusal. It is not active before W5 | Durable query records and coordinator (PR-C); DataFusion's final sort merge does not spill, so memory sizing per host partition count is still an operator decision; no load or multi-host evidence |
+| Native engine workload pools (M6-003) | `nova-gateway` admits each statement through its user's workload pool (`pools` setting, built-in `default` otherwise): bounded concurrency and queue with a queue timeout, a per-pool DataFusion memory pool and spill cap, and a statement timeout. Refusals and overruns are structured `LAKESPACE_RESOURCE_EXHAUSTED` / `LAKESPACE_QUERY_CANCELLED`; pool gauges and counters are on the metrics endpoint and the pool is in each audit record. Flight SQL tests cover queueing, queue timeout and full queue, statement timeout, a spilling sort, spill disabled and the spill cap; the gateway binary test covers configured pools, metrics and audit. Cancellation: Flight SQL `CancelFlightInfo` and `CancelQuery` from any session of the same principal, session close and a client going away stop a statement's rows, free its place and are audited `statement`/`cancelled` with a reason; Flight SQL tests cover each path and another principal's refusal. Query records and drain (M6-002): with `coordinator`, each statement is recorded in the engine PG (`gateway_queries`, migration 0018) under the query ID clients see; a start of an instance name fences earlier live instances (epoch), closing their open reads as `failed` and writes as `interrupted` (never replayed); a fenced instance is refused and exits; `GET /ready` reports listening, draining, fencing, record and policy-store reachability; SIGTERM drains up to `drain_secs`, then cancels (`shutdown`) and closes records (`gateway_stopped`). Tests on PG17 (per-branch database) cover restart fencing, concurrent starts, begin racing a fence, stop/purge, schema grants and migration reversal, gateway-recorded outcomes, and the binary's kill-and-restart and fencing of a running instance; binary tests cover drain readiness, refusal, a kept result read during drain and cancellation after `drain_secs`. Query inspector (M6-004): `SHOW QUERIES`, `DESCRIBE QUERY` and `CANCEL QUERY` show a user's own statements and stop them from any of their sessions; `accountadmin` sees and stops any (audited reason `accountadmin`); a statement not visible or not running is `LAKESPACE_OBJECT_NOT_FOUND`; the statements take per-pool control places so they run while the pool is full. nova-sql tests cover visibility, scopes and refusals; Flight SQL tests cover cancel by SQL beside a full pool, `CANCEL QUERY` of a statement still planning (rows and update paths) and a queued statement stopped by session close and drain; a PG test reads records through the gateway; a binary test checks the audit and metric. The native Flight gateway can reuse a fully consumed small result for the same session, identity, policy revision, bound parameters, settings and exact Iceberg snapshots. Each lookup binds and authorizes again. Mutable providers, open transactions and volatile expressions bypass reuse. The pre-W5 gateway runs separately from the product | `SHOW QUERIES` lists a statement only once its pool admits it, so a queued statement's ID is not discoverable there (session close, disconnect and drain still stop it); replicas and cross-host HA are out of scope; DataFusion's final sort merge does not spill, so memory sizing per host partition count is still an operator decision; no load or multi-host evidence |
+| Native engine recovery drill (M6-005) | The operator tool checkpoints the engine and catalog databases under exported PG snapshots and checks reachable Iceberg objects in place. The gateway refuses unknown engine migrations before startup. Version 2 checkpoints add per-object SHA-256 digests, the recovery point, confirmed table snapshots and a credential-reference inventory. Restore validates both dumps in scratch databases and reports RTO and the verified recovery window. Incompatible migrations, open writes, unreadable objects, changed contents and retired reader credentials result in `SAFE_HOLD`. Version 1 checkpoints lack content hashes and also remain held. DR-004 also verifies live stream revisions and ranges against consuming receipts and sink commit markers. The catalog-stack drill pairs real backups from both sides of a consuming commit and checks for a hold in both directions. See [the drill and rollback procedure](../../../engine/README.md#run-a-recovery-drill) | Full site-loss recovery still needs off-host copies, historical KMS key recovery where applicable, external writer fencing, production connector replay, DR-006 and owner-approved RPO/RTO targets |
 | Production deployment | Existing engine/development/split Compose files remain | One production Compose with all required services active, scoped inline environment anchors, stable private secrets, pinned images, TLS/private management ports and adjustable resources |
 | Recovery | Local PG base backup/WAL and file verification passed. A logical restore drill (`backend/scripts/verify_metadata_restore_drill.py`, 2026-11-18) recovered the development `nova_control` dump onto a disposable PG17 server. Roles came from the normal bootstrap; grants, RLS, row counts, FKs, Dataviz digests and Workspace object digests were verified, and the copy was migrated forward. No production recovery acceptance established | Off-host copy, coordinated external recovery manifest, restore/PITR and dependency recovery tests |
 
@@ -43,6 +44,122 @@ Source evidence: [ownership](METADATA_OWNERSHIP.csv),
 `backend/app/worker/__main__.py` now owns one selected workload, while its default
 launcher supervises eight child processes. Prepared PG
 repositories are not proof that their runtime callers use PostgreSQL.
+
+## Native engine M6 exit review
+
+The native gateway remains pre-cutover. The [M6 acceptance contract](../native-engine/source/IMPLEMENTATION_HANDOFF.md#h8-m6---production-hardening-and-migration) requires the hard safety gates, a signed capacity report and demonstrated recovery runbooks. The single-host checks cover individual gates; M6 remains open.
+
+The app still reaches StarRocks on every path. The [Engine Port cutover audit](ENGINE_PORT_CUTOVER_AUDIT.md) lists each engine call in the Python app, its state on the Nova gateway and what blocks it.
+
+| Gate | Current evidence | Remaining evidence |
+| --- | --- | --- |
+| M6-001 | Gateway identity assertions, planner filters and masks, and table-scoped vended credentials have native integration tests. | Final private deployment and UDF sandbox acceptance. |
+| M6-002 and M6-003 | Gateway restart fencing, interrupted write records, workload pool limits, result cancellation and session-scoped cache reuse run in CI. | Scheduler failover, external writer fencing, and cancellation while a statement is waiting or planning. |
+| M6-004 | Flight SQL query inspection, audit and Prometheus counters run through the native gateway. | End-to-end trace export and an operator dashboard against the deployed topology. |
+| M6-005 | Scratch restore checks checkpoint digests, schema compatibility, credential revocation and consuming stream outcomes. The ingestion fixture replays an interrupted sink commit. The independent-copy drill removes the original checkpoint and one table’s inventoried objects, checks a damaged transfer, then reads the repaired snapshot with native SQL on the same CI host. A separate CI drill stops PostgreSQL and Polaris, restores both databases into a new PG17 cluster, and checks a native read through the restored catalog. The warehouse drill restores the full two-table prefix from runner disk into a new empty MinIO instance and reads both snapshots of each table with the source offline. | Off-host backup retention and site-loss restore, production connector replay and owner-approved RPO/RTO. |
+| M6-006 and M6-007 | The benchmark protocol and cutover ADR define the required evidence. | Signed capacity and benchmark results, an approved migration window, a canary and rehearsed production rollback. |
+| M6-008 | Engine CI runs dependency, license and SBOM checks. The native operator guide covers draining and scratch restore. | Operational and security signoff against the production topology. |
+
+## Native SQL dialect delivery order
+
+Item 45 covers the Rust engine under ADR-002. Of the five candidates reviewed
+on December 2, governed SQL `MERGE` needs the most implementation work.
+The four read features already have native implementations.
+The [dialect research and acceptance cases](../native-engine/analytical-sql.md)
+identify the source revision, relevant PRs, example rows and error codes.
+
+The [MERGE writer acceptance tests](../../../engine/crates/nova-iceberg-write/tests/it/merge/recovery.rs)
+exercise an absent-key race, dropped requests, lost replies and recovery after
+another writer advances the table. The [Flight recovery test](../../../engine/crates/nova-gateway/tests/it/binary/merge_recovery.rs)
+holds a catalog response across the pool deadline or a dropped client connection.
+It checks cancellation before dispatch, SQLSTATE `40001` on a changed target,
+and SQLSTATE `08007` after the catalog accepts the commit. Query inspection
+after a restart verifies the original intent and snapshot count.
+
+W4/W5 below is the proposed integration and verification window. The
+[conformance registry](../../../engine/crates/nova-sql/conformance/registry.tsv)
+tracks NSQL-DML-008/010 in B-W2. NSQL-DML-009 and NSQL-TT-004/008
+have Flight SQL and Iceberg snapshot evidence.
+
+| Priority and integration window | Work and prerequisite | Delivery owner and exit |
+|---|---|---|
+| P0, v1, W4/W5 | Close session `MERGE` (NSQL-DML-008/009/010 and TT-008). Start with authorization, source and target snapshots, duplicate matches and one atomic commit. General predicates, ordered actions, by-name defaults and explicit transactions need separate coverage. | A owns binding and session dispatch, B owns write actions, intent and reconciliation, C owns policy and client evidence. Close each registry case only when SQL through the gateway produces its specified rows or error and durable state. |
+| P1, v1, W4/W5 | TT-004 resolves a visible query ID to its recorded read or write snapshot. Complete TT-008 for pinned `MERGE` sources. Reuse snapshot reads and authorize historical data under the current role. | A owns query-ID resolution, B owns retained history, C verifies role isolation. Expired history must fail without a newer result. |
+| P1, v1, W5 conformance | Retain `QUALIFY`, `TRY_CAST`, star projection and both `FLATTEN` forms. Focus remaining work on role-aware window results, set-quantifier admission, distributed policy parity and the scope of `FLATTEN.SEQ`. | A owns session and Ballista parity, C owns role and client checks. Reuse the existing registry and PR evidence before adding tests. |
+| Existing M5 work, v1.x | Deliver `CHANGES` against the change reader and full refresh at a recorded source snapshot vector. Consider incremental refresh per proven operator only after full-refresh equivalence. | A owns SQL and refresh planning, B owns change ranges and sink commits, C owns caller and recovery checks. Track under M5-001 through M5-008 in the [implementation handoff](../native-engine/source/IMPLEMENTATION_HANDOFF.md). |
+| Deferred, outside W5 | Strict `UNION ALL BY NAME` would change the accepted missing-column result. Keep the existing null-filling operator. | A can revisit strict schema checking after a concrete workload and a separate ADR decision. No syntax or registry reservation. |
+
+The native SQL session binds equality-key MERGE and sends its governed source
+rows and target UUID, schema and snapshot to the Iceberg writer. The session
+suite covers projection under a mask and filter, per-action authorization and
+refusals. The gateway catalog-stack test exercises Flight affected-row counts,
+a historical source, duplicate matches, snapshot counts and unchanged rows
+after refusal. `UPDATE SET` values are expressions over the matched target
+row and its source row (target and source columns, scalar functions,
+`DEFAULT`), which the writer evaluates on the rows it matches. The session
+suite (`dml/merge_values.rs`, `row_change.rs`) covers such values, NOT NULL,
+casts, subquery and volatile refusals; the writer stack test covers a computed
+update with a wider source; `binary.rs` covers an expression and a failing
+cast through Flight, and `binary/transaction_rows.rs` restores
+`SET qty = s.qty + 1` inside `BEGIN`. Conditional actions, general
+predicates, omitted INSERT values, `ALL BY NAME` and consuming streams remain
+open.
+
+The session also binds single-table `UPDATE` and `DELETE` (no `FROM`, `USING`
+or subqueries) as row functions over the bound table version, with the same
+unfiltered-target rule, durable query receipt and `DESCRIBE QUERY`
+verification as `MERGE`. The nova-sql suite covers privileges, policy
+refusals, NULL conditions, casts, `DEFAULT` and NOT NULL; the gateway
+catalog-stack test (`binary/row_change.rs`) covers Flight counts, an empty
+match, a filtered role and an unknown commit verified by query ID.
+
+Inside `BEGIN`, `INSERT ... SELECT`, `UPDATE` and `DELETE` change the
+transaction's private view of its one target (NSQL-TXN-012): changes to staged
+rows apply at once, changes to pinned base rows are kept as ordered row
+functions that reads apply, and `COMMIT` reapplies the same functions to the
+pinned version as one copy-on-write or merge-on-read snapshot with the staged
+rows appended. Volatile functions and a stream combined with row changes are
+refused. The nova-sql suite covers ordering over staged and base rows,
+rollback, per-privilege commit checks, masked/filtered refusals, NOT NULL,
+`RANDOM()` and a moved base; the writer stack test covers one-snapshot CoW and
+MoR commits and a stale base; the gateway catalog-stack test
+(`binary/transaction_rows.rs`) covers private reads, one snapshot, rollback, a
+concurrent writer (`40001`) and an unknown commit verified by query ID. These
+stack tests run in CI only. Equality-key `MERGE` inside `BEGIN`
+(NSQL-TXN-013) reads its source once, stages its matched rows as one row
+change keyed by that source and its not-matched rows as inserts; the session
+suite covers matches against staged and pinned rows, cardinality, NOT NULL,
+a masked target and a moved base, and `binary/transaction_rows.rs` covers a
+transactional MERGE through Flight. `UPDATE ... FROM` and
+`DELETE ... USING` (NSQL-DML-005/006/007) run the join once, number the
+target rows to refuse an `UPDATE` row with two matches, and apply the change
+by whole-row value in autocommit and inside `BEGIN`; the session suite covers
+matches with `NULL`s, aliases, nondeterminism, self-joins, transactional
+copies of pinned rows and policy refusals, and `binary/joined_change.rs`
+covers Iceberg updates, the refusal, a transactional join and merge-on-read
+delete files. Open: subqueries without `FROM`/`USING`.
+
+## Rebrand to LakeSpace
+
+The owner decided on 4 December 2026 to rename Nova to LakeSpace across the
+whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
+
+- R0: CI's rebrand guard counts, per area, the lines that still carry a name of
+  a finished phase (`.github/rebrand-guard/phases.toml`); counts and baseline
+  may only go down, and names of later phases stay allowed.
+- R1: engine contracts that were not live yet changed without aliases: the
+  error codes (`LAKESPACE_*`), the Flight error metadata (`lakespace-*`), the
+  MySQL errno map (`app/proxy/engine_errors.py`), gateway metrics, DR scratch
+  databases (`lakespace_dr_*`), identity assertion `iss`/`aud`/`typ`, engine
+  env (`LAKESPACE_ENGINE_*`, `LAKESPACE_CATALOG_*`, `LAKESPACE_GATEWAY_*`,
+  `LAKESPACE_DR_*`, `LAKESPACE_PROXY_E2E_*`) and the proxy's error text.
+  The Nova-prefixed `STREAM_HAS_DATA` was removed. R1 is marked done in the
+  guard's phases. Engine tools refuse to start while an
+  old engine env name is set; `scripts/rebrand/r1-engine-contracts.sh` renames
+  branches and env files. Open: the `/docs` error example for dynamic-table
+  time travel runs only on the gateway, which reaches the product path at W5;
+  scratch databases restored under the old Nova prefix are no longer
+  discarded by `nova-dr` and need a manual drop on local stacks.
 
 ## Implementation order from this checkpoint
 

@@ -39,7 +39,7 @@ How capture works, and the engine evidence behind it, is in
 | `SHOW STREAM BACKLOG name` | Pending commits and row changes (before reduction), oldest pending commit time, `stale_after`. |
 | `SELECT … FROM stream` | The Stream's rows for the pending interval, joinable and filterable like a table, also in CTEs and subqueries. Never moves the offset. |
 | `INSERT INTO target … SELECT … FROM stream` | Consumes: the offset moves to the interval read, after the insert is verified visible. |
-| `SYSTEM$STREAM_HAS_DATA('name')` (also `NOVA_STREAM_HAS_DATA`) | TRUE when captured commits are pending. Never FALSE on doubt: a blocked or invalid Stream is an error. Like Snowflake, TRUE can be a commit whose changes cancel out (an insert then delete); consuming that interval still moves the offset. |
+| `SYSTEM$STREAM_HAS_DATA('name')` | TRUE when captured commits are pending. Never FALSE on doubt: a blocked or invalid Stream is an error. Like Snowflake, TRUE can be a commit whose changes cancel out (an insert then delete); consuming that interval still moves the offset. |
 
 Names: with session database `analytics`, `s`, `analytics.s` and
 `analytics.default.s` are the same Stream. A Stream cannot share a name with a

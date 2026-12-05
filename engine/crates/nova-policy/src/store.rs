@@ -38,6 +38,8 @@ pub enum Object {
     Schema(String, String),
     /// A table or a view.
     Table(TableName),
+    Task(TableName),
+    DynamicTable(TableName),
     /// `ALL TABLES IN SCHEMA` or `FUTURE TABLES IN SCHEMA`: every table of the
     /// schema, whenever it was created, as a Ranger table wildcard is.
     TablesIn(String, String),
@@ -406,19 +408,33 @@ impl Governance {
     /// schema and needs `CREATE TABLE` (or `ALL`) on it, or its ownership;
     /// `ALTER`, `DROP`, `OPERATE` (table maintenance, grammar/maintenance.md)
     /// and `OWNERSHIP` are asked on a table and need its ownership: `OPERATE`
-    /// is not a grantable table privilege (grammar/governance.md). `INSERT`
+    /// is not a grantable table privilege (grammar/governance.md). `INSERT`, `UPDATE`
     /// and `DELETE` are asked on a table and need that privilege on it or on
     /// all tables of its schema, or its ownership. Anything else is refused.
     pub fn may_ddl(&self, role: &str, privilege: &str, object: &Object) -> bool {
         let (d, s) = match object {
             Object::Schema(d, s) => (d, s),
-            Object::Table((d, s, _)) => (d, s),
+            Object::Table((d, s, _))
+            | Object::Task((d, s, _))
+            | Object::DynamicTable((d, s, _)) => (d, s),
             _ => return false,
         };
         let usage = self.has_privilege(role, "USAGE", &Object::Database(d.clone()))
             && self.has_privilege(role, "USAGE", &Object::Schema(d.clone(), s.clone()));
         usage
             && match (privilege, object) {
+                ("CREATE TASK" | "CREATE DYNAMIC TABLE" | "CREATE MODEL", Object::Schema(..)) => {
+                    self.has_privilege(role, privilege, object)
+                        || self.has_privilege(role, OWNERSHIP, object)
+                }
+                ("SELECT", Object::DynamicTable(_)) => self.has_privilege(role, privilege, object),
+                ("OPERATE" | "MONITOR", Object::Task(_) | Object::DynamicTable(_)) => {
+                    self.has_privilege(role, privilege, object)
+                        || self.has_privilege(role, OWNERSHIP, object)
+                }
+                ("ALTER" | "DROP" | OWNERSHIP, Object::Task(_) | Object::DynamicTable(_)) => {
+                    self.has_privilege(role, OWNERSHIP, object)
+                }
                 ("CREATE", Object::Schema(..)) => {
                     self.has_privilege(role, "CREATE TABLE", object)
                         || self.has_privilege(role, OWNERSHIP, object)
@@ -428,7 +444,7 @@ impl Governance {
                 }
                 // Row changes: granted on the table or on all tables of its
                 // schema, or held as the table's owner.
-                ("INSERT" | "DELETE", Object::Table(_)) => {
+                ("INSERT" | "UPDATE" | "DELETE", Object::Table(_)) => {
                     self.has_privilege(role, privilege, object)
                         || self.has_privilege(
                             role,
@@ -452,7 +468,10 @@ impl Governance {
 
     /// Whether any role may read `table`.
     pub fn readable_by_any_role(&self, table: &TableName) -> bool {
-        self.roles.iter().any(|role| self.may_read(role, table))
+        self.roles.iter().any(|role| {
+            self.may_read(role, table)
+                || self.may_ddl(role, "SELECT", &Object::DynamicTable(table.clone()))
+        })
     }
 
     /// Whether `role` may read `table`: `USAGE` on its database and schema,
@@ -478,6 +497,10 @@ fn object(target: &GrantTarget) -> Result<Object> {
             let (d, s) = full_schema(name)?;
             Ok(Object::Schema(d, s))
         }
+        GrantTarget::Object(ObjectKind::DynamicTable, name) => {
+            Ok(Object::DynamicTable(full_table(name)?))
+        }
+        GrantTarget::Object(ObjectKind::Task, name) => Ok(Object::Task(full_table(name)?)),
         GrantTarget::Object(ObjectKind::Table | ObjectKind::View, name) => {
             Ok(Object::Table(full_table(name)?))
         }

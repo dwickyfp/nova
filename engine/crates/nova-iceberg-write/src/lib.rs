@@ -55,3 +55,22 @@ pub mod scheduler;
 pub mod stats;
 pub mod ttl;
 pub mod txn;
+pub mod values;
+
+/// The engine database migrations of this crate, by the name
+/// `catalog-stack/bootstrap.sh` records in `nova_engine.schema_migrations`
+/// (`<crate>/<file>`). A drift test keeps it equal to `migrations/`.
+pub const MIGRATIONS: &[&str] = &[
+    "nova-iceberg-write/0001_write_intents.sql",
+    "nova-iceberg-write/0002_mutation_gates.sql",
+    "nova-iceberg-write/0003_snapshot_pins.sql",
+    "nova-iceberg-write/0004_request_idempotency.sql",
+    "nova-iceberg-write/0005_maintenance_runs.sql",
+    "nova-iceberg-write/0006_maintenance_rewrite.sql",
+    "nova-iceberg-write/0007_maintenance_manifests.sql",
+    "nova-iceberg-write/0008_maintenance_deletes.sql",
+    "nova-iceberg-write/0009_maintenance_ttl.sql",
+    "nova-iceberg-write/0010_maintenance_statistics.sql",
+    "nova-iceberg-write/0011_table_health.sql",
+    "nova-iceberg-write/0012_maintenance_jobs.sql",
+];

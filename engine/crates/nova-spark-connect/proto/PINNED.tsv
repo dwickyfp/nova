@@ -1,0 +1,18 @@
+# Spark Connect protocol pinned for Nova: apache/spark tag v4.3.0,
+# commit 98bc0212c94705434471627068f41e374ccab143, directory
+# sql/connect/common/src/main/protobuf/spark/connect. Apache-2.0 (the
+# license header is kept in every file). Files are byte-identical copies;
+# example_plugins.proto (Spark's own test plugin) is left out.
+# An upgrade is its own pull request (SP-025): replace the files, update
+# SPARK_VERSION and this table, rerun the client conformance.
+# sha256	file
+86d49472e8c905245b5007f19a3ed9cea740140376b5515c6034fbd2a2f6d31f	base.proto
+c0f655f0edc9c83b2229da28233dbf2802bd8d8f91035942e53f22bfdeb94fd5	catalog.proto
+923a4fddf21120e8d5f6ed304fbfd7ed8aa5885c7548ed1b909db56e0f12496d	commands.proto
+1c111676e247370259273863e2b37247b913f94221c6f1f4a609fe037169e783	common.proto
+7a4c0e9f35404000d8d495c6ded5faf1d4a62b4e27738863ad0438503d66637d	expressions.proto
+7d61c9098d25dd8b1c3484222d8298e6891a02366c59f454e24dd90993422a13	ml.proto
+237628488246b193c2711d05b2657d640b5e044c4bcffd786dcd2ae56224e8ba	ml_common.proto
+f251ad59117f302ba145eff54aaf7a03f360517b12f88b4c4b626bd4d0f1c668	pipelines.proto
+77bcd311190364cc5f645154f4cc22a57720d1fe5ab8ae65e16857ffff6b4a9d	relations.proto
+435e0a958c3e4db622c3c9782cbd93f4225fa23d07f2e2a05aa268eeb6a5ddf5	types.proto

@@ -54,6 +54,25 @@ INSERT INTO orders (order_id, customer_id, order_date, amount) VALUES
 
 The result shows `Query completed. Affected rows: 5`.
 
+## Commit rows together in native Flight SQL
+
+On one Flight connection, use `BEGIN` before changing a single table with
+`INSERT`, `UPDATE`, `DELETE` and `MERGE INTO`. You can read your changes under your active
+role, and each later statement sees them. Other sessions
+see them after `COMMIT`. Use `ROLLBACK` to discard them. Closing the connection
+before committing also discards them. If another writer changes the table,
+retry the whole transaction after the serialization conflict. If the commit
+outcome is unknown, use `DESCRIBE QUERY` with the original commit query ID
+to verify the result before attempting another write.
+
+The native gateway accepts up to 16 MiB of staged rows per transaction.
+An insert can select from other tables. You can instead include one insert
+that selects directly from one stream in the same database. On commit, the
+cursor advances through the changes read by that insert, including changes
+excluded by a filter. Rollback leaves the cursor where it was. A transaction
+that reads a stream cannot also update, delete or merge rows. Use autocommit
+for overwrites.
+
 ## Insert from a query
 
 ```sql
@@ -81,6 +100,22 @@ LakeSpace asks you to confirm, then reports `Affected rows: 1`.
 
 > **Warning:** Always include a `WHERE` clause. Without one, every row in the
 > table changes.
+
+### Update and delete rows in native Flight SQL
+
+On a native Flight connection, `UPDATE` and `DELETE` change one table at a
+time. To use values from other tables, name them with `UPDATE ... FROM` or
+`DELETE ... USING` and join them in the `WHERE` condition. An `UPDATE` fails
+when a row it changes matches more than one row of the other tables, because
+the new value would be ambiguous; a `DELETE` removes such a row once. Without
+`FROM` or `USING`, the condition and new values can use only the columns of
+the table, and subqueries are not available yet. Your active role must read the whole table, without a row
+filter or masked columns. A row whose condition is unknown (`NULL`) is not
+changed, and a statement that changes no rows reports `0`. If another writer
+changes the table first, run the statement again after the serialization
+conflict. Inside `BEGIN`, these statements also refuse functions that return
+a different value on each call, such as `RANDOM()`, and the whole transaction
+commits as one change.
 
 ## Delete rows
 
@@ -167,12 +202,47 @@ order_id  customer_id  order_date  amount  status
 | `MERGE cannot combine WHEN MATCHED ... THEN DELETE with WHEN NOT MATCHED ... THEN INSERT` | Run the delete and the upsert as two `MERGE` statements, as shown above. |
 | `more than one source row matches the same key` | Each target row may match at most one source row. Remove duplicates from the source first. |
 
+### MERGE through native Flight SQL
+
+In a native Flight SQL session, match source and target columns by equality.
+Your active role needs unfiltered, unmasked access to the target and permission
+for every action in the statement. Your source rows and values follow the
+role's filters and masks. One matched update or delete can share a statement
+with one unmatched insert. Flight returns the total number of rows changed.
+
+An update value can be any expression over the matched target row and its
+source row, such as `SET qty = s.qty + 1`, `SET qty = t.qty + s.qty` or
+`SET name = UPPER(s.name)`. Every value reads the target row as it was before
+the update. `SET column = DEFAULT` sets a nullable column without a default to
+`NULL`. A value that does not fit its column fails the whole statement, and
+nothing is saved.
+
+The gateway needs query records to run a mutating MERGE. If another writer
+changes the target first, SQLSTATE `40001` means you can retry the statement
+against the new version. SQLSTATE `08007` means the commit outcome is uncertain.
+Keep the original query ID and use `DESCRIBE QUERY` with that ID after reconnecting.
+A `succeeded` record confirms the commit. If the record says `interrupted`,
+check the same ID again before submitting another MERGE. You can also use the
+original ID for time travel after reconnecting. Once Nova verifies the commit,
+`AT` reads the source as the MERGE saw it or the target as the MERGE left it.
+`BEFORE` reads the preceding snapshot of the selected table.
+
+Inside `BEGIN`, a MERGE matches the rows your transaction sees, including rows
+it inserted, changed or deleted earlier. The source is read once when the MERGE
+runs, so a later change to the source does not change the result. The merged
+rows are saved with the rest of the transaction on `COMMIT`. Inside `BEGIN`,
+an update value cannot call a function whose result changes from call to call,
+such as `RANDOM()`.
+
 ## Limits and errors
 
 | Message | What it means |
 | --- | --- |
 | `table customers does not support update` | `UPDATE` works only on primary-key tables. |
 | `Access denied ...` | Your active role may not change this table. |
+| `column m: a MAP has a duplicate key` | In a native Flight SQL session, a `MAP` value saved to a table cannot repeat a key. Rows copied from a table that holds such a value are refused, and nothing is saved. |
+| `column n: a value is out of range for SMALLINT` | In a native Flight SQL session, a `SMALLINT` column holds -32768 to 32767. The statement saves nothing. |
+| `column s: a value is longer than VARCHAR(3)` | In a native Flight SQL session, a `VARCHAR(n)` column holds at most `n` characters. The statement saves nothing. |
 
 - A script that contains a statement needing confirmation does not run at all
   until you confirm.

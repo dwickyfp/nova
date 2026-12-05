@@ -53,6 +53,9 @@ const DEFAULT_TARGET_FILE_SIZE: usize = 512 * 1024 * 1024;
 pub struct WriteOptions {
     pub compression: Compression,
     pub target_file_size: usize,
+    /// Declared types narrower than their Iceberg type, checked on every
+    /// write ([`crate::values`]).
+    pub declared: crate::values::DeclaredTypes,
 }
 
 impl Default for WriteOptions {
@@ -60,6 +63,7 @@ impl Default for WriteOptions {
         Self {
             compression: Compression::ZSTD(ZstdLevel::default()),
             target_file_size: DEFAULT_TARGET_FILE_SIZE,
+            declared: crate::values::DeclaredTypes::new(),
         }
     }
 }
@@ -85,6 +89,7 @@ impl WriteOptions {
                 .parse()
                 .map_err(|e| err(format!("write.target-file-size-bytes: {e}")))?;
         }
+        o.declared = crate::values::declared_types(props)?;
         Ok(o)
     }
 
@@ -224,6 +229,7 @@ type Inner = iceberg::writer::base_writer::data_file_writer::DataFileWriter<
 pub struct DataWriter {
     inner: Inner,
     target: ArrowSchemaRef,
+    declared: crate::values::DeclaredTypes,
     pub rows: u64,
 }
 
@@ -263,14 +269,19 @@ impl DataWriter {
         Ok(Self {
             inner: DataFileWriterBuilder::new(rolling).build(partition).await?,
             target,
+            declared: opts.declared.clone(),
             rows: 0,
         })
     }
 
+    /// Writes `batch` conformed to the file's schema. A value its column's
+    /// type refuses fails the write ([`crate::values`]).
     pub async fn write(&mut self, batch: &RecordBatch) -> Result<()> {
         if batch.num_rows() > 0 {
+            let batch = conform(batch, &self.target)?;
+            crate::values::check(&batch, &self.declared)?;
             self.rows += batch.num_rows() as u64;
-            self.inner.write(conform(batch, &self.target)?).await?;
+            self.inner.write(batch).await?;
         }
         Ok(())
     }
@@ -633,6 +644,12 @@ pub struct StoredChange {
     pub removed_deletes: Vec<String>,
     #[serde(default)]
     pub validate_deletes_after: Option<i64>,
+    #[serde(
+        default,
+        rename = "refresh_base",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub write_base: Option<crate::producer::WriteBase>,
     #[serde(default)]
     pub rewrite_manifests: Option<crate::producer::ManifestRewrite>,
     #[serde(default)]
@@ -656,6 +673,7 @@ impl StoredChange {
                 .collect::<Result<_>>()?,
             removed_deletes: change.removed_deletes.iter().cloned().collect(),
             validate_deletes_after: change.validate_deletes_after,
+            write_base: change.write_base.clone(),
             rewrite_manifests: change.rewrite_manifests.clone(),
             summary: change.summary.clone(),
         })
@@ -682,6 +700,7 @@ impl StoredChange {
                 .collect::<Result<_>>()?,
             removed_deletes: self.removed_deletes.iter().cloned().collect(),
             validate_deletes_after: self.validate_deletes_after,
+            write_base: self.write_base.clone(),
             rewrite_manifests: self.rewrite_manifests.clone(),
             summary: self.summary.clone(),
         })

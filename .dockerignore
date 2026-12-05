@@ -18,3 +18,5 @@ frontend/coverage
 **/.env.*
 !**/.env.example
 backend/coverage.xml
+engine/target
+engine/.tools

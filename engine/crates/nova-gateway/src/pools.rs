@@ -4,18 +4,18 @@
 //! - **Admission.** A pool runs at most `max_concurrent` statements. A
 //!   statement beyond that waits in a queue of at most `queue_len`, for at
 //!   most `queue_timeout_ms`; a full queue or a wait that runs out is
-//!   refused with `NOVA_RESOURCE_EXHAUSTED`, which a client may retry. A
+//!   refused with `LAKESPACE_RESOURCE_EXHAUSTED`, which a client may retry. A
 //!   statement holds its place from planning until its rows are read to the
 //!   end, the client stops reading or the session drops them.
 //! - **Memory and spill.** Each pool has one DataFusion runtime: a fair
 //!   spilling memory pool of `memory_bytes` shared by its statements, and
 //!   spill files capped at `spill_bytes` in total. A statement that needs
-//!   more fails with `NOVA_RESOURCE_EXHAUSTED`; it never takes the process
+//!   more fails with `LAKESPACE_RESOURCE_EXHAUSTED`; it never takes the process
 //!   down. A sort keeps back part of the memory to merge what it spilled
 //!   ([`Pool::sort_spill_reservation`]); DataFusion's final merge of sorted
 //!   partitions does not spill, so a pool needs headroom for it.
 //! - **Time.** With `statement_timeout_ms`, a statement still planning or
-//!   producing rows at that point is stopped with `NOVA_QUERY_CANCELLED`.
+//!   producing rows at that point is stopped with `LAKESPACE_QUERY_CANCELLED`.
 //!
 //! A user's pool is the one configured for the user, else `default`.
 //! Without configured pools, every user is in a built-in `default` pool.
@@ -69,7 +69,15 @@ pub struct Pool {
     queue_full: AtomicU64,
     queue_timeouts: AtomicU64,
     timeouts: Arc<AtomicU64>,
+    /// Places for the query inspector's statements, apart from the pool's
+    /// own, so they run while the pool is full.
+    control: Arc<Semaphore>,
+    control_running: Arc<AtomicUsize>,
 }
+
+/// How many query inspector statements (`SHOW QUERIES`, `DESCRIBE QUERY`,
+/// `CANCEL QUERY`) of one pool run at once, beside its own places.
+pub const CONTROL_PLACES: usize = 4;
 
 impl std::fmt::Debug for Pool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -116,6 +124,26 @@ impl Pool {
             queue_full: AtomicU64::new(0),
             queue_timeouts: AtomicU64::new(0),
             timeouts: Arc::new(AtomicU64::new(0)),
+            control: Arc::new(Semaphore::new(CONTROL_PLACES)),
+            control_running: Arc::new(AtomicUsize::new(0)),
+        })
+    }
+
+    /// A place for a query inspector statement: one of [`CONTROL_PLACES`],
+    /// not the pool's own, never queued. They read records or stop
+    /// statements, so an operator can still look and cancel while the pool
+    /// is full.
+    pub fn admit_control(&self) -> Result<Admission> {
+        let permit = self
+            .control
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| busy(&self.name, "too many query inspector statements"))?;
+        self.control_running.fetch_add(1, Ordering::SeqCst);
+        Ok(Admission {
+            _permit: permit,
+            running: self.control_running.clone(),
+            timeouts: self.timeouts.clone(),
         })
     }
 
@@ -211,22 +239,22 @@ impl Admission {
     }
 
     /// [`Admission::hold`], also stopped when `cancel` is cancelled.
-    /// `stopped` is called once with the reason (see [`crate::cancel`]) if
-    /// the rows stop before their end: cancelled, timed out, or dropped
-    /// unread.
+    /// `ended` is called once with how the rows ended: read to the end,
+    /// failed, or stopped before their end (cancelled, timed out, or dropped
+    /// unread) with the reason (see [`crate::cancel`]).
     pub fn hold_with(
         self,
         rows: RowStream,
         deadline: Option<tokio::time::Instant>,
         cancel: Arc<Cancel>,
-        stopped: impl FnOnce(&'static str) + Send + 'static,
+        ended: impl FnOnce(End) + Send + 'static,
     ) -> RowStream {
         Box::pin(Held {
             rows: Some(rows),
             admission: Some(self),
             deadline: deadline.map(|d| Box::pin(tokio::time::sleep_until(d))),
             cancel,
-            stopped: Some(Box::new(stopped)),
+            ended: Some(Box::new(ended)),
         })
     }
 }
@@ -238,23 +266,34 @@ fn timed_out() -> NovaError {
     )
 }
 
-type Stopped = Box<dyn FnOnce(&'static str) + Send>;
+/// How held rows ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// Read to the end.
+    Done,
+    /// Ended by an error with this code.
+    Failed(ErrorCode),
+    /// Stopped before the end, for this reason (see [`crate::cancel`]).
+    Stopped(&'static str),
+}
+
+type Ended = Box<dyn FnOnce(End) + Send>;
 
 struct Held {
     rows: Option<RowStream>,
     admission: Option<Admission>,
     deadline: Option<Pin<Box<tokio::time::Sleep>>>,
     cancel: Arc<Cancel>,
-    stopped: Option<Stopped>,
+    ended: Option<Ended>,
 }
 
 impl Held {
-    /// Stops the plan, frees the place and reports why.
-    fn stop(&mut self, reason: &'static str) {
+    /// Ends the plan, frees the place and reports how.
+    fn end(&mut self, end: End) {
         self.rows = None;
         self.admission = None;
-        if let Some(stopped) = self.stopped.take() {
-            stopped(reason);
+        if let Some(ended) = self.ended.take() {
+            ended(end);
         }
     }
 }
@@ -264,7 +303,7 @@ impl Drop for Held {
         // Dropped before the end: cancelled while kept, or the client left.
         if self.rows.is_some() {
             let reason = self.cancel.reason().unwrap_or(crate::cancel::DISCONNECTED);
-            self.stop(reason);
+            self.end(End::Stopped(reason));
         }
     }
 }
@@ -279,7 +318,7 @@ impl Stream for Held {
         // Cancellation and the deadline first, so a statement that keeps
         // producing rows is stopped too.
         if let Some(reason) = self.cancel.poll(cx) {
-            self.stop(reason);
+            self.end(End::Stopped(reason));
             return Poll::Ready(Some(Err(crate::cancel::cancelled())));
         }
         if let Some(deadline) = self.deadline.as_mut()
@@ -290,19 +329,19 @@ impl Stream for Held {
                 .admission
                 .as_ref()
                 .map_or_else(timed_out, |a| a.timed_out());
-            self.stop(crate::cancel::TIMEOUT);
+            self.end(End::Stopped(crate::cancel::TIMEOUT));
             return Poll::Ready(Some(Err(err)));
         }
         let Some(rows) = self.rows.as_mut() else {
             return Poll::Ready(None);
         };
         if let Poll::Ready(item) = rows.as_mut().poll_next(cx) {
-            if !matches!(item, Some(Ok(_))) {
+            match &item {
+                Some(Ok(_)) => {}
                 // Done or failed, which ends the statement: free the place
                 // and the plan at once.
-                self.rows = None;
-                self.admission = None;
-                self.stopped = None;
+                None => self.end(End::Done),
+                Some(Err(e)) => self.end(End::Failed(e.code)),
             }
             return Poll::Ready(item);
         }
@@ -370,12 +409,20 @@ impl Pools {
             .unwrap_or_else(|| unreachable!("Pools::new requires the default pool"))
     }
 
+    /// Statements running or waiting in any pool.
+    pub fn busy(&self) -> usize {
+        self.pools
+            .values()
+            .map(|p| p.running.load(Ordering::SeqCst) + p.waiting.load(Ordering::SeqCst))
+            .sum()
+    }
+
     /// The pools' gauges and counters in the Prometheus text format.
     pub fn render(&self, out: &mut String) {
         use std::fmt::Write;
         let metric = |out: &mut String, name: &str, kind: &str, help: &str| {
-            let _ = writeln!(out, "# HELP nova_gateway_pool_{name} {help}");
-            let _ = writeln!(out, "# TYPE nova_gateway_pool_{name} {kind}");
+            let _ = writeln!(out, "# HELP lakespace_gateway_pool_{name} {help}");
+            let _ = writeln!(out, "# TYPE lakespace_gateway_pool_{name} {kind}");
         };
         metric(
             out,
@@ -386,7 +433,7 @@ impl Pools {
         for (name, p) in &self.pools {
             let _ = writeln!(
                 out,
-                "nova_gateway_pool_running{{pool=\"{name}\"}} {}",
+                "lakespace_gateway_pool_running{{pool=\"{name}\"}} {}",
                 p.running.load(Ordering::SeqCst)
             );
         }
@@ -399,7 +446,7 @@ impl Pools {
         for (name, p) in &self.pools {
             let _ = writeln!(
                 out,
-                "nova_gateway_pool_queued{{pool=\"{name}\"}} {}",
+                "lakespace_gateway_pool_queued{{pool=\"{name}\"}} {}",
                 p.waiting.load(Ordering::SeqCst)
             );
         }
@@ -416,7 +463,7 @@ impl Pools {
             ] {
                 let _ = writeln!(
                     out,
-                    "nova_gateway_pool_rejected_total{{pool=\"{name}\",reason=\"{reason}\"}} {}",
+                    "lakespace_gateway_pool_rejected_total{{pool=\"{name}\",reason=\"{reason}\"}} {}",
                     n.load(Ordering::Relaxed)
                 );
             }
@@ -430,7 +477,7 @@ impl Pools {
         for (name, p) in &self.pools {
             let _ = writeln!(
                 out,
-                "nova_gateway_pool_timeouts_total{{pool=\"{name}\"}} {}",
+                "lakespace_gateway_pool_timeouts_total{{pool=\"{name}\"}} {}",
                 p.timeouts.load(Ordering::Relaxed)
             );
         }
@@ -443,7 +490,7 @@ impl Pools {
         for (name, p) in &self.pools {
             let _ = writeln!(
                 out,
-                "nova_gateway_pool_memory_bytes{{pool=\"{name}\"}} {}",
+                "lakespace_gateway_pool_memory_bytes{{pool=\"{name}\"}} {}",
                 p.runtime.memory_pool.reserved()
             );
         }
@@ -456,7 +503,7 @@ impl Pools {
         for (name, p) in &self.pools {
             let _ = writeln!(
                 out,
-                "nova_gateway_pool_spill_bytes{{pool=\"{name}\"}} {}",
+                "lakespace_gateway_pool_spill_bytes{{pool=\"{name}\"}} {}",
                 p.runtime.disk_manager.used_disk_space()
             );
         }
@@ -539,7 +586,7 @@ mod tests {
     }
 
     /// Held rows keep the place until they end; past the deadline they
-    /// stop with `NOVA_QUERY_CANCELLED` and free it.
+    /// stop with `LAKESPACE_QUERY_CANCELLED` and free it.
     #[tokio::test]
     async fn held_rows_free_the_place_at_the_end_or_the_deadline() {
         let p = pool(1, 0, 0);
@@ -563,15 +610,21 @@ mod tests {
         p.admit().await.unwrap();
     }
 
-    /// Reasons reported by held rows, in order.
+    /// How held rows ended: the stop reason, or `done` / `failed`.
     fn recorder() -> (
         Arc<std::sync::Mutex<Vec<&'static str>>>,
-        impl FnOnce(&'static str) + Send + 'static,
+        impl FnOnce(End) + Send + 'static,
     ) {
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let record = {
             let seen = seen.clone();
-            move |r| seen.lock().unwrap().push(r)
+            move |end| {
+                seen.lock().unwrap().push(match end {
+                    End::Done => "done",
+                    End::Failed(_) => "failed",
+                    End::Stopped(r) => r,
+                })
+            }
         };
         (seen, record)
     }
@@ -584,9 +637,9 @@ mod tests {
         .unwrap()
     }
 
-    /// Cancelled rows end with `NOVA_QUERY_CANCELLED` at the next read, once,
+    /// Cancelled rows end with `LAKESPACE_QUERY_CANCELLED` at the next read, once,
     /// free the place and report the reason; rows read to the end or ending
-    /// in an error report nothing; rows dropped unread report why.
+    /// in an error say so; rows dropped unread report why.
     #[tokio::test]
     async fn held_rows_stop_and_say_why() {
         use crate::cancel::{CLIENT, DISCONNECTED, EVICTED, TIMEOUT};
@@ -667,7 +720,7 @@ mod tests {
         drop(held);
         assert_eq!(*seen.lock().unwrap(), [TIMEOUT]);
 
-        // Read to the end, or ended by an error: nothing to report.
+        // Read to the end, or ended by an error: said once, as such.
         let (seen, record) = recorder();
         let two: RowStream = Box::pin(futures::stream::iter([Ok(one_row()), Ok(one_row())]));
         let held = p
@@ -692,8 +745,8 @@ mod tests {
         assert!(held.next().await.unwrap().is_err());
         assert!(held.next().await.is_none(), "an error ends the rows");
         drop(held);
-        assert!(seen.lock().unwrap().is_empty());
-        assert!(failed_seen.lock().unwrap().is_empty());
+        assert_eq!(*seen.lock().unwrap(), ["done"]);
+        assert_eq!(*failed_seen.lock().unwrap(), ["failed"]);
         assert_eq!(p.running.load(Ordering::SeqCst), 0);
     }
 
@@ -727,15 +780,15 @@ mod tests {
         let mut out = String::new();
         pools.render(&mut out);
         for line in [
-            "# TYPE nova_gateway_pool_running gauge",
-            "nova_gateway_pool_running{pool=\"etl\"} 1",
-            "nova_gateway_pool_running{pool=\"default\"} 0",
-            "nova_gateway_pool_queued{pool=\"etl\"} 0",
-            "nova_gateway_pool_rejected_total{pool=\"etl\",reason=\"queue_full\"} 1",
-            "nova_gateway_pool_rejected_total{pool=\"etl\",reason=\"queue_timeout\"} 0",
-            "nova_gateway_pool_timeouts_total{pool=\"default\"} 0",
-            "nova_gateway_pool_memory_bytes{pool=\"etl\"} 0",
-            "nova_gateway_pool_spill_bytes{pool=\"etl\"} 0",
+            "# TYPE lakespace_gateway_pool_running gauge",
+            "lakespace_gateway_pool_running{pool=\"etl\"} 1",
+            "lakespace_gateway_pool_running{pool=\"default\"} 0",
+            "lakespace_gateway_pool_queued{pool=\"etl\"} 0",
+            "lakespace_gateway_pool_rejected_total{pool=\"etl\",reason=\"queue_full\"} 1",
+            "lakespace_gateway_pool_rejected_total{pool=\"etl\",reason=\"queue_timeout\"} 0",
+            "lakespace_gateway_pool_timeouts_total{pool=\"default\"} 0",
+            "lakespace_gateway_pool_memory_bytes{pool=\"etl\"} 0",
+            "lakespace_gateway_pool_spill_bytes{pool=\"etl\"} 0",
         ] {
             assert!(out.lines().any(|l| l == line), "{line}\n{out}");
         }

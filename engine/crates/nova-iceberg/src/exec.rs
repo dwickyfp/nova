@@ -78,7 +78,10 @@ impl NovaDistributedIcebergScanExec {
         let schema = decode_schema(&descriptor.arrow_schema)?;
         let properties = PlanProperties::new(
             EquivalenceProperties::new(schema.clone()),
-            Partitioning::UnknownPartitioning(descriptor.partitions.len()),
+            // A scan with nothing to read (an empty table, or every file
+            // pruned) still has one empty partition: operators that merge or
+            // require a single partition refuse an input with none.
+            Partitioning::UnknownPartitioning(descriptor.partitions.len().max(1)),
             EmissionType::Incremental,
             Boundedness::Bounded,
         );
@@ -197,6 +200,12 @@ impl ExecutionPlan for NovaDistributedIcebergScanExec {
         partition: usize,
         context: Arc<TaskContext>,
     ) -> Result<SendableRecordBatchStream> {
+        if partition == 0 && self.descriptor.partitions.is_empty() {
+            return Ok(Box::pin(RecordBatchStreamAdapter::new(
+                self.schema.clone(),
+                stream::empty(),
+            )));
+        }
         let part = self.descriptor.partitions.get(partition).ok_or_else(|| {
             DataFusionError::Internal(format!("scan partition {partition} does not exist"))
         })?;
@@ -263,6 +272,7 @@ impl ExecutionPlan for NovaDistributedIcebergScanExec {
             let rows = rows.clone();
             let batches_seen = batches_seen.clone();
             let baseline = baseline.clone();
+            let produced = baseline.output_rows().clone();
             let mut batches = batches;
             // Times each poll of the reader (decode and planning work done on
             // this task), not the time spent waiting between polls.
@@ -273,6 +283,9 @@ impl ExecutionPlan for NovaDistributedIcebergScanExec {
             .and_then(move |batch| {
                 let out = conform(&schema, batch);
                 if let Ok(b) = &out {
+                    // Counted as batches go, so a running query's progress
+                    // moves while the scan reads.
+                    produced.add(b.num_rows());
                     rows.fetch_add(b.num_rows() as u64, Ordering::Relaxed);
                     batches_seen.fetch_add(1, Ordering::Relaxed);
                 }
@@ -312,7 +325,6 @@ impl ExecutionPlan for NovaDistributedIcebergScanExec {
         };
         let finish = stream::once(async move {
             let bytes_read = scan_metrics.get().map_or(0, ScanMetrics::bytes_read);
-            baseline.record_output(rows.load(Ordering::Relaxed) as usize);
             wall.add_duration(started.elapsed());
             bytes.add(bytes_read as usize);
             baseline.done();
@@ -346,6 +358,9 @@ impl PartitionSliceable for NovaDistributedIcebergScanExec {
             return Err(DataFusionError::Internal(
                 "Nova scan has no children".into(),
             ));
+        }
+        if self.descriptor.partitions.is_empty() && partitions == [0] {
+            return Ok(Arc::new(Self::try_new((*self.descriptor).clone())?));
         }
         let mut descriptor = (*self.descriptor).clone();
         let mut kept = Vec::with_capacity(partitions.len());
@@ -415,4 +430,95 @@ fn conform(schema: &SchemaRef, batch: RecordBatch) -> Result<RecordBatch> {
         columns,
         &options,
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::descriptor::TableBinding;
+    use crate::planner::encode_schema;
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
+    use datafusion::catalog::{Session, TableProvider};
+    use datafusion::datasource::TableType;
+    use datafusion::logical_expr::Expr;
+    use datafusion::prelude::SessionContext;
+
+    /// The scan an empty table plans: a table and no partitions.
+    #[derive(Debug)]
+    struct Empty(SchemaRef);
+
+    #[async_trait::async_trait]
+    impl TableProvider for Empty {
+        fn schema(&self) -> SchemaRef {
+            self.0.clone()
+        }
+        fn table_type(&self) -> TableType {
+            TableType::Base
+        }
+        async fn scan(
+            &self,
+            _: &dyn Session,
+            projection: Option<&[usize]>,
+            _: &[Expr],
+            _: Option<usize>,
+        ) -> Result<Arc<dyn ExecutionPlan>> {
+            let schema = match projection {
+                Some(p) => self.0.project(p)?,
+                None => self.0.as_ref().clone(),
+            };
+            let descriptor = ScanDescriptor {
+                table: Some(TableBinding::default()),
+                arrow_schema: encode_schema(&schema)?,
+                ..ScanDescriptor::default()
+            };
+            Ok(Arc::new(NovaDistributedIcebergScanExec::try_new(
+                descriptor,
+            )?))
+        }
+    }
+
+    /// A table without rows reads as no rows under every operator, including
+    /// those that merge partitions, rather than failing the statement.
+    #[tokio::test]
+    async fn an_empty_scan_reads_as_no_rows() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Int64, true),
+            Field::new("v", DataType::Int64, true),
+        ]));
+        let ctx = SessionContext::new();
+        ctx.register_table("t", Arc::new(Empty(schema))).unwrap();
+        for sql in [
+            "SELECT id, v FROM t",
+            "SELECT id, v FROM t ORDER BY id",
+            "SELECT count(*) FROM t",
+            "SELECT id FROM t GROUP BY id ORDER BY id LIMIT 3",
+        ] {
+            let batches = ctx
+                .sql(sql)
+                .await
+                .unwrap()
+                .collect()
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+            let rows: usize = batches.iter().map(|b| b.num_rows()).sum();
+            assert_eq!(rows, usize::from(sql.contains("count")), "{sql}");
+        }
+    }
+
+    /// The empty partition survives a distributed scheduler restricting the
+    /// scan to it, and no other partition is invented.
+    #[test]
+    fn an_empty_scan_restricts_to_its_one_partition() {
+        let schema = Schema::new(vec![Field::new("id", DataType::Int64, true)]);
+        let exec = NovaDistributedIcebergScanExec::try_new(ScanDescriptor {
+            table: Some(TableBinding::default()),
+            arrow_schema: encode_schema(&schema).unwrap(),
+            ..ScanDescriptor::default()
+        })
+        .unwrap();
+        assert_eq!(exec.properties().partitioning.partition_count(), 1);
+        let only = exec.restrict_to_partitions(vec![], &[0]).unwrap();
+        assert_eq!(only.properties().partitioning.partition_count(), 1);
+        assert!(exec.restrict_to_partitions(vec![], &[1]).is_err());
+    }
 }

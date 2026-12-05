@@ -1,7 +1,7 @@
 //! Feature registry (ADR-002 §6.5): the phase of each grammar form.
 //!
 //! The admission validator rejects a form whose phase is later than the
-//! release it validates for, with `NOVA_FEATURE_UNSUPPORTED` and the feature
+//! release it validates for, with `LAKESPACE_FEATURE_UNSUPPORTED` and the feature
 //! ID. Execution support is tracked separately by the conformance registry;
 //! a parsed and validated form is not an executable one.
 
@@ -59,10 +59,10 @@ features! {
     "ddl.semantic_view", P2, "SEMANTIC VIEW", None;
     "ddl.column_masking_policy", V1x, "WITH MASKING POLICY", None;
     // Query (query.md)
-    "query.changes", V1x, "CHANGES", None;
-    "query.pivot", P2, "PIVOT", None;
-    "query.unpivot", P2, "UNPIVOT", None;
-    "query.asof_join", P2, "ASOF JOIN", None;
+    "query.changes", V1, "CHANGES", None;
+    "query.pivot", V1, "PIVOT", None;
+    "query.unpivot", V1, "UNPIVOT", None;
+    "query.asof_join", V1, "ASOF JOIN", None;
     "query.semantic_view", P2, "SEMANTIC_VIEW(...)", None;
     "query.match_recognize", P3, "MATCH_RECOGNIZE", None;
     // DML (dml.md)
@@ -72,8 +72,8 @@ features! {
     "pipeline.copy_into", V1x, "COPY INTO", None;
     "pipeline.pipe", V1x, "PIPE", None;
     "pipeline.stream", V1, "STREAM", None;
-    "pipeline.task", V1x, "TASK", None;
-    "pipeline.dynamic_table", V1x, "DYNAMIC TABLE", None;
+    "pipeline.task", V1, "TASK", None;
+    "pipeline.dynamic_table", V1, "DYNAMIC TABLE", None;
     "pipeline.file_format_object", P2, "FILE FORMAT", Some("use FORMAT = (TYPE = ...)");
     // Governance (governance.md)
     "gov.row_access_policy", V1x, "ROW ACCESS POLICY", None;

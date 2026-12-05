@@ -16,6 +16,7 @@ from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
 from app.core.config import settings
 from app.core.redis import session_store
+from app.core.security import session_can_connect
 from app.observability.metrics import (
     MIGRATION_WORKER_ACTIVE_JOBS,
     MIGRATION_WORKER_JOB_DURATION,
@@ -312,7 +313,7 @@ class MigrationJobWorker:
         if not session_id or session_fingerprint(session_id) != job.get("session_fingerprint"):
             raise MigrationSessionExpired()
         session = await session_store.get(session_id)
-        if not session or not session.get("encrypted_password"):
+        if not session or not session_can_connect(session.get("encrypted_password")):
             raise MigrationSessionExpired()
         if session.get("username") != job["actor"]:
             raise MigrationSessionExpired()

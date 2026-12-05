@@ -14,13 +14,16 @@
 #   - kafka, iceberg-rest, iceberg-minio-init: StarRocks compat test
 #     fixtures, profile `starrocks-compat` only
 #     (docs/architecture/starrocks-compat/INFRA.md)
+#   - nova-gateway, nova-polaris, nova-catalog-db, nova-lake and their
+#     one-shot setup: the Rust engine, profile `nova-engine` only
+#     (docker/nova-engine/README.md). StarRocks stays the default engine.
 #
 # Quick Start:
 #   cp .env.example .env
 #   docker compose -f docker-compose-engine.yml up -d
 #
 # Access:
-#   StarRocks FE:    not published; clients use the Nova MySQL proxy or API
+#   StarRocks FE:    not published; clients use the LakeSpace MySQL proxy or API
 #   StarRocks BE:    http://localhost:8040
 #   MinIO Console:   http://localhost:9001  (see MINIO_ROOT_USER / MINIO_ROOT_PASSWORD)
 #   MinIO API:       http://localhost:9000
@@ -725,6 +728,187 @@ services:
     networks:
       - nova
 
+  # ── Nova engine (profile `nova-engine`, pre-cutover) ──────────────
+  # The Rust gateway with its catalog (Polaris on PostgreSQL 17) and lake
+  # (MinIO with STS), from the tested template in engine/catalog-stack.
+  # Opt-in and separate from StarRocks and Ranger, which stay the default
+  # until the W5 cutover. Nothing here is published on a host port: the
+  # backend reaches the gateway on the Compose network over TLS. Secrets come
+  # from the environment; the bootstrap fails without them. See
+  # docker/nova-engine/README.md.
+  nova-catalog-db:
+    logging: *default-logging
+    profiles: ["nova-engine"]
+    image: postgres:17-bookworm@sha256:665dc7b37ac52a17e298511414c21d23ffa4e6a6ef6225b3e5d59c7afb35e994
+    environment:
+      POSTGRES_DB: polaris
+      POSTGRES_USER: catalog_admin
+      POSTGRES_PASSWORD: ${NOVA_CATALOG_DB_ADMIN_PASSWORD:-}
+      POLARIS_OWNER_PASSWORD: ${NOVA_POLARIS_OWNER_PASSWORD:-}
+      POLARIS_APP_PASSWORD: ${NOVA_POLARIS_APP_PASSWORD:-}
+    volumes:
+      - nova_catalog_db:/var/lib/postgresql/data
+      - ../engine/catalog-stack/db-init.sh:/docker-entrypoint-initdb.d/10-polaris.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U catalog_admin -d polaris"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    stop_grace_period: 30s
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      - nova
+
+  nova-lake:
+    logging: *default-logging
+    profiles: ["nova-engine"]
+    image: ghcr.io/teableio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: ${NOVA_LAKE_ROOT_USER:-nova-lake-root}
+      MINIO_ROOT_PASSWORD: ${NOVA_LAKE_ROOT_PASSWORD:-}
+    volumes:
+      - nova_lake:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      - nova
+
+  # One-shot: the lake bucket and Polaris's storage user. Polaris holds the
+  # only long-lived storage key; the gateway gets vended STS credentials.
+  nova-lake-init:
+    logging: *default-logging
+    profiles: ["nova-engine"]
+    image: ghcr.io/teableio/minio-mc@sha256:aead63c77f9db9107f1696fb08ecb0faeda23729cde94b0f663edf4fe09728e3
+    depends_on:
+      nova-lake: { condition: service_healthy }
+    environment:
+      MINIO_ROOT_USER: ${NOVA_LAKE_ROOT_USER:-nova-lake-root}
+      MINIO_ROOT_PASSWORD: ${NOVA_LAKE_ROOT_PASSWORD:-}
+      LAKE_BUCKET: ${NOVA_LAKE_BUCKET:-nova-lake}
+      POLARIS_S3_ACCESS_KEY: ${NOVA_POLARIS_S3_ACCESS_KEY:-}
+      POLARIS_S3_SECRET_KEY: ${NOVA_POLARIS_S3_SECRET_KEY:-}
+    volumes:
+      # The template script talks to `minio`; here the lake is `nova-lake`.
+      - ../engine/catalog-stack/minio-init.sh:/minio-init.sh:ro
+    entrypoint: ["/bin/sh", "-c", "sed 's#http://minio:9000#http://nova-lake:9000#' /minio-init.sh | sh"]
+    networks:
+      - nova
+
+  # One-shot, idempotent: the Polaris tables and the realm's root principal,
+  # as the schema owner.
+  nova-polaris-bootstrap:
+    logging: *default-logging
+    profiles: ["nova-engine"]
+    image: apache/polaris-admin-tool@sha256:813fddcd6e335e31e754d50fd47c3a3fb3e7fbbd20f015556a45990152c57e56
+    depends_on:
+      nova-catalog-db: { condition: service_healthy }
+    environment:
+      POLARIS_PERSISTENCE_TYPE: relational-jdbc
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://nova-catalog-db:5432/polaris?currentSchema=polaris_schema
+      QUARKUS_DATASOURCE_USERNAME: polaris_owner
+      QUARKUS_DATASOURCE_PASSWORD: ${NOVA_POLARIS_OWNER_PASSWORD:-}
+      POLARIS_ROOT_SECRET: ${NOVA_POLARIS_ROOT_SECRET:-}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - exec java -jar /deployments/polaris-admin-tool.jar bootstrap -r nova -c "nova,root,$${POLARIS_ROOT_SECRET}"
+    networks:
+      - nova
+
+  nova-polaris:
+    logging: *default-logging
+    profiles: ["nova-engine"]
+    image: apache/polaris@sha256:f2a9a03f4e6ef40045c629bbd0d83d404f638e5900759438f5f4b6711a93d61c
+    depends_on:
+      nova-polaris-bootstrap: { condition: service_completed_successfully }
+      nova-lake-init: { condition: service_completed_successfully }
+    environment:
+      POLARIS_PERSISTENCE_TYPE: relational-jdbc
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://nova-catalog-db:5432/polaris?currentSchema=polaris_schema
+      QUARKUS_DATASOURCE_USERNAME: polaris_app
+      QUARKUS_DATASOURCE_PASSWORD: ${NOVA_POLARIS_APP_PASSWORD:-}
+      POLARIS_REALM_CONTEXT_REALMS: nova
+      POLARIS_AUTHENTICATION_TOKEN_BROKER_TYPE: symmetric-key
+      POLARIS_AUTHENTICATION_TOKEN_BROKER_SYMMETRIC_KEY_SECRET: ${NOVA_POLARIS_TOKEN_KEY:-}
+      POLARIS_AUTHENTICATION_TOKEN_BROKER_MAX_TOKEN_GENERATION: PT1H
+      POLARIS_STORAGE_AWS_ACCESS_KEY: ${NOVA_POLARIS_S3_ACCESS_KEY:-}
+      POLARIS_STORAGE_AWS_SECRET_KEY: ${NOVA_POLARIS_S3_SECRET_KEY:-}
+      AWS_REGION: us-east-1
+      QUARKUS_OTEL_SDK_DISABLED: "true"
+      JAVA_OPTS_APPEND: "-Xmx512m"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8182/q/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+    stop_grace_period: 30s
+    mem_limit: 1g
+    cpus: 2.0
+    networks:
+      - nova
+
+  # One-shot, idempotent: the engine database and its migrations, the lake
+  # catalog and engine principals, runtime TLS for the gateway and the MySQL
+  # proxy, and the gateway configuration (docker/nova-engine/bootstrap.py).
+  nova-engine-bootstrap:
+    logging: *default-logging
+    profiles: ["nova-engine"]
+    build:
+      context: ..
+      dockerfile: docker/backend.Dockerfile
+    depends_on:
+      nova-catalog-db: { condition: service_healthy }
+      nova-polaris: { condition: service_healthy }
+    entrypoint: ["python", "-I", "/opt/nova-engine/bootstrap.py"]
+    environment:
+      CATALOG_DB_ADMIN_PASSWORD: ${NOVA_CATALOG_DB_ADMIN_PASSWORD:-}
+      LAKESPACE_ENGINE_DB_OWNER_PASSWORD: ${LAKESPACE_ENGINE_DB_OWNER_PASSWORD:-}
+      LAKESPACE_ENGINE_DB_APP_PASSWORD: ${LAKESPACE_ENGINE_DB_APP_PASSWORD:-}
+      POLARIS_ROOT_SECRET: ${NOVA_POLARIS_ROOT_SECRET:-}
+      LAKE_BUCKET: ${NOVA_LAKE_BUCKET:-nova-lake}
+      NOVA_ASSERTION_SIGNING_KEY: ${NOVA_ASSERTION_SIGNING_KEY:-}
+      NOVA_ASSERTION_KEY_ID: ${NOVA_ASSERTION_KEY_ID:-}
+      LAKESPACE_ENGINE_POLICY: /opt/nova-engine/policy.json
+    volumes:
+      - ./nova-engine/bootstrap.py:/opt/nova-engine/bootstrap.py:ro
+      - ../engine/crates:/engine/crates:ro
+      - nova_engine_state:/nova-engine
+      # Optional operator policy (users, roles or a governance script);
+      # without it the gateway refuses every identity.
+      - ${LAKESPACE_ENGINE_POLICY_FILE:-./nova-engine/policy.example.json}:/opt/nova-engine/policy.json:ro
+    networks:
+      - nova
+
+  nova-gateway:
+    logging: *default-logging
+    profiles: ["nova-engine"]
+    build:
+      context: ..
+      dockerfile: docker/nova-gateway.Dockerfile
+    image: nova-gateway:local
+    depends_on:
+      nova-engine-bootstrap: { condition: service_completed_successfully }
+    command: ["--config", "/nova-engine/gateway.json"]
+    volumes:
+      - nova_engine_state:/nova-engine:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:32011/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+    stop_grace_period: 60s
+    mem_limit: 4g
+    cpus: 4.0
+    pids_limit: 512
+    networks:
+      - nova
+
 networks:
   nova:
   ranger-policy:
@@ -753,3 +937,9 @@ volumes:
     name: docker_kafka_data
   iceberg_catalog_data:
     name: docker_iceberg_catalog_data
+  nova_catalog_db:
+    name: docker_nova_catalog_db
+  nova_lake:
+    name: docker_nova_lake
+  nova_engine_state:
+    name: docker_nova_engine_state

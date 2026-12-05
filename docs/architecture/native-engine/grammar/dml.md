@@ -38,15 +38,34 @@ What the engine serves today (`nova-sql` with `nova-gateway`):
   when the role reads the table through a row filter, because it would
   remove rows the role cannot see.
 - Values are cast to the column types. A `NOT NULL` column with no value,
-  or a `NULL` in one, fails with `NOVA_CONSTRAINT_VIOLATION` and nothing
+  or a `NULL` in one, fails with `LAKESPACE_CONSTRAINT_VIOLATION` and nothing
   is committed. `DEFAULT` in `VALUES` writes `NULL`.
+- The writer checks every row it writes, for every statement and rewrite,
+  naming the column, never the value; nothing is committed:
+  - a `MAP` that repeats a key fails with `LAKESPACE_CONSTRAINT_VIOLATION`. (No
+    Arrow map holds a `NULL` key.)
+  - a `SMALLINT` value outside -32768..32767 fails with
+    `LAKESPACE_NUMERIC_OUT_OF_RANGE`, and a `VARCHAR(n)` value longer than `n`
+    characters with `LAKESPACE_VALUE_TOO_LONG`. Iceberg stores these columns as
+    `int` and `string`; the declared type is kept by field ID in the table
+    property `nova.declared-types`, which `CREATE TABLE` sets and
+    `ALTER TABLE` changes in the same commit as the schema (`ADD COLUMN`
+    declares, `DROP COLUMN` and `SET DATA TYPE` remove the declaration, a
+    rename keeps it). A property that does not parse refuses every write.
+
+  A row another engine wrote with such a value can be read but not written
+  again, so a rewrite of its file fails the same way.
 - The result is one row, `rows_inserted`; a Flight SQL update returns the
   same count. An `INSERT` into a change-tracked table is a change that its
   streams return.
+- An `INSERT` whose query reads a stream consumes it: the stream's offset
+  moves once the write commits ([pipelines.md §4](pipelines.md)).
 - Not yet: columns with a `write-default` (refused with
-  `NOVA_FEATURE_UNSUPPORTED`), `INSERT` inside an explicit transaction, an
-  `INSERT` that consumes a stream (moves its offset), and `UPDATE`,
-  `DELETE` and `MERGE` statements.
+  `LAKESPACE_FEATURE_UNSUPPORTED`), `INSERT OVERWRITE` inside an explicit
+  transaction, and `INSERT OVERWRITE` that reads a stream. Inside `BEGIN`,
+  a query-sourced insert reads the transaction's view; a query that reads a
+  stream must read it directly as its only source. `UPDATE` and `DELETE` are
+  in §2 and §3.
 
 ## 2. UPDATE `[v1]`
 
@@ -58,8 +77,49 @@ update_stmt ::= UPDATE object_name [ alias ]
 ```
 
 If one target row matches more than one source row through `FROM`, the
-statement fails with `NOVA_DML_NONDETERMINISTIC` and writes nothing. No
+statement fails with `LAKESPACE_DML_NONDETERMINISTIC` and writes nothing. No
 parameter turns this check off.
+
+What the engine serves today (`nova-sql` with `nova-gateway`), for `UPDATE`
+and `DELETE` alike:
+
+- One target table. Without `FROM` or `USING`, the `WHERE` condition and
+  each `SET` value are scalar expressions over the target row, and a
+  subquery fails with `LAKESPACE_FEATURE_UNSUPPORTED`.
+- With `UPDATE ... FROM` or `DELETE ... USING`, the target is joined with
+  the other relations under the `WHERE` condition when the statement runs;
+  the other relations are read under the role's policies. Each matched
+  target row is then changed in the bound version, identified by its whole
+  value (identical rows change together and take the values computed for
+  the first of them). An `UPDATE` target row that matches more than one row
+  fails with `LAKESPACE_DML_NONDETERMINISTIC`; `DELETE` removes such a row once.
+  The matched rows are held in memory (64 MiB). A stream source is
+  `LAKESPACE_FEATURE_UNSUPPORTED`.
+- The statement is bound against the table version current at its start and
+  commits one snapshot, copy-on-write or merge-on-read as the table's
+  `write.update.mode` / `write.delete.mode` select. If the table changed
+  before the commit, the statement fails with `LAKESPACE_SERIALIZATION_CONFLICT`
+  and writes nothing. A row whose condition is `NULL` does not match. A
+  statement that matches no row commits nothing and returns 0.
+- Values are cast to the column type. `SET c = DEFAULT` writes `NULL` (a
+  column with a `write-default` is not served yet). A `NULL` in a `NOT NULL`
+  column fails with `LAKESPACE_CONSTRAINT_VIOLATION` and nothing is committed.
+- `UPDATE` needs the `UPDATE` privilege and `DELETE` the `DELETE` privilege
+  (or ownership). As for `MERGE`, the role must read the table without a row
+  filter or mask, so a statement never changes rows the role cannot see
+  whole; otherwise it fails with `LAKESPACE_PERMISSION_DENIED`.
+- The result is one row, `rows_updated` or `rows_deleted`; a Flight SQL
+  update returns the same count. When the commit outcome is unknown the
+  statement fails with `LAKESPACE_COMMIT_OUTCOME_UNKNOWN`; `DESCRIBE QUERY` with
+  its query ID verifies the outcome without sending the change again.
+- Inside `BEGIN` (§5) the statement changes the transaction's private view:
+  its count, `NOT NULL` check and privilege checks run when it executes,
+  later statements see its result, and `COMMIT` publishes every change of
+  the transaction as one snapshot of the table version pinned by its first
+  write. A function whose value changes per call (`RANDOM()`, `UUID()`) fails
+  with `LAKESPACE_FEATURE_UNSUPPORTED`, because the commit reapplies the same
+  change to the pinned rows. A transaction that consumes a stream cannot
+  also update or delete rows.
 
 ## 3. DELETE `[v1]`
 
@@ -73,6 +133,8 @@ delete_stmt ::= DELETE FROM object_name [ alias ]
 assistant ask for confirmation before running it, as with other destructive
 statements. `TRUNCATE TABLE` is not part of the dialect (use `DELETE FROM t`
 or `INSERT OVERWRITE`).
+
+What the engine serves today is the single-table form described in §2.
 
 ## 4. MERGE `[v1]`
 
@@ -94,10 +156,25 @@ not_matched_action ::= INSERT [ '(' list(column_name) ')' ] VALUES '(' list(expr
 - `WHEN` branches are tried in order; the first branch whose condition holds
   applies.
 - If a target row matches more than one source row, the statement fails with
-  `NOVA_DML_NONDETERMINISTIC`, the same rule as `UPDATE`.
+  `LAKESPACE_DML_NONDETERMINISTIC`, the same rule as `UPDATE`.
 - `UPDATE ALL BY NAME` sets every target column that has a source column of the
   same name. `INSERT ALL BY NAME` inserts by name and uses defaults for the
   other columns. A source column without a target column is an error.
+- In the served equality-key form, `UPDATE SET` values are scalar
+  expressions over the matched target row and its source row (target
+  columns, source columns, functions, `DEFAULT`), planned with the query
+  rules and cast to the column's type. The session binds them; the writer
+  evaluates them on the rows it matches, so every value reads the row before
+  the update. Source columns the values read are materialized with the
+  source. Subqueries are not served, and volatile functions are refused
+  inside `BEGIN`, where each read evaluates the change again.
+- Inside `BEGIN` (§5) the served equality-key form matches the transaction's
+  view of the target, including rows it inserted or changed earlier. The
+  source is read once when the statement runs; its matched rows become one
+  row change keyed by that source and its not-matched rows are staged as
+  inserts. The cardinality rule, `NOT NULL` and privileges are checked when
+  the statement runs, and `COMMIT` publishes the change with the rest of the
+  transaction as one snapshot.
 
 ## 5. Transactions `[v1]`
 
@@ -107,30 +184,38 @@ transaction_stmt ::= BEGIN
                    | ROLLBACK
 ```
 
+The native Flight SQL session stages up to 16 MiB of appends to one managed
+table. It accepts VALUES and one INSERT selecting directly from a stream in
+the same database. COMMIT verifies the range and advances the cursor through
+the source snapshot read by the INSERT after verifying the sink write. Each
+ordinary read applies current target policies to committed and private rows. COMMIT checks the original table UUID, schema and snapshot.
+Its query ID identifies the durable writer request. Closing the owning Flight
+connection discards private rows, including when its bearer is reused.
+
 Rules (decision Q4):
 
 1. **Autocommit.** Outside `BEGIN`, each statement commits on its own.
 2. **No DDL inside a transaction.** Between `BEGIN` and `COMMIT` only queries
    and DML are accepted. Any other statement (DDL, `GRANT`, `USE`,
    `ALTER SESSION`, `COPY INTO`, `EXECUTE TASK`) fails with
-   `NOVA_DDL_IN_TRANSACTION`. There is no implicit commit.
+   `LAKESPACE_DDL_IN_TRANSACTION`. There is no implicit commit.
 3. **A failed statement aborts the transaction.** After any error inside a
    transaction, every statement except `ROLLBACK` fails with
-   `NOVA_TRANSACTION_ABORTED`, and `COMMIT` on an aborted transaction rolls
+   `LAKESPACE_TRANSACTION_ABORTED`, and `COMMIT` on an aborted transaction rolls
    back and reports it. Partial commit is impossible.
 4. **One target table.** A transaction may write to one table, plus the
    offsets of the streams it reads. DML to a second table fails with
-   `NOVA_FEATURE_UNSUPPORTED` until the multi-table transaction protocol
+   `LAKESPACE_FEATURE_UNSUPPORTED` until the multi-table transaction protocol
    passes its gates.
 5. **Isolation.** Each statement reads a consistent snapshot taken at its
    start. Statements in one transaction see the transaction's own earlier
    writes. A write conflict at `COMMIT` fails with
-   `NOVA_SERIALIZATION_CONFLICT` (SQLSTATE `40001`); the client may retry the
+   `LAKESPACE_SERIALIZATION_CONFLICT` (SQLSTATE `40001`); the client may retry the
    whole transaction.
 6. **Unknown outcome.** When the commit outcome cannot be confirmed, the
-   statement fails with `NOVA_COMMIT_OUTCOME_UNKNOWN` (SQLSTATE `08007`). Nova
+   statement fails with `LAKESPACE_COMMIT_OUTCOME_UNKNOWN` (SQLSTATE `08007`). Nova
    never retries it automatically; the outcome is checked by query ID.
 7. **One spelling.** `START TRANSACTION`, `BEGIN TRANSACTION`, `BEGIN WORK`,
    `COMMIT WORK`, `END` and named transactions are rejected with
-   `NOVA_SYNONYM_NOT_ALLOWED`.
+   `LAKESPACE_SYNONYM_NOT_ALLOWED`.
 8. A session that disconnects with an open transaction rolls it back.

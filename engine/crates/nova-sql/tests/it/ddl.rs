@@ -60,6 +60,7 @@ impl PolicyProvider for Grants {
         let t = Securable::Table(TableReference::full("nova", "public", "t"));
         Ok(match (role, privilege) {
             ("builder" | "maker", Privilege::Create) => object == &schema,
+            ("modeler", Privilege::CreateModel) => object == &schema,
             ("builder", Privilege::Ownership) => {
                 object == &t
                     || object == &Securable::Table(TableReference::full("nova", "public", "g"))
@@ -262,24 +263,28 @@ fn create_table_reaches_the_hook_in_its_checked_form() {
                 data_type: NovaType::BigInt,
                 nullable: false,
                 comment: None,
+                default: None,
             },
             NewColumn {
                 name: "at".into(),
                 data_type: NovaType::TimestampTz { nanos: false },
                 nullable: true,
                 comment: None,
+                default: None,
             },
             NewColumn {
                 name: "kind".into(),
                 data_type: NovaType::Varchar(None),
                 nullable: true,
                 comment: Some("what happened".into()),
+                default: None,
             },
             NewColumn {
                 name: "tags".into(),
                 data_type: NovaType::Array(Box::new(NovaType::Varchar(None))),
                 nullable: true,
                 comment: None,
+                default: None,
             },
         ],
         partition_by: vec![
@@ -362,6 +367,7 @@ fn alter_table_changes_reach_the_hook() {
                 data_type: NovaType::Varchar(None),
                 nullable: true,
                 comment: None,
+                default: None,
             }),
         ),
         (
@@ -421,13 +427,30 @@ fn nsql_ddl_012_only_in_place_promotions_change_a_type() {
     .unwrap();
 }
 
+/// NSQL-TYPE-003/011: `SMALLINT` and `VARCHAR(n)` reach the table with the
+/// declared type, which the writer enforces; `ALTER ... ADD COLUMN` too.
+#[test]
+fn declared_types_reach_the_table() {
+    let (out, _, calls) = run(
+        "builder",
+        "create table x (n SMALLINT, s VARCHAR(10), l ARRAY(VARCHAR(3)))",
+    );
+    out.unwrap();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    for t in ["SmallInt", "Varchar(Some(10))", "Varchar(Some(3))"] {
+        assert!(calls[0].contains(t), "{t}: {calls:?}");
+    }
+    let (out, _, calls) = run("builder", "alter table t add column c VARCHAR(4)");
+    out.unwrap();
+    assert!(calls[0].contains("Varchar(Some(4))"), "{calls:?}");
+}
+
 #[test]
 fn what_the_table_cannot_keep_is_refused() {
     for sql in [
         "create table x (n INT DEFAULT 1)",
         "create table x (n INT, primary key (n))",
         "create table x (n INT) cluster by (n)",
-        "create table x (s VARCHAR(10))",
         "create table x (v VARIANT)",
         "alter table t add column m INT NOT NULL",
         "alter table t alter column n set not null",
@@ -521,6 +544,18 @@ impl TableMaintenance for Upkeep {
                 recommended_action: "NONE".into(),
             }))
             .collect())
+    }
+
+    /// `t` is partitioned by `d`; any other table is missing.
+    async fn partition_columns(&self, table: &TableReference) -> Result<Vec<String>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("partitions {table}"));
+        if table.table() != "t" {
+            return Err(NovaError::new(ErrorCode::ObjectNotFound, "missing"));
+        }
+        Ok(vec!["d".into()])
     }
 }
 
@@ -721,10 +756,6 @@ fn maintenance_actions_reach_the_hook_checked() {
     // Refused before the hook, nothing dropped.
     for (sql, code) in [
         (
-            "alter table t optimize where n > 1",
-            ErrorCode::FeatureUnsupported,
-        ),
-        (
             "alter table t optimize strategy = zorder",
             ErrorCode::InvalidProperty,
         ),
@@ -741,6 +772,52 @@ fn maintenance_actions_reach_the_hook_checked() {
         assert_eq!(out.unwrap_err().code, code, "{sql}");
         assert!(calls.is_empty(), "{sql}: {calls:?}");
     }
+
+    // NSQL-MNT-003: OPTIMIZE WHERE on a column that is not a partition
+    // column (or on none) is refused with the partition columns as a hint;
+    // on partition columns only it is not served yet. Nothing is queued.
+    for (sql, code) in [
+        (
+            "alter table t optimize where n > 1",
+            ErrorCode::InvalidProperty,
+        ),
+        (
+            "alter table t optimize where d > 1 and n > 1",
+            ErrorCode::InvalidProperty,
+        ),
+        (
+            "alter table t optimize where true",
+            ErrorCode::InvalidProperty,
+        ),
+        (
+            "alter table t optimize where d > date '2026-01-01'",
+            ErrorCode::FeatureUnsupported,
+        ),
+        (
+            "alter table t optimize where t.D > 1",
+            ErrorCode::FeatureUnsupported,
+        ),
+    ] {
+        let (out, _, calls) = maintain("operator", sql, true);
+        let e = out.unwrap_err();
+        assert_eq!(e.code, code, "{sql}");
+        if code == ErrorCode::InvalidProperty {
+            assert!(
+                e.hint
+                    .as_deref()
+                    .is_some_and(|h| h.contains("partition columns are d")),
+                "{sql}: {e:?}"
+            );
+        }
+        assert_eq!(calls, ["partitions nova.public.t"], "{sql}");
+    }
+    let (out, notice, _) = maintain(
+        "operator",
+        "alter table if exists gone optimize where n > 1",
+        true,
+    );
+    assert!(out.unwrap().is_empty());
+    assert!(notice.unwrap().contains("nothing was maintained"));
 
     // A missing table: not found; with IF EXISTS, a notice and no rows.
     let (out, _, _) = maintain("operator", "alter table gone optimize", true);
@@ -930,6 +1007,37 @@ fn undrop_needs_create_on_its_schema_and_stays_in_it() {
     }
 }
 
+/// An ML model is created in the current schema only with `CREATE MODEL`
+/// on it (governance.md, `CREATE <kind>`): `CREATE` (tables) or read access
+/// is not enough, and the check names the schema it allowed.
+#[test]
+fn creating_a_model_needs_create_model_on_the_current_schema() {
+    let decide = |role: &'static str| {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let s = session(role, Arc::new(Recorder::default()), &["t"]);
+                rt.block_on(s.authorize_create_model())
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+    assert_eq!(
+        decide("modeler").unwrap(),
+        ("nova".to_owned(), "public".to_owned())
+    );
+    for role in ["builder", "reader", "janitor"] {
+        let refused = decide(role).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::PermissionDenied, "{role}");
+        assert!(refused.message.contains("CREATE MODEL"), "{role}");
+    }
+}
+
 /// NSQL-DDL-002, table half (ddl.md §3): `CREATE OR REPLACE TABLE` on an
 /// existing table needs `CREATE` on the schema and `OWNERSHIP` of the
 /// table, and the new table is owned by the role that replaced it; on a
@@ -1106,4 +1214,83 @@ fn an_unreachable_policy_store_grants_nothing() {
     // A role the policy grants is not held up by the store.
     let granted: Arc<dyn PolicyProvider> = Arc::new(Grants);
     run_as(granted, "janitor", "drop table t").0.unwrap();
+}
+
+/// NSQL-DDL-013 (session half): `ADD COLUMN ... DEFAULT` reaches the hook
+/// with the default evaluated to one constant of the column's type, which
+/// the table records as the column's `initial-default` (what rows written
+/// before the column read) and `write-default`. A default that is not a
+/// constant is refused before the hook is asked; `DEFAULT NULL` is no
+/// default.
+#[test]
+fn nsql_ddl_013_add_column_default_is_one_constant() {
+    use datafusion::common::ScalarValue;
+    let added = |sql: &str| {
+        let (out, _, calls) = run("operator", sql);
+        out.unwrap_or_else(|e| panic!("{sql}: {e}"));
+        assert_eq!(calls.len(), 1, "{sql}: {calls:?}");
+        calls[0].clone()
+    };
+    for (sql, value) in [
+        (
+            "alter table t add column qty INT DEFAULT 1 + 2",
+            ScalarValue::Int32(Some(3)),
+        ),
+        (
+            "alter table t add column delta BIGINT DEFAULT -5",
+            ScalarValue::Int64(Some(-5)),
+        ),
+        (
+            "alter table t add column on_day DATE DEFAULT DATE '2026-01-02'",
+            ScalarValue::Date32(Some(20455)),
+        ),
+        (
+            "alter table t add column ok BOOLEAN DEFAULT true",
+            ScalarValue::Boolean(Some(true)),
+        ),
+        (
+            "alter table t add column price DECIMAL(10, 2) DEFAULT 1.5",
+            ScalarValue::Decimal128(Some(150), 10, 2),
+        ),
+    ] {
+        let call = added(sql);
+        assert!(
+            call.contains(&format!("default: Some({value:?})")),
+            "{sql}: {call}"
+        );
+    }
+    let call = added("alter table t add column region VARCHAR DEFAULT 'nor' || 'th'");
+    assert!(call.contains(r#""north""#), "{call}");
+    let call = added("alter table t add column gone INT DEFAULT NULL");
+    assert!(call.contains("default: None"), "{call}");
+
+    for sql in [
+        "alter table t add column r DOUBLE DEFAULT random()",
+        "alter table t add column at TIMESTAMPTZ DEFAULT current_timestamp",
+        "alter table t add column m INT DEFAULT (select max(n) from t)",
+        "alter table t add column m INT DEFAULT n",
+    ] {
+        let (out, _, calls) = run("operator", sql);
+        let e = out.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{sql}: {e}");
+        assert!(e.message.contains("not a constant"), "{sql}: {e}");
+        assert!(calls.is_empty(), "{sql}: {calls:?}");
+    }
+    // A value the column's type cannot hold, and NOT NULL, are refused
+    // before the hook is asked.
+    for (sql, code) in [
+        (
+            "alter table t add column m INT DEFAULT 'many'",
+            "LAKESPACE_INVALID_CAST",
+        ),
+        (
+            "alter table t add column m INT NOT NULL DEFAULT 1",
+            "LAKESPACE_FEATURE_UNSUPPORTED",
+        ),
+    ] {
+        let (out, _, calls) = run("operator", sql);
+        let err = out.expect_err(sql).to_string();
+        assert!(err.starts_with(code), "{sql}: {err}");
+        assert!(calls.is_empty(), "{sql}: {calls:?}");
+    }
 }

@@ -21,6 +21,18 @@ use sha2::{Digest, Sha256};
 use tonic::Code;
 use tonic::transport::Channel;
 
+mod changes;
+mod dynamic_incremental_policy;
+mod joined_change;
+mod merge_authorization;
+mod merge_recovery;
+mod row_change;
+mod spark_connect;
+mod transaction_rows;
+mod transaction_stream;
+mod transactions;
+mod types;
+
 fn dir() -> PathBuf {
     let d = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/test-evidence/nova-gateway-binary")
@@ -92,27 +104,41 @@ fn config(dir: &Path, listen: &str, row_filter: &str) -> PathBuf {
 
 /// A started gateway. Dropping it kills and reaps the process, so a test
 /// that fails part-way never leaves a gateway holding the stack's locks.
-struct Gateway(Child);
+struct Gateway {
+    child: Child,
+    stderr: Option<std::thread::JoinHandle<std::io::Result<String>>>,
+}
+
+impl Gateway {
+    /// Read after the child exits. The reader drains audit output during
+    /// execution so a full OS pipe cannot block a query or shutdown.
+    fn take_stderr(&mut self) -> String {
+        self.stderr.take().unwrap().join().unwrap().unwrap()
+    }
+}
 
 impl std::ops::Deref for Gateway {
     type Target = Child;
     fn deref(&self) -> &Child {
-        &self.0
+        &self.child
     }
 }
 
 impl std::ops::DerefMut for Gateway {
     fn deref_mut(&mut self) -> &mut Child {
-        &mut self.0
+        &mut self.child
     }
 }
 
 impl Drop for Gateway {
     fn drop(&mut self) {
-        if matches!(self.0.try_wait(), Ok(None)) {
-            self.0.kill().ok();
+        if matches!(self.child.try_wait(), Ok(None)) {
+            self.child.kill().ok();
         }
-        self.0.wait().ok();
+        self.child.wait().ok();
+        if let Some(reader) = self.stderr.take() {
+            let _ = reader.join();
+        }
     }
 }
 
@@ -125,15 +151,18 @@ fn start(config: &Path) -> (Gateway, String) {
 /// Starts the binary; returns it, the address it listens on and the lines
 /// it printed before that one.
 fn start_lines(config: &Path) -> (Gateway, String, Vec<String>) {
-    let mut child = Gateway(
-        Command::new(env!("CARGO_BIN_EXE_nova-gateway"))
-            .arg("--config")
-            .arg(config)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
+    let mut process = Command::new(env!("CARGO_BIN_EXE_nova-gateway"))
+        .arg("--config")
+        .arg(config)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr = process.stderr.take().unwrap();
+    let mut child = Gateway {
+        child: process,
+        stderr: Some(std::thread::spawn(move || std::io::read_to_string(stderr))),
+    };
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut before = vec![];
     loop {
@@ -663,8 +692,9 @@ mod asserted {
     }
 
     /// A compact EdDSA JWS over `claims` with the contract's header.
-    fn sign(key: &Ed25519KeyPair, kid: &str, claims: &serde_json::Value) -> String {
-        let header = serde_json::json!({"alg": "EdDSA", "typ": "nova-assertion+jwt", "kid": kid});
+    pub(super) fn sign(key: &Ed25519KeyPair, kid: &str, claims: &serde_json::Value) -> String {
+        let header =
+            serde_json::json!({"alg": "EdDSA", "typ": "lakespace-assertion+jwt", "kid": kid});
         let input = format!(
             "{}.{}",
             URL_SAFE_NO_PAD.encode(header.to_string()),
@@ -674,10 +704,10 @@ mod asserted {
         format!("{input}.{signature}")
     }
 
-    fn claims(sub: &str, kind: &str, role: &str, jti: &str) -> serde_json::Value {
+    pub(super) fn claims(sub: &str, kind: &str, role: &str, jti: &str) -> serde_json::Value {
         let iat = now();
         let mut c = serde_json::json!({
-            "iss": "nova-app", "aud": "nova-gateway", "sub": sub, "kind": kind,
+            "iss": "lakespace-app", "aud": "lakespace-gateway", "sub": sub, "kind": kind,
             "role": role, "scv": 7, "sid": "s-1", "iat": iat, "exp": iat + 30, "jti": jti,
         });
         if kind == "service" {
@@ -802,8 +832,7 @@ mod asserted {
                 .success()
         );
         assert!(exited(&mut child).success());
-        let mut audit = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut audit).unwrap();
+        let audit = child.take_stderr();
         let refusals: Vec<serde_json::Value> = audit
             .lines()
             .filter_map(|l| l.strip_prefix("nova-gateway audit: "))
@@ -870,7 +899,7 @@ mod iceberg_stack {
 
     const LAKE_WRITE: &str = "lake_write";
 
-    async fn append(c: &Coordinator, table: &str, ids: std::ops::Range<i64>) -> i64 {
+    pub(super) async fn append(c: &Coordinator, table: &str, ids: std::ops::Range<i64>) -> i64 {
         let mut txn = c.begin(table, "append").await.unwrap();
         let files = c
             .write_local(&txn, "a", false, vec![orders(ids)])
@@ -890,16 +919,80 @@ mod iceberg_stack {
         r.snapshot_id.unwrap()
     }
 
-    /// The `nova-code` of a failed query.
+    /// The `lakespace-code` of a failed query.
     async fn nova_code(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> String {
         match c.execute(sql.into(), None).await {
             Err(arrow_flight::error::FlightError::Tonic(s)) => s
                 .metadata()
-                .get("nova-code")
+                .get("lakespace-code")
                 .map(|v| v.to_str().unwrap().to_owned())
                 .unwrap_or_default(),
             other => panic!("{sql}: expected a Nova error, got {other:?}"),
         }
+    }
+
+    /// NSQL-SHOW-001: `show` returns the rows and columns of the
+    /// `information_schema` query `view` (compared in name order).
+    async fn same_as_information_schema(
+        c: &mut FlightSqlServiceClient<Channel>,
+        show: &str,
+        view: &str,
+    ) -> Vec<String> {
+        async fn fetch(
+            c: &mut FlightSqlServiceClient<Channel>,
+            sql: &str,
+        ) -> (Vec<(String, DataType)>, Vec<String>) {
+            let info = c.execute(sql.into(), None).await.unwrap();
+            let columns = info
+                .clone()
+                .try_decode_schema()
+                .unwrap()
+                .fields()
+                .iter()
+                .map(|f| (f.name().clone(), f.data_type().clone()))
+                .collect();
+            let batches = c
+                .do_get(info.endpoint[0].ticket.clone().unwrap())
+                .await
+                .unwrap()
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap();
+            let mut rows = rows(&batches);
+            rows.sort();
+            (columns, rows)
+        }
+        let (shown_columns, shown) = fetch(c, show).await;
+        let (viewed_columns, viewed) = fetch(c, view).await;
+        assert_eq!(shown_columns, viewed_columns, "{show}");
+        assert_eq!(shown, viewed, "{show}");
+        shown
+    }
+
+    /// The hint of a failed query.
+    async fn error_hint(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> String {
+        match c.execute(sql.into(), None).await {
+            Err(arrow_flight::error::FlightError::Tonic(s)) => s
+                .metadata()
+                .get("lakespace-hint")
+                .map(|v| v.to_str().unwrap().to_owned())
+                .unwrap_or_default(),
+            other => panic!("{sql}: expected an engine error, got {other:?}"),
+        }
+    }
+
+    async fn recorded(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> (String, Vec<String>) {
+        let info = c.execute(sql.into(), None).await.unwrap();
+        let id = String::from_utf8(info.app_metadata.to_vec()).unwrap();
+        let ticket = info.endpoint[0].ticket.clone().unwrap();
+        let batches = c
+            .do_get(ticket)
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap();
+        (id, rows(&batches))
     }
 
     /// A `TIMESTAMPTZ` literal for UTC milliseconds.
@@ -935,10 +1028,11 @@ mod iceberg_stack {
 
     /// Table DDL through the gateway as `cy` (role builder), on the table
     /// `m`, the partitioned table `p` and the table `q` made outside Nova
-    /// (NSQL-DDL-001, NSQL-DDL-003, NSQL-DDL-005, NSQL-DDL-009,
-    /// NSQL-DDL-010, NSQL-DDL-011, NSQL-DDL-012, NSQL-DDL-014), views of
-    /// `m` read with the reader's rights (NSQL-DDL-007, NSQL-DDL-008,
-    /// NSQL-DDL-019), and what the object catalog records.
+    /// (NSQL-DDL-001, NSQL-DDL-002, NSQL-DDL-003, NSQL-DDL-005,
+    /// NSQL-DDL-009, NSQL-DDL-010, NSQL-DDL-011, NSQL-DDL-012,
+    /// NSQL-DDL-013, NSQL-DDL-014), views of `m` read with the reader's
+    /// rights (NSQL-DDL-002, NSQL-DDL-007, NSQL-DDL-008, NSQL-DDL-019), and
+    /// what the object catalog records.
     #[allow(clippy::too_many_arguments)]
     async fn ddl(
         channel: &Channel,
@@ -968,7 +1062,7 @@ mod iceberg_stack {
             ObjectName::new(d, s, n)
         };
         // A role without CREATE learns nothing and changes nothing.
-        assert_eq!(nova_code(bob, &create).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(nova_code(bob, &create).await, "LAKESPACE_PERMISSION_DENIED");
         assert!(!writer.table_exists(&ident(m)).await.unwrap());
         assert_eq!(warning(cy, &create).await, None);
 
@@ -1023,7 +1117,7 @@ mod iceberg_stack {
         // DDL-005: SET then UNSET returns a property to its default; a role
         // without ALTER changes nothing.
         let set = format!("alter table {m} set comment = 'all orders'");
-        assert_eq!(nova_code(bob, &set).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(nova_code(bob, &set).await, "LAKESPACE_PERMISSION_DENIED");
         query(cy, &set).await.unwrap();
         assert_eq!(shown(cy, m).await, ["builder|all orders|true"]);
         query(cy, &format!("alter table {m} unset comment, retention"))
@@ -1059,7 +1153,7 @@ mod iceberg_stack {
                 .unwrap()
                 .contains("already exists")
         );
-        assert_eq!(nova_code(cy, &create).await, "NOVA_OBJECT_EXISTS");
+        assert_eq!(nova_code(cy, &create).await, "LAKESPACE_OBJECT_EXISTS");
 
         // Rows written by the engine read back through the new table.
         let batch = RecordBatch::try_new(
@@ -1094,7 +1188,7 @@ mod iceberg_stack {
 
         // DDL-014: a renamed column keeps its field id and its data.
         let rename = format!("alter table {m} rename column qty to units");
-        assert_eq!(nova_code(bob, &rename).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(nova_code(bob, &rename).await, "LAKESPACE_PERMISSION_DENIED");
         query(cy, &rename).await.unwrap();
         let renamed = writer.load_table(&ident(m)).await.unwrap();
         assert_eq!(
@@ -1132,13 +1226,12 @@ mod iceberg_stack {
             query(cy, &format!("select sum(units) from {m}")).await,
             Ok(vec!["12".into()])
         );
-        assert_eq!(
-            nova_code(
-                cy,
-                &format!("alter table {m} alter column note set data type INT")
-            )
-            .await,
-            "NOVA_TYPE_MISMATCH"
+        let narrowing = format!("alter table {m} alter column note set data type INT");
+        assert_eq!(nova_code(cy, &narrowing).await, "LAKESPACE_TYPE_MISMATCH");
+        assert!(
+            error_hint(cy, &narrowing)
+                .await
+                .contains("CREATE TABLE ... AS SELECT")
         );
         // An added column reads as NULL for existing rows; a dropped one is gone.
         query(cy, &format!("alter table {m} add column extra DOUBLE"))
@@ -1148,17 +1241,115 @@ mod iceberg_stack {
             query(cy, &format!("select count(extra) from {m}")).await,
             Ok(vec!["0".into()])
         );
+        // DDL-013: ADD COLUMN ... DEFAULT records the constant as the
+        // column's initial-default and write-default; rows written before
+        // the column read it.
+        query(
+            cy,
+            &format!("alter table {m} add column region VARCHAR DEFAULT 'nor' || 'th'"),
+        )
+        .await
+        .unwrap();
+        query(
+            cy,
+            &format!("alter table {m} add column since DATE DEFAULT DATE '2026-01-02'"),
+        )
+        .await
+        .unwrap();
+        let defaulted = writer.load_table(&ident(m)).await.unwrap();
+        let schema = defaulted.metadata().current_schema();
+        let region = schema.field_by_name("region").unwrap();
+        assert_eq!(
+            (region.initial_default.clone(), region.write_default.clone()),
+            (
+                Some(::iceberg::spec::Literal::string("north")),
+                Some(::iceberg::spec::Literal::string("north"))
+            )
+        );
+        assert_eq!(
+            query(
+                cy,
+                &format!("select id, region, since from {m} order by id")
+            )
+            .await,
+            Ok(vec![
+                "1|north|2026-01-02".into(),
+                "2|north|2026-01-02".into()
+            ])
+        );
+        assert_eq!(
+            query(
+                cy,
+                &format!("select count(*) from {m} where region = 'north'")
+            )
+            .await,
+            Ok(vec!["2".into()])
+        );
+        // A default that is not a constant changes nothing.
+        assert_eq!(
+            nova_code(
+                cy,
+                &format!("alter table {m} add column r DOUBLE DEFAULT random()")
+            )
+            .await,
+            "LAKESPACE_FEATURE_UNSUPPORTED"
+        );
+        for column in ["region", "since"] {
+            query(cy, &format!("alter table {m} drop column {column}"))
+                .await
+                .unwrap();
+        }
         query(cy, &format!("alter table {m} drop column note"))
             .await
             .unwrap();
         assert_eq!(
             nova_code(cy, &format!("select note from {m}")).await,
-            "NOVA_COLUMN_NOT_FOUND"
+            "LAKESPACE_COLUMN_NOT_FOUND"
         );
         assert_eq!(
             nova_code(cy, &format!("alter table {m} drop column nothing")).await,
-            "NOVA_COLUMN_NOT_FOUND"
+            "LAKESPACE_COLUMN_NOT_FOUND"
         );
+        // NSQL-SHOW-001: each SHOW of tables and their containers is its
+        // information_schema view. NSQL-SHOW-005: DESCRIBE TABLE is one row
+        // per column.
+        let listed = same_as_information_schema(
+            cy,
+            &format!("show tables in schema lake.{WRITE_NS}"),
+            &format!(
+                "select * from lake.information_schema.tables where schema_name = '{WRITE_NS}'"
+            ),
+        )
+        .await;
+        assert!(!listed.is_empty());
+        let columns = same_as_information_schema(
+            cy,
+            &format!("show columns in table {m}"),
+            &format!(
+                "select * from lake.information_schema.columns where schema_name = '{WRITE_NS}' \
+                 and table_name = '{}'",
+                m.rsplit('.').next().unwrap()
+            ),
+        )
+        .await;
+        assert_eq!(
+            query(cy, &format!("describe table {m}"))
+                .await
+                .map(|r| r.len()),
+            Ok(columns.len())
+        );
+        same_as_information_schema(
+            cy,
+            "show schemas in database lake",
+            "select * from lake.information_schema.schemata",
+        )
+        .await;
+        same_as_information_schema(
+            cy,
+            "show databases",
+            "select * from information_schema.databases",
+        )
+        .await;
         // The table is listed for the builder, which reads it.
         assert_eq!(
             query(
@@ -1179,7 +1370,10 @@ mod iceberg_stack {
         let create_v = format!(
             "create view {v} comment = 'big orders' as select id, units from {m} where id > 0"
         );
-        assert_eq!(nova_code(bob, &create_v).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(
+            nova_code(bob, &create_v).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
         query(cy, &create_v).await.unwrap();
         assert!(!writer.table_exists(&ident(&v)).await.unwrap());
         let rec = objects.get(&name(&v)).await.unwrap().unwrap();
@@ -1189,12 +1383,23 @@ mod iceberg_stack {
         assert!(!stored.contains(&short(m)), "{stored}");
         assert_eq!(
             nova_code(cy, &format!("create view {q} as select 1 as a")).await,
-            "NOVA_OBJECT_EXISTS"
+            "LAKESPACE_OBJECT_EXISTS"
         );
         let shown_views = query(cy, &format!("show views in schema lake.{WRITE_NS}"))
             .await
             .unwrap();
         assert_eq!(shown_views.len(), 1, "{shown_views:?}");
+        assert_eq!(
+            same_as_information_schema(
+                cy,
+                &format!("show views in schema lake.{WRITE_NS}"),
+                &format!(
+                    "select * from lake.information_schema.views where schema_name = '{WRITE_NS}'"
+                ),
+            )
+            .await,
+            shown_views
+        );
         assert!(
             shown_views[0].starts_with(&format!("{}|lake|{WRITE_NS}|builder|", short(&v)))
                 && shown_views[0].ends_with("|big orders"),
@@ -1207,7 +1412,7 @@ mod iceberg_stack {
             query(cy, &read_v).await,
             Ok(vec!["1|5".into(), "2|7".into()])
         );
-        assert_eq!(nova_code(bob, &read_v).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(nova_code(bob, &read_v).await, "LAKESPACE_PERMISSION_DENIED");
         let (vt, r) = (format!("{m}_vt"), format!("{m}_r"));
         query(cy, &format!("create table {r} (region VARCHAR, qty INT)"))
             .await
@@ -1258,7 +1463,7 @@ mod iceberg_stack {
         gus.handshake("gus", "gus-pw").await.unwrap();
         assert_eq!(
             nova_code(&mut gus, &totals(&vt)).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         query(cy, &format!("drop table {r} cascade")).await.unwrap();
         // A view of the view.
@@ -1272,11 +1477,11 @@ mod iceberg_stack {
         // DDL-007: DROP is RESTRICT by default while a view reads the object.
         assert_eq!(
             nova_code(cy, &format!("drop view {v}")).await,
-            "NOVA_DEPENDENT_OBJECTS"
+            "LAKESPACE_DEPENDENT_OBJECTS"
         );
         assert_eq!(
             nova_code(cy, &format!("drop table {m}")).await,
-            "NOVA_DEPENDENT_OBJECTS"
+            "LAKESPACE_DEPENDENT_OBJECTS"
         );
         assert!(writer.table_exists(&ident(m)).await.unwrap());
         assert!(objects.get(&name(m)).await.unwrap().is_some());
@@ -1293,7 +1498,7 @@ mod iceberg_stack {
             .unwrap();
         assert_eq!(
             nova_code(cy, &format!("select * from {w}")).await,
-            "NOVA_TYPE_MISMATCH"
+            "LAKESPACE_TYPE_MISMATCH"
         );
         let invalid = objects.get(&name(&w)).await.unwrap().unwrap();
         assert!(invalid.invalid_reason.is_some());
@@ -1357,7 +1562,7 @@ mod iceberg_stack {
         for t in [m, p, q] {
             assert_eq!(
                 nova_code(bob, &format!("drop table {t}")).await,
-                "NOVA_PERMISSION_DENIED"
+                "LAKESPACE_PERMISSION_DENIED"
             );
             let cascade = if t == m { " cascade" } else { "" };
             assert_eq!(warning(cy, &format!("drop table {t}{cascade}")).await, None);
@@ -1371,7 +1576,7 @@ mod iceberg_stack {
         }
         assert_eq!(
             nova_code(cy, &format!("select * from {m}")).await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
         for t in [m, p, q] {
             assert!(objects.get(&name(t)).await.unwrap().is_none(), "{t}");
@@ -1387,7 +1592,7 @@ mod iceberg_stack {
         }
         assert_eq!(
             nova_code(cy, &format!("select * from {v}")).await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
 
         // DDL-002: CREATE OR REPLACE VIEW swaps in one metadata commit; a
@@ -1437,14 +1642,14 @@ mod iceberg_stack {
                 &format!("create or replace view {rv} as select 3 as a")
             )
             .await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         query(cy, &format!("drop view {rv}")).await.unwrap();
 
         // DDL-009: UNDROP restores the table, its data and its grants within
         // its retention; a role without CREATE on the schema changes nothing.
         let undrop = format!("undrop table {m}");
-        assert_eq!(nova_code(bob, &undrop).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(nova_code(bob, &undrop).await, "LAKESPACE_PERMISSION_DENIED");
         assert!(!writer.table_exists(&ident(m)).await.unwrap());
         assert_eq!(warning(cy, &undrop).await, None);
         assert_eq!(
@@ -1453,10 +1658,20 @@ mod iceberg_stack {
         );
         let back = objects.get(&name(m)).await.unwrap().unwrap();
         assert_eq!((back.id.as_str(), back.dropped_at), (m_id.as_str(), None));
-        assert_eq!(nova_code(cy, &undrop).await, "NOVA_OBJECT_NOT_FOUND");
+        // The grants come back as they were: the owner still alters it, a
+        // role that held nothing on it still reads nothing.
+        assert_eq!(back.owner_role.as_deref(), Some("builder"));
+        assert_eq!(
+            nova_code(bob, &format!("select count(*) from {m}")).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        query(cy, &format!("alter table {m} set comment = 'restored'"))
+            .await
+            .unwrap();
+        assert_eq!(nova_code(cy, &undrop).await, "LAKESPACE_OBJECT_NOT_FOUND");
         assert_eq!(
             nova_code(cy, &format!("undrop table {p}")).await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
         assert!(!writer.table_exists(&ident(p)).await.unwrap());
 
@@ -1466,7 +1681,7 @@ mod iceberg_stack {
         query(cy, &format!("create table {m} (id BIGINT)"))
             .await
             .unwrap();
-        assert_eq!(nova_code(cy, &undrop).await, "NOVA_OBJECT_EXISTS");
+        assert_eq!(nova_code(cy, &undrop).await, "LAKESPACE_OBJECT_EXISTS");
         // The new table does not share the dropped one's files.
         let new_location = writer
             .load_table(&ident(m))
@@ -1497,7 +1712,10 @@ mod iceberg_stack {
         // never a missing one.
         let replaced = objects.get(&name(m)).await.unwrap().unwrap();
         let replace = format!("create or replace table {m} (id BIGINT)");
-        assert_eq!(nova_code(bob, &replace).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(
+            nova_code(bob, &replace).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
         let reader = {
             let channel = channel.clone();
             let m = m.to_owned();
@@ -1544,10 +1762,256 @@ mod iceberg_stack {
         query(cy, &format!("create view {v} as select id from {m}"))
             .await
             .unwrap();
-        assert_eq!(nova_code(cy, &replace).await, "NOVA_DEPENDENT_OBJECTS");
+        assert_eq!(nova_code(cy, &replace).await, "LAKESPACE_DEPENDENT_OBJECTS");
         assert_eq!(objects.get(&name(m)).await.unwrap().unwrap().id, now.id);
         query(cy, &format!("drop view {v}")).await.unwrap();
         query(cy, &format!("drop table {m}")).await.unwrap();
+    }
+
+    /// Table maintenance through SQL on the gateway, as `keeper`, the owner
+    /// of the table `t` (six appended files and a deletion vector) and of
+    /// the table `p` partitioned by `region`:
+    /// NSQL-MNT-001 (`OPTIMIZE` leaves fewer files and the same rows),
+    /// NSQL-MNT-002 (it applies the deletion vectors into the rewritten
+    /// files), NSQL-MNT-003 (`OPTIMIZE WHERE` on a column that is not a
+    /// partition column is refused), NSQL-MNT-004 (a `DRY RUN` changes
+    /// nothing) and NSQL-MNT-006 (`REMOVE ORPHAN FILES` never goes below the
+    /// storage safety floor).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn maintenance_through_sql_rewrites_files_and_keeps_its_floors() {
+        use nova_iceberg_write::actions;
+        use nova_testkit::write_support::{fresh_partitioned_table, pred};
+
+        let stack = CatalogStack::load();
+        let writer = catalog::connect(&stack.catalog_config(WRITER))
+            .await
+            .unwrap();
+        let c = Coordinator {
+            port: Arc::new(
+                RestCommitPort::connect(&stack.catalog_config(WRITER))
+                    .await
+                    .unwrap(),
+            ),
+            store: IntentStore::postgres(&stack.engine_db_config())
+                .await
+                .unwrap(),
+            profiles: StorageProfiles::new()
+                .with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None)),
+            profile: LAKE_WRITE.into(),
+        };
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let name = format!("upkeep_{}", uuid::Uuid::now_v7().simple());
+        let parted = format!("{name}_p");
+        let ident = fresh_table(&writer, &name, FormatVersion::V3).await;
+        fresh_partitioned_table(
+            &writer,
+            &parted,
+            FormatVersion::V3,
+            &[("region", "region", ::iceberg::spec::Transform::Identity)],
+        )
+        .await;
+        let table = format!("{WRITE_NS}.{name}");
+        // Six small files, one of them with 4 of its 10 rows deleted: both
+        // what OPTIMIZE rewrites by default (5 small files, a file with at
+        // least 30% of its rows deleted).
+        for start in (0..60).step_by(10) {
+            append(&c, &table, start..start + 10).await;
+        }
+        actions::delete_mor(&c, &table, pred(|id, _| id < 4))
+            .await
+            .unwrap();
+        let (t, p) = (
+            format!("lake.{WRITE_NS}.{name}"),
+            format!("lake.{WRITE_NS}.{parted}"),
+        );
+
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let upkeep = stack.catalog_config(MAINTENANCE);
+        let dir = dir();
+        let text = serde_json::json!({
+            "listen": "127.0.0.1:0",
+            "coordinator": {"name": name, "db": stack.engine_db_config()},
+            "databases": [{"name": "lake", "iceberg": {
+                "uri": read.uri, "warehouse": read.warehouse,
+                "credential": read.credential, "scope": read.scope,
+                "lake_root": stack.lake_root(),
+                "storage": {"s3.region": "us-east-1", "s3.path-style-access": "true"},
+                "ddl_credential": write.credential,
+                "maintenance_credential": upkeep.credential,
+                "engine_db": stack.engine_db_config()}}],
+            "users": [
+                {"name": "kim", "salt": "0a0b", "password_sha256": password_hash("0a0b", "kim-pw"),
+                 "default_role": "keeper", "roles": ["keeper"]}
+            ],
+            "roles": [
+                {"name": "keeper", "grants": [{"table": t}, {"table": p}],
+                 "privileges": [{"privilege": "ownership", "on": t},
+                                {"privilege": "ownership", "on": p}]}
+            ]
+        });
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, text.to_string()).unwrap();
+        let (mut child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut kim = FlightSqlServiceClient::new(channel);
+        kim.handshake("kim", "kim-pw").await.unwrap();
+        let jobs = MaintenanceScheduler::connect(&stack.engine_db_config())
+            .await
+            .unwrap();
+
+        let rows = format!("select count(*), sum(id), sum(qty) from {t}");
+        let before = query(&mut kim, &rows).await.unwrap();
+        assert_eq!(before, ["56|1764|1764"]);
+        // snapshot_count, data_file_count, delete_vector_ratio.
+        let health = |kim: &mut FlightSqlServiceClient<Channel>| {
+            let sql = format!("show table health like '{name}' in schema lake.{WRITE_NS}");
+            let mut kim = kim.clone();
+            async move {
+                let rows = query(&mut kim, &sql).await.unwrap();
+                assert_eq!(rows.len(), 1, "{rows:?}");
+                let h: Vec<String> = rows[0].split('|').map(str::to_owned).collect();
+                (
+                    h[3].parse::<i64>().unwrap(),
+                    h[4].parse::<i64>().unwrap(),
+                    h[6].parse::<f64>().unwrap(),
+                )
+            }
+        };
+        let (snapshots, files, deleted) = health(&mut kim).await;
+        assert!(files >= 6, "{files}");
+        assert!(deleted > 0.0, "{deleted}");
+
+        // MNT-004: a dry run reports and changes nothing.
+        let dry = query(
+            &mut kim,
+            &format!("alter table {t} expire snapshots retain last 1 dry run"),
+        )
+        .await
+        .unwrap();
+        assert!(dry[0].starts_with("DRY_RUN|NULL|{"), "{dry:?}");
+        assert_eq!(health(&mut kim).await.0, snapshots);
+        assert_eq!(
+            writer
+                .load_table(&ident)
+                .await
+                .unwrap()
+                .metadata()
+                .snapshots()
+                .count() as i64,
+            snapshots
+        );
+        assert!(jobs.jobs(&table).await.unwrap().is_empty());
+
+        // MNT-003: OPTIMIZE WHERE limits the rewrite to partitions; a
+        // predicate on any other column is refused before any job.
+        for (target, filter, code) in [
+            (&t, "id > 0", "LAKESPACE_INVALID_PROPERTY"),
+            (&p, "id > 0", "LAKESPACE_INVALID_PROPERTY"),
+            (
+                &p,
+                "region = 'north' and qty > 1",
+                "LAKESPACE_INVALID_PROPERTY",
+            ),
+            (&p, "region = 'north'", "LAKESPACE_FEATURE_UNSUPPORTED"),
+        ] {
+            assert_eq!(
+                nova_code(
+                    &mut kim,
+                    &format!("alter table {target} optimize where {filter}")
+                )
+                .await,
+                code,
+                "{target} {filter}"
+            );
+        }
+        assert!(jobs.jobs(&table).await.unwrap().is_empty());
+
+        // MNT-001 and MNT-002: OPTIMIZE runs as a job; afterwards fewer
+        // files, no deletion vector, and the same rows.
+        let queued = query(&mut kim, &format!("alter table {t} optimize"))
+            .await
+            .unwrap();
+        let fields: Vec<&str> = queued[0].split('|').collect();
+        assert_eq!(fields[0], "QUEUED", "{queued:?}");
+        let job_id = fields[1].to_owned();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        let done = loop {
+            let job = jobs
+                .jobs(&table)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|j| j.job_id == job_id)
+                .unwrap();
+            if job.state.is_terminal() {
+                break job;
+            }
+            assert!(std::time::Instant::now() < deadline, "{job:?}");
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        };
+        assert_eq!(done.state, JobState::Succeeded, "{done:?}");
+        let (_, files_after, deleted_after) = health(&mut kim).await;
+        assert!(files_after < files, "{files} -> {files_after}");
+        assert_eq!(deleted_after, 0.0);
+        assert_eq!(query(&mut kim, &rows).await.unwrap(), before);
+        let optimized = writer.load_table(&ident).await.unwrap();
+        assert_eq!(
+            optimized
+                .metadata()
+                .current_snapshot()
+                .unwrap()
+                .summary()
+                .operation,
+            ::iceberg::spec::Operation::Replace
+        );
+
+        // MNT-006: an unreferenced file younger than the safety floor is
+        // kept although the statement asks for a shorter age.
+        let orphan = format!(
+            "{}/data/orphan-{}.parquet",
+            optimized.metadata().location(),
+            uuid::Uuid::now_v7().simple()
+        );
+        let io = c.file_io(&table, &orphan).await.unwrap();
+        io.new_output(&orphan)
+            .unwrap()
+            .write(b"not referenced".to_vec().into())
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let swept = query(
+            &mut kim,
+            &format!("alter table {t} remove orphan files older than 1 seconds dry run"),
+        )
+        .await
+        .unwrap();
+        assert!(swept[0].starts_with("DRY_RUN|NULL|{"), "{swept:?}");
+        let report: serde_json::Value =
+            serde_json::from_str(swept[0].splitn(3, '|').nth(2).unwrap()).unwrap();
+        assert!(report["too_young"].as_u64().unwrap() >= 1, "{report}");
+        assert_eq!(report["candidates"], serde_json::json!([]), "{report}");
+        assert!(io.exists(&orphan).await.unwrap());
+        io.delete(&orphan).await.unwrap();
+
+        child.kill().ok();
+        child.wait().ok();
+        let logs = child.take_stderr();
+        for (key, value) in stack.secrets() {
+            assert!(!logs.contains(&value), "the gateway's output carries {key}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// Schemas through the gateway as `cy` (role builder, with `CREATE` on
@@ -1569,7 +2033,7 @@ mod iceberg_stack {
         let a = format!("lake.{sch}.a");
         let create = format!("create schema lake.{sch} comment = 'scratch' retention = 2 days");
         // A role without CREATE on the database changes nothing.
-        assert_eq!(nova_code(bob, &create).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(nova_code(bob, &create).await, "LAKESPACE_PERMISSION_DENIED");
         assert!(!writer.namespace_exists(&ns).await.unwrap());
         assert_eq!(warning(cy, &create).await, None);
         let props = writer.get_namespace(&ns).await.unwrap();
@@ -1592,12 +2056,23 @@ mod iceberg_stack {
                 .unwrap()
                 .contains("already exists")
         );
-        assert_eq!(nova_code(cy, &create).await, "NOVA_OBJECT_EXISTS");
-
+        assert_eq!(nova_code(cy, &create).await, "LAKESPACE_OBJECT_EXISTS");
         // A table in it, and a view elsewhere that reads the table.
         query(cy, &format!("create table {a} (id BIGINT)"))
             .await
             .unwrap();
+        // NSQL-SHOW-005: DESCRIBE SCHEMA is one row per property
+        // (a schema is listed once the role reads a table in it).
+        let described = query(cy, &format!("describe schema lake.{sch}"))
+            .await
+            .unwrap();
+        for row in [
+            "owner_role|builder|NULL|SYSTEM",
+            "comment|scratch|NULL|USER",
+        ] {
+            assert!(described.contains(&row.to_owned()), "{described:?}");
+        }
+
         query(cy, &format!("create view {sv} as select id from {a}"))
             .await
             .unwrap();
@@ -1615,8 +2090,8 @@ mod iceberg_stack {
 
         // RESTRICT names what the schema holds and what reads it.
         let drop = format!("drop schema lake.{sch}");
-        assert_eq!(nova_code(bob, &drop).await, "NOVA_PERMISSION_DENIED");
-        assert_eq!(nova_code(cy, &drop).await, "NOVA_DEPENDENT_OBJECTS");
+        assert_eq!(nova_code(bob, &drop).await, "LAKESPACE_PERMISSION_DENIED");
+        assert_eq!(nova_code(cy, &drop).await, "LAKESPACE_DEPENDENT_OBJECTS");
         assert!(writer.namespace_exists(&ns).await.unwrap());
 
         // CASCADE: the table, the view and the schema, in one commit.
@@ -1643,7 +2118,7 @@ mod iceberg_stack {
         assert_eq!(view[0].dropped_at, table[0].dropped_at);
         assert_eq!(
             nova_code(cy, &format!("select * from {sv}")).await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
 
         // UNDROP SCHEMA is not served: make the schema again, then restore
@@ -1682,10 +2157,13 @@ mod iceberg_stack {
                 &format!("alter table {t} rename column region to area")
             )
             .await,
-            "NOVA_DEPENDENT_OBJECTS"
+            "LAKESPACE_DEPENDENT_OBJECTS"
         );
         let rewrite = format!("alter table {t} rewrite manifests");
-        assert_eq!(nova_code(bob, &rewrite).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(
+            nova_code(bob, &rewrite).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
         // A role that reads nothing sees no health rows.
         assert_eq!(query(bob, "show table health").await, Ok(vec![]));
         assert!(jobs.jobs(table).await.unwrap().is_empty());
@@ -1697,7 +2175,7 @@ mod iceberg_stack {
                 &format!("alter table {t} expire snapshots retain last 1")
             )
             .await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         // A dry run reports and queues nothing.
         let dry = query(
@@ -1775,10 +2253,11 @@ mod iceberg_stack {
             .map(|r| r.len()),
             Ok(1)
         );
-        // OPTIMIZE WHERE is refused before any job.
+        // OPTIMIZE WHERE on a column that is not a partition column is
+        // refused before any job.
         assert_eq!(
             nova_code(dee, &format!("alter table {t} optimize where id > 0")).await,
-            "NOVA_FEATURE_UNSUPPORTED"
+            "LAKESPACE_INVALID_PROPERTY"
         );
     }
 
@@ -1846,6 +2325,8 @@ mod iceberg_stack {
         let upkeep = stack.catalog_config(MAINTENANCE);
         let text = serde_json::json!({
             "listen": "127.0.0.1:0",
+            "metrics_listen": "127.0.0.1:0",
+            "coordinator": {"name": name, "db": stack.engine_db_config()},
             "databases": [{"name": "lake", "iceberg": {
                 "uri": read.uri, "warehouse": read.warehouse,
                 "credential": read.credential, "scope": read.scope,
@@ -1862,7 +2343,7 @@ mod iceberg_stack {
                 {"name": "cy", "salt": "0e0f", "password_sha256": password_hash("0e0f", "cy-pw"),
                  "default_role": "builder", "roles": ["builder"]},
                 {"name": "dee", "salt": "1a1b", "password_sha256": password_hash("1a1b", "dee-pw"),
-                 "default_role": "operator", "roles": ["operator"]},
+                 "default_role": "operator", "roles": ["operator", "ACCOUNTADMIN", "accountadmin"]},
                 {"name": "gus", "salt": "2a2b", "password_sha256": password_hash("2a2b", "gus-pw"),
                  "default_role": "viewonly", "roles": ["viewonly"]}
             ],
@@ -1872,6 +2353,8 @@ mod iceberg_stack {
                   {"table": r, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}},
                   {"table": vt}]},
                 {"name": "reader", "grants": []},
+                {"name": "ACCOUNTADMIN", "grants": [{"table": t}]},
+                {"name": "accountadmin", "grants": [{"table": t}]},
                 {"name": "builder", "grants": [{"table": m}, {"table": q}, {"table": v},
                                                {"table": v2}, {"table": w}, {"table": r},
                                                {"table": vt}, {"table": sa}, {"table": sv}, {"table": rv}],
@@ -1899,7 +2382,21 @@ mod iceberg_stack {
         });
         let path = dir.join("gateway.json");
         std::fs::write(&path, text.to_string()).unwrap();
-        let (mut child, address) = start(&path);
+        let (mut child, address, startup) = start_lines(&path);
+        let metrics = startup
+            .iter()
+            .find_map(|line| line.strip_prefix("nova-gateway metrics on http://"))
+            .and_then(|address| address.strip_suffix("/metrics"))
+            .unwrap();
+        let hits = || {
+            http_get(metrics, "/metrics")
+                .1
+                .lines()
+                .find_map(|line| line.strip_prefix("lakespace_gateway_result_cache_hits_total "))
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+        };
         let channel = Channel::from_shared(format!("http://{address}"))
             .unwrap()
             .connect()
@@ -1914,6 +2411,10 @@ mod iceberg_stack {
             query(&mut alice, totals).await,
             Ok(vec!["25|0|north|north".into()])
         );
+        assert_eq!(hits(), 0);
+        let (cached_read, result) = recorded(&mut alice, totals).await;
+        assert_eq!(result, ["25|0|north|north"]);
+        assert_eq!(hits(), 1);
         // The next query binds the latest commit.
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         let s2 = append(&c, &table, 100..200).await;
@@ -1921,6 +2422,12 @@ mod iceberg_stack {
             query(&mut alice, totals).await,
             Ok(vec!["50|0|north|north".into()])
         );
+        assert_eq!(hits(), 1);
+        assert_eq!(
+            query(&mut alice, totals).await,
+            Ok(vec!["50|0|north|north".into()])
+        );
+        assert_eq!(hits(), 2);
         assert_eq!(
             tables(&mut alice, false).await,
             Ok(vec![format!("{t} TABLE")])
@@ -1932,6 +2439,9 @@ mod iceberg_stack {
             query(&mut bob, &format!("select count(*) from {t}")).await,
             Err(Code::PermissionDenied)
         );
+
+        assert_eq!(query(&mut bob, totals).await, Err(Code::PermissionDenied));
+        assert_eq!(hits(), 2);
 
         // Time travel (NSQL-TT-001, -002, -004, -005), under the same policy.
         let at = |point: String| {
@@ -1952,6 +2462,67 @@ mod iceberg_stack {
             )
             .await,
             first
+        );
+        assert_eq!(
+            query(&mut alice, &at(format!("query => '{cached_read}'"))).await,
+            first
+        );
+        let mut prepared = alice
+            .prepare(at(format!("query => '{cached_read}'")), None)
+            .await
+            .unwrap();
+        let info = prepared.execute().await.unwrap();
+        let ticket = info.endpoint[0].ticket.clone().unwrap();
+        let batches = alice
+            .do_get(ticket)
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap();
+        assert_eq!(rows(&batches), ["25|0|north|north"]);
+        let (read_at_two, result) = recorded(&mut alice, &at(format!("snapshot => {s2}"))).await;
+        assert_eq!(result, ["50|0|north|north"]);
+        assert_eq!(
+            query(
+                &mut alice,
+                &at(format!("query => '{read_at_two}'")).replace(" at (", " before (")
+            )
+            .await,
+            first
+        );
+        assert_eq!(
+            nova_code(&mut bob, &at(format!("query => '{read_at_two}'"))).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        let mut operator = FlightSqlServiceClient::new(channel.clone());
+        operator.handshake("dee", "dee-pw").await.unwrap();
+        assert_eq!(
+            nova_code(&mut operator, &at(format!("query => '{read_at_two}'"))).await,
+            "LAKESPACE_OBJECT_NOT_FOUND"
+        );
+        assert_eq!(
+            nova_code(
+                &mut operator,
+                &at(format!("query => '{}'", uuid::Uuid::now_v7()))
+            )
+            .await,
+            "LAKESPACE_OBJECT_NOT_FOUND"
+        );
+        let foreign_read = format!("select count(*) from {t} at (query => '{cached_read}')");
+        query(&mut operator, r#"use role "ACCOUNTADMIN""#)
+            .await
+            .unwrap();
+        assert_eq!(
+            nova_code(&mut operator, &foreign_read).await,
+            "LAKESPACE_OBJECT_NOT_FOUND"
+        );
+        query(&mut operator, "use role accountadmin").await.unwrap();
+        assert_eq!(query(&mut operator, &foreign_read).await.unwrap(), ["100"]);
+        let (two_points, _) = recorded(&mut alice, &format!("select count(*) from {t} at (snapshot => {s1}) a cross join {t} at (snapshot => {s2}) b")).await;
+        assert_eq!(
+            nova_code(&mut alice, &at(format!("query => '{two_points}'"))).await,
+            "LAKESPACE_AMBIGUOUS_NAME"
         );
         let history = writer
             .load_table(&::iceberg::TableIdent::from_strs(table.split('.')).unwrap())
@@ -1987,7 +2558,7 @@ mod iceberg_stack {
         ] {
             assert_eq!(
                 nova_code(&mut alice, &at(expired.clone())).await,
-                "NOVA_SNAPSHOT_EXPIRED",
+                "LAKESPACE_SNAPSHOT_EXPIRED",
                 "{expired}"
             );
         }
@@ -1997,12 +2568,12 @@ mod iceberg_stack {
                 &at("timestamp => timestamp '2026-01-01 00:00:00'".into())
             )
             .await,
-            "NOVA_TYPE_MISMATCH"
+            "LAKESPACE_TYPE_MISMATCH"
         );
         // A role without a grant learns nothing of the history.
         assert_eq!(
             nova_code(&mut bob, &at("snapshot => 12345".into())).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
 
         // A column the policy does not read changes nothing for it: the
@@ -2016,6 +2587,8 @@ mod iceberg_stack {
                 name: "note".into(),
                 ty: ::iceberg::spec::PrimitiveType::String,
                 doc: None,
+                default: None,
+                declared: None,
             }],
         )
         .await
@@ -2057,9 +2630,12 @@ mod iceberg_stack {
         let count = format!("select count(*) from {t}");
         assert_eq!(
             nova_code(&mut alice, &count).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
-        assert_eq!(nova_code(&mut alice, totals).await, "NOVA_COLUMN_NOT_FOUND");
+        assert_eq!(
+            nova_code(&mut alice, totals).await,
+            "LAKESPACE_COLUMN_NOT_FOUND"
+        );
         // A snapshot written under the new schema keeps it refused.
         let renamed = Arc::new(Schema::new(vec![
             Field::new("id", DataType::Int64, false),
@@ -2088,7 +2664,7 @@ mod iceberg_stack {
         .unwrap();
         assert_eq!(
             nova_code(&mut alice, &count).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         // Snapshots from before the rename keep the columns the grants know.
         assert_eq!(
@@ -2145,18 +2721,18 @@ mod iceberg_stack {
 
         child.kill().ok();
         child.wait().ok();
-        let mut logs = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut logs).unwrap();
+        let logs = child.take_stderr();
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
         std::fs::remove_dir_all(&dir).ok();
     }
-    /// Streams through the gateway (grammar/pipelines.md §4): the engine
-    /// half of NSQL-STRM-001, NSQL-STRM-003, NSQL-STRM-004, NSQL-STRM-005 and
-    /// NSQL-STRM-006. `cy` (builder) owns the source and the streams;
-    /// `alice` (analyst) reads them through the source's row filter and
-    /// mask; `bob` (reader) holds a stream but not its source.
+    /// Streams through the gateway (grammar/pipelines.md §4): NSQL-STRM-001,
+    /// NSQL-STRM-003, NSQL-STRM-004, NSQL-STRM-005 and NSQL-STRM-006, read
+    /// through SQL over changes the engine commits to the source. `cy`
+    /// (builder) owns the source and the streams; `alice` (analyst) reads
+    /// them through the source's row filter and mask; `bob` (reader) holds a
+    /// stream but not its source.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore = "needs the catalog stack (engine/catalog-stack)"]
     async fn streams_read_change_events_under_the_source_policy() {
@@ -2279,7 +2855,10 @@ mod iceberg_stack {
         // CREATE STREAM needs CREATE on the schema, and turns on change
         // tracking on the source.
         let create = format!("create stream {sa} on table {src} comment = 'feed'");
-        assert_eq!(nova_code(&mut bob, &create).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(
+            nova_code(&mut bob, &create).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
         query(&mut cy, &create).await.unwrap();
         let tracked = writer.load_table(&ident).await.unwrap();
         assert_eq!(
@@ -2386,11 +2965,11 @@ mod iceberg_stack {
         );
         assert_eq!(
             nova_code(&mut bob, &events(&sa)).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         assert_eq!(
             nova_code(&mut bob, &events(&sp)).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         assert_eq!(
             nova_code(
@@ -2398,7 +2977,7 @@ mod iceberg_stack {
                 &format!("select * from {sa} at (snapshot => {s0})")
             )
             .await,
-            "NOVA_FEATURE_UNSUPPORTED"
+            "LAKESPACE_FEATURE_UNSUPPORTED"
         );
 
         // SHOW STREAMS and DESCRIBE STREAM: state, offset and lag.
@@ -2427,17 +3006,36 @@ mod iceberg_stack {
         );
         assert_eq!(f[9], start_at.unwrap().to_string());
         assert_eq!(query(&mut bob, &like).await.map(|r| r.len()), Ok(1));
-        assert_eq!(
-            query(&mut cy, &format!("describe stream {sp}"))
-                .await
-                .map(|r| r.len()),
-            Ok(1)
-        );
+        same_as_information_schema(
+            &mut cy,
+            "show streams in database lake",
+            "select * from lake.information_schema.streams",
+        )
+        .await;
+        same_as_information_schema(
+            &mut bob,
+            "show streams in database lake",
+            "select * from lake.information_schema.streams",
+        )
+        .await;
+        // NSQL-SHOW-005: DESCRIBE STREAM is one row per property.
+        let described = query(&mut cy, &format!("describe stream {sp}"))
+            .await
+            .unwrap();
+        assert_eq!(described.len(), f.len(), "{described:?}");
+        for row in [
+            "mode|APPEND_ONLY|ALL|USER".to_owned(),
+            "initial_rows|false|false|DEFAULT".to_owned(),
+            format!("table_name|{src}|NULL|USER"),
+            "owner_role|builder|NULL|SYSTEM".to_owned(),
+        ] {
+            assert!(described.contains(&row), "{described:?}");
+        }
 
         // ALTER STREAM sets the comment only; MODE is fixed.
         assert_eq!(
             nova_code(&mut bob, &format!("alter stream {sa} set comment = 'x'")).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         query(
             &mut cy,
@@ -2461,12 +3059,12 @@ mod iceberg_stack {
                 &format!("alter stream {sa} set mode = append_only")
             )
             .await,
-            "NOVA_INVALID_PROPERTY"
+            "LAKESPACE_INVALID_PROPERTY"
         );
 
         // STRM-006: history after the offset expires (here without the
         // streams' protection, as a maintenance run outside Nova would):
-        // reading is NOVA_STREAM_STALE and the offset is never reset.
+        // reading is LAKESPACE_STREAM_STALE and the offset is never reset.
         let pins = store.snapshot_pins().unwrap();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2484,7 +3082,10 @@ mod iceberg_stack {
         )
         .await
         .unwrap();
-        assert_eq!(nova_code(&mut cy, &events(&sa)).await, "NOVA_STREAM_STALE");
+        assert_eq!(
+            nova_code(&mut cy, &events(&sa)).await,
+            "LAKESPACE_STREAM_STALE"
+        );
         assert_eq!(
             objects
                 .stream(&rec.id)
@@ -2497,7 +3098,14 @@ mod iceberg_stack {
         let stale = query(&mut cy, &format!("describe stream {sa}"))
             .await
             .unwrap();
-        assert!(stale[0].contains("|STALE|true|"), "{stale:?}");
+        assert!(
+            stale.contains(&"state|STALE|NULL|SYSTEM".to_owned()),
+            "{stale:?}"
+        );
+        assert!(
+            stale.contains(&"stale|true|NULL|SYSTEM".to_owned()),
+            "{stale:?}"
+        );
         // CREATE OR REPLACE starts it again at the current snapshot.
         query(
             &mut cy,
@@ -2511,18 +3119,27 @@ mod iceberg_stack {
         // same name is never read in its place; UNDROP of the same table
         // binds it again.
         query(&mut cy, &format!("drop table {src}")).await.unwrap();
-        assert_eq!(nova_code(&mut cy, &events(&sp)).await, "NOVA_STREAM_STALE");
+        assert_eq!(
+            nova_code(&mut cy, &events(&sp)).await,
+            "LAKESPACE_STREAM_STALE"
+        );
         let broken = query(&mut cy, &format!("describe stream {sp}"))
             .await
             .unwrap();
-        assert!(broken[0].contains("|BROKEN_SOURCE|true|"), "{broken:?}");
+        assert!(
+            broken.contains(&"state|BROKEN_SOURCE|NULL|SYSTEM".to_owned()),
+            "{broken:?}"
+        );
         query(
             &mut cy,
             &format!("create table {src} (id BIGINT NOT NULL, region VARCHAR, qty INT)"),
         )
         .await
         .unwrap();
-        assert_eq!(nova_code(&mut cy, &events(&sp)).await, "NOVA_STREAM_STALE");
+        assert_eq!(
+            nova_code(&mut cy, &events(&sp)).await,
+            "LAKESPACE_STREAM_STALE"
+        );
         query(&mut cy, &format!("undrop table {src} rename to {back}"))
             .await
             .unwrap();
@@ -2534,29 +3151,31 @@ mod iceberg_stack {
         let shown = query(&mut cy, &format!("describe stream {sp}"))
             .await
             .unwrap();
-        assert!(
-            shown[0].contains(&format!("|{back}|APPEND_ONLY|false|ACTIVE|")),
-            "{shown:?}"
-        );
+        for row in [
+            format!("table_name|{back}|NULL|USER"),
+            "mode|APPEND_ONLY|ALL|USER".to_owned(),
+            "state|ACTIVE|NULL|SYSTEM".to_owned(),
+        ] {
+            assert!(shown.contains(&row), "{shown:?}");
+        }
 
         // DROP STREAM.
         assert_eq!(
             nova_code(&mut bob, &format!("drop stream {sa}")).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         for s in [&sa, &sp, &si] {
             query(&mut cy, &format!("drop stream {s}")).await.unwrap();
         }
         assert_eq!(
             nova_code(&mut cy, &events(&sa)).await,
-            "NOVA_OBJECT_NOT_FOUND"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
         assert_eq!(query(&mut cy, &like).await, Ok(vec![]));
 
         child.kill().ok();
         child.wait().ok();
-        let mut logs = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut logs).unwrap();
+        let logs = child.take_stderr();
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
@@ -2605,6 +3224,9 @@ mod iceberg_stack {
             format!("lake.{WRITE_NS}.{dst_name}"),
         );
         let feed = format!("{dst}_feed");
+        let history = format!("{dst}_history");
+        let restored = format!("{history}_restored");
+        let published = format!("{src}_published");
 
         let dir = dir();
         let read = stack.catalog_config(PLANNER);
@@ -2613,6 +3235,7 @@ mod iceberg_stack {
         let north = |t: &str| serde_json::json!({"table": t, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}});
         let text = serde_json::json!({
             "listen": "127.0.0.1:0",
+            "coordinator": {"db": stack.engine_db_config(), "name": base, "heartbeat_secs": 1},
             "databases": [{"name": "lake", "iceberg": {
                 "uri": read.uri, "warehouse": read.warehouse,
                 "credential": read.credential, "scope": read.scope,
@@ -2623,7 +3246,7 @@ mod iceberg_stack {
                 "engine_db": stack.engine_db_config()}}],
             "users": [
                 {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
-                 "default_role": "analyst", "roles": ["analyst"]},
+                 "default_role": "analyst", "roles": ["analyst", "masked_merger"]},
                 {"name": "bob", "salt": "0c0d", "password_sha256": password_hash("0c0d", "bob-pw"),
                  "default_role": "reader", "roles": ["reader"]},
                 {"name": "cy", "salt": "0e0f", "password_sha256": password_hash("0e0f", "cy-pw"),
@@ -2633,13 +3256,22 @@ mod iceberg_stack {
                 {"name": "analyst", "grants": [north(&src), north(&dst)],
                  "privileges": [{"privilege": "insert", "on": dst},
                                 {"privilege": "delete", "on": dst}]},
+                {"name": "masked_merger", "grants": [{"table": src, "masks": {"id": "9"}}, {"table": dst}, {"table": published}],
+                 "privileges": [{"privilege": "update", "on": dst},
+                                {"kind": "dynamic_table", "privilege": "select", "on": published}]},
                 {"name": "reader", "grants": [{"table": dst}]},
-                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}],
+                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}, {"table": history}, {"table": restored}, {"table": published}],
                  "privileges": [{"privilege": "insert", "on": dst},
                                 {"privilege": "delete", "on": dst},
                                 {"privilege": "create", "on": format!("lake.{WRITE_NS}")},
                                 {"privilege": "ownership", "on": dst},
-                                {"privilege": "ownership", "on": feed}]}
+                                {"privilege": "ownership", "on": feed},
+                                {"privilege": "ownership", "on": history},
+                                {"privilege": "insert", "on": history},
+                                {"privilege": "create dynamic table", "on": format!("lake.{WRITE_NS}")},
+                                {"kind": "dynamic_table", "privilege": "ownership", "on": published},
+                                {"kind": "dynamic_table", "privilege": "select", "on": published},
+                                {"privilege": "update", "on": published}]}
             ]
         });
         let path = dir.join("gateway.json");
@@ -2668,14 +3300,12 @@ mod iceberg_stack {
         let all = format!("select id, region, qty from {dst} order by id");
 
         // DML-001: VALUES and SELECT each commit one snapshot.
-        assert_eq!(
-            query(
-                &mut cy,
-                &format!("insert into {dst} values (1, 'north', 5), (2, 'south', null)")
-            )
-            .await,
-            Ok(vec!["2".into()])
-        );
+        let (first_write, result) = recorded(
+            &mut cy,
+            &format!("insert into {dst} values (1, 'north', 5), (2, 'south', null)"),
+        )
+        .await;
+        assert_eq!(result, ["2"]);
         assert_eq!(snapshots().await, 1);
         assert_eq!(
             query(&mut cy, &all).await,
@@ -2692,6 +3322,31 @@ mod iceberg_stack {
             Ok(vec!["3".into()])
         );
         assert_eq!(snapshots().await, 2);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id from {dst} at (query => '{first_write}') order by id")
+            )
+            .await
+            .unwrap(),
+            ["1", "2"]
+        );
+        assert_eq!(
+            nova_code(
+                &mut cy,
+                &format!("select id from {src} at (query => '{first_write}')")
+            )
+            .await,
+            "LAKESPACE_SNAPSHOT_EXPIRED"
+        );
+        assert_eq!(
+            nova_code(
+                &mut cy,
+                &format!("select id from {dst} before (query => '{first_write}')")
+            )
+            .await,
+            "LAKESPACE_SNAPSHOT_EXPIRED"
+        );
         assert_eq!(
             query(
                 &mut cy,
@@ -2727,7 +3382,10 @@ mod iceberg_stack {
 
         // Without INSERT nothing is written.
         let denied = format!("insert into {dst} values (9, 'west', 9)");
-        assert_eq!(nova_code(&mut bob, &denied).await, "NOVA_PERMISSION_DENIED");
+        assert_eq!(
+            nova_code(&mut bob, &denied).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
         // DML-004: a NOT NULL column without a value fails before any data
         // is written.
         for bad in [
@@ -2739,7 +3397,7 @@ mod iceberg_stack {
         ] {
             assert_eq!(
                 nova_code(&mut cy, &bad).await,
-                "NOVA_CONSTRAINT_VIOLATION",
+                "LAKESPACE_CONSTRAINT_VIOLATION",
                 "{bad}"
             );
         }
@@ -2751,7 +3409,7 @@ mod iceberg_stack {
                 &format!("insert into {dst}_nope values (1, 'a', 1)")
             )
             .await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         assert_eq!(snapshots().await, 4);
 
@@ -2781,7 +3439,7 @@ mod iceberg_stack {
         let overwrite = format!("insert overwrite into {dst} values (9, 'west', 9)");
         assert_eq!(
             nova_code(&mut alice, &overwrite).await,
-            "NOVA_PERMISSION_DENIED"
+            "LAKESPACE_PERMISSION_DENIED"
         );
         assert_eq!(query(&mut cy, &overwrite).await, Ok(vec!["1".into()]));
         let t = writer.load_table(&dst_ident).await.unwrap();
@@ -2796,14 +3454,1267 @@ mod iceberg_stack {
             "overwrite"
         );
         assert_eq!(query(&mut cy, &all).await, Ok(vec!["9|west|9".into()]));
+
+        // NSQL-TT-008: the historical source stays pinned after a newer snapshot lands.
+        let src_ident = ::iceberg::TableIdent::new(ns.clone(), src_name.clone());
+        let old = writer
+            .load_table(&src_ident)
+            .await
+            .unwrap()
+            .metadata()
+            .current_snapshot_id()
+            .unwrap();
+        append(&c, &format!("{WRITE_NS}.{src_name}"), 8..10).await;
+        let insert =
+            "when not matched then insert (id, region, qty) values (s.id, s.region, s.qty)";
+        let (source_query, source_count) = recorded(
+            &mut cy,
+            &format!("select count(*) from {src} at (snapshot => {old})"),
+        )
+        .await;
+        assert_eq!(source_count, ["8"]);
+        let pinned = format!(
+            "merge into {dst} d using {src} at (query => '{source_query}') s on d.id = s.id {insert}"
+        );
+        let (merge_query, inserted) = recorded(&mut cy, &pinned).await;
+        assert_eq!(inserted, ["8"]);
+        for (table, expected) in [(&src, "8"), (&dst, "9")] {
+            let (_, count) = recorded(
+                &mut cy,
+                &format!("select count(*) from {table} at (query => '{merge_query}')"),
+            )
+            .await;
+            assert_eq!(count, [expected]);
+        }
+        assert_eq!(snapshots().await, 7);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id from {dst} where id >= 8 order by id")
+            )
+            .await,
+            Ok(vec!["9".into()])
+        );
+
+        let merge = format!(
+            "merge into {dst} d using (select id, region, qty + cast(1000 as int) as qty from {src}) s on d.id = s.id when matched then update set qty = coalesce(s.qty, d.qty) {insert}"
+        );
+        let mut prepared = cy.prepare(merge, None).await.unwrap();
+        assert_eq!(prepared.execute_update().await.unwrap(), 10);
+        prepared.close().await.unwrap();
+        assert_eq!(snapshots().await, 8);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id, qty from {dst} where id >= 8 order by id")
+            )
+            .await,
+            Ok(vec!["8|1008".into(), "9|1009".into()])
+        );
+        // A value that fails as the writer applies it is the client's error,
+        // and nothing is committed.
+        let bad_value = format!(
+            "merge into {dst} d using {src} s on d.id = s.id when matched then update set qty = cast(s.region as int)"
+        );
+        assert_eq!(
+            nova_code(&mut cy, &bad_value).await,
+            "LAKESPACE_INVALID_CAST"
+        );
+        assert_eq!(snapshots().await, 8);
+        let noop = format!("merge into {dst} d using {src} s on d.id = s.id {insert}");
+        assert_eq!(cy.execute_update(noop, None).await.unwrap(), 0);
+        let rows_before = query(&mut cy, &all).await.unwrap();
+        let null_key = format!(
+            "merge into {dst} d using (select cast(null as bigint) as id, region, qty from {src}) s on d.id = s.id {insert}"
+        );
+        assert_eq!(
+            nova_code(&mut cy, &null_key).await,
+            "LAKESPACE_CONSTRAINT_VIOLATION"
+        );
+        // NSQL-DML-009: many-to-one matching fails without a new snapshot.
+        let duplicate = format!(
+            "merge into {dst} d using (select id from {src} union all select id from {src}) s on d.id = s.id when matched then delete"
+        );
+        let Err(arrow_flight::error::FlightError::Tonic(status)) =
+            cy.execute(duplicate.clone(), None).await
+        else {
+            panic!("expected a cardinality refusal");
+        };
+        assert_eq!(
+            status.metadata().get("lakespace-code").unwrap(),
+            "LAKESPACE_DML_NONDETERMINISTIC"
+        );
+        assert_eq!(
+            status.metadata().get("lakespace-sqlstate").unwrap(),
+            "21000"
+        );
+        assert_eq!(
+            nova_code(&mut alice, &duplicate).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        assert_eq!(snapshots().await, 8);
+        assert_eq!(query(&mut cy, &all).await.unwrap(), rows_before);
+
+        cy.execute_update(
+            format!("insert into {dst} values (10, 'north', null)"),
+            None,
+        )
+        .await
+        .unwrap();
+        let nullable = format!(
+            "merge into {dst} d using (select id + 1 as id, region, qty from {dst} where id = 10) s on d.qty = s.qty {insert}"
+        );
+        assert_eq!(cy.execute_update(nullable, None).await.unwrap(), 1);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id from {dst} where qty is null order by id")
+            )
+            .await,
+            Ok(vec!["10".into(), "11".into()])
+        );
+        assert_eq!(snapshots().await, 10);
+        merge_authorization::masked_source_key_updates_its_visible_match(
+            &mut alice, &mut cy, &src, &dst,
+        )
+        .await;
+        assert_eq!(snapshots().await, 11);
+        query(&mut cy, &format!(
+            "create dynamic table {published} target_lag = downstream as select id, region, qty from {src}"
+        )).await.unwrap();
+        visible(&mut cy, &format!("select count(*) from {published}"), "10").await;
+        query(&mut cy, &format!("alter dynamic table {published} suspend"))
+            .await
+            .unwrap();
+        append(&c, &format!("{WRITE_NS}.{src_name}"), 20..21).await;
+        let masked_source = format!(
+            "merge into {dst} d using {published} s on d.id=s.id when matched then update set qty=s.qty"
+        );
+        assert_eq!(
+            nova_code(&mut alice, &masked_source).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        assert_eq!(snapshots().await, 11);
+        let from_published = format!(
+            "merge into {dst} d using (select id + 1000 as id, region, qty from {published} where id in (3, 20)) s on d.id=s.id {insert}"
+        );
+        assert_eq!(cy.execute_update(from_published, None).await.unwrap(), 1);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("select id from {dst} where id >= 1000 order by id")
+            )
+            .await
+            .unwrap(),
+            ["1003"]
+        );
+        assert_eq!(snapshots().await, 12);
+        let published_ident =
+            ::iceberg::TableIdent::new(ns.clone(), format!("{src_name}_published"));
+        let published_head = || async {
+            writer
+                .load_table(&published_ident)
+                .await
+                .unwrap()
+                .metadata()
+                .current_snapshot_id()
+                .unwrap()
+        };
+        let version = published_head().await;
+        let dynamic_target = format!(
+            "merge into {published} d using {src} s on d.id=s.id when matched then update set qty=s.qty"
+        );
+        assert_eq!(
+            nova_code(&mut cy, &dynamic_target).await,
+            "LAKESPACE_FEATURE_UNSUPPORTED"
+        );
+        assert_eq!(
+            query(&mut cy, &format!("select count(*) from {published}"))
+                .await
+                .unwrap(),
+            ["10"]
+        );
+        assert_eq!(published_head().await, version);
+        query(&mut cy, &format!("drop dynamic table {published}"))
+            .await
+            .unwrap();
         query(&mut cy, &format!("drop stream {feed}"))
             .await
             .unwrap();
 
+        verify_restored_query_history(&mut cy, &stack, &c, &src, &history, &restored).await;
+
         child.kill().ok();
         child.wait().ok();
-        let mut logs = String::new();
-        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut logs).unwrap();
+        let logs = child.take_stderr();
+        for (key, value) in stack.secrets() {
+            assert!(!logs.contains(&value), "the gateway's output carries {key}");
+        }
+        merge_recovery::verify(&path, &c, &src, &dst).await;
+        std::fs::remove_dir_all(&dir).ok();
+    }
+    async fn verify_restored_query_history(
+        client: &mut FlightSqlServiceClient<Channel>,
+        stack: &CatalogStack,
+        writer: &Coordinator,
+        source: &str,
+        history: &str,
+        restored: &str,
+    ) {
+        use nova_iceberg_write::expire::{ExpireOptions, expire_snapshots};
+
+        let create = format!("create table {history} (region VARCHAR)");
+        query(client, &create).await.unwrap();
+        let (write_id, _) =
+            recorded(client, &format!("insert into {history} values ('north')")).await;
+        // Only the PIVOT value subquery scans history. Its provider disappears
+        // from the final plan once the planner knows which columns to return.
+        let (pivot_id, rows) = recorded(client, &format!(
+            "select * from (select region, qty from {source}) s pivot (count(*) for region in (select region from {history}))"
+        )).await;
+        assert!(!rows.is_empty());
+        let read =
+            |table, query_id| format!("select region from {table} at (query => '{query_id}')");
+        let read_old = read(history, &pivot_id);
+        query(client, &format!("insert into {history} values ('south')"))
+            .await
+            .unwrap();
+        assert_eq!(query(client, &read_old).await.unwrap(), ["north"]);
+        query(client, &format!("drop table {history}"))
+            .await
+            .unwrap();
+        query(client, &create).await.unwrap();
+        query(
+            client,
+            &format!("insert into {history} values ('replacement')"),
+        )
+        .await
+        .unwrap();
+        query(
+            client,
+            &format!("undrop table {history} rename to {restored}"),
+        )
+        .await
+        .unwrap();
+        for id in [&pivot_id, &write_id] {
+            assert_eq!(
+                nova_code(client, &read(history, id)).await,
+                "LAKESPACE_SNAPSHOT_EXPIRED"
+            );
+            assert_eq!(query(client, &read(restored, id)).await.unwrap(), ["north"]);
+        }
+
+        let maintenance = Coordinator {
+            port: Arc::new(
+                RestCommitPort::connect(&stack.catalog_config(MAINTENANCE))
+                    .await
+                    .unwrap(),
+            ),
+            store: writer.store.clone(),
+            profiles: writer.profiles.clone(),
+            profile: writer.profile.clone(),
+        };
+        let ident = restored.strip_prefix("lake.").unwrap();
+        let pins = writer.store.snapshot_pins().unwrap();
+        expire_snapshots(
+            &maintenance,
+            &pins,
+            ident,
+            &ExpireOptions {
+                older_than_ms: Some(i64::MAX),
+                retain_last: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            query(client, &format!("select count(*) from {restored}"))
+                .await
+                .unwrap(),
+            ["2"]
+        );
+        for id in [&pivot_id, &write_id] {
+            assert_eq!(
+                nova_code(client, &read(restored, id)).await,
+                "LAKESPACE_SNAPSHOT_EXPIRED"
+            );
+        }
+    }
+
+    async fn await_run(pg: &tokio_postgres::Client, id: &str) -> (String, Option<String>) {
+        tokio::time::timeout(std::time::Duration::from_secs(45), async {
+            loop {
+                let sql = "SELECT state, error_code FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid";
+                let row = pg.query_one(sql, &[&id]).await.unwrap();
+                let state: String = row.get(0);
+                if state != "pending" && state != "running" {
+                    return (state, row.get(1));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("task did not reach a terminal state")
+    }
+
+    /// All six TASK commands through Flight SQL, including a run submitted by
+    /// a different role and a scheduled run on the gateway's clock:
+    /// NSQL-TASK-001 (a new task is suspended, `RESUME` schedules it),
+    /// NSQL-TASK-004 (`AFTER` graphs, cycles refused), NSQL-TASK-005 (the
+    /// creator's user and role, a revoked role stops the run), NSQL-TASK-006
+    /// (`EXECUTE TASK` runs once) and NSQL-TASK-008 (a block stops at its
+    /// first error; `BEGIN` inside a block is refused).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn task_lifecycle_uses_the_creators_role_and_gateway_runner() {
+        let stack = CatalogStack::load();
+        let db = format!("tasks_{}", uuid::Uuid::now_v7().simple());
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let writer = catalog::connect(&write).await.unwrap();
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let schema = format!("{db}.{WRITE_NS}");
+        let name = format!("{schema}.nightly");
+        let mut grants = vec![serde_json::json!({"privilege":"create task","on":schema})];
+        for task in [
+            "nightly",
+            "left_step",
+            "right_step",
+            "joined",
+            "finish",
+            "second_root",
+        ] {
+            grants.push(serde_json::json!({"kind":"task","privilege":"ownership","on":format!("{schema}.{task}")}));
+        }
+        let suffix = uuid::Uuid::now_v7().simple().to_string();
+        let source = format!("{schema}.events_{suffix}");
+        let dynamic = format!("{schema}.total_{suffix}");
+        grants.extend([
+            serde_json::json!({"privilege":"create","on":schema}),
+            serde_json::json!({"privilege":"create dynamic table","on":schema}),
+            serde_json::json!({"privilege":"ownership","on":source}),
+            serde_json::json!({"kind":"dynamic_table","privilege":"ownership","on":dynamic}),
+            serde_json::json!({"kind":"dynamic_table","privilege":"select","on":dynamic}),
+        ]);
+        let settings = serde_json::json!({
+            "listen":"127.0.0.1:0",
+            "coordinator":{"name":db,"db":stack.engine_db_config()},
+            "databases":[{"name":db,"iceberg":{"uri":read.uri,"warehouse":read.warehouse,"credential":read.credential,
+                "scope":read.scope,"lake_root":stack.lake_root(),"storage":{"s3.region":"us-east-1","s3.path-style-access":"true"},
+                "ddl_credential":write.credential,"engine_db":stack.engine_db_config()}}],
+            "users":[{"name":"owner","salt":"0a0b","password_sha256":password_hash("0a0b","owner-pw"),"default_role":"builder","roles":["builder"]},
+                {"name":"operator","salt":"0e0f","password_sha256":password_hash("0e0f","operator-pw"),"default_role":"ops","roles":["ops"]}],
+            "roles":[{"name":"builder","grants":[{"table":source}],"privileges":grants},
+                {"name":"ops","grants":[{"table":source,"row_filter":"amount > 10"}],"privileges":[{"kind":"dynamic_table","privilege":"select","on":dynamic},{"kind":"task","privilege":"operate","on":name}]}]
+        });
+        let dir = dir();
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, settings.to_string()).unwrap();
+        let (child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut owner = FlightSqlServiceClient::new(channel.clone());
+        owner.handshake("owner", "owner-pw").await.unwrap();
+        let mut operator = FlightSqlServiceClient::new(channel);
+        operator.handshake("operator", "operator-pw").await.unwrap();
+        let (pg, connection) =
+            tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+                .await
+                .unwrap();
+        tokio::spawn(connection);
+        dynamic_lifecycle(&mut owner, &mut operator, &source, &dynamic).await;
+        incremental_lifecycle(&mut owner, &pg, &stack, &source, &dynamic).await;
+        query(&mut owner, &format!("CREATE TASK {name} SCHEDULE = EVERY 10 SECONDS AS BEGIN SELECT CAST(CASE WHEN CURRENT_USER() = 'owner' AND CURRENT_ROLE() = 'builder' THEN '1' ELSE 'wrong identity' END AS INT); SELECT 2; END")).await.unwrap();
+        let listed = query(
+            &mut operator,
+            &format!("SHOW TASKS LIKE 'night%' IN SCHEMA {schema}"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].contains("|SUSPENDED|EVERY 10 SECONDS|"));
+        same_as_information_schema(
+            &mut owner,
+            &format!("SHOW TASKS IN DATABASE {db}"),
+            &format!("SELECT * FROM {db}.information_schema.tasks"),
+        )
+        .await;
+        same_as_information_schema(
+            &mut operator,
+            &format!("SHOW DYNAMIC TABLES IN DATABASE {db}"),
+            &format!("SELECT * FROM {db}.information_schema.dynamic_tables"),
+        )
+        .await;
+        let run = query(&mut operator, &format!("EXECUTE TASK {name}"))
+            .await
+            .unwrap();
+        let id = run[0].split('|').next_back().unwrap();
+        assert_eq!(await_run(&pg, id).await, ("succeeded".into(), None));
+        // One EXECUTE TASK is one run, and a suspended task has no other.
+        let runs: i64 = pg
+            .query_one(
+                "SELECT count(*) FROM nova_engine.engine_task_runs WHERE task_id=\
+                 (SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid)",
+                &[&id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(runs, 1);
+        assert_eq!(
+            nova_code(&mut operator, &format!("ALTER TASK {name} SET RETRIES = 2")).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        query(
+            &mut owner,
+            &format!(
+                "ALTER TASK {name} SET SCHEDULE = CRON '30 2 * * *' TIMEZONE 'America/New_York'"
+            ),
+        )
+        .await
+        .unwrap();
+        query(&mut operator, &format!("ALTER TASK {name} RESUME"))
+            .await
+            .unwrap();
+        let description = query(&mut owner, &format!("DESCRIBE TASK {name}"))
+            .await
+            .unwrap();
+        for row in [
+            "state|STARTED|NULL|SYSTEM",
+            "schedule|CRON '30 2 * * *' TIMEZONE 'America/New_York'|NULL|USER",
+            "overlap|SKIP|SKIP|DEFAULT",
+        ] {
+            assert!(description.contains(&row.to_owned()), "{description:?}");
+        }
+        // Bring this fixture's one occurrence due without waiting for the next calendar day.
+        pg.execute("UPDATE nova_engine.engine_tasks SET next_run_at=clock_timestamp() WHERE task_id=(SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid)", &[&id]).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(45), async {
+            loop {
+                let done: bool = pg.query_one("SELECT EXISTS(SELECT 1 FROM nova_engine.engine_task_runs WHERE task_id=(SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid) AND trigger='schedule' AND state='succeeded')", &[&id]).await.unwrap().get(0);
+                if done {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap();
+        query(&mut operator, &format!("ALTER TASK {name} SUSPEND"))
+            .await
+            .unwrap();
+        // A transaction cannot open inside a task block.
+        assert_eq!(
+            nova_code(
+                &mut owner,
+                &format!("CREATE OR REPLACE TASK {name} SCHEDULE = EVERY 1 DAY AS BEGIN BEGIN; SELECT 1; COMMIT; END")
+            )
+            .await,
+            "LAKESPACE_SYNTAX_ERROR"
+        );
+        query(&mut owner, &format!("CREATE OR REPLACE TASK {name} SCHEDULE = EVERY 1 DAY AS BEGIN SELECT 1; SELECT CAST('bad value' AS INT); SELECT 3; END")).await.unwrap();
+        let run = query(&mut operator, &format!("EXECUTE TASK {name}"))
+            .await
+            .unwrap();
+        let failed = run[0].split('|').next_back().unwrap();
+        assert_eq!(await_run(&pg, failed).await.0, "failed");
+        let position: i32 = pg.query_one("SELECT failed_statement FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid", &[&failed]).await.unwrap().get(0);
+        assert_eq!(position, 1);
+
+        // Restart with the creator's recorded role revoked. The operator can
+        // still submit the occurrence; the runner must reject its execution.
+        drop(child);
+        let mut revoked = settings.clone();
+        revoked["users"][0]["roles"] = serde_json::json!(["ops"]);
+        revoked["users"][0]["default_role"] = serde_json::json!("ops");
+        std::fs::write(&path, revoked.to_string()).unwrap();
+        let (child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut operator = FlightSqlServiceClient::new(channel);
+        operator.handshake("operator", "operator-pw").await.unwrap();
+        let run = query(&mut operator, &format!("EXECUTE TASK {name}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            await_run(&pg, run[0].split('|').next_back().unwrap()).await,
+            ("failed".into(), Some("LAKESPACE_PERMISSION_DENIED".into()))
+        );
+        drop(child);
+
+        std::fs::write(&path, settings.to_string()).unwrap();
+        let (child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut owner = FlightSqlServiceClient::new(channel);
+        owner.handshake("owner", "owner-pw").await.unwrap();
+        task_graph(&mut owner, &pg, &schema).await;
+        query(&mut owner, &format!("DROP TASK {name}"))
+            .await
+            .unwrap();
+        assert!(
+            query(&mut owner, &format!("SHOW TASKS IN SCHEMA {schema}"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        drop(child);
+        nested_snapshot_policies(&path, settings, &source, &dynamic).await;
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    async fn visible(client: &mut FlightSqlServiceClient<Channel>, sql: &str, total: &str) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let rows = query(client, sql).await;
+            if rows.as_ref().is_ok_and(|rows| rows == &[total]) {
+                return;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let target = sql.split_whitespace().last().unwrap();
+                let stack = CatalogStack::load();
+                let (db, connection) =
+                    tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+                        .await
+                        .unwrap();
+                tokio::spawn(connection);
+                let status="SELECT d.lifecycle,d.visible_snapshot,r.state,r.error_code,r.target_uuid IS NOT NULL,
+                           w.state,jsonb_array_length(w.body->'attempts')
+                    FROM nova_engine.engine_objects o JOIN nova_engine.engine_dynamic_tables d USING(object_id)
+                    LEFT JOIN nova_engine.engine_dynamic_refreshes r USING(object_id)
+                    LEFT JOIN nova_engine.write_intents w ON w.txn_id=r.write_txn_id
+                    WHERE o.database_name||'.'||o.schema_name||'.'||o.object_name=$1 AND o.dropped_at IS NULL
+                    ORDER BY r.created_at DESC LIMIT 1";
+                let last = db.query_one(status, &[&target]).await.unwrap();
+                let lifecycle = last.get::<_, &str>(0);
+                let snapshot = last.get::<_, Option<i64>>(1);
+                let run = last.get::<_, Option<&str>>(2);
+                let error = last.get::<_, Option<&str>>(3);
+                let prepared = last.get::<_, bool>(4);
+                let writer = last.get::<_, Option<&str>>(5);
+                let attempts = last.get::<_, Option<i32>>(6);
+                panic!(
+                    "expected {total}, read {rows:?}; table={lifecycle} snapshot={snapshot:?} run={run:?} error={error:?} prepared={prepared} writer={writer:?} attempts={attempts:?}"
+                );
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+    }
+
+    /// NSQL-DT-001, NSQL-DT-004, NSQL-DT-006: lag, recorded strategy and manual control.
+    async fn dynamic_lifecycle(
+        owner: &mut FlightSqlServiceClient<Channel>,
+        other: &mut FlightSqlServiceClient<Channel>,
+        source: &str,
+        target: &str,
+    ) {
+        query(owner, &format!("CREATE TABLE {source} (amount BIGINT)"))
+            .await
+            .unwrap();
+        query(owner, &format!("INSERT INTO {source} VALUES (10),(20)"))
+            .await
+            .unwrap();
+        assert_eq!(
+            query(owner, &format!("SELECT SUM(amount) AS total FROM {source}"))
+                .await
+                .unwrap(),
+            ["30"]
+        );
+        query(owner,&format!("CREATE DYNAMIC TABLE {target} TARGET_LAG = 20 SECONDS AS SELECT SUM(amount) AS total FROM {source}")).await.unwrap();
+        let read = format!("SELECT total FROM {target}");
+        visible(owner, &read, "30").await;
+        let (owned, rows) = recorded(owner, &read).await;
+        assert_eq!(rows, ["30"]);
+        let (foreign, _) = recorded(other, "select 1").await;
+        assert_eq!(
+            nova_code(owner, &format!("{read} at (snapshot => 1)")).await,
+            "LAKESPACE_FEATURE_UNSUPPORTED"
+        );
+        for id in [owned, foreign, uuid::Uuid::new_v4().to_string()] {
+            for position in ["at", "before"] {
+                let sql = format!("{read} {position} (query => '{id}')");
+                assert_eq!(
+                    nova_code(owner, &sql).await,
+                    "LAKESPACE_FEATURE_UNSUPPORTED"
+                );
+                assert_eq!(nova_code(other, &sql).await, "LAKESPACE_PERMISSION_DENIED");
+            }
+        }
+        assert_eq!(query(other, &read).await, Err(Code::PermissionDenied));
+        assert!(
+            query(owner, &format!("INSERT INTO {target} VALUES (90)"))
+                .await
+                .is_err()
+        );
+        query(owner, &format!("ALTER DYNAMIC TABLE {target} SUSPEND"))
+            .await
+            .unwrap();
+        query(owner, &format!("INSERT INTO {source} VALUES (12)"))
+            .await
+            .unwrap();
+        assert_eq!(query(owner, &read).await.unwrap(), ["30"]);
+        query(owner, &format!("ALTER DYNAMIC TABLE {target} REFRESH"))
+            .await
+            .unwrap();
+        visible(owner, &read, "42").await;
+        let status = query(owner, &format!("DESCRIBE DYNAMIC TABLE {target}"))
+            .await
+            .unwrap();
+        for row in [
+            "requested_mode|auto|auto|DEFAULT",
+            "refresh_mode|full|NULL|SYSTEM",
+        ] {
+            assert!(status.contains(&row.to_owned()), "{status:?}");
+        }
+        query(owner, &format!("ALTER DYNAMIC TABLE {target} RESUME"))
+            .await
+            .unwrap();
+        for total in ["43", "44"] {
+            query(owner, &format!("INSERT INTO {source} VALUES (1)"))
+                .await
+                .unwrap();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                visible(owner, &read, total),
+            )
+            .await
+            .expect("scheduled refresh exceeded TARGET_LAG");
+        }
+        query(
+            owner,
+            &format!("INSERT INTO {source} VALUES (9223372036854775807)"),
+        )
+        .await
+        .unwrap();
+        query(owner, &format!("ALTER DYNAMIC TABLE {target} REFRESH"))
+            .await
+            .unwrap();
+        visible(owner, &read, "9223372036854775851").await;
+        query(owner, &format!("DROP DYNAMIC TABLE {target}"))
+            .await
+            .unwrap();
+        assert!(query(owner, &read).await.is_err());
+        query(owner, &format!("DROP TABLE {source}")).await.unwrap();
+    }
+
+    async fn nested_snapshot_policies(
+        path: &std::path::Path,
+        mut settings: serde_json::Value,
+        source: &str,
+        parent: &str,
+    ) {
+        let nested = format!("{parent}_nested");
+        let read = format!("SELECT total FROM {nested}");
+        let parent_read = format!("SELECT total FROM {parent}");
+        let refresh = format!("ALTER DYNAMIC TABLE {nested} REFRESH");
+        let grants = settings["roles"][0]["privileges"].as_array_mut().unwrap();
+        grants
+            .push(serde_json::json!({"kind":"dynamic_table","privilege":"ownership","on":nested}));
+        grants.push(serde_json::json!({"kind":"dynamic_table","privilege":"select","on":nested}));
+        settings["roles"][1]["privileges"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"kind":"dynamic_table","privilege":"select","on":nested}));
+        settings["roles"][1]["grants"] = serde_json::json!([{"table":source}]);
+
+        async fn clients(
+            path: &std::path::Path,
+            settings: &serde_json::Value,
+        ) -> (
+            Gateway,
+            FlightSqlServiceClient<Channel>,
+            FlightSqlServiceClient<Channel>,
+        ) {
+            std::fs::write(path, settings.to_string()).unwrap();
+            let (gateway, address) = start(path);
+            let channel = Channel::from_shared(format!("http://{address}"))
+                .unwrap()
+                .connect()
+                .await
+                .unwrap();
+            let mut owner = FlightSqlServiceClient::new(channel.clone());
+            let mut reader = FlightSqlServiceClient::new(channel);
+            owner.handshake("owner", "owner-pw").await.unwrap();
+            reader.handshake("operator", "operator-pw").await.unwrap();
+            (gateway, owner, reader)
+        }
+        let (gateway, mut owner, mut reader) = clients(path, &settings).await;
+        query(
+            &mut owner,
+            &format!("CREATE TABLE {source} (amount BIGINT)"),
+        )
+        .await
+        .unwrap();
+        query(&mut owner, &format!("INSERT INTO {source} VALUES (5),(20)"))
+            .await
+            .unwrap();
+        query(&mut owner,&format!("CREATE DYNAMIC TABLE {parent} TARGET_LAG = DOWNSTREAM AS SELECT SUM(amount) AS total FROM {source}")).await.unwrap();
+        visible(&mut reader, &parent_read, "25").await;
+        let create_nested = format!(
+            "CREATE DYNAMIC TABLE {nested} (total, label) TARGET_LAG = DOWNSTREAM AS SELECT total, CAST(total AS VARCHAR) AS formatted FROM {parent}"
+        );
+        query(&mut owner, &create_nested).await.unwrap();
+        visible(&mut reader, &read, "25").await;
+        assert_eq!(
+            query(&mut reader, &format!("SELECT label FROM {nested}"))
+                .await
+                .unwrap(),
+            ["25"]
+        );
+        drop(gateway);
+
+        let mut governed = settings.clone();
+        let (schema, _) = source.rsplit_once('.').unwrap();
+        let (database, _) = schema.split_once('.').unwrap();
+        let mut script = String::new();
+        for (role, user) in [("builder", "owner"), ("ops", "operator")] {
+            script.push_str(&format!(
+                "CREATE ROLE {role};
+                 GRANT ROLE {role} TO USER {user};
+                 GRANT USAGE ON DATABASE {database} TO ROLE {role};
+                 GRANT USAGE ON SCHEMA {schema} TO ROLE {role};
+                 GRANT SELECT ON TABLE {source} TO ROLE {role};
+                 GRANT SELECT ON DYNAMIC TABLE {parent} TO ROLE {role};
+                 GRANT SELECT ON DYNAMIC TABLE {nested} TO ROLE {role};"
+            ));
+        }
+        script.push_str(&format!(
+            "CREATE ROW ACCESS POLICY {schema}.report_rows ON (v DECIMAL(38,0))
+                 AS CASE WHEN CURRENT_ROLE() IN (builder) THEN v < 25 ELSE TRUE END;
+             ALTER TABLE {nested} ADD ROW ACCESS POLICY {schema}.report_rows ON (total);
+             CREATE MASKING POLICY {schema}.report_mask ON (v DECIMAL(38,0))
+                 AS CASE WHEN CURRENT_ROLE() IN (ops) THEN NULL ELSE v END;
+             ALTER TABLE {nested} ALTER COLUMN total SET MASKING POLICY {schema}.report_mask;"
+        ));
+        let script_path = path.with_extension("sql");
+        std::fs::write(&script_path, script).unwrap();
+        governed["governance"] = serde_json::json!(script_path);
+        governed["roles"] = serde_json::json!([]);
+        for user in governed["users"].as_array_mut().unwrap() {
+            user["roles"] = serde_json::json!([]);
+        }
+        let (gateway, mut owner, mut reader) = clients(path, &governed).await;
+        assert_eq!(query(&mut owner, &parent_read).await.unwrap(), ["25"]);
+        assert!(query(&mut owner, &read).await.unwrap().is_empty());
+        assert_eq!(query(&mut reader, &read).await.unwrap(), ["NULL"]);
+        drop(gateway);
+
+        let mut revoked = settings.clone();
+        revoked["roles"][1]["grants"] = serde_json::json!([]);
+        let (gateway, _owner, mut reader) = clients(path, &revoked).await;
+        assert_eq!(query(&mut reader, &read).await, Err(Code::PermissionDenied));
+        drop(gateway);
+
+        // Both roles now see the same source policy, but the old aggregate was
+        // built while both could see every row.
+        for role in [0, 1] {
+            settings["roles"][role]["grants"][0]["row_filter"] = serde_json::json!("amount > 10");
+        }
+        let (gateway, mut owner, mut reader) = clients(path, &settings).await;
+        assert_eq!(
+            query(&mut reader, &parent_read).await,
+            Err(Code::PermissionDenied)
+        );
+        assert_eq!(query(&mut reader, &read).await, Err(Code::PermissionDenied));
+        query(&mut owner, &refresh).await.unwrap();
+        visible(&mut reader, &read, "20").await;
+        query(&mut owner, &format!("DROP DYNAMIC TABLE {nested}"))
+            .await
+            .unwrap();
+        query(&mut owner, &format!("DROP DYNAMIC TABLE {parent}"))
+            .await
+            .unwrap();
+        query(&mut owner, &format!("DROP TABLE {source}"))
+            .await
+            .unwrap();
+        drop(gateway);
+    }
+
+    /// NSQL-DT-003 and NSQL-DT-005: strict incremental eligibility and full-result parity.
+    async fn incremental_lifecycle(
+        owner: &mut FlightSqlServiceClient<Channel>,
+        pg: &tokio_postgres::Client,
+        stack: &CatalogStack,
+        source: &str,
+        target: &str,
+    ) {
+        use arrow::array::AsArray;
+        use arrow::datatypes::Int64Type;
+        use nova_iceberg_write::actions::{RowPredicate, delete_cow, delete_mor};
+
+        let writer = Coordinator {
+            port: Arc::new(
+                RestCommitPort::connect(&stack.catalog_config(WRITER))
+                    .await
+                    .unwrap(),
+            ),
+            store: IntentStore::postgres(&stack.engine_db_config())
+                .await
+                .unwrap(),
+            profiles: StorageProfiles::new()
+                .with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None)),
+            profile: LAKE_WRITE.into(),
+        };
+        let (_, physical_source) = source.split_once('.').unwrap();
+        query(owner, &format!("CREATE TABLE {source} (amount BIGINT)"))
+            .await
+            .unwrap();
+        query(owner, &format!("INSERT INTO {source} VALUES (2),(12)"))
+            .await
+            .unwrap();
+        let invalid = format!(
+            "CREATE DYNAMIC TABLE {target} TARGET_LAG = DOWNSTREAM REFRESH_MODE = INCREMENTAL AS SELECT SUM(amount) AS value FROM {source}"
+        );
+        assert_eq!(
+            nova_code(owner, &invalid).await,
+            "LAKESPACE_FEATURE_UNSUPPORTED"
+        );
+        let query_body = format!("SELECT amount * 2 AS value FROM {source} WHERE amount > 10");
+        let make = |mode: &str| {
+            format!(
+                "CREATE DYNAMIC TABLE {target} TARGET_LAG = DOWNSTREAM REFRESH_MODE = {mode} AS {query_body}"
+            )
+        };
+        let refresh = format!("ALTER DYNAMIC TABLE {target} REFRESH");
+        let read = format!("SELECT value FROM {target} ORDER BY value");
+        let receipt="SELECT r.run_id::text,r.state,r.refresh_mode,r.published_snapshot,r.source_snapshots,r.error_code,d.visible_snapshot
+            FROM nova_engine.engine_dynamic_refreshes r JOIN nova_engine.engine_objects o ON r.object_id=o.object_id
+            JOIN nova_engine.engine_dynamic_tables d ON d.object_id=o.object_id
+            WHERE o.database_name||'.'||o.schema_name||'.'||o.object_name=$1 AND o.dropped_at IS NULL
+            ORDER BY r.created_at DESC,r.run_id DESC LIMIT 1";
+
+        async fn finished(
+            pg: &tokio_postgres::Client,
+            receipt: &str,
+            target: &str,
+            previous: &str,
+        ) -> tokio_postgres::Row {
+            tokio::time::timeout(std::time::Duration::from_secs(40), async {
+                loop {
+                    if let Some(row) = pg.query_opt(receipt, &[&target]).await.unwrap()
+                        && row.get::<_, &str>(0) != previous
+                        && matches!(row.get::<_, &str>(1), "failed" | "succeeded")
+                    {
+                        break row;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                }
+            })
+            .await
+            .expect("refresh occurrence did not finish")
+        }
+
+        for mode in ["INCREMENTAL", "AUTO"] {
+            query(owner, &make(mode)).await.unwrap();
+            let first = finished(pg, receipt, target, "").await;
+            assert_eq!(
+                (first.get::<_, &str>(1), first.get::<_, &str>(2)),
+                ("succeeded", "full")
+            );
+            query(owner, &format!("INSERT INTO {source} VALUES (2),(11),(11)"))
+                .await
+                .unwrap();
+            query(owner, &refresh).await.unwrap();
+            let delta = finished(pg, receipt, target, first.get(0)).await;
+            assert_eq!(
+                (delta.get::<_, &str>(1), delta.get::<_, &str>(2)),
+                ("succeeded", "incremental")
+            );
+            let stamps: serde_json::Value = delta.get(4);
+            let id = stamps.as_object().unwrap().values().next().unwrap()["snapshot_id"]
+                .as_i64()
+                .unwrap();
+            let reference = format!(
+                "SELECT amount * 2 AS value FROM {source} AT (SNAPSHOT => {id}) WHERE amount > 10 ORDER BY value"
+            );
+            let expected = query(owner, &reference).await.unwrap();
+            assert_eq!(expected, ["22", "22", "24"]);
+            assert_eq!(query(owner, &read).await.unwrap(), expected);
+            let elevens: RowPredicate = Arc::new(|batch| {
+                let amounts = batch
+                    .column_by_name("amount")
+                    .unwrap()
+                    .as_primitive::<Int64Type>();
+                Ok(amounts
+                    .iter()
+                    .map(|amount| amount.map(|n| n == 11))
+                    .collect())
+            });
+            if mode == "INCREMENTAL" {
+                delete_cow(&writer, physical_source, elevens).await.unwrap();
+            } else {
+                delete_mor(&writer, physical_source, elevens).await.unwrap();
+            }
+            assert_eq!(
+                query(owner, &format!("{query_body} ORDER BY value"))
+                    .await
+                    .unwrap(),
+                ["24"]
+            );
+            query(owner, &refresh).await.unwrap();
+            let changed = finished(pg, receipt, target, delta.get(0)).await;
+            if mode == "INCREMENTAL" {
+                assert_eq!(changed.get::<_, &str>(1), "failed");
+                assert_eq!(changed.get::<_, &str>(5), "LAKESPACE_FEATURE_UNSUPPORTED");
+                assert_eq!(changed.get::<_, Option<i64>>(3), None);
+                assert_eq!(changed.get::<_, i64>(6), delta.get::<_, i64>(3));
+                assert_eq!(query(owner, &read).await.unwrap(), expected);
+            } else {
+                assert_eq!(
+                    (changed.get::<_, &str>(1), changed.get::<_, &str>(2)),
+                    ("succeeded", "full")
+                );
+                assert_eq!(
+                    query(owner, &read).await.unwrap(),
+                    query(owner, &format!("{query_body} ORDER BY value"))
+                        .await
+                        .unwrap()
+                );
+            }
+            query(owner, &format!("DROP DYNAMIC TABLE {target}"))
+                .await
+                .unwrap();
+        }
+        query(owner, &format!("DROP TABLE {source}")).await.unwrap();
+    }
+
+    async fn task_graph(
+        owner: &mut FlightSqlServiceClient<Channel>,
+        pg: &tokio_postgres::Client,
+        schema: &str,
+    ) {
+        let root = format!("{schema}.nightly");
+        let left = format!("{schema}.left_step");
+        let right = format!("{schema}.right_step");
+        let joined = format!("{schema}.joined");
+        let finish = format!("{schema}.finish");
+        let other = format!("{schema}.second_root");
+        for sql in [
+            format!("CREATE OR REPLACE TASK {root} SCHEDULE = EVERY 1 DAY AS SELECT 1"),
+            format!("CREATE TASK {left} AFTER {root} AS SELECT 1"),
+            format!("CREATE TASK {right} AFTER {root} AS SELECT 1"),
+            format!("CREATE TASK {joined} AFTER {left} AS SELECT 1"),
+            format!("ALTER TASK {joined} ADD AFTER {right}"),
+            format!("ALTER TASK {joined} REMOVE AFTER {left}"),
+            format!("ALTER TASK {joined} ADD AFTER {left}"),
+            format!("CREATE TASK {finish} FINALIZER_OF = {root} AS SELECT 1"),
+            format!("CREATE TASK {other} SCHEDULE = EVERY 1 DAY AS SELECT 1"),
+        ] {
+            query(owner, &sql).await.unwrap();
+        }
+        for sql in [
+            format!("ALTER TASK {left} ADD AFTER {joined}"),
+            format!("ALTER TASK {joined} ADD AFTER {other}"),
+            format!("EXECUTE TASK {left}"),
+            format!("DROP TASK {root}"),
+        ] {
+            assert_eq!(nova_code(owner, &sql).await, "LAKESPACE_INVALID_PROPERTY");
+        }
+        for fail in [false, true] {
+            if fail {
+                query(
+                    owner,
+                    &format!(
+                        "CREATE OR REPLACE TASK {left} AFTER {root} AS SELECT CAST('fail' AS INT)"
+                    ),
+                )
+                .await
+                .unwrap();
+            }
+            let rows = query(owner, &format!("EXECUTE TASK {root}")).await.unwrap();
+            let id = rows[0].split('|').next_back().unwrap();
+            let states = tokio::time::timeout(std::time::Duration::from_secs(45),async {
+                loop {
+                    let rows = pg.query("SELECT o.object_name,r.state FROM nova_engine.engine_task_runs r JOIN nova_engine.engine_objects o ON o.object_id=r.task_id WHERE graph_run_id=$1::text::uuid ORDER BY o.object_name",&[&id]).await.unwrap();
+                    let states: Vec<(String,String)> = rows.iter().map(|r|(r.get(0),r.get(1))).collect();
+                    if states.len()==5 && states.iter().all(|(_,s)|s!="running" && s!="pending"){break states;}
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            }).await.expect("graph did not settle");
+            let expected = if fail {
+                ["skipped", "skipped", "failed", "succeeded", "succeeded"]
+            } else {
+                ["succeeded"; 5]
+            };
+            assert_eq!(
+                states.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(),
+                expected
+            );
+            if !fail {
+                let valid:bool=pg.query_one("SELECT bool_and(p.finished_at <= r.started_at) FROM nova_engine.engine_task_runs r JOIN nova_engine.engine_task_runs p ON p.graph_run_id=r.graph_run_id AND p.task_id=ANY(r.required_tasks) WHERE r.graph_run_id=$1::text::uuid",&[&id]).await.unwrap().get(0);
+                assert!(valid);
+            }
+        }
+        for name in [finish, joined, left, right, other] {
+            query(owner, &format!("DROP TASK {name}")).await.unwrap();
+        }
+    }
+
+    /// An `INSERT` that reads a stream consumes the range it read
+    /// (NSQL-STRM-002, NOVA-CDC-001): `SELECT` never moves the offset, a
+    /// committed `INSERT` moves it once to the snapshot it read up to, a
+    /// failed one leaves it, a filtered one consumes the whole range, and two
+    /// statements racing on one stream copy each event once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn a_consuming_insert_moves_the_stream_offset_once() {
+        let stack = CatalogStack::load();
+        let writer = catalog::connect(&stack.catalog_config(WRITER))
+            .await
+            .unwrap();
+        let c = Coordinator {
+            port: Arc::new(
+                RestCommitPort::connect(&stack.catalog_config(WRITER))
+                    .await
+                    .unwrap(),
+            ),
+            store: IntentStore::postgres(&stack.engine_db_config())
+                .await
+                .unwrap(),
+            profiles: StorageProfiles::new()
+                .with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None)),
+            profile: LAKE_WRITE.into(),
+        };
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let base = format!("consume_{}", uuid::Uuid::now_v7().simple());
+        let (src_name, dst_name, feed_name) = (
+            format!("{base}_src"),
+            format!("{base}_dst"),
+            format!("{base}_feed"),
+        );
+        let src_ident = fresh_table(&writer, &src_name, FormatVersion::V3).await;
+        let dst_ident = fresh_table(&writer, &dst_name, FormatVersion::V3).await;
+        let table = format!("{WRITE_NS}.{src_name}");
+        let (src, dst, feed) = (
+            format!("lake.{WRITE_NS}.{src_name}"),
+            format!("lake.{WRITE_NS}.{dst_name}"),
+            format!("lake.{WRITE_NS}.{feed_name}"),
+        );
+        let task = format!("lake.{WRITE_NS}.{base}_task");
+
+        let dir = dir();
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let upkeep = stack.catalog_config(MAINTENANCE);
+        let text = serde_json::json!({
+            "listen": "127.0.0.1:0",
+            "databases": [{"name": "lake", "iceberg": {
+                "uri": read.uri, "warehouse": read.warehouse,
+                "credential": read.credential, "scope": read.scope,
+                "lake_root": stack.lake_root(),
+                "storage": {"s3.region": "us-east-1", "s3.path-style-access": "true"},
+                "ddl_credential": write.credential,
+                "maintenance_credential": upkeep.credential,
+                "engine_db": stack.engine_db_config()}}],
+            "users": [
+                {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
+                 "default_role": "analyst", "roles": ["analyst"]},
+                {"name": "cy", "salt": "0e0f", "password_sha256": password_hash("0e0f", "cy-pw"),
+                 "default_role": "builder", "roles": ["builder"]}
+            ],
+            "roles": [
+                {"name": "analyst",
+                 "grants": [{"table": src, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}},
+                            {"table": feed}, {"table": dst}],
+                 "privileges": [{"privilege": "insert", "on": dst}]},
+                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}],
+                 "privileges": [{"privilege": "create", "on": format!("lake.{WRITE_NS}")},
+                                {"privilege": "ownership", "on": src},
+                                {"privilege": "ownership", "on": feed},
+                                {"privilege": "create task","on":format!("lake.{WRITE_NS}")},
+                                {"kind":"task","privilege":"ownership","on":task},
+                                {"privilege": "insert", "on": dst},
+                                {"privilege": "delete", "on": dst}]}
+            ]
+        });
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, text.to_string()).unwrap();
+        let (mut child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut cy = FlightSqlServiceClient::new(channel.clone());
+        cy.handshake("cy", "cy-pw").await.unwrap();
+        let mut cy2 = FlightSqlServiceClient::new(channel.clone());
+        cy2.handshake("cy", "cy-pw").await.unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let objects = ObjectCatalog::connect(&stack.engine_db_config())
+            .await
+            .unwrap();
+        let offset = || async {
+            let o = objects
+                .get(&ObjectName::new("lake", WRITE_NS, &feed_name))
+                .await
+                .unwrap()
+                .unwrap();
+            objects
+                .stream(&o.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .offset_snapshot_id
+        };
+        let head = |ident: ::iceberg::TableIdent| {
+            let writer = &writer;
+            async move {
+                writer
+                    .load_table(&ident)
+                    .await
+                    .unwrap()
+                    .metadata()
+                    .current_snapshot_id()
+            }
+        };
+        let dst_snapshots = || async {
+            writer
+                .load_table(&dst_ident)
+                .await
+                .unwrap()
+                .metadata()
+                .snapshots()
+                .count()
+        };
+        let events = format!("select id from {feed} order by id");
+        let consume = format!("insert into {dst} select id, region, qty from {feed}");
+
+        query(&mut cy, &format!("create stream {feed} on table {src}"))
+            .await
+            .unwrap();
+        append(&c, &table, 0..4).await;
+
+        // CDC-001: reading twice moves nothing.
+        let four: Vec<String> = (0..4).map(|i| i.to_string()).collect();
+        assert_eq!(query(&mut cy, &events).await, Ok(four.clone()));
+        assert_eq!(query(&mut cy, &events).await, Ok(four));
+        let start_at = offset().await;
+
+        // A committed consuming INSERT moves the offset to the snapshot it
+        // read up to, once; its snapshot names the batch.
+        assert_eq!(query(&mut cy, &consume).await, Ok(vec!["4".into()]));
+        assert_ne!(offset().await, start_at);
+        assert_eq!(offset().await, head(src_ident.clone()).await);
+        assert_eq!(query(&mut cy, &events).await, Ok(vec![]));
+        let t = writer.load_table(&dst_ident).await.unwrap();
+        let summary = t.metadata().current_snapshot().unwrap().summary().clone();
+        assert!(
+            summary
+                .additional_properties
+                .contains_key(nova_gateway::consume::MARKER),
+            "{summary:?}"
+        );
+
+        // A failed one moves nothing and writes nothing.
+        append(&c, &table, 4..8).await;
+        let moved_to = offset().await;
+        let bad = format!(
+            "insert into {dst} select case when id = 5 then null else id end, region, qty from {feed}"
+        );
+        assert_eq!(
+            nova_code(&mut cy, &bad).await,
+            "LAKESPACE_CONSTRAINT_VIOLATION"
+        );
+        let overwrite = format!("insert overwrite into {dst} select id, region, qty from {feed}");
+        assert_eq!(
+            nova_code(&mut cy, &overwrite).await,
+            "LAKESPACE_FEATURE_UNSUPPORTED"
+        );
+        assert_eq!(offset().await, moved_to);
+        assert_eq!(dst_snapshots().await, 1);
+        assert_eq!(query(&mut cy, &events).await.unwrap().len(), 4);
+
+        // Under the source's policy alice copies the north row (4), masked;
+        // the whole range is consumed.
+        assert_eq!(query(&mut alice, &consume).await, Ok(vec!["1".into()]));
+        assert_eq!(
+            query(&mut cy, &format!("select id, qty from {dst} where id >= 4")).await,
+            Ok(vec!["4|NULL".into()])
+        );
+        assert_eq!(query(&mut cy, &events).await, Ok(vec![]));
+        // A range with nothing alice may see is consumed without a commit.
+        append(&c, &table, 9..10).await;
+        assert_eq!(query(&mut alice, &consume).await, Ok(vec!["0".into()]));
+        assert_eq!(offset().await, head(src_ident.clone()).await);
+        assert_eq!(dst_snapshots().await, 2);
+        assert_eq!(query(&mut cy, &events).await, Ok(vec![]));
+
+        // Two statements race on one stream: each event is copied once. A
+        // loser is refused and, run again, consumes what is left (nothing).
+        append(&c, &table, 10..20).await;
+        let (a, b) = tokio::join!(query(&mut cy, &consume), query(&mut cy2, &consume));
+        let copied: i64 = [&a, &b]
+            .iter()
+            .filter_map(|r| r.as_ref().ok())
+            .map(|rows| rows[0].parse::<i64>().unwrap())
+            .sum();
+        for r in [&a, &b] {
+            if r.is_err() {
+                assert_eq!(query(&mut cy, &consume).await, Ok(vec!["0".into()]));
+            }
+        }
+        let total = query(
+            &mut cy,
+            &format!("select count(*) from {dst} where id >= 10"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(total, vec!["10".to_owned()]);
+        assert!(copied == 10 || copied == 0, "{a:?} {b:?}");
+        assert_eq!(query(&mut cy, &events).await, Ok(vec![]));
+
+        let pg = engine_db().await;
+        query(&mut cy,&format!("CREATE TASK {task} WHEN STREAM {feed} HAS DATA SCHEDULE = EVERY 1 MINUTE AS {consume}")).await.unwrap();
+        let submit = format!("EXECUTE TASK {task}");
+        let empty = query(&mut cy, &submit).await.unwrap();
+        let id = empty[0].split('|').next_back().unwrap();
+        assert_eq!(await_run(&pg, id).await, ("skipped".into(), None));
+        let before = offset().await;
+        append(&c, &table, 20..22).await;
+        assert_eq!(before, offset().await);
+        let nonempty = query(&mut cy, &submit).await.unwrap();
+        let id = nonempty[0].split('|').next_back().unwrap();
+        assert_eq!(await_run(&pg, id).await, ("succeeded".into(), None));
+        assert_eq!(offset().await, head(src_ident.clone()).await);
+        assert_eq!(
+            query(
+                &mut cy,
+                &format!("SELECT id FROM {dst} WHERE id >= 20 ORDER BY id")
+            )
+            .await
+            .unwrap(),
+            ["20", "21"]
+        );
+        query(&mut cy, &format!("DROP TASK {task}")).await.unwrap();
+
+        query(&mut cy, &format!("drop stream {feed}"))
+            .await
+            .unwrap();
+        child.kill().ok();
+        child.wait().ok();
+        let logs = child.take_stderr();
         for (key, value) in stack.secrets() {
             assert!(!logs.contains(&value), "the gateway's output carries {key}");
         }
@@ -2888,20 +4799,20 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
     let (status, body) = http_get(&metrics, "/metrics");
     assert_eq!(status, "HTTP/1.1 200 OK");
     for line in [
-        "nova_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 3",
-        "nova_gateway_statements_total{role=\"analyst\",outcome=\"error\"} 1",
-        "nova_gateway_statements_total{role=\"reader\",outcome=\"error\"} 1",
-        "nova_gateway_statement_errors_total{role=\"reader\",code=\"NOVA_PERMISSION_DENIED\"} 1",
-        "nova_gateway_statement_seconds_count{role=\"analyst\"} 4",
-        "nova_gateway_statement_seconds_bucket{role=\"analyst\",le=\"+Inf\"} 4",
-        "nova_gateway_statements_cancelled_total{reason=\"client\"} 1",
-        "nova_gateway_sign_ins_total{method=\"basic\",outcome=\"ok\"} 2",
-        "nova_gateway_sign_ins_total{method=\"basic\",outcome=\"refused\"} 1",
-        "nova_gateway_sessions_active 2",
-        "nova_gateway_pool_running{pool=\"default\"} 0",
-        "nova_gateway_pool_running{pool=\"small\"} 0",
-        "nova_gateway_pool_rejected_total{pool=\"small\",reason=\"queue_full\"} 0",
-        "nova_gateway_pool_timeouts_total{pool=\"default\"} 0",
+        "lakespace_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 3",
+        "lakespace_gateway_statements_total{role=\"analyst\",outcome=\"error\"} 1",
+        "lakespace_gateway_statements_total{role=\"reader\",outcome=\"error\"} 1",
+        "lakespace_gateway_statement_errors_total{role=\"reader\",code=\"LAKESPACE_PERMISSION_DENIED\"} 1",
+        "lakespace_gateway_statement_seconds_count{role=\"analyst\"} 4",
+        "lakespace_gateway_statement_seconds_bucket{role=\"analyst\",le=\"+Inf\"} 4",
+        "lakespace_gateway_statements_cancelled_total{reason=\"client\"} 1",
+        "lakespace_gateway_sign_ins_total{method=\"basic\",outcome=\"ok\"} 2",
+        "lakespace_gateway_sign_ins_total{method=\"basic\",outcome=\"refused\"} 1",
+        "lakespace_gateway_sessions_active 2",
+        "lakespace_gateway_pool_running{pool=\"default\"} 0",
+        "lakespace_gateway_pool_running{pool=\"small\"} 0",
+        "lakespace_gateway_pool_rejected_total{pool=\"small\",reason=\"queue_full\"} 0",
+        "lakespace_gateway_pool_timeouts_total{pool=\"default\"} 0",
     ] {
         assert!(body.lines().any(|l| l == line), "{line} not in:\n{body}");
     }
@@ -2914,8 +4825,7 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
     drop(rt);
     child.kill().unwrap();
     child.wait().unwrap();
-    let mut stderr = String::new();
-    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+    let stderr = child.take_stderr();
     let records: Vec<serde_json::Value> = stderr
         .lines()
         .filter_map(|l| l.strip_prefix("nova-gateway audit: "))
@@ -2944,7 +4854,7 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
         .unwrap();
     assert_eq!(denied["role"], "reader");
     assert_eq!(denied["pool"], "small");
-    assert_eq!(denied["code"], "NOVA_PERMISSION_DENIED");
+    assert_eq!(denied["code"], "LAKESPACE_PERMISSION_DENIED");
     let alices = records
         .iter()
         .find(|r| r["event"] == "statement" && r["principal"] == "alice")
@@ -2956,5 +4866,373 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
     // Never a password, a token or a statement's text.
     assert!(!stderr.contains("alice-pw") && !stderr.contains("wrong"));
     assert!(!stderr.contains("select") && !stderr.contains("Bearer"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A gateway with a metrics listener and `drain_secs`; returns it, its
+/// Flight address and its metrics address.
+fn start_draining(dir: &Path, drain_secs: u64) -> (Gateway, String, String) {
+    let path = config(dir, "127.0.0.1:0", "dept = 'eng'");
+    let mut text: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    text["metrics_listen"] = "127.0.0.1:0".into();
+    text["drain_secs"] = drain_secs.into();
+    std::fs::write(&path, text.to_string()).unwrap();
+    let (child, address, before) = start_lines(&path);
+    let metrics = before
+        .iter()
+        .find_map(|l| l.strip_prefix("nova-gateway metrics on http://"))
+        .and_then(|l| l.strip_suffix("/metrics"))
+        .unwrap_or_else(|| panic!("no metrics address in {before:?}"))
+        .to_owned();
+    (child, address, metrics)
+}
+
+fn terminate(child: &Child) {
+    let pid = child.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+/// The audit records a stopped gateway printed.
+fn audit(child: &mut Gateway) -> Vec<serde_json::Value> {
+    let stderr = child.take_stderr();
+    stderr
+        .lines()
+        .filter_map(|l| l.strip_prefix("nova-gateway audit: "))
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// SIGTERM drains: the gateway turns not ready and takes no new statement,
+/// while a result already admitted can still be read; once nothing runs it
+/// stops without waiting out `drain_secs`.
+#[test]
+fn sigterm_drains_what_runs_and_admits_nothing_new() {
+    let dir = dir();
+    let (mut child, address, metrics) = start_draining(&dir, 30);
+    assert_eq!(
+        http_get(&metrics, "/ready"),
+        ("HTTP/1.1 200 OK".into(), "ready\n".into())
+    );
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let stopping = rt.block_on(async {
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let kept = alice
+            .execute("select name from emp order by name".into(), None)
+            .await
+            .unwrap();
+
+        terminate(&child);
+        let mut ready = http_get(&metrics, "/ready");
+        for _ in 0..100 {
+            if ready.0 != "HTTP/1.1 200 OK" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            ready = http_get(&metrics, "/ready");
+        }
+        assert_eq!(
+            ready,
+            (
+                "HTTP/1.1 503 Service Unavailable".into(),
+                "not ready: draining\n".into()
+            )
+        );
+        assert_eq!(
+            query(&mut alice, "select name from emp").await,
+            Err(Code::Unavailable)
+        );
+        let ticket = kept.endpoint[0].ticket.clone().unwrap();
+        let batches: Vec<RecordBatch> = alice
+            .do_get(ticket)
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(rows(&batches), ["ana", "bo"]);
+        std::time::Instant::now()
+    });
+    drop(rt);
+    assert!(exited(&mut child).success());
+    assert!(
+        stopping.elapsed() < std::time::Duration::from_secs(15),
+        "waited out drain_secs: {:?}",
+        stopping.elapsed()
+    );
+    let records = audit(&mut child);
+    assert!(
+        !records.iter().any(|r| r["outcome"] == "cancelled"),
+        "{records:?}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// What is still running when `drain_secs` ends is cancelled and audited
+/// with reason `shutdown`.
+#[test]
+fn sigterm_cancels_what_outlasts_the_drain() {
+    let dir = dir();
+    let (mut child, address, _) = start_draining(&dir, 1);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let query_id = rt.block_on(async {
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let kept = alice
+            .execute("select name from emp".into(), None)
+            .await
+            .unwrap();
+        String::from_utf8(kept.app_metadata.to_vec()).unwrap()
+    });
+    let started = std::time::Instant::now();
+    terminate(&child);
+    assert!(exited(&mut child).success());
+    assert!(started.elapsed() >= std::time::Duration::from_secs(1));
+    drop(rt);
+    let records = audit(&mut child);
+    let cancelled = records
+        .iter()
+        .find(|r| r["event"] == "statement" && r["outcome"] == "cancelled")
+        .unwrap_or_else(|| panic!("{records:?}"));
+    assert_eq!(cancelled["reason"], "shutdown");
+    assert_eq!(cancelled["query_id"], query_id.as_str());
+    assert_eq!(cancelled["principal"], "alice");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A gateway recording its statements in the catalog stack's engine
+/// database under instance `name`.
+fn recording(dir: &Path, name: &str) -> PathBuf {
+    let stack = nova_testkit::catalog_stack::CatalogStack::load();
+    let path = config(dir, "127.0.0.1:0", "dept = 'eng'");
+    let mut text: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    text["metrics_listen"] = "127.0.0.1:0".into();
+    text["drain_secs"] = 1.into();
+    text["coordinator"] =
+        serde_json::json!({"db": stack.engine_db_config(), "name": name, "heartbeat_secs": 1});
+    std::fs::write(&path, text.to_string()).unwrap();
+    path
+}
+
+/// The engine database as its schema owner, for checking records.
+async fn engine_db() -> tokio_postgres::Client {
+    let stack = nova_testkit::catalog_stack::CatalogStack::load();
+    let (client, connection) =
+        tokio_postgres::connect(&stack.engine_db_owner_config(), tokio_postgres::NoTls)
+            .await
+            .unwrap();
+    tokio::spawn(connection);
+    client
+}
+
+/// A gateway killed without a stop leaves its statements open; the next
+/// start of its name fences it, closes them (a read as `failed`, reason
+/// `gateway_restarted`, never replayed) and audits them. A start while an
+/// instance still runs fences that one, which then stops with an error.
+#[test]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+fn a_restart_closes_what_a_killed_gateway_left_open_and_fences_it() {
+    let dir = dir();
+    let name = format!("t-{}", &uuid::Uuid::now_v7().simple().to_string()[20..]);
+    let path = recording(&dir, &name);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let (mut first, address, before) = start_lines(&path);
+    assert!(
+        before
+            .iter()
+            .any(|l| l.starts_with("nova-gateway instance epoch ")),
+        "{before:?}"
+    );
+    let left_open = rt.block_on(async {
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel);
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let kept = alice
+            .execute("select name from emp".into(), None)
+            .await
+            .unwrap();
+        String::from_utf8(kept.app_metadata.to_vec()).unwrap()
+    });
+    first.kill().unwrap();
+    first.wait().unwrap();
+
+    let (mut second, _, before) = start_lines(&path);
+    let epoch_line = before
+        .iter()
+        .find(|l| l.starts_with("nova-gateway instance epoch "))
+        .unwrap_or_else(|| panic!("{before:?}"))
+        .clone();
+    assert!(epoch_line.ends_with(": 1 statement(s) earlier instances left open were closed"));
+    let (state, reason, epochs): (String, String, Vec<(i64, String)>) = rt.block_on(async {
+        let db = engine_db().await;
+        let r = db
+            .query_one(
+                "SELECT state, reason FROM nova_engine.gateway_queries
+                 WHERE query_id = $1::text::uuid",
+                &[&left_open],
+            )
+            .await
+            .unwrap();
+        let epochs = db
+            .query(
+                "SELECT epoch, state FROM nova_engine.gateway_instances
+                 WHERE name = $1 ORDER BY epoch",
+                &[&name],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect();
+        (r.get(0), r.get(1), epochs)
+    });
+    assert_eq!(
+        (state.as_str(), reason.as_str()),
+        ("failed", "gateway_restarted")
+    );
+    assert_eq!(epochs, [(1, "fenced".into()), (2, "running".into())]);
+
+    // A third start fences the running second one, which stops with an
+    // error within a few heartbeats.
+    let (mut third, _, _) = start_lines(&path);
+    let fenced = exited(&mut second);
+    assert!(!fenced.success());
+    let records = audit(&mut second);
+    let closed = records
+        .iter()
+        .find(|r| r["query_id"] == left_open.as_str())
+        .unwrap_or_else(|| panic!("{records:?}"));
+    assert_eq!(closed["outcome"], "failed");
+    assert_eq!(closed["reason"], "gateway_restarted");
+    assert_eq!(closed["principal"], "alice");
+
+    terminate(&third);
+    assert!(exited(&mut third).success());
+    let states: Vec<String> = rt.block_on(async {
+        let db = engine_db().await;
+        let states = db
+            .query(
+                "SELECT state FROM nova_engine.gateway_instances WHERE name = $1 ORDER BY epoch",
+                &[&name],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
+        db.execute(
+            "DELETE FROM nova_engine.gateway_instances WHERE name = $1",
+            &[&name],
+        )
+        .await
+        .unwrap();
+        states
+    });
+    assert_eq!(states, ["fenced", "fenced", "stopped"]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `CANCEL QUERY` by `accountadmin` of another user's statement is audited
+/// `cancelled` with reason `accountadmin`, and counted.
+#[test]
+fn accountadmin_cancel_query_is_audited() {
+    let dir = dir();
+    let path = config(&dir, "127.0.0.1:0", "dept = 'eng'");
+    let mut text: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    text["metrics_listen"] = "127.0.0.1:0".into();
+    text["users"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "name": "root", "salt": "0e0f", "password_sha256": password_hash("0e0f", "root-pw"),
+            "default_role": "accountadmin", "roles": ["accountadmin"]
+        }));
+    text["roles"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"name": "accountadmin", "grants": []}));
+    std::fs::write(&path, text.to_string()).unwrap();
+    let (mut child, address, before) = start_lines(&path);
+    let metrics = before
+        .iter()
+        .find_map(|l| l.strip_prefix("nova-gateway metrics on http://"))
+        .and_then(|l| l.strip_suffix("/metrics"))
+        .unwrap()
+        .to_owned();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let query_id = rt.block_on(async {
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut alice = FlightSqlServiceClient::new(channel.clone());
+        alice.handshake("alice", "alice-pw").await.unwrap();
+        let mut root = FlightSqlServiceClient::new(channel);
+        root.handshake("root", "root-pw").await.unwrap();
+        let kept = alice
+            .execute("select name from emp".into(), None)
+            .await
+            .unwrap();
+        let id = String::from_utf8(kept.app_metadata.to_vec()).unwrap();
+        assert_eq!(
+            query(&mut root, &format!("cancel query '{id}'")).await,
+            Ok(vec!["cancelled".into()])
+        );
+        id
+    });
+    let (_, body) = http_get(&metrics, "/metrics");
+    assert!(
+        body.lines()
+            .any(|l| l == "lakespace_gateway_statements_cancelled_total{reason=\"accountadmin\"} 1"),
+        "{body}"
+    );
+    drop(rt);
+    terminate(&child);
+    assert!(exited(&mut child).success());
+    let records = audit(&mut child);
+    let cancelled = records
+        .iter()
+        .find(|r| r["outcome"] == "cancelled")
+        .unwrap_or_else(|| panic!("{records:?}"));
+    assert_eq!(cancelled["query_id"], query_id.as_str());
+    assert_eq!(cancelled["principal"], "alice");
+    assert_eq!(cancelled["reason"], "accountadmin");
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -16,7 +16,9 @@ Identity rules from the root contract hold at this boundary:
 * every statement names exactly one active role (``execute`` refuses none);
 * credentials pass through and are never kept on the session or in results.
 
-StarRocks (``app.sql_frontend.engine.starrocks``) is the only implementation.
+StarRocks (``app.sql_frontend.engine.starrocks``) is the default
+implementation and Nova (``app.sql_frontend.engine.nova``) the other;
+``NOVA_ENGINE`` selects one per deployment (``selection.py``).
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ if TYPE_CHECKING:
     from app.modules.access_control.role_activation import RoleAssignments
     from app.modules.access_control.security_context import SecurityContext
     from app.modules.query.repository import QueryResult, RowSink
-    from app.sql_frontend.binding.models import BoundColumn
+    from app.sql_frontend.binding.models import BoundColumn, BoundTable
     from app.sql_frontend.capabilities.starrocks import EngineCapabilities
     from app.sql_frontend.context import ExecutionContext
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
@@ -100,6 +102,10 @@ class EngineSession(Protocol):
         """Make ``name`` the session's current database."""
         ...
 
+    def pin_to_client(self) -> None:
+        """Keep this engine session bound to a stateful client until it disconnects."""
+        ...
+
     def discard(self) -> None:
         """Close the session so it is never reused, for example after an unknown commit."""
         ...
@@ -157,6 +163,11 @@ class Engine(Protocol):
     @property
     def name(self) -> str: ...
 
+    @property
+    def signs_in_by_identity(self) -> bool:
+        """Whether a caller's session opens by identity assertion, without a password."""
+        ...
+
     def connect_as_caller(
         self,
         username: str,
@@ -189,6 +200,10 @@ class Engine(Protocol):
     def catalog(
         self, context: ExecutionContext, password: Callable[[], str]
     ) -> Any: ...
+
+    async def describe_table_projection(
+        self, table: BoundTable, columns: tuple[str, ...], context: ExecutionContext
+    ) -> tuple[BoundColumn, ...]: ...
 
     def output_schema(self, result: QueryResult) -> tuple[BoundColumn, ...]: ...
 

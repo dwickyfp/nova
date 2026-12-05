@@ -41,6 +41,8 @@
 //!   it. A record whose table UUID differs from the catalog's table is from
 //!   an earlier table of that name and is marked dropped first.
 
+mod dynamic;
+mod transactions;
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -72,23 +74,28 @@ use nova_iceberg_write::policy::{SafetyFloors, Strategy};
 use nova_iceberg_write::rest::RestCommitPort;
 use nova_iceberg_write::scheduler::MaintenanceScheduler;
 use nova_iceberg_write::txn::Coordinator;
+use nova_iceberg_write::values::{DECLARED_TYPES, Declared, DeclaredTypes, declared_property};
 use nova_policy::ownership::{CreateOwnership, OwnershipStore, PENDING_WARNING, grant_on_create};
 use nova_sql::error::{ErrorCode, NovaError, Result as NovaResult};
 use nova_sql::plan::ddl::{
     Created, NewColumn, NewSchema, NewTable, ObjectInfo, Partition, PropertyChanges, RecordKind,
     TableChange, TableDdl,
 };
-use nova_sql::plan::dml::{InsertColumn, TableWrite};
+use nova_sql::plan::dml::{InsertColumn, MergeOutcome, TableWrite};
 use nova_sql::plan::engine_error;
 use nova_sql::plan::maintenance::{
     HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy, TableMaintenance,
 };
-use nova_sql::plan::streams::{NewStream, StreamDefinition, StreamMode, StreamStatus};
+use nova_sql::plan::merge::{BoundMerge, MatchedAction, MergeBase, MergeTarget};
+use nova_sql::plan::streams::{
+    ConsumedStream, NewStream, StreamDefinition, StreamMode, StreamRows, StreamStatus,
+};
 use nova_sql::plan::travel::{TimeTravel, TravelPoint};
 use nova_sql::plan::views::{NewView, ViewColumn, ViewDefinition};
 use nova_sql::types::NovaType;
 
 use crate::config::DatabaseConfig;
+use crate::consume;
 use crate::objects::{
     self as nova_objects, Change, Kind, NewKind, NewObject, ObjectCatalog, ObjectName,
 };
@@ -365,11 +372,49 @@ impl IcebergSource {
         Ok(object.is_some_and(|o| o.kind == nova_objects::Kind::Table))
     }
 
+    /// Governance binds policies to field IDs even when the table has no readable snapshot yet.
+    pub(crate) async fn policy_schema(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> Result<Option<SchemaRef>> {
+        let Some(table) = self.load(namespace, name).await? else {
+            return Ok(None);
+        };
+        iceberg::arrow::schema_to_arrow_schema(table.metadata().current_schema())
+            .map(|schema| Some(Arc::new(schema)))
+            .map_err(|_| nova(unavailable("read the policy binding schema")))
+    }
+
     /// The table `namespace.name` as it is now; `None` if it does not exist.
-    async fn open(self: &Arc<Self>, namespace: &str, name: &str) -> Result<Option<IcebergTable>> {
+    async fn open(
+        self: &Arc<Self>,
+        namespace: &str,
+        name: &str,
+    ) -> Result<Option<Arc<dyn TableProvider>>> {
         let Some(loaded) = self.load(namespace, name).await? else {
             return Ok(None);
         };
+        if let Some(id) = loaded
+            .metadata()
+            .properties()
+            .get(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+        {
+            return self
+                .published(namespace, name, &loaded, id)
+                .await
+                .map(Some)
+                .map_err(nova);
+        }
+        if let Some(w) = &self.writer
+            && w.objects
+                .get(&ObjectName::new(&self.database, namespace, name))
+                .await
+                .map_err(nova)?
+                .is_some_and(|o| o.kind == Kind::DynamicTable)
+        {
+            return Err(nova(crate::dynamic_refresh::unverifiable()));
+        }
         let location = loaded
             .metadata_location()
             .ok_or_else(|| nova(unavailable("give the table's metadata")))?
@@ -381,13 +426,13 @@ impl IcebergSource {
             .await?;
         let schema = probe.schema();
         self.readable.see(&full, &schema);
-        Ok(Some(IcebergTable {
+        Ok(Some(Arc::new(IcebergTable {
             source: self.clone(),
             ident,
             full,
             schema,
             probe,
-        }))
+        })))
     }
 
     /// Loads the table `namespace.name` from the catalog; `None` if it does
@@ -441,6 +486,13 @@ impl IcebergSource {
             }
             tries += 1;
             match self.load(namespace, name).await? {
+                Some(t)
+                    if t.metadata()
+                        .properties()
+                        .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT) =>
+                {
+                    return Err(nova(crate::dynamic_refresh::unverifiable()));
+                }
                 Some(t) if t.metadata_location().is_some_and(|l| l != location) => {
                     location = t.metadata_location().unwrap_or_default().to_owned();
                 }
@@ -465,6 +517,13 @@ impl IcebergSource {
                 format!("table {}.{ident} no longer exists", self.database),
             ))
         })?;
+        if loaded
+            .metadata()
+            .properties()
+            .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+        {
+            return Err(nova(crate::dynamic_refresh::unverifiable()));
+        }
         let location = loaded
             .metadata_location()
             .ok_or_else(|| nova(unavailable("give the table's metadata")))?
@@ -547,11 +606,7 @@ impl SchemaProvider for IcebergSchema {
     }
 
     async fn table(&self, name: &str) -> Result<Option<Arc<dyn TableProvider>>> {
-        Ok(self
-            .source
-            .open(&self.namespace, name)
-            .await?
-            .map(|t| Arc::new(t) as Arc<dyn TableProvider>))
+        self.source.open(&self.namespace, name).await
     }
 
     fn table_exist(&self, name: &str) -> bool {
@@ -575,6 +630,32 @@ pub struct IcebergTable {
     schema: SchemaRef,
     /// Answers filter pushdown, which depends only on the columns.
     probe: NovaIcebergTableProvider,
+}
+
+/// Freezes a scan to the binding just authorized and read for this statement.
+pub(crate) fn pin_for_result(
+    provider: Arc<dyn TableProvider>,
+    partitions: usize,
+) -> Option<Arc<dyn TableProvider>> {
+    pin_iceberg_provider(provider, partitions)
+        .map(|table| Arc::new(table) as Arc<dyn TableProvider>)
+}
+
+pub(crate) fn pin_iceberg_provider(
+    provider: Arc<dyn TableProvider>,
+    partitions: usize,
+) -> Option<NovaIcebergTableProvider> {
+    let pinned = if let Some(t) = provider.downcast_ref::<IcebergTable>() {
+        &t.probe
+    } else {
+        provider.downcast_ref::<NovaIcebergTableProvider>()?
+    };
+    let mut binding = pinned.binding().clone();
+    binding.target_partitions = u32::try_from(partitions).ok()?;
+    Some(NovaIcebergTableProvider::from_binding(
+        binding,
+        pinned.schema(),
+    ))
 }
 
 impl fmt::Debug for IcebergTable {
@@ -633,7 +714,7 @@ impl TableProvider for IcebergTable {
 /// still be in it, and an instant picks the last snapshot-log entry at or
 /// before it (strictly before it for `BEFORE`). `BEFORE (SNAPSHOT => n)`
 /// reads `n`'s parent. A point the metadata no longer holds is
-/// `NOVA_SNAPSHOT_EXPIRED`: a newer snapshot is never read instead. Other
+/// `LAKESPACE_SNAPSHOT_EXPIRED`: a newer snapshot is never read instead. Other
 /// tables have no history.
 #[derive(Debug, Default)]
 pub struct IcebergHistory;
@@ -654,8 +735,30 @@ impl TimeTravel for IcebergHistory {
                 format!("table {table} has no history to travel in"),
             ));
         };
-        iceberg.at(point, before).await
+        iceberg.at(point, before, None).await
     }
+
+    async fn changes(
+        &self,
+        table: &TableReference,
+        provider: Arc<dyn TableProvider>,
+        start: TravelPoint,
+        end: Option<TravelPoint>,
+        append_only: bool,
+    ) -> NovaResult<Arc<dyn TableProvider>> {
+        let any: &dyn Any = provider.as_ref();
+        let Some(iceberg) = any.downcast_ref::<IcebergTable>() else {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("table {table} has no changes to read"),
+            ));
+        };
+        iceberg.changes(start, end, append_only).await
+    }
+}
+
+pub(crate) fn recorded_table(provider: &dyn TableProvider) -> NovaResult<&IcebergTable> {
+    provider.downcast_ref::<IcebergTable>().ok_or_else(expired)
 }
 
 fn expired() -> NovaError {
@@ -702,8 +805,89 @@ fn snapshot_at(
 }
 
 impl IcebergTable {
+    pub(crate) fn schema_id(&self) -> i32 {
+        self.probe.binding().schema_id
+    }
+
+    pub(crate) fn table_uuid(&self) -> &str {
+        &self.probe.binding().table_uuid
+    }
+
+    pub(crate) async fn at_recorded(
+        &self,
+        snapshot: &crate::query_history::Snapshot,
+        before: bool,
+    ) -> NovaResult<Arc<dyn TableProvider>> {
+        self.at(
+            TravelPoint::Snapshot(snapshot.id),
+            before,
+            Some((self.table_uuid(), snapshot.transaction.as_deref())),
+        )
+        .await
+    }
+
+    /// The changes after the snapshot current at `start` through the one
+    /// current at `end` (default: the current snapshot), read from the
+    /// table's change records as a stream reads them (grammar/query.md
+    /// §2.1). Commits before change tracking began have no records, so a
+    /// range over them fails rather than miss a change.
+    async fn changes(
+        &self,
+        start: TravelPoint,
+        end: Option<TravelPoint>,
+        append_only: bool,
+    ) -> NovaResult<Arc<dyn TableProvider>> {
+        let ident = TableIdent::from_strs(self.ident.split('.'))
+            .map_err(|_| NovaError::new(ErrorCode::ObjectNotFound, "no such table"))?;
+        let table = self.source.load_for_read(&ident).await?;
+        let md = table.metadata();
+        if md
+            .properties()
+            .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+        {
+            return Err(crate::dynamic_refresh::unverifiable());
+        }
+        if !changes::tracked(md) {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("table {} does not track its changes", self.full),
+            )
+            .with_hint("create a stream on the table; CHANGES reads the changes made after that"));
+        }
+        let from = snapshot_at(md, start, false)?;
+        let to = match end {
+            Some(point) => snapshot_at(md, point, false)?,
+            None => md.current_snapshot_id().ok_or_else(expired)?,
+        };
+        let sequence = |id: i64| md.snapshot_by_id(id).map(|s| s.sequence_number());
+        if sequence(to) < sequence(from) {
+            return Err(NovaError::new(
+                ErrorCode::SyntaxError,
+                "the END point of CHANGES is before its AT point",
+            )
+            .with_hint("give END a point at or after AT"));
+        }
+        let mode = if append_only {
+            changes::ChangeMode::AppendOnly
+        } else {
+            changes::ChangeMode::All
+        };
+        let events = changes::read_changes(&table, Some(from), Some(to), mode)
+            .await
+            .map_err(|e| changes_failed(&self.full, &e))?;
+        let schema = events.schema();
+        let rows = datafusion::datasource::MemTable::try_new(schema, vec![vec![events]])
+            .map_err(engine_error)?;
+        Ok(Arc::new(rows))
+    }
+
     /// The table as of `point`, pinned to that snapshot.
-    async fn at(&self, point: TravelPoint, before: bool) -> NovaResult<Arc<dyn TableProvider>> {
+    async fn at(
+        &self,
+        point: TravelPoint,
+        before: bool,
+        proof: Option<(&str, Option<&str>)>,
+    ) -> NovaResult<Arc<dyn TableProvider>> {
         let ident = TableIdent::from_strs(self.ident.split('.'))
             .map_err(|_| NovaError::new(ErrorCode::ObjectNotFound, "no such table"))?;
         let loaded = self
@@ -718,7 +902,34 @@ impl IcebergTable {
                     "the table's history cannot be read from the catalog",
                 )
             })?;
-        let snapshot = snapshot_at(loaded.metadata(), point, before)?;
+        let md = loaded.metadata();
+        if md
+            .properties()
+            .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+        {
+            return Err(crate::dynamic_refresh::unverifiable());
+        }
+        if let Some((table_uuid, transaction)) = proof {
+            if md.uuid().to_string() != table_uuid {
+                return Err(expired());
+            }
+            if let Some(txn) = transaction {
+                let TravelPoint::Snapshot(id) = point else {
+                    return Err(expired());
+                };
+                let snapshot = md.snapshot_by_id(id).ok_or_else(expired)?;
+                if snapshot
+                    .summary()
+                    .additional_properties
+                    .get(nova_iceberg_write::producer::TXN_PROPERTY)
+                    .map(String::as_str)
+                    != Some(txn)
+                {
+                    return Err(expired());
+                }
+            }
+        }
+        let snapshot = snapshot_at(md, point, before)?;
         let location = loaded
             .metadata_location()
             .ok_or_else(|| NovaError::new(ErrorCode::StorageUnavailable, "no table metadata"))?;
@@ -749,6 +960,37 @@ pub struct IcebergDdl {
 impl IcebergDdl {
     pub fn new(sources: BTreeMap<String, Arc<IcebergSource>>) -> Self {
         IcebergDdl { sources }
+    }
+
+    async fn bound_task(
+        &self,
+        task: &TableReference,
+        id: &str,
+    ) -> NovaResult<nova_objects::Object> {
+        let (writer, _) = self.writer(task)?;
+        writer
+            .objects
+            .get(&object_name(task))
+            .await?
+            .filter(|o| o.kind == Kind::Task && o.id == id)
+            .ok_or_else(|| {
+                NovaError::new(
+                    ErrorCode::ObjectNotFound,
+                    format!("task {task} does not exist"),
+                )
+            })
+    }
+
+    pub(crate) fn task_catalogs(&self) -> Vec<(String, Arc<ObjectCatalog>)> {
+        self.sources
+            .iter()
+            .filter_map(|(name, source)| {
+                source
+                    .writer
+                    .as_ref()
+                    .map(|w| (name.clone(), w.objects.clone()))
+            })
+            .collect()
     }
 
     fn database_writer(&self, database: &str) -> NovaResult<&Writer> {
@@ -1087,6 +1329,29 @@ impl TableMaintenance for IcebergMaintenance {
         }
         Ok(rows)
     }
+
+    async fn partition_columns(&self, table: &TableReference) -> NovaResult<Vec<String>> {
+        let (m, _, ident) = self.service(table)?;
+        let loaded = m
+            .coordinator
+            .load(&ident)
+            .await
+            .map_err(|e| match e.kind() {
+                ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound => not_found(table),
+                _ => maintenance_failed(table, "reading the table"),
+            })?;
+        let metadata = loaded.metadata();
+        let schema = metadata.current_schema();
+        let mut columns: Vec<String> = metadata
+            .default_partition_spec()
+            .fields()
+            .iter()
+            .filter_map(|f| schema.field_by_id(f.source_id).map(|c| c.name.clone()))
+            .collect();
+        columns.sort();
+        columns.dedup();
+        Ok(columns)
+    }
 }
 
 fn not_found(table: &TableReference) -> NovaError {
@@ -1137,6 +1402,15 @@ async fn record(
         Err(_) => return Err(unavailable("load the table")),
     };
     let metadata = loaded.metadata();
+    if metadata
+        .properties()
+        .contains_key(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+    {
+        return Err(NovaError::new(
+            ErrorCode::FeatureUnsupported,
+            "dynamic tables are read-only for table DML and DDL",
+        ));
+    }
     let uuid = metadata.uuid().to_string();
     let name = object_name(table);
     for _ in 0..2 {
@@ -1206,24 +1480,40 @@ fn retention(days: Option<u32>) -> Option<i32> {
     days.and_then(|d| i32::try_from(d).ok())
 }
 
-/// The Iceberg type of a Nova type; nested fields get ids from `next`.
-fn iceberg_type(t: &NovaType, next: &mut i32) -> NovaResult<Type> {
+/// Records the declared type of field `id` when Iceberg stores `t` in a
+/// wider type: `SMALLINT` as `int`, `VARCHAR(n)` as `string`. The writer
+/// enforces it on every write ([`nova_iceberg_write::values`]).
+fn declare(t: &NovaType, id: i32, declared: &mut DeclaredTypes) -> NovaResult<()> {
+    match t {
+        NovaType::SmallInt => {
+            declared.insert(id, Declared::SmallInt);
+        }
+        NovaType::Varchar(Some(n)) => {
+            let n = u32::try_from(*n).map_err(|_| {
+                NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    format!("VARCHAR({n}) is longer than a column holds"),
+                )
+                .with_hint("use VARCHAR without a length")
+            })?;
+            declared.insert(id, Declared::Varchar(n));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The Iceberg type of a Nova type; nested fields get ids from `next`, and
+/// their declared types go to `declared`.
+fn iceberg_type(t: &NovaType, next: &mut i32, declared: &mut DeclaredTypes) -> NovaResult<Type> {
     let mut id = || {
         *next += 1;
         *next
     };
     Ok(Type::Primitive(match t {
         NovaType::Boolean => PrimitiveType::Boolean,
-        NovaType::SmallInt | NovaType::Int => {
-            if matches!(t, NovaType::SmallInt) {
-                return Err(NovaError::new(
-                    ErrorCode::FeatureUnsupported,
-                    "a SMALLINT column is not served yet",
-                )
-                .with_hint("use INT; the table format has no 16-bit integer"));
-            }
-            PrimitiveType::Int
-        }
+        // Iceberg has no 16-bit integer; the declared type keeps the range.
+        NovaType::SmallInt | NovaType::Int => PrimitiveType::Int,
         NovaType::BigInt => PrimitiveType::Long,
         NovaType::Decimal { precision, scale } => PrimitiveType::Decimal {
             precision: u32::from(*precision),
@@ -1242,15 +1532,18 @@ fn iceberg_type(t: &NovaType, next: &mut i32) -> NovaResult<Type> {
         NovaType::Uuid => PrimitiveType::Uuid,
         NovaType::Array(item) => {
             let element = id();
-            let ty = iceberg_type(item, next)?;
+            declare(item, element, declared)?;
+            let ty = iceberg_type(item, next, declared)?;
             return Ok(Type::List(ListType::new(
                 NestedField::list_element(element, ty, false).into(),
             )));
         }
         NovaType::Map(k, v) => {
             let (key, value) = (id(), id());
-            let kt = iceberg_type(k, next)?;
-            let vt = iceberg_type(v, next)?;
+            declare(k, key, declared)?;
+            declare(v, value, declared)?;
+            let kt = iceberg_type(k, next, declared)?;
+            let vt = iceberg_type(v, next, declared)?;
             return Ok(Type::Map(MapType::new(
                 NestedField::map_key_element(key, kt).into(),
                 NestedField::map_value_element(value, vt, false).into(),
@@ -1260,7 +1553,8 @@ fn iceberg_type(t: &NovaType, next: &mut i32) -> NovaResult<Type> {
             let ids: Vec<i32> = fields.iter().map(|_| id()).collect();
             let mut out: Vec<NestedFieldRef> = vec![];
             for (f, fid) in fields.iter().zip(ids) {
-                let ty = iceberg_type(&f.data_type, next)?;
+                declare(&f.data_type, fid, declared)?;
+                let ty = iceberg_type(&f.data_type, next, declared)?;
                 out.push(NestedField::optional(fid, f.name.value.clone(), ty).into());
             }
             return Ok(Type::Struct(StructType::new(out)));
@@ -1274,22 +1568,36 @@ fn iceberg_type(t: &NovaType, next: &mut i32) -> NovaResult<Type> {
     }))
 }
 
-fn iceberg_schema(columns: &[NewColumn]) -> NovaResult<Schema> {
+/// The Iceberg schema `CREATE TABLE` gives `columns`: top-level fields take
+/// IDs 1..n in order and nested fields follow. The table migration verifier
+/// (`nova-migrate`) checks a migrated table against it.
+pub fn iceberg_schema(columns: &[NewColumn]) -> NovaResult<Schema> {
+    iceberg_schema_declared(columns).map(|(schema, _)| schema)
+}
+
+/// [`iceberg_schema`] with the declared types of its fields, which
+/// `CREATE TABLE` keeps in the table property
+/// [`nova_iceberg_write::values::DECLARED_TYPES`].
+pub fn iceberg_schema_declared(columns: &[NewColumn]) -> NovaResult<(Schema, DeclaredTypes)> {
     // Top-level fields take ids 1..n; nested fields follow.
     let mut next = columns.len() as i32;
+    let mut declared = DeclaredTypes::new();
     let mut fields: Vec<NestedFieldRef> = vec![];
     for (i, c) in columns.iter().enumerate() {
-        let ty = iceberg_type(&c.data_type, &mut next)?;
-        let mut f = NestedField::new(i as i32 + 1, c.name.clone(), ty, !c.nullable);
+        let id = i as i32 + 1;
+        declare(&c.data_type, id, &mut declared)?;
+        let ty = iceberg_type(&c.data_type, &mut next, &mut declared)?;
+        let mut f = NestedField::new(id, c.name.clone(), ty, !c.nullable);
         if let Some(doc) = &c.comment {
             f = f.with_doc(doc);
         }
         fields.push(f.into());
     }
-    Schema::builder()
+    let schema = Schema::builder()
         .with_fields(fields)
         .build()
-        .map_err(|_| NovaError::new(ErrorCode::SyntaxError, "the table's columns are not valid"))
+        .map_err(|_| NovaError::new(ErrorCode::SyntaxError, "the table's columns are not valid"))?;
+    Ok((schema, declared))
 }
 
 fn partition_spec(schema: &Schema, partition_by: &[Partition]) -> NovaResult<PartitionSpec> {
@@ -1324,13 +1632,50 @@ fn partition_spec(schema: &Schema, partition_by: &[Partition]) -> NovaResult<Par
 
 /// The primitive Iceberg type an added or retyped column takes.
 fn primitive(t: &NovaType) -> NovaResult<PrimitiveType> {
-    match iceberg_type(t, &mut 0)? {
+    match iceberg_type(t, &mut 0, &mut DeclaredTypes::new())? {
         Type::Primitive(p) => Ok(p),
         _ => Err(NovaError::new(
             ErrorCode::FeatureUnsupported,
             "adding a nested column is not served yet",
         )),
     }
+}
+
+/// The column `column`'s default `value` (already of the column's type) as
+/// an Iceberg literal of `ty`.
+fn literal(
+    column: &str,
+    value: &datafusion::common::ScalarValue,
+    ty: &PrimitiveType,
+) -> NovaResult<iceberg::spec::Literal> {
+    use datafusion::common::ScalarValue as V;
+    use iceberg::spec::{Literal, PrimitiveLiteral};
+    let literal = match (value, ty) {
+        (V::Boolean(Some(b)), _) => Literal::bool(*b),
+        (V::Int32(Some(n)), _) => Literal::int(*n),
+        (V::Int64(Some(n)), _) => Literal::long(*n),
+        (V::Float32(Some(n)), _) => Literal::float(*n),
+        (V::Float64(Some(n)), _) => Literal::double(*n),
+        (V::Decimal128(Some(n), _, _), _) => Literal::decimal(*n),
+        (V::Utf8(Some(t)) | V::LargeUtf8(Some(t)) | V::Utf8View(Some(t)), _) => Literal::string(t),
+        (V::Binary(Some(b)) | V::LargeBinary(Some(b)) | V::BinaryView(Some(b)), _) => {
+            Literal::binary(b.iter().copied())
+        }
+        (V::Date32(Some(d)), _) => Literal::date(*d),
+        (V::Time64Microsecond(Some(t)), _) => Literal::time(*t),
+        (V::TimestampMicrosecond(Some(t), _), PrimitiveType::Timestamptz) => {
+            Literal::timestamptz(*t)
+        }
+        (V::TimestampMicrosecond(Some(t), _), _) => Literal::timestamp(*t),
+        (V::TimestampNanosecond(Some(t), _), _) => Literal::Primitive(PrimitiveLiteral::Long(*t)),
+        _ => {
+            return Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("a DEFAULT for column {column} of type {ty} is not served yet"),
+            ));
+        }
+    };
+    Ok(literal)
 }
 
 /// A new table `definition` named `name` in `ident`'s namespace, at a
@@ -1343,9 +1688,12 @@ fn creation(
     name: &str,
     definition: &NewTable,
 ) -> NovaResult<TableCreation> {
-    let schema = iceberg_schema(&definition.columns)?;
+    let (schema, declared) = iceberg_schema_declared(&definition.columns)?;
     let spec = partition_spec(&schema, &definition.partition_by)?;
     let mut properties = vec![("format-version".to_owned(), "3".to_owned())];
+    if let Some(declared) = declared_property(&declared) {
+        properties.push((DECLARED_TYPES.to_owned(), declared));
+    }
     if let Some(owner) = &definition.owner_role {
         properties.push((OWNER_PROPERTY.to_owned(), owner.clone()));
     }
@@ -1373,12 +1721,111 @@ fn creation(
 
 #[async_trait]
 impl TableDdl for IcebergDdl {
+    async fn dynamic_status(
+        &self,
+        database: &str,
+        name: Option<&TableReference>,
+    ) -> NovaResult<Vec<nova_sql::plan::dynamic::DynamicStatus>> {
+        match self.sources.get(database).and_then(|s| s.writer.as_ref()) {
+            Some(w) => {
+                w.objects
+                    .dynamic_status(database, name.map(object_name).as_ref())
+                    .await
+            }
+            None => Ok(vec![]),
+        }
+    }
+
+    async fn change_dynamic(
+        &self,
+        name: &TableReference,
+        id: &str,
+        change: nova_sql::plan::dynamic::DynamicChange,
+        actor: &str,
+        revision: &str,
+    ) -> NovaResult<()> {
+        use nova_sql::plan::dynamic::DynamicChange;
+        let (writer, ident) = self.writer(name)?;
+        let o = writer
+            .objects
+            .get(&object_name(name))
+            .await?
+            .filter(|o| o.id == id && o.kind == Kind::DynamicTable)
+            .ok_or_else(|| not_found(name))?;
+        match change {
+            DynamicChange::Refresh => {
+                writer
+                    .objects
+                    .request_refresh(&o, Some(actor), "manual", revision)
+                    .await?;
+            }
+            DynamicChange::Suspend(pause) => writer.objects.suspend_dynamic(&o, pause).await?,
+            DynamicChange::Drop => {
+                let uuid = writer.objects.reserve_dynamic_drop(&o).await?;
+                match writer.catalog.load_table(&ident).await {
+                    Ok(t)
+                        if t.metadata()
+                            .properties()
+                            .get(nova_iceberg_write::producer::DYNAMIC_OBJECT)
+                            == Some(&o.id)
+                            && uuid
+                                .as_ref()
+                                .is_none_or(|u| *u == t.metadata().uuid().to_string()) =>
+                    {
+                        writer
+                            .catalog
+                            .drop_table(&ident)
+                            .await
+                            .map_err(|_| unavailable("drop the verified dynamic table"))?;
+                    }
+                    // A conflicting external table may already own a name the
+                    // reservation never attached. Only retire the reservation.
+                    Ok(_) if uuid.is_none() => {}
+                    Ok(_) => return Err(crate::dynamic_refresh::unverifiable()),
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound
+                        ) => {}
+                    Err(_) => {
+                        return Err(unavailable("verify the dynamic table before dropping it"));
+                    }
+                }
+                writer
+                    .objects
+                    .drop_object(&o.id, o.revision, false, None)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+    async fn create_dynamic(
+        &self,
+        target: &TableReference,
+        session: &nova_sql::plan::NovaSession,
+        new: nova_sql::plan::dynamic::DynamicDefinition,
+        if_absent: bool,
+    ) -> NovaResult<()> {
+        self.reserve_dynamic(target, session, new, if_absent).await
+    }
+
     async fn create_table(
         &self,
         table: &TableReference,
         definition: &NewTable,
     ) -> NovaResult<Created> {
         let (writer, ident) = self.writer(table)?;
+        if writer
+            .objects
+            .get(&object_name(table))
+            .await?
+            .is_some_and(|o| o.kind != Kind::Table)
+        {
+            return Err(NovaError::new(
+                ErrorCode::ObjectExists,
+                format!("{table} is reserved by another object"),
+            ));
+        }
         let creation = creation(writer, &ident, ident.name(), definition)?;
         match writer
             .catalog
@@ -1401,7 +1848,7 @@ impl TableDdl for IcebergDdl {
                     // the catalog no longer has: retire it and record again.
                     Err(e) if e.code == ErrorCode::ObjectExists => {
                         match writer.objects.get(&new.name).await {
-                            Ok(Some(stale)) => match writer
+                            Ok(Some(stale)) if stale.kind == Kind::Table => match writer
                                 .objects
                                 .drop_object(&stale.id, stale.revision, false, None)
                                 .await
@@ -1409,6 +1856,7 @@ impl TableDdl for IcebergDdl {
                                 Ok(_) => writer.objects.create(&new).await,
                                 Err(e) => Err(e),
                             },
+                            Ok(Some(_)) => Err(e),
                             Ok(None) => writer.objects.create(&new).await,
                             Err(e) => Err(e),
                         }
@@ -1583,11 +2031,23 @@ impl TableDdl for IcebergDdl {
             Err(_) => return Err(unavailable("load the table")),
         }
         let change = match change {
-            TableChange::AddColumn(c) => SchemaChange::AddColumn {
-                name: c.name.clone(),
-                ty: primitive(&c.data_type)?,
-                doc: c.comment.clone(),
-            },
+            TableChange::AddColumn(c) => {
+                let ty = primitive(&c.data_type)?;
+                let default = c
+                    .default
+                    .as_ref()
+                    .map(|v| literal(&c.name, v, &ty))
+                    .transpose()?;
+                let mut declared = DeclaredTypes::new();
+                declare(&c.data_type, 0, &mut declared)?;
+                SchemaChange::AddColumn {
+                    name: c.name.clone(),
+                    ty,
+                    doc: c.comment.clone(),
+                    default,
+                    declared: declared.remove(&0),
+                }
+            }
             TableChange::DropColumn(name) => SchemaChange::DropColumn { name: name.clone() },
             TableChange::RenameColumn { from, to } => SchemaChange::RenameColumn {
                 from: from.clone(),
@@ -2101,6 +2561,8 @@ impl TableDdl for IcebergDdl {
                     Kind::View => RecordKind::View,
                     Kind::Schema => RecordKind::Schema,
                     Kind::Stream => RecordKind::Stream,
+                    Kind::Task => RecordKind::Task,
+                    Kind::DynamicTable => RecordKind::DynamicTable,
                 },
                 schema: o.name.schema,
                 name: o.name.name,
@@ -2229,6 +2691,102 @@ impl TableDdl for IcebergDdl {
         Ok(())
     }
 
+    async fn create_task(
+        &self,
+        task: &TableReference,
+        new: &nova_sql::plan::tasks::NewTask,
+        replace: Option<&str>,
+    ) -> NovaResult<()> {
+        let (writer, ident) = self.writer(task)?;
+        if !writer
+            .catalog
+            .namespace_exists(ident.namespace())
+            .await
+            .map_err(|_| unavailable("read the schema"))?
+        {
+            return Err(not_found(task));
+        }
+        if writer
+            .catalog
+            .table_exists(&ident)
+            .await
+            .map_err(|_| unavailable("check the task name"))?
+        {
+            return Err(NovaError::new(
+                ErrorCode::ObjectExists,
+                format!("{task} already exists"),
+            ));
+        }
+        let object = NewObject {
+            name: object_name(task),
+            kind: NewKind::Task(Box::new(new.clone())),
+            owner_role: Some(new.run_role.clone()),
+            comment: new.comment.clone(),
+            retention_days: None,
+            created_at: None,
+        };
+        let recorded = match replace {
+            Some(id) => {
+                let old = self.bound_task(task, id).await?;
+                writer.objects.replace_task(&old, new).await?
+            }
+            None => writer.objects.create(&object).await?,
+        };
+        writer
+            .grant_on_create(&recorded.id, recorded.owner_role.as_deref())
+            .await;
+        Ok(())
+    }
+
+    async fn task_status(
+        &self,
+        database: &str,
+        task: Option<&TableReference>,
+    ) -> NovaResult<Vec<nova_sql::plan::tasks::TaskStatus>> {
+        match self.sources.get(database).and_then(|s| s.writer.as_ref()) {
+            Some(w) => {
+                w.objects
+                    .task_status(database, task.map(object_name).as_ref())
+                    .await
+            }
+            None => Ok(vec![]),
+        }
+    }
+
+    async fn alter_task(
+        &self,
+        task: &TableReference,
+        id: &str,
+        change: &nova_sql::plan::tasks::TaskChange,
+    ) -> NovaResult<()> {
+        let (writer, _) = self.writer(task)?;
+        writer
+            .objects
+            .alter_task(&self.bound_task(task, id).await?, change)
+            .await
+    }
+
+    async fn drop_task(&self, task: &TableReference, id: &str) -> NovaResult<()> {
+        let (writer, _) = self.writer(task)?;
+        writer
+            .objects
+            .drop_task(&self.bound_task(task, id).await?)
+            .await
+    }
+
+    async fn execute_task(
+        &self,
+        task: &TableReference,
+        id: &str,
+        actor: &str,
+    ) -> NovaResult<String> {
+        let (writer, _) = self.writer(task)?;
+        writer
+            .objects
+            .execute_task(&self.bound_task(task, id).await?, actor)
+            .await
+    }
+
     async fn stream(&self, name: &TableReference) -> NovaResult<Option<StreamDefinition>> {
         let (Some(database), Some(_)) = (name.catalog(), name.schema()) else {
             return Ok(None);
@@ -2248,7 +2806,7 @@ impl TableDdl for IcebergDdl {
         Ok(Some(definition(writer, name.clone(), &s).await?))
     }
 
-    async fn stream_rows(&self, stream: &StreamDefinition) -> NovaResult<Arc<dyn TableProvider>> {
+    async fn stream_rows(&self, stream: &StreamDefinition) -> NovaResult<StreamRows> {
         let Some(source) = &stream.source else {
             return Err(stream_stale(&stream.name, "its source table was dropped"));
         };
@@ -2277,7 +2835,10 @@ impl TableDdl for IcebergDdl {
             StreamMode::All => changes::ChangeMode::All,
             StreamMode::AppendOnly => changes::ChangeMode::AppendOnly,
         };
-        let events = changes::read_changes(&table, stream.offset, None, mode)
+        // The range is fixed here: a consuming statement moves the offset
+        // to `through`, whatever commits after this read.
+        let through = table.metadata().current_snapshot_id().or(stream.offset);
+        let events = changes::read_changes(&table, stream.offset, through, mode)
             .await
             .map_err(|e| change_error(&stream.name, &e))?;
         let mut batches = vec![];
@@ -2294,7 +2855,10 @@ impl TableDdl for IcebergDdl {
         batches.push(events);
         let table = datafusion::datasource::MemTable::try_new(schema, vec![batches])
             .map_err(engine_error)?;
-        Ok(Arc::new(table))
+        Ok(StreamRows {
+            rows: Arc::new(table),
+            through,
+        })
     }
 
     async fn stream_status(
@@ -2444,7 +3008,7 @@ fn event_reason(text: &str) -> String {
     "its change history cannot be read".to_owned()
 }
 
-/// A change-reader error as Nova reports it: `NOVA_STREAM_STALE` when the
+/// A change-reader error as Nova reports it: `LAKESPACE_STREAM_STALE` when the
 /// history is gone or cannot be verified, unavailable otherwise.
 fn change_error(stream: &TableReference, e: &iceberg::Error) -> NovaError {
     let text = e.to_string();
@@ -2463,6 +3027,34 @@ fn change_error(stream: &TableReference, e: &iceberg::Error) -> NovaError {
         )
     } else {
         unavailable("read the stream's changes")
+    }
+}
+
+/// A change range the table's history cannot serve: expired history is
+/// `LAKESPACE_SNAPSHOT_EXPIRED`; changes it cannot verify (commits before change
+/// tracking, or another engine's rewrite) are refused, never skipped.
+fn changes_failed(table: &str, e: &iceberg::Error) -> NovaError {
+    let text = e.to_string();
+    if text.contains(changes::STREAM_STALE) {
+        NovaError::new(
+            ErrorCode::SnapshotExpired,
+            format!(
+                "the history of table {table} in that range expired ({})",
+                event_reason(&text)
+            ),
+        )
+        .with_hint("read changes from a later point, within the table's retention")
+    } else if text.contains(changes::BROKEN_SOURCE) {
+        NovaError::new(
+            ErrorCode::FeatureUnsupported,
+            format!(
+                "the changes of table {table} in that range cannot be verified ({})",
+                event_reason(&text)
+            ),
+        )
+        .with_hint("read changes from a point after change tracking began")
+    } else {
+        unavailable("read the table's changes")
     }
 }
 
@@ -2492,6 +3084,7 @@ async fn definition(
         },
         initial_rows: s.initial_rows,
         offset: s.offset_snapshot_id,
+        revision: s.revision,
     })
 }
 
@@ -2611,12 +3204,38 @@ impl IcebergSource {
 /// Rows an `INSERT` buffers before it writes them as data files.
 const INSERT_BUFFER_BYTES: usize = 64 << 20;
 
-/// A failed write: a commit whose outcome is unknown says so; a conflict
-/// the coordinator could not resolve is retryable; anything else is the
-/// store being unavailable. Never quotes paths or store details.
-fn write_failed(e: &iceberg::Error) -> NovaError {
+/// A failed write: a value its column's type refuses is a constraint
+/// violation; a commit whose outcome is unknown says so; a conflict the
+/// coordinator could not resolve is retryable; anything else is the store
+/// being unavailable. Never quotes paths, store details or values.
+pub fn write_failed(e: &iceberg::Error) -> NovaError {
+    use nova_iceberg_write::values::{INVALID_VALUE, Refusal, refusal};
+    if let Some((why, rule)) = refusal(e.message()) {
+        // Names the column and the rule, never the value.
+        let code = match why {
+            Refusal::DuplicateKey => ErrorCode::ConstraintViolation,
+            Refusal::OutOfRange => ErrorCode::NumericOutOfRange,
+            Refusal::TooLong => ErrorCode::ValueTooLong,
+        };
+        return NovaError::new(code, rule);
+    }
     let text = e.to_string();
-    if text.contains(nova_iceberg_write::scheduler::RETRYABLE) || text.contains("conflict") {
+    if text.contains(INVALID_VALUE) {
+        return NovaError::new(
+            ErrorCode::ConstraintViolation,
+            "a value does not fit its column's type",
+        );
+    }
+    if text.contains(nova_iceberg_write::txn::OUTCOME_UNKNOWN) {
+        return NovaError::new(
+            ErrorCode::CommitOutcomeUnknown,
+            "the original write target is unavailable for reconciliation",
+        );
+    }
+    if text.contains(nova_iceberg_write::producer::CONFLICT)
+        || text.contains(nova_iceberg_write::scheduler::RETRYABLE)
+        || text.contains("conflict")
+    {
         return NovaError::new(
             ErrorCode::CatalogConflict,
             "another commit changed the table while the statement wrote it",
@@ -2626,9 +3245,8 @@ fn write_failed(e: &iceberg::Error) -> NovaError {
     unavailable("write the table")
 }
 
-#[async_trait]
-impl TableWrite for IcebergDdl {
-    async fn insert_target(&self, table: &TableReference) -> NovaResult<Option<Vec<InsertColumn>>> {
+impl IcebergDdl {
+    async fn write_target(&self, table: &TableReference) -> NovaResult<Option<MergeTarget>> {
         let (writer, ident) = self.writer(table).map_err(|e| {
             if e.code == ErrorCode::FeatureUnsupported {
                 NovaError::new(
@@ -2639,18 +3257,24 @@ impl TableWrite for IcebergDdl {
                 e
             }
         })?;
-        match record(writer, table, &ident).await {
-            Ok(_) => {}
+        let record = match record(writer, table, &ident).await {
+            Ok(record) if record.kind == Kind::Table => record,
+            Ok(_) => {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    format!("{table} is not a writable table"),
+                ));
+            }
             Err(e) if e.code == ErrorCode::ObjectNotFound => return Ok(None),
             // A view or stream holds the name.
             Err(e) if e.code == ErrorCode::ObjectExists => {
                 return Err(NovaError::new(
                     ErrorCode::FeatureUnsupported,
-                    format!("{table} is not a table; INSERT writes tables only"),
+                    format!("{table} is not a writable table"),
                 ));
             }
             Err(e) => return Err(e),
-        }
+        };
         let loaded = writer
             .coordinator
             .load(&ident)
@@ -2659,8 +3283,23 @@ impl TableWrite for IcebergDdl {
         let schema = loaded.metadata().current_schema();
         let arrow = iceberg::arrow::schema_to_arrow_schema(schema)
             .map_err(|_| unavailable("read the table's columns"))?;
-        Ok(Some(
-            schema
+        let md = loaded.metadata();
+        let uuid = md.uuid().to_string();
+        if record.table_uuid.as_deref() != Some(uuid.as_str()) {
+            return Err(NovaError::new(
+                ErrorCode::SerializationConflict,
+                "the target was replaced while binding the write",
+            ));
+        }
+        Ok(Some(MergeTarget {
+            base: MergeBase {
+                table_uuid: uuid,
+                schema_id: md.current_schema_id(),
+                snapshot_id: md
+                    .snapshot_for_ref(iceberg::spec::MAIN_BRANCH)
+                    .map(|s| s.snapshot_id()),
+            },
+            columns: schema
                 .as_struct()
                 .fields()
                 .iter()
@@ -2672,7 +3311,262 @@ impl TableWrite for IcebergDdl {
                     has_default: f.write_default.is_some(),
                 })
                 .collect(),
-        ))
+        }))
+    }
+}
+
+fn verified_write(
+    report: Option<nova_iceberg_write::txn::CommitReport>,
+    table_uuid: &str,
+    txn_id: &str,
+) -> Option<MergeOutcome> {
+    use nova_iceberg_write::intent::TxnState;
+    let report = report?;
+    if report.table_uuid.as_deref() != Some(table_uuid) || report.txn_id != txn_id {
+        return None;
+    }
+    match (report.state, report.snapshot_id) {
+        (TxnState::Done, Some(snapshot_id)) => Some(MergeOutcome::Committed {
+            table_uuid: table_uuid.into(),
+            snapshot_id,
+            txn_id: report.txn_id,
+        }),
+        (TxnState::Aborted, _) => Some(MergeOutcome::Aborted),
+        _ => None,
+    }
+}
+
+#[async_trait]
+impl TableWrite for IcebergDdl {
+    fn transactional_append(
+        &self,
+    ) -> Option<&dyn nova_sql::plan::transactions::TransactionalAppend> {
+        Some(self)
+    }
+
+    async fn insert_target(&self, table: &TableReference) -> NovaResult<Option<Vec<InsertColumn>>> {
+        Ok(self.write_target(table).await?.map(|t| t.columns))
+    }
+
+    async fn observed_merge(
+        &self,
+        catalog: &str,
+        table_uuid: &str,
+        txn_id: &str,
+    ) -> NovaResult<Option<MergeOutcome>> {
+        let report = self
+            .database_writer(catalog)?
+            .coordinator
+            .observe_merge(table_uuid, txn_id)
+            .await
+            .map_err(|_| unavailable("verify the original MERGE intent"))?;
+        Ok(verified_write(report, table_uuid, txn_id))
+    }
+
+    async fn observed_write(
+        &self,
+        catalog: &str,
+        table_uuid: &str,
+        txn_id: &str,
+    ) -> NovaResult<Option<nova_sql::plan::dml::VerifiedWrite>> {
+        use nova_sql::plan::dml::VerifiedWrite;
+        let writer = self.database_writer(catalog)?;
+        let report = writer
+            .coordinator
+            .observe_append(table_uuid, txn_id)
+            .await
+            .map_err(|_| unavailable("verify the original append intent"))?;
+        if let Some(proof) = verified_write(report, table_uuid, txn_id) {
+            consume::finish_verified(
+                &writer.objects,
+                txn_id,
+                matches!(proof, MergeOutcome::Committed { .. }),
+            )
+            .await?;
+            return Ok(Some(VerifiedWrite::Append(proof)));
+        }
+        if let Some(proof) = self.observed_merge(catalog, table_uuid, txn_id).await? {
+            return Ok(Some(VerifiedWrite::Merge(proof)));
+        }
+        let report = writer
+            .coordinator
+            .observe_row_change(table_uuid, txn_id)
+            .await
+            .map_err(|_| unavailable("verify the original UPDATE or DELETE intent"))?;
+        Ok(verified_write(report, table_uuid, txn_id).map(VerifiedWrite::RowChange))
+    }
+
+    async fn merge_target(&self, table: &TableReference) -> NovaResult<Option<MergeTarget>> {
+        self.write_target(table).await
+    }
+
+    async fn merge(&self, table: &TableReference, request: BoundMerge) -> NovaResult<u64> {
+        use nova_iceberg_write::merge::{self, Merge, WhenMatched};
+        use nova_iceberg_write::producer::{CONFLICT, WriteBase};
+        let (writer, ident) = self.writer(table)?;
+        let name = format!("{}.{}", ident.namespace().join("."), ident.name());
+        let base = WriteBase {
+            table_uuid: request.base.table_uuid,
+            schema_id: request.base.schema_id,
+            snapshot_id: request.base.snapshot_id,
+        };
+        let receipt = crate::merge_receipt::Receipt::current(
+            table.catalog().unwrap_or_default(),
+            &base.table_uuid,
+        )?;
+        let failed = RowFailure::default();
+        let when_matched = request.matched.map(|action| match action {
+            MatchedAction::Delete => WhenMatched::Delete,
+            MatchedAction::Update(update) => {
+                let (apply, failed) = (update.apply, failed.clone());
+                WhenMatched::Update(Arc::new(move |target, source| {
+                    apply(target, source).map_err(|e| failed.keep(e))
+                }))
+            }
+        });
+        use nova_iceberg_write::row_level::{RowLevelMode, RowLevelOp, mode_for};
+        let loaded = writer
+            .coordinator
+            .load(&ident)
+            .await
+            .map_err(|_| unavailable("load the MERGE target"))?;
+        let mode = mode_for(loaded.metadata(), RowLevelOp::Merge).map_err(|_| {
+            NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                "the target uses an unsupported MERGE mode",
+            )
+        })?;
+        let operation = Merge {
+            on: request.keys,
+            source: request.source,
+            when_matched,
+            insert_not_matched: request.insert,
+            merge_on_read: mode == RowLevelMode::MergeOnRead,
+        };
+        let result = match &receipt {
+            Some(r) => {
+                merge::merge_recorded(&writer.coordinator, &name, base, operation, r.clone()).await
+            }
+            None => merge::merge_at(&writer.coordinator, &name, base, operation).await,
+        };
+        if let (Err(_), Some(e)) = (&result, failed.take()) {
+            return Err(e);
+        }
+        match result {
+            Ok((report, count)) => {
+                committed(table, report)?;
+                if let Some(r) = receipt {
+                    r.confirmed();
+                }
+                Ok(count)
+            }
+            Err(e) if e.message() == nova_iceberg_write::actions::NO_ROWS_MATCHED => Ok(0),
+            Err(e) if e.message().starts_with(merge::MERGE_CARDINALITY) => Err(NovaError::new(
+                ErrorCode::DmlNondeterministic,
+                "a target row matched multiple source rows",
+            )),
+            Err(e) if e.message().starts_with(CONFLICT) => Err(NovaError::new(
+                ErrorCode::SerializationConflict,
+                "the MERGE target changed since binding",
+            )),
+            Err(e) if e.message().starts_with(merge::OUTCOME_UNKNOWN) => {
+                let mut error = NovaError::new(
+                    ErrorCode::CommitOutcomeUnknown,
+                    "the MERGE commit could not be confirmed",
+                )
+                .with_commit_outcome(nova_sql::error::CommitOutcome::Unknown);
+                if let Some((_, txn)) = e.message().split_once(": ")
+                    && let Ok(id) = uuid::Uuid::parse_str(txn)
+                {
+                    error = error.with_hint(format!(
+                        "verify writer transaction {id} before submitting another statement"
+                    ));
+                }
+                Err(error)
+            }
+            Err(e) if e.kind() == ErrorKind::FeatureUnsupported => Err(NovaError::new(
+                ErrorCode::FeatureUnsupported,
+                "the table does not support this MERGE",
+            )),
+            Err(e)
+                if e.message()
+                    .ends_with("is declared as non-nullable but contains null values") =>
+            {
+                Err(NovaError::new(
+                    ErrorCode::ConstraintViolation,
+                    "a MERGE action gave a NOT NULL column a NULL value",
+                ))
+            }
+            Err(e) => Err(write_failed(&e)),
+        }
+    }
+
+    async fn change_rows(
+        &self,
+        table: &TableReference,
+        change: nova_sql::plan::row_change::BoundRowChange,
+    ) -> NovaResult<u64> {
+        use nova_iceberg_write::actions::{
+            NO_ROWS_MATCHED, PinnedRowChange, RowPredicate, RowUpdate, change_rows_at,
+        };
+        use nova_iceberg_write::producer::WriteBase;
+        let (writer, ident) = self.writer(table)?;
+        let name = format!("{}.{}", ident.namespace().join("."), ident.name());
+        let kind = if change.assign.is_some() {
+            "UPDATE"
+        } else {
+            "DELETE"
+        };
+        let base = WriteBase {
+            table_uuid: change.base.table_uuid,
+            schema_id: change.base.schema_id,
+            snapshot_id: change.base.snapshot_id,
+        };
+        let receipt = crate::merge_receipt::Receipt::for_operation(
+            table.catalog().unwrap_or_default(),
+            &base.table_uuid,
+            if change.assign.is_some() {
+                "update"
+            } else {
+                "delete"
+            },
+        )?;
+        let failed = RowFailure::default();
+        let pred: RowPredicate = {
+            let (matches, failed) = (change.matches, failed.clone());
+            Arc::new(move |b| matches(b).map_err(|e| failed.keep(e)))
+        };
+        let update: Option<RowUpdate> = change.assign.map(|assign| {
+            let failed = failed.clone();
+            Arc::new(move |b: &arrow::record_batch::RecordBatch| {
+                assign(b).map_err(|e| failed.keep(e))
+            }) as RowUpdate
+        });
+        let observer = receipt
+            .clone()
+            .map(|r| r as Arc<dyn nova_iceberg_write::merge::BeforeMergeCommit>);
+        let result = change_rows_at(
+            &writer.coordinator,
+            &name,
+            base,
+            PinnedRowChange { pred, update },
+            observer,
+        )
+        .await;
+        if let (Err(_), Some(e)) = (&result, failed.take()) {
+            return Err(e);
+        }
+        match result {
+            Ok((report, count)) => {
+                committed(table, report)?;
+                if let Some(r) = receipt {
+                    r.confirmed();
+                }
+                Ok(count)
+            }
+            Err(e) if e.message() == NO_ROWS_MATCHED => Ok(0),
+            Err(e) => Err(row_write_error(kind, &e)),
+        }
     }
 
     async fn insert(
@@ -2680,11 +3574,18 @@ impl TableWrite for IcebergDdl {
         table: &TableReference,
         overwrite: bool,
         mut rows: SendableRecordBatchStream,
+        consumes: &[ConsumedStream],
     ) -> NovaResult<u64> {
         let (writer, ident) = self.writer(table)?;
         let c = &writer.coordinator;
         let name = format!("{}.{}", ident.namespace().join("."), ident.name());
         if overwrite {
+            if !consumes.is_empty() {
+                return Err(NovaError::new(
+                    ErrorCode::FeatureUnsupported,
+                    "INSERT OVERWRITE that reads a stream is not served yet",
+                ));
+            }
             // The overwrite replaces every live file in one commit; its new
             // rows are written together.
             let mut batches = vec![];
@@ -2699,76 +3600,260 @@ impl TableWrite for IcebergDdl {
                 .map_err(|e| write_failed(&e))?;
             return committed(table, report).map(|()| count);
         }
-        let mut txn = c
-            .begin(&name, "append")
-            .await
-            .map_err(|e| write_failed(&e))?;
-        let mut files = vec![];
-        let mut buffered = vec![];
-        let (mut bytes, mut count, mut part) = (0usize, 0u64, 0usize);
-        loop {
-            let next = rows.next().await;
-            let flush = match &next {
-                Some(Ok(_)) => bytes >= INSERT_BUFFER_BYTES,
-                _ => true,
-            };
-            if flush && !buffered.is_empty() {
-                let written = c
-                    .write_local(
-                        &txn,
-                        &format!("insert{part}"),
-                        false,
-                        std::mem::take(&mut buffered),
-                    )
-                    .await;
-                match written {
-                    Ok(f) => files.extend(f),
-                    Err(e) => {
-                        let _ = c
-                            .abort(&mut txn, "the INSERT could not write its rows")
-                            .await;
-                        return Err(write_failed(&e));
-                    }
-                }
-                part += 1;
-                bytes = 0;
+        // The stream ranges the rows come from, claimed before any row is
+        // written (`consume`).
+        let claimed = if consumes.is_empty() {
+            vec![]
+        } else {
+            let sink = c
+                .load(&ident)
+                .await
+                .map_err(|_| unavailable("load the table"))?;
+            claim_consumed(writer, table, &sink.metadata().uuid().to_string(), consumes).await?
+        };
+        let mut txn = match c.begin(&name, "append").await {
+            Ok(txn) => txn,
+            Err(e) => {
+                consume::release(&writer.objects, &claimed).await;
+                return Err(write_failed(&e));
             }
-            match next {
-                Some(Ok(b)) => {
-                    if b.num_rows() > 0 {
-                        count += b.num_rows() as u64;
-                        bytes += b.get_array_memory_size();
-                        buffered.push(b);
-                    }
-                }
-                Some(Err(e)) => {
-                    // The statement failed while its rows streamed: nothing
-                    // is committed.
-                    let _ = c
-                        .abort(&mut txn, "the INSERT failed before its commit")
-                        .await;
-                    return Err(engine_error(e));
-                }
-                None => break,
+        };
+        record_consumption(writer, &mut txn, &claimed).await?;
+        let (files, count) = match write_rows(c, &mut txn, rows).await {
+            Ok(written) => written,
+            Err(e) => {
+                consume::release(&writer.objects, &claimed).await;
+                return Err(e);
             }
-        }
+        };
         if count == 0 {
-            // Nothing to add: no snapshot.
+            // Nothing to add: no snapshot. A consumed range is consumed all
+            // the same.
             let _ = c.abort(&mut txn, "the INSERT added no rows").await;
+            if !claimed.is_empty() {
+                consume::complete_empty(&writer.objects, &claimed).await?;
+            }
             return Ok(0);
         }
-        let report = c
-            .commit(
-                &mut txn,
-                nova_iceberg_write::producer::Change {
-                    added_data: files,
-                    ..Default::default()
-                },
-            )
-            .await
-            .map_err(|e| write_failed(&e))?;
+        let mut change = nova_iceberg_write::producer::Change {
+            added_data: files,
+            ..Default::default()
+        };
+        if !claimed.is_empty() {
+            let (key, value) = consume::marker(&claimed);
+            change.summary.insert(key, value);
+        }
+        let txn_id = txn.intent.txn_id.clone();
+        let report = c.commit(&mut txn, change).await;
+        if !claimed.is_empty() {
+            let state = match &report {
+                Ok(r) => r.state,
+                Err(_) => c
+                    .store
+                    .get(&txn_id)
+                    .await
+                    .map(|i| i.state)
+                    .unwrap_or(nova_iceberg_write::intent::TxnState::Unknown),
+            };
+            consume::settle(&writer.objects, &claimed, state).await;
+        }
+        let report = report.map_err(|e| write_failed(&e))?;
         committed(table, report).map(|()| count)
     }
+}
+
+/// The first error of a row expression during a pinned row-level write,
+/// reported as itself rather than as a writer failure.
+#[derive(Clone, Default)]
+pub(crate) struct RowFailure(Arc<std::sync::Mutex<Option<NovaError>>>);
+
+impl RowFailure {
+    pub(crate) fn keep(&self, e: NovaError) -> iceberg::Error {
+        let mut slot = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        slot.get_or_insert(e);
+        iceberg::Error::new(ErrorKind::DataInvalid, "a row expression failed")
+    }
+
+    pub(crate) fn take(&self) -> Option<NovaError> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+}
+
+/// The client error of a failed pinned row-level write (`kind` names the
+/// statement).
+pub(crate) fn row_write_error(kind: &str, e: &iceberg::Error) -> NovaError {
+    use nova_iceberg_write::producer::CONFLICT;
+    if e.message().starts_with(CONFLICT) {
+        return NovaError::new(
+            ErrorCode::SerializationConflict,
+            format!("the {kind} target changed since binding"),
+        )
+        .with_hint("retry the whole statement or transaction");
+    }
+    if e.message()
+        .starts_with(nova_iceberg_write::merge::OUTCOME_UNKNOWN)
+    {
+        let mut error = NovaError::new(
+            ErrorCode::CommitOutcomeUnknown,
+            format!("the {kind} commit could not be confirmed"),
+        )
+        .with_commit_outcome(nova_sql::error::CommitOutcome::Unknown);
+        if let Some((_, txn)) = e.message().split_once(": ")
+            && let Ok(id) = uuid::Uuid::parse_str(txn)
+        {
+            error = error.with_hint(format!(
+                "verify writer transaction {id} before submitting another statement"
+            ));
+        }
+        return error;
+    }
+    if e.kind() == ErrorKind::FeatureUnsupported {
+        return NovaError::new(
+            ErrorCode::FeatureUnsupported,
+            format!("the table does not support this {kind}"),
+        );
+    }
+    write_failed(e)
+}
+
+async fn record_consumption(
+    writer: &Writer,
+    txn: &mut nova_iceberg_write::txn::Txn,
+    claimed: &[nova_objects::StreamBatch],
+) -> NovaResult<()> {
+    if !claimed.is_empty() {
+        let ids: Vec<String> = claimed.iter().map(|b| b.batch_id.clone()).collect();
+        match writer
+            .objects
+            .record_sink_txn(&ids, &txn.intent.txn_id)
+            .await
+        {
+            Ok(true) => {}
+            // A later statement released the claim after its lease ran
+            // out: this write must not commit.
+            Ok(false) => {
+                let _ = writer
+                    .coordinator
+                    .abort(txn, "the stream batch was released")
+                    .await;
+                return Err(NovaError::new(
+                    ErrorCode::CatalogConflict,
+                    "the stream was released to another statement",
+                )
+                .with_hint("run the statement again"));
+            }
+            Err(e) => {
+                let _ = writer
+                    .coordinator
+                    .abort(txn, "the stream batch was not recorded")
+                    .await;
+                consume::release(&writer.objects, claimed).await;
+                return Err(e);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Claims the stream ranges an `INSERT` into `table` consumes. The streams
+/// and the sink must be in one database, whose object catalog holds both.
+async fn claim_consumed(
+    writer: &Writer,
+    table: &TableReference,
+    sink_uuid: &str,
+    consumes: &[ConsumedStream],
+) -> NovaResult<Vec<nova_objects::StreamBatch>> {
+    if let Some(other) = consumes
+        .iter()
+        .find(|s| s.stream.name.catalog() != table.catalog())
+    {
+        return Err(NovaError::new(
+            ErrorCode::FeatureUnsupported,
+            format!(
+                "an INSERT into {table} that consumes stream {} of another database is not served yet",
+                other.stream.name
+            ),
+        ));
+    }
+    let claims: Vec<nova_objects::BatchClaim> = consumes
+        .iter()
+        .map(|s| nova_objects::BatchClaim {
+            stream_id: s.stream.id.clone(),
+            revision: s.stream.revision,
+            start: s.stream.offset,
+            end: s.through,
+        })
+        .collect();
+    consume::claim(
+        &writer.objects,
+        &writer.coordinator,
+        &claims,
+        sink_uuid,
+        consume::BATCH_LEASE,
+    )
+    .await
+}
+
+/// Writes `rows` under `txn` in chunks of about [`INSERT_BUFFER_BYTES`];
+/// returns the files and the row count. A failed write or a failed row
+/// aborts `txn`: nothing is committed.
+async fn write_rows(
+    c: &nova_iceberg_write::txn::Coordinator,
+    txn: &mut nova_iceberg_write::txn::Txn,
+    mut rows: SendableRecordBatchStream,
+) -> NovaResult<(Vec<nova_iceberg_write::producer::SpecFile>, u64)> {
+    let mut files = vec![];
+    let mut buffered = vec![];
+    let (mut bytes, mut count, mut part) = (0usize, 0u64, 0usize);
+    loop {
+        let next = rows.next().await;
+        let flush = match &next {
+            Some(Ok(_)) => bytes >= INSERT_BUFFER_BYTES,
+            _ => true,
+        };
+        if flush && !buffered.is_empty() {
+            let written = c
+                .write_local(
+                    txn,
+                    &format!("insert{part}"),
+                    false,
+                    std::mem::take(&mut buffered),
+                )
+                .await;
+            match written {
+                Ok(f) => files.extend(f),
+                Err(e) => {
+                    let _ = c.abort(txn, "the INSERT could not write its rows").await;
+                    return Err(write_failed(&e));
+                }
+            }
+            part += 1;
+            bytes = 0;
+        }
+        match next {
+            Some(Ok(b)) => {
+                if b.num_rows() > 0 {
+                    count += b.num_rows() as u64;
+                    bytes += b.get_array_memory_size();
+                    buffered.push(b);
+                }
+            }
+            Some(Err(e)) => {
+                // The statement failed while its rows streamed: nothing is
+                // committed.
+                let _ = c.abort(txn, "the INSERT failed before its commit").await;
+                return Err(engine_error(e));
+            }
+            None => break,
+        }
+    }
+    Ok((files, count))
 }
 
 /// Whether a commit report shows the write on the table.
@@ -2778,11 +3863,17 @@ fn committed(
 ) -> NovaResult<()> {
     use nova_iceberg_write::intent::TxnState;
     match report.state {
-        TxnState::Done | TxnState::Committed => Ok(()),
+        TxnState::Done | TxnState::Committed => {
+            if let (Some(uuid), Some(id)) = (report.table_uuid, report.snapshot_id) {
+                crate::query_history::wrote(uuid, id, report.txn_id);
+            }
+            Ok(())
+        }
         TxnState::Unknown | TxnState::Committing => Err(NovaError::new(
             ErrorCode::CommitOutcomeUnknown,
             format!("whether the write to {table} committed is not known yet"),
         )
+        .with_commit_outcome(nova_sql::error::CommitOutcome::Unknown)
         .with_hint("check the table before running the statement again")),
         TxnState::Aborted | TxnState::Open => Err(NovaError::new(
             ErrorCode::CatalogConflict,

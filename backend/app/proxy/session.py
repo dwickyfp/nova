@@ -21,9 +21,32 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
+from app.common.nova_system import SYSTEM_DATABASE
 from app.common.sql_guard import split_sql_statements, strip_sql_comments
+from app.modules.access_control.role_activation import (
+    RoleActivationError,
+    RoleAssignments,
+    role_activation_service,
+)
 from app.sql_frontend.session_functions import QueryCorrelationSession
+
+
+async def activate_client_role(
+    connection: Any, *, principal: str, requested_role: str | None,
+    known_default_role: str | None = None,
+) -> tuple[str, RoleAssignments]:
+    if getattr(connection, "is_engine_session", False) is True:
+        if connection.principal != principal:
+            raise RoleActivationError("The engine session belongs to another principal")
+        return await connection.activate_role(requested_role, known_default_role=known_default_role)
+    # Delegated clients can still hold a raw StarRocks driver connection.
+    return await role_activation_service.activate(
+        connection, principal=principal, requested_role=requested_role,
+        known_default_role=known_default_role,
+    )
+
 
 #: Role assignment, e.g. ``SET ROLE ACCOUNTADMIN`` / ``SET ROLE 'analyst'``.
 #: StarRocks spells this without an ``=``, so it needs its own rule.
@@ -217,12 +240,14 @@ def handle_set_statement(statement: str, session: SessionState) -> SetStatementR
             return SetStatementResult(True)
         return SetStatementResult(
             False,
-            "The Nova MySQL proxy supports UTF-8 client encodings without collation overrides",
+            "The LakeSpace MySQL proxy supports UTF-8 client encodings without collation overrides",
             error_code=1235,
         )
 
     if _GLOBAL_SETTING.match(text):
-        return SetStatementResult(False, "SET GLOBAL is not supported through the Nova MySQL proxy")
+        return SetStatementResult(
+            False, "SET GLOBAL is not supported through the LakeSpace MySQL proxy"
+        )
 
     role_match = _SET_ROLE.match(text)
     if role_match:
@@ -241,7 +266,7 @@ def handle_set_statement(statement: str, session: SessionState) -> SetStatementR
         if assignment.group("scope").lower().startswith("@@global"):
             return SetStatementResult(
                 False,
-                "SET GLOBAL is not supported through the Nova MySQL proxy",
+                "SET GLOBAL is not supported through the LakeSpace MySQL proxy",
             )
         name = assignment.group("name").lower()
         if assignment.group("scope").startswith("@@"):
@@ -626,10 +651,10 @@ def is_show_databases(statement: str) -> bool:
     return bool(_SHOW_DATABASES.match(strip_sql_comments(statement)))
 
 
-#: Database names the client must never see. ``NOVA_SYSTEM`` holds Nova's own
-#: configuration and audit tables; ``information_schema``, ``sys`` and
-#: ``_statistics_`` are engine internals the HTTP API already hides.
-HIDDEN_DATABASES = frozenset({"NOVA_SYSTEM", "information_schema", "sys", "_statistics_"})
+#: Database names the client must never see. The system database holds the
+#: product's own configuration and audit tables; ``information_schema``,
+#: ``sys`` and ``_statistics_`` are engine internals the HTTP API already hides.
+HIDDEN_DATABASES = frozenset({SYSTEM_DATABASE, "information_schema", "sys", "_statistics_"})
 
 
 # ── Prepared statements ────────────────────────────────────────────────────

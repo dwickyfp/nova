@@ -21,7 +21,7 @@ the Nova dialect:
 | Role with users | `CREATE ROLE IF NOT EXISTS`, `GRANT ROLE … TO USER`. `ACCOUNTADMIN` is built in and is never created. A member role is reported, not granted (`member_role`, below). |
 | Access policy on a table or view | `GRANT SELECT/INSERT/UPDATE/DELETE ON TABLE …`, `GRANT SELECT ON VIEW …` |
 | Access policy with table `*` | `GRANT … ON ALL TABLES IN SCHEMA …` (covers future tables, as Ranger's wildcard does) |
-| `create table` / `create view` on a database | `GRANT CREATE TABLE / CREATE VIEW ON SCHEMA …` |
+| `create table` / `create view` on a database | `GRANT CREATE TABLE / CREATE VIEW ON SCHEMA …`; `create table` also grants `CREATE MODEL` on the same schema (below) |
 | Row-filter policy on one table | `CREATE ROW ACCESS POLICY` with a `CASE` on `CURRENT_ROLE()` and `ELSE TRUE`, then `ALTER TABLE … ADD ROW ACCESS POLICY` |
 | Data-mask policy on one column | `CREATE MASKING POLICY` with a `CASE` on `CURRENT_ROLE()` and `ELSE val`, then `ALTER TABLE … ALTER COLUMN … SET MASKING POLICY` |
 
@@ -41,6 +41,33 @@ change the exit status.
 Each role with object grants in a database also gets `USAGE` on that database
 and its schema, because Ranger table access implies seeing the database. The
 plan's notes say so.
+
+### `CREATE MODEL` follows `CREATE TABLE`
+
+On the gateway engine, training an ML model (`CREATE ML_MODEL`, the train
+API, the feature store) first asks the policy engine for `CREATE MODEL` on
+the schema the model goes in, in the caller's own gateway session, before
+any training data is read. The role needs that privilege or ownership of the
+schema, and `USAGE` on the database and schema. The gateway audits each
+answer (`authorize_create_model`, `ok` or `denied`) and a refusal is
+`LAKESPACE_PERMISSION_DENIED`.
+
+Ranger has no model privilege, and StarRocks lets any role that can read the
+training data train a model. To keep table creators able to train after
+cutover without keeping that gap, the plan grants `CREATE MODEL` exactly
+where a role gets `CREATE TABLE` (decided 2026-12-05):
+
+- `create table` on a database becomes
+  `GRANT CREATE TABLE, CREATE MODEL ON SCHEMA <database>.<schema> TO ROLE <role>;`
+  (with `create view` as well, `CREATE TABLE, CREATE MODEL, CREATE VIEW`).
+- A role with only `select` (or other table access) gets no `CREATE MODEL`
+  and can no longer train; it needs an explicit grant.
+- `migration.py` holds the mapping in `IMPLIED_PRIVILEGES`.
+  `test_model_creation_follows_create_table` checks the plan, and
+  `migrated_create_table_carries_create_model_and_reading_does_not` in
+  `engine/crates/nova-policy/tests/policy.rs` loads the same plan
+  (`tests/fixtures/migrated_model_grants.sql`) into the policy store and
+  checks that the table creator may create a model and the reader may not.
 
 ## Exact or reported
 
@@ -74,7 +101,8 @@ A Ranger role can list another role as a member: role `analyst` with member
 role `senior`. The plan does not write `GRANT ROLE analyst TO ROLE senior`.
 It reports one `member_role` entry per member role, naming both roles, for
 an owner decision at the W5 cutover (decided 2026-12-01). The role itself and
-its user members are still translated.
+its user members are still translated. Decided 2026-12-05 (W5 plan, R3): member
+roles are not translated, and each `member_role` entry is recorded as decided.
 
 The reason is that the grant would widen access. In Nova, `senior` would
 inherit the grants, row filters and masks of `analyst` (the policy engine
@@ -206,7 +234,7 @@ How the engine applies the plan:
   in filters as well as in output.
 - **DDL.** Every DDL check needs `USAGE` on the database and the schema.
   `CREATE TABLE` needs `CREATE TABLE` (or `ALL`) on the schema, or its
-  ownership. `ALTER TABLE` and `DROP TABLE` need ownership of the table. The
+  ownership; creating an ML model needs `CREATE MODEL` the same way. `ALTER TABLE` and `DROP TABLE` need ownership of the table. The
   same inherited role set as reads applies. `GRANT OWNERSHIP` gives an object
   one owner, and a later grant transfers it. `DROP CURRENT GRANTS` and
   ownership of all tables in a schema are refused at load. The plan from

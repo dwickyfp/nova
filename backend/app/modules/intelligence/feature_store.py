@@ -24,7 +24,7 @@ from app.common.responses import SanitizingJSONResponse
 from app.core.config import settings
 from app.core.deps import get_current_user, require_role
 from app.core.metadata_db import MetadataConflict, MetadataIntegrityViolation
-from app.core.security import decrypt_password
+from app.core.security import session_password
 from app.modules.agents.semantic.expressions import quote_identifier, quote_source
 from app.modules.intelligence.access import can_manage
 from app.modules.intelligence.entities import entity_registry
@@ -777,7 +777,7 @@ class FeatureStoreService:
             user,
         )
         try:
-            password = decrypt_password(user["encrypted_password"])
+            password = session_password(user["encrypted_password"])
         except (KeyError, TypeError, ValueError) as exc:
             raise HTTPException(status_code=401, detail="User connection unavailable") from exc
         from app.modules.ml_engine.spec import MLError, TrainingTimeout

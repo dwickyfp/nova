@@ -1,6 +1,7 @@
 //! The engine object catalog (`objects.rs`, migrations
 //! `0013_object_catalog.sql`, `0014_object_clock.sql`,
-//! `0015_object_schemas.sql` and `0016_streams.sql`) on the catalog stack's
+//! `0015_object_schemas.sql`, `0016_streams.sql` and
+//! `0017_stream_batches.sql`) on the catalog stack's
 //! PostgreSQL 17.
 //!
 //! Each test builds a scratch schema as the schema owner, applies the
@@ -28,6 +29,10 @@
 //!   sharing the name space; the offset moves only as a compare-and-swap;
 //!   expiry sees the offsets of live streams; a dropped or purged source
 //!   leaves the stream unbound, never re-bound to a new table of the name;
+//! - stream batches: one claimed range per stream at a time, claimed all
+//!   or none at the revision it was read; the sink transaction is recorded
+//!   only on a batch still claimed; completing moves each offset once,
+//!   releasing never does;
 //! - the application login cannot change the schema;
 //! - the migration reverses and applies again.
 //!
@@ -39,7 +44,8 @@ use std::sync::Arc;
 
 use futures::FutureExt;
 use nova_gateway::objects::{
-    Change, Kind, NewKind, NewObject, NewStream, ObjectCatalog, ObjectName, StreamMode,
+    BatchClaim, BatchState, Change, Claimed, Kind, NewKind, NewObject, NewStream, ObjectCatalog,
+    ObjectName, StreamMode,
 };
 use nova_sql::error::ErrorCode;
 use nova_testkit::catalog_stack::CatalogStack;
@@ -49,8 +55,18 @@ const UP: &str = concat!(
     include_str!("../../migrations/0014_object_clock.sql"),
     include_str!("../../migrations/0015_object_schemas.sql"),
     include_str!("../../migrations/0016_streams.sql"),
+    include_str!("../../migrations/0017_stream_batches.sql"),
+    include_str!("../../migrations/0019_tasks.sql"),
+    include_str!("../../migrations/0020_task_graphs.sql"),
+    include_str!("../../migrations/0021_dynamic_refresh.sql"),
+    include_str!("../../migrations/0022_dynamic_refresh_mode.sql"),
 );
 const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0022_dynamic_refresh_mode.sql"),
+    include_str!("../../migrations/down/0021_dynamic_refresh.sql"),
+    include_str!("../../migrations/down/0020_task_graphs.sql"),
+    include_str!("../../migrations/down/0019_tasks.sql"),
+    include_str!("../../migrations/down/0017_stream_batches.sql"),
     include_str!("../../migrations/down/0016_streams.sql"),
     include_str!("../../migrations/down/0015_object_schemas.sql"),
     include_str!("../../migrations/down/0014_object_clock.sql"),
@@ -72,7 +88,7 @@ fn in_schema(sql: &str, schema: &str) -> String {
 
 /// Runs `body` against a scratch schema holding the migration, as the
 /// application login, and removes the schema whatever happens.
-async fn with_schema<F, Fut>(body: F)
+pub(crate) async fn with_schema<F, Fut>(body: F)
 where
     F: FnOnce(CatalogStack, String) -> Fut,
     Fut: std::future::Future<Output = ()>,
@@ -103,7 +119,7 @@ where
     }
 }
 
-async fn app(stack: &CatalogStack, schema: &str) -> ObjectCatalog {
+pub(crate) async fn app(stack: &CatalogStack, schema: &str) -> ObjectCatalog {
     ObjectCatalog::connect_to(&stack.engine_db_config(), schema)
         .await
         .expect("the engine database refused its application login")
@@ -113,7 +129,7 @@ fn name(n: &str) -> ObjectName {
     ObjectName::new("lake", "sales", n)
 }
 
-fn table(n: &str) -> NewObject {
+pub(crate) fn table(n: &str) -> NewObject {
     NewObject {
         name: name(n),
         kind: NewKind::Table {
@@ -808,7 +824,11 @@ async fn a_reader_never_sees_the_counter_ahead_of_the_rows() {
     .await;
 }
 
-fn stream(n: &str, source: &nova_gateway::objects::Object, offset: Option<i64>) -> NewObject {
+pub(crate) fn stream(
+    n: &str,
+    source: &nova_gateway::objects::Object,
+    offset: Option<i64>,
+) -> NewObject {
     NewObject {
         name: name(n),
         kind: NewKind::Stream(NewStream {
@@ -967,4 +987,616 @@ async fn streams_bind_to_their_source_and_move_only_by_compare_and_swap() {
         assert_eq!(c.stream_offsets(&uuid).await.unwrap(), [Some(12)]);
     })
     .await;
+}
+
+/// Consuming DML's batches (migration `0017_stream_batches.sql`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn stream_batches_claim_one_range_at_a_time_and_complete_once() {
+    with_schema(|stack, schema| async move {
+        use std::time::Duration;
+        let c = app(&stack, &schema).await;
+        let t = c.create(&table("orders")).await.unwrap();
+        let a = c.create(&stream("feed_a", &t, Some(10))).await.unwrap();
+        let b = c.create(&stream("feed_b", &t, None)).await.unwrap();
+        let sink = uuid::Uuid::new_v4().to_string();
+        let hour = Duration::from_secs(3600);
+        let claim = |id: &str, revision, start, end| BatchClaim {
+            stream_id: id.to_owned(),
+            revision,
+            start,
+            end,
+        };
+        let batches = |claimed| match claimed {
+            Claimed::Batches(b) => b,
+            Claimed::Held(h) => panic!("held by {h:?}"),
+        };
+
+        // Two streams claimed together, returned in the order asked.
+        let both = batches(
+            c.claim_batches(
+                &[
+                    claim(&b.id, 1, None, Some(12)),
+                    claim(&a.id, 1, Some(10), Some(12)),
+                ],
+                &sink,
+                "p1",
+                hour,
+            )
+            .await
+            .unwrap(),
+        );
+        assert_eq!(both.len(), 2);
+        assert_eq!(
+            (
+                both[0].stream_id.as_str(),
+                both[0].start_snapshot_id,
+                both[0].end_snapshot_id
+            ),
+            (b.id.as_str(), None, Some(12))
+        );
+        assert_eq!(both[1].stream_id, a.id);
+        assert!(both.iter().all(|x| x.state == BatchState::Claimed
+            && x.sink_txn_id.is_none()
+            && x.claimed_by == "p1"
+            && !x.lease_expired));
+
+        // A held stream is not claimed again; nothing else is claimed.
+        let c2 = c.create(&stream("feed_c", &t, None)).await.unwrap();
+        match c
+            .claim_batches(
+                &[
+                    claim(&c2.id, 1, None, Some(12)),
+                    claim(&a.id, 1, Some(10), Some(12)),
+                ],
+                &sink,
+                "p2",
+                hour,
+            )
+            .await
+            .unwrap()
+        {
+            Claimed::Held(h) => assert_eq!(h.batch_id, both[1].batch_id),
+            other => panic!("{other:?}"),
+        }
+        let free = batches(
+            c.claim_batches(&[claim(&c2.id, 1, None, Some(12))], &sink, "p2", hour)
+                .await
+                .unwrap(),
+        );
+        c.release_batches(&[free[0].batch_id.clone()], false)
+            .await
+            .unwrap();
+
+        // The sink transaction is recorded once, on claimed batches only.
+        let ids: Vec<String> = both.iter().map(|x| x.batch_id.clone()).collect();
+        assert!(c.record_sink_txn(&ids, "txn-1").await.unwrap());
+        assert!(!c.record_sink_txn(&ids, "txn-2").await.unwrap());
+        assert_eq!(c.batches_of_txn("txn-1").await.unwrap().len(), 2);
+        assert!(c.batches_of_txn("txn-2").await.unwrap().is_empty());
+        // A recorded batch is not released as unrecorded.
+        assert_eq!(c.release_batches(&ids, true).await.unwrap(), 0);
+
+        // Completing moves each offset once and clears INITIAL_ROWS.
+        c.complete_batches(&ids).await.unwrap();
+        c.complete_batches(&ids).await.unwrap();
+        let sa = c.stream(&a.id).await.unwrap().unwrap();
+        let sb = c.stream(&b.id).await.unwrap().unwrap();
+        assert_eq!(
+            (sa.offset_snapshot_id, sa.revision, sa.initial_rows),
+            (Some(12), 2, false)
+        );
+        assert_eq!((sb.offset_snapshot_id, sb.revision), (Some(12), 2));
+        for id in &ids {
+            assert_eq!(
+                c.stream_batch(id).await.unwrap().unwrap().state,
+                BatchState::Done
+            );
+        }
+
+        // A range read at an older revision is not claimed.
+        let e = c
+            .claim_batches(&[claim(&a.id, 1, Some(10), Some(14))], &sink, "p3", hour)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::CatalogConflict, "{e}");
+
+        // Releasing moves nothing; a released batch is not completed.
+        let next = batches(
+            c.claim_batches(
+                &[claim(&a.id, 2, Some(12), Some(14))],
+                &sink,
+                "p3",
+                Duration::ZERO,
+            )
+            .await
+            .unwrap(),
+        );
+        assert!(
+            c.stream_batch(&next[0].batch_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .lease_expired
+        );
+        assert_eq!(
+            c.release_batches(&[next[0].batch_id.clone()], true)
+                .await
+                .unwrap(),
+            1
+        );
+        let e = c
+            .complete_batches(&[next[0].batch_id.clone()])
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Internal, "{e}");
+        let sa = c.stream(&a.id).await.unwrap().unwrap();
+        assert_eq!((sa.offset_snapshot_id, sa.revision), (Some(12), 2));
+        // ... and the stream can be claimed again.
+        batches(
+            c.claim_batches(&[claim(&a.id, 2, Some(12), Some(14))], &sink, "p4", hour)
+                .await
+                .unwrap(),
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs catalog-stack PostgreSQL"]
+async fn task_occurrences_are_fenced_and_never_replay_an_expired_run() {
+    use nova_gateway::objects::tasks::RunOutcome;
+    use nova_sql::plan::schedule::Schedule;
+    use nova_sql::plan::tasks::{NewTask, Overlap, TaskChange};
+    use std::time::Duration;
+
+    with_schema(|stack, schema| async move {
+        let first = app(&stack, &schema).await;
+        let second = app(&stack, &schema).await;
+        let admin = owner(&stack).await;
+        let mut new = table("daily");
+        new.kind = NewKind::Task(Box::new(NewTask {
+            owner_principal: "alice".into(),
+            service_purpose: None,
+            after: vec![],
+            finalizer_of: None,
+            run_role: "builder".into(),
+            body: vec!["SELECT 1".into()],
+            bindings: Default::default(),
+            schedule: Some(Schedule::every(Duration::from_secs(60)).unwrap()),
+            when_streams: vec![],
+            when_connectives: vec![],
+            overlap: Overlap::Queue,
+            retries: 1,
+            timeout: None,
+            comment: None,
+        }));
+        let object = first.create(&new).await.unwrap();
+        assert!(
+            first.task_status("lake", None).await.unwrap()[0]
+                .next_run_at
+                .is_none()
+        );
+        first
+            .alter_task(&object, &TaskChange::Resume)
+            .await
+            .unwrap();
+        let task = first.get(&new.name).await.unwrap().unwrap();
+        admin.batch_execute(&format!("UPDATE {schema}.engine_tasks SET next_run_at=now()-interval '5 min'")).await.unwrap();
+        let (a, b) = tokio::join!(first.schedule_tasks("lake"), second.schedule_tasks("lake"));
+        assert_eq!(a.unwrap() + b.unwrap(), 1);
+        let (a, b) = tokio::join!(
+            first.claim_task("lake", "one", 30),
+            second.claim_task("lake", "two", 30)
+        );
+        let mut claims: Vec<_> = [a.unwrap(), b.unwrap()].into_iter().flatten().collect();
+        assert_eq!(claims.len(), 1);
+        let active = claims.pop().unwrap();
+        assert!(first.renew_task(&active, 30).await.unwrap());
+        let mut locker = owner(&stack).await;
+        let transaction = locker.transaction().await.unwrap();
+        let sql = format!("SELECT 1 FROM {schema}.engine_task_runs WHERE run_id=$1::text::uuid FOR UPDATE");
+        transaction.query_one(&sql, &[&active.id]).await.unwrap();
+        assert!(
+            !tokio::time::timeout(Duration::from_secs(2), first.renew_task(&active, 30))
+                .await
+                .unwrap()
+                .unwrap()
+        );
+        assert!(
+            !tokio::time::timeout(
+                Duration::from_secs(2),
+                first.finish_task(&active, RunOutcome::Succeeded)
+            )
+            .await
+            .unwrap()
+            .unwrap()
+        );
+        transaction.rollback().await.unwrap();
+        let manual = second.execute_task(&task, "operator").await.unwrap();
+        assert!(
+            second
+                .claim_task("lake", "two", 30)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        admin
+            .execute(&format!("UPDATE {schema}.engine_task_runs SET lease_until=now()-interval '2 seconds' WHERE run_id=$1::text::uuid"), &[&active.id])
+            .await
+            .unwrap();
+        assert!(!first.renew_task(&active, 30).await.unwrap());
+        let next = second
+            .claim_task("lake", "two", 30)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.id, manual);
+        assert!(
+            !first
+                .finish_task(&active, RunOutcome::Succeeded)
+                .await
+                .unwrap()
+        );
+        assert!(
+            second
+                .finish_task(
+                    &next,
+                    RunOutcome::Failed {
+                        code: ErrorCode::StorageUnavailable,
+                        statement: Some(0),
+                        safe_to_retry: true
+                    }
+                )
+                .await
+                .unwrap()
+        );
+        let retry = first.claim_task("lake", "one", 30).await.unwrap().unwrap();
+        assert_eq!(retry.id, manual);
+        assert_eq!(retry.attempt, 2);
+        assert!(retry.fence > next.fence);
+        assert!(
+            !second
+                .finish_task(&next, RunOutcome::Succeeded)
+                .await
+                .unwrap()
+        );
+        first
+            .finish_task(&retry, RunOutcome::Succeeded)
+            .await
+            .unwrap();
+        let interrupted: String = admin
+            .query_one(&format!("SELECT state FROM {schema}.engine_task_runs WHERE run_id=$1::text::uuid"), &[&active.id])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(interrupted, "interrupted");
+        for overlap in [Overlap::Skip, Overlap::Allow] {
+            let current = first.get(&new.name).await.unwrap().unwrap();
+            let settings = nova_sql::plan::tasks::TaskSettings {
+                overlap: Some(overlap),
+                ..Default::default()
+            };
+            first
+                .alter_task(&current, &TaskChange::Set(settings))
+                .await
+                .unwrap();
+            let current = first.get(&new.name).await.unwrap().unwrap();
+            first.execute_task(&current, "operator").await.unwrap();
+            let active = first.claim_task("lake", "one", 30).await.unwrap().unwrap();
+            let another = second.execute_task(&current, "operator").await.unwrap();
+            let next = second.claim_task("lake", "two", 30).await.unwrap();
+            if overlap == Overlap::Skip {
+                assert!(next.is_none());
+                let sql = format!("SELECT state FROM {schema}.engine_task_runs WHERE run_id=$1::text::uuid");
+                assert_eq!(
+                    admin
+                        .query_one(&sql, &[&another])
+                        .await
+                        .unwrap()
+                        .get::<_, &str>(0),
+                    "skipped"
+                );
+            } else {
+                let next = next.unwrap();
+                assert_eq!(next.id, another);
+                assert!(
+                    second
+                        .finish_task(&next, RunOutcome::Succeeded)
+                        .await
+                        .unwrap()
+                );
+            }
+            assert!(
+                first
+                    .finish_task(&active, RunOutcome::Succeeded)
+                    .await
+                    .unwrap()
+            );
+        }
+        let task = first.get(&new.name).await.unwrap().unwrap();
+        first.execute_task(&task, "operator").await.unwrap();
+        first.drop_task(&task).await.unwrap();
+        assert!(
+            first
+                .claim_task("lake", "one", 30)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(first.task_status("lake", None).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs the disposable PostgreSQL catalog stack"]
+async fn refresh_publication_is_fenced_and_retries_observe_the_same_snapshot() {
+    with_schema(check_refresh_publication).await;
+}
+
+async fn check_refresh_publication(stack: CatalogStack, schema: String) {
+    use datafusion::logical_expr::LogicalPlanBuilder;
+    use nova_gateway::dynamic_refresh::{PreparedRefresh, SourceSnapshot};
+    use nova_gateway::objects::dynamic::Definition;
+    use nova_iceberg_write::{actions::RefreshWrite, producer::RefreshBase};
+
+    let app = app(&stack, &schema).await;
+    let admin = owner(&stack).await;
+    let source = app.create(&table("events")).await.unwrap();
+    let mut dynamic = table("daily");
+    let source_name = source.name.to_string();
+    dynamic.kind = NewKind::DynamicTable(Box::new(Definition {
+        creator: "alice".into(),
+        role: "builder".into(),
+        service_purpose: None,
+        query: "SELECT id FROM lake.sales.events".into(),
+        columns: serde_json::json!([{"name":"id","type":"BIGINT"}]),
+        target_template: serde_json::json!({}),
+        sources: [(source_name, source.id.clone())].into(),
+        lag_seconds: Some(60),
+        requested_mode: "auto".into(),
+        chosen_mode: "full".into(),
+        initialize: "on_create".into(),
+    }));
+    let dt = app.create(&dynamic).await.unwrap();
+    let base = RefreshBase {
+        table_uuid: uuid::Uuid::new_v4().to_string(),
+        schema_id: 1,
+        snapshot_id: None,
+    };
+    assert!(
+        app.request_refresh(&dt, None, "create", "v1")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        app.next_provision("lake").await.unwrap().as_deref(),
+        Some(dt.id.as_str())
+    );
+    assert!(
+        app.provision_target(&dt, |_| async {
+            Err(nova_sql::error::NovaError::new(
+                ErrorCode::StorageUnavailable,
+                "catalog unavailable",
+            ))
+        })
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        app.drop_object(&source.id, source.revision, true, None)
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::DependentObjects
+    );
+    let target_uuid = base.table_uuid.clone();
+    app.provision_target(&dt, |template| async move {
+        assert!(template.is_object());
+        Ok(target_uuid)
+    })
+    .await
+    .unwrap();
+    app.provision_target(&dt, |_| async {
+        panic!("a verified target must not be created again")
+    })
+    .await
+    .unwrap();
+    let queued = format!(
+        "SELECT count(*) FROM {schema}.engine_dynamic_refreshes WHERE object_id=$1::text::uuid AND reason='create'"
+    );
+    assert_eq!(
+        admin
+            .query_one(&queued, &[&dt.id])
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+        1
+    );
+    let run_id = app
+        .request_refresh(&dt, None, "create", "v1")
+        .await
+        .unwrap();
+    assert_eq!(
+        run_id,
+        app.request_refresh(&dt, Some("bob"), "manual", "v1")
+            .await
+            .unwrap()
+    );
+    let stale = app.claim_refresh("lake", 30).await.unwrap().unwrap();
+    let expire = format!(
+        "UPDATE {schema}.engine_dynamic_refreshes SET lease_until=clock_timestamp()-interval '1 minute' WHERE run_id=$1::text::uuid"
+    );
+    admin.execute(&expire, &[&run_id]).await.unwrap();
+    let current = app.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert_eq!(current.id, stale.id);
+    assert!(!app.renew_refresh(&stale, 30).await.unwrap());
+    assert!(app.renew_refresh(&current, 30).await.unwrap());
+    let prepared = PreparedRefresh {
+        plan: LogicalPlanBuilder::empty(false).build().unwrap(),
+        context: ("alice".into(), "builder".into(), "v2".into()),
+        sources: [(
+            source.id.clone(),
+            SourceSnapshot {
+                object_id: source.id,
+                policy_digest: "receipt".into(),
+                table_uuid: source.table_uuid.unwrap(),
+                snapshot_id: Some(4),
+                schema_id: 1,
+            },
+        )]
+        .into(),
+    };
+    assert!(
+        app.prepare_refresh_write(&stale, &prepared, &base, RefreshWrite::Overwrite)
+            .await
+            .is_err()
+    );
+    app.prepare_refresh_write(&current, &prepared, &base, RefreshWrite::Overwrite)
+        .await
+        .unwrap();
+    let counter = app.change_counter().await.unwrap();
+    app.publish_refresh(&current, "write-1", 5).await.unwrap();
+    app.publish_refresh(&current, "write-1", 5).await.unwrap();
+    assert_eq!(app.change_counter().await.unwrap(), counter + 1);
+    let (visible, stamps) = app
+        .publication(&dt.id, &base.table_uuid, None, base.schema_id)
+        .await
+        .unwrap();
+    assert_eq!(visible, 5);
+    assert_eq!(
+        stamps,
+        prepared.sources.values().cloned().collect::<Vec<_>>()
+    );
+    assert!(
+        app.publication(&dt.id, &base.table_uuid, None, base.schema_id + 1)
+            .await
+            .is_err()
+    );
+    assert!(
+        app.publication(&dt.id, &base.table_uuid, Some(4), base.schema_id)
+            .await
+            .is_err()
+    );
+    assert!(app.publish_refresh(&current, "write-2", 6).await.is_err());
+    let next_id = app.request_refresh(&dt, None, "lag", "v2").await.unwrap();
+    let next = app.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert!(
+        app.prepare_refresh_write(&next, &prepared, &base, RefreshWrite::Overwrite)
+            .await
+            .is_err()
+    );
+    let new_base = RefreshBase {
+        snapshot_id: Some(5),
+        ..base
+    };
+    app.prepare_refresh_write(&next, &prepared, &new_base, RefreshWrite::Overwrite)
+        .await
+        .unwrap();
+    admin.execute(&expire, &[&next_id]).await.unwrap();
+    assert!(app.claim_refresh("lake", 30).await.unwrap().is_none());
+    assert!(app.publish_refresh(&next, "late", 7).await.is_err());
+    assert_eq!(
+        app.request_refresh(&dt, None, "lag", "v2").await.unwrap(),
+        next_id
+    );
+    let row=admin.query_one(&format!("SELECT d.visible_snapshot,r.state FROM {schema}.engine_dynamic_tables d JOIN {schema}.engine_dynamic_refreshes r USING(object_id) WHERE r.run_id=$1::text::uuid"), &[&next_id]).await.unwrap();
+    assert_eq!(row.get::<_, i64>(0), 5);
+    assert_eq!(row.get::<_, &str>(1), "reconciling");
+}
+
+#[tokio::test]
+#[ignore = "needs the disposable PostgreSQL catalog stack"]
+async fn downstream_refresh_waits_for_its_recorded_parent_occurrence() {
+    // NSQL-DT-002: only a dependent occurrence requests this unscheduled parent.
+    with_schema(check_downstream_refresh).await;
+}
+
+async fn check_downstream_refresh(stack: CatalogStack, schema: String) {
+    use nova_gateway::objects::dynamic::Definition;
+
+    let catalog = app(&stack, &schema).await;
+    let admin = owner(&stack).await;
+    let source = catalog.create(&table("events")).await.unwrap();
+    let definition = |name: &str, source: &nova_gateway::objects::Object, lag| {
+        let mut new = table(name);
+        new.kind = NewKind::DynamicTable(Box::new(Definition {
+            creator: "alice".into(),
+            role: "builder".into(),
+            service_purpose: None,
+            query: format!("SELECT id FROM {}", source.name),
+            columns: serde_json::json!([{"name":"id","type":"BIGINT"}]),
+            target_template: serde_json::json!({}),
+            sources: [(source.name.to_string(), source.id.clone())].into(),
+            lag_seconds: lag,
+            requested_mode: "full".into(),
+            chosen_mode: "full".into(),
+            initialize: "on_schedule".into(),
+        }));
+        new
+    };
+    let parent = catalog
+        .create(&definition("upstream", &source, None))
+        .await
+        .unwrap();
+    let child = catalog
+        .create(&definition("downstream", &parent, Some(60)))
+        .await
+        .unwrap();
+    for object in [&parent, &child] {
+        catalog
+            .provision_target(object, |_| async { Ok(uuid::Uuid::new_v4().to_string()) })
+            .await
+            .unwrap();
+    }
+    let child_run = catalog
+        .request_refresh(&child, None, "manual", "v1")
+        .await
+        .unwrap();
+    let upstream = catalog.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert_eq!(upstream.object_id, parent.id);
+    assert!(catalog.claim_refresh("lake", 30).await.unwrap().is_none());
+    let waits = format!(
+        "SELECT source_run_id::text FROM {schema}.engine_dynamic_waits WHERE run_id=$1::text::uuid"
+    );
+    assert_eq!(
+        admin
+            .query_one(&waits, &[&child_run])
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        upstream.id
+    );
+    assert!(
+        catalog
+            .fail_refresh(&upstream, ErrorCode::PermissionDenied)
+            .await
+            .unwrap()
+    );
+    assert!(catalog.claim_refresh("lake", 30).await.unwrap().is_none());
+    let failure = format!(
+        "SELECT error_code FROM {schema}.engine_dynamic_refreshes WHERE run_id=$1::text::uuid AND state='failed'"
+    );
+    assert_eq!(
+        admin
+            .query_one(&failure, &[&child_run])
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        "UPSTREAM_UNAVAILABLE"
+    );
+
+    let retry = catalog
+        .request_refresh(&child, None, "manual", "v2")
+        .await
+        .unwrap();
+    let upstream = catalog.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert_eq!(upstream.object_id, parent.id);
+    let terminal = format!(
+        "UPDATE {schema}.engine_dynamic_refreshes SET state='up_to_date',finished_at=now(),lease_until=NULL WHERE run_id=$1::text::uuid"
+    );
+    admin.execute(&terminal, &[&upstream.id]).await.unwrap();
+    let ready = catalog.claim_refresh("lake", 30).await.unwrap().unwrap();
+    assert_eq!((ready.object_id, ready.id), (child.id, retry));
 }

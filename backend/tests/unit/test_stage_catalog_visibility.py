@@ -21,7 +21,7 @@ async def test_object_browser_hides_denied_stage_schemas(monkeypatch):
             for schema in ("bronze", "silver")
         ],
     )
-    monkeypatch.setattr(module, "decrypt_password", lambda value: "pw")
+    monkeypatch.setattr(module, "session_password", lambda value: "pw")
 
     async def authorize(stage, **kwargs):
         if stage["schema_name"] == "silver":

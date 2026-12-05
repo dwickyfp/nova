@@ -54,8 +54,10 @@ adapters; do not replace them with another storage or secret system.
 `backend/app/sql_frontend/engine/` is the app-to-engine boundary
 (`docs/architecture/native-engine/ADR-001-engine-strategy.md`, step S4). It
 opens sessions with the caller's own login and exposes execution, catalog
-metadata, output schemas, capabilities and the transaction runner. StarRocks
-is its only implementation. The port holds no parser, binder or planner logic;
+metadata, output schemas, capabilities and the transaction runner.
+`current_engine()` (`selection.py`) returns the engine `NOVA_ENGINE` names:
+StarRocks by default, or Nova over the Rust gateway, which fails closed on an
+incomplete gateway configuration. The port holds no parser, binder or planner logic;
 it receives SQL the frontend has already validated and authorized. New user-data
 engine access goes through `current_engine()`, not `db.user_conn` or a driver
 connect. `tests/unit/test_engine_port.py` lists the migrated modules and fails

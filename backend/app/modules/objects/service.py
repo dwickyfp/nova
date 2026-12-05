@@ -6,7 +6,7 @@ Orchestrates metadata queries for the Snowsight-style sidebar:
 
 from app.core.metadata_actor import actor_for
 from app.core.metadata_db import MetadataPermissionDenied
-from app.core.security import decrypt_password
+from app.core.security import session_password
 from app.modules.objects.repository import ObjectRepository
 from app.modules.stages.access import StageAccessDenied, check_stage_access
 from app.modules.stages.service import caller_actor, discover_stages
@@ -250,7 +250,7 @@ class ObjectService:
         if not database_info:
             return []
 
-        password = decrypt_password(encrypted_password)
+        password = session_password(encrypted_password)
         schemas = []
         for schema_name in await _stage_schemas(database, username, role):
             try:
@@ -294,7 +294,7 @@ class ObjectService:
                 await check_stage_access(
                     {"database_name": database, "schema_name": schema},
                     action="read", username=username,
-                    password=decrypt_password(encrypted_password), active_role=role,
+                    password=session_password(encrypted_password), active_role=role,
                 )
             except StageAccessDenied:
                 stage_rows = []

@@ -9,7 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.core.exceptions import InsufficientRoleError, SessionExpiredError
 from app.core.metadata_actor import bind_request_actor
 from app.core.redis import session_store
-from app.core.security import decode_token, decrypt_password
+from app.core.security import decode_token, session_password
 from app.sql_frontend.engine import current_engine
 
 bearer_scheme = HTTPBearer()
@@ -43,11 +43,12 @@ async def get_current_user(
     if not session or session.get("username") != subject:
         raise SessionExpiredError()
 
-    # Sessions store an encrypted StarRocks password. If the backend restarted
+    # On StarRocks sessions store an encrypted engine password; on the gateway
+    # engine they hold none (``session_password``). If the backend restarted
     # with a different Fernet key, old sessions become unreadable and should be
     # treated as expired instead of surfacing 500s from downstream handlers.
     try:
-        decrypt_password(session["encrypted_password"])
+        session_password(session["encrypted_password"])
     except (InvalidToken, KeyError, TypeError, ValueError):
         await session_store.delete(payload["sid"])
         raise SessionExpiredError() from None
@@ -96,6 +97,6 @@ async def get_user_connection(user: Annotated[dict, Depends(get_current_user)]):
             async with session.cursor() as cur:
                 await cur.execute("SHOW TABLES")
     """
-    password = decrypt_password(user["encrypted_password"])
+    password = session_password(user["encrypted_password"])
     async with current_engine().connect_as_caller(user["username"], password) as session:
         yield session

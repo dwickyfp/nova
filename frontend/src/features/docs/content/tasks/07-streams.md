@@ -90,6 +90,26 @@ A stream shows the **net** change per row since the bookmark. A row inserted
 and then deleted before you read shows nothing; a row inserted and then updated
 shows one `INSERT` with its final values.
 
+### Read changes between two points in native Flight SQL
+
+In a native Flight SQL session, you can read a table's changes over a range
+of its history without a stream. Write `CHANGES (MODE => ALL)` or
+`CHANGES (MODE => APPEND_ONLY)` after the table name, then `AT (...)` with
+the start point and, optionally, `END (...)` with the end point. A point is a
+snapshot, a time such as `AT (TIMESTAMP => TIMESTAMPTZ '2026-05-01 00:00:00 +07:00')`,
+or an offset such as `AT (OFFSET => -1 HOUR)`. Without `END`, the range ends
+at the table's current state.
+
+The rows are the changes made after the start point, with the columns
+`nova$action`, `nova$is_update`, `nova$row_id` and `nova$commit_sequence`
+next to the table's own. `APPEND_ONLY` returns only inserted rows. Reading
+changes never moves a stream's bookmark, and your role's row filter and
+masks apply to every row.
+
+The table must track its changes: creating a stream on it turns tracking on.
+Changes made before that cannot be read, and a range that reaches back
+before it fails instead of returning part of the changes.
+
 ## Is there anything new?
 
 ```sql
@@ -97,9 +117,8 @@ SELECT SYSTEM$STREAM_HAS_DATA('orders_changes') AS has_changes;
 ```
 
 Returns 1 (true) when the stream has changes waiting, 0 (false) when not.
-`NOVA_STREAM_HAS_DATA` is the same function under another name. Give it an
-alias such as `AS has_changes`; without one, the column is named `TRUE` or
-`FALSE`.
+Give it an alias such as `AS has_changes`; without one, the column is named
+`TRUE` or `FALSE`.
 
 ## Consume the changes
 

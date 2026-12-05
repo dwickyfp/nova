@@ -1,0 +1,3 @@
+CREATE MATERIALIZED VIEW `on_change`
+REFRESH ASYNC
+AS SELECT `id` FROM `sales`.`orders`;

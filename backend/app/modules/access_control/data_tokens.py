@@ -36,6 +36,7 @@ import logging
 import secrets
 import time
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -43,7 +44,7 @@ from cryptography.fernet import InvalidToken
 
 from app.core.config import settings
 from app.core.redis import session_store
-from app.core.security import decrypt_password, encrypt_password
+from app.core.security import decrypt_password, encrypt_password, session_password
 
 logger = logging.getLogger(__name__)
 
@@ -96,9 +97,12 @@ class TokenSession:
     active_role: str
     security_context_version: int
     encrypted_password: str
-    #: A background run's session: the owner under their default role, reached
-    #: through the worker account's impersonation rather than a password.
+    #: A background run's session: the owner under the run's role, with no
+    #: password. StarRocks reaches it through the worker account's
+    #: impersonation; the gateway engine through a signed run grant.
     delegated: bool = False
+    #: The run a delegated session belongs to (its sandbox runtime), if named.
+    run: str = ""
 
 
 @dataclass(frozen=True)
@@ -157,7 +161,7 @@ async def resolve_session(session_id: str) -> TokenSession:
         raise DataTokenError("Nova session has no active role")
     encrypted_password = session.get("encrypted_password") or ""
     try:
-        decrypt_password(encrypted_password)
+        session_password(encrypted_password)
     except (InvalidToken, TypeError, ValueError) as exc:
         raise DataTokenError("Nova session is no longer readable") from exc
     return TokenSession(
@@ -169,11 +173,42 @@ async def resolve_session(session_id: str) -> TokenSession:
     )
 
 
+def _grants_required() -> bool:
+    """On the gateway engine a delegated session holds only with a run grant."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().signs_in_by_identity
+
+
+def _grant_key():
+    from app.common.secret_keys import MissingSecretError
+    from app.sql_frontend.engine.assertion import configured_assertion_key
+
+    try:
+        return configured_assertion_key()
+    except MissingSecretError:
+        raise DataTokenError("Background runs cannot be authorized on this deployment") from None
+
+
 async def _delegated_session(session_id: str) -> TokenSession:
+    from app.modules.access_control.run_delegation import GrantRefused, verify_grant
+
     stored = await _redis().hgetall(DELEGATED_PREFIX + session_id[len(DELEGATED) :])
     fields = {_text(k): _text(v) for k, v in stored.items()}
     if not fields.get("username") or not fields.get("active_role"):
         raise DataTokenError("The delegated session has ended")
+    if _grants_required():
+        try:
+            verify_grant(
+                _grant_key(),
+                fields.get("grant", ""),
+                owner=fields["username"],
+                role=fields["active_role"],
+                session=session_id,
+                run=fields.get("run", ""),
+            )
+        except GrantRefused as exc:
+            raise DataTokenError(str(exc)) from None
     return TokenSession(
         session_id=session_id,
         username=fields["username"],
@@ -181,21 +216,37 @@ async def _delegated_session(session_id: str) -> TokenSession:
         security_context_version=int(fields.get("version") or 1),
         encrypted_password="",
         delegated=True,
+        run=fields.get("run", ""),
     )
 
 
-async def create_delegated_session(username: str, active_role: str, ttl: int) -> str:
+async def create_delegated_session(
+    username: str, active_role: str, ttl: int, *, run: str = ""
+) -> str:
     """Record a background run's session as ``username`` under ``active_role``.
 
     Returns its session id (``delegated:<id>``). The proxy opens such a session
-    through the worker account's impersonation, never with a password; the
+    without a password: on StarRocks through the worker account's
+    impersonation, on the gateway engine through a run grant signed here for
+    ``run`` (the run's sandbox runtime), which expires after ``ttl``. The
     caller has already established that the run may act as this principal.
     """
+    from app.modules.access_control.run_delegation import GrantRefused, sign_grant
+
     delegated_id = uuid.uuid4().hex
     key = DELEGATED_PREFIX + delegated_id
-    await _redis().hset(
-        key, mapping={"username": username, "active_role": active_role, "version": "1"}
-    )
+    mapping = {"username": username, "active_role": active_role, "version": "1"}
+    if run:
+        mapping["run"] = run
+    if _grants_required():
+        try:
+            mapping["grant"] = sign_grant(
+                _grant_key(), owner=username, role=active_role,
+                session=DELEGATED + delegated_id, run=run, lifetime=ttl,
+            )
+        except GrantRefused as exc:
+            raise DataTokenError(str(exc)) from None
+    await _redis().hset(key, mapping=mapping)
     await _redis().expire(key, ttl)
     return DELEGATED + delegated_id
 
@@ -280,6 +331,37 @@ async def revoke_subject(purpose: TokenPurpose, subject: str) -> None:
     await redis.delete(bind_key)
 
 
+async def _live_tokens(
+    username: str, purpose: TokenPurpose
+) -> AsyncIterator[tuple[TokenBinding, str]]:
+    """Each unexpired token of ``username`` for this purpose, with its binding."""
+    redis = _redis()
+    index = purpose.index_prefix + username
+    now = time.time()
+    for raw_id in await redis.zrangebyscore(index, now, "+inf"):
+        token_id = _text(raw_id)
+        stored = await redis.hgetall(purpose.token_prefix + token_id)
+        if not stored:
+            await redis.zrem(index, token_id)
+            continue
+        fields = {_text(k): _text(v) for k, v in stored.items()}
+        if fields.get("username") != username:
+            continue
+        try:
+            token = decrypt_password(fields["token"])
+        except (InvalidToken, KeyError, TypeError, ValueError):
+            continue
+        yield TokenBinding(
+            token_id=token_id,
+            session_id=fields.get("session_id", ""),
+            username=username,
+            active_role=fields.get("active_role", ""),
+            security_context_version=int(fields.get("version") or 0),
+            purpose=purpose.name,
+            subject=fields.get("subject", ""),
+        ), token
+
+
 async def match(
     username: str, scramble: bytes, auth_response: bytes, *, purpose: TokenPurpose
 ) -> TokenBinding | None:
@@ -297,33 +379,27 @@ async def match(
 
     if len(auth_response) != 20 or not username:
         return None
-    redis = _redis()
-    index = purpose.index_prefix + username
-    now = time.time()
-    for raw_id in await redis.zrangebyscore(index, now, "+inf"):
-        token_id = _text(raw_id)
-        stored = await redis.hgetall(purpose.token_prefix + token_id)
-        if not stored:
-            await redis.zrem(index, token_id)
-            continue
-        fields = {_text(k): _text(v) for k, v in stored.items()}
-        if fields.get("username") != username:
-            continue
-        try:
-            token = decrypt_password(fields["token"])
-        except (InvalidToken, KeyError, TypeError, ValueError):
-            continue
-        expected = scramble_native_password(token, scramble)
-        if hmac.compare_digest(expected, auth_response):
-            return TokenBinding(
-                token_id=token_id,
-                session_id=fields.get("session_id", ""),
-                username=username,
-                active_role=fields.get("active_role", ""),
-                security_context_version=int(fields.get("version") or 0),
-                purpose=purpose.name,
-                subject=fields.get("subject", ""),
-            )
+    async for binding, token in _live_tokens(username, purpose):
+        if hmac.compare_digest(scramble_native_password(token, scramble), auth_response):
+            return binding
+    return None
+
+
+async def match_password(
+    username: str, password: str, *, purpose: TokenPurpose
+) -> TokenBinding | None:
+    """Return the binding of the token ``password`` is, if any.
+
+    For a login that receives the password itself (TLS on the gateway engine).
+    Compared in constant time against each live token of ``username``; the
+    binding is returned as stored, for :func:`verify_binding` to decide.
+    """
+    if not username or not password:
+        return None
+    presented = password.encode()
+    async for binding, token in _live_tokens(username, purpose):
+        if hmac.compare_digest(token.encode(), presented):
+            return binding
     return None
 
 
@@ -343,6 +419,8 @@ async def verify_binding(binding: TokenBinding) -> TokenSession:
     ):
         raise DataTokenError("The notebook runtime this connection belonged to has stopped")
     session = await resolve_session(binding.session_id)
+    if session.delegated and session.run and session.run != binding.subject:
+        raise DataTokenError("This token belongs to another run")
     if (
         session.username != binding.username
         or session.active_role != binding.active_role

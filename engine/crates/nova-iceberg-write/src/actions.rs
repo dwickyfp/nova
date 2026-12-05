@@ -32,6 +32,7 @@ use datafusion::arrow::array::{Array, AsArray, BooleanArray, new_null_array};
 use datafusion::arrow::compute::{filter_record_batch, not};
 use datafusion::arrow::datatypes::Int64Type;
 use datafusion::arrow::record_batch::RecordBatch;
+use futures::{Stream, StreamExt, stream};
 use iceberg::metadata_columns::{
     RESERVED_COL_NAME_LAST_UPDATED_SEQUENCE_NUMBER, RESERVED_COL_NAME_POS,
 };
@@ -42,9 +43,9 @@ use roaring::RoaringTreemap;
 use crate::changes::ChangeSet;
 use crate::dv::{self, DvInput};
 use crate::files::{self, err};
-use crate::producer::{Change, LiveEntry, SpecFile, delete_key, live_files};
+use crate::producer::{Change, LiveEntry, LiveFiles, SpecFile, delete_key, live_files};
 use crate::row_level::{self, RowLevelMode, RowLevelOp};
-use crate::txn::{CommitReport, Coordinator, Txn};
+use crate::txn::{Begun, CommitReport, Coordinator, Txn};
 
 /// The error of a DELETE or UPDATE that matched no row (nothing committed).
 pub const NO_ROWS_MATCHED: &str = "no rows matched";
@@ -53,6 +54,11 @@ pub const NO_ROWS_MATCHED: &str = "no rows matched";
 pub type RowPredicate = Arc<dyn Fn(&RecordBatch) -> Result<BooleanArray> + Send + Sync>;
 /// Returns the new version of the given (matching) rows, same columns.
 pub type RowUpdate = Arc<dyn Fn(&RecordBatch) -> Result<RecordBatch> + Send + Sync>;
+
+/// The rows of a matched batch that survive, and their new versions in
+/// order; the other matched rows are deleted.
+pub type RowRewrite =
+    Arc<dyn Fn(&RecordBatch) -> Result<(BooleanArray, RecordBatch)> + Send + Sync>;
 
 /// Rows added after the rewrite, from what the predicate saw (MERGE inserts).
 pub(crate) type AfterRewrite = Box<dyn FnOnce() -> Result<Vec<RecordBatch>> + Send>;
@@ -63,8 +69,13 @@ pub(crate) struct Dml {
     pub pred: RowPredicate,
     /// `None` deletes the matched rows.
     pub update: Option<RowUpdate>,
+    /// Instead of `update`: keeps some matched rows in a new version and
+    /// deletes the rest.
+    pub rewrite: Option<RowRewrite>,
     /// New rows for the same commit, computed after every file was split.
     pub after: Option<AfterRewrite>,
+    pub write_base: Option<crate::producer::WriteBase>,
+    pub observer: Option<Arc<dyn crate::merge::BeforeMergeCommit>>,
 }
 
 impl Dml {
@@ -73,7 +84,10 @@ impl Dml {
             op,
             pred,
             update,
+            rewrite: None,
             after: None,
+            write_base: None,
+            observer: None,
         }
     }
 }
@@ -164,8 +178,13 @@ async fn begin(
     table: &str,
     op: &str,
     mode: RowLevelMode,
+    base: Option<&crate::producer::WriteBase>,
 ) -> Result<(Txn, Vec<LiveEntry>, Vec<LiveEntry>)> {
     let mut txn = c.begin(table, op).await?;
+    if let Some(base) = base {
+        let checked = base.verify(&txn.base);
+        or_abort(c, &mut txn, checked).await?;
+    }
     let live = live_files(&txn.base).await;
     let live = or_abort(c, &mut txn, live).await?;
     let ok = row_level::check(txn.base.metadata(), mode, &live.deletes);
@@ -187,40 +206,159 @@ pub async fn insert_overwrite(
     table: &str,
     batches: Vec<RecordBatch>,
 ) -> Result<CommitReport> {
-    let (mut txn, data, deletes) =
-        begin(c, table, "insert-overwrite", RowLevelMode::CopyOnWrite).await?;
-    let mut change = base_change(&txn, Operation::Overwrite);
-    let events = overwrite_events(&txn, &data, &batches).await;
-    let events = or_abort(c, &mut txn, events).await?;
-    change.added_data = c.write_local(&txn, "overwrite", false, batches).await?;
+    let (mut txn, data, deletes) = begin(
+        c,
+        table,
+        "insert-overwrite",
+        RowLevelMode::CopyOnWrite,
+        None,
+    )
+    .await?;
+    write_refresh_batches(
+        c,
+        &mut txn,
+        Some(LiveFiles { data, deletes }),
+        stream::iter(batches.into_iter().map(Ok)),
+        None,
+    )
+    .await
+}
+
+fn refresh_key(target: &str, occurrence: uuid::Uuid) -> String {
+    format!("dynamic-refresh/{target}/{occurrence}")
+}
+
+/// Fences a late submitter if the lost run never registered a writer. An
+/// existing writer remains under the coordinator's usual recovery protocol.
+pub async fn reconcile_refresh(
+    c: &Coordinator,
+    table: &str,
+    target: &str,
+    occurrence: uuid::Uuid,
+) -> Result<CommitReport> {
+    let key = refresh_key(target, occurrence);
+    match c.begin_idempotent(table, "dynamic-refresh", &key).await? {
+        Begun::Existing(intent) => Ok(crate::txn::report(&intent, 0)),
+        Begun::New(mut unstarted) => {
+            c.abort(
+                &mut unstarted,
+                "refresh lease expired before writer registration",
+            )
+            .await?;
+            Ok(crate::txn::report(&unstarted.intent, 0))
+        }
+    }
+}
+
+/// Publishes one durable refresh occurrence. Submitting the same occurrence
+/// again observes its original writer intent and never starts a second write.
+pub async fn refresh_overwrite(
+    c: &Coordinator,
+    table: &str,
+    base: crate::producer::RefreshBase,
+    occurrence: uuid::Uuid,
+    batches: impl Stream<Item = Result<RecordBatch>> + Send,
+) -> Result<CommitReport> {
+    refresh_write(c, table, base, occurrence, batches, RefreshWrite::Overwrite).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RefreshWrite {
+    Overwrite,
+    Append,
+}
+
+pub async fn refresh_write(
+    c: &Coordinator,
+    table: &str,
+    base: crate::producer::RefreshBase,
+    occurrence: uuid::Uuid,
+    batches: impl Stream<Item = Result<RecordBatch>> + Send,
+    mode: RefreshWrite,
+) -> Result<CommitReport> {
+    let key = refresh_key(&base.table_uuid, occurrence);
+    let mut txn = match c.begin_idempotent(table, "dynamic-refresh", &key).await? {
+        Begun::New(txn) => txn,
+        Begun::Existing(intent) => return Ok(crate::txn::report(&intent, 0)),
+    };
+    if txn.base.metadata().uuid().to_string() != base.table_uuid
+        || txn.intent.base_schema_id != base.schema_id
+        || txn.intent.base_snapshot_id != base.snapshot_id
+    {
+        c.abort(&mut txn, "the refresh target changed before publication")
+            .await?;
+        return Err(err("the refresh target changed before publication"));
+    }
+    let removed = if mode == RefreshWrite::Overwrite {
+        let live = live_files(&txn.base).await;
+        let live = or_abort(c, &mut txn, live).await?;
+        let supported = row_level::check(
+            txn.base.metadata(),
+            RowLevelMode::CopyOnWrite,
+            &live.deletes,
+        );
+        or_abort(c, &mut txn, supported).await?;
+        Some(live)
+    } else {
+        None
+    };
+    write_refresh_batches(c, &mut txn, removed, batches, Some(base)).await
+}
+
+async fn write_refresh_batches(
+    c: &Coordinator,
+    txn: &mut Txn,
+    removed: Option<LiveFiles>,
+    batches: impl Stream<Item = Result<RecordBatch>> + Send,
+    write_base: Option<crate::producer::WriteBase>,
+) -> Result<CommitReport> {
+    let operation = if removed.is_some() {
+        Operation::Overwrite
+    } else {
+        Operation::Append
+    };
+    let mut change = base_change(txn, operation);
+    change.write_base = write_base;
+    let LiveFiles { data, deletes } = removed.unwrap_or_default();
+    let written = async {
+        let mut events = ChangeSet::for_table(txn.base.metadata())?;
+        if let Some(events) = &mut events {
+            for entry in &data {
+                for batch in files::read_live_rows(&txn.base, entry.file.file_path()).await? {
+                    events.deleted(&batch, false)?;
+                    events.flush_if_full(c, txn).await?;
+                }
+            }
+        }
+        let mut writer = c.local_writer(txn, "overwrite", false).await?;
+        let spec_id = writer.spec_id();
+        futures::pin_mut!(batches);
+        while let Some(batch) = batches.next().await {
+            let batch = batch?;
+            writer.write(&batch).await?;
+            if let Some(events) = &mut events {
+                events.inserted(&batch, false)?;
+                events.flush_if_full(c, txn).await?;
+            }
+        }
+        let files = writer
+            .close()
+            .await?
+            .into_iter()
+            .map(|file| SpecFile { file, spec_id })
+            .collect();
+        Ok((files, events))
+    }
+    .await;
+    let (files, events) = or_abort(c, txn, written).await?;
+    change.added_data = files;
     change.removed_data = data
         .iter()
         .map(|e| e.file.file_path().to_string())
         .collect();
     change.removed_deletes = deletes.iter().map(|e| delete_key(&e.file)).collect();
-    publish(c, &mut txn, events, &mut change).await?;
-    c.commit(&mut txn, change).await
-}
-
-/// A tracked table's INSERT OVERWRITE: every live row is deleted, every new
-/// row inserted.
-async fn overwrite_events(
-    txn: &Txn,
-    data: &[LiveEntry],
-    batches: &[RecordBatch],
-) -> Result<Option<ChangeSet>> {
-    let Some(mut events) = ChangeSet::for_table(txn.base.metadata())? else {
-        return Ok(None);
-    };
-    for entry in data {
-        for b in files::read_live_rows(&txn.base, entry.file.file_path()).await? {
-            events.deleted(&b, false)?;
-        }
-    }
-    for b in batches {
-        events.inserted(b, false)?;
-    }
-    Ok(Some(events))
+    publish(c, txn, events, &mut change).await?;
+    c.commit(txn, change).await
 }
 
 /// Writes a tracked table's change record into `change`; aborts on failure.
@@ -254,16 +392,69 @@ fn record_matched(
     Ok(())
 }
 
+/// The new versions of `matched` under `update` or `rewrite`, with their
+/// change events. A rewrite records the rows it keeps as updates and the
+/// others as deletes.
+fn rewrite_matched(
+    events: &mut Option<ChangeSet>,
+    matched: &[RecordBatch],
+    update: Option<&RowUpdate>,
+    rewrite: Option<&RowRewrite>,
+) -> Result<Vec<RecordBatch>> {
+    let Some(rewrite) = rewrite else {
+        let mut new_versions = Vec::new();
+        if let Some(u) = update {
+            for m in matched {
+                new_versions.push(u(m).and_then(|b| mark_updated(&b))?);
+            }
+        }
+        record_matched(events, matched, &new_versions)?;
+        return Ok(new_versions);
+    };
+    let mut new_versions = Vec::new();
+    for m in matched {
+        let (kept, new) = rewrite(m)?;
+        if kept.len() != m.num_rows()
+            || kept.null_count() > 0
+            || kept.true_count() != new.num_rows()
+        {
+            return Err(Error::new(
+                ErrorKind::DataInvalid,
+                "a row rewrite returned rows that do not match its input",
+            ));
+        }
+        if let Some(events) = events {
+            events.deleted(&filter_record_batch(m, &kept).map_err(err)?, true)?;
+            let removed = not(&kept).map_err(err)?;
+            events.deleted(&filter_record_batch(m, &removed).map_err(err)?, false)?;
+            events.inserted(&new, true)?;
+        }
+        if new.num_rows() > 0 {
+            new_versions.push(mark_updated(&new)?);
+        }
+    }
+    Ok(new_versions)
+}
+
 /// Copy-on-write DELETE (`update` = None) or UPDATE.
 async fn rewrite_cow(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitReport> {
-    let (mut txn, data, deletes) = begin(c, table, dml.op, RowLevelMode::CopyOnWrite).await?;
+    let (mut txn, data, deletes) = begin(
+        c,
+        table,
+        dml.op,
+        RowLevelMode::CopyOnWrite,
+        dml.write_base.as_ref(),
+    )
+    .await?;
     let lineage = is_v3(&txn);
     let mut change = base_change(&txn, Operation::Overwrite);
+    change.write_base = dml.write_base;
     let events = ChangeSet::for_table(txn.base.metadata());
     let mut events = or_abort(c, &mut txn, events).await?;
     let Dml {
         pred,
         update,
+        rewrite,
         after,
         ..
     } = dml;
@@ -274,16 +465,8 @@ async fn rewrite_cow(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRep
             continue;
         }
         let mut out = s.kept;
-        let mut new_versions = Vec::new();
-        if let Some(u) = &update {
-            for m in &s.matched {
-                let updated = u(m).and_then(|b| mark_updated(&b));
-                new_versions.push(or_abort(c, &mut txn, updated).await?);
-            }
-        }
-        let recorded = record_matched(&mut events, &s.matched, &new_versions);
-        or_abort(c, &mut txn, recorded).await?;
-        out.extend(new_versions);
+        let versions = rewrite_matched(&mut events, &s.matched, update.as_ref(), rewrite.as_ref());
+        out.extend(or_abort(c, &mut txn, versions).await?);
         if out.iter().any(|b| b.num_rows() > 0) {
             change.added_data.extend(
                 c.write_local(&txn, &format!("cow{i}"), lineage, out)
@@ -315,7 +498,7 @@ async fn rewrite_cow(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRep
         return Err(Error::new(ErrorKind::DataInvalid, NO_ROWS_MATCHED));
     }
     publish(c, &mut txn, events, &mut change).await?;
-    c.commit(&mut txn, change).await
+    commit_dml(c, &mut txn, change, dml.observer).await
 }
 
 /// DELETE in the mode the table's `write.delete.mode` selects.
@@ -347,6 +530,137 @@ pub async fn update(
     .await
 }
 
+/// A DELETE or UPDATE that a SQL session bound against one table version.
+pub struct PinnedRowChange {
+    /// The rows the statement changes.
+    pub pred: RowPredicate,
+    /// The new version of each matched row; `None` deletes them.
+    pub update: Option<RowUpdate>,
+}
+
+/// Runs `change` against `base`, in the mode the table's properties select,
+/// as one transaction. A table that is no longer `base` is a conflict, and
+/// `observer` records the client statement before the commit is dispatched.
+/// Returns the report and the number of rows changed; a statement that
+/// changes no row fails with [`NO_ROWS_MATCHED`] and commits nothing.
+pub async fn change_rows_at(
+    c: &Coordinator,
+    table: &str,
+    base: crate::producer::WriteBase,
+    change: PinnedRowChange,
+    observer: Option<Arc<dyn crate::merge::BeforeMergeCommit>>,
+) -> Result<(CommitReport, u64)> {
+    let loaded = c.load(&crate::txn::parse_ident(table)?).await?;
+    base.verify(&loaded)?;
+    let op = if change.update.is_some() {
+        RowLevelOp::Update
+    } else {
+        RowLevelOp::Delete
+    };
+    let merge_on_read = row_level::mode_for(loaded.metadata(), op)? == RowLevelMode::MergeOnRead;
+    let matched = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let pred: RowPredicate = {
+        let (pred, matched) = (change.pred, matched.clone());
+        Arc::new(move |b: &RecordBatch| {
+            let mask = pred(b)?;
+            matched.fetch_add(
+                mask.true_count() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            Ok(mask)
+        })
+    };
+    let name = match (op, merge_on_read) {
+        (RowLevelOp::Update, true) => PINNED_UPDATE_MOR,
+        (RowLevelOp::Update, false) => PINNED_UPDATE_COW,
+        (_, true) => PINNED_DELETE_MOR,
+        (_, false) => PINNED_DELETE_COW,
+    };
+    let report = run_dml(
+        c,
+        table,
+        Dml {
+            op: name,
+            pred,
+            update: change.update,
+            rewrite: None,
+            after: None,
+            write_base: Some(base),
+            observer,
+        },
+        merge_on_read,
+    )
+    .await?;
+    Ok((report, matched.load(std::sync::atomic::Ordering::Relaxed)))
+}
+
+/// The intent operations of [`change_rows_at`], which the coordinator can
+/// verify for a client statement.
+pub const PINNED_UPDATE_COW: &str = "update-pinned-cow";
+pub const PINNED_UPDATE_MOR: &str = "update-pinned-mor";
+pub const PINNED_DELETE_COW: &str = "delete-pinned-cow";
+pub const PINNED_DELETE_MOR: &str = "delete-pinned-mor";
+
+/// The changes an explicit SQL transaction staged for one table, bound
+/// against one version of it.
+pub struct PinnedRewrite {
+    /// The rows the transaction changes.
+    pub pred: RowPredicate,
+    /// Which matched rows survive, and their new versions.
+    pub rewrite: RowRewrite,
+    /// Rows the transaction inserted, in their final versions.
+    pub appended: Vec<RecordBatch>,
+    /// Whether any statement updated rows: the table's update mode applies,
+    /// else its delete mode.
+    pub updates: bool,
+}
+
+/// Commits `change` against `base` as one snapshot, in the mode the table's
+/// properties select. A table that is no longer `base` is a conflict, and
+/// `observer` records the client statement before the commit is dispatched.
+/// A transaction that changes and adds no row fails with
+/// [`NO_ROWS_MATCHED`] and commits nothing.
+pub async fn rewrite_rows_at(
+    c: &Coordinator,
+    table: &str,
+    base: crate::producer::WriteBase,
+    change: PinnedRewrite,
+    observer: Option<Arc<dyn crate::merge::BeforeMergeCommit>>,
+) -> Result<CommitReport> {
+    let loaded = c.load(&crate::txn::parse_ident(table)?).await?;
+    base.verify(&loaded)?;
+    let op = if change.updates {
+        RowLevelOp::Update
+    } else {
+        RowLevelOp::Delete
+    };
+    let merge_on_read = row_level::mode_for(loaded.metadata(), op)? == RowLevelMode::MergeOnRead;
+    let appended = change.appended;
+    run_dml(
+        c,
+        table,
+        Dml {
+            op: if merge_on_read {
+                PINNED_REWRITE_MOR
+            } else {
+                PINNED_REWRITE_COW
+            },
+            pred: change.pred,
+            update: None,
+            rewrite: Some(change.rewrite),
+            after: Some(Box::new(move || Ok(appended))),
+            write_base: Some(base),
+            observer,
+        },
+        merge_on_read,
+    )
+    .await
+}
+
+/// The intent operations of [`rewrite_rows_at`].
+pub const PINNED_REWRITE_COW: &str = "rewrite-pinned-cow";
+pub const PINNED_REWRITE_MOR: &str = "rewrite-pinned-mor";
+
 /// The mode `table`'s properties select for `op` (see [`row_level`]).
 pub async fn table_mode(c: &Coordinator, table: &str, op: RowLevelOp) -> Result<RowLevelMode> {
     let t = c.load(&crate::txn::parse_ident(table)?).await?;
@@ -369,10 +683,18 @@ pub async fn update_cow(
 /// Merge-on-read DELETE (`update` = None) or UPDATE: v3 deletion vectors, or
 /// v2 position-delete files.
 async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitReport> {
-    let (mut txn, data, deletes) = begin(c, table, dml.op, RowLevelMode::MergeOnRead).await?;
+    let (mut txn, data, deletes) = begin(
+        c,
+        table,
+        dml.op,
+        RowLevelMode::MergeOnRead,
+        dml.write_base.as_ref(),
+    )
+    .await?;
     let Dml {
         pred,
         update,
+        rewrite,
         after,
         ..
     } = dml;
@@ -383,12 +705,13 @@ async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRepor
     let opts = files::WriteOptions::from_table(txn.base.metadata())?;
     let mut change = base_change(
         &txn,
-        if update.is_some() || after.is_some() {
+        if update.is_some() || rewrite.is_some() || after.is_some() {
             Operation::Overwrite
         } else {
             Operation::Delete
         },
     );
+    change.write_base = dml.write_base;
     let events = ChangeSet::for_table(txn.base.metadata());
     let mut events = or_abort(c, &mut txn, events).await?;
     let mut dvs = Vec::new();
@@ -400,16 +723,8 @@ async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRepor
             continue;
         }
         let path = entry.file.file_path();
-        let mut new_versions = Vec::new();
-        if let Some(u) = &update {
-            for m in &s.matched {
-                let b = u(m).and_then(|b| mark_updated(&b));
-                new_versions.push(or_abort(c, &mut txn, b).await?);
-            }
-        }
-        let recorded = record_matched(&mut events, &s.matched, &new_versions);
-        or_abort(c, &mut txn, recorded).await?;
-        updated.extend(new_versions);
+        let versions = rewrite_matched(&mut events, &s.matched, update.as_ref(), rewrite.as_ref());
+        updated.extend(or_abort(c, &mut txn, versions).await?);
         if !v3 {
             // v2: the reader already applied older deletes, so these positions
             // are all new; older position-delete files stay.
@@ -500,7 +815,7 @@ async fn row_delta(c: &Coordinator, table: &str, dml: Dml) -> Result<CommitRepor
             .extend(c.write_local(&txn, "insert", false, inserted).await?);
     }
     publish(c, &mut txn, events, &mut change).await?;
-    c.commit(&mut txn, change).await
+    commit_dml(c, &mut txn, change, dml.observer).await
 }
 
 pub async fn delete_mor(c: &Coordinator, table: &str, pred: RowPredicate) -> Result<CommitReport> {
@@ -514,6 +829,34 @@ pub async fn update_mor(
     update: RowUpdate,
 ) -> Result<CommitReport> {
     row_delta(c, table, Dml::plain("update-mor", pred, Some(update))).await
+}
+
+async fn commit_dml(
+    c: &Coordinator,
+    txn: &mut Txn,
+    change: Change,
+    observer: Option<Arc<dyn crate::merge::BeforeMergeCommit>>,
+) -> Result<CommitReport> {
+    let bound_merge = change.write_base.is_some();
+    let result = c.commit_recorded(txn, change, observer).await;
+    let Err(error) = result else { return result };
+    if !bound_merge || txn.intent.state == crate::intent::TxnState::Open {
+        return Err(error);
+    }
+    // A failed metadata write can have committed. Classify the durable
+    // intent, including a known commit whose final cleanup failed.
+    use crate::intent::TxnState;
+    match c.store.get(&txn.intent.txn_id).await {
+        Ok(intent) if matches!(intent.state, TxnState::Done | TxnState::Committed) => {
+            Ok(crate::txn::report(&intent, 0))
+        }
+        Ok(intent) if matches!(intent.state, TxnState::Aborted | TxnState::Open) => Err(error),
+        _ => Err(err(format!(
+            "{}: {}",
+            crate::merge::OUTCOME_UNKNOWN,
+            txn.intent.txn_id
+        ))),
+    }
 }
 
 /// Runs a row-level change copy-on-write or merge-on-read.
@@ -532,7 +875,8 @@ pub(crate) async fn run_dml(
 
 /// Rewrites every live row into new files, keeping row lineage unchanged.
 pub async fn compact(c: &Coordinator, table: &str) -> Result<CommitReport> {
-    let (mut txn, data, deletes) = begin(c, table, "compact", RowLevelMode::CopyOnWrite).await?;
+    let (mut txn, data, deletes) =
+        begin(c, table, "compact", RowLevelMode::CopyOnWrite, None).await?;
     let lineage = is_v3(&txn);
     let mut rows = Vec::new();
     for entry in &data {

@@ -274,3 +274,132 @@ async fn the_row_level_matrix_is_enforced() {
     )
     .unwrap();
 }
+
+/// Live (id, qty) pairs of `table`.
+async fn live_qty(c: &Coordinator, ident: &TableIdent) -> Vec<(i64, i32)> {
+    use datafusion::arrow::datatypes::Int32Type;
+    let t = c.load(ident).await.unwrap();
+    let scan = t.scan().select(["id", "qty"]).build().unwrap();
+    let batches: Vec<RecordBatch> = futures::TryStreamExt::try_collect(
+        scan.to_arrow(iceberg::arrow::ArrowReaderOptions::builder().build())
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    let mut rows: Vec<(i64, i32)> = batches
+        .iter()
+        .flat_map(|b| {
+            let id = b.column(0).as_primitive::<Int64Type>().clone();
+            let qty = b.column(1).as_primitive::<Int32Type>().clone();
+            (0..b.num_rows())
+                .map(|i| (id.value(i), qty.value(i)))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+/// A transaction's staged changes commit as one snapshot in both modes: the
+/// matched rows it deletes go, the ones it keeps get their new versions,
+/// and its inserted rows are added. A stale base commits nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn a_pinned_rewrite_deletes_updates_and_appends_in_one_snapshot() {
+    use nova_iceberg_write::actions::{PinnedRewrite, RowRewrite, rewrite_rows_at};
+    use nova_iceberg_write::producer::WriteBase;
+    let stack = CatalogStack::load();
+    let writer = catalog::connect(&stack.catalog_config(WRITER))
+        .await
+        .unwrap();
+    let ns = NamespaceIdent::new(WRITE_NS.into());
+    if !writer.namespace_exists(&ns).await.unwrap() {
+        writer
+            .create_namespace(&ns, Default::default())
+            .await
+            .unwrap();
+    }
+    let port = RestCommitPort::connect(&stack.catalog_config(WRITER))
+        .await
+        .unwrap();
+    let c = Coordinator {
+        port: Arc::new(
+            RestCommitPort::connect(&stack.catalog_config(WRITER))
+                .await
+                .unwrap(),
+        ),
+        store: IntentStore::postgres(&stack.engine_db_config())
+            .await
+            .unwrap(),
+        profiles: StorageProfiles::new()
+            .with_profile(LAKE_WRITE, stack.vended_profile(WRITER, None)),
+        profile: LAKE_WRITE.into(),
+    };
+    // Deletes ids 0 and 1 of the matched ids below `cut`, adds 100 to the
+    // others' qty.
+    let rewrite = |low: i64| -> RowRewrite {
+        let bump = nova_testkit::write_support::set(None, 100);
+        Arc::new(move |b: &RecordBatch| {
+            let id = b.column_by_name("id").unwrap().as_primitive::<Int64Type>();
+            let kept = BooleanArray::from_iter((0..b.num_rows()).map(|i| Some(id.value(i) >= low)));
+            let survivors = datafusion::arrow::compute::filter_record_batch(b, &kept).unwrap();
+            Ok((kept, bump(&survivors)?))
+        })
+    };
+    for (mode, low) in [("copy-on-write", 0), ("merge-on-read", 20)] {
+        let name = format!("rewrite_{}", uuid::Uuid::now_v7().simple());
+        let ident = fresh_table(&writer, &name, FormatVersion::V3).await;
+        let table = format!("{WRITE_NS}.{name}");
+        append(&c, &table, low..low + 10).await;
+        let t = c.load(&ident).await.unwrap();
+        set(
+            &port,
+            &ident,
+            &t,
+            vec![
+                prop("write.update.mode", mode),
+                prop("write.delete.mode", mode),
+            ],
+        )
+        .await;
+        let t = c.load(&ident).await.unwrap();
+        let base = WriteBase::from_table(&t);
+        let change = || PinnedRewrite {
+            pred: ids_where(move |i| i < low + 4),
+            rewrite: rewrite(low + 2),
+            appended: vec![orders(low + 100..low + 102)],
+            updates: true,
+        };
+        let report = rewrite_rows_at(&c, &table, base.clone(), change(), None)
+            .await
+            .unwrap();
+        assert_eq!(report.state, TxnState::Done, "{mode}");
+        let after = c.load(&ident).await.unwrap();
+        assert_eq!(
+            after
+                .metadata()
+                .current_snapshot()
+                .unwrap()
+                .parent_snapshot_id(),
+            t.metadata().current_snapshot_id(),
+            "{mode}: one snapshot"
+        );
+        let mut want: Vec<(i64, i32)> = (low + 2..low + 10)
+            .map(|i| (i, (i % 100) as i32 + if i < low + 4 { 100 } else { 0 }))
+            .collect();
+        want.extend((low + 100..low + 102).map(|i| (i, (i % 100) as i32)));
+        want.sort();
+        assert_eq!(live_qty(&c, &ident).await, want, "{mode}");
+        // The same change against the version it no longer is.
+        let stale = rewrite_rows_at(&c, &table, base, change(), None).await;
+        assert!(
+            stale
+                .expect_err("a stale base")
+                .to_string()
+                .contains(nova_iceberg_write::producer::CONFLICT),
+            "{mode}"
+        );
+        assert_eq!(live_qty(&c, &ident).await, want, "{mode}");
+    }
+}

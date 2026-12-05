@@ -12,16 +12,28 @@ The differences are Nova's rules, not gaps:
   refuses any other: a role switch goes through Nova, which raises the
   security context version and opens a new session with a new assertion;
 * ``wire_values`` never applies; Arrow results carry typed values;
-* bound parameters are refused until the gateway serves prepared statements.
+* bound parameters are refused until the gateway serves prepared statements;
+* each session takes Nova's configured time zone (``NOVA_TIMEZONE``) with
+  ``ALTER SESSION SET TIMEZONE`` when it opens, as StarRocks connections pin
+  ``time_zone``; a session that cannot take it is closed, not used.
 
-Nothing in the product path opens a Nova session: StarRocks is the only
-engine until the W5 cutover (ADR-001, ADR-003). The W2 end-to-end test sets
-the Nova engine inside the test only.
+Under ``NOVA_ENGINE=nova`` the ``engine_lifecycle`` administration also asks
+the gateway whether it serves (``NovaLifecycleAdmin``): a process does not
+start, and readiness fails, while the gateway is not ready or refuses the
+configured time zone. The StarRocks system pool still starts, as
+``NOVA_SYSTEM`` stays on StarRocks until its cutover.
+
+A deployment selects this engine with ``NOVA_ENGINE=nova``
+(``selection.py``); StarRocks stays the default until the W5 cutover
+(ADR-001, ADR-003). Which product paths serve it is tracked in
+docs/architecture/production-refactor/ENGINE_PORT_CUTOVER_AUDIT.md.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -68,6 +80,22 @@ _ROW_STATEMENTS = frozenset(
 _SINK_BATCH_ROWS = 1000
 
 
+class EngineIdentityRefused(StarRocksError):
+    """The gateway refused the caller's identity assertion. It says why only
+    in its own audit; neither does this."""
+
+    def __init__(self) -> None:
+        super().__init__("The engine refused the caller's identity")
+
+
+class ModelCreationRefused(StarRocksError):
+    """The gateway's policy engine refused ``CREATE MODEL`` to the active role
+    (``LAKESPACE_PERMISSION_DENIED``). A refusal, answered 403, never an outage."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, status_code=403)
+
+
 def _returns_rows(sql: str) -> bool:
     words = strip_sql_comments(sql).lstrip(" \t\r\n(").split(None, 1)
     return bool(words) and words[0].upper() in _ROW_STATEMENTS
@@ -79,7 +107,10 @@ def _engine_error(failure: GatewayFailure) -> StarRocksError:
         part for part in (failure.code, failure.sqlstate and f"SQLSTATE {failure.sqlstate}") if part
     )
     message = f"SQL error: {failure.message}" + (f" ({reference})" if reference else "")
-    return StarRocksError(message, overloaded=failure.retryable == "yes")
+    # An unreachable gateway or one asking for a retry is unavailable: callers
+    # answer 503, never a refusal that reads as "not permitted".
+    unavailable = failure.unreachable or failure.retryable == "yes"
+    return StarRocksError(message, overloaded=unavailable)
 
 
 async def _next_batch(batches: Iterator[pa.RecordBatch]) -> pa.RecordBatch | None:
@@ -110,7 +141,8 @@ def _sql_type(kind: pa.DataType) -> str:
     return named.get(kind, str(kind))
 
 
-def _column_type(field: pa.Field) -> str:
+def column_type(field: pa.Field) -> str:
+    """The SQL type name of a gateway column, as cursors and catalogs show it."""
     return _sql_type(field.type)
 
 
@@ -146,7 +178,7 @@ class NovaCursor:
             result = await self._session._query(sql)
             self._names = list(result.schema.names)
             self.description = tuple(
-                (field.name, _column_type(field), None, None, None, None, field.nullable)
+                (field.name, column_type(field), None, None, None, None, field.nullable)
                 for field in result.schema
             )
             self._pending = result.batches
@@ -193,7 +225,7 @@ class NovaSession:
     not replayed, because its outcome is unknown.
     """
 
-    __slots__ = ("_database", "_gateway", "_principal", "_reopen", "_role")
+    __slots__ = ("_caller", "_database", "_gateway", "_principal", "_reopen", "_role")
 
     #: Tells a port session from a raw driver connection (see ``starrocks.py``).
     is_engine_session = True
@@ -210,6 +242,7 @@ class NovaSession:
         self._role = fold_role(role)
         self._gateway = gateway
         self._reopen = reopen
+        self._caller: SecurityContext | None = None
         self._database: str | None = None
 
     @property
@@ -238,12 +271,15 @@ class NovaSession:
             await asyncio.to_thread(self._renew)
             return await asyncio.to_thread(call, self._gateway)
         except GatewaySignInRefused:
-            raise StarRocksError("The engine refused the caller's identity") from None
+            raise EngineIdentityRefused() from None
         except GatewayFailure as failure:
             raise _engine_error(failure) from None
 
     async def _query(self, sql: str) -> GatewayResult:
         return await self._run(partial(GatewaySession.query, sql=sql))
+
+    async def describe(self, sql: str) -> pa.Schema:
+        return await self._run(partial(GatewaySession.describe, sql=sql))
 
     async def _tables(
         self, database: str | None, schema: str | None, table: str
@@ -255,6 +291,10 @@ class NovaSession:
 
     async def _update(self, sql: str) -> int:
         return await self._run(partial(GatewaySession.update, sql=sql))
+
+    async def gateway_metrics(self) -> str:
+        """The gateway's Prometheus exposition, for a session under ``accountadmin``."""
+        return await self._run(GatewaySession.metrics)
 
     def _require_role(self, role: str | None) -> None:
         if not role:
@@ -287,7 +327,7 @@ class NovaSession:
             return result
         answer = await self._query(sql)
         result.columns = list(answer.schema.names)
-        result.column_types = tuple(_column_type(field) for field in answer.schema)
+        result.column_types = tuple(column_type(field) for field in answer.schema)
         if answer.query_id:
             from app.modules.query_autopilot.telemetry import EXECUTION
 
@@ -334,6 +374,34 @@ class NovaSession:
         await self._update(f"USE DATABASE {name}")
         self._database = name  # selected again on a renewed session
 
+    async def authorize_create_model(self, database: str | None, schema: str | None) -> None:
+        """Whether this session's role may create an ML model in ``database.schema``.
+
+        The schema is selected on the session first, so the gateway resolves
+        and checks it as it would any name; without one, the session's current
+        schema is asked. A refusal raises ``ModelCreationRefused``; any other
+        failure, such as an unreachable gateway, the usual ``StarRocksError``.
+        """
+        if database:
+            await self.select_database(database)
+        if schema:
+            name = check_identifier(schema, field="schema")
+            await self._update(f"USE SCHEMA {name}")
+
+        def ask(gateway: GatewaySession) -> None:
+            try:
+                gateway.authorize_create_model()
+            except GatewayFailure as failure:
+                if failure.code != "LAKESPACE_PERMISSION_DENIED":
+                    raise
+                raise ModelCreationRefused(_engine_error(failure).message) from None
+
+        await self._run(ask)
+
+    def pin_to_client(self) -> None:
+        # A new bearer would silently lose the MySQL client's open transaction.
+        self._reopen = None
+
     def discard(self) -> None:
         self._gateway.close()
 
@@ -371,11 +439,14 @@ def open_nova_session(
     session: str,
     kind: Kind = "user",
     purpose: str | None = None,
+    time_zone: str | None = None,
 ) -> NovaSession:
     """Sign an assertion for this identity and open its gateway session.
 
     The only place Nova builds an assertion: the role is folded to lowercase
-    here, as Nova stores role names (``fold_role``).
+    here, as Nova stores role names (``fold_role``). With ``time_zone`` the
+    session takes that zone before it is used; when it cannot, the session
+    is closed and the failure raised.
 
     The session renews itself the same way when the gateway expires it: each
     renewal signs a new assertion (a new ``jti``) for the same identity.
@@ -394,12 +465,33 @@ def open_nova_session(
             kind=kind,
             purpose=purpose,
         )
-        return client.open_session(assertion)
+        opened = client.open_session(assertion)
+        if time_zone is not None:
+            try:
+                opened.update(f"ALTER SESSION SET TIMEZONE = {_string(time_zone)}")
+            except BaseException:
+                opened.close()
+                raise
+        return opened
 
     return NovaSession(principal, role, sign_in(), reopen=sign_in)
 
 
+def _string(value: str) -> str:
+    """A SQL string literal; an embedded quote is doubled."""
+    return "'" + value.replace("'", "''") + "'"
+
+
 # ── the engine ────────────────────────────────────────────────────────
+
+
+def _bound_columns(schema: pa.Schema) -> tuple[BoundColumn, ...]:
+    from app.sql_frontend.binding.models import BoundColumn
+
+    return tuple(
+        BoundColumn(field.name, column_type(field), index, field.nullable)
+        for index, field in enumerate(schema, 1)
+    )
 
 
 class NovaCatalogProvider:
@@ -428,11 +520,15 @@ class NovaCatalogProvider:
         return self._context.database, self._context.schema, name.table
 
     async def _listed(self, name: TableName) -> GatewayTable | None:
+        async with self._engine.connect_as_caller(self._context.username, "") as session:
+            return await self._exact_table(session, *self._parts(name))
+
+    async def _exact_table(
+        self, session: NovaSession, database: str | None, schema: str | None, table: str
+    ) -> GatewayTable | None:
         from app.sql_frontend.errors import BindingError
 
-        database, schema, table = self._parts(name)
-        async with self._engine.connect_as_caller(self._context.username, "") as session:
-            listed = await session._tables(database, schema, table)
+        listed = await session._tables(database, schema, table)
         # Patterns match ``_`` and ``%`` too; only the exact name counts.
         matches = [
             item for item in listed
@@ -445,20 +541,37 @@ class NovaCatalogProvider:
         return matches[0] if matches else None
 
     async def _columns(self, name: TableName) -> tuple[BoundColumn, ...] | None:
-        from app.sql_frontend.binding.models import BoundColumn
-
         listed = await self._listed(name)
-        if listed is None:
-            return None
-        return tuple(
-            BoundColumn(
-                name=field.name,
-                data_type=_column_type(field),
-                ordinal=position,
-                nullable=field.nullable,
-            )
-            for position, field in enumerate(listed.columns, 1)
-        )
+        return _bound_columns(listed.columns) if listed else None
+
+    async def get_source_schema(self, name: TableName) -> BoundTable:
+        from app.sql_frontend.binding.models import BoundTable
+        from app.sql_frontend.errors import SemanticError
+
+        # Dataset requests name a database and schema explicitly, unlike parser names.
+        if name.catalog != "default_catalog" or not name.database:
+            raise SemanticError("Source identity is unavailable")
+        async with self._engine.catalog_session(self._context) as session:
+            listed = await self._exact_table(session, name.database, name.schema, name.table)
+        if listed is None or listed.table_type != "TABLE":
+            raise SemanticError("Source is unavailable")
+        metadata = listed.columns.metadata or {}
+        try:
+            physical_id = str(uuid.UUID(metadata[b"nova.table_uuid"].decode("ascii")))
+            revision = int(metadata[b"nova.schema_id"])
+        except (ValueError, KeyError):
+            raise SemanticError("Source identity is unavailable") from None
+        columns = _bound_columns(listed.columns)
+        if revision < 0 or not columns or len({c.name.casefold() for c in columns}) != len(columns):
+            raise SemanticError("Source schema is unavailable")
+        # Include the policy-visible schema: a mask can change its nullability
+        # without advancing Iceberg's physical schema revision.
+        version = hashlib.sha256(json.dumps(
+            [physical_id, revision, [(c.name, c.data_type, c.nullable) for c in columns]],
+            separators=(",", ":"),
+        ).encode()).hexdigest()
+        return BoundTable(name, "TABLE", columns=columns, physical_id=physical_id,
+                          schema_version=version)
 
     async def resolve_table(self, name: TableName) -> BoundTable | None:
         from app.sql_frontend.binding.models import BoundTable
@@ -478,6 +591,109 @@ class NovaCatalogProvider:
         return table
 
 
+class GatewayNotReady(RuntimeError):
+    """The gateway does not serve, or refuses Nova's configured time zone.
+
+    ``waiting`` is true when the gateway may still become ready (it is not
+    ready or not reachable), false when it refused the time zone.
+    """
+
+    def __init__(self, message: str, *, waiting: bool) -> None:
+        super().__init__(message)
+        self.waiting = waiting
+
+
+#: How long a starting process waits for the gateway, and how often it asks.
+GATEWAY_READY_WAIT_SECONDS = 60.0
+GATEWAY_READY_INTERVAL_SECONDS = 1.0
+
+
+class NovaLifecycleAdmin:
+    """``engine_lifecycle`` on Nova: StarRocks administration plus the gateway.
+
+    ``NOVA_SYSTEM`` stays on StarRocks until its cutover, so the system pool
+    still opens and closes here. What used to align the StarRocks frontend
+    for user data is asked of the gateway instead, failing closed:
+
+    * ``start`` waits a bounded time for the gateway to serve and to accept
+      the configured time zone, else raises ``GatewayNotReady`` and the
+      process does not start;
+    * ``apply_global_time_zone`` checks the configured zone with the gateway
+      (each session takes it when it opens) instead of setting the
+      frontend's global ``time_zone``;
+    * ``execute`` (the readiness probe's ``SELECT 1``) first asks the
+      gateway, so readiness fails while it does not serve.
+    """
+
+    __slots__ = ("_client", "_system")
+
+    def __init__(self, system: EngineAdmin, client: GatewayClient) -> None:
+        self._system = system
+        self._client = client
+
+    @property
+    def purpose(self) -> str:
+        return self._system.purpose
+
+    async def _ready(self) -> str:
+        from app.core.database import configured_timezone
+
+        zone = configured_timezone()
+        try:
+            return await asyncio.to_thread(self._client.ready, zone)
+        except GatewayFailure as failure:
+            reason = "is not ready" if failure.unreachable else "refuses the configured time zone"
+            raise GatewayNotReady(
+                f"The Nova gateway {reason}: {failure.message}", waiting=failure.unreachable
+            ) from None
+
+    async def _wait_ready(self) -> None:
+        deadline = time.monotonic() + GATEWAY_READY_WAIT_SECONDS
+        while True:
+            try:
+                await self._ready()
+                return
+            except GatewayNotReady as not_ready:
+                if not not_ready.waiting or time.monotonic() >= deadline:
+                    raise
+            await asyncio.sleep(GATEWAY_READY_INTERVAL_SECONDS)
+
+    def connection(self) -> AbstractAsyncContextManager[Any]:
+        return self._system.connection()
+
+    async def execute(self, sql: str, params: list | tuple | None = None) -> dict:
+        await self._ready()
+        return await self._system.execute(sql, params)
+
+    async def change(
+        self, sql: str, *, action: str, object_type: str, object_name: str,
+        params: list | tuple | None = None,
+    ) -> dict:
+        return await self._system.change(
+            sql, action=action, object_type=object_type, object_name=object_name, params=params
+        )
+
+    async def open_root_connection(self, **options: Any) -> Any:
+        return await self._system.open_root_connection(**options)
+
+    async def start(self) -> None:
+        await self._system.start()
+        try:
+            await self._wait_ready()
+        except BaseException:
+            await self._system.stop()
+            raise
+
+    async def apply_global_time_zone(self) -> None:
+        await self._ready()
+
+    async def stop(self) -> None:
+        await self._system.stop()
+
+    def __repr__(self) -> str:
+        return f"NovaLifecycleAdmin(purpose={self.purpose!r})"
+
+
 class NovaEngine:
     """The Nova engine behind the Engine Port.
 
@@ -487,10 +703,11 @@ class NovaEngine:
     own control metadata stays with ``system`` (the engine that owns
     ``NOVA_SYSTEM``) until its verified cutover.
 
-    Nothing in the product selects this engine before the W5 cutover.
+    ``NOVA_ENGINE=nova`` selects it; StarRocks is the default before W5.
     """
 
     name = "nova"
+    signs_in_by_identity = True
 
     def __init__(self, client: GatewayClient, key: AssertionKey, *, system: Engine) -> None:
         self._client = client
@@ -498,14 +715,19 @@ class NovaEngine:
         self._system = system
 
     def _open(self, identity: SecurityContext) -> NovaSession:
-        return open_nova_session(
+        from app.core.database import configured_timezone
+
+        opened = open_nova_session(
             self._client,
             self._key,
             principal=identity.principal,
             role=identity.active_role,
             security_context_version=identity.security_context_version,
             session=identity.session_id or uuid.uuid4().hex,
+            time_zone=configured_timezone(),
         )
+        opened._caller = identity
+        return opened
 
     @asynccontextmanager
     async def _caller(
@@ -524,8 +746,7 @@ class NovaEngine:
         try:
             session = await asyncio.to_thread(self._open, identity)
         except GatewaySignInRefused:
-            # The gateway says why only in its own audit; neither does this.
-            raise StarRocksError("The engine refused the caller's identity") from None
+            raise EngineIdentityRefused() from None
         except GatewayFailure as failure:
             raise _engine_error(failure) from None
         try:
@@ -557,7 +778,10 @@ class NovaEngine:
         raise StarRocksError("The MySQL proxy reaches Nova over Flight SQL from the W5 cutover")
 
     def admin(self, purpose: str) -> EngineAdmin:
-        return self._system.admin(purpose)
+        system = self._system.admin(purpose)
+        if purpose == "engine_lifecycle":
+            return NovaLifecycleAdmin(system, self._client)
+        return system
 
     async def capabilities(self) -> EngineCapabilities:
         from app.sql_frontend.capabilities.starrocks import EngineCapabilities, EngineIdentity
@@ -573,6 +797,48 @@ class NovaEngine:
     ) -> NovaCatalogProvider:
         del password
         return NovaCatalogProvider(self, context)
+
+    @asynccontextmanager
+    async def catalog_session(self, context: ExecutionContext) -> AsyncIterator[NovaSession]:
+        held = context.connection
+        if isinstance(held, NovaSession):
+            from app.core.metadata_scope import acting_actor
+
+            caller = held._caller
+            if (caller is None or caller != acting_actor()
+                    or caller.principal != context.username or caller.active_role != context.role
+                    or caller.session_id != context.session_id
+                    or caller.security_context_version != context.security_context_version):
+                raise StarRocksError("The held catalog session does not match the caller")
+            yield held
+            return
+        async with self.connect_as_caller(context.username, "") as session:
+            yield session
+
+    async def describe_table_projection(
+        self, table: BoundTable, columns: tuple[str, ...], context: ExecutionContext
+    ) -> tuple[BoundColumn, ...]:
+        from app.sql_frontend.errors import SemanticError
+
+        name = table.name
+        if (not name.database or not columns or name.catalog != "default_catalog"
+                or not set(columns) <= {c.name for c in table.columns}):
+            raise SemanticError("Invalid catalog projection")
+
+        def quoted(part: str) -> str:
+            return '"' + part.replace('"', '""') + '"'
+
+        relation = ".".join(map(quoted, (name.database, name.schema, name.table)))
+        projection = ", ".join(map(quoted, columns))
+        sql = f"SELECT {projection} FROM {relation} LIMIT 0"
+        async with self.catalog_session(context) as session:
+            schema = await session.describe(sql)
+        projected = _bound_columns(schema)
+        expected = {col.name: (col.data_type, col.nullable) for col in table.columns}
+        if (tuple(c.name for c in projected) != columns
+                or any((c.data_type, c.nullable) != expected[c.name] for c in projected)):
+            raise SemanticError("Source projection changed during inspection")
+        return projected
 
     def output_schema(self, result: QueryResult) -> tuple[BoundColumn, ...]:
         from app.sql_frontend.binding.models import BoundColumn

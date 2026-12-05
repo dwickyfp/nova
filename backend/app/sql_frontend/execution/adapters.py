@@ -20,6 +20,7 @@ from app.common.ml_intercept import (
 )
 from app.common.sql_guard import CredentialsRedactionError
 from app.core.exceptions import ForbiddenSQLError, StarRocksError
+from app.core.security import session_can_connect
 from app.modules.query.dialect.force_password_change import parse_force_password_change
 from app.modules.query.dialect.ml_model import parse_create_ml_model
 from app.modules.query.dialect.parser import CommandType, ParsedSQL
@@ -565,7 +566,7 @@ class FeatureAdapters:
 
     @asynccontextmanager
     async def _transaction_connection(self, context):
-        if not context.encrypted_password:
+        if not session_can_connect(context.encrypted_password):
             raise SemanticError("Dedicated authenticated transaction connection is unavailable")
         async with current_engine().connect_as_caller(
             context.username, self._decrypt(context.encrypted_password)
@@ -1071,6 +1072,7 @@ class FeatureAdapters:
                 frequency=statement.frequency,
                 mode=statement.mode,
                 session_id=session_id,
+                schema_name=schema,
             )
             elapsed_ms = round((time.monotonic() - start) * 1000, 2)
             columns = [

@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.common.metadata_actors import owner_actor
 from app.core.deps import get_current_user
-from app.core.security import decrypt_password
+from app.core.security import session_password
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.ml_engine.schemas import (
     BatchPredictRequest,
@@ -44,6 +44,7 @@ from app.modules.ml_engine.service import ml_engine_service
 from app.modules.ml_engine.spec import MLExecutionSpec, MLMode, MLSecurityContext, MLTask
 from app.modules.query.admission import Admitted
 from app.modules.query.sql_pipeline import redact_for_output
+from app.sql_frontend.engine.nova import ModelCreationRefused
 
 router = APIRouter()
 
@@ -79,7 +80,7 @@ def _caller_credentials(user: dict) -> str:
     fall back to the root connection (NOVA-104, NOVA-118).
     """
     try:
-        return decrypt_password(user["encrypted_password"])
+        return session_password(user["encrypted_password"])
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(
             status_code=401,
@@ -122,6 +123,8 @@ async def train_model(
             **_tenant_options(user),
         )
         return result
+    except ModelCreationRefused as e:
+        raise HTTPException(status_code=403, detail=redact_for_output(e.message)) from e
     except ValueError as e:
         raise HTTPException(status_code=400, detail=redact_for_output(str(e))) from e
     except Exception as e:

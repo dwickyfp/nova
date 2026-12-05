@@ -181,6 +181,114 @@ async fn the_sweep_recovers_crashes_and_idempotency_keys_map_retries() {
         |r| r.txn_id != stale.intent.txn_id && crashed.iter().all(|(_, _, id)| id != &r.txn_id)
     ));
 
+    // An acknowledged refresh can be observed again without rewriting the
+    // result. A new occurrence cannot overwrite a target that advanced.
+    let (refresh_ident, refresh_name) = table(&writer, "refresh").await;
+    let target = c.load(&refresh_ident).await.unwrap();
+    let expected = nova_iceberg_write::producer::RefreshBase {
+        table_uuid: target.metadata().uuid().to_string(),
+        schema_id: target.metadata().current_schema_id(),
+        snapshot_id: target.metadata().current_snapshot_id(),
+    };
+    let occurrence = uuid::Uuid::now_v7();
+    let first = nova_iceberg_write::actions::refresh_overwrite(
+        &c,
+        &refresh_name,
+        expected.clone(),
+        occurrence,
+        futures::stream::iter([Ok(orders(1..3)), Ok(orders(3..5))]),
+    )
+    .await
+    .unwrap();
+    let observed = nova_iceberg_write::actions::refresh_overwrite(
+        &c,
+        &refresh_name,
+        expected.clone(),
+        occurrence,
+        futures::stream::empty(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(first.txn_id, observed.txn_id);
+    assert_eq!(first.snapshot_id, observed.snapshot_id);
+    assert_eq!(observed.state, TxnState::Done);
+    assert!(
+        nova_iceberg_write::actions::refresh_overwrite(
+            &c,
+            &refresh_name,
+            expected,
+            uuid::Uuid::now_v7(),
+            futures::stream::iter([Ok(orders(20..22))])
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(rows(&c, &refresh_ident).await, 4);
+
+    let current = nova_iceberg_write::producer::RefreshBase {
+        table_uuid: target.metadata().uuid().to_string(),
+        schema_id: target.metadata().current_schema_id(),
+        snapshot_id: first.snapshot_id,
+    };
+    let missed = uuid::Uuid::now_v7();
+    let stopped = nova_iceberg_write::actions::reconcile_refresh(
+        &c,
+        &refresh_name,
+        &current.table_uuid,
+        missed,
+    )
+    .await
+    .unwrap();
+    assert_eq!(stopped.state, TxnState::Aborted);
+    let late = nova_iceberg_write::actions::refresh_overwrite(
+        &c,
+        &refresh_name,
+        current.clone(),
+        missed,
+        futures::stream::iter([Ok(orders(10..12))]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(late.txn_id, stopped.txn_id);
+    assert_eq!(late.state, TxnState::Aborted);
+    let partial = uuid::Uuid::now_v7();
+    let source = futures::stream::iter([
+        Ok(orders(5..8)),
+        Err(iceberg::Error::new(
+            iceberg::ErrorKind::Unexpected,
+            "source unavailable",
+        )),
+    ]);
+    assert!(
+        nova_iceberg_write::actions::refresh_overwrite(
+            &c,
+            &refresh_name,
+            current.clone(),
+            partial,
+            source
+        )
+        .await
+        .is_err()
+    );
+    let discarded = nova_iceberg_write::actions::reconcile_refresh(
+        &c,
+        &refresh_name,
+        &current.table_uuid,
+        partial,
+    )
+    .await
+    .unwrap();
+    assert_eq!(discarded.state, TxnState::Aborted);
+    assert_eq!(
+        c.load(&refresh_ident)
+            .await
+            .unwrap()
+            .metadata()
+            .current_snapshot_id(),
+        first.snapshot_id
+    );
+    assert_eq!(rows(&c, &refresh_ident).await, 4);
+
     // Request idempotency: 8 concurrent first attempts of one request.
     let (ident, name) = table(&writer, "idem").await;
     let key = format!("req-{}", uuid::Uuid::now_v7());

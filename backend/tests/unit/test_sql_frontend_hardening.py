@@ -102,7 +102,7 @@ async def test_confirmed_create_then_insert_and_overwrite_policy(monkeypatch):
     service = QueryService(capability_resolver=AsyncMock(return_value=provider.for_version()))
     service._repo.execute_as_user = AsyncMock(return_value=QueryResult())
     monkeypatch.setattr("app.modules.query.service.write_audit_log", AsyncMock())
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda _: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "pw")
     results = await service.execute_statements(
         "CREATE TABLE t (x INT); INSERT OVERWRITE t SELECT 1", "alice", "enc", role="analyst"
     )
@@ -182,7 +182,7 @@ async def test_sensitive_runtime_slots_preserve_rewrites_and_private_material(st
     repository = AsyncMock(return_value=QueryResult(rows=[[1]]))
     service._repo.execute_as_user = repository
     monkeypatch.setattr("app.modules.query.service.write_audit_log", AsyncMock())
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda _: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "pw")
 
     async def stages(parsed, **kwargs):
         return parsed, {

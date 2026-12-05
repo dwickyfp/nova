@@ -19,7 +19,11 @@ use nova_sql::ErrorCode;
 use nova_sql::error::{NovaError, Result};
 use nova_sql::plan::NovaSession;
 use nova_sql::plan::dml::{InsertColumn, ROWS_AFFECTED, ROWS_INSERTED, TableWrite};
+use nova_sql::plan::merge::{BoundMerge, MatchedAction, MergeBase, MergeTarget};
 use nova_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
+
+mod merge_authorization;
+mod merge_values;
 
 /// `owner` owns `t`; `writer` may insert into `t` and reads `src`;
 /// `analyst` reads `src` through a row filter and a mask, may insert into
@@ -32,7 +36,7 @@ struct Grants;
 impl PolicyProvider for Grants {
     fn table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
         match (role, table.table()) {
-            ("analyst", "src") => Ok(TablePolicy {
+            ("analyst" | "merger", "src") => Ok(TablePolicy {
                 row_filter: Some(col("dept").eq(lit("eng"))),
                 column_masks: vec![("salary".into(), lit(ScalarValue::Int32(None)))],
                 bound: vec![],
@@ -42,7 +46,11 @@ impl PolicyProvider for Grants {
                 column_masks: vec![],
                 bound: vec![],
             }),
-            ("owner" | "writer" | "reader", "src") | ("owner" | "overwriter", "t") => {
+            ("masked_reader" | "masked_updater", "t") => Ok(TablePolicy {
+                column_masks: vec![("name".into(), lit("***"))],
+                ..TablePolicy::default()
+            }),
+            ("owner" | "writer" | "reader", "src") | ("owner" | "overwriter" | "merger", "t") => {
                 Ok(TablePolicy::default())
             }
             _ => Err(NovaError::new(
@@ -64,6 +72,8 @@ impl PolicyProvider for Grants {
         Ok(match role {
             "owner" => privilege == Privilege::Ownership,
             "writer" => privilege == Privilege::Insert,
+            "masked_updater" => privilege == Privilege::Update,
+            "merger" => matches!(privilege, Privilege::Insert | Privilege::Update),
             "analyst" | "overwriter" => matches!(privilege, Privilege::Insert | Privilege::Delete),
             _ => false,
         })
@@ -76,6 +86,7 @@ impl PolicyProvider for Grants {
 struct Store {
     /// `t`'s rows as `id|name|qty`.
     rows: Mutex<Vec<String>>,
+    merges: Mutex<Vec<BoundMerge>>,
     /// Commits made: one per successful INSERT with rows.
     commits: Mutex<Vec<(bool, u64)>>,
 }
@@ -126,6 +137,24 @@ fn format_rows(batches: &[RecordBatch]) -> Vec<String> {
 
 #[async_trait]
 impl TableWrite for Store {
+    async fn merge_target(&self, table: &TableReference) -> Result<Option<MergeTarget>> {
+        Ok(self.insert_target(table).await?.map(|columns| MergeTarget {
+            columns,
+            base: MergeBase {
+                table_uuid: "t-uuid".into(),
+                schema_id: 3,
+                snapshot_id: Some(7),
+            },
+        }))
+    }
+
+    async fn merge(&self, table: &TableReference, merge: BoundMerge) -> Result<u64> {
+        assert_eq!(table.to_string(), "nova.public.t");
+        self.merges.lock().unwrap().push(merge);
+        // The count belongs to the writer, independent of source row count.
+        Ok(5)
+    }
+
     async fn insert_target(&self, table: &TableReference) -> Result<Option<Vec<InsertColumn>>> {
         Ok(match table.to_string().as_str() {
             "nova.public.t" => Some(t_columns()),
@@ -149,7 +178,9 @@ impl TableWrite for Store {
         table: &TableReference,
         overwrite: bool,
         mut rows: SendableRecordBatchStream,
+        consumes: &[nova_sql::plan::streams::ConsumedStream],
     ) -> Result<u64> {
+        assert!(consumes.is_empty());
         assert_eq!(table.to_string(), "nova.public.t");
         let schema = rows.schema();
         let names: Vec<&str> = schema.fields().iter().map(|f| f.name().as_str()).collect();
@@ -203,6 +234,17 @@ fn src() -> Arc<MemTable> {
     Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap())
 }
 
+/// `t` as a query reads it. Its rows live in the hook, not here.
+fn t_read() -> Arc<MemTable> {
+    let schema = Arc::new(Schema::new(
+        t_columns()
+            .into_iter()
+            .map(|c| Field::new(c.name, c.data_type, c.nullable))
+            .collect::<Vec<_>>(),
+    ));
+    Arc::new(MemTable::try_new(schema, vec![vec![]]).unwrap())
+}
+
 /// Runs `sqls` in order as `role` in one session; returns the last one's
 /// rows, `|`-joined, with whether its schema names an affected-row count.
 fn session_run(store: &Arc<Store>, role: &str, sqls: &[&str]) -> Result<(Vec<String>, bool)> {
@@ -217,6 +259,8 @@ fn session_run(store: &Arc<Store>, role: &str, sqls: &[&str]) -> Result<(Vec<Str
                 .unwrap();
             let mut s = NovaSession::new();
             s.context().register_table("src", src()).unwrap();
+            // `t` is read to plan MERGE's `UPDATE SET` values.
+            s.context().register_table("t", t_read()).unwrap();
             s.set_policy_provider(Arc::new(Grants));
             s.set_role(&role);
             s.set_table_write(store);
@@ -224,8 +268,11 @@ fn session_run(store: &Arc<Store>, role: &str, sqls: &[&str]) -> Result<(Vec<Str
             for sql in &sqls {
                 let batches = rt.block_on(s.execute(sql))?;
                 let counted = batches.first().is_some_and(|b| {
-                    b.schema().metadata().get(ROWS_AFFECTED).map(String::as_str)
-                        == Some(ROWS_INSERTED)
+                    b.schema()
+                        .metadata()
+                        .get(ROWS_AFFECTED)
+                        .map(String::as_str)
+                        .is_some_and(|name| name == ROWS_INSERTED || name == "rows_merged")
                 });
                 last = (format_rows(&batches), counted);
             }
@@ -429,13 +476,113 @@ fn writes_need_their_privileges_and_read_under_the_source_policy() {
 }
 
 #[test]
+fn merge_binds_the_target_version_and_only_the_visible_source() {
+    let store = Arc::new(Store::default());
+    let sql = "merge into t dst using (
+        select cast(1 as bigint) as k, name as person, salary from src
+    ) s on s.k = dst.id
+    when matched then update set qty = s.salary
+    when not matched then insert (qty, name, id) values (s.salary, s.person, s.k)";
+    assert_eq!(
+        session_run(&store, "merger", &[sql]).unwrap(),
+        (vec!["5".into()], true)
+    );
+    let merges = store.merges.lock().unwrap();
+    let [request] = merges.as_slice() else {
+        panic!("expected one commit request")
+    };
+    assert_eq!(
+        request.base,
+        MergeBase {
+            table_uuid: "t-uuid".into(),
+            schema_id: 3,
+            snapshot_id: Some(7)
+        }
+    );
+    assert_eq!(request.keys, ["id"]);
+    let Some(MatchedAction::Update(update)) = &request.matched else {
+        panic!("expected an update, got {:?}", request.matched)
+    };
+    assert_eq!(update.columns, ["qty"]);
+    assert!(request.insert);
+    // The key and insert values, then the source column the update reads.
+    let mut rows = format_rows(&request.source);
+    rows.sort();
+    assert_eq!(rows, ["1|ana|NULL|NULL", "1|bo|NULL|NULL"]);
+}
+
+#[test]
+fn merge_refusals_never_submit_a_write() {
+    let store = Arc::new(Store::default());
+    let prefix = "merge into t d using src s on d.name = s.name";
+    for (role, sql, expected) in [
+        (
+            "merger",
+            format!("{prefix} when matched then delete"),
+            ErrorCode::PermissionDenied,
+        ),
+        (
+            "owner",
+            format!("{prefix} when matched and s.salary = 2 then delete"),
+            ErrorCode::FeatureUnsupported,
+        ),
+        (
+            "analyst",
+            format!("{prefix} when matched then delete"),
+            ErrorCode::PermissionDenied,
+        ),
+        (
+            "overwriter",
+            format!("{prefix} when matched then delete"),
+            ErrorCode::PermissionDenied,
+        ),
+        (
+            "owner",
+            format!("{prefix} when matched then update set qty = s.missing"),
+            ErrorCode::ColumnNotFound,
+        ),
+        (
+            "owner",
+            format!("{prefix} when not matched then insert (id) values (s.salary)"),
+            ErrorCode::TypeMismatch,
+        ),
+        (
+            "owner",
+            format!("{prefix} when matched then update set qty = s.salary, qty = s.salary"),
+            ErrorCode::AmbiguousName,
+        ),
+        (
+            "owner",
+            "merge into t s using src s on s.name = s.name when matched then delete".into(),
+            ErrorCode::AmbiguousName,
+        ),
+        (
+            "owner",
+            "merge into t d using src s on d.qty > s.salary when matched then delete".into(),
+            ErrorCode::FeatureUnsupported,
+        ),
+    ] {
+        assert_eq!(code(run(&store, role, &sql)), expected, "{sql}");
+    }
+    assert_eq!(
+        session_run(
+            &store,
+            "owner",
+            &["begin", &format!("{prefix} when matched then delete")]
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::FeatureUnsupported
+    );
+    assert!(store.merges.lock().unwrap().is_empty());
+}
+
+#[test]
 fn other_targets_and_forms_are_refused() {
     let store = Arc::new(Store::default());
     for (sql, want) in [
         ("insert into nope values (1)", ErrorCode::ObjectNotFound),
         ("insert into v values (1)", ErrorCode::FeatureUnsupported),
-        ("update t set qty = 1", ErrorCode::FeatureUnsupported),
-        ("delete from t", ErrorCode::FeatureUnsupported),
     ] {
         assert_eq!(code(run(&store, "owner", sql)), want, "{sql}");
     }

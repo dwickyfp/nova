@@ -1,8 +1,10 @@
 # Nova user store (ADR-003 D3.1, D3.2)
 
-Status: prepared for the Nova engine. Product sign-in still authenticates
-against StarRocks until the W5 cutover; nothing in the product path calls the
-store yet.
+Status: active on the Nova engine. With `NOVA_ENGINE=nova`, HTTP sign-in,
+role switch and password change go through this store and the gateway
+confirms each identity by assertion (see [Product sign-in](#product-sign-in)).
+StarRocks, the default engine until the W5 cutover, still authenticates users
+on its own path.
 
 ## What it holds
 
@@ -95,6 +97,119 @@ signs identity assertions (see `IDENTITY_ASSERTION.md`). It refuses a
 different principal, a role outside the stored roles and a user who must
 change their password, before anything is signed.
 
+## Product sign-in
+
+`backend/app/modules/auth/service.py`, when the engine is Nova:
+
+- **Sign-in** authenticates with `NovaSignIn`. A refused password and an
+  unknown user read the same (401); a store outage is "sign-in unavailable"
+  (503), not a wrong password. The Redis session gets the stored roles, the
+  default role as the active role and security context version 1, and **no
+  password** (D3.3): every engine session is opened by identity assertion.
+  `app.core.security.session_password` is what every caller path opens with;
+  it answers the empty string for such a session on the gateway engine and
+  refuses one on StarRocks, where a session without its password is expired.
+- Before the token is issued, the app opens one gateway session for that
+  identity. The gateway checks the assertion and its own role grant. A
+  refusal is a 401, a gateway outage a 503, and either removes the new
+  session. A user who must change their password gets
+  `PASSWORD_CHANGE_REQUIRED` and no gateway session.
+- **Role switch** folds the requested role, refuses one the session does not
+  hold, and confirms the role on the gateway before the session commits to
+  it; the commit advances the security context version.
+- **Role lists** (the role picker's choices and role completions) are the
+  user's stored roles, read as the signed-in user, who may read only their own
+  row. A request without that user bound as its actor is refused, never
+  answered from another identity. StarRocks is not asked.
+- **Password change** and first-login setup call `change_own_password` as
+  the signed-in user, which checks the current password and ends a forced
+  change in the same transaction. StarRocks is never asked. Setup therefore
+  takes `current_password` on the gateway engine; sign-in there never answers
+  `SETUP_REQUIRED`, only `PASSWORD_CHANGE_REQUIRED`, whose form sends it.
+
+`backend/tests/unit/test_nova_sign_in.py` covers each refusal, and
+`backend/tests/integration/test_nova_sign_in_e2e.py` runs sign-in, the forced
+change, a role switch, the role list and a governed query against the store on PG17 and the
+`nova-gateway` binary in CI's "Nova gateway end to end" job.
+
+## MySQL proxy sign-in
+
+`backend/app/proxy/engine_login.py`, when the engine is Nova. StarRocks no
+longer holds the password, so the relay in `backend/app/proxy/auth.py` has
+nothing to relay to; the proxy verifies the password with the same
+`NovaSignIn`, so lockout, audit and timing match the web sign-in.
+
+- The proxy accepts TLS connections only. Its certificate chain and key come
+  from `PROXY_TLS_CERT_FILE` and `PROXY_TLS_KEY_FILE`; it does not start on
+  the Nova engine without them. A client that does not upgrade is refused
+  with error 3159 before it sends a credential.
+- The handshake offers `caching_sha2_password` and always asks for full
+  authentication: its fast path compares against a cache of unsalted
+  SHA-256 digests, which an Argon2id store cannot answer. A client on another
+  plugin is switched to it. The RSA public-key exchange and
+  `mysql_clear_password` are not offered. The password is used for the one
+  verification and never logged.
+- A refused or unknown user and a disabled user read the same (1045); a store
+  outage says the authentication service is unavailable; a forced password
+  change is 1862 and must be done in the web app.
+- The proxy then opens a gateway session for the user's default role, or the
+  role named by the `nova_role` connection attribute. The role is fixed for
+  the connection: `SET ROLE` to another role is refused with a request to
+  reconnect.
+- The gateway has no MySQL system variables, so the proxy answers a `SELECT`
+  of only `@@` variables (what drivers read while connecting) from fixed
+  values in `backend/app/proxy/system_variables.py`, and accepts a `SET` of
+  one of them to its current value.
+- A notebook or task sandbox signs in with its data token over the same TLS
+  login. From a sandbox network, the password is compared in constant time
+  with the user's live tokens (`data_tokens.match_password`) before the user
+  store is asked, so a token never counts towards a lockout; a user's own
+  password still signs in from there. The connection runs as the web session
+  the token was minted for: that principal, role and security context
+  version go to the gateway in the assertion, the role is pinned, and every
+  command re-checks the binding, so a role switch, sign-out or stopped
+  runtime ends it. A refusal is 1045 and is audited
+  (`NOTEBOOK_PROXY_LOGIN`).
+- A scheduled Python task run has no signed-in owner and the gateway has no
+  impersonation, so the app signs a run grant
+  (`access_control/run_delegation.py`). The grant is a compact JWS under the
+  assertion key, with its own `typ` (`run-delegation+jwt`). It names the
+  owner, the run's role, the delegated session and the run (its sandbox
+  runtime), and it expires with the run's lifetime.
+  - Before any token exists, the run checks that the owner is not a
+    privileged or service account and opens one gateway session as the owner
+    under that role. A disabled owner or a role the owner no longer holds
+    fails the run there.
+  - The delegated session record carries the grant, and every resolution of
+    that session verifies it. Each of these is refused and audited: a record
+    without its grant, a grant for another owner, role, session or run, an
+    expired grant, a grant under another key or `kid`, and a task token
+    presented for a run other than its grant's.
+  - The session and its tokens end with the run. An open connection ends at
+    its next command once the grant stops holding.
+  - A grant does not survive a rotation of the assertion key: a run in
+    flight fails and the next run is granted under the new key.
+- The sandbox verifies the proxy: on the gateway engine the worker puts the
+  certificate to trust in the sandbox's one-time credential file
+  (`PROXY_TLS_CA_FILE`, or the proxy's own self-signed `PROXY_TLS_CERT_FILE`),
+  and the kernel attaches with `SSL_MODE 'verify_ca'`. Without a readable
+  certificate no token is minted: the notebook reports that data cannot be
+  reached and a Python task fails before it starts.
+- Migration 0067 lets the proxy's metadata login, `nova_meta_proxy`, run the
+  two sign-in functions as the sign-in service actor. It reads no user rows,
+  has no self path and administers nothing. `rollback/0067_proxy_sign_in.sql`
+  reverses it.
+
+`backend/tests/unit/test_proxy_engine_login.py` covers each refusal and the
+protocol exchanges. `backend/tests/integration/test_proxy_gateway_e2e.py`
+runs the mysql 8 CLI and MySQL Connector/J over TLS against the store on PG17
+through `nova_meta_proxy` and the `nova-gateway` binary in CI's "Nova gateway
+end to end" job, with a refused plaintext client, a wrong password, a
+disabled user, and a notebook token that reads until its runtime stops.
+`backend/tests/unit/test_proxy_token_tls_login.py` covers the token login's
+refusals. `backend/tests/integration/test_metadata_nova_users.py` covers
+0067's grants and its reversal.
+
 ## Audit
 
 Row changes write `metadata` audit events in the same transaction:
@@ -130,10 +245,15 @@ stays.
 
 ## Open until cutover
 
-- Product sign-in, the Redis session and the MySQL proxy keep authenticating
-  against StarRocks until W5.
-- The proxy login gets its own grants to the sign-in functions when it moves
-  (D3.4).
+- StarRocks stays the default engine until W5, and on it sign-in still goes to
+  StarRocks, as does the MySQL proxy.
+- Caller paths open the caller's engine session through the Engine Port,
+  which on the gateway engine signs an assertion and ignores the password. The
+  role list (`AuthService.get_user_roles`) read StarRocks directly with the
+  session password; it reads the user store on the gateway engine from #486.
+  Administrative reads through `current_engine().admin(...)` use service
+  credentials, not the caller's, and are tracked in
+  `ENGINE_PORT_CUTOVER_AUDIT.md`.
 - Importing StarRocks users with their role assignments and default roles,
   each marked for a forced reset (D3.6), is a cutover task.
 - A role revoked after sign-in stays on open sessions until the session's

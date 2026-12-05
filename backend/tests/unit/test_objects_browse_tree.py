@@ -114,7 +114,7 @@ async def test_an_unsafe_role_is_refused_before_any_statement(monkeypatch):
         async def execute(self, sql):
             statements.append(sql)
 
-    monkeypatch.setattr(repo_module, "decrypt_password", lambda value: "pw")
+    monkeypatch.setattr(repo_module, "session_password", lambda value: "pw")
     monkeypatch.setattr(database.db, "user_conn", lambda username, password: Conn())
     with pytest.raises(InvalidIdentifierError):
         await ObjectRepository().list_table_types(

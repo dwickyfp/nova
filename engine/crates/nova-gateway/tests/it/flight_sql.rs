@@ -23,6 +23,7 @@ use datafusion::datasource::MemTable;
 use datafusion::execution::session_state::SessionStateBuilder;
 use futures::TryStreamExt;
 use nova_gateway::config::PoolConfig;
+use nova_gateway::coordinator::Coordinator;
 use nova_gateway::pools::{Pools, builtin_default};
 use nova_gateway::{Authenticator, FlightSqlGateway, Principal, Sessions};
 use nova_sql::ErrorCode;
@@ -32,7 +33,7 @@ use tonic::transport::Channel;
 use tonic::{Code, Request};
 
 /// alice (role analyst) and bob (role reader).
-struct Users;
+pub(crate) struct Users;
 
 #[async_trait]
 impl Authenticator for Users {
@@ -40,6 +41,7 @@ impl Authenticator for Users {
         let role = match (user, password) {
             ("alice", "alice-pw") => "analyst",
             ("bob", "bob-pw") => "reader",
+            ("root", "root-pw") => "accountadmin",
             _ => return None,
         };
         Some(Principal {
@@ -50,7 +52,7 @@ impl Authenticator for Users {
 }
 
 /// A session with `t(v)` = 1, 2, 3.
-fn factory(_: &Principal) -> NovaSession {
+pub(crate) fn factory(_: &Principal) -> NovaSession {
     let s = NovaSession::new();
     let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Int32, true)]));
     let batch = RecordBatch::try_new(
@@ -87,42 +89,60 @@ where
     F: FnOnce(Channel) -> Fut + Send + 'static,
     Fut: Future<Output = ()>,
 {
+    on_large_stack(move || async move {
+        body(serve(sessions, factory, Coordinator::without_records()).await).await
+    })
+}
+
+/// Runs `body` on a current-thread runtime on a thread with enough stack
+/// for unoptimized DataFusion builds.
+pub(crate) fn on_large_stack<F, Fut>(body: F)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = ()>,
+{
     std::thread::Builder::new()
         .stack_size(16 << 20)
         .spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
+            tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-                .unwrap();
-            rt.block_on(async move {
-                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-                let addr = listener.local_addr().unwrap();
-                let gateway = FlightSqlGateway::new(
-                    Arc::new(Users),
-                    Arc::new(move |p: &Principal| factory(p)),
-                    sessions,
-                );
-                tokio::spawn(
-                    tonic::transport::Server::builder()
-                        .add_service(FlightServiceServer::new(gateway))
-                        .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(
-                            listener,
-                        )),
-                );
-                let channel = Channel::from_shared(format!("http://{addr}"))
-                    .unwrap()
-                    .connect()
-                    .await
-                    .unwrap();
-                body(channel).await;
-            });
+                .unwrap()
+                .block_on(body());
         })
         .unwrap()
         .join()
         .unwrap();
 }
 
-async fn signed_in(
+/// A gateway on a loopback port, recording through `coordinator`, and a
+/// channel to it.
+pub(crate) async fn serve(
+    sessions: Arc<Sessions>,
+    factory: fn(&Principal) -> NovaSession,
+    coordinator: Arc<Coordinator>,
+) -> Channel {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let gateway = FlightSqlGateway::new(
+        Arc::new(Users),
+        Arc::new(move |p: &Principal| factory(p)),
+        sessions,
+    )
+    .with_coordinator(coordinator);
+    tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(FlightServiceServer::new(gateway))
+            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+    );
+    Channel::from_shared(format!("http://{addr}"))
+        .unwrap()
+        .connect()
+        .await
+        .unwrap()
+}
+
+pub(crate) async fn signed_in(
     channel: &Channel,
     user: &str,
     password: &str,
@@ -132,7 +152,7 @@ async fn signed_in(
     c
 }
 
-fn rows(batches: &[RecordBatch]) -> Vec<String> {
+pub(crate) fn rows(batches: &[RecordBatch]) -> Vec<String> {
     let options = FormatOptions::default().with_null("NULL");
     let mut out = vec![];
     for b in batches {
@@ -153,19 +173,22 @@ fn rows(batches: &[RecordBatch]) -> Vec<String> {
     out
 }
 
-async fn read(c: &mut FlightSqlServiceClient<Channel>, info: &FlightInfo) -> Vec<RecordBatch> {
+pub(crate) async fn read(
+    c: &mut FlightSqlServiceClient<Channel>,
+    info: &FlightInfo,
+) -> Vec<RecordBatch> {
     let ticket = info.endpoint[0].ticket.clone().unwrap();
     c.do_get(ticket).await.unwrap().try_collect().await.unwrap()
 }
 
-async fn query(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> Vec<String> {
+pub(crate) async fn query(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> Vec<String> {
     let info = c.execute(sql.into(), None).await.unwrap();
     rows(&read(c, &info).await)
 }
 
 /// A raw `GetFlightInfo` for a statement, with an optional bearer token, so
 /// the status and its metadata can be read.
-async fn raw_info(
+pub(crate) async fn raw_info(
     channel: &Channel,
     token: Option<&str>,
     sql: &str,
@@ -387,14 +410,108 @@ fn errors_carry_nova_fields() {
                     .unwrap()
                     .to_owned()
             };
-            assert_eq!(get("nova-code"), code.as_str(), "{sql}");
-            assert_eq!(get("nova-sqlstate"), code.sqlstate(), "{sql}");
-            assert_eq!(get("nova-query-id").len(), 36, "{sql}");
-            assert_eq!(get("nova-retryable"), code.retry().as_str(), "{sql}");
-            get("nova-line");
-            get("nova-column");
+            assert_eq!(get("lakespace-code"), code.as_str(), "{sql}");
+            assert_eq!(get("lakespace-sqlstate"), code.sqlstate(), "{sql}");
+            assert_eq!(get("lakespace-query-id").len(), 36, "{sql}");
+            assert_eq!(get("lakespace-retryable"), code.retry().as_str(), "{sql}");
+            get("lakespace-line");
+            get("lakespace-column");
         }
     });
+}
+
+#[test]
+fn insert_surfaces_writer_outcome_and_retry_metadata() {
+    use datafusion::common::TableReference;
+    use datafusion::execution::SendableRecordBatchStream;
+    use nova_gateway::iceberg_source::write_failed;
+    use nova_iceberg_write::{producer::CONFLICT, txn::OUTCOME_UNKNOWN, values::INVALID_VALUE};
+    use nova_sql::plan::dml::{InsertColumn, TableWrite};
+    use nova_sql::plan::streams::ConsumedStream;
+
+    #[derive(Debug)]
+    struct FailedWrite;
+
+    #[async_trait]
+    impl TableWrite for FailedWrite {
+        async fn insert_target(
+            &self,
+            _: &TableReference,
+        ) -> nova_sql::error::Result<Option<Vec<InsertColumn>>> {
+            Ok(Some(vec![InsertColumn {
+                name: "v".into(),
+                data_type: DataType::Int32,
+                nullable: true,
+                has_default: false,
+            }]))
+        }
+
+        async fn insert(
+            &self,
+            table: &TableReference,
+            _: bool,
+            _: SendableRecordBatchStream,
+            _: &[ConsumedStream],
+        ) -> nova_sql::error::Result<u64> {
+            let detail = match table.table() {
+                "unconfirmed" => OUTCOME_UNKNOWN.to_string(),
+                "replaced_before_send" => CONFLICT.to_string(),
+                "unreachable_before_send" => "catalog connection refused".into(),
+                "refused_value" => {
+                    format!("{INVALID_VALUE}[key]: column v: a MAP has a duplicate key")
+                }
+                "out_of_range" => {
+                    format!(
+                        "{INVALID_VALUE}[range]: column v: a value is out of range for SMALLINT"
+                    )
+                }
+                "too_long" => {
+                    format!("{INVALID_VALUE}[length]: column v: a value is longer than VARCHAR(3)")
+                }
+                other => panic!("unexpected test target {other}"),
+            };
+            Err(write_failed(&iceberg::Error::new(
+                iceberg::ErrorKind::Unexpected,
+                detail,
+            )))
+        }
+    }
+
+    with_gateway_on(
+        Arc::new(Sessions::new(Duration::from_secs(60))),
+        |p| {
+            let mut s = factory(p);
+            s.set_table_write(Arc::new(FailedWrite));
+            s
+        },
+        |channel| async move {
+            let client = signed_in(&channel, "alice", "alice-pw").await;
+            for (table, sqlstate, outcome, retry) in [
+                ("unconfirmed", "08007", "unknown", "never_automatically"),
+                ("replaced_before_send", "40001", "none", "yes"),
+                ("unreachable_before_send", "58030", "none", "yes"),
+                ("refused_value", "23502", "none", "no"),
+                ("out_of_range", "22003", "none", "no"),
+                ("too_long", "22001", "none", "no"),
+            ] {
+                let sql = format!("insert into {table} values (1)");
+                let status = raw_info(&channel, client.token().map(String::as_str), &sql)
+                    .await
+                    .unwrap_err();
+                for (key, expected) in [
+                    ("lakespace-sqlstate", sqlstate),
+                    ("lakespace-commit-outcome", outcome),
+                    ("lakespace-retryable", retry),
+                ] {
+                    assert_eq!(
+                        status.metadata().get(key).unwrap().to_str().unwrap(),
+                        expected,
+                        "{table} {key}"
+                    );
+                }
+            }
+        },
+    );
 }
 
 /// Rows run when they are read: planning succeeds, the division by zero in
@@ -419,11 +536,14 @@ fn an_error_while_rows_run_ends_the_stream_with_nova_fields() {
         };
         let m = status.metadata();
         assert_eq!(
-            m.get("nova-code").unwrap().to_str().unwrap(),
+            m.get("lakespace-code").unwrap().to_str().unwrap(),
             ErrorCode::DivisionByZero.as_str()
         );
-        assert_eq!(m.get("nova-query-id").unwrap().to_str().unwrap(), query_id);
-        assert!(m.get("nova-line").is_some());
+        assert_eq!(
+            m.get("lakespace-query-id").unwrap().to_str().unwrap(),
+            query_id
+        );
+        assert!(m.get("lakespace-line").is_some());
     });
 }
 
@@ -638,7 +758,7 @@ fn a_prepared_session_statement_runs_as_an_update() {
 fn pooled(p: PoolConfig) -> Arc<Sessions> {
     let pools = Pools::new(
         &[builtin_default(), p],
-        ["alice", "bob"].map(|u| (u.to_owned(), "p".to_owned())),
+        ["alice", "bob", "root"].map(|u| (u.to_owned(), "p".to_owned())),
     )
     .unwrap();
     Arc::new(Sessions::with_pools(
@@ -658,7 +778,7 @@ fn pool(max_concurrent: u32, queue_len: u32, queue_timeout_ms: u64) -> PoolConfi
 }
 
 fn nova_code(status: &tonic::Status) -> String {
-    let code = status.metadata().get("nova-code");
+    let code = status.metadata().get("lakespace-code");
     code.map(|c| c.to_str().unwrap().to_owned())
         .unwrap_or_default()
 }
@@ -681,7 +801,7 @@ fn a_full_pool_queues_then_refuses_as_retryable() {
         assert_eq!(nova_code(&e), ErrorCode::ResourceExhausted.as_str());
         assert_eq!(
             e.metadata()
-                .get("nova-retryable")
+                .get("lakespace-retryable")
                 .unwrap()
                 .to_str()
                 .unwrap(),
@@ -716,7 +836,7 @@ fn a_full_pool_queues_then_refuses_as_retryable() {
 }
 
 /// Rows not read by the statement timeout stop with
-/// `NOVA_QUERY_CANCELLED`, and free the place.
+/// `LAKESPACE_QUERY_CANCELLED`, and free the place.
 #[test]
 fn the_statement_timeout_cancels_and_frees_the_place() {
     let p = PoolConfig {
@@ -780,7 +900,7 @@ async fn run_to_end(c: &mut FlightSqlServiceClient<Channel>, sql: &str) -> Resul
 
 /// A sort larger than the pool's memory spills within the spill cap and
 /// finishes; without spill space, or past the cap, it fails as
-/// `NOVA_RESOURCE_EXHAUSTED` and the gateway keeps serving.
+/// `LAKESPACE_RESOURCE_EXHAUSTED` and the gateway keeps serving.
 #[test]
 fn memory_spills_within_the_cap_or_fails_structured() {
     for (spill_bytes, expected) in [
@@ -825,6 +945,50 @@ async fn raw_action(
         .into_inner()
         .try_collect()
         .await
+}
+
+/// `Metrics` answers the Prometheus exposition to `accountadmin` only, and
+/// needs a session.
+#[test]
+fn metrics_action_is_for_accountadmin_only() {
+    with_gateway(|channel| async move {
+        let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+        assert_eq!(query(&mut alice, "select v from t").await, ["1", "2", "3"]);
+        let alice = alice.token().unwrap().clone();
+        let root = signed_in(&channel, "root", "root-pw").await;
+        let root = root.token().unwrap().clone();
+
+        let e = raw_action(&channel, &alice, nova_gateway::flight::METRICS, vec![])
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), Code::PermissionDenied);
+        let e = raw_action(
+            &channel,
+            "not-a-session",
+            nova_gateway::flight::METRICS,
+            vec![],
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(e.code(), Code::Unauthenticated);
+
+        let results = raw_action(&channel, &root, nova_gateway::flight::METRICS, vec![])
+            .await
+            .unwrap();
+        let text = String::from_utf8(results[0].body.to_vec()).unwrap();
+        assert!(
+            text.contains("lakespace_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 1"),
+            "{text}"
+        );
+        assert!(
+            text.contains("lakespace_gateway_sessions_active 2"),
+            "{text}"
+        );
+        assert!(
+            text.contains("lakespace_gateway_result_cache_hits_total"),
+            "{text}"
+        );
+    });
 }
 
 /// `CancelFlightInfo` for `info`, as the holder of `token`.
@@ -898,7 +1062,7 @@ fn cancel_flight_info_drops_a_kept_result() {
     });
 }
 
-/// Rows being read stop with `NOVA_QUERY_CANCELLED` when another session
+/// Rows being read stop with `LAKESPACE_QUERY_CANCELLED` when another session
 /// of the same principal cancels them, by `CancelFlightInfo` or the older
 /// `CancelQuery`, or when their session closes.
 #[test]
@@ -970,7 +1134,7 @@ fn a_client_that_gives_up_in_the_queue_leaves_it() {
             let mut out = String::new();
             gauges.pools().render(&mut out);
             out.lines()
-                .any(|l| l == format!("nova_gateway_pool_queued{{pool=\"p\"}} {n}"))
+                .any(|l| l == format!("lakespace_gateway_pool_queued{{pool=\"p\"}} {n}"))
         };
         let gave_up = tokio::time::timeout(
             Duration::from_millis(200),
@@ -996,4 +1160,360 @@ fn a_client_that_gives_up_in_the_queue_leaves_it() {
         assert_eq!(rows(&read(&mut alice, &held).await), ["1", "2", "3"]);
         waiting.await.unwrap().unwrap();
     });
+}
+
+/// `CANCEL QUERY` stops a kept result of the caller's own from any of
+/// their sessions, even while that result holds the pool's only place; it
+/// is not found for another user, and `accountadmin` may stop anyone's.
+/// Without query records, `SHOW QUERIES` is unsupported.
+#[test]
+fn cancel_query_by_sql_runs_beside_a_full_pool() {
+    with_gateway_on(pooled(pool(1, 0, 0)), factory, |channel| async move {
+        let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+        let mut alice_too = signed_in(&channel, "alice", "alice-pw").await;
+        let bob = signed_in(&channel, "bob", "bob-pw").await;
+        let mut root = signed_in(&channel, "root", "root-pw").await;
+        let cancel = |info: &FlightInfo| {
+            format!(
+                "cancel query '{}'",
+                String::from_utf8(info.app_metadata.to_vec()).unwrap()
+            )
+        };
+
+        // The kept result holds the pool's only place.
+        let kept = alice.execute("select v from t".into(), None).await.unwrap();
+        let e = raw_info(&channel, bob.token().map(String::as_str), &cancel(&kept))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), Code::NotFound);
+        assert_eq!(nova_code(&e), "LAKESPACE_OBJECT_NOT_FOUND");
+        assert_eq!(query(&mut alice_too, &cancel(&kept)).await, ["cancelled"]);
+        let ticket = kept.endpoint[0].ticket.clone().unwrap();
+        assert!(alice.do_get(ticket).await.is_err());
+        // Its place is free again; a second cancel finds nothing running.
+        let again = raw_info(&channel, alice.token().map(String::as_str), &cancel(&kept))
+            .await
+            .unwrap_err();
+        assert_eq!(again.code(), Code::NotFound);
+
+        let kept = alice.execute("select v from t".into(), None).await.unwrap();
+        assert_eq!(query(&mut root, &cancel(&kept)).await, ["cancelled"]);
+        assert_eq!(query(&mut alice, "select v from t").await, ["1", "2", "3"]);
+
+        let e = raw_info(&channel, bob.token().map(String::as_str), "show queries")
+            .await
+            .unwrap_err();
+        assert_eq!(nova_code(&e), "LAKESPACE_FEATURE_UNSUPPORTED");
+    });
+}
+
+/// The query IDs of statements planning a scan of `stuck`.
+static PLANNING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// `stuck(v)`: planning a scan of it never ends. It records the query ID
+/// of the statement planning it in [`PLANNING`].
+#[derive(Debug)]
+struct Stuck(arrow::datatypes::SchemaRef);
+
+#[async_trait]
+impl datafusion::catalog::TableProvider for Stuck {
+    fn schema(&self) -> arrow::datatypes::SchemaRef {
+        self.0.clone()
+    }
+
+    fn table_type(&self) -> datafusion::datasource::TableType {
+        datafusion::datasource::TableType::Base
+    }
+
+    async fn scan(
+        &self,
+        state: &dyn datafusion::catalog::Session,
+        _projection: Option<&[usize]>,
+        _filters: &[datafusion::prelude::Expr],
+        _limit: Option<usize>,
+    ) -> datafusion::error::Result<Arc<dyn datafusion::physical_plan::ExecutionPlan>> {
+        use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs};
+        let id =
+            state.scalar_functions()["current_query_id"].invoke_with_args(ScalarFunctionArgs {
+                args: vec![],
+                arg_fields: vec![],
+                number_rows: 1,
+                return_field: Arc::new(Field::new("id", DataType::Utf8, true)),
+                config_options: Arc::new(state.config_options().clone()),
+            })?;
+        let ColumnarValue::Scalar(datafusion::scalar::ScalarValue::Utf8(Some(id))) = id else {
+            panic!("query ID: {id:?}");
+        };
+        PLANNING.lock().unwrap().push(id);
+        futures::future::pending().await
+    }
+}
+
+/// [`factory`] with `stuck(v)`.
+fn stuck_factory(p: &Principal) -> NovaSession {
+    let s = factory(p);
+    let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Int32, true)]));
+    s.context()
+        .register_table("stuck", Arc::new(Stuck(schema)))
+        .unwrap();
+    s
+}
+
+/// Whether `n` statements wait in pool `p` of `sessions`.
+fn queued(sessions: &Sessions, n: usize) -> bool {
+    let mut out = String::new();
+    sessions.pools().render(&mut out);
+    out.lines()
+        .any(|l| l == format!("lakespace_gateway_pool_queued{{pool=\"p\"}} {n}"))
+}
+
+/// A statement waiting in its pool's queue leaves it with
+/// `LAKESPACE_QUERY_CANCELLED` when its session closes or the gateway shuts
+/// down, without waiting for a place; the statement holding the place is
+/// untouched when only the waiting session closes.
+#[test]
+fn a_queued_statement_stops_when_its_session_closes_or_the_gateway_stops() {
+    for how in ["CloseSession", "shutdown"] {
+        let sessions = pooled(pool(1, 1, 30_000));
+        let gateway = sessions.clone();
+        with_gateway_on(sessions, factory, move |channel| async move {
+            let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+            let bob = signed_in(&channel, "bob", "bob-pw").await;
+            let bob = bob.token().unwrap().clone();
+            let held = alice.execute("select v from t".into(), None).await.unwrap();
+            let waiting = tokio::spawn({
+                let (channel, bob) = (channel.clone(), bob.clone());
+                async move { raw_info(&channel, Some(&bob), "select 1").await }
+            });
+            for _ in 0..100 {
+                if queued(&gateway, 1) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(queued(&gateway, 1), "{how}: not queued");
+            if how == "CloseSession" {
+                raw_action(&channel, &bob, nova_gateway::flight::CLOSE_SESSION, vec![])
+                    .await
+                    .unwrap();
+            } else {
+                gateway.cancel_everything(nova_gateway::cancel::SHUTDOWN);
+            }
+            let e = tokio::time::timeout(Duration::from_secs(5), waiting)
+                .await
+                .unwrap_or_else(|_| panic!("{how}: still queued"))
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(nova_code(&e), ErrorCode::QueryCancelled.as_str(), "{how}");
+            assert!(queued(&gateway, 0), "{how}");
+            let read = alice.do_get(held.endpoint[0].ticket.clone().unwrap()).await;
+            if how == "CloseSession" {
+                let batches: Vec<RecordBatch> = read.unwrap().try_collect().await.unwrap();
+                assert_eq!(rows(&batches), ["1", "2", "3"]);
+            }
+        });
+    }
+}
+
+/// `CANCEL QUERY` stops a statement still planning, asked for rows or run
+/// as an update (as DML is), and frees its place; another user cannot
+/// cancel it.
+#[test]
+fn cancel_query_stops_a_statement_while_it_plans() {
+    for (sql, update) in [
+        ("select v from stuck", false),
+        ("select v from stuck", true),
+    ] {
+        with_gateway_on(
+            pooled(pool(1, 0, 0)),
+            stuck_factory,
+            move |channel| async move {
+                let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+                let mut alice_too = signed_in(&channel, "alice", "alice-pw").await;
+                let bob = signed_in(&channel, "bob", "bob-pw").await;
+                PLANNING.lock().unwrap().clear();
+                let planning = tokio::spawn(async move {
+                    let done = if !update {
+                        alice.execute(sql.into(), None).await.map(|_| ())
+                    } else {
+                        alice.execute_update(sql.into(), None).await.map(|_| ())
+                    };
+                    done.map_err(|e| format!("{e:?}"))
+                });
+                let mut id = None;
+                for _ in 0..200 {
+                    id = PLANNING.lock().unwrap().first().cloned();
+                    if id.is_some() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                let Some(id) = id else {
+                    let ended = planning.await.unwrap();
+                    panic!("{sql} ({update}): not planning: {ended:?}");
+                };
+                let cancel = format!("cancel query '{id}'");
+                let e = raw_info(&channel, bob.token().map(String::as_str), &cancel)
+                    .await
+                    .unwrap_err();
+                assert_eq!(e.code(), Code::NotFound, "{sql} ({update})");
+                assert_eq!(
+                    query(&mut alice_too, &cancel).await,
+                    ["cancelled"],
+                    "{sql} ({update})"
+                );
+                let e = tokio::time::timeout(Duration::from_secs(5), planning)
+                    .await
+                    .unwrap_or_else(|_| panic!("{sql} ({update}): still planning"))
+                    .unwrap()
+                    .unwrap_err();
+                // The client keeps the status, with its Nova code, as text.
+                assert!(
+                    e.contains(ErrorCode::QueryCancelled.as_str()),
+                    "{sql} ({update}): {e}"
+                );
+                // The only place is free again.
+                assert_eq!(
+                    query(&mut alice_too, "select v from t").await,
+                    ["1", "2", "3"]
+                );
+            },
+        );
+    }
+}
+
+/// `Ready`, with `zone` as its body, without signing in.
+async fn ready(channel: &Channel, zone: &str) -> Result<String, tonic::Status> {
+    let action = arrow_flight::Action::new(nova_gateway::flight::READY, zone.as_bytes().to_vec());
+    let results: Vec<arrow_flight::Result> = FlightServiceClient::new(channel.clone())
+        .do_action(Request::new(action))
+        .await?
+        .into_inner()
+        .try_collect()
+        .await?;
+    Ok(String::from_utf8(results[0].body.to_vec()).unwrap())
+}
+
+/// `Ready` needs no session; it refuses until the gateway serves, then
+/// answers the canonical session name of a time zone and refuses an unknown
+/// one.
+#[test]
+fn ready_action_answers_readiness_and_the_session_time_zone() {
+    on_large_stack(|| async {
+        let coordinator = Coordinator::without_records();
+        let channel = serve(
+            Arc::new(Sessions::new(Duration::from_secs(60))),
+            factory,
+            coordinator.clone(),
+        )
+        .await;
+
+        let e = ready(&channel, "").await.unwrap_err();
+        assert_eq!(e.code(), Code::Unavailable);
+        assert!(e.message().contains("not listening yet"), "{}", e.message());
+        let e = ready(&channel, "Asia/Jakarta").await.unwrap_err();
+        assert_eq!(
+            e.code(),
+            Code::Unavailable,
+            "not ready comes before the zone"
+        );
+
+        coordinator.listening();
+        assert_eq!(ready(&channel, "").await.unwrap(), "");
+        assert_eq!(
+            ready(&channel, "Asia/Jakarta").await.unwrap(),
+            "Asia/Jakarta"
+        );
+        assert_eq!(ready(&channel, "UTC").await.unwrap(), "UTC");
+        for unknown in ["Mars/Olympus", "asia/jakarta ", "'UTC'"] {
+            let e = ready(&channel, unknown).await.unwrap_err();
+            assert_eq!(e.code(), Code::InvalidArgument, "{unknown}");
+        }
+
+        // A session takes the zone the action named.
+        let mut alice = signed_in(&channel, "alice", "alice-pw").await;
+        alice
+            .execute_update("ALTER SESSION SET TIMEZONE = 'Asia/Jakarta'".into(), None)
+            .await
+            .unwrap();
+    });
+}
+
+/// Only `analyst` holds `CREATE MODEL`, on the session's current schema.
+#[derive(Debug)]
+struct Models;
+
+impl nova_sql::plan::policy::PolicyProvider for Models {
+    fn table_policy(
+        &self,
+        _: &datafusion::common::TableReference,
+        _: &str,
+    ) -> nova_sql::error::Result<nova_sql::plan::policy::TablePolicy> {
+        Ok(nova_sql::plan::policy::TablePolicy::default())
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> nova_sql::error::Result<bool> {
+        Ok(true)
+    }
+
+    fn revision(&self) -> nova_sql::error::Result<String> {
+        Ok("r".into())
+    }
+
+    fn may(
+        &self,
+        role: &str,
+        privilege: nova_sql::plan::policy::Privilege,
+        object: &nova_sql::plan::policy::Securable,
+    ) -> nova_sql::error::Result<bool> {
+        Ok(role == "analyst"
+            && privilege == nova_sql::plan::policy::Privilege::CreateModel
+            && matches!(object, nova_sql::plan::policy::Securable::Schema { .. }))
+    }
+}
+
+fn modeling(p: &Principal) -> NovaSession {
+    let mut s = factory(p);
+    s.set_policy_provider(Arc::new(Models));
+    s
+}
+
+/// `AuthorizeCreateModel` answers for the caller's own session: an empty
+/// result when its role holds `CREATE MODEL` on its current schema,
+/// `LAKESPACE_PERMISSION_DENIED` otherwise, and nothing without a session.
+#[test]
+fn authorize_create_model_answers_for_the_active_role() {
+    with_gateway_on(
+        Arc::new(Sessions::new(Duration::from_secs(60))),
+        modeling,
+        |channel| async move {
+            let alice = signed_in(&channel, "alice", "alice-pw").await;
+            let allowed = raw_action(
+                &channel,
+                alice.token().unwrap(),
+                "AuthorizeCreateModel",
+                vec![],
+            )
+            .await
+            .unwrap();
+            assert!(allowed.is_empty());
+
+            let bob = signed_in(&channel, "bob", "bob-pw").await;
+            let refused = raw_action(
+                &channel,
+                bob.token().unwrap(),
+                "AuthorizeCreateModel",
+                vec![],
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(refused.code(), Code::PermissionDenied);
+            assert_eq!(nova_code(&refused), "LAKESPACE_PERMISSION_DENIED");
+
+            let nobody = raw_action(&channel, "not-a-token", "AuthorizeCreateModel", vec![])
+                .await
+                .unwrap_err();
+            assert_eq!(nobody.code(), Code::Unauthenticated);
+        },
+    );
 }

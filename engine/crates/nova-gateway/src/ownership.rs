@@ -43,6 +43,7 @@ pub async fn start(
     config: &GatewayConfig,
     store: Option<Arc<dyn OwnershipStore>>,
     metrics: Arc<Metrics>,
+    coordinator: Arc<crate::coordinator::Coordinator>,
 ) -> std::result::Result<Option<tokio::task::JoinHandle<()>>, String> {
     let (Some(settings), Some(store)) = (&config.policy_store, store) else {
         return Ok(None);
@@ -61,7 +62,7 @@ pub async fn start(
     let reconciler = Reconciler::new(
         store,
         Arc::new(catalog),
-        Arc::new(AuditedRepairs::new(metrics)),
+        Arc::new(AuditedRepairs::new(metrics).with_readiness(coordinator)),
     );
     Ok(Some(
         Arc::new(reconciler).spawn(Duration::from_secs(settings.reconcile_secs)),
@@ -108,7 +109,7 @@ impl LiveObjects for ObjectCatalog {
         let live = match object {
             Securable::Database(_) => return Ok(None),
             Securable::Schema { database, schema } => self.schema(database, schema).await?,
-            Securable::Table(t) => {
+            Securable::Table(t) | Securable::Task(t) | Securable::DynamicTable(t) => {
                 let (Some(database), Some(schema)) = (t.catalog(), t.schema()) else {
                     return Ok(None);
                 };
@@ -120,7 +121,13 @@ impl LiveObjects for ObjectCatalog {
                 .await?
             }
         };
-        Ok(live.map(|o| o.id))
+        Ok(live
+            .filter(|o| match o.kind {
+                crate::objects::Kind::Task => matches!(object, Securable::Task(_)),
+                crate::objects::Kind::DynamicTable => matches!(object, Securable::DynamicTable(_)),
+                _ => !matches!(object, Securable::Task(_) | Securable::DynamicTable(_)),
+            })
+            .map(|o| o.id))
     }
 }
 
@@ -167,6 +174,14 @@ impl PolicyProvider for WithOwners {
         role: &str,
     ) -> Result<TablePolicy> {
         self.inner.table_policy(table, role)
+    }
+
+    fn dynamic_table_policy(
+        &self,
+        table: &datafusion::common::TableReference,
+        role: &str,
+    ) -> Result<TablePolicy> {
+        self.inner.dynamic_table_policy(table, role)
     }
 
     fn may_activate(&self, user: &str, role: &str) -> Result<bool> {
@@ -217,14 +232,26 @@ pub async fn with_store_owners(
 }
 
 /// Reports each reconciler repair as an `ownership_repair` audit record
-/// and in `nova_gateway_ownership_repairs_total`.
+/// and in `lakespace_gateway_ownership_repairs_total`.
 pub struct AuditedRepairs {
     metrics: Arc<Metrics>,
+    /// Told whether each pass reached the policy store, for readiness.
+    coordinator: Option<Arc<crate::coordinator::Coordinator>>,
 }
 
 impl AuditedRepairs {
     pub fn new(metrics: Arc<Metrics>) -> Self {
-        AuditedRepairs { metrics }
+        AuditedRepairs {
+            metrics,
+            coordinator: None,
+        }
+    }
+
+    /// Also reports each pass's outcome to `coordinator`'s readiness.
+    pub fn with_readiness(mut self, coordinator: Arc<crate::coordinator::Coordinator>) -> Self {
+        coordinator.expect_policy_store();
+        self.coordinator = Some(coordinator);
+        self
     }
 }
 
@@ -252,7 +279,16 @@ impl RepairSink for AuditedRepairs {
         .emit();
     }
 
+    fn passed(&self) {
+        if let Some(c) = &self.coordinator {
+            c.policy_store_reachable(true);
+        }
+    }
+
     fn failed(&self, error: &NovaError) {
+        if let Some(c) = &self.coordinator {
+            c.policy_store_reachable(false);
+        }
         self.metrics.ownership_repair("failed");
         // The code only: a message may name storage locations.
         AuditRecord {
@@ -330,7 +366,8 @@ mod tests {
         sink.failed(&NovaError::new(ErrorCode::Internal, "store down"));
         let text = metrics.render(0);
         for action in ["granted", "retired", "failed"] {
-            let line = format!("nova_gateway_ownership_repairs_total{{action=\"{action}\"}} 1");
+            let line =
+                format!("lakespace_gateway_ownership_repairs_total{{action=\"{action}\"}} 1");
             assert!(text.lines().any(|l| l == line), "missing {line}");
         }
     }

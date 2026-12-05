@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.core.security import session_can_connect
 from app.modules.agents.semantic.compiler import SemanticCompiler
 from app.modules.agents.semantic.planning import SemanticPlan
 from app.modules.agents.semantic.runtime import validate_semantic_model_ir
@@ -82,7 +83,7 @@ class CreateSemanticViewTool:
         if (
             not isinstance(user, dict)
             or not user.get("username")
-            or not user.get("encrypted_password")
+            or not session_can_connect(user.get("encrypted_password"))
             or user.get("username") != getattr(context, "user_name", None)
         ):
             return ToolOutcome(

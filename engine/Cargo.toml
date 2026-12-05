@@ -10,6 +10,9 @@ members = [
   "crates/nova-testkit",
   "crates/nova-gateway",
   "crates/nova-policy",
+  "crates/nova-dr",
+  "crates/nova-spark-connect",
+  "crates/nova-migrate",
 ]
 
 [workspace.package]
@@ -38,6 +41,13 @@ iceberg-storage-opendal = { git = "https://github.com/apache/iceberg-rust", rev 
 opendal = { version = "0.59", default-features = false, features = ["services-fs", "services-s3"] }
 prost = "0.14"
 tonic = "0.14"
+# Spark Connect (nova-spark-connect): generated from the pinned Spark
+# protocol at build time; protox compiles .proto files without protoc.
+prost-types = "0.14"
+tonic-prost = "0.14"
+tonic-prost-build = "0.14"
+tonic-types = "0.14"
+protox = "0.10"
 # Flight SQL server and client for the gateway; already in the tree through Ballista.
 arrow-flight = { version = "=60.2.0", features = ["flight-sql"] }
 base64 = "0.22"

@@ -86,6 +86,10 @@ pub trait PolicyProvider: Send + Sync + Debug {
     /// The policies for a table under the active role.
     fn table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy>;
 
+    fn dynamic_table_policy(&self, table: &TableReference, _role: &str) -> Result<TablePolicy> {
+        Err(refused(table))
+    }
+
     /// Whether `user` may activate `role`: granted directly or through the
     /// role hierarchy. `false` for a role that does not exist.
     fn may_activate(&self, user: &str, role: &str) -> Result<bool>;
@@ -137,6 +141,12 @@ pub trait OwnerLookup: Send + Sync + Debug {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Privilege {
     Create,
+    CreateTask,
+    CreateDynamicTable,
+    /// Create an ML model in a schema; models are trained by the Nova app.
+    CreateModel,
+    Select,
+    Monitor,
     Alter,
     Drop,
     /// Run maintenance on a table (grammar/maintenance.md).
@@ -144,6 +154,8 @@ pub enum Privilege {
     Ownership,
     /// Add rows to a table (`INSERT`).
     Insert,
+    /// Change matched rows of a table.
+    Update,
     /// Remove rows from a table (`INSERT OVERWRITE` removes every row).
     Delete,
 }
@@ -152,12 +164,18 @@ impl Privilege {
     pub fn as_str(self) -> &'static str {
         match self {
             Privilege::Create => "CREATE",
+            Privilege::CreateDynamicTable => "CREATE DYNAMIC TABLE",
+            Privilege::CreateModel => "CREATE MODEL",
+            Privilege::Select => "SELECT",
+            Privilege::CreateTask => "CREATE TASK",
+            Privilege::Monitor => "MONITOR",
             Privilege::Alter => "ALTER",
             Privilege::Drop => "DROP",
             Privilege::Operate => "OPERATE",
             Privilege::Ownership => "OWNERSHIP",
             Privilege::Insert => "INSERT",
             Privilege::Delete => "DELETE",
+            Privilege::Update => "UPDATE",
         }
     }
 }
@@ -168,9 +186,14 @@ pub enum Securable {
     /// A database.
     Database(String),
     /// `database.schema`.
-    Schema { database: String, schema: String },
+    Schema {
+        database: String,
+        schema: String,
+    },
     /// A table by its full name.
     Table(TableReference),
+    Task(TableReference),
+    DynamicTable(TableReference),
 }
 
 impl std::fmt::Display for Securable {
@@ -179,6 +202,8 @@ impl std::fmt::Display for Securable {
             Securable::Database(database) => write!(f, "database {database}"),
             Securable::Schema { database, schema } => write!(f, "schema {database}.{schema}"),
             Securable::Table(t) => write!(f, "table {t}"),
+            Securable::DynamicTable(t) => write!(f, "dynamic table {t}"),
+            Securable::Task(t) => write!(f, "task {t}"),
         }
     }
 }
@@ -199,8 +224,9 @@ pub(crate) fn apply(
     provider: &dyn PolicyProvider,
     role: &str,
     current: (&str, &str),
+    zone: &str,
 ) -> Result<LogicalPlan> {
-    apply_noting(plan, provider, role, current, &mut vec![])
+    apply_noting(plan, provider, role, current, zone, &mut vec![])
 }
 
 /// [`apply`], also noting each table whose policy is not empty, by its
@@ -210,6 +236,7 @@ pub(crate) fn apply_noting(
     provider: &dyn PolicyProvider,
     role: &str,
     current: (&str, &str),
+    zone: &str,
     governed: &mut Vec<String>,
 ) -> Result<LogicalPlan> {
     let mut error: Option<NovaError> = None;
@@ -219,14 +246,33 @@ pub(crate) fn apply_noting(
             return Ok(Transformed::yes(node.recompute_schema()?));
         };
         // An information_schema view holds only the role's own rows.
-        if let Ok(p) = datafusion::datasource::source_as_provider(&scan.source)
-            && super::discovery::Information::is(p.as_ref())
+        let source = datafusion::datasource::source_as_provider(&scan.source).ok();
+        if source
+            .as_ref()
+            .is_some_and(|p| super::discovery::Information::is(p.as_ref()))
         {
             return Ok(Transformed::no(node));
         }
         let resolved = scan.table_name.clone().resolve(current.0, current.1);
         let table = TableReference::full(resolved.catalog, resolved.schema, resolved.table);
-        let policy = match provider.table_policy(&table, role) {
+        let authorized: Result<_> = if let Some(published) = source
+            .as_ref()
+            .and_then(|p| p.downcast_ref::<super::materialized::PublishedTable>())
+        {
+            provider
+                .dynamic_table_policy(&table, role)
+                .and_then(|policy| {
+                    let inner = published.authorize(provider, role, zone)?;
+                    let mut scan = scan.clone();
+                    scan.source = datafusion::datasource::provider_as_source(inner);
+                    Ok((LogicalPlan::TableScan(scan), policy, true))
+                })
+        } else {
+            provider
+                .table_policy(&table, role)
+                .map(|policy| (node, policy, false))
+        };
+        let (node, policy, changed) = match authorized {
             Ok(p) => p,
             Err(e) => {
                 error = Some(e.clone());
@@ -234,7 +280,11 @@ pub(crate) fn apply_noting(
             }
         };
         if policy.is_empty() {
-            return Ok(Transformed::no(node));
+            return Ok(if changed {
+                Transformed::yes(node)
+            } else {
+                Transformed::no(node)
+            });
         }
         let name = table.to_string();
         if !governed.contains(&name) {

@@ -25,6 +25,8 @@ class LoginResponse(BaseModel):
 class SetupRequest(BaseModel):
     new_password: str = Field(..., min_length=8)
     confirm_password: str = Field(..., min_length=8)
+    #: Required on the gateway engine, where the session holds no password.
+    current_password: str | None = Field(default=None, max_length=1024)
 
 
 class SetupResponse(BaseModel):

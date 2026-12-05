@@ -1,0 +1,798 @@
+//! Tasks (grammar/pipelines.md §5, M5-005): `CREATE | ALTER | DROP TASK`,
+//! `SHOW TASKS`, `DESCRIBE TASK` and `EXECUTE TASK`.
+//!
+//! - **Recorded, not run, here.** The session checks the statement and its
+//!   privileges and passes a [`NewTask`] or a [`TaskChange`] to its
+//!   [`TableDdl`](super::ddl::TableDdl) hook, which records it. The
+//!   gateway's task runner runs it.
+//! - **Identity.** A task runs as the signed-in user that created it, under
+//!   the role active at `CREATE`; both are checked again before every run.
+//!   There is no `EXECUTE AS` and no warehouse.
+//! - **Body.** One statement, or a `BEGIN ... END` block whose statements
+//!   run in order, each with autocommit, stopping at the first error. The
+//!   statements are recorded as written.
+//! - **Streams.** `WHEN STREAM s HAS DATA` binds each stream by its ID at
+//!   `CREATE`.
+//! - **Privileges.** `CREATE TASK` needs `CREATE TASK` on the schema; `RESUME`,
+//!   `SUSPEND` and `EXECUTE TASK` need `OPERATE`; `SET` and `UNSET` need
+//!   `ALTER`; `DROP` needs `DROP`. The owner holds all of them. `SHOW TASKS`
+//!   lists tasks visible through `MONITOR` or `OPERATE`.
+//! - Graph predecessors and the finalizer root bind to stable task IDs.
+//!   The gateway validates and snapshots the graph before running it.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use arrow::array::{Array, ArrayRef, Int64Array, StringArray, TimestampMicrosecondArray};
+use arrow::datatypes::{DataType, Field, Schema, TimeUnit};
+use arrow::record_batch::RecordBatch;
+use datafusion::common::TableReference;
+use sqlparser::ast::ObjectName;
+
+use crate::ast::{
+    Alter, AlterAction, Connective, Create, CreateBody, Drop, Property, PropertyValue, Show,
+    TaskBody,
+};
+use crate::error::{ErrorCode, NovaError, Result};
+
+use super::discovery::Within;
+use super::schedule::Schedule;
+use super::{NovaSession, engine_error, policy};
+
+/// The most retries a task may have.
+pub const MAX_RETRIES: u32 = 10;
+
+/// What a scheduled run does while an earlier run of the task is running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Overlap {
+    /// The new run is skipped.
+    #[default]
+    Skip,
+    /// The new run waits for the earlier one.
+    Queue,
+    /// The new run starts at once.
+    Allow,
+}
+
+impl Overlap {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Overlap::Skip => "SKIP",
+            Overlap::Queue => "QUEUE",
+            Overlap::Allow => "ALLOW",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_uppercase().as_str() {
+            "SKIP" => Some(Overlap::Skip),
+            "QUEUE" => Some(Overlap::Queue),
+            "ALLOW" => Some(Overlap::Allow),
+            _ => None,
+        }
+    }
+}
+
+/// Whether a task's schedule runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskState {
+    Suspended,
+    Started,
+}
+
+impl TaskState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaskState::Suspended => "SUSPENDED",
+            TaskState::Started => "STARTED",
+        }
+    }
+}
+
+/// A task `CREATE TASK` defines, ready to record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewTask {
+    /// The signed-in user the task runs as.
+    pub owner_principal: String,
+    pub service_purpose: Option<String>,
+    pub after: Vec<String>,
+    pub finalizer_of: Option<String>,
+    /// The role the task runs under: the creating session's active role.
+    /// It also owns the task.
+    pub run_role: String,
+    /// The statements, as written, in order.
+    pub body: Vec<String>,
+    /// Object names as written, bound to stable catalog IDs.
+    pub bindings: std::collections::BTreeMap<String, String>,
+    pub schedule: Option<Schedule>,
+    /// The streams of `WHEN`, by object ID, in order.
+    pub when_streams: Vec<String>,
+    /// Joins `when_streams` in order (one fewer than the streams).
+    pub when_connectives: Vec<Connective>,
+    pub overlap: Overlap,
+    pub retries: u32,
+    pub timeout: Option<std::time::Duration>,
+    pub comment: Option<String>,
+}
+
+/// Settings `ALTER TASK SET | UNSET` changes; `None` leaves one as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskSettings {
+    pub finalizer_of: Option<Option<String>>,
+    pub schedule: Option<Option<Schedule>>,
+    pub overlap: Option<Overlap>,
+    pub retries: Option<u32>,
+    pub timeout: Option<Option<std::time::Duration>>,
+    pub comment: Option<Option<String>>,
+}
+
+/// A change `ALTER TASK` makes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskChange {
+    /// Starts the schedule; the first run is the next scheduled time.
+    Resume,
+    /// Stops the schedule; a running run finishes.
+    Suspend,
+    Set(TaskSettings),
+    AddAfter(Vec<String>),
+    RemoveAfter(Vec<String>),
+}
+
+/// A task's definition and state, for `SHOW TASKS` and `DESCRIBE TASK`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskStatus {
+    pub id: String,
+    pub name: TableReference,
+    pub owner_role: Option<String>,
+    pub owner_principal: String,
+    pub run_role: String,
+    pub state: TaskState,
+    /// `EVERY 5 MINUTES` or `CRON '0 6 * * *' TIMEZONE 'UTC'`.
+    pub schedule: Option<String>,
+    /// `STREAM db.s.orders_changes HAS DATA`, with each stream's current
+    /// name (`<dropped>` once it was dropped).
+    pub condition: Option<String>,
+    pub after: Option<String>,
+    pub finalizer_of: Option<String>,
+    pub overlap: Overlap,
+    pub retries: u32,
+    pub timeout_seconds: Option<u64>,
+    pub definition: String,
+    pub comment: Option<String>,
+    pub created_at: Option<SystemTime>,
+    pub next_run_at: Option<SystemTime>,
+    pub last_run_state: Option<String>,
+    pub last_run_at: Option<SystemTime>,
+}
+
+/// The text of a schedule, as `SHOW TASKS` prints it.
+pub fn schedule_text(s: &Schedule) -> String {
+    match s {
+        Schedule::Every(d) => {
+            let secs = d.as_secs();
+            let (n, unit) = if secs % 86_400 == 0 {
+                (secs / 86_400, "DAY")
+            } else if secs % 3_600 == 0 {
+                (secs / 3_600, "HOUR")
+            } else if secs % 60 == 0 {
+                (secs / 60, "MINUTE")
+            } else {
+                (secs, "SECOND")
+            };
+            format!("EVERY {n} {unit}{}", if n == 1 { "" } else { "S" })
+        }
+        Schedule::Cron(c) => format!("CRON '{}' TIMEZONE '{}'", c.expression, c.zone_name()),
+    }
+}
+
+fn unsupported(what: &str) -> NovaError {
+    NovaError::new(
+        ErrorCode::FeatureUnsupported,
+        format!("{what} is not served yet"),
+    )
+}
+
+fn invalid(msg: impl Into<String>) -> NovaError {
+    NovaError::new(ErrorCode::InvalidProperty, msg)
+}
+
+fn no_ddl(name: &TableReference) -> NovaError {
+    NovaError::new(
+        ErrorCode::FeatureUnsupported,
+        format!("the database of task {name} does not take DDL"),
+    )
+}
+
+fn not_found(name: &TableReference) -> NovaError {
+    NovaError::new(
+        ErrorCode::ObjectNotFound,
+        format!("task {name} does not exist"),
+    )
+}
+
+impl NovaSession {
+    async fn settings(
+        &self,
+        task: &TableReference,
+        properties: &[Property],
+    ) -> Result<TaskSettings> {
+        let mut s = TaskSettings::default();
+        for p in properties {
+            match (p.key.as_str(), &p.value) {
+                ("SCHEDULE", v) => s.schedule = Some(Some(Schedule::from_property(v)?)),
+                ("OVERLAP", PropertyValue::Name(n)) => {
+                    s.overlap = Some(
+                        Overlap::parse(&n.to_string())
+                            .ok_or_else(|| invalid("OVERLAP is SKIP, QUEUE or ALLOW"))?,
+                    );
+                }
+                ("RETRIES", PropertyValue::Number(n)) => {
+                    let r: u32 = n
+                        .parse()
+                        .ok()
+                        .filter(|r| *r <= MAX_RETRIES)
+                        .ok_or_else(|| invalid(format!("RETRIES takes 0 to {MAX_RETRIES}")))?;
+                    s.retries = Some(r);
+                }
+                ("TIMEOUT", PropertyValue::Duration(d)) => {
+                    let t = super::maintenance::seconds(d, "TIMEOUT")?;
+                    if i64::try_from(t.as_secs()).is_err() {
+                        return Err(invalid("TIMEOUT is too long"));
+                    }
+                    if t.is_zero() {
+                        return Err(invalid("TIMEOUT takes a positive duration"));
+                    }
+                    s.timeout = Some(Some(t));
+                }
+                ("COMMENT", PropertyValue::String(c)) => s.comment = Some(Some(c.clone())),
+                ("COMMENT", PropertyValue::Null) => s.comment = Some(None),
+                ("LANGUAGE", PropertyValue::Name(n))
+                    if n.to_string().eq_ignore_ascii_case("SQL") => {}
+                ("LANGUAGE", _) => {
+                    return Err(unsupported("a Python task (LANGUAGE = PYTHON)")
+                        .with_hint("write the task body in SQL"));
+                }
+                ("FINALIZER_OF", PropertyValue::Name(name)) => {
+                    s.finalizer_of = Some(Some(self.graph_parent(task, name).await?))
+                }
+                (key, _) => {
+                    return Err(invalid(format!(
+                        "the task property {key} is not valid here"
+                    )));
+                }
+            }
+        }
+        Ok(s)
+    }
+}
+
+/// Returns the relations this executable statement reads and writes.
+fn relations(
+    stmt: &mut crate::ast::Statement,
+) -> Result<(Option<&mut ObjectName>, &mut sqlparser::ast::Query)> {
+    use crate::ast::Statement;
+    match stmt {
+        Statement::Query(query) => Ok((None, query)),
+        Statement::InsertByName { table, source, .. } => Ok((Some(table), source)),
+        Statement::Dml(dml) => {
+            if let sqlparser::ast::Statement::Insert(insert) = dml.as_mut()
+                && let sqlparser::ast::TableObject::TableName(table) = &mut insert.table
+                && let Some(query) = &mut insert.source
+            {
+                return Ok((Some(table), query));
+            }
+            Err(unsupported("this DML in a task"))
+        }
+        _ => Err(unsupported("this statement in a SQL task body")),
+    }
+}
+
+/// Resolves the stored names through their object IDs before execution.
+pub fn render_statement(sql: &str, current: &HashMap<String, TableReference>) -> Result<String> {
+    let mut stmt = crate::NovaParser::default().parse_one(sql)?.statement;
+    let (target, query) = relations(&mut stmt)?;
+    let mapped = current
+        .iter()
+        .map(|(name, table)| (name.clone(), super::views::object_name(table)))
+        .collect::<HashMap<_, _>>();
+    for name in super::views::table_names(query) {
+        if !mapped.contains_key(&name.to_string()) {
+            return Err(not_found_binding());
+        }
+    }
+    super::views::rename(query, &mapped);
+    if let Some(target) = target {
+        *target = mapped
+            .get(&target.to_string())
+            .ok_or_else(not_found_binding)?
+            .clone();
+    }
+    Ok(stmt.to_string())
+}
+
+fn not_found_binding() -> NovaError {
+    NovaError::new(
+        ErrorCode::ObjectNotFound,
+        "an object bound in the task body was dropped",
+    )
+}
+
+impl NovaSession {
+    /// Revalidate the recorded role's ownership before admitting a background run.
+    pub async fn authorize_task_run(&self, task: TableReference) -> Result<()> {
+        self.authorize(policy::Privilege::Ownership, &policy::Securable::Task(task))
+            .await
+    }
+
+    async fn graph_parent(&self, task: &TableReference, name: &ObjectName) -> Result<String> {
+        let parent = self.full_name(name)?;
+        if task.catalog() != parent.catalog() {
+            return Err(invalid("a task graph belongs to one database"));
+        }
+        self.authorize(
+            policy::Privilege::Ownership,
+            &policy::Securable::Task(parent.clone()),
+        )
+        .await?;
+        self.task_id(&parent)
+            .await?
+            .ok_or_else(|| not_found(&parent))
+    }
+
+    async fn graph_parents(
+        &self,
+        task: &TableReference,
+        names: &[ObjectName],
+    ) -> Result<Vec<String>> {
+        let mut ids = Vec::with_capacity(names.len());
+        for name in names {
+            let id = self.graph_parent(task, name).await?;
+            if ids.contains(&id) {
+                return Err(invalid("AFTER names a predecessor twice"));
+            }
+            ids.push(id);
+        }
+        Ok(ids)
+    }
+
+    async fn task_id(&self, name: &TableReference) -> Result<Option<String>> {
+        let Some(hook) = &self.table_ddl else {
+            return Ok(None);
+        };
+        Ok(hook
+            .task_status(name.catalog().unwrap_or_default(), Some(name))
+            .await?
+            .pop()
+            .map(|s| s.id))
+    }
+
+    /// The signed-in user and active role a new task runs as.
+    fn task_identity(&self) -> Result<(String, String)> {
+        match (&self.user, &self.role) {
+            (Some(u), Some(r)) => Ok((u.clone(), r.clone())),
+            _ => Err(NovaError::new(
+                ErrorCode::PermissionDenied,
+                "a task needs a signed-in user and an active role",
+            )
+            .with_hint("sign in and USE ROLE <role> first")),
+        }
+    }
+
+    /// `CREATE [OR REPLACE] TASK [IF NOT EXISTS] t ... AS body`. The task is
+    /// created suspended.
+    pub(crate) async fn create_task(&self, c: &Create) -> Result<()> {
+        let CreateBody::Task(t) = &c.body else {
+            return Err(NovaError::new(ErrorCode::Internal, "not a task"));
+        };
+        if c.or_replace && c.if_not_exists {
+            return Err(NovaError::new(
+                ErrorCode::PropertyConflict,
+                "OR REPLACE and IF NOT EXISTS cannot be combined",
+            ));
+        }
+        let reference = self.full_name(&c.name)?;
+        self.authorize(
+            policy::Privilege::CreateTask,
+            &policy::Securable::Schema {
+                database: reference.catalog().unwrap_or_default().to_owned(),
+                schema: reference.schema().unwrap_or_default().to_owned(),
+            },
+        )
+        .await?;
+        let after = self.graph_parents(&reference, &t.after).await?;
+        let s = self.settings(&reference, &t.properties).await?;
+        let body = match &t.body {
+            TaskBody::Statement(stmt) => vec![stmt.to_string()],
+            TaskBody::Block(stmts) => stmts.iter().map(|s| s.to_string()).collect(),
+            TaskBody::Code(_) => {
+                return Err(unsupported("a Python task (LANGUAGE = PYTHON)"));
+            }
+        };
+        let (owner_principal, run_role) = self.task_identity()?;
+        let hook = self.table_ddl.clone().ok_or_else(|| no_ddl(&reference))?;
+        let mut when_streams = vec![];
+        let mut when_connectives = vec![];
+        if let Some((first, rest)) = &t.when {
+            let names = std::iter::once(first).chain(rest.iter().map(|(_, n)| n));
+            for name in names {
+                let stream = self.full_name(name)?;
+                if stream.catalog() != reference.catalog() {
+                    return Err(unsupported(
+                        "a task condition on a stream of another database",
+                    ));
+                }
+                self.check_stream_grant(&stream)?;
+                let def = hook.stream(&stream).await?.ok_or_else(|| {
+                    NovaError::new(
+                        ErrorCode::ObjectNotFound,
+                        format!("stream {stream} does not exist"),
+                    )
+                })?;
+                when_streams.push(def.id);
+            }
+            when_connectives = rest.iter().map(|(c, _)| *c).collect();
+        }
+        let mut bindings = BTreeMap::new();
+        for sql in &body {
+            let mut stmt = crate::NovaParser::default().parse_one(sql)?.statement;
+            let (target, query) = relations(&mut stmt)?;
+            let mut names = super::views::table_names(query);
+            names.extend(target.map(|name| name.clone()));
+            for name in names {
+                if bindings.contains_key(&name.to_string()) {
+                    continue;
+                }
+                let full = self.full_name(&name)?;
+                if full.catalog() != reference.catalog() {
+                    return Err(unsupported("a task body bound to another database"));
+                }
+                let id = match hook.stream(&full).await? {
+                    Some(s) => s.id,
+                    None => hook
+                        .object_ids(&[full])
+                        .await?
+                        .pop()
+                        .ok_or_else(not_found_binding)?,
+                };
+                bindings.insert(name.to_string(), id);
+            }
+        }
+        let new = NewTask {
+            service_purpose: self.service_purpose.clone(),
+            after,
+            finalizer_of: s.finalizer_of.flatten(),
+            owner_principal,
+            run_role,
+            body,
+            bindings,
+            schedule: s.schedule.flatten(),
+            when_streams,
+            when_connectives,
+            overlap: s.overlap.unwrap_or_default(),
+            retries: s.retries.unwrap_or(0),
+            timeout: s.timeout.flatten(),
+            comment: s.comment.flatten(),
+        };
+        let replace = if c.or_replace {
+            self.task_id(&reference).await?
+        } else {
+            None
+        };
+        if replace.is_some() {
+            self.authorize(
+                policy::Privilege::Ownership,
+                &policy::Securable::Task(reference.clone()),
+            )
+            .await?;
+        }
+        match hook.create_task(&reference, &new, replace.as_deref()).await {
+            Err(e) if e.code == ErrorCode::ObjectExists && c.if_not_exists => {
+                self.leave_notice(format!(
+                    "task {reference} already exists; nothing was created"
+                ));
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
+    /// `DROP TASK [IF EXISTS] t`. A running run finishes; no new one starts.
+    pub(crate) async fn drop_task(&self, d: &Drop) -> Result<()> {
+        let reference = self.full_name(&d.name)?;
+        let id = self.task_id(&reference).await?;
+        self.authorize(
+            policy::Privilege::Drop,
+            &policy::Securable::Task(reference.clone()),
+        )
+        .await?;
+        let hook = self.table_ddl.clone().ok_or_else(|| no_ddl(&reference))?;
+        match hook
+            .drop_task(&reference, id.as_deref().unwrap_or_default())
+            .await
+        {
+            Err(e) if e.code == ErrorCode::ObjectNotFound && d.if_exists => {
+                self.leave_notice(format!(
+                    "task {reference} does not exist; nothing was dropped"
+                ));
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
+    /// `ALTER TASK [IF EXISTS] t RESUME | SUSPEND | SET ... | UNSET ...`.
+    pub(crate) async fn alter_task(&self, a: &Alter) -> Result<()> {
+        let reference = self.full_name(&a.name)?;
+        let id = self.task_id(&reference).await?;
+        let (privilege, change) = match &a.action {
+            AlterAction::Resume => (policy::Privilege::Operate, TaskChange::Resume),
+            AlterAction::Suspend => (policy::Privilege::Operate, TaskChange::Suspend),
+            AlterAction::Set(props) => (
+                policy::Privilege::Alter,
+                TaskChange::Set(self.settings(&reference, props).await?),
+            ),
+            AlterAction::Unset(keys) => {
+                let mut s = TaskSettings::default();
+                for k in keys {
+                    match k.as_str() {
+                        "SCHEDULE" => s.schedule = Some(None),
+                        "OVERLAP" => s.overlap = Some(Overlap::default()),
+                        "RETRIES" => s.retries = Some(0),
+                        "TIMEOUT" => s.timeout = Some(None),
+                        "COMMENT" => s.comment = Some(None),
+                        "FINALIZER_OF" => s.finalizer_of = Some(None),
+                        other => {
+                            return Err(invalid(format!(
+                                "the task property {other} cannot be unset"
+                            )));
+                        }
+                    }
+                }
+                (policy::Privilege::Alter, TaskChange::Set(s))
+            }
+            AlterAction::AddAfter(names) => (
+                policy::Privilege::Alter,
+                TaskChange::AddAfter(self.graph_parents(&reference, names).await?),
+            ),
+            AlterAction::RemoveAfter(names) => (
+                policy::Privilege::Alter,
+                TaskChange::RemoveAfter(self.graph_parents(&reference, names).await?),
+            ),
+            _ => return Err(unsupported("this ALTER TASK action")),
+        };
+        self.authorize(privilege, &policy::Securable::Task(reference.clone()))
+            .await?;
+        let hook = self.table_ddl.clone().ok_or_else(|| no_ddl(&reference))?;
+        match hook
+            .alter_task(&reference, id.as_deref().unwrap_or_default(), &change)
+            .await
+        {
+            Err(e) if e.code == ErrorCode::ObjectNotFound && a.if_exists => {
+                self.leave_notice(format!(
+                    "task {reference} does not exist; nothing was altered"
+                ));
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
+    /// `EXECUTE TASK t`: one run now, even while the task is suspended.
+    /// Returns the run's ID.
+    pub(crate) async fn execute_task(&self, name: &ObjectName) -> Result<RecordBatch> {
+        let reference = self.full_name(name)?;
+        let id = self.task_id(&reference).await?;
+        self.authorize(
+            policy::Privilege::Operate,
+            &policy::Securable::Task(reference.clone()),
+        )
+        .await?;
+        let hook = self
+            .table_ddl
+            .clone()
+            .ok_or_else(|| not_found(&reference))?;
+        let run_id = hook
+            .execute_task(
+                &reference,
+                id.as_deref().unwrap_or_default(),
+                &self.task_identity()?.0,
+            )
+            .await?;
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("task", DataType::Utf8, false),
+            Field::new("run_id", DataType::Utf8, false),
+        ]));
+        RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(StringArray::from(vec![reference.to_string()])),
+                Arc::new(StringArray::from(vec![run_id])),
+            ],
+        )
+        .map_err(|e| engine_error(e.into()))
+    }
+
+    /// Whether the active role may see `task`: it may operate it.
+    async fn may_operate(&self, task: &TableReference) -> Result<bool> {
+        let object = policy::Securable::Task(task.clone());
+        for privilege in [policy::Privilege::Monitor, policy::Privilege::Operate] {
+            match self.authorize(privilege, &object).await {
+                Ok(()) => return Ok(true),
+                Err(e) if e.code == ErrorCode::PermissionDenied => (),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(false)
+    }
+
+    /// `SHOW TASKS [LIKE '...'] [IN ACCOUNT | DATABASE d | SCHEMA s]`.
+    pub(crate) async fn show_tasks(&self, show: &Show) -> Result<RecordBatch> {
+        let listed = self.list_tasks(show).await?;
+        super::discovery::limited(listed, show.limit, self.show_limit)
+    }
+
+    /// The rows of `SHOW TASKS`, before `LIMIT` and the server limit; also
+    /// `information_schema.tasks`.
+    pub(crate) async fn list_tasks(&self, show: &Show) -> Result<RecordBatch> {
+        let (database, schema) = self.current();
+        let within = super::discovery::object_scope(show, (&database, &schema))?;
+        let Some(hook) = self.table_ddl.clone() else {
+            return status_batch(&[]);
+        };
+        let databases: Vec<String> = match &within {
+            Within::Account => {
+                let mut d = self.ctx.catalog_names();
+                d.retain(|d| !d.starts_with("nova$"));
+                d.sort();
+                d
+            }
+            Within::Database(d) | Within::Schema(d, _) | Within::Table(d, _, _) => vec![d.clone()],
+        };
+        let mut rows = vec![];
+        for database in databases {
+            for t in hook.task_status(&database, None).await? {
+                if let Within::Schema(_, schema) = &within
+                    && t.name.schema() != Some(schema.as_str())
+                {
+                    continue;
+                }
+                if self.may_operate(&t.name).await? {
+                    rows.push(t);
+                }
+            }
+        }
+        if let Some(pattern) = &show.like {
+            let names = StringArray::from(
+                rows.iter()
+                    .map(|r| r.name.table().to_owned())
+                    .collect::<Vec<_>>(),
+            );
+            let matched = arrow::compute::kernels::comparison::ilike(
+                &names,
+                &StringArray::new_scalar(pattern.as_str()),
+            )
+            .map_err(|e| engine_error(e.into()))?;
+            let mut i = 0;
+            rows.retain(|_| {
+                let keep = matched.is_valid(i) && matched.value(i);
+                i += 1;
+                keep
+            });
+        }
+        status_batch(&rows)
+    }
+
+    /// `DESCRIBE TASK t`: the properties of its `SHOW TASKS` row.
+    pub(crate) async fn describe_task(&self, name: &ObjectName) -> Result<RecordBatch> {
+        let reference = self.full_name(name)?;
+        let hook = self
+            .table_ddl
+            .clone()
+            .ok_or_else(|| not_found(&reference))?;
+        // A role that may not operate it learns nothing about whether it
+        // exists.
+        if !self.may_operate(&reference).await? {
+            return Err(not_found(&reference));
+        }
+        let rows = hook
+            .task_status(reference.catalog().unwrap_or_default(), Some(&reference))
+            .await?;
+        if rows.is_empty() {
+            return Err(not_found(&reference));
+        }
+        super::discovery::properties(&status_batch(&rows)?, GIVEN)
+    }
+}
+
+/// The properties `CREATE TASK` gives and their defaults.
+const GIVEN: &[super::discovery::Given] = &[
+    ("schedule", None),
+    ("condition", None),
+    ("overlap", Some("SKIP")),
+    ("retries", Some("0")),
+    ("timeout_seconds", None),
+    ("definition", None),
+    ("comment", None),
+    ("after", None),
+    ("finalizer_of", None),
+];
+
+/// `SHOW TASKS` columns.
+fn status_schema() -> Arc<Schema> {
+    let text = |n: &str, nullable: bool| Field::new(n, DataType::Utf8, nullable);
+    let time = |n: &str| {
+        Field::new(
+            n,
+            DataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
+            true,
+        )
+    };
+    Arc::new(Schema::new(vec![
+        text("name", false),
+        text("database_name", false),
+        text("schema_name", false),
+        text("state", false),
+        text("schedule", true),
+        text("condition", true),
+        text("overlap", false),
+        Field::new("retries", DataType::Int64, false),
+        Field::new("timeout_seconds", DataType::Int64, true),
+        text("owner_role", true),
+        text("run_as_user", false),
+        text("run_as_role", false),
+        text("definition", false),
+        text("comment", true),
+        time("created_at"),
+        time("next_run_at"),
+        text("last_run_state", true),
+        time("last_run_at"),
+        text("after", true),
+        text("finalizer_of", true),
+    ]))
+}
+
+fn status_batch(rows: &[TaskStatus]) -> Result<RecordBatch> {
+    let text = |f: &dyn Fn(&TaskStatus) -> Option<String>| -> ArrayRef {
+        Arc::new(StringArray::from(rows.iter().map(f).collect::<Vec<_>>()))
+    };
+    let int = |f: &dyn Fn(&TaskStatus) -> Option<i64>| -> ArrayRef {
+        Arc::new(Int64Array::from(rows.iter().map(f).collect::<Vec<_>>()))
+    };
+    let time = |f: &dyn Fn(&TaskStatus) -> Option<SystemTime>| -> ArrayRef {
+        Arc::new(
+            TimestampMicrosecondArray::from(
+                rows.iter()
+                    .map(|r| {
+                        f(r).and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                            .map(|d| d.as_micros() as i64)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .with_timezone("UTC"),
+        )
+    };
+    let columns: Vec<ArrayRef> = vec![
+        text(&|r| Some(r.name.table().to_owned())),
+        text(&|r| r.name.catalog().map(str::to_owned)),
+        text(&|r| r.name.schema().map(str::to_owned)),
+        text(&|r| Some(r.state.as_str().to_owned())),
+        text(&|r| r.schedule.clone()),
+        text(&|r| r.condition.clone()),
+        text(&|r| Some(r.overlap.as_str().to_owned())),
+        int(&|r| Some(i64::from(r.retries))),
+        int(&|r| r.timeout_seconds.map(|t| t as i64)),
+        text(&|r| r.owner_role.clone()),
+        text(&|r| Some(r.owner_principal.clone())),
+        text(&|r| Some(r.run_role.clone())),
+        text(&|r| Some(r.definition.clone())),
+        text(&|r| r.comment.clone()),
+        time(&|r| r.created_at),
+        time(&|r| r.next_run_at),
+        text(&|r| r.last_run_state.clone()),
+        time(&|r| r.last_run_at),
+        text(&|r| r.after.clone()),
+        text(&|r| r.finalizer_of.clone()),
+    ];
+    RecordBatch::try_new(status_schema(), columns).map_err(|e| engine_error(e.into()))
+}

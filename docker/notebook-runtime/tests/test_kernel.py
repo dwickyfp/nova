@@ -474,3 +474,28 @@ def test_a_result_still_being_written_is_waited_for_and_kept(novaduck_con, monke
     time.sleep(0.01)
     module._remove_stale_results()
     assert not os.path.exists(seen[0])
+
+
+_CA = "-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n"
+
+
+@pytest.mark.parametrize("tls_ca", [None, _CA])
+def test_the_proxy_is_attached_over_tls_when_the_worker_sends_its_ca(monkeypatch, tls_ca):
+    from nova_runtime import kernel
+
+    statements: list[str] = []
+    monkeypatch.setattr(
+        kernel, "_exec", lambda _con, sql, params=None: statements.append(sql) or []
+    )
+    for name in ("catalogs", "nova_attached", "nova_error"):
+        monkeypatch.setattr(kernel._STATE, name, getattr(kernel._STATE, name))
+    monkeypatch.setattr(kernel._STATE, "catalogs", [])
+    kernel._attach_nova(None, {"host": "proxy", "port": 9030, "user": "alice", "token": "t",
+                               "tls_ca": tls_ca})
+    secret = next(sql for sql in statements if "TEMPORARY SECRET" in sql)
+    if tls_ca is None:
+        assert "SSL_MODE 'disabled'" in secret
+    else:
+        assert "SSL_MODE 'verify_ca', SSL_CA '/tmp/nova/proxy-ca.pem'" in secret
+        with open("/tmp/nova/proxy-ca.pem", encoding="ascii") as handle:
+            assert handle.read() == tls_ca

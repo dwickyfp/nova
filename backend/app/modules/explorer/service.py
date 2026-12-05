@@ -15,7 +15,7 @@ from app.modules.intelligence.feature_store import feature_store
 from app.modules.intelligence.semantic_views import semantic_view_service
 from app.modules.stages.service import stage_service
 
-from .repository import INTERNAL_CATALOG, caller_metadata, explorer_repo
+from .repository import INTERNAL_CATALOG, caller_metadata, explorer_repo, on_gateway
 from .schemas import (
     CatalogInfo,
     CatalogsResponse,
@@ -292,6 +292,8 @@ class ExplorerService:
             # views are described and previewed like its tables.
             if table not in relations:
                 return None
+            if on_gateway():
+                return await _gateway_table_detail(user, scoped_catalog, database, table)
             return await _external_table_detail(scoped_catalog, database, table)
         if relations.get(table) != "BASE TABLE":
             return None
@@ -630,6 +632,39 @@ async def _external_table_detail(
         data_size=stored.get("data_size"),
         object_type=stored.get("object_type") or "table",
         kind=_source_kind(stored),
+    )
+
+
+async def _gateway_table_detail(
+    user: dict, catalog: str, database: str, table: str
+) -> TableDetailResponse | None:
+    """A table on the gateway engine, described by the caller's own listing.
+
+    Its columns are the ones a ``SELECT *`` returns under the caller's role,
+    masks included; nothing is read on a service connection.
+    """
+    from app.sql_frontend.engine.nova import column_type
+
+    async with caller_metadata(user) as caller:
+        listed = await caller.table(catalog, database, table)
+    if listed is None:
+        return None
+    return TableDetailResponse(
+        name=table,
+        database=database,
+        catalog=catalog,
+        columns=[
+            ColumnInfo(
+                name=field.name,
+                ordinal_position=index,
+                data_type=column_type(field),
+                is_nullable="YES" if field.nullable else "NO",
+            )
+            for index, field in enumerate(listed.columns, start=1)
+        ],
+        properties=TableProperties(),
+        partitions=[],
+        object_type="view" if listed.table_type == "VIEW" else "table",
     )
 
 

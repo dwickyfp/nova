@@ -127,7 +127,7 @@ Content-Type: application/json
 ### Prediction
 
 Aliases are scoped by tenant, owner and database and point to one exact
-`model_id/version`. The Query API, SQL Workspace, and Nova MySQL proxy intercept
+`model_id/version`. The Query API, SQL Workspace, and LakeSpace MySQL proxy intercept
 `ML_PREDICT`, extract feature rows in bounded batches, load the selected
 artifact through the runtime cache, and perform bounded vectorized prediction calls.
 

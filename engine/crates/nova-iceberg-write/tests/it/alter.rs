@@ -14,7 +14,10 @@
 //!   any new commit, time travel keeps the snapshot's schema, a
 //!   current-schema read of a superseded snapshot reads its rows under the
 //!   current columns (an added column as NULL), and a table without a
-//!   snapshot reads empty.
+//!   snapshot reads empty;
+//! - an added column with a constant default (NSQL-DDL-013) reads the
+//!   default in existing rows on v3; v2, or a default of another type, is
+//!   refused.
 //!
 //! Run with `cargo test -p nova-iceberg-write --test it -- --ignored alter::`
 //! after setting up `engine/catalog-stack/`.
@@ -25,7 +28,7 @@ use datafusion::arrow::array::{AsArray, Int64Array, StringArray};
 use datafusion::arrow::datatypes::{DataType, Field, Int64Type, Schema};
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::prelude::{SessionConfig, SessionContext};
-use iceberg::spec::{FormatVersion, PrimitiveType, Transform};
+use iceberg::spec::{FormatVersion, Literal, PrimitiveType, Transform};
 use iceberg::{Catalog, NamespaceIdent};
 use nova_iceberg::{BindOptions, NovaIcebergTableProvider, ReadSchema, StorageProfiles, catalog};
 use nova_iceberg_write::actions;
@@ -210,6 +213,8 @@ async fn schema_and_partition_evolution_with_time_travel() {
                     name: "note".into(),
                     ty: PrimitiveType::String,
                     doc: Some("free text".into()),
+                    default: None,
+                    declared: None,
                 },
                 SchemaChange::RenameColumn {
                     from: "qty".into(),
@@ -245,6 +250,8 @@ async fn schema_and_partition_evolution_with_time_travel() {
                 name: "note".into(),
                 ty: PrimitiveType::Int,
                 doc: None,
+                default: None,
+                declared: None,
             },
         ] {
             let e = alter_schema(&c, &table, std::slice::from_ref(&bad))
@@ -357,6 +364,8 @@ async fn schema_and_partition_evolution_with_time_travel() {
                 name: name.into(),
                 ty: PrimitiveType::Int,
                 doc: None,
+                default: None,
+                declared: None,
             }]
         };
         let (add_a, add_b) = (add("a"), add("b"));
@@ -487,6 +496,8 @@ async fn current_reads_use_the_current_schema() {
                     name: "note".into(),
                     ty: PrimitiveType::String,
                     doc: None,
+                    default: None,
+                    declared: None,
                 },
             ],
         )
@@ -566,5 +577,41 @@ async fn current_reads_use_the_current_schema() {
         .await;
         assert_eq!(v, vec![Some(100), Some(4950)]);
         assert_eq!(cols, ["id", "area", "qty"]);
+
+        // An added column with a default: existing rows read it on v3; v2
+        // has no column defaults, and a default of another type is refused.
+        let add = |default| {
+            [SchemaChange::AddColumn {
+                name: "bonus".into(),
+                ty: PrimitiveType::Long,
+                doc: None,
+                default: Some(default),
+                declared: None,
+            }]
+        };
+        let mismatched = alter_schema(&c, &table, &add(Literal::string("7")))
+            .await
+            .unwrap_err();
+        assert!(
+            mismatched.to_string().contains(INVALID_ALTER),
+            "{mismatched}"
+        );
+        let added = alter_schema(&c, &table, &add(Literal::long(7))).await;
+        if fv == FormatVersion::V2 {
+            let e = added.unwrap_err();
+            assert!(e.to_string().contains("format version 3"), "{e}");
+            continue;
+        }
+        added.unwrap();
+        let (v, cols) = query(
+            &stack,
+            &profiles,
+            &table,
+            None,
+            "SELECT count(*), count(bonus), sum(bonus) FROM t",
+        )
+        .await;
+        assert_eq!(v, vec![Some(110), Some(110), Some(770)]);
+        assert_eq!(cols, ["id", "area", "quantity", "note", "bonus"]);
     }
 }

@@ -13,6 +13,11 @@
 //!   `ALTER SESSION`).
 //! - The `CloseSession` action (Flight's session action) closes the caller's
 //!   session and drops its unread results; the token stops working.
+//! - The `Ready` action needs no session: it answers whether the gateway
+//!   serves (`Unavailable` with the reason when not) and, given a time zone
+//!   name as its body, the canonical name sessions take for it with
+//!   `ALTER SESSION SET TIMEZONE` (`InvalidArgument` for an unknown zone).
+//!   Clients check it before they start (ADR-003 D2.2).
 //!
 //! - Prepared statements: `CreatePreparedStatement` parses, validates and
 //!   describes a statement (its result schema, and a `$n` parameter schema).
@@ -26,6 +31,17 @@
 //!   when it holds a listed table. A table's schema is the one a read
 //!   returns under the role's policy. The listing is computed when its
 //!   ticket is read, in the caller's session; a provider failure fails it.
+//!
+//! - The `Metrics` action answers the gateway's Prometheus exposition (as
+//!   `/metrics` on `metrics_listen`, which stays on loopback) to a session
+//!   whose active role is `accountadmin`, and `PermissionDenied` to any
+//!   other. Nova's monitoring reads it through its caller's own session.
+//!
+//! - The `AuthorizeCreateModel` action asks the policy engine whether the
+//!   session's active role may create an ML model in its current schema
+//!   (`CREATE MODEL`, granted or through the schema's ownership). An empty
+//!   result allows it; `LAKESPACE_PERMISSION_DENIED` refuses it. Each answer is
+//!   audited (`authorize_create_model`).
 //!
 //! Transactions are not served yet and fail as unimplemented.
 
@@ -56,24 +72,29 @@ use arrow_flight::{
 use arrow_flight::{FlightData, IpcMessage, SchemaAsIpc};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
+use datafusion::catalog::TableProvider;
 use datafusion::common::ScalarValue;
 use futures::{Stream, StreamExt, TryStreamExt, stream};
 use nova_sql::ast::Statement;
 use nova_sql::error::NovaError;
 use nova_sql::features::Phase;
 use nova_sql::parser::NovaParser;
-use nova_sql::plan::{ListedTable, Output, Parameters, RowStream};
+use nova_sql::plan::{ListedTable, NovaSession, Output, Parameters, RowStream};
 use nova_sql::validate::{ValidationContext, validate};
 use prost::Message;
 use tonic::metadata::MetadataMap;
 use tonic::{Request, Response, Status, Streaming};
+use uuid::Uuid;
 
 use crate::assertion::{AssertedIdentity, AssertionVerifier};
 use crate::audit::AuditRecord;
-use crate::auth::Authenticator;
+use crate::auth::{Authenticator, Principal};
 use crate::cancel::{self, Cancel};
+use crate::coordinator::{Coordinator, Open};
+use crate::inspector::Inspector;
 use crate::metrics::Metrics;
-use crate::pools::Admission;
+use crate::pools::{Admission, End};
+use crate::queries::{Begin, Kind, Outcome};
 use crate::sessions::{GatewaySession, Prepared, SessionFactory, Sessions};
 use crate::status::{no_session, status, unauthenticated};
 
@@ -83,13 +104,15 @@ pub struct FlightSqlGateway {
     auth: Arc<dyn Authenticator>,
     assertions: Option<Arc<AssertionVerifier>>,
     factory: Arc<SessionFactory>,
-    sessions: Arc<Sessions>,
-    metrics: Arc<Metrics>,
+    pub(crate) sessions: Arc<Sessions>,
+    pub(crate) metrics: Arc<Metrics>,
+    pub(crate) coordinator: Arc<Coordinator>,
+    inspector: Arc<Inspector>,
 }
 
 /// The audit record of `session`: who, under which role, and the context of
 /// its identity assertion, if it was opened by one.
-fn session_record<'a>(
+pub(crate) fn session_record<'a>(
     event: &'a str,
     outcome: &'a str,
     session: &'a GatewaySession,
@@ -111,7 +134,7 @@ fn session_record<'a>(
 }
 
 /// Counts and audits one statement of `session`, run under `role`.
-fn statement_done(
+pub(crate) fn statement_done(
     metrics: &Metrics,
     session: &GatewaySession,
     role: &str,
@@ -136,29 +159,192 @@ fn statement_done(
     .emit();
 }
 
+/// Why a statement stopped before `work` ended.
+enum Stopped {
+    /// The pool's statement timeout.
+    Timeout,
+    /// Its [`Cancel`], for this reason.
+    Cancelled(&'static str),
+}
+
 /// Runs `work` in the workload pool of `session`: it waits for a place,
-/// then runs within the pool's statement timeout, counted from admission.
-/// Returns the place, to hold while rows are read, and the deadline.
-async fn in_pool<T>(
+/// is recorded as running, then runs within the pool's statement timeout,
+/// counted from admission. Returns the place, to hold while rows are read,
+/// the deadline and the open record. A refusal carries `query_id`; a
+/// statement that fails is recorded so. The statement's [`Cancel`] is
+/// tracked under its query ID from the start: cancelled while it waits, it
+/// leaves the queue; while `work` runs (planning, or a statement without
+/// rows), `work` is dropped as on the statement timeout. Either is counted
+/// and audited as cancelled.
+pub(crate) async fn in_pool<T>(
+    metrics: &Metrics,
     session: &GatewaySession,
+    coordinator: &Arc<Coordinator>,
+    statement: &mut Chosen,
+    role: &str,
     work: impl std::future::Future<Output = Result<T, NovaError>>,
-) -> Result<(T, Admission, Option<tokio::time::Instant>), NovaError> {
-    let admission = session.pool.admit().await?;
+) -> Result<(T, Admission, Option<tokio::time::Instant>, Open), NovaError> {
+    let tagged = |e: NovaError| {
+        if e.query_id.is_some() {
+            e
+        } else {
+            e.with_query_id(statement.id.to_string())
+        }
+    };
+    let id = statement.id.to_string();
+    let cancel = statement.cancel.clone();
+    session.track(id.clone(), &cancel);
+    let admit = async {
+        if statement.control {
+            session.pool.admit_control()
+        } else {
+            session.pool.admit().await
+        }
+    };
+    let admission = tokio::select! {
+        biased;
+        reason = cancel.stopped() => {
+            cancelled(metrics, session, role, Some(&id), reason);
+            return Err(tagged(cancel::cancelled()));
+        }
+        admitted = admit => admitted.map_err(tagged)?,
+    };
+    let mut open = coordinator
+        .begin(&Begin {
+            query_id: statement.id,
+            session_id: &session.id,
+            principal: &session.principal.user,
+            role,
+            pool: &session.pool.name,
+            kind: statement.kind,
+        })
+        .await
+        .map_err(tagged)?;
     let deadline = session
         .pool
         .statement_timeout()
         .map(|t| tokio::time::Instant::now() + t);
-    let out = match deadline {
-        Some(at) => tokio::time::timeout_at(at, work)
+    let work = crate::merge_receipt::STATEMENT.scope(
+        (coordinator.clone(), statement.id, open.merge.clone()),
+        work,
+    );
+    let work = crate::query_history::capture(coordinator, work);
+    let run = async {
+        tokio::select! {
+            biased;
+            reason = cancel.stopped() => Err(Stopped::Cancelled(reason)),
+            out = work => Ok(out),
+        }
+    };
+    let ran = match deadline {
+        Some(at) => tokio::time::timeout_at(at, run)
             .await
-            .map_err(|_| admission.timed_out())?,
-        None => work.await,
-    }?;
-    Ok((out, admission, deadline))
+            .unwrap_or(Err(Stopped::Timeout)),
+        None => run.await,
+    };
+    let (out, receipts) = match ran {
+        Ok(out) => out,
+        Err(stopped) => {
+            let (error, reason) = match stopped {
+                Stopped::Timeout => (admission.timed_out(), cancel::TIMEOUT),
+                Stopped::Cancelled(reason) => {
+                    cancelled(metrics, session, role, Some(&id), reason);
+                    (cancel::cancelled(), reason)
+                }
+            };
+            let error = open.merge.stop_error(error);
+            open.finish(Outcome::Cancelled(reason));
+            return Err(tagged(error));
+        }
+    };
+    open.receipts = receipts;
+    match out {
+        Ok(out) => {
+            if let Some(guard) = &mut statement.transaction {
+                guard.finish();
+            }
+            Ok((out, admission, deadline, open))
+        }
+        Err(e) => {
+            open.finish(Outcome::Failed(e.code));
+            Err(e)
+        }
+    }
+}
+
+/// A statement's chosen query ID and kind, set on the Nova session before
+/// it runs so its record and its errors agree.
+pub(crate) struct Chosen {
+    transaction: Option<nova_sql::plan::transactions::ActiveStatement>,
+    pub(crate) id: Uuid,
+    kind: Kind,
+    /// A query inspector statement: admitted beside the pool's places.
+    control: bool,
+    /// Stops the statement wherever it is (see [`crate::cancel`]).
+    pub(crate) cancel: Arc<Cancel>,
+}
+
+impl Chosen {
+    fn new(nova: &NovaSession, sql: &str) -> Self {
+        let (kind, control) = classify(sql);
+        Self::of(nova, kind, control)
+    }
+
+    /// A query a client protocol built without text: a read.
+    pub(crate) fn read(nova: &NovaSession) -> Self {
+        Self::of(nova, Kind::Read, false)
+    }
+
+    fn of(nova: &NovaSession, kind: Kind, control: bool) -> Self {
+        let id = Uuid::now_v7();
+        nova.set_next_query_id(id);
+        Chosen {
+            id,
+            kind,
+            control,
+            transaction: nova.active_statement(),
+            cancel: Arc::default(),
+        }
+    }
+}
+
+/// Whether `sql` only reads, and whether it is a query inspector statement
+/// (`SHOW QUERIES`, `DESCRIBE QUERY`, `CANCEL QUERY`). Anything not parsed
+/// as a read counts as a write: after a crash its outcome is left to its
+/// own recovery.
+fn classify(sql: &str) -> (Kind, bool) {
+    fn reads(s: &Statement) -> bool {
+        match s {
+            Statement::Query(_)
+            | Statement::Show(_)
+            | Statement::ShowGrants(_)
+            | Statement::Describe(_)
+            | Statement::Use(_)
+            | Statement::List(_) => true,
+            Statement::Explain(e) => !e.analyze || reads(&e.statement),
+            _ => false,
+        }
+    }
+    let Ok(s) = NovaParser::new().parse_one(sql) else {
+        return (Kind::Write, false);
+    };
+    let control = match &s.statement {
+        Statement::Show(show) => show.kind == ["QUERIES"],
+        Statement::Describe(nova_sql::ast::Describe::Query(_))
+        | Statement::CancelQuery(_)
+        | Statement::Rollback => true,
+        _ => false,
+    };
+    let kind = if reads(&s.statement) {
+        Kind::Read
+    } else {
+        Kind::Write
+    };
+    (kind, control)
 }
 
 /// The active role of a Nova session, for metrics and audit.
-async fn active_role(session: &GatewaySession) -> String {
+pub(crate) async fn active_role(session: &GatewaySession) -> String {
     session
         .nova
         .lock()
@@ -174,13 +360,33 @@ impl FlightSqlGateway {
         factory: Arc<SessionFactory>,
         sessions: Arc<Sessions>,
     ) -> Self {
+        let coordinator = Coordinator::without_records();
         FlightSqlGateway {
             auth,
             assertions: None,
             factory,
+            inspector: Inspector::new(&sessions, coordinator.clone()),
             sessions,
             metrics: Arc::new(Metrics::default()),
+            coordinator,
         }
+    }
+
+    /// Records statements, answers readiness and drains through
+    /// `coordinator`.
+    pub fn with_coordinator(mut self, coordinator: Arc<Coordinator>) -> Self {
+        self.inspector = Inspector::new(&self.sessions, coordinator.clone());
+        self.coordinator = coordinator;
+        self
+    }
+
+    /// A new Nova session for `principal`, with the query inspector.
+    fn nova_session(&self, principal: &Principal) -> NovaSession {
+        let mut session = (self.factory)(principal);
+        session.set_query_inspector(self.inspector.clone());
+        session.set_query_history(self.coordinator.clone());
+        session.set_statement_observer(self.coordinator.clone());
+        session
     }
 
     /// The gateway's counters, for the metrics endpoint.
@@ -210,7 +416,7 @@ impl FlightSqlGateway {
     /// Opens the session of an identity assertion. Every refusal is the
     /// same `Unauthenticated`; the reason goes to the audit record with the
     /// key, principal, assertion and Nova session IDs, never the token.
-    fn sign_in_asserted(&self, token: &str) -> Result<String, Status> {
+    pub(crate) fn sign_in_asserted(&self, token: &str) -> Result<String, Status> {
         let refused = || Status::unauthenticated("invalid identity assertion");
         let verifier = self.assertions.as_ref().ok_or_else(refused)?;
         let now = std::time::SystemTime::now()
@@ -219,7 +425,7 @@ impl FlightSqlGateway {
             .unwrap_or(0);
         match verifier.verify(token, now) {
             Ok(identity) => {
-                let session = (self.factory)(&identity.principal);
+                let session = self.nova_session(&identity.principal);
                 let token = self.sessions.open_asserted(identity, session);
                 self.signed_in("assertion", &token);
                 Ok(token)
@@ -305,8 +511,19 @@ const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 /// Flight's session action.
 pub const CLOSE_SESSION: &str = "CloseSession";
 
+/// Whether the gateway serves; see the module documentation.
+pub const READY: &str = "Ready";
+
 /// Flight's cancel action.
 pub const CANCEL_FLIGHT_INFO: &str = "CancelFlightInfo";
+
+/// The gateway's metrics, for `accountadmin`; see the module documentation.
+pub const METRICS: &str = "Metrics";
+
+/// Asks whether the session's active role may create an ML model in its
+/// current schema (`CREATE MODEL`), before the Nova app trains one. An empty
+/// result allows it; `LAKESPACE_PERMISSION_DENIED` refuses it. Audited either way.
+pub const AUTHORIZE_CREATE_MODEL: &str = "AuthorizeCreateModel";
 
 /// Flight's `CloseSessionResult` with status `CLOSED` (field 1, value 1),
 /// encoded by hand: arrow-flight does not generate the session messages.
@@ -316,7 +533,7 @@ type BoxStream<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send + 'stati
 
 /// Counts and audits a statement stopped before its rows were read, for
 /// `reason` (see [`crate::cancel`]).
-fn cancelled(
+pub(crate) fn cancelled(
     metrics: &Metrics,
     session: &GatewaySession,
     role: &str,
@@ -334,7 +551,7 @@ fn cancelled(
 
 /// A statement waiting for its pool or planning. If its call is dropped
 /// first (the client went away), it is counted and audited as cancelled.
-struct Pending<'a> {
+pub(crate) struct Pending<'a> {
     metrics: &'a Metrics,
     session: &'a GatewaySession,
     role: &'a str,
@@ -342,7 +559,7 @@ struct Pending<'a> {
 }
 
 impl<'a> Pending<'a> {
-    fn new(metrics: &'a Metrics, session: &'a GatewaySession, role: &'a str) -> Self {
+    pub(crate) fn new(metrics: &'a Metrics, session: &'a GatewaySession, role: &'a str) -> Self {
         Pending {
             metrics,
             session,
@@ -351,13 +568,14 @@ impl<'a> Pending<'a> {
         }
     }
 
-    fn done(&mut self) {
+    pub(crate) fn done(&mut self) {
         self.done = true;
     }
 }
 
 impl Drop for Pending<'_> {
     fn drop(&mut self) {
+        self.session.discard_ended_results();
         if !self.done {
             cancelled(
                 self.metrics,
@@ -373,53 +591,57 @@ impl Drop for Pending<'_> {
 /// Runs a statement in `session` and keeps its rows for one `DoGet`.
 async fn run(
     metrics: &Arc<Metrics>,
+    coordinator: &Arc<Coordinator>,
     session: &Arc<GatewaySession>,
     sql: &str,
     parameters: &Parameters,
     descriptor: FlightDescriptor,
+    connection: Option<crate::connection::Connection>,
 ) -> Result<FlightInfo, Status> {
     let started = Instant::now();
-    let (output, query_id, notice, role) = {
-        let mut nova = session.nova.lock().await;
+    let (output, query_id, cancel, notice, role, owner) = {
+        let mut nova = session.sql_session(connection.as_ref(), sql).await?;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
         let mut pending = Pending::new(metrics, session, &role);
-        let output = in_pool(session, nova.execute_stream_with(sql, parameters)).await;
+        let mut chosen = Chosen::new(&nova, sql);
+        let work = nova.execute_stream_with(sql, parameters);
+        let output = in_pool(metrics, session, coordinator, &mut chosen, &role, work).await;
         pending.done();
-        let query_id = nova.query_id();
+        let query_id = chosen.id.to_string();
         statement_done(
             metrics,
             session,
             &role,
-            query_id.as_deref(),
+            Some(&query_id),
             started,
             output.as_ref().err(),
         );
         (
             output.map_err(|e| status(&e))?,
             query_id,
+            chosen.cancel,
             nova.notice(),
             role.clone(),
+            connection
+                .as_ref()
+                .map(|c| c.id())
+                .zip(nova.transaction_read()),
         )
     };
-    let query_id = query_id.unwrap_or_default();
-    let (output, admission, deadline) = output;
+    let (output, admission, deadline, open) = output;
     let (schema, rows): (SchemaRef, RowStream) = match output {
         // The rows hold the statement's place until they are read, and
-        // can be cancelled until then.
-        Output::Rows { schema, stream } => {
-            let cancel = Arc::new(Cancel::default());
-            session.track(query_id.clone(), &cancel);
-            let stopped = {
-                let (metrics, session) = (metrics.clone(), session.clone());
-                let query_id = query_id.clone();
-                move |reason| cancelled(&metrics, &session, &role, Some(&query_id), reason)
-            };
-            let rows = admission.hold_with(stream, deadline, cancel, stopped);
-            (schema, rows)
-        }
+        // can be cancelled until then, under the same query ID.
+        Output::Rows { schema, stream } => (
+            schema,
+            held(
+                metrics, session, &query_id, role, stream, cancel, admission, deadline, open,
+            ),
+        ),
         // A statement without rows carries its notice, if any, as a
         // warning in the result metadata.
         Output::Done => {
+            open.finish(Outcome::Succeeded);
             let metadata: std::collections::HashMap<String, String> = notice
                 .map(|n| (nova_sql::plan::discovery::WARNING.to_owned(), n))
                 .into_iter()
@@ -430,7 +652,7 @@ async fn run(
             )
         }
     };
-    session.keep(query_id.clone(), schema.clone(), rows);
+    session.keep_for(query_id.clone(), schema.clone(), rows, owner);
     let ticket = TicketStatementQuery {
         statement_handle: query_id.clone().into(),
     };
@@ -445,6 +667,42 @@ async fn run(
             .with_total_records(-1)
             .with_app_metadata(query_id)
         })
+}
+
+/// A statement's rows, holding its place in the pool until they are read
+/// and cancellable by `query_id` (tracked with `cancel` since admission)
+/// until then. How they end (read, failed, stopped) finishes its record; a
+/// stop is counted and audited.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn held(
+    metrics: &Arc<Metrics>,
+    session: &Arc<GatewaySession>,
+    query_id: &str,
+    role: String,
+    stream: RowStream,
+    cancel: Arc<Cancel>,
+    admission: Admission,
+    deadline: Option<tokio::time::Instant>,
+    open: Open,
+) -> RowStream {
+    let merge = open.merge.clone();
+    let ended = {
+        let (metrics, session) = (metrics.clone(), session.clone());
+        let query_id = query_id.to_owned();
+        move |end| {
+            let outcome = match end {
+                End::Done => Outcome::Succeeded,
+                End::Failed(code) => Outcome::Failed(code),
+                End::Stopped(reason) => {
+                    cancelled(&metrics, &session, &role, Some(&query_id), reason);
+                    Outcome::Cancelled(reason)
+                }
+            };
+            open.finish(outcome);
+        }
+    };
+    let rows = admission.hold_with(stream, deadline, cancel, ended);
+    Box::pin(rows.map_err(move |error| merge.stop_error(error)))
 }
 
 fn no_statement() -> Status {
@@ -543,7 +801,7 @@ impl FlightSqlService for FlightSqlGateway {
                     .emit();
                     return Err(unauthenticated());
                 };
-                let session = (self.factory)(&principal);
+                let session = self.nova_session(&principal);
                 let token = self.sessions.open(principal, session);
                 self.signed_in("basic", &token);
                 token
@@ -588,12 +846,15 @@ impl FlightSqlService for FlightSqlGateway {
         request: Request<FlightDescriptor>,
     ) -> Result<Response<FlightInfo>, Status> {
         let session = self.session(request.metadata())?;
+        let connection = crate::connection::Connection::from_request(&request);
         let info = run(
             &self.metrics,
+            &self.coordinator,
             &session,
             &query.query,
             &Parameters::default(),
             request.into_inner(),
+            connection,
         )
         .await?;
         Ok(Response::new(info))
@@ -606,12 +867,15 @@ impl FlightSqlService for FlightSqlGateway {
     ) -> Result<Response<FlightInfo>, Status> {
         let session = self.session(request.metadata())?;
         let prepared = prepared(&session, &query.prepared_statement_handle)?;
+        let connection = crate::connection::Connection::from_request(&request);
         let info = run(
             &self.metrics,
+            &self.coordinator,
             &session,
             &prepared.sql,
             &prepared.parameters,
             request.into_inner(),
+            connection,
         )
         .await?;
         Ok(Response::new(info))
@@ -623,6 +887,11 @@ impl FlightSqlService for FlightSqlGateway {
         request: Request<Action>,
     ) -> Result<ActionCreatePreparedStatementResult, Status> {
         let session = self.session(request.metadata())?;
+        let connection = crate::connection::Connection::from_request(&request);
+        let nova = session
+            .sql_session(connection.as_ref(), &query.query)
+            .await?;
+        let mut active = nova.active_statement();
         let stmt = NovaParser::new()
             .parse_one(&query.query)
             .map_err(|e| status(&e))?;
@@ -630,17 +899,15 @@ impl FlightSqlService for FlightSqlGateway {
             &stmt,
             &ValidationContext {
                 release: Phase::V1,
-                in_transaction: false,
+                in_transaction: nova.in_transaction(),
             },
         )
         .map_err(|e| status(&e))?;
         let (dataset, parameters) = match &stmt.statement {
-            Statement::Query(_) => {
-                let nova = session.nova.lock().await;
-                nova.describe(&stmt, &Parameters::default())
-                    .await
-                    .map_err(|e| status(&e))?
-            }
+            Statement::Query(_) => nova
+                .describe(&stmt, &Parameters::default())
+                .await
+                .map_err(|e| status(&e))?,
             _ => (Arc::new(Schema::empty()), vec![]),
         };
         // An open type takes text, which converts where the statement uses it.
@@ -658,11 +925,15 @@ impl FlightSqlService for FlightSqlGateway {
                 .collect::<Vec<_>>(),
         );
         let handle = session.prepare(query.query);
-        Ok(ActionCreatePreparedStatementResult {
+        let reply = ActionCreatePreparedStatementResult {
             prepared_statement_handle: handle.into(),
             dataset_schema: ipc_schema(&dataset)?,
             parameter_schema: ipc_schema(&parameter_schema)?,
-        })
+        };
+        if let Some(active) = &mut active {
+            active.finish();
+        }
+        Ok(reply)
     }
 
     async fn do_put_prepared_statement_query(
@@ -672,9 +943,15 @@ impl FlightSqlService for FlightSqlGateway {
     ) -> Result<DoPutPreparedStatementResult, Status> {
         let session = self.session(request.metadata())?;
         let handle = handle_text(&query.prepared_statement_handle)?;
+        let connection = crate::connection::Connection::from_request(&request);
+        let nova = session.sql_session(connection.as_ref(), "").await?;
+        let mut active = nova.active_statement();
         let parameters = bound_values(request.into_inner()).await?;
         if !session.bind(&handle, parameters) {
             return Err(no_statement());
+        }
+        if let Some(active) = &mut active {
+            active.finish();
         }
         Ok(DoPutPreparedStatementResult {
             prepared_statement_handle: Some(query.prepared_statement_handle),
@@ -688,32 +965,44 @@ impl FlightSqlService for FlightSqlGateway {
     ) -> Result<i64, Status> {
         let session = self.session(request.metadata())?;
         let mut prepared = prepared(&session, &query.prepared_statement_handle)?;
+        let connection = crate::connection::Connection::from_request(&request);
+        let started = Instant::now();
+        let mut nova = session
+            .sql_session(connection.as_ref(), &prepared.sql)
+            .await?;
+        let role = nova.role().unwrap_or(&session.principal.role).to_owned();
+        let mut pending = Pending::new(&self.metrics, &session, &role);
+        let mut chosen = Chosen::new(&nova, &prepared.sql);
         let values = bound_values(request.into_inner()).await?;
         if !values.values.is_empty() {
             prepared.parameters = values;
         }
-        let started = Instant::now();
-        let mut nova = session.nova.lock().await;
-        let role = nova.role().unwrap_or(&session.principal.role).to_owned();
-        let mut pending = Pending::new(&self.metrics, &session, &role);
+        let work = nova.execute_with(&prepared.sql, &prepared.parameters);
         let result = in_pool(
+            &self.metrics,
             &session,
-            nova.execute_with(&prepared.sql, &prepared.parameters),
+            &self.coordinator,
+            &mut chosen,
+            &role,
+            work,
         )
         .await
-        .map(|(batches, _, _)| batches);
+        .map(|(batches, _, _, open)| {
+            open.finish(Outcome::Succeeded);
+            batches
+        });
         pending.done();
-        let query_id = nova.query_id();
+        let query_id = chosen.id.to_string();
         statement_done(
             &self.metrics,
             &session,
             &role,
-            query_id.as_deref(),
+            Some(&query_id),
             started,
             result.as_ref().err(),
         );
         let batches = result.map_err(|e| status(&e))?;
-        Ok(batches.iter().map(|b| b.num_rows() as i64).sum())
+        Ok(update_count(&batches))
     }
 
     async fn do_action_close_prepared_statement(
@@ -734,15 +1023,26 @@ impl FlightSqlService for FlightSqlGateway {
         let session = self.session(request.metadata())?;
         let handle = String::from_utf8(ticket.statement_handle.to_vec())
             .map_err(|_| Status::invalid_argument("the ticket is not a Nova statement"))?;
-        let (schema, rows) = session.take(&handle).ok_or_else(|| {
-            Status::not_found("the result was already read, or belongs to another session")
-        })?;
-        let rows = rows.map_err(|e| FlightError::Tonic(Box::new(status(&e))));
+        let connection = crate::connection::Connection::from_request(&request);
+        let kept = session
+            .take_for(&handle, connection.map(|c| c.id()))
+            .ok_or_else(|| {
+                Status::not_found("the result was already read, or belongs to another session")
+            })?;
+        let rows = kept
+            .rows
+            .map_err(|e| FlightError::Tonic(Box::new(status(&e))));
         let stream = FlightDataEncoderBuilder::new()
-            .with_schema(schema)
+            .with_schema(kept.schema)
             .build(rows)
             .map_err(Status::from);
-        Ok(Response::new(Box::pin(stream)))
+        let stream: BoxStream<arrow_flight::FlightData> = match kept.owner {
+            Some((_, read)) => Box::pin(read.guard(stream, || {
+                Status::failed_precondition("the transaction owning this result has ended")
+            })),
+            None => Box::pin(stream),
+        };
+        Ok(Response::new(stream))
     }
 
     async fn do_put_statement_update(
@@ -752,19 +1052,34 @@ impl FlightSqlService for FlightSqlGateway {
     ) -> Result<i64, Status> {
         let session = self.session(request.metadata())?;
         let started = Instant::now();
-        let mut nova = session.nova.lock().await;
+        let connection = crate::connection::Connection::from_request(&request);
+        let mut nova = session
+            .sql_session(connection.as_ref(), &update.query)
+            .await?;
         let role = nova.role().unwrap_or(&session.principal.role).to_owned();
         let mut pending = Pending::new(&self.metrics, &session, &role);
-        let result = in_pool(&session, nova.execute(&update.query))
-            .await
-            .map(|(batches, _, _)| batches);
+        let mut chosen = Chosen::new(&nova, &update.query);
+        let work = nova.execute(&update.query);
+        let result = in_pool(
+            &self.metrics,
+            &session,
+            &self.coordinator,
+            &mut chosen,
+            &role,
+            work,
+        )
+        .await
+        .map(|(batches, _, _, open)| {
+            open.finish(Outcome::Succeeded);
+            batches
+        });
         pending.done();
-        let query_id = nova.query_id();
+        let query_id = chosen.id.to_string();
         statement_done(
             &self.metrics,
             &session,
             &role,
-            query_id.as_deref(),
+            Some(&query_id),
             started,
             result.as_ref().err(),
         );
@@ -844,7 +1159,14 @@ impl FlightSqlService for FlightSqlGateway {
     ) -> Result<Response<<Self as FlightService>::DoGetStream>, Status> {
         let session = self.session(request.metadata())?;
         let mut builder = query.into_builder();
-        for t in readable(&session).await? {
+        let tables = session
+            .nova
+            .lock()
+            .await
+            .readable_tables_with_schema(listing_schema)
+            .await
+            .map_err(|e| status(&e))?;
+        for t in tables {
             builder
                 .append(&t.database, &t.schema, &t.name, t.table_type, &t.columns)
                 .map_err(|_| Status::internal("a table schema could not be encoded"))?;
@@ -867,6 +1189,14 @@ impl FlightSqlService for FlightSqlGateway {
         &self,
         request: Request<Action>,
     ) -> Result<Response<<Self as FlightService>::DoActionStream>, Status> {
+        if request.get_ref().r#type == READY {
+            let body = ready(&self.coordinator, &request.get_ref().body)?;
+            let output: <Self as FlightService>::DoActionStream =
+                Box::pin(stream::iter([Ok(arrow_flight::Result {
+                    body: body.into(),
+                })]));
+            return Ok(Response::new(output));
+        }
         if request.get_ref().r#type == CANCEL_FLIGHT_INFO {
             let session = self.session(request.metadata())?;
             let info = CancelFlightInfoRequest::decode(&*request.get_ref().body)
@@ -881,6 +1211,43 @@ impl FlightSqlService for FlightSqlGateway {
                 Box::pin(stream::iter([Ok(arrow_flight::Result {
                     body: result.encode_to_vec().into(),
                 })]));
+            return Ok(Response::new(output));
+        }
+        if request.get_ref().r#type == METRICS {
+            let session = self.session(request.metadata())?;
+            if active_role(&session).await != cancel::ACCOUNTADMIN {
+                return Err(Status::permission_denied(
+                    "only accountadmin reads the gateway's metrics",
+                ));
+            }
+            let body = crate::metrics::exposition(&self.metrics, &self.sessions);
+            let output: <Self as FlightService>::DoActionStream =
+                Box::pin(stream::iter([Ok(arrow_flight::Result {
+                    body: body.into_bytes().into(),
+                })]));
+            return Ok(Response::new(output));
+        }
+        if request.get_ref().r#type == AUTHORIZE_CREATE_MODEL {
+            let session = self.session(request.metadata())?;
+            let decided = {
+                let nova = session.nova.lock().await;
+                nova.authorize_create_model().await
+            };
+            let role = active_role(&session).await;
+            let error = decided.as_ref().err();
+            AuditRecord {
+                code: error.map(|e| e.code.as_str()),
+                sqlstate: error.map(|e| e.sqlstate()),
+                ..session_record(
+                    "authorize_create_model",
+                    if error.is_some() { "denied" } else { "ok" },
+                    &session,
+                    &role,
+                )
+            }
+            .emit();
+            decided.map_err(|e| status(&e))?;
+            let output: <Self as FlightService>::DoActionStream = Box::pin(stream::empty());
             return Ok(Response::new(output));
         }
         if request.get_ref().r#type != CLOSE_SESSION {
@@ -921,13 +1288,61 @@ impl FlightSqlService for FlightSqlGateway {
                 description: "Close the caller's session".into(),
             }),
             Ok(ActionType {
+                r#type: READY.into(),
+                description: "Whether the gateway serves, and a time zone's session name".into(),
+            }),
+            Ok(ActionType {
                 r#type: CANCEL_FLIGHT_INFO.into(),
                 description: "Cancel a statement of the caller whose rows are not all read".into(),
+            }),
+            Ok(ActionType {
+                r#type: METRICS.into(),
+                description: "The gateway's Prometheus metrics, for accountadmin".into(),
+            }),
+            Ok(ActionType {
+                r#type: AUTHORIZE_CREATE_MODEL.into(),
+                description: "Whether the active role may create an ML model in its current schema"
+                    .into(),
             }),
         ])
     }
 
     async fn register_sql_info(&self, _id: i32, _result: &SqlInfo) {}
+}
+
+/// The `Ready` action's answer: the canonical name of the time zone `body`
+/// names (empty when it names none), once the gateway is ready.
+fn ready(coordinator: &Coordinator, body: &[u8]) -> Result<Vec<u8>, Status> {
+    coordinator
+        .ready()
+        .map_err(|why| Status::unavailable(format!("the gateway is not ready: {why}")))?;
+    if body.is_empty() {
+        return Ok(vec![]);
+    }
+    let unknown = || Status::invalid_argument("the gateway does not know this time zone");
+    let name = std::str::from_utf8(body).map_err(|_| unknown())?;
+    let zone: chrono_tz::Tz = name.parse().map_err(|_| unknown())?;
+    Ok(zone.name().as_bytes().to_vec())
+}
+
+/// Only native catalog bindings can attest to an object's identity. Never trust
+/// these reserved metadata keys in a source file or return them for a view.
+fn listing_schema(provider: Option<&dyn TableProvider>, columns: &SchemaRef) -> SchemaRef {
+    const UUID: &str = "nova.table_uuid";
+    const VERSION: &str = "nova.schema_id";
+    let mut metadata = columns.metadata().clone();
+    metadata.remove(UUID);
+    metadata.remove(VERSION);
+    if let Some(table) =
+        provider.and_then(|p| p.downcast_ref::<crate::iceberg_source::IcebergTable>())
+    {
+        metadata.insert(UUID, table.table_uuid());
+        metadata.insert(VERSION, table.schema_id().to_string());
+    }
+    Arc::new(Schema::new_with_metadata(
+        columns.fields().clone(),
+        metadata,
+    ))
 }
 
 /// The tables the session's active role may read, sorted by name.
@@ -981,4 +1396,57 @@ fn update_count(batches: &[RecordBatch]) -> i64 {
         (a.len() == 1).then(|| a.value(0))
     });
     counted.unwrap_or_else(|| batches.iter().map(|b| b.num_rows() as i64).sum())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A statement that may change data, or is not understood, is a write:
+    /// after a crash it is never replayed as a read could be.
+    #[test]
+    fn only_statements_that_read_are_reads() {
+        for sql in [
+            "select 1",
+            "with a as (select 1) select * from a",
+            "show tables",
+            "describe table t",
+            "describe session",
+            "use role analyst",
+            "explain select 1",
+            "explain insert into t values (1)",
+            "explain analyze select 1",
+        ] {
+            assert_eq!(classify(sql).0, Kind::Read, "{sql}");
+        }
+        for sql in [
+            "insert into t values (1)",
+            "create table t (v int)",
+            "drop table t",
+            "explain analyze insert into t values (1)",
+            "select from where",
+            "",
+        ] {
+            assert_eq!(classify(sql).0, Kind::Write, "{sql}");
+        }
+    }
+
+    /// The query inspector's statements take a control place, not the
+    /// pool's; nothing else does.
+    #[test]
+    fn inspector_statements_are_control_statements() {
+        for (sql, control) in [
+            ("show queries", true),
+            ("show queries in account limit 5", true),
+            ("describe query 'x'", true),
+            ("cancel query 'x'", true),
+            ("show tables", false),
+            ("describe session", false),
+            ("select 1", false),
+            ("cancel query", false),
+        ] {
+            assert_eq!(classify(sql).1, control, "{sql}");
+        }
+        assert_eq!(classify("cancel query 'x'").0, Kind::Write);
+    }
 }

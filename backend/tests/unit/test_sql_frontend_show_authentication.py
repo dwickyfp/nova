@@ -51,7 +51,7 @@ async def test_runs_as_the_caller_and_is_audited(monkeypatch, sql):
     service = QueryService()
     service._repo = Repo()
     monkeypatch.setattr("app.modules.query.service.write_audit_log", audit)
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda value: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "pw")
     results = await service.execute_statements(
         sql=sql, username="alice", encrypted_password="enc", role="user_admin", database="db",
     )

@@ -29,6 +29,22 @@ struct History {
 }
 
 #[async_trait]
+impl nova_sql::plan::travel::QueryHistory for History {
+    async fn at_query(
+        &self,
+        t: &TableReference,
+        current: Arc<dyn TableProvider>,
+        id: uuid::Uuid,
+        whose: nova_sql::plan::queries::Whose<'_>,
+        before: bool,
+    ) -> nova_sql::error::Result<Arc<dyn TableProvider>> {
+        assert_eq!(id.to_string(), "12345678-1234-1234-1234-123456789abc");
+        assert_eq!(whose, nova_sql::plan::queries::Whose::User("alice"));
+        self.at(t, current, TravelPoint::Snapshot(2), before).await
+    }
+}
+
+#[async_trait]
 impl TimeTravel for History {
     async fn at(
         &self,
@@ -99,8 +115,10 @@ fn run(role: &str, history: Option<Arc<History>>, sql: &str) -> Result<Vec<Strin
             let mut s = NovaSession::new();
             s.context().register_table("t", table(3)).unwrap();
             s.set_policy_provider(Arc::new(Grants));
+            s.set_user("alice");
             s.set_role(role);
             if let Some(h) = history {
+                s.set_query_history(h.clone());
                 s.set_time_travel(h);
             }
             let batches = rt.block_on(s.execute(&sql))?;
@@ -195,7 +213,7 @@ fn nsql_tt_002_at_timestamp_resolves_the_instant() {
     );
 }
 
-/// NSQL-TT-003: a wall-clock `TIMESTAMP` point is `NOVA_TYPE_MISMATCH`
+/// NSQL-TT-003: a wall-clock `TIMESTAMP` point is `LAKESPACE_TYPE_MISMATCH`
 /// with a hint.
 #[test]
 fn nsql_tt_003_wall_clock_point_is_a_type_mismatch() {
@@ -238,14 +256,29 @@ fn nsql_tt_004_offset_is_relative_to_now() {
         panic!("not an instant")
     };
     assert!((before - 3_600_000 - ms).abs() < 60_000, "{ms}");
-    // BEFORE (QUERY => id) needs a query log.
     assert_eq!(
         code("admin", "select x from t before (query => '01a2')"),
-        ErrorCode::FeatureUnsupported
+        ErrorCode::ObjectNotFound
+    );
+    assert_eq!(
+        code("reader", "select x from t before (query => '01a2')"),
+        ErrorCode::PermissionDenied
     );
 }
 
-/// NSQL-TT-005: a point outside retention is `NOVA_SNAPSHOT_EXPIRED`; no
+/// NSQL-TT-004: the query identifies snapshot 2. The analyst's current policy hides x=2.
+#[test]
+fn query_id_reads_the_recorded_snapshot_or_its_parent() {
+    let point = "(query => '12345678-1234-1234-1234-123456789ABC')";
+    assert_eq!(rows("admin", &format!("select x from t at {point}")), ["2"]);
+    assert_eq!(
+        rows("analyst", &format!("select x from t before {point}")),
+        ["1"]
+    );
+    assert!(rows("analyst", &format!("select x from t at {point}")).is_empty());
+}
+
+/// NSQL-TT-005: a point outside retention is `LAKESPACE_SNAPSHOT_EXPIRED`; no
 /// newer snapshot is substituted.
 #[test]
 fn nsql_tt_005_expired_points_fail() {

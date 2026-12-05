@@ -32,7 +32,7 @@ from tests.benchmark.harness import ScriptedProvider, text_frame, tool_call_fram
             "DROP requires confirmation. Nothing was dropped.",
         ),
         (
-            "Explain a task WHEN NOVA_STREAM_HAS_DATA('analytics.s').",
+            "Explain a task WHEN SYSTEM$STREAM_HAS_DATA('analytics.s').",
             "It runs when the stream has data, after ALTER TASK … RESUME. No task was created.",
         ),
     ],

@@ -11,6 +11,9 @@
 
 ---
 
+For the native engine, use the [ADR-002 dialect backlog](architecture/production-refactor/DELIVERY_STATUS_AND_QA_BACKLOG.md#native-sql-dialect-delivery-order).
+The phases below cover the StarRocks-based roadmap.
+
 ## 0. What this document decides
 
 Three open decisions were answered by the Team Lead and are now binding. They are

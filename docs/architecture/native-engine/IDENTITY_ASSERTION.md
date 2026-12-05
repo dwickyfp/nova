@@ -36,15 +36,15 @@ Header:
 | Field | Value |
 |---|---|
 | `alg` | `EdDSA`; any other value is rejected, `none` included |
-| `typ` | `nova-assertion+jwt` |
+| `typ` | `lakespace-assertion+jwt` |
 | `kid` | Identifier of the signing key, for rotation |
 
 Claims:
 
 | Claim | Meaning | Rule |
 |---|---|---|
-| `iss` | `nova-app` | Exact match |
-| `aud` | `nova-gateway` | Exact match |
+| `iss` | `lakespace-app` | Exact match |
+| `aud` | `lakespace-gateway` | Exact match |
 | `sub` | Principal: the Nova user name, or the service principal's name | Must exist and be enabled in the user store |
 | `kind` | `user` or `service` | A `service` assertion names its `purpose` |
 | `role` | The one active role, folded to lowercase as Nova stores role names (ADR-002 Q1) | Must be granted to `sub` now; never empty |
@@ -197,7 +197,7 @@ gateway session. No other code signs assertions. The signer is
 `backend/app/sql_frontend/engine/assertion.py`; it refuses to sign anything the
 gateway would refuse. The Flight SQL client that sends the assertion and runs
 statements on the session is `backend/app/sql_frontend/engine/gateway.py`: it
-streams results batch by batch, reports gateway errors with their `nova-*`
+streams results batch by batch, reports gateway errors with their `lakespace-*`
 fields, and raises a separate error for an expired session so the caller can
 sign a new assertion. The Engine Port session on top of it is
 `backend/app/sql_frontend/engine/nova.py`: `open_nova_session` signs the

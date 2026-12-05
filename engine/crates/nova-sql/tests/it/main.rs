@@ -3,6 +3,7 @@
 //! separate `tests/*.rs` file; select one with a name filter, e.g.
 //! `cargo test -p nova-sql --test it ddl::`.
 
+mod asof;
 mod conformance_registry;
 mod corpus;
 mod ddl;
@@ -16,6 +17,10 @@ mod parameters;
 mod plan_shape;
 mod planner;
 mod policy;
+mod progress;
+mod queries;
+mod row_change;
+mod schedule;
 mod schemas;
 mod session;
 mod streams;

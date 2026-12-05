@@ -32,6 +32,7 @@ jobs:
       full: ${{ github.event_name != 'pull_request' || github.event.pull_request.base.ref == github.event.repository.default_branch }}
       engine: ${{ steps.areas.outputs.engine }}
       engine_stack: ${{ steps.areas.outputs.engine_stack }}
+      engine_compose: ${{ steps.areas.outputs.engine_compose }}
       backend: ${{ steps.areas.outputs.backend }}
       frontend: ${{ steps.areas.outputs.frontend }}
       notebook: ${{ steps.areas.outputs.notebook }}
@@ -46,6 +47,33 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: bash .github/scripts/changed-areas.sh
+
+  rebrand-guard:
+    # Ratchet for the Nova -> LakeSpace rebrand: lines that still carry a name
+    # of a finished phase (.github/rebrand-guard/phases.toml) may only go down,
+    # per area, against the committed baseline (which itself may only go down).
+    # Names of later phases are allowed. Naming rules are in AGENTS.md.
+    name: Rebrand guard
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Guard tests
+        run: python -m unittest discover -s .github/scripts -p 'test_rebrand_guard.py'
+      - name: Old names may only go down
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ] \
+            && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            python .github/scripts/rebrand_guard.py --base "$BASE"
+          else
+            python .github/scripts/rebrand_guard.py
+          fi
 
   metadata-pg:
     name: PostgreSQL 17 metadata boundaries
@@ -448,10 +476,34 @@ jobs:
           docker compose up -d --wait
           ./bootstrap.sh
 
+      - name: Build the gateway for native client acceptance
+        run: cargo build --locked -p nova-gateway --bin nova-gateway
+
+      - uses: astral-sh/setup-uv@v5
+      - name: Inspect governed Iceberg tables through the Dataviz HTTP endpoint
+        working-directory: backend
+        env:
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          NOVA_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
+        run: uv run --locked pytest tests/integration/test_nova_dataset_inspection.py -m gateway -v
+
+      - name: MySQL client disconnect rollback through Flight SQL
+        working-directory: backend
+        env:
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_ENGINE_CATALOG_STACK_DIR: ${{ github.workspace }}/engine/catalog-stack
+        run: uv run --locked pytest tests/integration/test_mysql_gateway_transactions.py -m gateway -v
+
+      - name: Recover the Iceberg warehouse after object store loss
+        run: bash scripts/warehouse-service-loss.sh
+
+      - name: Recover native metadata after PostgreSQL service loss
+        run: bash scripts/postgres-service-loss.sh
+
       - name: Ignored gates (fixtures and stacks)
         # policy_store:: needs the metadata PG17 fixture and runs in the
         # "Engine policy store (PostgreSQL 17)" job.
-        run: "cargo test --workspace --locked -- --ignored --test-threads=1 --skip policy_store::"
+        run: "cargo test --workspace --locked -- --ignored --test-threads=1 --skip policy_store:: --skip postgres_service_loss:: --skip warehouse_service_loss::"
 
       # A stack that never started has no .env; there is nothing to remove.
       - name: Tear down the test stack
@@ -684,13 +736,63 @@ jobs:
         id: gateway-e2e
         working-directory: backend
         env:
-          NOVA_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
           # Each test's gateway log: timestamped audit records, no secrets.
-          NOVA_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
+          LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
         run: uv run pytest tests/integration/test_nova_gateway_e2e.py -m gateway -v -rs
 
+      # Sign-in on the Nova engine: the user store on the metadata job's
+      # disposable PG17 TLS fixture, the gateway on loopback.
+      - name: Build pinned metadata test runtime and transaction pooler
+        timeout-minutes: 8
+        run: docker build -f docker/metadata-test.Dockerfile -t nova-metadata-test:ci .
+
+      - name: Prepare private TLS fixture
+        working-directory: backend
+        run: uv run python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/nova-metadata-pg"
+
+      - name: Start disposable PostgreSQL
+        run: |
+          docker compose ls
+          docker ps --format '{{.Names}}'
+          docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" up -d --wait
+
+      - name: Sign in on the Nova engine (user store and gateway)
+        id: sign-in-e2e
+        working-directory: backend
+        env:
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
+        run: |
+          NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
+          export NOVA_TEST_METADATA_ADMIN_DSN NOVA_TEST_METADATA_DISPOSABLE=acknowledged
+          uv run pytest tests/integration/test_nova_sign_in_e2e.py -m "gateway and metadata_pg" -v -rs
+
+      # The runner's mysql 8 client and a pinned Connector/J sign in to the
+      # proxy over TLS against the same user store and gateway.
+      - name: MySQL clients through the proxy (mysql 8 CLI and Connector/J)
+        id: proxy-e2e
+        working-directory: backend
+        env:
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
+          MYSQL_CONNECTOR_J_JAR: ${{ runner.temp }}/mysql-connector-j-8.4.0.jar
+        run: |
+          mysql --version
+          curl -fsSL --retry 3 -o "$MYSQL_CONNECTOR_J_JAR" \
+            https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar
+          echo "d77962877d010777cff997015da90ee689f0f4bb76848340e1488f2b83332af5  $MYSQL_CONNECTOR_J_JAR" \
+            | sha256sum -c -
+          NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
+          export NOVA_TEST_METADATA_ADMIN_DSN NOVA_TEST_METADATA_DISPOSABLE=acknowledged
+          uv run pytest tests/integration/test_proxy_gateway_e2e.py -m "gateway and metadata_pg" -v -rs
+
+      - name: Tear down PostgreSQL
+        if: always()
+        run: docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" down -v || true
+
       - name: Upload the gateway logs
-        if: failure() && steps.gateway-e2e.outcome == 'failure'
+        if: failure() && (steps.gateway-e2e.outcome == 'failure' || steps.sign-in-e2e.outcome == 'failure' || steps.proxy-e2e.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: gateway-e2e-logs
@@ -723,6 +825,91 @@ jobs:
           path: backend/policy-equivalence.json
           retention-days: 7
           if-no-files-found: ignore
+
+  nova-engine-compose:
+    # The `nova-engine` Compose profile (docker/nova-engine/README.md): the
+    # Rust gateway, Polaris, the lake and the engine database start from a
+    # fresh volume, the bootstrap reruns idempotently, and the app signs in to
+    # the gateway over the profile's runtime TLS by identity assertion.
+    # Its own Compose project; secrets are generated per run and masked.
+    name: Nova engine Compose profile
+    needs: [changes]
+    if: needs.changes.outputs.engine_compose == 'true' && needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      COMPOSE: docker compose -p nova-engine-ci -f docker/docker-compose-engine.yml --profile nova-engine
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate the profile's secrets
+        run: |
+          r() { openssl rand -hex "$1"; }
+          signing_key=$(openssl rand -base64 32)
+          {
+            for name in NOVA_CATALOG_DB_ADMIN_PASSWORD NOVA_POLARIS_OWNER_PASSWORD \
+                NOVA_POLARIS_APP_PASSWORD NOVA_LAKE_ROOT_PASSWORD NOVA_POLARIS_S3_SECRET_KEY \
+                LAKESPACE_ENGINE_DB_OWNER_PASSWORD LAKESPACE_ENGINE_DB_APP_PASSWORD; do
+              value=$(r 16); echo "::add-mask::$value" >&2; echo "$name=$value"
+            done
+            value=$(r 20); echo "::add-mask::$value" >&2; echo "NOVA_POLARIS_ROOT_SECRET=$value"
+            value=$(r 32); echo "::add-mask::$value" >&2; echo "NOVA_POLARIS_TOKEN_KEY=$value"
+            echo "NOVA_POLARIS_S3_ACCESS_KEY=polaris-$(r 4)"
+            echo "::add-mask::$signing_key" >&2
+            echo "NOVA_ASSERTION_SIGNING_KEY=$signing_key"
+            echo "NOVA_ASSERTION_KEY_ID=compose-ci"
+            # Unselected services of the file still need their values to parse.
+            for name in NOVA_SECRET_KEY NOVA_FERNET_KEY RANGER_ADMIN_PASSWORD NOVA_OPENSANDBOX_API_KEY; do
+              value=$(r 16); echo "::add-mask::$value" >&2; echo "$name=$value"
+            done
+          } 2>&1 >> "$GITHUB_ENV" | cat
+          # One user and role, no grants: enough to sign in and run SELECT 1.
+          printf '{"users":[{"name":"compose_check","roles":["checker"]}],"roles":[{"name":"checker","grants":[]}]}' \
+            > "$RUNNER_TEMP/policy.json"
+          echo "LAKESPACE_ENGINE_POLICY_FILE=$RUNNER_TEMP/policy.json" >> "$GITHUB_ENV"
+
+      - name: Start the profile from fresh volumes
+        run: |
+          docker compose ls
+          $COMPOSE config --quiet
+          $COMPOSE up -d --build --wait nova-gateway
+
+      - name: The bootstrap reruns without changes
+        run: $COMPOSE run --rm nova-engine-bootstrap
+
+      - name: Sign in to the gateway over TLS by identity assertion
+        run: |
+          $COMPOSE run --rm -T --no-deps -e NOVA_ASSERTION_SIGNING_KEY -e NOVA_ASSERTION_KEY_ID \
+            --entrypoint python nova-engine-bootstrap -I - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "/opt/nova/backend")
+          from app.sql_frontend.engine.assertion import load_assertion_key, sign_assertion
+          from app.sql_frontend.engine.gateway import GatewayClient
+
+          key = load_assertion_key(os.environ["NOVA_ASSERTION_SIGNING_KEY"],
+                                   os.environ["NOVA_ASSERTION_KEY_ID"])
+          client = GatewayClient("grpc+tls://nova-gateway:32010",
+                                 tls_root_certs=Path("/nova-engine/tls/ca.crt").read_bytes())
+          session = client.open_session(sign_assertion(
+              key, principal="compose_check", role="checker", security_context_version=1,
+              session="compose-ci"))
+          rows = [row for batch in session.query("SELECT 1 AS one").batches
+                  for row in batch.to_pylist()]
+          assert rows == [{"one": 1}], rows
+          session.close()
+          print("signed in over TLS and ran SELECT 1 on the gateway")
+          PY
+
+      - name: Gateway logs
+        if: failure()
+        run: $COMPOSE logs --no-color nova-engine-bootstrap nova-gateway nova-polaris | tail -n 300
+
+      - name: Tear down the profile
+        if: always()
+        run: $COMPOSE down -v --remove-orphans || true
 
   backend-integration:
     name: Backend integration (L3, real engine)
@@ -849,8 +1036,8 @@ jobs:
           # 127.0.0.1:<ephemeral>, so no compose network name and no
           # host.docker.internal (injected by Docker Desktop, absent on the
           # runner's Engine) has to be involved.
-          NOVA_PROXY_E2E_NETWORK: host
-          NOVA_PROXY_E2E_HOST: 127.0.0.1
+          LAKESPACE_PROXY_E2E_NETWORK: host
+          LAKESPACE_PROXY_E2E_HOST: 127.0.0.1
         run: |
           # Three distinct states, and only one of them is a pass:
           #

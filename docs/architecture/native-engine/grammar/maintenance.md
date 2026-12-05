@@ -35,7 +35,7 @@ Semantics:
   data files and, with `STRATEGY = SORT` or a table `CLUSTER BY`, sorts the
   rewritten files. It commits a `replace` snapshot; the table's rows do not
   change. `WHERE` limits the rewrite to matching partitions; a predicate that
-  is not on partition columns is `NOVA_INVALID_PROPERTY`.
+  is not on partition columns is `LAKESPACE_INVALID_PROPERTY`.
 - `EXPIRE SNAPSHOTS` removes snapshot metadata, and the files only they
   reference, outside the retention window. It never removes a snapshot that
   is inside `RETENTION`, the current snapshot, a snapshot a stream offset
@@ -58,10 +58,14 @@ Semantics:
   show its state.
 - Values a statement gives never go below Nova's safety floors (snapshot age,
   snapshots kept, orphan age, file size bounds).
-- `OPTIMIZE WHERE` is `NOVA_FEATURE_UNSUPPORTED` until partition filters reach
-  the rewrite; `OPTIMIZE` without it rewrites only the files that need it.
+- `OPTIMIZE WHERE` is checked against the table's partition columns first: a
+  predicate that reads no column, or any column that is not a partition
+  column, is `LAKESPACE_INVALID_PROPERTY` and its hint names the partition columns.
+  A predicate on partition columns only is `LAKESPACE_FEATURE_UNSUPPORTED` until
+  partition filters reach the rewrite. `OPTIMIZE` without `WHERE` rewrites
+  only the files that need it.
 - Maintenance actions are DDL for transaction purposes: inside `BEGIN` they
-  fail with `NOVA_DDL_IN_TRANSACTION`.
+  fail with `LAKESPACE_DDL_IN_TRANSACTION`.
 
 ## 2. Table health `[v1]`
 

@@ -1,51 +1,51 @@
 id	upstream	display	ast	nova
-ddl.create_or_replace_table	ERR:sql parser error: Expected: end of statement, found: CLUSTER at Line: 1, Column: 91	-	-	ERR:NOVA_SYNONYM_NOT_ALLOWED
+ddl.create_or_replace_table	ERR:sql parser error: Expected: end of statement, found: CLUSTER at Line: 1, Column: 91	-	-	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
 ddl.create_table_if_not_exists	OK:CreateTable	CREATE TABLE IF NOT EXISTS t (a INT)	b4cde870fcbdf128	OK:create table
-ddl.create_table_with_tag	ERR:sql parser error: Expected: (, found: TAG at Line: 1, Column: 29	-	-	ERR:NOVA_SYNTAX_ERROR
-ddl.create_table_copy_grants	ERR:sql parser error: Expected: end of statement, found: COPY at Line: 1, Column: 27	-	-	ERR:NOVA_SYNTAX_ERROR
-ddl.create_transient_table	OK:CreateTable	CREATE TRANSIENT TABLE t (a INT)	84b8bd2d27389396	ERR:NOVA_SYNTAX_ERROR
-ddl.create_table_clone	OK:CreateTable	CREATE TABLE t2 CLONE t	3339d11ff1924008	ERR:NOVA_FEATURE_UNSUPPORTED
-ddl.create_table_clone_at	ERR:sql parser error: Expected: end of statement, found: AT at Line: 1, Column: 25	-	-	ERR:NOVA_FEATURE_UNSUPPORTED
-ddl.create_schema_clone	OK:CreateSchema	CREATE SCHEMA s2 CLONE s	dc8f1693622454f3	ERR:NOVA_FEATURE_UNSUPPORTED
-ddl.create_database	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or SCHEMA or WAREHOUSE after CREATE OR REPLACE, found: DATABASE at Line: 1, Column: 19	-	-	ERR:NOVA_SYNONYM_NOT_ALLOWED
-ddl.create_or_alter_table	OK:CreateTable	CREATE TABLE t (a INT, b VARCHAR)	e562681c7bbf077f	ERR:NOVA_FEATURE_UNSUPPORTED
-ddl.alter_table_set	ERR:sql parser error: Expected: (, found: DATA_RETENTION_TIME_IN_DAYS at Line: 1, Column: 19	-	-	ERR:NOVA_SYNONYM_NOT_ALLOWED
-ddl.alter_table_unset	ERR:sql parser error: Expected: ADD, RENAME, PARTITION, SWAP, DROP, REPLICA IDENTITY, SET, or SET TBLPROPERTIES after ALTER TABLE, found: UNSET at Line: 1, Column: 15	-	-	ERR:NOVA_INVALID_PROPERTY
-ddl.alter_table_swap	OK:AlterTable	ALTER TABLE t SWAP WITH t2	59046fc0afd4956c	ERR:NOVA_FEATURE_UNSUPPORTED
+ddl.create_table_with_tag	ERR:sql parser error: Expected: (, found: TAG at Line: 1, Column: 29	-	-	ERR:LAKESPACE_SYNTAX_ERROR
+ddl.create_table_copy_grants	ERR:sql parser error: Expected: end of statement, found: COPY at Line: 1, Column: 27	-	-	ERR:LAKESPACE_SYNTAX_ERROR
+ddl.create_transient_table	OK:CreateTable	CREATE TRANSIENT TABLE t (a INT)	84b8bd2d27389396	ERR:LAKESPACE_SYNTAX_ERROR
+ddl.create_table_clone	OK:CreateTable	CREATE TABLE t2 CLONE t	3339d11ff1924008	ERR:LAKESPACE_FEATURE_UNSUPPORTED
+ddl.create_table_clone_at	ERR:sql parser error: Expected: end of statement, found: AT at Line: 1, Column: 25	-	-	ERR:LAKESPACE_FEATURE_UNSUPPORTED
+ddl.create_schema_clone	OK:CreateSchema	CREATE SCHEMA s2 CLONE s	dc8f1693622454f3	ERR:LAKESPACE_FEATURE_UNSUPPORTED
+ddl.create_database	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or SCHEMA or WAREHOUSE after CREATE OR REPLACE, found: DATABASE at Line: 1, Column: 19	-	-	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
+ddl.create_or_alter_table	OK:CreateTable	CREATE TABLE t (a INT, b VARCHAR)	e562681c7bbf077f	ERR:LAKESPACE_FEATURE_UNSUPPORTED
+ddl.alter_table_set	ERR:sql parser error: Expected: (, found: DATA_RETENTION_TIME_IN_DAYS at Line: 1, Column: 19	-	-	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
+ddl.alter_table_unset	ERR:sql parser error: Expected: ADD, RENAME, PARTITION, SWAP, DROP, REPLICA IDENTITY, SET, or SET TBLPROPERTIES after ALTER TABLE, found: UNSET at Line: 1, Column: 15	-	-	ERR:LAKESPACE_INVALID_PROPERTY
+ddl.alter_table_swap	OK:AlterTable	ALTER TABLE t SWAP WITH t2	59046fc0afd4956c	ERR:LAKESPACE_FEATURE_UNSUPPORTED
 ddl.alter_table_rename	OK:AlterTable	ALTER TABLE IF EXISTS t RENAME TO t3	6c6f44063ff79900	OK:alter table
 ddl.alter_table_cluster_by	OK:AlterTable	ALTER TABLE t CLUSTER BY (a)	5727f4ea6a586da7	OK:alter table
-ddl.alter_table_set_tag	ERR:sql parser error: Expected: (, found: TAG at Line: 1, Column: 19	-	-	ERR:NOVA_SYNTAX_ERROR
-ddl.alter_column_set_masking	ERR:sql parser error: Expected: (, found: MASKING at Line: 1, Column: 39	-	-	ERR:NOVA_SYNTAX_ERROR
+ddl.alter_table_set_tag	ERR:sql parser error: Expected: (, found: TAG at Line: 1, Column: 19	-	-	ERR:LAKESPACE_SYNTAX_ERROR
+ddl.alter_column_set_masking	ERR:sql parser error: Expected: (, found: MASKING at Line: 1, Column: 39	-	-	ERR:LAKESPACE_SYNTAX_ERROR
 ddl.alter_table_add_rap	ERR:sql parser error: Expected: end of statement, found: POLICY at Line: 1, Column: 30	-	-	OK:alter table
 ddl.drop_table	OK:Drop	DROP TABLE IF EXISTS t CASCADE	183139f77890161b	OK:drop table
 ddl.undrop_table	ERR:sql parser error: Expected: an SQL statement, found: UNDROP at Line: 1, Column: 1	-	-	OK:undrop table
-ddl.show_tables	OK:ShowTables	SHOW TERSE TABLES LIKE '%ord%' IN SCHEMA db.s STARTS WITH 'O' LIMIT 10 FROM 'A'	52e4e89e4c6a6086	ERR:NOVA_SYNTAX_ERROR
+ddl.show_tables	OK:ShowTables	SHOW TERSE TABLES LIKE '%ord%' IN SCHEMA db.s STARTS WITH 'O' LIMIT 10 FROM 'A'	52e4e89e4c6a6086	ERR:LAKESPACE_SYNTAX_ERROR
 ddl.show_schemas	OK:ShowSchemas	SHOW SCHEMAS IN DATABASE db	bf17364ed1c43c2c	OK:show
-ddl.show_objects	OK:ShowVariable	SHOW OBJECTS IN ACCOUNT	ca15a123412be4c8	ERR:NOVA_SYNTAX_ERROR
+ddl.show_objects	OK:ShowVariable	SHOW OBJECTS IN ACCOUNT	ca15a123412be4c8	ERR:LAKESPACE_SYNTAX_ERROR
 ddl.show_grants	OK:ShowVariable	SHOW GRANTS TO ROLE analyst	cf24ce9a3989cb55	OK:show
 ddl.show_streams	OK:ShowVariable	SHOW STREAMS IN SCHEMA s	cdc5420dc6da01fa	OK:show
 ddl.describe_table	OK:ExplainTable	DESCRIBE TABLE t	a6dd749c3b49e662	OK:describe
-ddl.desc_stream	ERR:sql parser error: Expected: end of statement, found: s1 at Line: 1, Column: 13	-	-	ERR:NOVA_SYNONYM_NOT_ALLOWED
+ddl.desc_stream	ERR:sql parser error: Expected: end of statement, found: s1 at Line: 1, Column: 13	-	-	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
 ddl.use_database	OK:Use	USE DATABASE db	944141ff68171a1e	OK:use
 ddl.use_schema	OK:Use	USE SCHEMA db.s	53966956e44334d0	OK:use
 ddl.use_role	OK:Use	USE ROLE analyst	66a992f0e29a2f6a	OK:use
-ddl.use_secondary_roles	OK:Use	USE SECONDARY ROLES NONE	18efa01c715f7793	ERR:NOVA_SYNTAX_ERROR
-ddl.comment_on	ERR:sql parser error: Expected: an SQL statement, found: COMMENT at Line: 1, Column: 1	-	-	ERR:NOVA_SYNTAX_ERROR
+ddl.use_secondary_roles	OK:Use	USE SECONDARY ROLES NONE	18efa01c715f7793	ERR:LAKESPACE_SYNTAX_ERROR
+ddl.comment_on	ERR:sql parser error: Expected: an SQL statement, found: COMMENT at Line: 1, Column: 1	-	-	ERR:LAKESPACE_SYNTAX_ERROR
 ddl.alter_session_set	ERR:sql parser error: Expected: one of VIEW or TYPE or COLLATION or TABLE or INDEX or FUNCTION or AGGREGATE or ROLE or POLICY or CONNECTOR or ICEBERG or SCHEMA or USER or OPERATOR, found: SESSION at Line: 1, Column: 7	-	-	OK:alter session
 ddl.alter_session_unset	ERR:sql parser error: Expected: one of VIEW or TYPE or COLLATION or TABLE or INDEX or FUNCTION or AGGREGATE or ROLE or POLICY or CONNECTOR or ICEBERG or SCHEMA or USER or OPERATOR, found: SESSION at Line: 1, Column: 7	-	-	OK:alter session
-ddl.identifier_fn	OK:Query	SELECT * FROM IDENTIFIER('db.s.t')	66429c61b2125fff	ERR:NOVA_SYNTAX_ERROR
+ddl.identifier_fn	OK:Query	SELECT * FROM IDENTIFIER('db.s.t')	66429c61b2125fff	ERR:LAKESPACE_SYNTAX_ERROR
 q.qualify	OK:Query	SELECT a, ROW_NUMBER() OVER (PARTITION BY a ORDER BY b) AS rn FROM t QUALIFY rn = 1	127070e371bb2100	OK:query
-q.pivot	OK:Query	SELECT * FROM sales PIVOT(SUM(amount) FOR quarter IN ('Q1', 'Q2')) AS p	2899388aca417cd6	ERR:NOVA_FEATURE_UNSUPPORTED
-q.pivot_any	OK:Query	SELECT * FROM sales PIVOT(SUM(amount) FOR quarter IN (ANY ORDER BY quarter))	d8711bf8383673ec	ERR:NOVA_FEATURE_UNSUPPORTED
-q.unpivot	OK:Query	SELECT * FROM m UNPIVOT INCLUDE NULLS (sales FOR month IN (jan, feb))	0600f962eddcfa1e	ERR:NOVA_FEATURE_UNSUPPORTED
-q.match_recognize	OK:Query	SELECT * FROM stock MATCH_RECOGNIZE(PARTITION BY sym ORDER BY ts MEASURES MATCH_NUMBER() AS m ONE ROW PER MATCH AFTER MATCH SKIP PAST LAST ROW PATTERN (a b+) DEFINE b AS price > LAG(price))	c0b67fb1f98bee2a	ERR:NOVA_FEATURE_UNSUPPORTED
-q.lateral_flatten	OK:Query	SELECT f.value:name::STRING AS n FROM t, LATERAL FLATTEN(INPUT => t.src:items, OUTER => true) f	ac93a841d5a10aed	ERR:NOVA_SYNONYM_NOT_ALLOWED
+q.pivot	OK:Query	SELECT * FROM sales PIVOT(SUM(amount) FOR quarter IN ('Q1', 'Q2')) AS p	2899388aca417cd6	OK:query
+q.pivot_any	OK:Query	SELECT * FROM sales PIVOT(SUM(amount) FOR quarter IN (ANY ORDER BY quarter))	d8711bf8383673ec	OK:query
+q.unpivot	OK:Query	SELECT * FROM m UNPIVOT INCLUDE NULLS (sales FOR month IN (jan, feb))	0600f962eddcfa1e	OK:query
+q.match_recognize	OK:Query	SELECT * FROM stock MATCH_RECOGNIZE(PARTITION BY sym ORDER BY ts MEASURES MATCH_NUMBER() AS m ONE ROW PER MATCH AFTER MATCH SKIP PAST LAST ROW PATTERN (a b+) DEFINE b AS price > LAG(price))	c0b67fb1f98bee2a	ERR:LAKESPACE_FEATURE_UNSUPPORTED
+q.lateral_flatten	OK:Query	SELECT f.value:name::STRING AS n FROM t, LATERAL FLATTEN(INPUT => t.src:items, OUTER => true) f	ac93a841d5a10aed	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
 q.table_flatten	OK:Query	SELECT * FROM TABLE(FLATTEN(INPUT => PARSE_JSON('[1,2]')))	e16c5e992baa378d	OK:query
 q.cte_recursive	OK:Query	WITH RECURSIVE r (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 5) SELECT * FROM r	3e042590f173b5cc	OK:query
-q.minus	OK:Query	SELECT a FROM t MINUS SELECT a FROM u	280e711e6a9eddf3	ERR:NOVA_SYNONYM_NOT_ALLOWED
+q.minus	OK:Query	SELECT a FROM t MINUS SELECT a FROM u	280e711e6a9eddf3	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
 q.union_by_name	OK:Query	SELECT a, b FROM t UNION ALL BY NAME SELECT b, a FROM u	ebb3496f96a4c78a	OK:query
 q.sample_rows	OK:Query	SELECT * FROM t SAMPLE (10 ROWS)	1e542ccd3662534e	OK:query
-q.sample_block_seed	OK:Query	SELECT * FROM t TABLESAMPLE SYSTEM (5) SEED (42)	a8b7defe689509ae	ERR:NOVA_SYNONYM_NOT_ALLOWED
+q.sample_block_seed	OK:Query	SELECT * FROM t TABLESAMPLE SYSTEM (5) SEED (42)	a8b7defe689509ae	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
 q.select_exclude	OK:Query	SELECT * EXCLUDE (a, b) FROM t	339cba45d2ab50b8	OK:query
 q.select_rename	OK:Query	SELECT * RENAME (a AS x) FROM t	d4751b677dba0563	OK:query
 q.select_replace	OK:Query	SELECT * REPLACE (UPPER(b) AS b) FROM t	af678cbe40a24af3	OK:query
@@ -55,56 +55,56 @@ q.group_by_all	OK:Query	SELECT a, SUM(b) FROM t GROUP BY ALL	b1d1c5f87f44f4f5	OK
 q.rollup	OK:Query	SELECT a, b, SUM(c) FROM t GROUP BY ROLLUP (a, b)	e375ea7da1f9edb3	OK:query
 q.cube	OK:Query	SELECT a, b, SUM(c) FROM t GROUP BY CUBE (a, b)	a4f6237eb93aba92	OK:query
 q.grouping_sets	OK:Query	SELECT a, b, SUM(c) FROM t GROUP BY GROUPING SETS ((a), (b), ())	f8c5b02ec912ce11	OK:query
-q.asof_join	OK:Query	SELECT * FROM trades t ASOF JOIN quotes q MATCH_CONDITION (t.ts >= q.ts) ON t.sym = q.sym	172afd20a8301102	ERR:NOVA_FEATURE_UNSUPPORTED
-q.cast_colon	OK:Query	SELECT '1'::NUMBER(10, 2), v:a.b[0]::VARCHAR FROM t	3a2eb2d87cdc3694	ERR:NOVA_SYNONYM_NOT_ALLOWED
+q.asof_join	OK:Query	SELECT * FROM trades t ASOF JOIN quotes q MATCH_CONDITION (t.ts >= q.ts) ON t.sym = q.sym	172afd20a8301102	OK:query
+q.cast_colon	OK:Query	SELECT '1'::NUMBER(10, 2), v:a.b[0]::VARCHAR FROM t	3a2eb2d87cdc3694	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
 q.try_cast	OK:Query	SELECT TRY_CAST('x' AS INT)	35d85d06df12fcda	OK:query
-q.at_offset	OK:Query	SELECT * FROM t AT(OFFSET => -60 * 5)	792818b75d288181	ERR:NOVA_SYNTAX_ERROR
-q.at_timestamp	OK:Query	SELECT * FROM t AT(TIMESTAMP => '2026-11-01 00:00:00'::TIMESTAMP_LTZ)	2059fb603e0a97b8	ERR:NOVA_SYNONYM_NOT_ALLOWED
-q.before_statement	OK:Query	SELECT * FROM t BEFORE(STATEMENT => '8e5d0ca9-005e-44e6-b858-a8f5b37c5726')	bc3616899effb6ff	ERR:NOVA_SYNTAX_ERROR
-q.changes	OK:Query	SELECT * FROM t CHANGES(INFORMATION => DEFAULT) AT(OFFSET => -3600)	eef1d060bafa2d6a	ERR:NOVA_FEATURE_UNSUPPORTED
+q.at_offset	OK:Query	SELECT * FROM t AT(OFFSET => -60 * 5)	792818b75d288181	ERR:LAKESPACE_SYNTAX_ERROR
+q.at_timestamp	OK:Query	SELECT * FROM t AT(TIMESTAMP => '2026-11-01 00:00:00'::TIMESTAMP_LTZ)	2059fb603e0a97b8	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
+q.before_statement	OK:Query	SELECT * FROM t BEFORE(STATEMENT => '8e5d0ca9-005e-44e6-b858-a8f5b37c5726')	bc3616899effb6ff	ERR:LAKESPACE_SYNTAX_ERROR
+q.changes	OK:Query	SELECT * FROM t CHANGES(INFORMATION => DEFAULT) AT(OFFSET => -3600)	eef1d060bafa2d6a	ERR:LAKESPACE_SYNTAX_ERROR
 q.semi_path_bracket	OK:Query	SELECT src['vehicle'][0]['price'] FROM t	5d16e3f41f8b42c8	OK:query
 q.semi_path_quoted	OK:Query	SELECT src:"my key".x FROM t	34e0bd87dd74fe07	OK:query
-q.iff_nvl	OK:Query	SELECT IFF(a > 0, 'p', 'n'), NVL(b, 0), ZEROIFNULL(c), DATEADD(day, 1, d), DATE_TRUNC('month', d) FROM t	25602e7457ac4870	ERR:NOVA_SYNONYM_NOT_ALLOWED
+q.iff_nvl	OK:Query	SELECT IFF(a > 0, 'p', 'n'), NVL(b, 0), ZEROIFNULL(c), DATEADD(day, 1, d), DATE_TRUNC('month', d) FROM t	25602e7457ac4870	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
 q.named_args	OK:Query	SELECT * FROM TABLE(my_udtf(a => 1, b => 'x'))	6aa0c1696b8b250c	OK:query
-q.top	OK:Query	SELECT TOP 5 * FROM t	e39cd00469787d69	ERR:NOVA_SYNTAX_ERROR
+q.top	OK:Query	SELECT TOP 5 * FROM t	e39cd00469787d69	ERR:LAKESPACE_SYNTAX_ERROR
 q.window_ignore_nulls	OK:Query	SELECT LAG(a) IGNORE NULLS OVER (ORDER BY b) FROM t	b2ca8871ce72af67	OK:query
 q.stage_select	OK:Query	SELECT $1, $2 FROM @my_stage/path/(FILE_FORMAT => 'csv_fmt', PATTERN => '.*[.]csv')	074484b7e5ebe3df	OK:query
-q.semantic_view_query	OK:Query	SELECT * FROM SEMANTIC_VIEW(sv DIMENSIONS customer.segment METRICS orders.total)	a76aeb58f99e756c	ERR:NOVA_FEATURE_UNSUPPORTED
-q.pipe_flow	ERR:sql parser error: Expected: end of statement, found: ->> at Line: 1, Column: 13	-	-	ERR:NOVA_SYNTAX_ERROR
-q.connect_by	OK:Query	SELECT id FROM emp START WITH mgr IS NULL CONNECT BY PRIOR id = mgr	b560ac766f1eab9b	ERR:NOVA_SYNTAX_ERROR
+q.semantic_view_query	OK:Query	SELECT * FROM SEMANTIC_VIEW(sv DIMENSIONS customer.segment METRICS orders.total)	a76aeb58f99e756c	ERR:LAKESPACE_FEATURE_UNSUPPORTED
+q.pipe_flow	ERR:sql parser error: Expected: end of statement, found: ->> at Line: 1, Column: 13	-	-	ERR:LAKESPACE_SYNTAX_ERROR
+q.connect_by	OK:Query	SELECT id FROM emp START WITH mgr IS NULL CONNECT BY PRIOR id = mgr	b560ac766f1eab9b	ERR:LAKESPACE_SYNTAX_ERROR
 q.like_any	OK:Query	SELECT * FROM t WHERE a LIKE ANY ('a%', 'b%')	bb66415bec5c25f6	OK:query
-q.array_literal_object_literal	ERR:sql parser error: Expected: an expression, found: { at Line: 1, Column: 19	-	-	ERR:NOVA_SYNTAX_ERROR
-q.lambda	OK:Query	SELECT FILTER(arr, x -> x > 1) FROM t	92dc81573cb51749	ERR:NOVA_SYNTAX_ERROR
+q.array_literal_object_literal	ERR:sql parser error: Expected: an expression, found: { at Line: 1, Column: 19	-	-	ERR:LAKESPACE_SYNTAX_ERROR
+q.lambda	OK:Query	SELECT FILTER(arr, x -> x > 1) FROM t	92dc81573cb51749	ERR:LAKESPACE_SYNTAX_ERROR
 dml.insert_overwrite	OK:Insert	INSERT OVERWRITE INTO t SELECT * FROM s	aa9d89b40b6436c5	OK:insert
-dml.insert_multi_all	ERR:sql parser error: Expected: SELECT, VALUES, or a subquery in the query body, found: INTO at Line: 1, Column: 12	-	-	ERR:NOVA_FEATURE_UNSUPPORTED
-dml.insert_multi_first	ERR:sql parser error: Expected: SELECT, VALUES, or a subquery in the query body, found: WHEN at Line: 1, Column: 14	-	-	ERR:NOVA_FEATURE_UNSUPPORTED
+dml.insert_multi_all	ERR:sql parser error: Expected: SELECT, VALUES, or a subquery in the query body, found: INTO at Line: 1, Column: 12	-	-	ERR:LAKESPACE_FEATURE_UNSUPPORTED
+dml.insert_multi_first	ERR:sql parser error: Expected: SELECT, VALUES, or a subquery in the query body, found: WHEN at Line: 1, Column: 14	-	-	ERR:LAKESPACE_FEATURE_UNSUPPORTED
 dml.update_from	OK:Update	UPDATE t SET a = s.a FROM s WHERE t.id = s.id	9b03e5c0ec7961a4	OK:update
 dml.delete_using	OK:Delete	DELETE FROM t USING s WHERE t.id = s.id	cf3d6116ab613ade	OK:delete
 dml.merge	OK:Merge	MERGE INTO t USING s ON t.id = s.id WHEN MATCHED AND s.del THEN DELETE WHEN MATCHED THEN UPDATE SET a = s.a WHEN NOT MATCHED THEN INSERT (id, a) VALUES (s.id, s.a)	db0487367a034863	OK:merge
-dml.merge_all_by_name	ERR:sql parser error: Expected: SET, found: ALL at Line: 1, Column: 62	-	-	ERR:NOVA_FEATURE_UNSUPPORTED
-tx.begin_name	ERR:sql parser error: Expected: end of statement, found: NAME at Line: 1, Column: 19	-	-	ERR:NOVA_SYNONYM_NOT_ALLOWED
-tx.start	OK:StartTransaction	START TRANSACTION	a452b50f480cefef	ERR:NOVA_SYNONYM_NOT_ALLOWED
+dml.merge_all_by_name	ERR:sql parser error: Expected: SET, found: ALL at Line: 1, Column: 62	-	-	ERR:LAKESPACE_FEATURE_UNSUPPORTED
+tx.begin_name	ERR:sql parser error: Expected: end of statement, found: NAME at Line: 1, Column: 19	-	-	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
+tx.start	OK:StartTransaction	START TRANSACTION	a452b50f480cefef	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
 tx.commit	OK:Commit	COMMIT	da7d18ab30167d1b	OK:commit
 tx.rollback	OK:Rollback	ROLLBACK	63f3d2d106d54e16	OK:rollback
-de.create_stream	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or SCHEMA or WAREHOUSE after CREATE OR REPLACE, found: STREAM at Line: 1, Column: 19	-	-	ERR:NOVA_INVALID_PROPERTY
-de.create_stream_at	ERR:sql parser error: Expected: an object type after CREATE, found: STREAM at Line: 1, Column: 8	-	-	ERR:NOVA_SYNTAX_ERROR
-de.create_task	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or SCHEMA or WAREHOUSE after CREATE OR REPLACE, found: TASK at Line: 1, Column: 19	-	-	ERR:NOVA_INVALID_PROPERTY
+de.create_stream	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or SCHEMA or WAREHOUSE after CREATE OR REPLACE, found: STREAM at Line: 1, Column: 19	-	-	ERR:LAKESPACE_INVALID_PROPERTY
+de.create_stream_at	ERR:sql parser error: Expected: an object type after CREATE, found: STREAM at Line: 1, Column: 8	-	-	ERR:LAKESPACE_SYNTAX_ERROR
+de.create_task	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or SCHEMA or WAREHOUSE after CREATE OR REPLACE, found: TASK at Line: 1, Column: 19	-	-	ERR:LAKESPACE_INVALID_PROPERTY
 de.create_task_after	ERR:sql parser error: Expected: an object type after CREATE, found: TASK at Line: 1, Column: 8	-	-	OK:create task
-de.create_task_cron	ERR:sql parser error: Expected: an object type after CREATE, found: TASK at Line: 1, Column: 8	-	-	ERR:NOVA_SYNTAX_ERROR
+de.create_task_cron	ERR:sql parser error: Expected: an object type after CREATE, found: TASK at Line: 1, Column: 8	-	-	ERR:LAKESPACE_SYNTAX_ERROR
 de.alter_task_resume	ERR:sql parser error: Expected: one of VIEW or TYPE or COLLATION or TABLE or INDEX or FUNCTION or AGGREGATE or ROLE or POLICY or CONNECTOR or ICEBERG or SCHEMA or USER or OPERATOR, found: TASK at Line: 1, Column: 7	-	-	OK:alter task
 de.execute_task	OK:Execute	EXECUTE TASK tk	84560df8e07ca32e	OK:execute task
-de.create_dynamic_table	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or SCHEMA or WAREHOUSE after CREATE OR REPLACE, found: DYNAMIC at Line: 1, Column: 19	-	-	ERR:NOVA_SYNTAX_ERROR
+de.create_dynamic_table	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or SCHEMA or WAREHOUSE after CREATE OR REPLACE, found: DYNAMIC at Line: 1, Column: 19	-	-	ERR:LAKESPACE_SYNTAX_ERROR
 de.alter_dynamic_table_refresh	ERR:sql parser error: Expected: one of VIEW or TYPE or COLLATION or TABLE or INDEX or FUNCTION or AGGREGATE or ROLE or POLICY or CONNECTOR or ICEBERG or SCHEMA or USER or OPERATOR, found: DYNAMIC at Line: 1, Column: 7	-	-	OK:alter dynamic table
-de.create_stage	ERR:sql parser error: Expected: an object type after CREATE, found: STAGE at Line: 1, Column: 8	-	-	ERR:NOVA_INVALID_PROPERTY
-de.create_file_format	ERR:sql parser error: Expected: an object type after CREATE, found: FILE at Line: 1, Column: 8	-	-	ERR:NOVA_FEATURE_UNSUPPORTED
-de.copy_into_table	ERR:sql parser error: Expected: FROM or TO, found: t at Line: 1, Column: 11	-	-	ERR:NOVA_SYNONYM_NOT_ALLOWED
-de.copy_into_table_transform	ERR:sql parser error: Expected: FROM or TO, found: t at Line: 1, Column: 11	-	-	ERR:NOVA_SYNONYM_NOT_ALLOWED
-de.copy_into_location	ERR:sql parser error: Expected: FROM or TO, found: @ at Line: 1, Column: 11	-	-	ERR:NOVA_SYNONYM_NOT_ALLOWED
+de.create_stage	ERR:sql parser error: Expected: an object type after CREATE, found: STAGE at Line: 1, Column: 8	-	-	ERR:LAKESPACE_INVALID_PROPERTY
+de.create_file_format	ERR:sql parser error: Expected: an object type after CREATE, found: FILE at Line: 1, Column: 8	-	-	ERR:LAKESPACE_FEATURE_UNSUPPORTED
+de.copy_into_table	ERR:sql parser error: Expected: FROM or TO, found: t at Line: 1, Column: 11	-	-	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
+de.copy_into_table_transform	ERR:sql parser error: Expected: FROM or TO, found: t at Line: 1, Column: 11	-	-	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
+de.copy_into_location	ERR:sql parser error: Expected: FROM or TO, found: @ at Line: 1, Column: 11	-	-	ERR:LAKESPACE_SYNONYM_NOT_ALLOWED
 de.list_stage	ERR:sql parser error: Expected: an SQL statement, found: LIST at Line: 1, Column: 1	-	-	OK:list
 de.remove_stage	ERR:sql parser error: Expected: an SQL statement, found: REMOVE at Line: 1, Column: 1	-	-	OK:remove
-de.put	ERR:sql parser error: Expected: an SQL statement, found: PUT at Line: 1, Column: 1	-	-	ERR:NOVA_SYNTAX_ERROR
-de.create_external_table	ERR:sql parser error: Expected: ',' or ')' after column definition, found: ( at Line: 1, Column: 40	-	-	ERR:NOVA_SYNTAX_ERROR
-de.create_iceberg_table	ERR:sql parser error: Expected: an object type after CREATE, found: ICEBERG at Line: 1, Column: 8	-	-	ERR:NOVA_SYNTAX_ERROR
+de.put	ERR:sql parser error: Expected: an SQL statement, found: PUT at Line: 1, Column: 1	-	-	ERR:LAKESPACE_SYNTAX_ERROR
+de.create_external_table	ERR:sql parser error: Expected: ',' or ')' after column definition, found: ( at Line: 1, Column: 40	-	-	ERR:LAKESPACE_SYNTAX_ERROR
+de.create_iceberg_table	ERR:sql parser error: Expected: an object type after CREATE, found: ICEBERG at Line: 1, Column: 8	-	-	ERR:LAKESPACE_SYNTAX_ERROR
 de.create_pipe	ERR:sql parser error: Expected: an object type after CREATE, found: PIPE at Line: 1, Column: 8	-	-	OK:create pipe
 gov.create_role	ERR:sql parser error: Expected: end of statement, found: COMMENT at Line: 1, Column: 35	-	-	OK:create role
 gov.grant_select	OK:Grant	GRANT SELECT ON db.s.t TO ROLE analyst	0da0ae6dca87febe	OK:grant
@@ -112,16 +112,16 @@ gov.grant_future	OK:Grant	GRANT SELECT ON FUTURE TABLES IN SCHEMA db.s TO ROLE a
 gov.grant_all_in_schema	OK:Grant	GRANT SELECT ON ALL TABLES IN SCHEMA db.s TO ROLE analyst	354c20badce475db	OK:grant
 gov.grant_role_to_role	OK:Grant	GRANT ROLE analyst TO ROLE sysadmin	ed5bc098f79aaa2d	OK:grant
 gov.grant_role_to_user	OK:Grant	GRANT ROLE analyst TO USER alice	e419eb8a13be15b5	OK:grant
-gov.grant_ownership	OK:Grant	GRANT OWNERSHIP ON t TO ROLE r COPY CURRENT GRANTS	532596271caa3e43	ERR:NOVA_SYNTAX_ERROR
+gov.grant_ownership	OK:Grant	GRANT OWNERSHIP ON t TO ROLE r COPY CURRENT GRANTS	532596271caa3e43	ERR:LAKESPACE_SYNTAX_ERROR
 gov.revoke	OK:Revoke	REVOKE SELECT ON t FROM ROLE analyst	86cb84ddd747cbf0	OK:revoke
-gov.create_rap	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or SCHEMA or WAREHOUSE after CREATE OR REPLACE, found: ROW at Line: 1, Column: 19	-	-	ERR:NOVA_SYNTAX_ERROR
-gov.create_masking	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or SCHEMA or WAREHOUSE after CREATE OR REPLACE, found: MASKING at Line: 1, Column: 19	-	-	ERR:NOVA_SYNTAX_ERROR
-gov.create_tag	ERR:sql parser error: Expected: an object type after CREATE, found: TAG at Line: 1, Column: 8	-	-	ERR:NOVA_FEATURE_UNSUPPORTED
-gov.alter_tag_set_masking	ERR:sql parser error: Expected: one of VIEW or TYPE or COLLATION or TABLE or INDEX or FUNCTION or AGGREGATE or ROLE or POLICY or CONNECTOR or ICEBERG or SCHEMA or USER or OPERATOR, found: TAG at Line: 1, Column: 7	-	-	ERR:NOVA_FEATURE_UNSUPPORTED
-gov.create_secure_view	OK:CreateView	CREATE OR REPLACE SECURE VIEW v COMMENT = 'x' AS SELECT * FROM t	d41c3fa87c965b66	ERR:NOVA_FEATURE_UNSUPPORTED
-gov.create_semantic_view	ERR:sql parser error: Expected: an object type after CREATE, found: SEMANTIC at Line: 1, Column: 8	-	-	ERR:NOVA_FEATURE_UNSUPPORTED
-misc.explain	ERR:sql parser error: Expected: end of statement, found: TEXT at Line: 1, Column: 15	-	-	ERR:NOVA_SYNTAX_ERROR
-misc.set_var	OK:Set	SET x = 10	7a3f267490c926fb	ERR:NOVA_SYNTAX_ERROR
-misc.dollar_quoted	ERR:sql parser error: Expected: an object type after CREATE, found: FUNCTION at Line: 1, Column: 19	-	-	ERR:NOVA_SYNTAX_ERROR
-misc.call	OK:Call	CALL p(1, 'a')	ba52026b4045514b	ERR:NOVA_SYNTAX_ERROR
+gov.create_rap	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or SCHEMA or WAREHOUSE after CREATE OR REPLACE, found: ROW at Line: 1, Column: 19	-	-	ERR:LAKESPACE_SYNTAX_ERROR
+gov.create_masking	ERR:sql parser error: Expected: [EXTERNAL] TABLE or [MATERIALIZED] VIEW or FUNCTION or SCHEMA or WAREHOUSE after CREATE OR REPLACE, found: MASKING at Line: 1, Column: 19	-	-	ERR:LAKESPACE_SYNTAX_ERROR
+gov.create_tag	ERR:sql parser error: Expected: an object type after CREATE, found: TAG at Line: 1, Column: 8	-	-	ERR:LAKESPACE_FEATURE_UNSUPPORTED
+gov.alter_tag_set_masking	ERR:sql parser error: Expected: one of VIEW or TYPE or COLLATION or TABLE or INDEX or FUNCTION or AGGREGATE or ROLE or POLICY or CONNECTOR or ICEBERG or SCHEMA or USER or OPERATOR, found: TAG at Line: 1, Column: 7	-	-	ERR:LAKESPACE_FEATURE_UNSUPPORTED
+gov.create_secure_view	OK:CreateView	CREATE OR REPLACE SECURE VIEW v COMMENT = 'x' AS SELECT * FROM t	d41c3fa87c965b66	ERR:LAKESPACE_FEATURE_UNSUPPORTED
+gov.create_semantic_view	ERR:sql parser error: Expected: an object type after CREATE, found: SEMANTIC at Line: 1, Column: 8	-	-	ERR:LAKESPACE_FEATURE_UNSUPPORTED
+misc.explain	ERR:sql parser error: Expected: end of statement, found: TEXT at Line: 1, Column: 15	-	-	ERR:LAKESPACE_SYNTAX_ERROR
+misc.set_var	OK:Set	SET x = 10	7a3f267490c926fb	ERR:LAKESPACE_SYNTAX_ERROR
+misc.dollar_quoted	ERR:sql parser error: Expected: an object type after CREATE, found: FUNCTION at Line: 1, Column: 19	-	-	ERR:LAKESPACE_SYNTAX_ERROR
+misc.call	OK:Call	CALL p(1, 'a')	ba52026b4045514b	ERR:LAKESPACE_SYNTAX_ERROR
 misc.show_parameters	OK:ShowVariable	SHOW PARAMETERS IN SESSION	05c8770c5c96a8e3	OK:show

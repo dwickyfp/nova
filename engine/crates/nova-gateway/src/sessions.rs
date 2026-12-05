@@ -38,14 +38,22 @@ pub struct GatewaySession {
     pub asserted: Option<AssertedIdentity>,
     /// The Nova session; one statement at a time.
     pub nova: tokio::sync::Mutex<NovaSession>,
+    transaction_connection: Mutex<Option<uuid::Uuid>>,
     /// The workload pool the session's statements run in.
     pub pool: Arc<Pool>,
-    results: Mutex<VecDeque<(String, SchemaRef, RowStream)>>,
+    results: Mutex<VecDeque<KeptRows>>,
     /// The cancellation of each statement whose rows are kept or being
     /// read, by handle; gone once its rows are.
     running: Mutex<HashMap<String, Weak<Cancel>>>,
     prepared: Mutex<HashMap<String, Prepared>>,
     expires: Instant,
+}
+
+pub(crate) struct KeptRows {
+    handle: String,
+    pub(crate) schema: SchemaRef,
+    pub(crate) rows: RowStream,
+    pub(crate) owner: Option<(uuid::Uuid, nova_sql::plan::transactions::TransactionRead)>,
 }
 
 /// A prepared statement: its text and the values bound to it last.
@@ -56,33 +64,115 @@ pub struct Prepared {
 }
 
 impl GatewaySession {
+    pub(crate) async fn sql_session(
+        self: &Arc<Self>,
+        connection: Option<&crate::connection::Connection>,
+        sql: &str,
+    ) -> Result<tokio::sync::MutexGuard<'_, NovaSession>, tonic::Status> {
+        let nova = self.nova.lock().await;
+        let id = connection.map(|c| c.attach(self)).transpose()?;
+        let mut owner = self
+            .transaction_connection
+            .lock()
+            .expect("transaction owner");
+        if nova.in_transaction() && *owner != id {
+            return Err(tonic::Status::failed_precondition(
+                "the open transaction belongs to another Flight connection",
+            ));
+        }
+        if id.is_none()
+            && nova_sql::NovaParser::new()
+                .parse_one(sql)
+                .is_ok_and(|stmt| matches!(stmt.statement, nova_sql::ast::Statement::Begin))
+        {
+            return Err(tonic::Status::unimplemented(
+                "this transport cannot track transaction disconnects",
+            ));
+        }
+        *owner = id;
+        Ok(nova)
+    }
+
+    pub(crate) async fn disconnect(&self, id: uuid::Uuid) {
+        let mut nova = self.nova.lock().await;
+        let mut owner = self
+            .transaction_connection
+            .lock()
+            .expect("transaction owner");
+        if *owner == Some(id) {
+            if nova.in_transaction() {
+                self.cancel_all(cancel::DISCONNECTED);
+                nova.rollback_on_disconnect();
+            }
+            *owner = None;
+        }
+    }
+
     /// Keeps a query's rows until they are read; beyond
     /// [`MAX_KEPT_RESULTS`], the oldest unread result is dropped.
     pub fn keep(&self, handle: String, schema: SchemaRef, rows: RowStream) {
+        self.keep_for(handle, schema, rows, None);
+    }
+
+    pub(crate) fn keep_for(
+        &self,
+        handle: String,
+        schema: SchemaRef,
+        rows: RowStream,
+        owner: Option<(uuid::Uuid, nova_sql::plan::transactions::TransactionRead)>,
+    ) {
         let evicted = {
             let Ok(mut r) = self.results.lock() else {
                 return;
             };
+            if owner.as_ref().is_some_and(|(_, t)| t.ended()) {
+                return;
+            }
             let mut out = Vec::new();
-            if let Some(at) = r.iter().position(|(h, _, _)| *h == handle) {
+            if let Some(at) = r.iter().position(|r| r.handle == handle) {
                 out.extend(r.remove(at));
             }
             while r.len() >= MAX_KEPT_RESULTS {
                 out.extend(r.pop_front());
             }
-            r.push_back((handle.clone(), schema, rows));
+            r.push_back(KeptRows {
+                handle: handle.clone(),
+                schema,
+                rows,
+                owner,
+            });
             out
         };
         // Dropped outside the lock: dropping rows reports their stop.
-        for (h, _, rows) in evicted {
+        for result in evicted {
             // A result replaced under its own handle is not evicted.
-            if h != handle
-                && let Some(c) = self.cancel_of(&h)
+            if result.handle != handle
+                && let Some(c) = self.cancel_of(&result.handle)
             {
                 c.cancel(cancel::EVICTED);
             }
-            drop(rows);
+            drop(result);
         }
+    }
+
+    pub(crate) fn discard_ended_results(&self) {
+        let ended = {
+            let Ok(mut kept) = self.results.lock() else {
+                return;
+            };
+            if !kept
+                .iter()
+                .any(|r| r.owner.as_ref().is_some_and(|(_, t)| t.ended()))
+            {
+                return;
+            }
+            let (ended, live): (VecDeque<_>, _) = kept
+                .drain(..)
+                .partition(|r| r.owner.as_ref().is_some_and(|(_, t)| t.ended()));
+            *kept = live;
+            ended
+        };
+        drop(ended);
     }
 
     /// Tracks the cancellation of the statement of `handle`.
@@ -105,19 +195,22 @@ impl GatewaySession {
         };
         c.cancel(reason);
         // Kept rows are dropped at once, which frees their place.
-        drop(self.take(handle));
+        let kept = self.results.lock().ok().and_then(|mut r| {
+            let at = r.iter().position(|r| r.handle == handle)?;
+            r.remove(at)
+        });
+        drop(kept);
         true
     }
 
-    /// Cancels every statement of the session that has rows left.
-    pub fn cancel_all(&self, reason: &'static str) {
+    /// Cancels every statement of the session that has rows left; returns
+    /// how many.
+    pub fn cancel_all(&self, reason: &'static str) -> usize {
         let handles: Vec<String> = match self.running.lock() {
             Ok(r) => r.keys().cloned().collect(),
-            Err(_) => return,
+            Err(_) => return 0,
         };
-        for h in handles {
-            self.cancel(&h, reason);
-        }
+        handles.iter().filter(|h| self.cancel(h, reason)).count()
     }
 
     /// Keeps a prepared statement; returns its handle.
@@ -163,9 +256,26 @@ impl GatewaySession {
 
     /// Takes a result; a handle can be read once.
     pub fn take(&self, handle: &str) -> Option<(SchemaRef, RowStream)> {
+        self.take_for(handle, None).map(|r| (r.schema, r.rows))
+    }
+
+    pub(crate) fn take_for(
+        &self,
+        handle: &str,
+        connection: Option<uuid::Uuid>,
+    ) -> Option<KeptRows> {
         let mut r = self.results.lock().ok()?;
-        let at = r.iter().position(|(h, _, _)| h == handle)?;
-        r.remove(at).map(|(_, schema, rows)| (schema, rows))
+        let at = r.iter().position(|r| r.handle == handle)?;
+        if let Some((owner, _)) = &r[at].owner
+            && Some(*owner) != connection
+        {
+            return None;
+        }
+        let result = r.remove(at)?;
+        if result.owner.as_ref().is_some_and(|(_, t)| t.ended()) {
+            return None;
+        }
+        Some(result)
     }
 }
 
@@ -173,6 +283,7 @@ impl GatewaySession {
 pub struct Sessions {
     ttl: Duration,
     pools: Arc<Pools>,
+    result_cache: Arc<nova_sql::plan::result_cache::ResultCache>,
     open: Mutex<HashMap<String, Arc<GatewaySession>>>,
 }
 
@@ -189,6 +300,12 @@ impl Sessions {
         Sessions {
             ttl,
             pools,
+            result_cache: Arc::new(nova_sql::plan::result_cache::ResultCache::new(
+                Arc::new(nova_sql::plan::distributed::NovaLogicalCodec::new(
+                    Arc::new(nova_iceberg::codec::NovaLogicalCodec::default()),
+                )),
+                crate::iceberg_source::pin_for_result,
+            )),
             open: Mutex::new(HashMap::new()),
         }
     }
@@ -221,6 +338,12 @@ impl Sessions {
         asserted: Option<AssertedIdentity>,
     ) -> String {
         nova.set_user(principal.user.clone());
+        if let Some(identity) = &asserted
+            && identity.kind == crate::assertion::Kind::Service
+            && let Some(purpose) = &identity.purpose
+        {
+            nova.set_service_purpose(purpose.clone());
+        }
         nova.set_role(principal.role.clone());
         if fixed {
             nova.fix_role();
@@ -247,11 +370,14 @@ impl Sessions {
             );
         }
         let token = uuid::Uuid::new_v4().simple().to_string();
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        nova.set_result_cache(self.result_cache.clone(), id.clone());
         let session = Arc::new(GatewaySession {
-            id: uuid::Uuid::new_v4().simple().to_string(),
+            id,
             principal,
             asserted,
             nova: tokio::sync::Mutex::new(nova),
+            transaction_connection: Mutex::default(),
             pool,
             results: Mutex::new(VecDeque::new()),
             running: Mutex::new(HashMap::new()),
@@ -263,6 +389,11 @@ impl Sessions {
             open.insert(token.clone(), session);
         }
         token
+    }
+
+    /// Completed query results reused across statements.
+    pub fn result_cache_hits(&self) -> u64 {
+        self.result_cache.hits()
     }
 
     /// The workload pools sessions run in.
@@ -289,6 +420,16 @@ impl Sessions {
         Some(session)
     }
 
+    /// Cancels every statement with rows left in every open session, for
+    /// `reason`; returns how many.
+    pub fn cancel_everything(&self, reason: &'static str) -> usize {
+        let all: Vec<Arc<GatewaySession>> = match self.open.lock() {
+            Ok(open) => open.values().cloned().collect(),
+            Err(_) => return 0,
+        };
+        all.iter().map(|s| s.cancel_all(reason)).sum()
+    }
+
     /// Cancels the statement of `handle` in any open session of `user`;
     /// false if no such session has it with rows left.
     pub fn cancel(&self, user: &str, handle: &str) -> bool {
@@ -301,6 +442,30 @@ impl Sessions {
             Err(_) => return false,
         };
         mine.iter().any(|s| s.cancel(handle, cancel::CLIENT))
+    }
+
+    /// `CANCEL QUERY`: cancels the running statement `query_id` in any
+    /// open session, of `whose` user only when given. The reason is
+    /// `client` when `actor` cancels their own statement, `accountadmin`
+    /// otherwise. False if no such statement has rows left.
+    pub fn cancel_query(&self, query_id: &str, whose: Option<&str>, actor: &str) -> bool {
+        let candidates: Vec<Arc<GatewaySession>> = match self.open.lock() {
+            Ok(open) => open
+                .values()
+                .filter(|s| whose.is_none_or(|u| s.principal.user == u))
+                .filter(|s| s.expires > Instant::now())
+                .cloned()
+                .collect(),
+            Err(_) => return false,
+        };
+        candidates.iter().any(|s| {
+            let reason = if s.principal.user == actor {
+                cancel::CLIENT
+            } else {
+                cancel::ACCOUNTADMIN
+            };
+            s.cancel(query_id, reason)
+        })
     }
 
     /// How many sessions have not expired.
@@ -429,7 +594,11 @@ mod tests {
         let admission = futures::executor::block_on(s.pool.admit()).unwrap();
         let record = {
             let (seen, handle) = (seen.clone(), handle.to_owned());
-            move |r| seen.lock().unwrap().push((handle, r))
+            move |end| {
+                if let crate::pools::End::Stopped(r) = end {
+                    seen.lock().unwrap().push((handle, r))
+                }
+            }
         };
         let rows = admission.hold_with(Box::pin(futures::stream::pending()), None, cancel, record);
         s.keep(handle.to_owned(), Arc::new(Schema::empty()), rows);

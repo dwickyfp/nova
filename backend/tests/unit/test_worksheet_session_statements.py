@@ -308,7 +308,10 @@ def audits(monkeypatch):
 def service(monkeypatch, engine, store, audits):
     service = QueryService()
     service._repo = RecordingRepo(engine)
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda value: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "pw")
+    monkeypatch.setattr(
+        "app.modules.query.worksheet_session.session_password", lambda value: "pw"
+    )
     monkeypatch.setattr(
         "app.modules.query.worksheet_session.decrypt_password",
         lambda value: "pw" if value == "enc" else decrypt_password(value),
@@ -591,3 +594,71 @@ async def test_vertical_terminator_is_removed_and_marked(service, engine):
     results = await _run(service, "SELECT 1\\G SELECT 'a\\Gb'; SHOW PROCESSLIST\\G")
     assert _statements(engine) == ["SELECT 1", "SELECT 'a\\Gb'", "SHOW PROCESSLIST"]
     assert [r.vertical for r in results] == [True, False, True]
+
+
+# --- An engine whose sessions fix their role (Nova) ----------------------------
+
+
+class FixedRoleSession:
+    """A Nova-shaped session: one fixed role, statements run by the engine."""
+
+    is_engine_session = True
+
+    def __init__(self, role, refused=()):
+        self.role = role
+        self.refused = set(refused)
+        self.statements = []
+        self.confirmed = []
+
+    async def activate_role(self, requested_role, *, known_default_role=None):
+        from app.modules.access_control.role_activation import RoleActivationError
+
+        if requested_role != self.role:
+            raise RoleActivationError("This session's active role is fixed")
+        self.confirmed.append(requested_role)
+        return requested_role, None
+
+    @contextlib.asynccontextmanager
+    async def cursor(self, **_):
+        session = self
+
+        class Cursor:
+            async def execute(self, sql, args=None):
+                from app.core.exceptions import StarRocksError
+
+                if sql in session.refused:
+                    raise StarRocksError("SQL error: not supported (LAKESPACE_SYNTAX_ERROR)")
+                session.statements.append(sql)
+
+        yield Cursor()
+
+
+async def test_a_fixed_role_session_confirms_its_role_instead_of_set_role():
+    session = FixedRoleSession("analyst")
+    state = WorksheetState("alice", "analyst", 1)
+    state.settings["query_timeout"] = "query_timeout = 60"
+    notices = await worksheet_session._apply_state(session, state, "analyst")
+    assert session.confirmed == ["analyst"]
+    assert session.statements == ["SET query_timeout = 60"]  # never SET ROLE
+    assert notices == []
+
+
+async def test_a_fixed_role_session_refuses_another_role():
+    from app.modules.access_control.role_activation import RoleActivationError
+
+    session = FixedRoleSession("analyst")
+    with pytest.raises(RoleActivationError):
+        await worksheet_session._apply_state(session, WorksheetState("alice", "admin", 1), "admin")
+    assert session.statements == []
+
+
+async def test_a_remembered_setting_the_engine_refuses_is_cleared_with_a_notice():
+    session = FixedRoleSession(
+        "analyst", refused={"SET query_timeout = 60", "SET @`v1` = 1"}
+    )
+    state = WorksheetState("alice", "analyst", 1)
+    state.settings["query_timeout"] = "query_timeout = 60"
+    state.variables["v1"] = "1"
+    notices = await worksheet_session._apply_state(session, state, "analyst")
+    assert state.settings == {} and state.variables == {}
+    assert len(notices) == 2 and session.statements == []

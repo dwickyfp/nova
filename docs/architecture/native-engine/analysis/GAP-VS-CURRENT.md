@@ -205,7 +205,7 @@ views, Autopilot) produces StarRocks backtick SQL.
 | Semantic views / agent semantic layer | `SemanticCompiler` emits StarRocks SQL (`DATE_TRUNC`, `DATE_ADD`, backticks); `create_semantic_view` validates with engine `EXPLAIN` | Multi-dialect compiler or port |
 | Ontology | Uses `StarRocksParser` directly for aggregation analysis (`modules/ontology/derived.py`) | Port to the new AST |
 | Dataviz (native and legacy) | Worksheet compiler emits one StarRocks SELECT; dataset binding through `StarRocksCatalogProvider`; per-user engine sessions (`modules/viz/`) | Port compiler and binding; migrate saved dashboards |
-| Notebook (`novaduck`) | DuckDB `ATTACH … (TYPE mysql)` to the Nova MySQL proxy | Flight SQL/ADBC, or keep a MySQL gateway |
+| Notebook (`novaduck`) | DuckDB `ATTACH … (TYPE mysql)` to the LakeSpace MySQL proxy | Flight SQL/ADBC, or keep a MySQL gateway |
 | ML engine | MySQL fallback to the engine (`modules/ml_engine/data/mysql_fallback.py`) | Port to Arrow |
 | Explorer / catalog UI | `information_schema.TABLES_CONFIG`, `_statistics_`, `SHOW CATALOGS` (`modules/explorer/repository.py`) | Port to new catalog discovery |
 | Indexes, MVs, resource groups, backup, compaction, storage volumes | UI pages directly on StarRocks features | Removed or rebuilt |

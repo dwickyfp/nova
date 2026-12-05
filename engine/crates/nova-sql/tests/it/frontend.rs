@@ -363,6 +363,12 @@ fn nsql_qry_007_self_reference_needs_recursive() {
         "add RECURSIVE",
     );
     at(&e, 1, 26);
+    for sql in [
+        r#"with "Orders" as (select * from "Orders") select * from "Orders""#,
+        r#"with "orders" as (select * from ORDERS) select * from orders"#,
+    ] {
+        rejects_with_hint(sql, ErrorCode::SyntaxError, "add RECURSIVE");
+    }
     ok(
         "with recursive x as (select 1 as n union all select n + 1 from x where n < 3) select n from x",
     );
@@ -422,25 +428,25 @@ fn nsql_qry_015_positional_table_function_arguments() {
     ok("select f.value from t, lateral flatten(input => t.v, outer => true) f");
 }
 
-/// NSQL-QRY-018: phase 2 query forms are rejected before P2.
+/// NSQL-QRY-017 (frontend): the PIVOT and UNPIVOT forms of query.md §2.4
+/// validate; the forms outside it are syntax errors.
 #[test]
-fn nsql_qry_018_phase_2_query_forms() {
-    for (sql, feature) in [
-        (
-            "select * from t asof join s match_condition (t.a >= s.a)",
-            "query.asof_join",
-        ),
-        (
-            "select * from t pivot (sum(a) for b in (1, 2))",
-            "query.pivot",
-        ),
-        (
-            "select * from t unpivot (a for b in (c, d))",
-            "query.unpivot",
-        ),
+fn nsql_qry_017_pivot_forms() {
+    ok("select * from t pivot (sum(a) for b in (1, 2 as two)) as p");
+    ok("select * from t pivot (count(*) for b in (any))");
+    ok("select * from t pivot (max(a) for b in (any order by b desc))");
+    ok("select * from t pivot (avg(a) for b in (select b from s))");
+    ok("select * from t unpivot (v for k in (c, d as dd)) u");
+    ok("select * from t unpivot include nulls (v for k in (c, d))");
+    ok("select * from t unpivot exclude nulls (v for k in (c, d))");
+    for sql in [
+        "select * from t pivot (sum(a), max(a) for b in (1))",
+        "select * from t pivot (a + 1 for b in (1))",
+        "select * from t pivot (sum(a) for (b, c) in ((1, 2)))",
+        "select * from t pivot (sum(a) for b in (1) default on null (0))",
+        "select * from t unpivot (v for k in (c + 1))",
     ] {
-        let e = rejects(sql, ErrorCode::FeatureUnsupported);
-        assert_eq!(e.feature_id.as_deref(), Some(feature), "{sql}");
+        rejects(sql, ErrorCode::SyntaxError);
     }
 }
 
@@ -475,7 +481,7 @@ fn nsql_type_004_decimal_without_precision() {
 }
 
 /// NSQL-TYPE-012: every rejected type spelling in ADR-002 §3, in DDL and in
-/// casts, returns `NOVA_SYNONYM_NOT_ALLOWED` with the canonical name.
+/// casts, returns `LAKESPACE_SYNONYM_NOT_ALLOWED` with the canonical name.
 #[test]
 fn nsql_type_012_rejected_type_spellings() {
     let adr = support::read_doc("ADR-002-nova-sql-dialect.md");
@@ -569,7 +575,7 @@ fn nsql_dml_012_truncate() {
 }
 
 /// NSQL-TXN-003 (frontend half): DDL in an open transaction is
-/// `NOVA_DDL_IN_TRANSACTION`. Aborting the transaction is the session's half.
+/// `LAKESPACE_DDL_IN_TRANSACTION`. Aborting the transaction is the session's half.
 #[test]
 fn nsql_txn_003_ddl_in_transaction() {
     for sql in [
@@ -630,6 +636,24 @@ fn nsql_stg_008_file_format_synonym() {
 #[test]
 fn nsql_strm_007_alter_stream_mode() {
     rejects("alter stream s set mode = all", ErrorCode::InvalidProperty);
+}
+
+/// NSQL-TASK-004 (frontend half): graph edges and the finalizer are distinct
+/// triggers. The gateway validates object identity and cycles in PostgreSQL.
+#[test]
+fn nsql_task_004_graph_triggers() {
+    ok("create task child after db.s.lhs, db.s.rhs as select 1");
+    ok("create task finish finalizer_of = db.s.root as select 1");
+    ok("alter task child add after db.s.other");
+    ok("alter task child remove after db.s.other");
+    rejects(
+        "create task t after a finalizer_of = r as select 1",
+        ErrorCode::InvalidProperty,
+    );
+    rejects(
+        "create task t finalizer_of = r schedule = every 1 day as select 1",
+        ErrorCode::InvalidProperty,
+    );
 }
 
 /// NSQL-TASK-006 (frontend half): `EXECUTE TASK` is a Nova statement, never a
@@ -869,10 +893,7 @@ fn nsql_val_003_time_travel_is_held() {
     ] {
         ok(sql);
     }
-    rejects(
-        "select * from t at (query => 'q')",
-        ErrorCode::FeatureUnsupported,
-    );
+    ok("select * from t at (query => 'q')");
     for sql in [
         "select * from t before (statement => 'q')",
         "select * from t at (offset => -3600)",
@@ -889,14 +910,32 @@ fn nsql_val_003_time_travel_is_held() {
     );
 }
 
-/// NSQL-VAL-004: `CHANGES` never reaches the planner until rewritten.
+/// NSQL-VAL-004: `CHANGES` is admitted only in the form the planner
+/// rewrites to a change scan; every other form is refused here.
 #[test]
 fn nsql_val_004_changes_is_held() {
-    let e = rejects(
-        "select * from t changes (information => default) at (offset => -1)",
-        ErrorCode::FeatureUnsupported,
+    ok("select * from t changes (mode => all) at (offset => -1 hour)");
+    ok("select * from t changes (mode => append_only) at (snapshot => 1) end (snapshot => 2) c");
+    ok(
+        "select * from t changes (mode => all) at (timestamp => timestamptz '2026-01-01 00:00:00 +00:00')",
     );
-    assert_eq!(e.feature_id.as_deref(), Some("query.changes"));
+    for sql in [
+        "select * from t changes (information => default) at (offset => -1 hour)",
+        "select * from t changes (mode => delta) at (offset => -1 hour)",
+        "select * from t changes (mode => 'all') at (offset => -1 hour)",
+        "select * from t changes (mode => all) before (offset => -1 hour)",
+    ] {
+        rejects_with_hint(sql, ErrorCode::SyntaxError, "CHANGES (MODE => ALL)");
+    }
+    rejects_with_hint(
+        "select * from t changes (mode => all) at (offset => -1 hour) end (version => 2)",
+        ErrorCode::SyntaxError,
+        "SNAPSHOT => n",
+    );
+    rejects(
+        "select * from t changes (mode => all) at (offset => -1)",
+        ErrorCode::SyntaxError,
+    );
 }
 
 /// NSQL-VAL-005: `SAMPLE` reaches the planner only in the form it rewrites
@@ -954,15 +993,23 @@ fn nsql_val_008_no_lookups_before_rejection() {
 /// Forms of a later phase are rejected by the release gate.
 #[test]
 fn release_gate() {
-    for sql in [
+    run(
         "create task t schedule = every 5 minutes as select 1",
-        "copy into t from @st",
-    ] {
-        let e = run(sql, Phase::V1, false).expect_err(sql);
-        assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{sql}");
-        assert!(e.feature_id.is_some(), "{sql}");
-        run(sql, Phase::V1x, false).unwrap_or_else(|e| panic!("{sql}: {e}"));
-    }
+        Phase::V1,
+        false,
+    )
+    .unwrap();
+    run(
+        "create dynamic table dt target_lag = 5 minutes as select 1",
+        Phase::V1,
+        false,
+    )
+    .unwrap();
+    let sql = "copy into t from @st";
+    let e = run(sql, Phase::V1, false).expect_err(sql);
+    assert_eq!(e.code, ErrorCode::FeatureUnsupported);
+    assert!(e.feature_id.is_some());
+    run(sql, Phase::V1x, false).unwrap();
 }
 
 // ---------------------------------------------------------------------------
@@ -1096,7 +1143,7 @@ fn nsql_err_005_statement_index() {
 // FN
 
 /// NSQL-FN-002: every rejected spelling in ADR-002 §4 returns
-/// `NOVA_SYNONYM_NOT_ALLOWED` and names a canonical call of its row.
+/// `LAKESPACE_SYNONYM_NOT_ALLOWED` and names a canonical call of its row.
 #[test]
 fn nsql_fn_002_rejected_function_spellings() {
     let adr = support::read_doc("ADR-002-nova-sql-dialect.md");

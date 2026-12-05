@@ -1,4 +1,4 @@
-"""TCP listener for the Nova MySQL proxy.
+"""TCP listener for the LakeSpace MySQL proxy.
 
 The server is a thin shell: it owns the accept loop, the per-connection task
 set and the bounded-concurrency limit, and hands each accepted socket to
@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import ssl
 from collections.abc import Callable
 
 from app.core.config import settings
@@ -29,7 +30,9 @@ from app.observability.metrics import (
     PROXY_CONNECTIONS_REJECTED,
     PROXY_LISTENER_UP,
 )
+from app.proxy import engine_login
 from app.proxy.connection import ProxyConnection
+from app.sql_frontend.engine import current_engine
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +47,7 @@ class MySQLProxyServer:
         port: int | None = None,
         max_connections: int | None = None,
         read_timeout: float | None = None,
+        tls: ssl.SSLContext | None = None,
     ) -> None:
         self._host = host if host is not None else settings.PROXY_HOST
         self._port = port if port is not None else settings.PROXY_PORT
@@ -53,6 +57,7 @@ class MySQLProxyServer:
         self._read_timeout = (
             read_timeout if read_timeout is not None else float(settings.PROXY_READ_TIMEOUT)
         )
+        self._tls = tls
         self._server: asyncio.Server | None = None
         self._connections: set[asyncio.Task] = set()
         self._next_connection_id = 1000
@@ -73,7 +78,13 @@ class MySQLProxyServer:
         return self._port
 
     async def start(self) -> None:
-        """Bind and begin accepting. Returns once the socket is listening."""
+        """Bind and begin accepting. Returns once the socket is listening.
+
+        On the gateway engine the proxy signs clients in over TLS only, so it
+        does not start without its certificate and key (``ProxyTLSError``).
+        """
+        if self._tls is None and current_engine().name == "nova":
+            self._tls = engine_login.tls_context()
         self._server = await asyncio.start_server(
             self._on_client,
             host=self._host,
@@ -81,7 +92,7 @@ class MySQLProxyServer:
         )
         PROXY_LISTENER_UP.set(1)
         logger.info(
-            "Nova MySQL proxy listening on %s:%s (max_connections=%d)",
+            "LakeSpace MySQL proxy listening on %s:%s (max_connections=%d)",
             self._host,
             self.bound_port,
             self._max_connections,
@@ -103,7 +114,7 @@ class MySQLProxyServer:
         if self._connections:
             await asyncio.gather(*tuple(self._connections), return_exceptions=True)
         self._connections.clear()
-        logger.info("Nova MySQL proxy stopped")
+        logger.info("LakeSpace MySQL proxy stopped")
 
     async def serve_forever(self) -> None:
         await self.start()
@@ -129,6 +140,7 @@ class MySQLProxyServer:
             writer,
             connection_id=self._next_connection_id,
             read_timeout=self._read_timeout,
+            tls=self._tls,
         )
         task = asyncio.current_task()
         if task is not None:

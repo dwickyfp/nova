@@ -118,18 +118,27 @@ async def test_native_stream_load_and_catalog_names_unchanged():
 
 @pytest.mark.parametrize("argument", ["'s'", "'db.s'", "'db.default.s'"])
 async def test_has_data_uses_same_frozen_namespace(argument):
-    sql = f"SELECT NOVA_STREAM_HAS_DATA({argument})"
+    sql = f"SELECT SYSTEM$STREAM_HAS_DATA({argument})"
     plan = await SQLPlanner().plan(
         ast_builders.build(parse_statement(sql)), PlanningContext(database="db"),
     )
     binding, = plan.stream_functions
     assert binding.name == StreamName("db", "s")
-    assert sql[binding.start:binding.end] == f"NOVA_STREAM_HAS_DATA({argument})"
+    assert sql[binding.start:binding.end] == f"SYSTEM$STREAM_HAS_DATA({argument})"
+
+
+async def test_the_removed_nova_spelling_is_an_ordinary_function():
+    """The Nova-prefixed STREAM_HAS_DATA was removed without an alias: it binds no stream."""
+    sql = "SELECT NOVA_STREAM_HAS_DATA('db.s')"  # rebrand-r1: keep
+    plan = await SQLPlanner().plan(
+        ast_builders.build(parse_statement(sql)), PlanningContext(database="db"),
+    )
+    assert plan.stream_functions == ()
 
 
 @pytest.mark.parametrize("argument", ["col", "'db.s', 'db.t'", "'db.other.s'", "''", ""])
 async def test_has_data_rejects_unbindable_arguments(argument):
-    sql = f"SELECT NOVA_STREAM_HAS_DATA({argument})"
+    sql = f"SELECT SYSTEM$STREAM_HAS_DATA({argument})"
     with pytest.raises(SQLFrontendError):
         await SQLPlanner().plan(
             ast_builders.build(parse_statement(sql)), PlanningContext(database="db"),

@@ -11,11 +11,15 @@ publish.workspace = true
 autotests = false
 
 [dependencies]
+chrono = { workspace = true }
+# The Ready action checks a session time zone name as sessions do.
+chrono-tz = { workspace = true }
 iceberg = { workspace = true }
 iceberg-catalog-rest = { workspace = true }
 nova-iceberg = { path = "../nova-iceberg" }
 nova-iceberg-write = { path = "../nova-iceberg-write" }
 nova-policy = { path = "../nova-policy" }
+nova-spark-connect = { path = "../nova-spark-connect" }
 nova-sql = { path = "../nova-sql" }
 arrow = { workspace = true }
 datafusion = { workspace = true }
@@ -47,6 +51,7 @@ path = "src/main.rs"
 
 [dev-dependencies]
 nova-testkit = { path = "../nova-testkit" }
+tonic-types = { workspace = true }
 
 [lints]
 workspace = true

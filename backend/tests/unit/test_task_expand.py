@@ -1008,6 +1008,39 @@ class TestPythonRunner:
                 _py_task("print x"), _manual(py_env), "alice", _Executor(), provider=py_env.sandbox
             )
 
+    async def test_on_the_gateway_engine_the_run_trusts_the_proxys_ca(
+        self, py_env, monkeypatch, tmp_path
+    ):
+        from tests.unit.test_proxy_engine_login import _certificate
+
+        class Gateway:
+            name = "nova"
+
+        cert, _key = _certificate(tmp_path)
+        monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: Gateway())
+        monkeypatch.setattr(settings, "PROXY_TLS_CERT_FILE", cert)
+        await python_task.run_python_task(
+            _py_task("print x"), _manual(py_env), "alice", _Executor(), provider=py_env.sandbox
+        )
+        credential = json.loads(next(iter(py_env.sandbox.files.values())))
+        with open(cert, encoding="ascii") as handle:
+            assert credential["tls_ca"] == handle.read()
+
+    async def test_without_a_readable_ca_the_run_fails_before_a_token(
+        self, py_env, monkeypatch, tmp_path
+    ):
+        class Gateway:
+            name = "nova"
+
+        monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: Gateway())
+        monkeypatch.setattr(settings, "PROXY_TLS_CERT_FILE", str(tmp_path / "missing.crt"))
+        with pytest.raises(NodeExecutionError, match="cannot reach data on this deployment"):
+            await python_task.run_python_task(
+                _py_task("print x"), _manual(py_env), "alice", _Executor(), provider=py_env.sandbox
+            )
+        assert py_env.sandbox.files == {}
+        assert not await py_env.redis.keys(f"{data_tokens.TASK.token_prefix}*")
+
     async def test_timeout_interrupts(self, py_env, monkeypatch):
         monkeypatch.setattr(settings, "TASK_PYTHON_TIMEOUT_SECONDS", 0)
         monkeypatch.setattr(python_task, "HEARTBEAT_SECONDS", 0.01)

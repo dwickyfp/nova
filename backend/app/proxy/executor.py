@@ -37,10 +37,7 @@ from typing import Protocol
 from app.common.sql_guard import redact_sql_credentials, strip_sql_comments
 from app.core import metadata_scope
 from app.core.config import settings
-from app.modules.access_control.role_activation import (
-    RoleActivationError,
-    role_activation_service,
-)
+from app.modules.access_control.role_activation import RoleActivationError
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.assistant.tools.policy import is_allowed_statement
 from app.modules.query.admission import (
@@ -49,8 +46,9 @@ from app.modules.query.admission import (
     audit_refusal,
     query_admission,
 )
-from app.modules.query.repository import QueryResult
+from app.modules.query.repository import QueryResult, _runs_its_own_statements
 from app.modules.query.service import query_service
+from app.proxy import system_variables
 from app.proxy.notebook_metadata import (
     COLUMN_FIELDS,
     MAX_DESCRIBED_TABLES,
@@ -83,6 +81,7 @@ from app.proxy.session import (
     HIDDEN_DATABASES,
     PreparedSQL,
     SessionState,
+    activate_client_role,
     bind_placeholders,
     external_catalog,
     handle_set_statement,
@@ -363,7 +362,7 @@ def _visible_database(row: list) -> bool:
 def _row_limit_error(limit: int) -> WireResult:
     return WireResult(
         error=(
-            f"Result set exceeds the Nova MySQL proxy limit of {limit} rows; "
+            f"Result set exceeds the LakeSpace MySQL proxy limit of {limit} rows; "
             "add a LIMIT clause or raise PROXY_MAX_ROWS"
         ),
         error_code=1235,
@@ -603,6 +602,11 @@ class ProxyQueryExecutor:
         if read_only is not None:
             return await self._emit(sink, read_only, more)
 
+        if _runs_its_own_statements(connection):
+            answered = self._system_variables(statement)
+            if answered is not None:
+                return await self._emit(sink, answered, more)
+
         if _TASK_STATEMENT.match(strip_sql_comments(statement)):
             return await self._emit(
                 sink, WireResult(error=TASKS_ELSEWHERE, error_code=1235), more
@@ -669,6 +673,30 @@ class ProxyQueryExecutor:
             session_id=session_id,
             catalog_switch=is_catalog_switch(statement),
             hide_databases=is_show_databases(statement),
+        )
+
+    @staticmethod
+    def _system_variables(statement: str) -> WireResult | None:
+        """A client's system-variable read or no-op setting, answered here.
+
+        Only on the gateway engine, which has no MySQL system variables (see
+        ``system_variables``); ``None`` sends the statement on.
+        """
+        if system_variables.unchanged_setting(statement):
+            return WireResult()
+        try:
+            selected = system_variables.select(statement)
+        except system_variables.UnknownVariable as exc:
+            return WireResult(error=str(exc), error_code=1193)
+        if selected is None:
+            return None
+        names, row = selected
+        return WireResult(
+            columns=[
+                _column_definition(name, [value])
+                for name, value in zip(names, row, strict=True)
+            ],
+            rows=[list(row)],
         )
 
     async def _notebook_statement(
@@ -1104,8 +1132,21 @@ class ProxyQueryExecutor:
         target = self._session.default_role if requested.upper() == "DEFAULT" else requested
         if not target:
             return WireResult(error="No explicit default role is configured", error_code=1045)
+        if _runs_its_own_statements(connection):
+            # A gateway session is signed in with one role for its life.
+            try:
+                await connection.activate_role(target)
+            except RoleActivationError:
+                return WireResult(
+                    error=(
+                        "This connection's role is chosen when it connects; "
+                        "reconnect requesting the role you need"
+                    ),
+                    error_code=1235,
+                )
+            return WireResult(ok_affected=0)
         try:
-            active, assignments = await role_activation_service.activate(
+            active, assignments = await activate_client_role(
                 connection,
                 principal=username,
                 requested_role=target,
@@ -1175,7 +1216,7 @@ class ProxyQueryExecutor:
         if row_limit is not None and result.truncated:
             return WireResult(
                 error=(
-                    f"Result set exceeds the Nova MySQL proxy limit of {row_limit} rows; "
+                    f"Result set exceeds the LakeSpace MySQL proxy limit of {row_limit} rows; "
                     "add a LIMIT clause or raise PROXY_MAX_ROWS"
                 ),
                 error_code=1235,

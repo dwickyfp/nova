@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from app.core.security import session_can_connect
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome
 
@@ -37,7 +38,7 @@ class ListSemanticViewsTool:
         from app.modules.agents.tools.semantic_query import readable_view_summaries
 
         user = getattr(context, "user", None) or {}
-        if not user.get("username") or not user.get("encrypted_password"):
+        if not user.get("username") or not session_can_connect(user.get("encrypted_password")):
             return ToolOutcome(
                 ok=False, summary="", error="Sign in again to list Semantic Views.",
                 error_class="AUTHORIZATION",

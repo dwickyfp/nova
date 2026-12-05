@@ -566,6 +566,7 @@ class MLEngineService:
         tenant: str = "default",
         security_context_version: int = 1,
         session_id: str | None = None,
+        schema_name: str | None = None,
     ) -> dict[str, Any]:
         """Train and register a model, on the worker when that is configured.
 
@@ -575,7 +576,19 @@ class MLEngineService:
 
         Columns named by the statement are checked against the training query
         first, so a misnamed one is refused before a job or model record exists.
+        On the gateway engine the caller's role must first hold ``CREATE MODEL``
+        on the schema the model is created in (``schema_name``, or the
+        session's current one in ``database_name``).
         """
+        if not as_system:
+            await self._authorize_create_model(
+                username=username,
+                role=role,
+                session_id=session_id,
+                security_context_version=security_context_version,
+                database=database_name,
+                schema=schema_name,
+            )
         if username is not None and password is not None and not as_system:
             await self._check_named_columns(
                 training_sql,
@@ -654,6 +667,40 @@ class MLEngineService:
             tenant=tenant,
             security_context_version=security_context_version,
         )
+
+    async def _authorize_create_model(
+        self,
+        *,
+        username: str | None,
+        role: str | None,
+        session_id: str | None,
+        security_context_version: int,
+        database: str | None,
+        schema: str | None,
+    ) -> None:
+        """On the gateway engine, ask its policy engine whether the caller may
+        create this model: ``CREATE MODEL`` on the schema, granted or through
+        the schema's ownership. The gateway audits the answer; a refusal
+        raises ``StarRocksError`` with ``LAKESPACE_PERMISSION_DENIED`` before any
+        data is read or any job or model record exists. StarRocks has no
+        model privilege; there nothing is asked.
+        """
+        from app.sql_frontend.engine import current_engine
+        from app.sql_frontend.engine.nova import NovaSession
+
+        engine = current_engine()
+        if not engine.signs_in_by_identity:
+            return
+        if not username or not role:
+            raise ValueError("Training requires caller credentials")
+        identity = SecurityContext(
+            username, role, session_id=session_id,
+            security_context_version=security_context_version,
+        )
+        async with engine.connect_as_caller(username, "", identity=identity) as session:
+            if not isinstance(session, NovaSession):
+                raise ValueError("Training requires the caller's gateway session")
+            await session.authorize_create_model(database, schema)
 
     async def _training_columns(
         self, training_sql: str, security: MLSecurityContext

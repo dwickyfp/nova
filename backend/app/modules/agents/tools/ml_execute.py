@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.security import decrypt_password
+from app.core.security import session_can_connect, session_password
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome, report_tool_progress
 from app.modules.assistant.tools.redaction import redact_rows
@@ -94,15 +94,15 @@ class MLExecuteTool:
         arguments = invocation.arguments
         user = getattr(context, "user", None) or {}
         username = user.get("username")
-        encrypted_password = user.get("encrypted_password")
-        if not username or not encrypted_password:
+        encrypted_password = str(user.get("encrypted_password") or "")
+        if not username or not session_can_connect(encrypted_password):
             return ToolOutcome(
                 ok=False,
                 summary="",
                 error="No user connection is available for this ML execution.",
             )
         try:
-            password = decrypt_password(encrypted_password)
+            password = session_password(encrypted_password)
         except (TypeError, ValueError, KeyError) as exc:
             return ToolOutcome(
                 ok=False, summary="", error=f"User connection is unavailable: {type(exc).__name__}"

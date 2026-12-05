@@ -94,7 +94,7 @@ def explain_client(monkeypatch):
     monkeypatch.setattr(query_service, "_repo", engine)
     monkeypatch.setattr(query_service, "_resolve_stage_refs", fake_configs)
     monkeypatch.setattr(query_service, "_detect_csv_params", fake_csv_params)
-    monkeypatch.setattr(service_module, "decrypt_password", lambda value: "pw")
+    monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
 
     async def fake_current_user():
         return {

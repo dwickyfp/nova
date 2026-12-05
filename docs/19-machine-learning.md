@@ -22,7 +22,7 @@ architecture, budgets, artifact lifecycle, caching, and operations.
 ### Train a persistent model
 
 `CREATE ML_MODEL` is Nova SQL and must be submitted through the SQL Workspace,
-Query API, or Nova MySQL proxy rather than directly to StarRocks port `9030`.
+Query API, or LakeSpace MySQL proxy rather than directly to StarRocks port `9030`.
 
 ```sql
 CREATE ML_MODEL churn_model
@@ -103,7 +103,7 @@ FROM analytics.active_customers;
 ```
 
 Nova reads feature rows in bounded batches and invokes the model vectorially.
-The SQL Workspace, Query API, and Nova MySQL proxy do not use the legacy scalar
+The SQL Workspace, Query API, and LakeSpace MySQL proxy do not use the legacy scalar
 HTTP UDF.
 
 ### Run an ephemeral analysis

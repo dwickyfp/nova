@@ -223,7 +223,7 @@ class TestExplainFailsClosedAndRedacted:
             ),
         )
         monkeypatch.setattr(service_module, "write_audit_log", fake_write_audit_log)
-        monkeypatch.setattr(service_module, "decrypt_password", lambda value: "pw")
+        monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
 
         async def allowed_stage(*args, **kwargs):
             return None

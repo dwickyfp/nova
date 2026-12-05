@@ -22,6 +22,7 @@ mod intent_pg;
 mod maintenance;
 mod manifests;
 mod merge;
+mod migrations;
 mod orphans;
 mod policy;
 mod reader_pins;

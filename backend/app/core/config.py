@@ -126,6 +126,17 @@ class Settings(BaseSettings):
     #: deployment. Set it when the proxy is reached through a different
     #: hostname/load balancer than the web UI.
     PROXY_PUBLIC_HOST: str = ""
+    #: The proxy's TLS certificate chain and private key (PEM files). Required
+    #: when ``NOVA_ENGINE`` is ``nova``: clients then sign in with
+    #: ``caching_sha2_password`` over TLS only, and the proxy does not start
+    #: without them. Unused on StarRocks.
+    PROXY_TLS_CERT_FILE: str = ""
+    PROXY_TLS_KEY_FILE: str = ""
+    #: The CA certificate (PEM file) notebook and task sandboxes verify the
+    #: proxy against on the gateway engine. Empty: the proxy's own certificate,
+    #: which is then self-signed and must be marked as a CA (basicConstraints
+    #: CA:TRUE). The process that starts sandboxes reads it.
+    PROXY_TLS_CA_FILE: str = ""
 
     # --- SQL execution load ---
     #: Statements at least this long are parsed on a worker thread so one large
@@ -271,6 +282,21 @@ class Settings(BaseSettings):
     #: sessions; StarRocks is the engine until the W5 cutover.
     NOVA_ASSERTION_SIGNING_KEY: SecretStr = SecretStr("")
     NOVA_ASSERTION_KEY_ID: str = ""
+    #: The engine this deployment runs governed SQL on (``current_engine()``).
+    #: ``starrocks`` until the W5 cutover. ``nova`` runs caller sessions on the
+    #: Rust gateway (docs/architecture/production-refactor/
+    #: ENGINE_PORT_CUTOVER_AUDIT.md lists which paths serve it) and needs the
+    #: gateway location and the assertion key above; a process refuses to
+    #: start without them.
+    NOVA_ENGINE: Literal["starrocks", "nova"] = "starrocks"
+    #: The gateway's Flight SQL endpoint on the internal network:
+    #: ``grpc+tls://host:port``. Plain ``grpc://`` is accepted for a loopback
+    #: host only.
+    LAKESPACE_GATEWAY_LOCATION: str = ""
+    #: PEM file with the CA certificates the gateway's TLS certificate chains
+    #: to. Empty uses the system's trusted roots.
+    LAKESPACE_GATEWAY_TLS_ROOT_CERTS: str = ""
+    LAKESPACE_GATEWAY_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0, le=600)
 
     # --- Centralized authorization (Apache Ranger) ---
     # Ranger is always on: every session activates exactly one named role and

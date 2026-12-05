@@ -9,9 +9,8 @@
 //!   NULL part matches nothing: its source row is "not matched" (inserted if
 //!   the statement inserts) and its target row is untouched.
 //! - A target row matched by more than one source row is a cardinality
-//!   violation ([`MERGE_CARDINALITY`]) when the statement has a WHEN MATCHED
-//!   clause; the transaction is aborted and nothing is committed. Duplicate
-//!   source keys that match no target row are inserted as they are.
+//!   violation ([`MERGE_CARDINALITY`]); the transaction is aborted. Duplicate
+//!   source keys that match no target row are each inserted.
 //! - A source row that matches several target rows updates (or deletes) each
 //!   of them.
 //! - Without a WHEN MATCHED clause, matched target rows are not rewritten.
@@ -23,17 +22,20 @@ use std::sync::{Arc, Mutex};
 
 use datafusion::arrow::array::{Array, ArrayRef, BooleanArray, UInt32Array};
 use datafusion::arrow::compute::{cast, concat_batches, take_record_batch};
-use datafusion::arrow::datatypes::DataType;
+use datafusion::arrow::datatypes::{DataType, SchemaRef};
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::arrow::row::{OwnedRow, RowConverter, Rows, SortField};
 use iceberg::{Error, ErrorKind, Result};
 
 use crate::actions::{Dml, RowPredicate, RowUpdate, run_dml};
 use crate::files::{self, err};
+use crate::producer::WriteBase;
 use crate::txn::{CommitReport, Coordinator, parse_ident};
 
 /// Marker: a target row matched more than one source row.
 pub const MERGE_CARDINALITY: &str = "NOVA_MERGE_CARDINALITY_VIOLATION";
+/// An interrupted MERGE can still commit. Its message carries the original transaction ID.
+pub use crate::txn::OUTCOME_UNKNOWN;
 
 /// Builds the new version of matched target rows from them and their source
 /// rows (aligned row by row). Returns the target rows' columns.
@@ -49,7 +51,8 @@ pub struct Merge {
     pub on: Vec<String>,
     pub source: Vec<RecordBatch>,
     pub when_matched: Option<WhenMatched>,
-    /// `WHEN NOT MATCHED THEN INSERT` (the source row as it is).
+    /// `WHEN NOT MATCHED THEN INSERT`: the source row's columns named for
+    /// the target's, cast to its types. Other source columns are not written.
     pub insert_not_matched: bool,
     pub merge_on_read: bool,
 }
@@ -70,6 +73,21 @@ pub fn set_from_source(columns: &[&str]) -> MergeUpdate {
         }
         RecordBatch::try_new(schema, cols).map_err(err)
     })
+}
+
+/// `rows`' columns named for `target`'s, in its order and types.
+fn as_target_rows(rows: &RecordBatch, target: &SchemaRef) -> Result<RecordBatch> {
+    let columns = target
+        .fields()
+        .iter()
+        .map(|f| {
+            let c = rows
+                .column_by_name(f.name())
+                .ok_or_else(|| err(format!("source has no column '{}'", f.name())))?;
+            cast(c, f.data_type()).map_err(err)
+        })
+        .collect::<Result<Vec<ArrayRef>>>()?;
+    RecordBatch::try_new(target.clone(), columns).map_err(err)
 }
 
 struct Keys {
@@ -104,8 +122,13 @@ struct State {
     source: RecordBatch,
     /// Source row indices per non-null key.
     index: HashMap<OwnedRow, Vec<u32>>,
-    matched: Mutex<HashSet<u32>>,
-    check_cardinality: bool,
+    matched: Mutex<Matches>,
+}
+
+#[derive(Default)]
+struct Matches {
+    source_indices: HashSet<u32>,
+    changed_targets: u64,
 }
 
 impl State {
@@ -124,8 +147,51 @@ impl State {
     }
 }
 
+/// Records a client statement's association with the OPEN intent, before
+/// the coordinator can persist a recoverable change or dispatch a commit.
+#[async_trait::async_trait]
+pub trait BeforeMergeCommit: Send + Sync {
+    async fn record(&self, writer: &Coordinator, txn_id: &str) -> Result<()>;
+    /// The next durable write records a sendable attempt. Until then recovery
+    /// sees OPEN, which cannot publish files.
+    fn dispatching(&self, txn_id: &str);
+}
+
 /// Runs `m` against `table` as one transaction.
 pub async fn merge(c: &Coordinator, table: &str, m: Merge) -> Result<CommitReport> {
+    let (report, _) = merge_with_base(c, table, None, m, None).await?;
+    Ok(report)
+}
+
+/// Runs a MERGE whose target was bound by the caller. Returns the committed
+/// transaction and the total number of inserted, updated and deleted rows.
+pub async fn merge_at(
+    c: &Coordinator,
+    table: &str,
+    base: WriteBase,
+    m: Merge,
+) -> Result<(CommitReport, u64)> {
+    merge_with_base(c, table, Some(base), m, None).await
+}
+
+/// A pinned MERGE associated with its client query before commit.
+pub async fn merge_recorded(
+    c: &Coordinator,
+    table: &str,
+    base: WriteBase,
+    m: Merge,
+    observer: Arc<dyn BeforeMergeCommit>,
+) -> Result<(CommitReport, u64)> {
+    merge_with_base(c, table, Some(base), m, Some(observer)).await
+}
+
+async fn merge_with_base(
+    c: &Coordinator,
+    table: &str,
+    base: Option<WriteBase>,
+    m: Merge,
+    observer: Option<Arc<dyn BeforeMergeCommit>>,
+) -> Result<(CommitReport, u64)> {
     if m.when_matched.is_none() && !m.insert_not_matched {
         return Err(Error::new(
             ErrorKind::DataInvalid,
@@ -141,6 +207,13 @@ pub async fn merge(c: &Coordinator, table: &str, m: Merge) -> Result<CommitRepor
     // Key types come from the target table, so source keys compare as the
     // target's values.
     let t = c.load(&parse_ident(table)?).await?;
+    let base = match base {
+        Some(bound) => {
+            bound.verify(&t)?;
+            bound
+        }
+        None => WriteBase::from_table(&t),
+    };
     let target_schema = files::arrow_schema(t.metadata().current_schema())?;
     let types =
         m.on.iter()
@@ -174,8 +247,7 @@ pub async fn merge(c: &Coordinator, table: &str, m: Merge) -> Result<CommitRepor
         keys,
         source,
         index,
-        matched: Mutex::new(HashSet::new()),
-        check_cardinality: rewrite,
+        matched: Mutex::default(),
     });
 
     // Matched target rows are selected for rewriting only when the
@@ -189,10 +261,11 @@ pub async fn merge(c: &Coordinator, table: &str, m: Merge) -> Result<CommitRepor
             for i in 0..b.num_rows() {
                 match state.lookup(&rows, &valid, i) {
                     Some(src) => {
-                        if state.check_cardinality && src.len() > 1 {
+                        if src.len() > 1 {
                             return Err(State::violation(src.len()));
                         }
-                        matched.extend(src.iter().copied());
+                        matched.source_indices.insert(src[0]);
+                        matched.changed_targets += u64::from(rewrite);
                         mask.push(rewrite);
                     }
                     None => mask.push(false),
@@ -226,11 +299,10 @@ pub async fn merge(c: &Coordinator, table: &str, m: Merge) -> Result<CommitRepor
         Some(Box::new(move || {
             let matched = state.matched.lock().unwrap();
             let idx: Vec<u32> = (0..state.source.num_rows() as u32)
-                .filter(|i| !matched.contains(i))
+                .filter(|i| !matched.source_indices.contains(i))
                 .collect();
-            Ok(vec![
-                take_record_batch(&state.source, &UInt32Array::from(idx)).map_err(err)?,
-            ])
+            let rows = take_record_batch(&state.source, &UInt32Array::from(idx)).map_err(err)?;
+            Ok(vec![as_target_rows(&rows, &target_schema)?])
         }))
     } else {
         None
@@ -240,16 +312,26 @@ pub async fn merge(c: &Coordinator, table: &str, m: Merge) -> Result<CommitRepor
     } else {
         "merge-cow"
     };
-    run_dml(
+    let report = run_dml(
         c,
         table,
         Dml {
             op,
             pred,
             update,
+            rewrite: None,
             after,
+            write_base: Some(base),
+            observer,
         },
         m.merge_on_read,
     )
-    .await
+    .await?;
+    let matched = state.matched.lock().unwrap();
+    let inserted = if m.insert_not_matched {
+        state.source.num_rows() - matched.source_indices.len()
+    } else {
+        0
+    };
+    Ok((report, matched.changed_targets + inserted as u64))
 }

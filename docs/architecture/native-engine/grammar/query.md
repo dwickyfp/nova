@@ -70,11 +70,11 @@ from_item    ::= table_ref
                | from_item NATURAL join_type JOIN from_item          -- rejected, see below
                | from_item ASOF JOIN from_item
                    MATCH_CONDITION '(' expr asof_op expr ')'
-                   ( ON expr | USING '(' list(column_name) ')' )          -- [P2]
+                   [ ON expr | USING '(' list(column_name) ')' ]          -- [v1, single node]
                | from_item ',' LATERAL flatten_call [ alias ]            -- [v1]
                | from_item ',' LATERAL '(' query ')' alias              -- [v1]
-               | from_item pivot_clause                                  -- [P2]
-               | from_item unpivot_clause                                -- [P2]
+               | from_item pivot_clause                                  -- [v1]
+               | from_item unpivot_clause                                -- [v1]
 join_type    ::= [ INNER ] | LEFT [ OUTER ] | RIGHT [ OUTER ] | FULL [ OUTER ]
 join_condition ::= ON expr | USING '(' list(column_name) ')'
 asof_op      ::= '>=' | '>' | '<=' | '<'
@@ -91,12 +91,25 @@ table_function_call ::= identifier '(' [ list(named_arg) ] ')'
 named_arg    ::= identifier '=>' expr
 ```
 
-- `NATURAL JOIN` is rejected (`NOVA_FEATURE_UNSUPPORTED`, hint: use `USING`):
+- `NATURAL JOIN` is rejected (`LAKESPACE_FEATURE_UNSUPPORTED`, hint: use `USING`):
   it changes meaning silently when a column is added.
 - `INNER` is the default join type; writing `INNER JOIN` or `JOIN` is the same
   join, because the keyword is optional, not a second spelling.
 - Table functions use named arguments only. Positional arguments to a table
   function are an error.
+
+An `ASOF JOIN` returns one row for every left row. `MATCH_CONDITION` compares
+a left expression with a right expression. For `>=` or `>`, the match is
+the greatest qualifying right value. For `<=` or `<`, it is the smallest.
+An optional `ON` groups rows by equality keys joined with `AND`. `USING`
+groups by same-named keys. A NULL key or match value cannot match.
+Unmatched left rows receive NULLs for right columns. When right rows tie
+on the keys and match value, any one of them can supply the result.
+
+Both inputs use the active role's filtered and masked rows. The single-node
+operator charges its retained right input to the session memory pool and
+releases it when the stream ends or is cancelled. Distributed sessions
+reject the query with `LAKESPACE_FEATURE_UNSUPPORTED` before submission.
 
 ### 2.1 Time travel and change queries
 
@@ -108,26 +121,53 @@ point          ::= SNAPSHOT '=>' integer_literal
                  | QUERY '=>' string_literal                       -- a Nova query ID
 
 changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
-                   AT '(' point ')' [ END '(' point ')' ]          -- [v1.x]
+                   AT '(' point ')' [ END '(' point ')' ]          -- [v1]
 ```
 
 - `AT` reads the table as of the snapshot current at that point. `BEFORE`
   reads the snapshot immediately before it. `QUERY` resolves to the snapshot
   a past Nova query read or wrote.
 - A `TIMESTAMP` point must be a `TIMESTAMPTZ` value. A wall-clock
-  `TIMESTAMP` is `NOVA_TYPE_MISMATCH` with the hint
+  `TIMESTAMP` is `LAKESPACE_TYPE_MISMATCH` with the hint
   `write TIMESTAMPTZ '... +07:00'`. A point outside retention is
-  `NOVA_SNAPSHOT_EXPIRED`; Nova never substitutes the nearest newer snapshot.
+  `LAKESPACE_SNAPSHOT_EXPIRED`; Nova never substitutes the nearest newer snapshot.
 - `CHANGES` returns the row-level changes between two snapshots, with the
   same metadata columns as a stream ([pipelines.md](pipelines.md)). `END`
   defaults to the current snapshot.
+- What the engine serves today: the changes of the commits after the
+  snapshot current at `AT` through the one current at `END`, read from the
+  table's change records as a stream reads them. An update is a `DELETE`
+  and an `INSERT` with `nova$is_update`; `APPEND_ONLY` returns plain
+  inserts alone. The role's row filter and masks apply to every event, and
+  a role that cannot read the table is refused before its history is
+  read. The table must track its changes (a stream on it turns tracking
+  on): an untracked table, or a range over commits made before tracking
+  began, is `LAKESPACE_FEATURE_UNSUPPORTED` rather than a partial answer. A
+  point the table no longer holds is `LAKESPACE_SNAPSHOT_EXPIRED`, an `END`
+  before `AT` is `LAKESPACE_SYNTAX_ERROR`, and `AT (QUERY => ...)` is
+  `LAKESPACE_FEATURE_UNSUPPORTED`. Published dynamic tables have no change
+  history to read. The events are held in memory like a stream's.
 - The admission validator admits only these points
   ([ADR-002 §6](../ADR-002-nova-sql-dialect.md#6-implementation-design)).
   The planner reads each `AT`/`BEFORE` table from the table format's history
   and applies the role's policies to it as to the current table. A role
-  that cannot read the table is refused before its history is read. `QUERY =>`
-  and `CHANGES` are `NOVA_FEATURE_UNSUPPORTED` until the query log and
-  change reader exist.
+  that cannot read the table is refused before query history lookup.
+- A published dynamic table exposes its current authorized publication. Historical
+  reads, including `QUERY` points, return `LAKESPACE_FEATURE_UNSUPPORTED` after
+  the gateway verifies the reader’s current publication access.
+- With gateway query records, `QUERY` accepts a successful statement's ID.
+  A user can reference their own queries. The active `accountadmin` role can
+  reference another user's queries, subject to its own table policies.
+  `AT` uses the recorded Iceberg read snapshot or committed INSERT target
+  snapshot. `BEFORE` uses that snapshot's retained parent. Receipts use the
+  Iceberg table UUID, including for tables read by a dynamic PIVOT value
+  query. Restoring a dropped table under another name keeps its receipts.
+  A replacement table gets its own UUID and query history.
+  A hidden, missing or unfinished query returns `LAKESPACE_OBJECT_NOT_FOUND`.
+  A visible query without a retained snapshot for that table returns
+  `LAKESPACE_SNAPSHOT_EXPIRED`. Multiple read snapshots for the same table
+  return `LAKESPACE_AMBIGUOUS_NAME`. Query records predating migration 0023
+  contain no snapshots.
 
 ### 2.2 Sampling `[v1]`
 
@@ -156,7 +196,7 @@ output columns are `seq BIGINT`, `key VARCHAR`, `path VARCHAR`,
 empty or NULL input produces one row of NULLs. It is used as
 `, LATERAL FLATTEN(...)` or `TABLE(FLATTEN(...))`.
 
-### 2.4 Pivot and unpivot `[P2]`
+### 2.4 Pivot and unpivot `[v1]`
 
 ```ebnf
 pivot_clause   ::= PIVOT '(' aggregate_call FOR column_name IN '(' pivot_values ')' ')'
@@ -164,7 +204,7 @@ pivot_clause   ::= PIVOT '(' aggregate_call FOR column_name IN '(' pivot_values 
 pivot_values   ::= list(expr [ AS identifier ])
                  | ANY [ ORDER BY list(expr [ ASC | DESC ]) ]
                  | query
-unpivot_clause ::= UNPIVOT [ INCLUDE NULLS ]
+unpivot_clause ::= UNPIVOT [ INCLUDE NULLS | EXCLUDE NULLS ]
                    '(' identifier FOR identifier IN '(' list(column_name [ AS identifier ]) ')' ')'
                    [ alias ]
 ```
@@ -172,6 +212,28 @@ unpivot_clause ::= UNPIVOT [ INCLUDE NULLS ]
 `ANY` and subquery value lists fix the output columns at bind time on the
 snapshot being read. If the values change later, a stored view over the pivot
 is invalidated instead of changing shape.
+
+- `PIVOT` takes one aggregate call and one pivot column of its input. The
+  output is the input's other columns, those the aggregate does not read,
+  which group the rows, then one column per value: the aggregate over the
+  rows whose pivot column equals the value, `NULL` (or `0` for `COUNT`)
+  where none do. A value with an alias names its column; one without is
+  named by its SQL text, so `'JAN'` names the column `'JAN'` and `1` the
+  column `1`. `AS p (c1, c2, ...)` renames the output columns.
+- `ANY` takes every non-`NULL` value of the pivot column, in ascending
+  order or in its `ORDER BY`. A subquery's first and only column gives the
+  values, in its `ORDER BY` or else ascending, without `NULL`s or
+  duplicates. Both read under the active role's row filters and masks, so a
+  value the role cannot see never names a column. They take at most 1000
+  values and cannot read query parameters (`LAKESPACE_FEATURE_UNSUPPORTED`).
+- `UNPIVOT (v FOR k IN (c1 [AS a1], ...))` keeps the input's other
+  columns, then `k`, the column's name or alias as a string, then `v`, its
+  value in the columns' common type. Rows whose value is `NULL` are left
+  out unless `INCLUDE NULLS` is given; `EXCLUDE NULLS` is the default.
+- A column the clause names that its input lacks is `LAKESPACE_COLUMN_NOT_FOUND`;
+  two output columns with one name are `LAKESPACE_AMBIGUOUS_NAME`. More than one
+  aggregate, an expression as the pivot column or an unpivoted column, and
+  `DEFAULT ON NULL` are `LAKESPACE_SYNTAX_ERROR`.
 
 ### 2.5 Window specification `[v1]`
 
@@ -245,7 +307,7 @@ From highest to lowest:
 - `-x::INT` casts `x` first, then negates.
 - Integer `/` integer returns `DECIMAL`, never a truncated integer; the result
   scale follows the arithmetic table in the type contract. Division by zero
-  is `NOVA_DIVISION_BY_ZERO`.
+  is `LAKESPACE_DIVISION_BY_ZERO`.
 - Comparison chains (`a < b < c`) are a syntax error.
 
 ### 3.2 Variant paths `[v1]`

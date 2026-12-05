@@ -69,6 +69,53 @@ pub struct GatewayConfig {
     /// `default` pool; with them, one must be named `default`.
     #[serde(default)]
     pub pools: Vec<PoolConfig>,
+    /// Durable query records (M6-002): every statement is recorded in the
+    /// engine database before it runs, under this gateway's instance name.
+    #[serde(default)]
+    pub coordinator: Option<CoordinatorConfig>,
+    /// On SIGTERM, how long running statements get to finish before the
+    /// rest are cancelled (0 to 3600).
+    #[serde(default = "default_drain_secs")]
+    pub drain_secs: u64,
+}
+
+fn default_drain_secs() -> u64 {
+    30
+}
+
+/// Where and as what the gateway records its statements.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorConfig {
+    /// libpq `key=value` settings for the engine database's application
+    /// login. Never printed.
+    pub db: String,
+    /// This gateway's instance name (one host slot): lowercase letters,
+    /// digits, `_` and `-`. A start fences every live instance of it.
+    pub name: String,
+    /// How often the instance renews its heartbeat and checks it still
+    /// holds its name (1 to 60).
+    #[serde(default = "default_heartbeat_secs")]
+    pub heartbeat_secs: u64,
+    /// How long finished records are kept (1 to 3650 days).
+    #[serde(default = "default_retain_days")]
+    pub retain_days: u64,
+}
+
+impl std::fmt::Debug for CoordinatorConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CoordinatorConfig")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+fn default_heartbeat_secs() -> u64 {
+    5
+}
+
+fn default_retain_days() -> u64 {
+    7
 }
 
 /// A workload pool: how many statements of its users run at once, how many
@@ -258,16 +305,27 @@ pub struct RoleConfig {
 
 /// A DDL privilege: `create` on a catalog database (`database`, for
 /// CREATE SCHEMA) or on a schema (`database.schema`), `drop` or
-/// `ownership` on a schema or a table (`database.schema.table`), or
-/// `alter`, `insert` or `delete` on a table (`INSERT` needs `insert`, and
+/// `ownership` on a schema or a table (`database.schema.table`), `create
+/// model` on a schema the gateway serves (of a catalog database, or holding
+/// a configured table), or
+/// `alter`, `insert`, `update` or `delete` on a table (`INSERT` needs `insert`, and
 /// `INSERT OVERWRITE` also `delete`). Table
 /// maintenance needs `alter`, and `ownership` when destructive; `OPERATE`
 /// is not grantable on a table.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrivilegeConfig {
+    /// Task grants have their own namespace in the policy.
+    pub kind: Option<PrivilegeKind>,
     pub privilege: String,
     pub on: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrivilegeKind {
+    Task,
+    DynamicTable,
 }
 
 /// Read access to one table, with its policies as SQL expressions over the
@@ -390,6 +448,20 @@ impl GatewayConfig {
                 ));
             }
         }
+        if self.drain_secs > 3600 {
+            return Err("drain_secs must be at most 3600".into());
+        }
+        if let Some(c) = &self.coordinator
+            && (!crate::queries::valid_name(&c.name)
+                || !(1..=60).contains(&c.heartbeat_secs)
+                || !(1..=3650).contains(&c.retain_days))
+        {
+            return Err(
+                "coordinator: name must be lowercase letters, digits, _ and - (at most 64), \
+                 heartbeat_secs 1 to 60 and retain_days 1 to 3650"
+                    .into(),
+            );
+        }
         if let Some(store) = &self.policy_store {
             if uuid::Uuid::parse_str(store.epoch.trim()).is_err()
                 || !(5..=86_400).contains(&store.reconcile_secs)
@@ -473,17 +545,38 @@ impl GatewayConfig {
                     p.on.split('.')
                         .next()
                         .is_some_and(|d| databases.contains(d));
-                let fits = match p.privilege.as_str() {
-                    "create" => (parts == 1 || parts == 2) && in_database,
-                    "drop" | "ownership" => {
-                        (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))
-                    }
-                    "alter" | "insert" | "delete" => parts == 3 && known_table(&p.on),
-                    _ => {
-                        return Err(format!(
-                            "role {}: privilege {} is not create, alter, drop, ownership, insert or delete",
-                            r.name, p.privilege
-                        ));
+                let fits = if p.kind.is_some() {
+                    (matches!(p.privilege.as_str(), "operate" | "monitor" | "ownership")
+                        || (p.kind == Some(PrivilegeKind::DynamicTable) && p.privilege == "select"))
+                        && parts == 3
+                        && in_database
+                } else {
+                    match p.privilege.as_str() {
+                        "create task" | "create dynamic table" => parts == 2 && in_database,
+                        // A model is stored by the Nova app, not in the
+                        // catalog: its schema is one the gateway serves.
+                        "create model" => {
+                            parts == 2
+                                && (in_database
+                                    || tables.iter().any(|t| {
+                                        t.rsplit_once('.').is_some_and(|(s, _)| s == p.on)
+                                    }))
+                        }
+                        "create" => (parts == 1 || parts == 2) && in_database,
+                        "drop" | "ownership" => {
+                            (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))
+                        }
+                        "alter" | "insert" | "update" | "delete" => {
+                            parts == 3 && known_table(&p.on)
+                        }
+                        _ => {
+                            return Err(format!(
+                                "role {}: privilege {} is not create, create task, create \
+                                 dynamic table, create model, alter, drop, ownership, insert, \
+                                 update or delete",
+                                r.name, p.privilege
+                            ));
+                        }
                     }
                 };
                 if !fits || p.on.split('.').any(str::is_empty) {
@@ -608,6 +701,57 @@ mod tests {
                 GatewayConfig::parse(&c.replacen(from, to, 1)).is_err(),
                 "{to}"
             );
+        }
+    }
+
+    /// `create model` is held on a schema the gateway serves: one holding a
+    /// configured table here; a table, a database or an unknown schema is
+    /// refused.
+    #[test]
+    fn create_model_is_held_on_a_served_schema() {
+        let with = |on: &str| {
+            GatewayConfig::parse(&config("127.0.0.1:0", "").replacen(
+                r#""grants": [{"table": "nova.public.t"}]"#,
+                &format!(
+                    r#""grants": [{{"table": "nova.public.t"}}],
+                       "privileges": [{{"privilege": "create model", "on": "{on}"}}]"#
+                ),
+                1,
+            ))
+        };
+        let c = with("nova.public").unwrap();
+        assert_eq!(c.roles[0].privileges[0].privilege, "create model");
+        for bad in ["nova", "nova.public.t", "nova.other", "elsewhere.public"] {
+            let e = with(bad).err().unwrap();
+            assert!(e.contains("not on"), "{bad}: {e}");
+        }
+    }
+
+    /// The coordinator needs a plain instance name and sane intervals; the
+    /// drain is at most an hour.
+    #[test]
+    fn the_coordinator_and_drain_are_checked() {
+        let with = |extra: &str| GatewayConfig::parse(&config("127.0.0.1:0", extra));
+        let c = with("").unwrap();
+        assert_eq!(c.drain_secs, 30);
+        assert!(c.coordinator.is_none());
+        let c =
+            with(r#", "coordinator": {"db": "host=db", "name": "gw-1"}, "drain_secs": 0"#).unwrap();
+        let k = c.coordinator.unwrap();
+        assert_eq!((k.heartbeat_secs, k.retain_days, c.drain_secs), (5, 7, 0));
+        assert!(
+            !format!("{k:?}").contains("host=db"),
+            "settings are never printed"
+        );
+        for bad in [
+            r#", "drain_secs": 3601"#,
+            r#", "coordinator": {"db": "host=db", "name": "GW"}"#,
+            r#", "coordinator": {"db": "host=db", "name": ""}"#,
+            r#", "coordinator": {"db": "host=db", "name": "gw", "heartbeat_secs": 0}"#,
+            r#", "coordinator": {"db": "host=db", "name": "gw", "retain_days": 0}"#,
+            r#", "coordinator": {"db": "host=db", "name": "gw", "replicas": 2}"#,
+        ] {
+            assert!(with(bad).is_err(), "{bad}");
         }
     }
 
@@ -817,7 +961,7 @@ mod tests {
             // `OPERATE` is not grantable on a table (governance.md).
             (
                 maintained.replacen(r#""privilege": "alter""#, r#""privilege": "operate""#, 1),
-                "is not create, alter, drop, ownership, insert or delete",
+                "privilege operate is not create,",
             ),
         ] {
             let e = GatewayConfig::parse(&bad).err().unwrap();

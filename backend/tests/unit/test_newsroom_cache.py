@@ -254,7 +254,7 @@ def sessions(room, monkeypatch):
         return room.warehouse.principals[username].news_enabled
 
     monkeypatch.setattr(newsroom_refresher.session_store, "get", get)
-    monkeypatch.setattr(newsroom_refresher, "decrypt_password", lambda _value: "secret")
+    monkeypatch.setattr(newsroom_refresher, "session_password", lambda _value: "secret")
     monkeypatch.setattr(newsroom_refresher, "is_news_enabled", enabled)
     return live
 

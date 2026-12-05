@@ -57,7 +57,7 @@ def wired(monkeypatch):
     service = QueryService()
     service._repo = repo
     monkeypatch.setattr("app.modules.query.service.write_audit_log", sink)
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda value: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "pw")
     return service, repo, sink
 
 

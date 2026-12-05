@@ -67,8 +67,9 @@ Isi dokumen:
 
 Fase: v1 (gate M0–M3) mencakup statement umum, query, DML, transaksi satu
 tabel, time travel `AT/BEFORE`, tipe tanpa geo, `GRANT/REVOKE` dan maintenance
-(dipindah ke v1 bersama M4-009). v1.x (M5) menambah stream, task, dynamic
-table, pipe, `COPY INTO`, `UNDROP` dan policy. Fase 2: `PIVOT`, `ASOF JOIN`, tag, secure view, `CLONE`,
+(dipindah ke v1 bersama M4-009). SQL task, task graph dan stream dilayani di v1. v1.x (M5) menambah dynamic
+table, pipe, `COPY INTO`, `UNDROP` dan policy. `PIVOT/UNPIVOT` dipindah ke v1
+pada 2026-12-01. `ASOF JOIN` tersedia di v1 untuk eksekusi satu node. Fase 2: tag, secure view, `CLONE`,
 `CREATE OR ALTER`.
 
 Dokumen ini ditulis sendiri. Tidak ada teks dokumentasi Snowflake yang
@@ -113,7 +114,7 @@ The owner accepted every recommendation on 2026-11-30:
 |---|---|---|---|
 | Q1 | Case folding of unquoted identifiers | **Fold to lowercase.** Quoted identifiers are exact and case-sensitive. | Matches NOVA-SQL-002 §2, DataFusion's default identifier normalization (no extra code) and Iceberg catalogs, which store lowercase names. Uppercase folding would need Nova's own folding in the binder and still conflict with Iceberg catalogs. |
 | Q2 | Relation to the reference dialect | **Inspired by it, with no claim of compatibility.** Nova deviates on purpose where the reference is inconsistent. | A compatible subset or a clone would inherit the inconsistencies listed above and carry trademark and documentation risk. Nova's users get a cleaner language; no migration promise is made. |
-| Q3 | Spelling of types and functions | **One spelling for each type, function and keyword. A synonym is an error with a hint naming the canonical spelling** (`NOVA_SYNONYM_NOT_ALLOWED`). | One spelling makes queries, documentation, autocomplete and AI-generated SQL consistent. The hint keeps the cost of a habit from another dialect to one edit. |
+| Q3 | Spelling of types and functions | **One spelling for each type, function and keyword. A synonym is an error with a hint naming the canonical spelling** (`LAKESPACE_SYNONYM_NOT_ALLOWED`). | One spelling makes queries, documentation, autocomplete and AI-generated SQL consistent. The hint keeps the cost of a habit from another dialect to one edit. |
 | Q4 | Transaction rules | **Strict:** DDL inside a transaction is an error, a failed statement aborts the transaction, and a transaction writes one target table. | No implicit commit and no partial commit. Multi-table atomic commit is not in the initial engine scope (Master spec §3.3) and must not be faked. |
 | Q5 | Form of SQL policies | **Row access and masking policies are a `CASE` on `CURRENT_ROLE()`, compiled to Ranger. Any other body is rejected.** | Ranger stays the only policy store and decision point (root contract). A per-role `CASE` decomposes exactly into Ranger row-filter and data-mask items; a free-form body would need a Nova policy evaluator, which ADR-001 Q7 has not approved. |
 | Q6 | Tags and tag-based masking | **Phase 2.** The syntax is reserved and rejected until then. | Needs the Ranger tag service and tag synchronization, which are new components. |
@@ -172,7 +173,7 @@ rejected, never ignored.
 | Database, schema, table, view | [ddl.md](grammar/ddl.md) §2–4 | All except below | Linked database | `CLONE`, `SWAP WITH`, `SECURE VIEW` |
 | Connection, model, semantic view | [ddl.md](grammar/ddl.md) §5–6 | — | Connection, model | Semantic view |
 | `SHOW`, `DESCRIBE`, `USE`, session, `EXPLAIN` | [ddl.md](grammar/ddl.md) §7–9 | All | — | — |
-| Query: `QUALIFY`, `GROUP BY ALL`, `* EXCLUDE/REPLACE/RENAME/ILIKE`, `UNION BY NAME`, `::`, `TRY_CAST`, variant paths, `LATERAL FLATTEN`, `SAMPLE`, `AT/BEFORE` | [query.md](grammar/query.md) | All | `CHANGES` | `PIVOT/UNPIVOT`, `ASOF JOIN`, `SEMANTIC_VIEW`; `MATCH_RECOGNIZE` (P3) |
+| Query: `QUALIFY`, `GROUP BY ALL`, `* EXCLUDE/REPLACE/RENAME/ILIKE`, `UNION BY NAME`, `::`, `TRY_CAST`, variant paths, `LATERAL FLATTEN`, `SAMPLE`, `AT/BEFORE`, `CHANGES`, `PIVOT/UNPIVOT`, single-node `ASOF JOIN` | [query.md](grammar/query.md) | All | — | `SEMANTIC_VIEW`; `MATCH_RECOGNIZE` (P3) |
 | DML: `INSERT [OVERWRITE]`, `UPDATE ... FROM`, `DELETE ... USING`, `MERGE` | [dml.md](grammar/dml.md) §1–4 | All | — | `INSERT ALL/FIRST`, `NOT MATCHED BY SOURCE` |
 | Transactions | [dml.md](grammar/dml.md) §5 | All | Stream offsets in a transaction | Multi-table |
 | Stage, `COPY INTO`, pipe | [pipelines.md](grammar/pipelines.md) §1–3 | Stage, file reads | `COPY INTO`, pipe | Named file format |
@@ -227,7 +228,7 @@ Iceberg v3 type in managed tables
 |---|---|---|---|
 | `BOOLEAN` | Boolean | `boolean` | Three-valued logic. |
 | `SMALLINT` | Int16 | `int` | Iceberg has no 16-bit type; Nova records the declared type and checks the range on write. |
-| `INT` | Int32 | `int` | Fixed width. Overflow is `NOVA_NUMERIC_OUT_OF_RANGE`, never a wrap. |
+| `INT` | Int32 | `int` | Fixed width. Overflow is `LAKESPACE_NUMERIC_OUT_OF_RANGE`, never a wrap. |
 | `BIGINT` | Int64 | `long` | As `INT`. |
 | `DECIMAL(p,s)` | Decimal128(p,s) | `decimal(p,s)`, p ≤ 38 | Precision and scale are required. Casts round half away from zero at the target scale, then check overflow. |
 | `REAL` | Float32 | `float` | NaN sorts after every number and equals itself in grouping, joins and `DISTINCT`; documented, not hidden. |
@@ -281,13 +282,13 @@ Rules:
   wall-clock time in the session zone; text with an offset keeps it. A
   `TIMESTAMPTZ` cast to `TIMESTAMP`, `DATE`, `TIME` or text is its wall-clock
   time in the session zone. A wall-clock time the zone skips or shows twice
-  fails with `NOVA_INVALID_CAST` (`NULL` under `TRY_`). The planner fixes the
+  fails with `LAKESPACE_INVALID_CAST` (`NULL` under `TRY_`). The planner fixes the
   session zone in the plan as a literal, so every worker converts in the zone
   the statement was planned in.
 - **`TRY_CAST`** accepts every pair `CAST` accepts and returns NULL only when
   the value cannot be converted. A refused privilege, a missing object or a
   table file the store cannot read still fails the statement with its own
-  code (`NOVA_PERMISSION_DENIED`, `NOVA_STORAGE_UNAVAILABLE`), locally and on
+  code (`LAKESPACE_PERMISSION_DENIED`, `LAKESPACE_STORAGE_UNAVAILABLE`), locally and on
   executors (NSQL-EXPR-003). A storage error never quotes a path or store
   detail.
 - **`EXPLAIN`** of a query (NSQL-SESS-006) is authorized like the query:
@@ -297,13 +298,13 @@ Rules:
   A policy expression never reaches the output, including after the
   optimizer pushes a filter into a scan. `EXPLAIN PHYSICAL`/`DISTRIBUTED`
   (their plans name storage locations) and `EXPLAIN ANALYZE` of a query
-  (its metrics come from the governed plan) are `NOVA_FEATURE_UNSUPPORTED`
+  (its metrics come from the governed plan) are `LAKESPACE_FEATURE_UNSUPPORTED`
   until they redact both.
 - **Transaction state** (NSQL-TXN-003, NSQL-TXN-004): the session tracks
   `BEGIN`/`COMMIT`/`ROLLBACK` by the rules of grammar/dml.md §5. A statement
   that fails inside a transaction aborts it: a refused DDL, a planning error,
   or an error while its rows stream. After that every statement except
-  `ROLLBACK` is `NOVA_TRANSACTION_ABORTED`, and `COMMIT` ends the
+  `ROLLBACK` is `LAKESPACE_TRANSACTION_ABORTED`, and `COMMIT` ends the
   transaction and reports the rollback with the same code. `COMMIT` and
   `ROLLBACK` outside a transaction do nothing. Writes, and what `COMMIT`
   publishes, come with DML and the transaction coordinator (NSQL-TXN-001,
@@ -313,12 +314,18 @@ Rules:
   that the session's `TimeTravel` hook provides for the resolved point.
   After planning, the scan gets the table's own name back, so policies
   apply to it unchanged, and the grant is checked before any history is
-  read. A `TIMESTAMP` point must be `TIMESTAMPTZ` (`NOVA_TYPE_MISMATCH`
+  read. A `TIMESTAMP` point must be `TIMESTAMPTZ` (`LAKESPACE_TYPE_MISMATCH`
   otherwise). `OFFSET` is relative to the statement's start. A point the
-  table no longer holds is `NOVA_SNAPSHOT_EXPIRED`, and no newer snapshot
+  table no longer holds is `LAKESPACE_SNAPSHOT_EXPIRED`, and no newer snapshot
   is read instead. On Iceberg tables the gateway resolves points from the
   table's snapshots and snapshot log (`BEFORE (SNAPSHOT => n)` reads `n`'s
-  parent). `QUERY => id` waits for the query log.
+  parent). For `QUERY => id`, the gateway looks up the exact snapshot of
+  the table in the caller-visible query record by its Iceberg table UUID.
+  The writer binds its intent to that UUID at begin. Append may rebase on a
+  later snapshot of the same table. A replacement fences the writer, and
+  a dispatched attempt stays unresolved until the original table can prove
+  its outcome. A write receipt also verifies the committed transaction marker.
+  [Query points and retention](grammar/query.md#21-time-travel-and-change-queries).
 - **Discovery** (NSQL-SHOW-001, -002, -003, -005): `information_schema`
   serves `databases`, `schemata`, `tables`, `views` and `columns`, and
   `SHOW DATABASES | SCHEMAS | TABLES | VIEWS | COLUMNS` returns the rows and
@@ -332,15 +339,16 @@ Rules:
   returns one row per column (`name`, `data_type`, `is_nullable`,
   `comment`) and is refused where a read is. `owner_role`, `created_at` and
   `comment` are `NULL` until the Nova object store records them. The other
-  `SHOW` and `DESCRIBE` kinds are `NOVA_FEATURE_UNSUPPORTED` until their
+  `SHOW` and `DESCRIBE` kinds are `LAKESPACE_FEATURE_UNSUPPORTED` until their
   objects exist.
-- **Table DDL** (NSQL-DDL-001, -002, -003, -005, -009, -010, -011, -012, -014): `CREATE TABLE`
+- **Table DDL** (NSQL-DDL-001, -002, -003, -005, -009, -010, -011, -012, -013, -014): `CREATE TABLE`
   with columns, `NOT NULL`, `COMMENT`, `PARTITION BY` (identity, `YEAR`,
   `MONTH`, `DAY`, `HOUR`, `BUCKET`, `TRUNCATE`) and the table properties
   `COMMENT` and `RETENTION` (whole days); `ALTER TABLE ... SET | UNSET` of
   those properties, `UNDROP TABLE [RENAME TO]` (served ahead of v1.x, in
   its own schema, with `CREATE` on it), `ADD
-  COLUMN` (nullable), `DROP COLUMN`, `RENAME COLUMN`, `ALTER COLUMN ... SET
+  COLUMN` (nullable, with an optional constant `DEFAULT` that sets the
+  Iceberg v3 `initial-default` and `write-default`), `DROP COLUMN`, `RENAME COLUMN`, `ALTER COLUMN ... SET
   DATA TYPE` and `DROP NOT NULL`; and `DROP TABLE [IF EXISTS]`. The session
   hands them to its `TableDdl` hook after a privilege check through the
   `PolicyProvider` (`CREATE` on the schema; `ALTER`, `DROP` or `OWNERSHIP`
@@ -370,11 +378,23 @@ Rules:
   and `OWNERSHIP` of the existing table, the replacing role owns the new
   one, and grants on the old table do not carry over (`COPY GRANTS` is a
   follow-up). A table a view reads, or one whose columns a row access or
-  masking policy reads, is `NOVA_DEPENDENT_OBJECTS`. Forms that need more
-  of the object store or the grammar (`AS query`, `DEFAULT`,
+  masking policy reads, is `LAKESPACE_DEPENDENT_OBJECTS`. Forms that need more
+  of the object store or the grammar (`AS query`, `DEFAULT` in `CREATE TABLE`,
   `PRIMARY KEY`, `CLUSTER BY`, other properties, masking policies,
   `UNDROP` of other kinds, `DATE` to `TIMESTAMP`) are
-  `NOVA_FEATURE_UNSUPPORTED`.
+  `LAKESPACE_FEATURE_UNSUPPORTED`.
+- **Dynamic table reads (M5 invoker contract).** The reader needs current
+  `SELECT` on the dynamic table and access to each transitive source.
+  Target row filters and masks apply to the result. Each published snapshot
+  carries the effective source filters and masks from its refresh, bound to
+  source identities, Iceberg field IDs and relevant session inputs. A reader
+  can consume it only when Nova verifies equivalent source access for the
+  current role. This includes aggregates and sources materialized by earlier
+  refreshes. The proof includes the session time zone for temporal policy
+  expressions and functions whose zone independence is unknown. Deferred reads
+  recheck the active role and policy revision before delivering batches.
+  Missing provenance, revoked access or an unproved policy change
+  denies the read until a valid proof or a new verified refresh restores it.
 - **Views** (NSQL-DDL-007, -008, -019, NSQL-NAME-004): `CREATE VIEW [IF NOT
   EXISTS] v [(columns)] [COMMENT = '...'] AS query`, reading a view,
   `DESCRIBE VIEW`, `SHOW VIEWS` and `DROP VIEW [IF EXISTS]`. A plain view has
@@ -382,7 +402,7 @@ Rules:
   object it reads, and those objects' row filters and masks apply to the
   reader's role exactly as in a direct query, so a view never widens
   access. A row filter or mask on the view itself is
-  `NOVA_FEATURE_UNSUPPORTED` (put it on the objects the view reads).
+  `LAKESPACE_FEATURE_UNSUPPORTED` (put it on the objects the view reads).
   Owner-rights sharing is `SECURE VIEW`, a phase-2 feature; until then
   `CREATE SECURE VIEW` is refused. `CREATE VIEW` needs `CREATE` on the
   schema and is planned as the creating role, so a role that cannot read a
@@ -392,11 +412,11 @@ Rules:
   view working and a table re-created under a dropped source's name is
   never read. The view's column names and types are fixed at `CREATE`.
   When its query no longer returns those types, or a column it reads is
-  gone, reading or describing it fails with `NOVA_TYPE_MISMATCH` (a dropped
-  source: `NOVA_OBJECT_NOT_FOUND`) and the view is marked invalid; it is
+  gone, reading or describing it fails with `LAKESPACE_TYPE_MISMATCH` (a dropped
+  source: `LAKESPACE_OBJECT_NOT_FOUND`) and the view is marked invalid; it is
   never retyped. There is no dedicated invalid-view error code yet. `DROP
   TABLE` and `DROP VIEW` are `RESTRICT` by default and fail with
-  `NOVA_DEPENDENT_OBJECTS` while a view reads the object; `CASCADE` drops
+  `LAKESPACE_DEPENDENT_OBJECTS` while a view reads the object; `CASCADE` drops
   the views that read it, directly or through other views, in the same
   metadata commit. `UNDROP TABLE` does not bring back views dropped by
   `CASCADE`. `CREATE OR REPLACE VIEW` (NSQL-DDL-002) replaces the view in
@@ -404,27 +424,27 @@ Rules:
   and dependent views stay bound (unlike Snowflake, by design); it needs
   `OWNERSHIP` of the view. Column comments, other properties, views of
   another database or of `information_schema`, and `AT`/`BEFORE` in a view
-  are `NOVA_FEATURE_UNSUPPORTED`; views read views at most 16 deep.
+  are `LAKESPACE_FEATURE_UNSUPPORTED`; views read views at most 16 deep.
 - **Schemas**: `CREATE SCHEMA [IF NOT EXISTS] [database.]schema [COMMENT =
   '...'] [RETENTION = n DAYS]` needs `CREATE` on the database, and the
   creating role becomes its recorded owner. The gateway creates the Iceberg
   namespace and records the schema in the engine object catalog; if the
   record fails, the namespace is removed again. `DROP SCHEMA [IF EXISTS]
   ... [RESTRICT | CASCADE]` needs `DROP` or `OWNERSHIP` on the schema. It is
-  `RESTRICT` by default (`NOVA_DEPENDENT_OBJECTS` while the schema holds a
+  `RESTRICT` by default (`LAKESPACE_DEPENDENT_OBJECTS` while the schema holds a
   table or view); `CASCADE` drops the schema's tables and views, and the
   views elsewhere that read them, in one metadata commit, keeping each
   table's metadata file so `UNDROP TABLE` restores it within its retention
   once the schema exists again. A table without its own `RETENTION` uses
   its schema's. Schema `public` is dropped only with its database.
   `UNDROP SCHEMA` is a follow-up. `CREATE DATABASE` and `DROP DATABASE`
-  are `NOVA_FEATURE_UNSUPPORTED`: a database is a catalog the deployment
+  are `LAKESPACE_FEATURE_UNSUPPORTED`: a database is a catalog the deployment
   configures, so NSQL-NAME-003 stays pending until control-plane
   provisioning exists.
 - **Unsigned integers** are not Nova types. External unsigned columns read as
   the next wider signed type, or `DECIMAL(20,0)` for 64-bit.
 
-Rejected type spellings (`NOVA_SYNONYM_NOT_ALLOWED`, hint in the last column):
+Rejected type spellings (`LAKESPACE_SYNONYM_NOT_ALLOWED`, hint in the last column):
 
 | Written | Use |
 |---|---|
@@ -456,7 +476,7 @@ Registry rules (they extend NOVA-SQL-002 §4):
 4. Each overload records its signature, result type, NULL behavior,
    volatility (`IMMUTABLE`, `STABLE`, `VOLATILE`), required privilege and
    whether it may be pushed down. An ambiguous overload is an error.
-5. A rejected synonym returns `NOVA_SYNONYM_NOT_ALLOWED` with the canonical
+5. A rejected synonym returns `LAKESPACE_SYNONYM_NOT_ALLOWED` with the canonical
    call in the hint (`use COALESCE(a, b) instead of NVL(a, b)`).
 6. The policy function allowlist (for policy branches) is the subset marked
    ✓ below that is deterministic and reads no context other than its
@@ -521,10 +541,16 @@ choice for consistency; it is not a mapping to any vendor.
 
 ## 5. Errors
 
+Error codes carry the `LAKESPACE_` prefix. They were renamed from `NOVA_*`
+before any client used them, without aliases (rebrand R1, 4 December 2026);
+SQLSTATEs and MySQL errnos did not change. Registry and test IDs keep the
+`NSQL-` prefix as stable IDs (read "Native SQL"); new IDs use it too, so the
+registry stays one namespace.
+
 Every error has one main line and optional context lines:
 
 ```text
-NOVA_COLUMN_NOT_FOUND (42703) at line 3, column 8: column amout does not exist in sales.public.orders
+LAKESPACE_COLUMN_NOT_FOUND (42703) at line 3, column 8: column amout does not exist in sales.public.orders
   hint: did you mean amount?
   query_id: 01b2c3d4-...
 ```
@@ -553,36 +579,36 @@ by this ADR.
 
 | Code | SQLSTATE | Retryable | Raised when |
 |---|---|---|---|
-| `NOVA_SYNTAX_ERROR` | `42601` | no | Input does not match the grammar |
-| `NOVA_FEATURE_UNSUPPORTED` | `0A000` | no | Grammar is reserved for a later phase, a clause is not implemented, or a policy body has an unsupported form |
-| `NOVA_COLUMN_NOT_FOUND` | `42703` | no | Column does not resolve |
-| `NOVA_TYPE_MISMATCH` | `42804` | no | Operand or assignment types do not fit, or an unsafe type change |
-| `NOVA_PERMISSION_DENIED` | `42501` | no | Ranger denies the action, or a protected role is targeted |
-| `NOVA_RESOURCE_EXHAUSTED` | `53000` | yes | Memory, spill or admission limit reached |
-| `NOVA_QUERY_CANCELLED` | `57014` | no | Cancelled by the user or a timeout |
-| `NOVA_STORAGE_UNAVAILABLE` | `58030` | yes | Object storage or catalog cannot be reached |
-| `NOVA_CATALOG_CONFLICT` | `40001` | yes | Concurrent metadata change |
-| `NOVA_COMMIT_OUTCOME_UNKNOWN` | `08007` | **never automatically** | The commit result cannot be confirmed |
-| `NOVA_STREAM_STALE` | `55000` | no | Stream offset is outside source retention |
-| `NOVA_SNAPSHOT_EXPIRED` | `22023` | no | Time travel point is outside retention |
-| `NOVA_UNSUPPORTED_ICEBERG_VERSION` | `0A000` | no | Table is not Iceberg v3 for a managed write |
-| `NOVA_OBJECT_NOT_FOUND` | `42P01` | no | Object or role does not resolve |
-| `NOVA_OBJECT_EXISTS` | `42P07` | no | Create without `OR REPLACE` or `IF NOT EXISTS` on an existing name |
-| `NOVA_AMBIGUOUS_NAME` | `42702` | no | A name resolves to more than one column or overload |
-| `NOVA_DEPENDENT_OBJECTS` | `2BP01` | no | `DROP ... RESTRICT` with dependents |
-| `NOVA_SYNONYM_NOT_ALLOWED` | `42601` | no | A non-canonical spelling of a type, function or keyword |
-| `NOVA_INVALID_PROPERTY` | `22023` | no | Unknown property, wrong value type, or a privilege that does not apply |
-| `NOVA_PROPERTY_CONFLICT` | `42601` | no | Repeated property, or mutually exclusive options such as `OR REPLACE` with `IF NOT EXISTS` |
-| `NOVA_DML_NONDETERMINISTIC` | `21000` | no | One target row matches more than one source row |
-| `NOVA_DDL_IN_TRANSACTION` | `25001` | no | A non-DML statement inside `BEGIN` |
-| `NOVA_TRANSACTION_ABORTED` | `25P02` | no | Any statement except `ROLLBACK` after a failure in the transaction |
-| `NOVA_SERIALIZATION_CONFLICT` | `40001` | yes (whole transaction) | Write conflict at commit |
-| `NOVA_NUMERIC_OUT_OF_RANGE` | `22003` | no | Overflow |
-| `NOVA_DIVISION_BY_ZERO` | `22012` | no | Division by zero |
-| `NOVA_INVALID_CAST` | `22018` | no | A `CAST` value cannot be converted |
-| `NOVA_CONSTRAINT_VIOLATION` | `23502` | no | `NOT NULL` violated on write |
-| `NOVA_VALUE_TOO_LONG` | `22001` | no | A value is longer than its `VARCHAR(n)` on write |
-| `NOVA_INTERNAL_ERROR` | `XX000` | no | An engine fault no other code covers; the detail goes to the trace |
+| `LAKESPACE_SYNTAX_ERROR` | `42601` | no | Input does not match the grammar |
+| `LAKESPACE_FEATURE_UNSUPPORTED` | `0A000` | no | Grammar is reserved for a later phase, a clause is not implemented, or a policy body has an unsupported form |
+| `LAKESPACE_COLUMN_NOT_FOUND` | `42703` | no | Column does not resolve |
+| `LAKESPACE_TYPE_MISMATCH` | `42804` | no | Operand or assignment types do not fit, or an unsafe type change |
+| `LAKESPACE_PERMISSION_DENIED` | `42501` | no | Ranger denies the action, or a protected role is targeted |
+| `LAKESPACE_RESOURCE_EXHAUSTED` | `53000` | yes | Memory, spill or admission limit reached |
+| `LAKESPACE_QUERY_CANCELLED` | `57014` | no | Cancelled by the user or a timeout |
+| `LAKESPACE_STORAGE_UNAVAILABLE` | `58030` | yes | Object storage or catalog cannot be reached |
+| `LAKESPACE_CATALOG_CONFLICT` | `40001` | yes | Concurrent metadata change |
+| `LAKESPACE_COMMIT_OUTCOME_UNKNOWN` | `08007` | **never automatically** | The commit result cannot be confirmed |
+| `LAKESPACE_STREAM_STALE` | `55000` | no | Stream offset is outside source retention |
+| `LAKESPACE_SNAPSHOT_EXPIRED` | `22023` | no | Time travel point is outside retention |
+| `LAKESPACE_UNSUPPORTED_ICEBERG_VERSION` | `0A000` | no | Table is not Iceberg v3 for a managed write |
+| `LAKESPACE_OBJECT_NOT_FOUND` | `42P01` | no | Object or role does not resolve |
+| `LAKESPACE_OBJECT_EXISTS` | `42P07` | no | Create without `OR REPLACE` or `IF NOT EXISTS` on an existing name |
+| `LAKESPACE_AMBIGUOUS_NAME` | `42702` | no | A name resolves to more than one column or overload |
+| `LAKESPACE_DEPENDENT_OBJECTS` | `2BP01` | no | `DROP ... RESTRICT` with dependents |
+| `LAKESPACE_SYNONYM_NOT_ALLOWED` | `42601` | no | A non-canonical spelling of a type, function or keyword |
+| `LAKESPACE_INVALID_PROPERTY` | `22023` | no | Unknown property, wrong value type, or a privilege that does not apply |
+| `LAKESPACE_PROPERTY_CONFLICT` | `42601` | no | Repeated property, or mutually exclusive options such as `OR REPLACE` with `IF NOT EXISTS` |
+| `LAKESPACE_DML_NONDETERMINISTIC` | `21000` | no | One target row matches more than one source row |
+| `LAKESPACE_DDL_IN_TRANSACTION` | `25001` | no | A non-DML statement inside `BEGIN` |
+| `LAKESPACE_TRANSACTION_ABORTED` | `25P02` | no | Any statement except `ROLLBACK` after a failure in the transaction |
+| `LAKESPACE_SERIALIZATION_CONFLICT` | `40001` | yes (whole transaction) | Write conflict at commit |
+| `LAKESPACE_NUMERIC_OUT_OF_RANGE` | `22003` | no | Overflow |
+| `LAKESPACE_DIVISION_BY_ZERO` | `22012` | no | Division by zero |
+| `LAKESPACE_INVALID_CAST` | `22018` | no | A `CAST` value cannot be converted |
+| `LAKESPACE_CONSTRAINT_VIOLATION` | `23502` | no | `NOT NULL` violated on write |
+| `LAKESPACE_VALUE_TOO_LONG` | `22001` | no | A value is longer than its `VARCHAR(n)` on write |
+| `LAKESPACE_INTERNAL_ERROR` | `XX000` | no | An engine fault no other code covers; the detail goes to the trace |
 
 Results of `SHOW` and `DESCRIBE` use the same snake_case columns as
 `information_schema`, and warnings (for example truncation) travel in result
@@ -604,7 +630,7 @@ flowchart TD
   D --> F[NovaStatement]
   E --> F
   F --> G[Admission validator: allowlist and canonical spelling]
-  G -->|rejected| X[NOVA_* error with span and hint]
+  G -->|rejected| X[LAKESPACE_* error with span and hint]
   G --> H[Bind names to IDs and types]
   H --> I[Authorize and attach Ranger policy]
   I --> J{Command or relation}
@@ -705,7 +731,7 @@ Design:
   `FunctionArg` variant, and every optional field inside them. Each field is
   one of: **handled** (Nova lowers it), **rewritten** (turned into a Nova node,
   for example `AT` into a snapshot scan), or **rejected**
-  (`NOVA_FEATURE_UNSUPPORTED` or `NOVA_SYNONYM_NOT_ALLOWED`). A field that is
+  (`LAKESPACE_FEATURE_UNSUPPORTED` or `LAKESPACE_SYNONYM_NOT_ALLOWED`). A field that is
   set and not on the allowlist rejects the statement.
 - **Upgrade safety.** Because the match is exhaustive and non-wildcard, a new
   variant from an `sqlparser` upgrade fails to compile until someone
@@ -716,7 +742,7 @@ Design:
   rejects them with the canonical spelling in the hint, using the tables in
   §3 and §4.
 - **Phase gating.** A form tagged for a later phase is rejected with
-  `NOVA_FEATURE_UNSUPPORTED` and its `feature_id`, checked against the
+  `LAKESPACE_FEATURE_UNSUPPORTED` and its `feature_id`, checked against the
   feature registry.
 - **Transaction state (Q4).** The validator knows the session transaction
   state and rejects non-DML statements inside `BEGIN` before binding.
@@ -744,9 +770,9 @@ Nova uses them as follows:
 |---|---|
 | `ExprPlanner` | Variant paths (`v:a.b[0]`, `v['a']`) to a `variant_get` function; `::` on Nova types; `ARRAY_CONSTRUCT` and `STRUCT_CONSTRUCT`; `LIKE ANY/ALL`; `EQUAL_NULL`. |
 | `TypePlanner` | Nova types to Arrow: `VARIANT` to the variant extension type, `TIMESTAMP(9)` and `TIMESTAMPTZ(9)` to nanosecond timestamps, `VARCHAR(n)` with its length kept in Nova metadata, `ARRAY(T)`, `MAP(K, V)`, `STRUCT(...)`. Synonyms never reach it; the validator already rejected them. |
-| `RelationPlanner` | `AT/BEFORE` to an Iceberg snapshot scan; `CHANGES` to a change scan over row lineage; `SAMPLE` to a sample operator; `FLATTEN` and `TABLE(fn(...))` named-argument table functions; `PIVOT/UNPIVOT` (P2); `ASOF JOIN` (P2, or a custom logical node); `SEMANTIC_VIEW(...)` (P2). |
+| `RelationPlanner` | `AT/BEFORE` to an Iceberg snapshot scan; `CHANGES` to a change scan over row lineage; `SAMPLE` to a sample operator; `FLATTEN` and `TABLE(fn(...))` named-argument table functions; `PIVOT/UNPIVOT`, lowered to an aggregate with `FILTER` and to `UNNEST` (`plan/pivot.rs`); `SEMANTIC_VIEW(...)` (P2). |
 | UDF, UDAF, UDTF registry | The canonical function list in §4, each with its volatility and signature, registered identically on scheduler and executors. |
-| Custom logical and physical nodes, Ballista codecs | Operators the hooks cannot express (for example `ASOF JOIN` if it needs its own physical operator), each with a versioned codec. |
+| Custom logical and physical nodes, Ballista codecs | The single-node `ASOF JOIN` operator uses the DataFusion 56 sorted merge kernel and the session memory pool. Distributed execution requires a versioned Ballista codec and currently fails admission. |
 
 **Implementation note (M0, 2026-11-30).** The pinned DataFusion is 56.0.0
 (`engine/crates/nova-sql/src/plan/`). `NovaSession` plans a validated query in
@@ -771,7 +797,7 @@ DataFusion 56 plans `QUALIFY`, `GROUP BY ALL`, `* EXCLUDE`, `* REPLACE`,
 `UNION [ALL] BY NAME`, `ROLLUP`, `CUBE`, `GROUPING SETS` and `TRY_CAST`
 natively, and its default null order matches Nova's. Engine errors map to the
 §5 catalog without engine text; a fault no code covers is
-`NOVA_INTERNAL_ERROR`. Not yet lowered: the `RelationPlanner` forms
+`LAKESPACE_INTERNAL_ERROR`. Not yet lowered: the `RelationPlanner` forms
 (`AT/BEFORE`, `CHANGES`, `SAMPLE`, `FLATTEN`) and the `ExprPlanner` rows other
 than variant paths. The registry lists them as pending.
 
@@ -788,30 +814,30 @@ lowered to the expression it means (`IFF` to `CASE`, `COUNT_IF` to a filtered
 fraction is a `DOUBLE`. `CURRENT_USER()` fails when the session has no
 signed-in user, as `CURRENT_ROLE()` does without an active role. `AVG` over
 an integer is `DECIMAL(38,4)`. A name outside the list is
-`NOVA_OBJECT_NOT_FOUND` with a `did you mean` hint, a synonym is
-`NOVA_SYNONYM_NOT_ALLOWED`. Every §4 function is planned (NSQL-FN-001).
+`LAKESPACE_OBJECT_NOT_FOUND` with a `did you mean` hint, a synonym is
+`LAKESPACE_SYNONYM_NOT_ALLOWED`. Every §4 function is planned (NSQL-FN-001).
 Each statement a session runs gets a time-ordered (version 7) UUID query ID:
 `CURRENT_QUERY_ID()` returns it while the statement runs, and every error
 the statement raises carries it with a position (NSQL-ERR-001). `FLATTEN`
 called in an expression is
-`NOVA_SYNTAX_ERROR`, since it is a table function. A call that would match
+`LAKESPACE_SYNTAX_ERROR`, since it is a table function. A call that would match
 its signature only by casting an argument from one type family to another
-(string, number, date and time, boolean, binary) is `NOVA_TYPE_MISMATCH`, so
+(string, number, date and time, boolean, binary) is `LAKESPACE_TYPE_MISMATCH`, so
 `ROUND('1.5')` and `LPAD(n, 5, '0')` need an explicit cast. Widening inside a
 family stays implicit (`NovaStrictTypes`, NSQL-FN-007). `PERCENTILE_DISC(p)` returns the
 `ceil(p × n)`-th non-`NULL` value in the `WITHIN GROUP` order (at least the
 first). `p` must be a literal from 0 to 1, and the function is not yet
 available with `OVER`. `OBJECT_AGG(k, v)` builds one object per group from
 its non-`NULL` pairs; a key repeated in a group is
-`NOVA_CONSTRAINT_VIOLATION`.
+`LAKESPACE_CONSTRAINT_VIOLATION`.
 
 Object functions (`plan/object.rs`) leave out a pair whose key or value is
 SQL `NULL` and keep a JSON `null`. A key given twice, or an `OBJECT_INSERT`
 of an existing key without `TRUE` as the fourth argument, is
-`NOVA_CONSTRAINT_VIOLATION`. `OBJECT_KEYS` returns `ARRAY(VARCHAR)` in the
+`LAKESPACE_CONSTRAINT_VIOLATION`. `OBJECT_KEYS` returns `ARRAY(VARCHAR)` in the
 variant's key order, and `NULL` for a variant that is not an object.
 `OBJECT_INSERT` and `OBJECT_DELETE` on such a variant are
-`NOVA_TYPE_MISMATCH`. The masks follow Ranger's semantics, as the pinned
+`LAKESPACE_TYPE_MISMATCH`. The masks follow Ranger's semantics, as the pinned
 StarRocks service definition writes them:
 
 - `MASK_SHAPE` keeps its argument's type. In the value's text, ASCII
@@ -840,20 +866,20 @@ Date and time functions (`plan/datetime.rs`) follow these rules:
   zone. It reads a `TIMESTAMPTZ` as an instant and a `TIMESTAMP` in the
   session time zone (UTC by default). A `TIMESTAMP` that the session zone
   skips or shows twice at a daylight-saving change fails with
-  `NOVA_INVALID_CAST`; writing the instant as a `TIMESTAMPTZ` with its offset
+  `LAKESPACE_INVALID_CAST`; writing the instant as a `TIMESTAMPTZ` with its offset
   resolves it (NSQL-TYPE-008).
 - With a format, `TO_DATE`, `TO_TIMESTAMP` and `TO_TIMESTAMPTZ` read strftime
   fields, as `TO_VARCHAR` writes them. Without one, the call is a cast. The
   `TRY_` forms return `NULL` where the plain forms fail with
-  `NOVA_INVALID_CAST`, and the message never contains the text that failed.
+  `LAKESPACE_INVALID_CAST`, and the message never contains the text that failed.
 
 Expression semantics (`plan/semantics.rs`) are analyzer rules around
 DataFusion's type coercion. Before coercion, a comparison or arithmetic
 operator with a string on one side and a number, date, time or boolean on the
-other is `NOVA_TYPE_MISMATCH`; integer `/` integer divides as `DECIMAL`; and
+other is `LAKESPACE_TYPE_MISMATCH`; integer `/` integer divides as `DECIMAL`; and
 `SUM` over an integer widens to `DECIMAL(38,0)`. After coercion, integer `+`,
 `-`, `*` and negation use checked kernels, so overflow is
-`NOVA_NUMERIC_OUT_OF_RANGE` instead of wrapping. A numeric literal with a
+`LAKESPACE_NUMERIC_OUT_OF_RANGE` instead of wrapping. A numeric literal with a
 decimal point is an exact `DECIMAL`. `GREATEST` and `LEAST` return `NULL` when
 any argument is `NULL`, and `EQUAL_NULL(a, b)` lowers to
 `a IS NOT DISTINCT FROM b`. A missing column gets a `did you mean` hint from
@@ -883,7 +909,7 @@ input becomes the same pipeline over one row. The input is a `VARIANT`,
 indexes, output paths are written in that form from the input, and object
 keys come in key order. `seq` numbers the input rows of one call: it is
 unique in the statement but not ordered. `FLATTEN` without `LATERAL` or
-`TABLE()` is `NOVA_SYNTAX_ERROR` (NSQL-QRY-010, NSQL-QRY-011).
+`TABLE()` is `LAKESPACE_SYNTAX_ERROR` (NSQL-QRY-010, NSQL-QRY-011).
 
 Sampling (`plan/sample.rs`). The validator admits only the dialect's
 form on a named table: `SAMPLE (n ROWS)` or `SAMPLE (p PERCENT)` with
@@ -900,13 +926,13 @@ same sample on any machine.
 
 Session statements (`NovaSession::execute`): `USE DATABASE d` resolves
 unqualified names in `d.public`, and `USE SCHEMA s` or `USE SCHEMA d.s` in
-that schema. Both fail with `NOVA_OBJECT_NOT_FOUND` and leave the session
+that schema. Both fail with `LAKESPACE_OBJECT_NOT_FOUND` and leave the session
 unchanged when the target does not exist. `CURRENT_DATABASE()` and
 `CURRENT_SCHEMA()` follow them, and an unresolved name is never looked up in
 another schema. `USE ROLE r` activates `r` when the policy store
 (`PolicyProvider::may_activate`) grants it to the signed-in user, directly or
 through the role hierarchy. An unquoted name folds to lower case. A role that
-is not granted, or does not exist, is the same `NOVA_PERMISSION_DENIED`. A
+is not granted, or does not exist, is the same `LAKESPACE_PERMISSION_DENIED`. A
 session without a store or a user refuses every `USE ROLE`. A store error
 fails the statement. Each refusal leaves the active role unchanged
 (NSQL-SESS-001). `DESCRIBE SESSION` returns one `(property, value)` row each
@@ -941,12 +967,12 @@ into the planned query as typed literals (`NovaSession::execute_with`), so
 they are never parsed as SQL, and an error names the parameter, never its
 value. A value of another type that converts to the parameter's type is
 converted (bound text for a number). A value that does not convert is
-`NOVA_TYPE_MISMATCH`. A wrong number of values, or a gap in `$n`, is
-`NOVA_SYNTAX_ERROR` (NSQL-LEX-008). A parameter used where two types are
-expected is `NOVA_TYPE_MISMATCH` with a hint to cast it. `IDENTIFIER(:name)`
+`LAKESPACE_TYPE_MISMATCH`. A wrong number of values, or a gap in `$n`, is
+`LAKESPACE_SYNTAX_ERROR` (NSQL-LEX-008). A parameter used where two types are
+expected is `LAKESPACE_TYPE_MISMATCH` with a hint to cast it. `IDENTIFIER(:name)`
 takes a bound name before planning: `t`, `s.t` or `db.s.t`, with
 double-quoted parts kept as written. It resolves like a name written in the
-text, and a bound string that is not a name is `NOVA_SYNTAX_ERROR` that does
+text, and a bound string that is not a name is `LAKESPACE_SYNTAX_ERROR` that does
 not echo it (NSQL-NAME-005). `NovaSession::describe` returns a query's
 result schema and parameter types without running it, for prepared
 statements.
@@ -1019,9 +1045,9 @@ engine is ADR-001 Q7 and is not assumed here.
 
 | Phase | Gate | Content |
 |---|---|---|
-| v1 | M0–M3 | Lexical rules and names; common forms for database, schema, table, view, stage, role and user; `SHOW`/`DESCRIBE`/`USE`/session/`EXPLAIN`; full v1 query grammar including `AT/BEFORE` and `SAMPLE`; `INSERT [OVERWRITE]`, `UPDATE ... FROM`, `DELETE ... USING`, `MERGE`; one-table transactions; all types except geo; `GRANT`/`REVOKE`; table maintenance and `SHOW TABLE HEALTH` (moved from v1.x on 2026-12-01). |
-| v1.x | M5 | Stream, task, dynamic table, pipe, `COPY INTO`, `UNDROP`, `CHANGES`, connection and linked database, model, row access and masking policies. |
-| Phase 2 | — | `PIVOT`/`UNPIVOT`, `ASOF JOIN`, `CREATE OR ALTER`, `CLONE` (after OBJ-004), `SWAP WITH`, secure view, tags (Q6), semantic view SQL, named file format, `INSERT ALL/FIRST`, `MERGE ... NOT MATCHED BY SOURCE`. |
+| v1 | M0–M3 | Lexical rules and names; common forms for database, schema, table, view, stage, role and user; `SHOW`/`DESCRIBE`/`USE`/session/`EXPLAIN`; full v1 query grammar including `AT/BEFORE` and `SAMPLE`; `INSERT [OVERWRITE]`, `UPDATE ... FROM`, `DELETE ... USING`, `MERGE`; one-table transactions; all types except geo; `GRANT`/`REVOKE`; table maintenance and `SHOW TABLE HEALTH` (moved from v1.x on 2026-12-01); `PIVOT`/`UNPIVOT` (moved from Phase 2 on 2026-12-01); single-node `ASOF JOIN`; streams, root SQL tasks and task graphs. |
+| v1.x | M5 | Dynamic table, pipe, `COPY INTO`, `UNDROP`, `CHANGES`, connection and linked database, model, row access and masking policies. |
+| Phase 2 | — | `CREATE OR ALTER`, `CLONE` (after OBJ-004), `SWAP WITH`, secure view, tags (Q6), semantic view SQL, named file format, `INSERT ALL/FIRST`, `MERGE ... NOT MATCHED BY SOURCE`. |
 | Phase 3 | — | `MATCH_RECOGNIZE`, `GEOMETRY`/`GEOGRAPHY`. |
 
 ## Legal boundary

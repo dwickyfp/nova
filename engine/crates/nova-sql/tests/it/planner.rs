@@ -3,14 +3,15 @@
 
 use std::sync::Arc;
 
-use arrow::array::{ArrayRef, Int32Array, RecordBatch, StringArray};
+use arrow::array::{ArrayRef, Int32Array, Int64Array, RecordBatch, StringArray};
 use arrow::datatypes::{DataType, Field, Schema, TimeUnit};
 use arrow::util::display::{ArrayFormatter, FormatOptions};
 use datafusion::datasource::MemTable;
 use nova_sql::ErrorCode;
 use nova_sql::plan::NovaSession;
 
-/// A session with `emp(dept, name, salary)` and `n(x)` in `nova.public`.
+/// A session with `emp(dept, name, salary)`, `n(x)`, `sales(emp, quarter,
+/// amount)` and `wide(id, a, b, c)` in `nova.public`.
 fn session() -> NovaSession {
     let s = NovaSession::new();
     let emp = Arc::new(Schema::new(vec![
@@ -30,6 +31,45 @@ fn session() -> NovaSession {
         "n",
         n,
         vec![Arc::new(Int32Array::from(vec![Some(2), None, Some(1)]))],
+    );
+    let sales = Arc::new(Schema::new(vec![
+        Field::new("emp", DataType::Utf8, true),
+        Field::new("quarter", DataType::Utf8, true),
+        Field::new("amount", DataType::Int32, true),
+    ]));
+    register(
+        &s,
+        "sales",
+        sales,
+        vec![
+            Arc::new(StringArray::from(vec!["a", "a", "a", "b", "b", "c"])),
+            Arc::new(StringArray::from(vec![
+                Some("Q1"),
+                Some("Q1"),
+                Some("Q2"),
+                Some("Q1"),
+                Some("Q3"),
+                None,
+            ])),
+            Arc::new(Int32Array::from(vec![10, 5, 7, 3, 4, 6])),
+        ],
+    );
+    let wide = Arc::new(Schema::new(vec![
+        Field::new("id", DataType::Int32, true),
+        Field::new("a", DataType::Int32, true),
+        Field::new("b", DataType::Int32, true),
+        Field::new("c", DataType::Int64, true),
+    ]));
+    register(
+        &s,
+        "wide",
+        wide,
+        vec![
+            Arc::new(Int32Array::from(vec![1, 2])),
+            Arc::new(Int32Array::from(vec![Some(10), None])),
+            Arc::new(Int32Array::from(vec![None, None])),
+            Arc::new(Int64Array::from(vec![Some(30), Some(5)])),
+        ],
     );
     s
 }
@@ -139,6 +179,19 @@ fn nsql_qry_001_qualify_keeps_one_row_per_partition() {
     );
 }
 
+#[test]
+fn window_and_qualify_can_follow_the_select_list() {
+    assert_eq!(
+        rows("select row_number() over w window w as (order by 1) qualify row_number() over w = 1"),
+        ["1"]
+    );
+    assert_eq!(rows("select 42 qualify row_number() over () = 1"), ["42"]);
+    assert_eq!(
+        rows(r#"select "window"."qualify" from (select 7 "qualify") "window""#),
+        ["7"]
+    );
+}
+
 /// NSQL-QRY-002: `GROUP BY ALL` groups by every non-aggregate select item.
 #[test]
 fn nsql_qry_002_group_by_all() {
@@ -198,6 +251,13 @@ fn nsql_qry_003_star_modifiers() {
         run("with w as (select * rename (name as who) from emp) \
              select * ilike 'w%' from w where who = 'bo'"),
         (vec!["who".into()], vec!["bo".into()])
+    );
+    assert_eq!(
+        run(
+            r#"with Orders as (select 1 as a), "Orders" as (select 2 as b)
+               select * ilike '%' from orders cross join "Orders""#
+        ),
+        (vec!["a".into(), "b".into()], vec!["1|2".into()])
     );
     assert_eq!(
         fails("select * rename (nope as x) from emp"),
@@ -389,7 +449,7 @@ fn error(sql: &str) -> nova_sql::NovaError {
     }
 }
 
-/// NSQL-EXPR-004: `'1' + 1` is `NOVA_TYPE_MISMATCH`; strings never convert
+/// NSQL-EXPR-004: `'1' + 1` is `LAKESPACE_TYPE_MISMATCH`; strings never convert
 /// implicitly to numbers, dates or timestamps.
 #[test]
 fn nsql_expr_004_no_implicit_string_conversion() {
@@ -412,7 +472,7 @@ fn nsql_expr_004_no_implicit_string_conversion() {
 }
 
 /// NSQL-EXPR-009: integer division returns DECIMAL; division by zero is
-/// `NOVA_DIVISION_BY_ZERO`.
+/// `LAKESPACE_DIVISION_BY_ZERO`.
 #[test]
 fn nsql_expr_009_integer_division_is_decimal() {
     let batches = execute("select 7 / 2 as q, 1::smallint / 3::int as r").unwrap();
@@ -465,7 +525,7 @@ fn nsql_expr_010_distinct_from_and_equal_null_agree() {
 }
 
 /// NSQL-TYPE-002: `INT`, `BIGINT` and `SMALLINT` overflow is
-/// `NOVA_NUMERIC_OUT_OF_RANGE` and never wraps.
+/// `LAKESPACE_NUMERIC_OUT_OF_RANGE` and never wraps.
 #[test]
 fn nsql_type_002_integer_overflow_fails() {
     for sql in [
@@ -625,7 +685,7 @@ fn integer_average_and_grouping() {
     );
 }
 
-/// A name outside the registry is `NOVA_OBJECT_NOT_FOUND` with a hint.
+/// A name outside the registry is `LAKESPACE_OBJECT_NOT_FOUND` with a hint.
 #[test]
 fn unknown_functions() {
     let e = error("select uper(name) from emp");
@@ -1343,5 +1403,103 @@ fn nsql_qry_012_sample() {
         )
         .len(),
         1
+    );
+}
+
+/// NSQL-QRY-017: `PIVOT` with a value list, `ANY [ORDER BY]` and a
+/// subquery; `UNPIVOT [INCLUDE NULLS]`. Expected results are computed by
+/// hand from `sales` and `wide`.
+#[test]
+fn nsql_qry_017_pivot_and_unpivot() {
+    // A value list: the other columns group, a value without an alias is
+    // named by its SQL text, NULL where no row matches.
+    let (names, r) = run(
+        "select * from sales pivot (sum(amount) for quarter in ('Q1', 'Q2' as second)) \
+         order by emp",
+    );
+    assert_eq!(names, ["emp", "'Q1'", "second"]);
+    assert_eq!(r, ["a|15|7", "b|3|NULL", "c|NULL|NULL"]);
+    // ANY: every non-NULL value, ascending.
+    let (names, r) =
+        run("select * from sales pivot (sum(amount) for quarter in (any)) order by emp");
+    assert_eq!(names, ["emp", "'Q1'", "'Q2'", "'Q3'"]);
+    assert_eq!(r, ["a|15|7|NULL", "b|3|NULL|4", "c|NULL|NULL|NULL"]);
+    let (names, _) =
+        run("select * from sales pivot (sum(amount) for quarter in (any order by quarter desc))");
+    assert_eq!(names, ["emp", "'Q3'", "'Q2'", "'Q1'"]);
+    // A subquery, in its own order, without NULLs or duplicates.
+    let (names, r) = run("select * from sales pivot (sum(amount) for quarter in \
+         (select quarter from sales where amount > 4 order by quarter desc)) order by emp");
+    assert_eq!(names, ["emp", "'Q2'", "'Q1'"]);
+    assert_eq!(r, ["a|7|15", "b|NULL|3", "c|NULL|NULL"]);
+    // COUNT(*), a table alias with column names, and a CTE read by ANY.
+    let (names, r) = run("with s as (select emp, quarter from sales) \
+         select p.who, q1, q2 from s pivot (count(*) for quarter in ('Q1', 'Q2')) \
+         as p (who, q1, q2) order by p.who");
+    assert_eq!(names, ["who", "q1", "q2"]);
+    assert_eq!(r, ["a|2|1", "b|1|0", "c|0|0"]);
+    assert_eq!(
+        rows(
+            "with s as (select quarter, amount from sales) \
+             select * from s pivot (max(amount) for quarter in (any))"
+        ),
+        ["10|7|4"]
+    );
+    // Numeric values name their columns by their text.
+    let (names, r) = run(
+        "select * from (select emp, amount, case when quarter = 'Q1' then 1 else 2 end as qn \
+         from sales) pivot (max(amount) for qn in (1, 2)) order by emp",
+    );
+    assert_eq!(names, ["emp", "1", "2"]);
+    assert_eq!(r, ["a|10|7", "b|3|4", "c|NULL|6"]);
+
+    // UNPIVOT drops NULL values unless INCLUDE NULLS; the values take one
+    // common type; names are the column names or their aliases.
+    let (names, r) = run("select * from wide unpivot (val for col in (a, b, c)) order by id, col");
+    assert_eq!(names, ["id", "col", "val"]);
+    assert_eq!(r, ["1|a|10", "1|c|30", "2|c|5"]);
+    assert_eq!(
+        types("select * from wide unpivot (val for col in (a, b, c))"),
+        [DataType::Int32, DataType::Utf8, DataType::Int64]
+    );
+    assert_eq!(
+        rows(
+            "select * from wide unpivot include nulls (val for col in (a as first, b, c)) \
+             order by id, col"
+        ),
+        [
+            "1|b|NULL",
+            "1|c|30",
+            "1|first|10",
+            "2|b|NULL",
+            "2|c|5",
+            "2|first|NULL"
+        ]
+    );
+    // One into the other: unpivot, then pivot back.
+    assert_eq!(
+        rows(
+            "select * from wide unpivot (val for col in (a, b, c)) \
+             pivot (sum(val) for col in ('a', 'c')) order by id"
+        ),
+        ["1|10|30", "2|NULL|5"]
+    );
+
+    // Errors: an unknown column, and two output columns with one name.
+    assert_eq!(
+        fails("select * from wide unpivot (val for col in (a, nope))"),
+        ErrorCode::ColumnNotFound
+    );
+    assert_eq!(
+        fails("select * from sales pivot (sum(amount) for nope in ('Q1'))"),
+        ErrorCode::ColumnNotFound
+    );
+    assert_eq!(
+        fails("select * from sales pivot (sum(amount) for quarter in ('Q1' as emp))"),
+        ErrorCode::AmbiguousName
+    );
+    assert_eq!(
+        fails("select * from wide unpivot (id for col in (a, b))"),
+        ErrorCode::AmbiguousName
     );
 }

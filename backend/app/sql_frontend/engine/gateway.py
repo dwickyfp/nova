@@ -12,15 +12,15 @@ on that session:
 * ``update``: ``DoPut`` with a statement update, for statements without rows.
 * ``close``: the ``CloseSession`` action.
 
-A gateway error becomes ``GatewayFailure`` with the ``nova-*`` fields the
+A gateway error becomes ``GatewayFailure`` with the ``lakespace-*`` fields the
 gateway sends (code, SQLSTATE, position, query ID, retry class, hint), read
-from ``nova-<name>-bin`` (UTF-8) when a value is not ASCII. An
+from ``lakespace-<name>-bin`` (UTF-8) when a value is not ASCII. An
 expired session raises ``GatewaySessionExpired``: the caller signs a fresh
 assertion and opens a new session, and never replays a statement whose
 outcome is unknown.
 
-Nothing in the product path uses this yet: StarRocks is the only engine until
-the W5 cutover. The Flight SQL messages are a handful of short protobuf
+The Nova engine uses it when ``NOVA_ENGINE=nova``; StarRocks stays the default
+until the W5 cutover. The Flight SQL messages are a handful of short protobuf
 messages, encoded here by hand so no protobuf runtime is needed.
 """
 
@@ -41,8 +41,8 @@ import pyarrow.flight as flight
 from app.sql_frontend.engine.assertion import authorization_header
 
 _SQL = "type.googleapis.com/arrow.flight.protocol.sql."
-#: The ``nova-*`` metadata the gateway sets on an error status.
-NOVA_FIELDS = (
+#: The ``lakespace-*`` metadata the gateway sets on an error status.
+ERROR_FIELDS = (
     "code",
     "sqlstate",
     "line",
@@ -109,6 +109,20 @@ def _read_varint(data: bytes, position: int) -> tuple[int, int]:
         shift += 7
 
 
+def _message_fields(data: bytes) -> dict[int, bytes]:
+    """The bytes fields of a Flight SQL prepared statement response."""
+    fields: dict[int, bytes] = {}
+    pos = 0
+    while pos < len(data):
+        key, pos = _read_varint(data, pos)
+        length, pos = _read_varint(data, pos)
+        if key & 7 != 2 or length > len(data) - pos:
+            raise ValueError("invalid Flight SQL message")
+        fields[key >> 3] = data[pos:pos + length]
+        pos += length
+    return fields
+
+
 def _update_count(data: bytes) -> int:
     """``DoPutUpdateResult.record_count`` (field 1, int64); 0 when absent."""
     position = 0
@@ -137,17 +151,23 @@ def _update_count(data: bytes) -> int:
 class GatewayFailure(Exception):
     """A statement or sign-in the gateway refused or failed.
 
-    ``message`` is the Nova message; ``fields`` holds the ``nova-*`` metadata
+    ``message`` is the Nova message; ``fields`` holds the ``lakespace-*`` metadata
     by name without the prefix (``code``, ``sqlstate``, ``query-id``, …).
     A plain exception with read-only properties: Python sets
     ``__traceback__`` and ``__context__`` as an exception propagates, which a
     frozen dataclass would refuse.
+
+    ``unreachable`` is true when the call never got a gateway answer (gRPC
+    ``UNAVAILABLE`` or a deadline): an outage, not a refusal.
     """
 
-    def __init__(self, message: str, fields: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self, message: str, fields: Mapping[str, str] | None = None, *, unreachable: bool = False
+    ) -> None:
         super().__init__(message)
         self._message = message
         self._fields: Mapping[str, str] = MappingProxyType(dict(fields or {}))
+        self.unreachable = unreachable
 
     def __str__(self) -> str:
         return self._message
@@ -223,7 +243,7 @@ class _Received(flight.ClientMiddleware):
 
 
 class _Recorder(flight.ClientMiddlewareFactory):
-    """Keeps each thread's latest call metadata so its error can read ``nova-*``.
+    """Keeps each thread's latest call metadata so its error can read ``lakespace-*``.
 
     Flight calls block their thread, so a thread's latest call is the one
     whose error it is handling.
@@ -273,11 +293,11 @@ def _failure(
     before_statement: bool = False,
 ) -> GatewayFailure:
     fields: dict[str, str] = {}
-    for name in NOVA_FIELDS:
+    for name in ERROR_FIELDS:
         # A non-ASCII value (a hint quoting a name such as ``café``) travels as
-        # gRPC binary metadata under ``nova-<name>-bin``, UTF-8 encoded.
-        binary = metadata.get(f"nova-{name}-bin")
-        text = metadata.get(f"nova-{name}")
+        # gRPC binary metadata under ``lakespace-<name>-bin``, UTF-8 encoded.
+        binary = metadata.get(f"lakespace-{name}-bin")
+        text = metadata.get(f"lakespace-{name}")
         if binary:
             fields[name] = _text(binary[0])
         elif text:
@@ -287,7 +307,8 @@ def _failure(
         if signing_in:
             return GatewaySignInRefused("The gateway refused the identity assertion", fields)
         return GatewaySessionExpired(message, fields, before_statement=before_statement)
-    return GatewayFailure(message, fields)
+    unreachable = isinstance(error, (flight.FlightUnavailableError, flight.FlightTimedOutError))
+    return GatewayFailure(message, fields, unreachable=unreachable)
 
 
 # ── client and sessions ───────────────────────────────────────────────
@@ -376,6 +397,41 @@ class GatewaySession:
             if chunk.data is not None:
                 yield chunk.data
 
+    def describe(self, sql: str) -> pa.Schema:
+        """Ask the session's policy-aware planner for a projection's Arrow schema."""
+        def action(name: str, body: bytes) -> list:
+            request = flight.Action(name, _any("Action" + name + "Request", body))
+            return self._client._call(
+                lambda: list(self._client._flight.do_action(request, self._options()))
+            )
+
+        replies = action("CreatePreparedStatement", _bytes_field(1, sql.encode()))
+        try:
+            [reply] = replies
+            envelope = _message_fields(bytes(reply.body))
+            if envelope[1] != (_SQL + "ActionCreatePreparedStatementResult").encode():
+                raise ValueError("unexpected Flight SQL response")
+            prepared = _message_fields(envelope[2])
+            handle = prepared[1]
+            if not handle:
+                raise ValueError("missing prepared statement handle")
+        except (KeyError, ValueError):
+            raise GatewayFailure("Invalid projection description") from None
+        try:
+            return pa.ipc.read_schema(pa.py_buffer(prepared[2]))
+        except (KeyError, pa.ArrowException):
+            raise GatewayFailure("Invalid projection schema") from None
+        finally:
+            action("ClosePreparedStatement", _bytes_field(1, handle))
+
+    def metrics(self) -> str:
+        """The gateway's Prometheus exposition; only ``accountadmin`` may read it."""
+        request = flight.Action("Metrics", b"")
+        replies = self._client._call(
+            lambda: list(self._client._flight.do_action(request, self._options())), first=True
+        )
+        return b"".join(reply.body.to_pybytes() for reply in replies).decode("utf-8", "replace")
+
     def tables(
         self,
         *,
@@ -426,6 +482,23 @@ class GatewaySession:
 
         # The gateway checks the session before it reads the statement.
         return _update_count(self._client._call(put, first=True))
+
+    def authorize_create_model(self) -> None:
+        """Ask whether the active role may create an ML model in the current schema.
+
+        The gateway's policy engine decides (``CREATE MODEL`` on the schema,
+        granted or through its ownership) and audits the answer; a refusal is
+        a ``GatewayFailure`` with ``LAKESPACE_PERMISSION_DENIED``.
+        """
+
+        def ask() -> list:
+            return list(
+                self._client._flight.do_action(
+                    flight.Action("AuthorizeCreateModel", b""), self._options()
+                )
+            )
+
+        self._client._call(ask, first=True)
 
     def close(self) -> None:
         """End the session on the gateway; an open transaction rolls back there."""
@@ -492,6 +565,18 @@ class GatewayClient:
         if not token:
             raise GatewaySignInRefused("The gateway opened no session")
         return GatewaySession(self, token)
+
+    def ready(self, time_zone: str = "") -> str:
+        """Whether the gateway serves, asked without a session.
+
+        Returns the name gateway sessions take for ``time_zone`` with
+        ``ALTER SESSION SET TIMEZONE`` (empty when none is given). Raises
+        ``GatewayFailure``: ``unreachable`` when the gateway is not ready or
+        cannot be reached, otherwise for a time zone it does not know.
+        """
+        action = flight.Action("Ready", time_zone.encode())
+        results = self._call(lambda: list(self._flight.do_action(action, self._options([]))))
+        return _text(results[0].body.to_pybytes()) if results else ""
 
     def close(self) -> None:
         self._flight.close()

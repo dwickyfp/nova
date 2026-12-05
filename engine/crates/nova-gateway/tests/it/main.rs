@@ -3,7 +3,11 @@
 
 mod assertion_vectors;
 mod binary;
+mod consume;
 mod create_ownership;
 mod flight_sql;
+mod migrations;
 mod objects;
 mod policy_store;
+mod query_records;
+mod schema_version;

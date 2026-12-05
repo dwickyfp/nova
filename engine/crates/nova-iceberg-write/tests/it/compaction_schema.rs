@@ -197,6 +197,8 @@ async fn compaction_rewrites_under_the_current_schema() {
                     name: "note".into(),
                     ty: PrimitiveType::String,
                     doc: None,
+                    default: None,
+                    declared: None,
                 },
                 SchemaChange::RenameColumn {
                     from: "qty".into(),

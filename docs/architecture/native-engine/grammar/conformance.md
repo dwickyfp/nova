@@ -40,9 +40,9 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-DDL-001 | v1 | `CREATE TABLE` creates an Iceberg v3 table with the declared types and field IDs |
 | NSQL-DDL-002 | v1 | `CREATE OR REPLACE` swaps atomically; a concurrent reader sees old or new |
 | NSQL-DDL-003 | v1 | `CREATE ... IF NOT EXISTS` on an existing object is a no-op with a notice |
-| NSQL-DDL-004 | v1 | `OR REPLACE` with `IF NOT EXISTS` is `NOVA_PROPERTY_CONFLICT` |
+| NSQL-DDL-004 | v1 | `OR REPLACE` with `IF NOT EXISTS` is `LAKESPACE_PROPERTY_CONFLICT` |
 | NSQL-DDL-005 | v1 | `ALTER ... SET` then `UNSET` returns every property to its default |
-| NSQL-DDL-006 | v1 | An unknown property is `NOVA_INVALID_PROPERTY`; a repeated one is `NOVA_PROPERTY_CONFLICT` |
+| NSQL-DDL-006 | v1 | An unknown property is `LAKESPACE_INVALID_PROPERTY`; a repeated one is `LAKESPACE_PROPERTY_CONFLICT` |
 | NSQL-DDL-007 | v1 | `DROP` defaults to `RESTRICT` and fails while a view depends on the table |
 | NSQL-DDL-008 | v1 | `DROP ... CASCADE` drops dependents in one metadata commit |
 | NSQL-DDL-009 | v1 | `UNDROP TABLE` restores data and grants within retention; fails after it |
@@ -52,7 +52,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-DDL-013 | v1 | `ADD COLUMN ... DEFAULT` sets `initial-default`; old rows read the default |
 | NSQL-DDL-014 | v1 | `RENAME COLUMN` keeps the field ID and existing data |
 | NSQL-DDL-015 | v1 | `CREATE TABLE ... AS SELECT` commits table and data together |
-| NSQL-DDL-016 | v1 | `CLONE` is parsed and rejected with `NOVA_FEATURE_UNSUPPORTED` and the CTAS hint |
+| NSQL-DDL-016 | v1 | `CLONE` is parsed and rejected with `LAKESPACE_FEATURE_UNSUPPORTED` and the CTAS hint |
 | NSQL-DDL-017 | v1 | `CREATE OR ALTER` is rejected, never run as a plain `CREATE` |
 | NSQL-DDL-018 | v1 | `COMMENT ON` is a syntax error with the hint `use SET COMMENT =` |
 | NSQL-DDL-019 | v1 | A view whose source changes type is marked invalid, not silently retyped |
@@ -68,12 +68,12 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-SHOW-003 | v1 | A result cut by the server limit carries a truncation warning |
 | NSQL-SHOW-004 | v1 | `SHOW` lists only objects the active role may see |
 | NSQL-SHOW-005 | v1 | `DESCRIBE TABLE` returns one row per column; `DESCRIBE <kind>` one row per property |
-| NSQL-SHOW-006 | v1 | `DESC TABLE t` is `NOVA_SYNONYM_NOT_ALLOWED` with hint `DESCRIBE` |
+| NSQL-SHOW-006 | v1 | `DESC TABLE t` is `LAKESPACE_SYNONYM_NOT_ALLOWED` with hint `DESCRIBE` |
 | NSQL-SHOW-007 | v1 | `DESCRIBE SESSION` shows exactly one active role and the policy revision |
 | NSQL-SESS-001 | v1 | `USE ROLE` switches the active role; a role not granted fails closed |
 | NSQL-SESS-002 | v1 | `USE SECONDARY ROLES` is rejected |
 | NSQL-SESS-003 | v1 | `ALTER SESSION SET TIMEZONE` changes display and `CURRENT_DATE`, not stored instants |
-| NSQL-SESS-004 | v1 | An unknown session parameter is `NOVA_INVALID_PROPERTY` |
+| NSQL-SESS-004 | v1 | An unknown session parameter is `LAKESPACE_INVALID_PROPERTY` |
 | NSQL-SESS-005 | v1 | Account, user and session parameter levels resolve in that order |
 | NSQL-SESS-006 | v1 | `EXPLAIN` redacts policy expressions; `EXPLAIN ANALYZE` on DML is rejected |
 
@@ -93,12 +93,12 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-QRY-010 | v1 | `LATERAL FLATTEN` over arrays, objects, nested paths and `OUTER => TRUE` |
 | NSQL-QRY-011 | v1 | `TABLE(FLATTEN(...))` returns the same rows as the lateral form |
 | NSQL-QRY-012 | v1 | `SAMPLE (n ROWS)` returns `n` rows; with `SEED` the result repeats on one snapshot |
-| NSQL-QRY-013 | v1 | `TABLESAMPLE` is `NOVA_SYNONYM_NOT_ALLOWED` |
+| NSQL-QRY-013 | v1 | `TABLESAMPLE` is `LAKESPACE_SYNONYM_NOT_ALLOWED` |
 | NSQL-QRY-014 | v1 | `IGNORE NULLS` on `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE` |
 | NSQL-QRY-015 | v1 | Positional arguments to a table function are rejected |
-| NSQL-QRY-016 | P2 | `ASOF JOIN` with each `MATCH_CONDITION` operator matches a reference result |
-| NSQL-QRY-017 | P2 | `PIVOT` with a value list, `ANY ORDER BY` and a subquery; `UNPIVOT [INCLUDE NULLS]` |
-| NSQL-QRY-018 | v1 | `ASOF JOIN` and `PIVOT` are rejected with `NOVA_FEATURE_UNSUPPORTED` before P2 |
+| NSQL-QRY-016 | v1 | Single-node `ASOF JOIN` matches a reference result for all four operators under the active role's policies and memory limit |
+| NSQL-QRY-017 | v1 | `PIVOT` with a value list, `ANY ORDER BY` and a subquery; `UNPIVOT [INCLUDE NULLS]`; the role's policies apply to the source and to the values `ANY` finds |
+| NSQL-QRY-018 | v1 | Distributed execution rejects `ASOF JOIN` with `LAKESPACE_FEATURE_UNSUPPORTED` before submission |
 | NSQL-QRY-019 | P2 | `SEMANTIC_VIEW(...)` returns the declared dimensions and metrics |
 
 ## TT: time travel and changes (LANG-005)
@@ -107,11 +107,11 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 |---|---|---|
 | NSQL-TT-001 | v1 | `AT (SNAPSHOT => n)` returns snapshot `n`, not current data |
 | NSQL-TT-002 | v1 | `AT (TIMESTAMP => TIMESTAMPTZ '...')` resolves the snapshot current at that instant |
-| NSQL-TT-003 | v1 | A wall-clock `TIMESTAMP` point is `NOVA_TYPE_MISMATCH` with a hint |
+| NSQL-TT-003 | v1 | A wall-clock `TIMESTAMP` point is `LAKESPACE_TYPE_MISMATCH` with a hint |
 | NSQL-TT-004 | v1 | `AT (OFFSET => -1 HOUR)` and `BEFORE (QUERY => id)` |
-| NSQL-TT-005 | v1 | A point outside retention is `NOVA_SNAPSHOT_EXPIRED`; no newer snapshot is substituted |
-| NSQL-TT-006 | v1.x | `CHANGES (MODE => ALL) AT ... END ...` returns insert and delete events with metadata columns |
-| NSQL-TT-007 | v1.x | `CHANGES (MODE => APPEND_ONLY)` returns inserts only |
+| NSQL-TT-005 | v1 | A point outside retention is `LAKESPACE_SNAPSHOT_EXPIRED`; no newer snapshot is substituted |
+| NSQL-TT-006 | v1 | `CHANGES (MODE => ALL) AT ... END ...` returns insert and delete events with metadata columns |
+| NSQL-TT-007 | v1 | `CHANGES (MODE => APPEND_ONLY)` returns inserts only |
 | NSQL-TT-008 | v1 | Time travel in `MERGE ... USING t AT (...)` reads the pinned snapshot |
 
 ## EXPR and TYPE: expressions and types (LANG-002, LANG-003, LANG-004)
@@ -121,15 +121,15 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-EXPR-001 | v1 | `::` binds tighter than unary minus and binary operators |
 | NSQL-EXPR-002 | v1 | `TRY_CAST` returns NULL on conversion failure for every castable pair |
 | NSQL-EXPR-003 | v1 | `TRY_CAST` still fails on permission and storage errors |
-| NSQL-EXPR-004 | v1 | `'1' + 1` is `NOVA_TYPE_MISMATCH`: no implicit string coercion |
+| NSQL-EXPR-004 | v1 | `'1' + 1` is `LAKESPACE_TYPE_MISMATCH`: no implicit string coercion |
 | NSQL-EXPR-005 | v1 | Variant colon, dot, bracket and quoted-key paths return the same values |
 | NSQL-EXPR-006 | v1 | A missing path is SQL NULL; JSON null is a variant null; `IS_VARIANT_NULL` separates them |
 | NSQL-EXPR-007 | v1 | Path keys are case-sensitive |
 | NSQL-EXPR-008 | v1 | `!=` is rejected with hint `<>`; chained comparisons are a syntax error |
-| NSQL-EXPR-009 | v1 | Integer division returns DECIMAL; division by zero is `NOVA_DIVISION_BY_ZERO` |
+| NSQL-EXPR-009 | v1 | Integer division returns DECIMAL; division by zero is `LAKESPACE_DIVISION_BY_ZERO` |
 | NSQL-EXPR-010 | v1 | `IS [NOT] DISTINCT FROM` and `EQUAL_NULL` agree on NULL inputs |
 | NSQL-TYPE-001 | v1 | Each Nova type round-trips through an Iceberg v3 table and Arrow without loss |
-| NSQL-TYPE-002 | v1 | `INT`, `BIGINT`, `SMALLINT` overflow is `NOVA_NUMERIC_OUT_OF_RANGE`, never wraps |
+| NSQL-TYPE-002 | v1 | `INT`, `BIGINT`, `SMALLINT` overflow is `LAKESPACE_NUMERIC_OUT_OF_RANGE`, never wraps |
 | NSQL-TYPE-003 | v1 | `SMALLINT` stored as Iceberg `int` rejects out-of-range writes |
 | NSQL-TYPE-004 | v1 | `DECIMAL` without precision and scale is a syntax error with a hint |
 | NSQL-TYPE-005 | v1 | Decimal rounding is half away from zero at the target scale |
@@ -139,7 +139,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-TYPE-009 | v1 | `VARIANT` writes Iceberg v3 `variant`; SQL NULL and variant null both round-trip |
 | NSQL-TYPE-010 | v1 | `MAP` rejects duplicate keys and NULL keys on write |
 | NSQL-TYPE-011 | v1 | `VARCHAR(n)` rejects longer values on write |
-| NSQL-TYPE-012 | v1 | Every rejected type synonym returns `NOVA_SYNONYM_NOT_ALLOWED` with the canonical name |
+| NSQL-TYPE-012 | v1 | Every rejected type synonym returns `LAKESPACE_SYNONYM_NOT_ALLOWED` with the canonical name |
 | NSQL-TYPE-013 | v1 | `UUID` round-trips as Iceberg `uuid` and Arrow `arrow.uuid` |
 | NSQL-TYPE-014 | v1 | Nested struct fields evolve by field ID after rename |
 
@@ -148,7 +148,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | ID | Phase | Case |
 |---|---|---|
 | NSQL-FN-001 | v1 | Every canonical function in ADR-002 §4 resolves with its documented signature |
-| NSQL-FN-002 | v1 | Every rejected synonym in ADR-002 §4 returns `NOVA_SYNONYM_NOT_ALLOWED` with the canonical name |
+| NSQL-FN-002 | v1 | Every rejected synonym in ADR-002 §4 returns `LAKESPACE_SYNONYM_NOT_ALLOWED` with the canonical name |
 | NSQL-FN-003 | v1 | Date units are keywords; `DATE_TRUNC('month', ts)` fails with a hint |
 | NSQL-FN-004 | v1 | `GREATEST` and `LEAST` return NULL when any argument is NULL |
 | NSQL-FN-005 | v1 | `CURRENT_TIMESTAMP` is one value for the whole statement on every worker |
@@ -164,10 +164,10 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-DML-003 | v1 | `INSERT OVERWRITE` replaces all rows in one snapshot |
 | NSQL-DML-004 | v1 | `NOT NULL` without a default fails before any data is written |
 | NSQL-DML-005 | v1 | `UPDATE ... FROM` with one match per row |
-| NSQL-DML-006 | v1 | `UPDATE ... FROM` with two matches for one row is `NOVA_DML_NONDETERMINISTIC` and writes nothing |
+| NSQL-DML-006 | v1 | `UPDATE ... FROM` with two matches for one row is `LAKESPACE_DML_NONDETERMINISTIC` and writes nothing |
 | NSQL-DML-007 | v1 | `DELETE ... USING` writes deletion vectors and readers no longer see the rows |
 | NSQL-DML-008 | v1 | `MERGE` with matched update, matched delete and not-matched insert |
-| NSQL-DML-009 | v1 | `MERGE` with duplicate source matches is `NOVA_DML_NONDETERMINISTIC` |
+| NSQL-DML-009 | v1 | `MERGE` with duplicate source matches is `LAKESPACE_DML_NONDETERMINISTIC` |
 | NSQL-DML-010 | v1 | `MERGE ... UPDATE ALL BY NAME` and `INSERT ALL BY NAME` |
 | NSQL-DML-011 | v1 | `INSERT ALL` and `INSERT FIRST` are rejected before P2 |
 | NSQL-DML-012 | v1 | `TRUNCATE TABLE` is rejected with a hint |
@@ -180,15 +180,17 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 |---|---|---|
 | NSQL-TXN-001 | v1 | `BEGIN`, two DML on one table, `COMMIT` publishes one snapshot |
 | NSQL-TXN-002 | v1 | `ROLLBACK` leaves no snapshot |
-| NSQL-TXN-003 | v1 | DDL inside a transaction is `NOVA_DDL_IN_TRANSACTION` and the transaction is aborted |
+| NSQL-TXN-003 | v1 | DDL inside a transaction is `LAKESPACE_DDL_IN_TRANSACTION` and the transaction is aborted |
 | NSQL-TXN-004 | v1 | After a failed statement, only `ROLLBACK` is accepted; `COMMIT` rolls back and reports it |
-| NSQL-TXN-005 | v1 | DML to a second table is `NOVA_FEATURE_UNSUPPORTED` |
+| NSQL-TXN-005 | v1 | DML to a second table is `LAKESPACE_FEATURE_UNSUPPORTED` |
 | NSQL-TXN-006 | v1 | A statement sees the transaction's own earlier writes |
 | NSQL-TXN-007 | v1 | A concurrent conflicting commit fails with `40001` |
-| NSQL-TXN-008 | v1 | An unknown commit outcome returns `NOVA_COMMIT_OUTCOME_UNKNOWN` and is not retried |
+| NSQL-TXN-008 | v1 | An unknown commit outcome returns `LAKESPACE_COMMIT_OUTCOME_UNKNOWN` and is not retried |
 | NSQL-TXN-009 | v1 | `START TRANSACTION`, `BEGIN WORK` and `END` are rejected with hints |
 | NSQL-TXN-010 | v1 | Disconnect with an open transaction rolls back |
 | NSQL-TXN-011 | v1.x | A transaction that reads a stream and writes one table moves the stream offset in the same commit |
+| NSQL-TXN-012 | v1 | `INSERT ... SELECT`, `UPDATE` and `DELETE` inside `BEGIN` are seen by later statements and commit as one snapshot; rollback, conflict and unknown outcome behave as for appends |
+| NSQL-TXN-013 | v1 | `MERGE` inside `BEGIN` matches the transaction's view, including its own rows, and commits with the transaction as one snapshot |
 
 ## STG: stage, COPY and pipe
 
@@ -201,7 +203,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-STG-005 | v1.x | `ON_ERROR = CONTINUE` reports skipped rows |
 | NSQL-STG-006 | v1.x | `COPY INTO @stage` unloads a query result |
 | NSQL-STG-007 | v1.x | A pipe loads new files as its owner role |
-| NSQL-STG-008 | v1 | `FILE_FORMAT =` is `NOVA_SYNONYM_NOT_ALLOWED` with hint `FORMAT =` |
+| NSQL-STG-008 | v1 | `FILE_FORMAT =` is `LAKESPACE_SYNONYM_NOT_ALLOWED` with hint `FORMAT =` |
 
 ## STRM: streams
 
@@ -212,7 +214,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-STRM-003 | v1 | `MODE = ALL` reports an update as a delete and an insert with `nova$is_update` |
 | NSQL-STRM-004 | v1 | `MODE = APPEND_ONLY` ignores deletes |
 | NSQL-STRM-005 | v1 | `INITIAL_ROWS = TRUE` returns the existing rows first |
-| NSQL-STRM-006 | v1 | A stream past source retention is `NOVA_STREAM_STALE` |
+| NSQL-STRM-006 | v1 | A stream past source retention is `LAKESPACE_STREAM_STALE` |
 | NSQL-STRM-007 | v1 | `ALTER STREAM ... SET MODE` is rejected |
 
 ## TASK: tasks
@@ -220,9 +222,9 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | ID | Phase | Case |
 |---|---|---|
 | NSQL-TASK-001 | v1.x | A new task is suspended; `RESUME` schedules it |
-| NSQL-TASK-002 | v1.x | `SCHEDULE = EVERY 5 MINUTES` and `CRON ... TIMEZONE` fire at the expected instants, including DST |
+| NSQL-TASK-002 | v1 | `SCHEDULE = EVERY 5 MINUTES` and `CRON ... TIMEZONE` fire at the expected instants, including DST |
 | NSQL-TASK-003 | v1.x | `WHEN STREAM s HAS DATA` skips runs without data |
-| NSQL-TASK-004 | v1.x | `AFTER` builds a graph; a cycle is rejected |
+| NSQL-TASK-004 | v1 | `AFTER` builds a graph; a cycle is rejected |
 | NSQL-TASK-005 | v1.x | The task runs as its owner and persisted role; a revoked role stops the run |
 | NSQL-TASK-006 | v1.x | `EXECUTE TASK` runs once and is never parsed as a prepared statement |
 | NSQL-TASK-007 | v1.x | `OVERLAP = SKIP` skips a run while one is active |
@@ -257,12 +259,12 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-POL-002 | v1.x | Rows returned under each role match the policy branches |
 | NSQL-POL-003 | v1.x | `ELSE` applies to unnamed roles |
 | NSQL-POL-004 | v1.x | A role named in two branches is rejected |
-| NSQL-POL-005 | v1.x | A body that is not a `CASE` on `CURRENT_ROLE()` is `NOVA_FEATURE_UNSUPPORTED` |
+| NSQL-POL-005 | v1.x | A body that is not a `CASE` on `CURRENT_ROLE()` is `LAKESPACE_FEATURE_UNSUPPORTED` |
 | NSQL-POL-006 | v1.x | Subqueries, UDFs, `CURRENT_USER()` and `IS_ROLE_IN_SESSION` in a branch are rejected |
 | NSQL-POL-007 | v1.x | Masking branches map to `MASK_NONE`, `MASK_NULL`, `MASK`, `MASK_HASH`, `MASK_DATE_SHOW_YEAR` and `CUSTOM` |
 | NSQL-POL-008 | v1.x | Masked values under the patched FE equal the policy's expected output per role |
 | NSQL-POL-009 | v1.x | Attaching a mask to a column of another type is rejected |
-| NSQL-POL-010 | v1.x | A missing role in a policy is `NOVA_OBJECT_NOT_FOUND` at `CREATE` |
+| NSQL-POL-010 | v1.x | A missing role in a policy is `LAKESPACE_OBJECT_NOT_FOUND` at `CREATE` |
 | NSQL-POL-011 | v1 | `CREATE TAG` and the `TAGS` property are rejected before P2 |
 
 ## MNT: maintenance
@@ -276,7 +278,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-MNT-005 | v1 | `EXPIRE SNAPSHOTS` keeps retention, the current snapshot, stream offsets and pinned snapshots |
 | NSQL-MNT-006 | v1 | `REMOVE ORPHAN FILES` respects the storage safety floor |
 | NSQL-MNT-007 | v1 | `OPTIMIZE TABLE t` is a syntax error with hint `ALTER TABLE t OPTIMIZE` |
-| NSQL-MNT-008 | v1 | Maintenance inside `BEGIN` is `NOVA_DDL_IN_TRANSACTION` |
+| NSQL-MNT-008 | v1 | Maintenance inside `BEGIN` is `LAKESPACE_DDL_IN_TRANSACTION` |
 | NSQL-MNT-009 | v1 | `SHOW TABLE HEALTH` returns the documented columns |
 
 ## VAL: admission validator (LANG-005)

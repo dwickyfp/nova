@@ -141,6 +141,14 @@ This document translates `NOVA_NATIVE_ENGINE_MASTER_SPEC.md` into milestones, co
 - Crash after output commit before cursor advancement never duplicates the logical effect for supported sink.
 - Missing CDC source history triggers STALE, not silent skip.
 - Dynamic Table full refresh preserves atomic old/new visibility.
+- M5-006 acceptance includes cross-role reads with equivalent filters and
+  masks, denial on source or target revocation, changed policy after refresh,
+  changed field IDs, nested materializations and aggregates. Each case must
+  use the producing snapshot's provenance and the reader's current policy.
+  Gateway startup must compile target filters and masks from field definitions.
+  Deferred Rust results must reject authorization changes before consumption.
+  Readers in different time zones may share a snapshot when its source policy
+  is independent of the zone.
 
 ## H8. M6 - Production Hardening and Migration
 
@@ -251,3 +259,26 @@ All H0-H12 work remains in scope. Read Master 25 and ten normative companions be
 ## H15. Release evidence and handoff
 
 Before canary, publish signed workload inventory/compatibility report, build/dependency matrix, SQL/driver conformance, G1-G11 test report, benchmark B1-B21 evidence, retention/authority/credential policy, migration source watermark and replay reconciliation, verified backup/restore and rollback runbook. Any missing hard-gate evidence yields `BLOCKED` or `NOT_RUN`, never PASS. Track optional P1/P2 features as deferred with test IDs and documented errors, not dropped scope. No existing Nova code has been inspected or modified by this specification revision.
+
+### M5 storage delivery checkpoint
+
+The writable native gateway schedules root SQL tasks using migration 0019.
+The task runner records runs under the creating principal and active role.
+The catalog transaction serializes overlapping occurrences and uses a fenced
+lease for each attempt. A lost lease leaves the run interrupted. Consuming
+inserts use the existing stream commit and cursor reconciliation path.
+
+Before submission, tests on a private PostgreSQL 17.11 database exercised
+task DDL through Flight SQL, scheduled and manual execution, and lease
+expiry with two catalog connections. The first local workspace test found
+an obsolete discovery assertion for SHOW TASKS. It was updated. The
+delivered workspace, role-revocation, overlap, stream, and lock-contention
+cases run in the pull request's engine and disposable catalog-stack jobs.
+Graph dependencies and dynamic refresh have separate acceptance work.
+
+Migration 0020 adds task graph membership and occurrences. A private PG17
+transaction exercised a five-node graph with two parallel branches, a join
+and a finalizer. It produced one receipt per node and preserved the root
+state when listing children. The Flight fixture exercises successful and
+failed branches, dependency edits, cycle detection, root-only execution
+and dropping dependents. Run the complete catalog-stack gate after PR4.

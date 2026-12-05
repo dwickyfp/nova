@@ -19,6 +19,7 @@ use sqlparser::ast::{
     WildcardAdditionalOptions, With, visit_expressions_mut, visit_relations,
 };
 
+use crate::ast::folded;
 use crate::error::{ErrorCode, NovaError};
 use crate::parser::TYPE_REF_PREFIX;
 use crate::types::NovaType;
@@ -142,7 +143,7 @@ fn probe_options(o: &WildcardAdditionalOptions) -> WildcardAdditionalOptions {
 }
 
 /// The single-part relation names a node reads: the names a CTE can match.
-fn relation_names<V: Visit>(node: &V) -> HashSet<String> {
+pub(super) fn relation_names<V: Visit>(node: &V) -> HashSet<String> {
     let mut out = HashSet::new();
     let _ = visit_relations(node, |name: &ObjectName| {
         if let [ObjectNamePart::Identifier(id)] = name.0.as_slice() {
@@ -159,18 +160,46 @@ struct Finder {
     scopes: Vec<Option<With>>,
 }
 
+/// The CTEs in `scopes` (outermost first) that a probe reading `needed`
+/// relations reads, directly or through other CTEs, as one `WITH`.
+pub(super) fn scoped_with(
+    scopes: &[Option<With>],
+    mut needed: HashSet<String>,
+    with_token: AttachedToken,
+) -> Option<With> {
+    let mut ctes: Vec<Cte> = Vec::new();
+    let mut recursive = false;
+    for with in scopes.iter().flatten() {
+        recursive |= with.recursive;
+        for cte in &with.cte_tables {
+            // An inner definition shadows an outer one with the same name.
+            let name = folded(&cte.alias.name);
+            ctes.retain(|c| folded(&c.alias.name) != name);
+            ctes.push(cte.clone());
+        }
+    }
+    loop {
+        let reads: Vec<HashSet<String>> = ctes
+            .iter()
+            .filter(|c| needed.contains(&folded(&c.alias.name)))
+            .map(|c| relation_names(&c.query))
+            .collect();
+        let before = needed.len();
+        needed.extend(reads.into_iter().flatten());
+        if needed.len() == before {
+            break;
+        }
+    }
+    ctes.retain(|c| needed.contains(&folded(&c.alias.name)));
+    (!ctes.is_empty()).then_some(With {
+        with_token,
+        recursive,
+        cte_tables: ctes,
+    })
+}
+
 impl Finder {
     fn probe(&self, query: &Query, select: &Select, item: &SelectItem) -> Query {
-        let mut ctes: Vec<Cte> = Vec::new();
-        let mut recursive = false;
-        for with in self.scopes.iter().flatten() {
-            recursive |= with.recursive;
-            for cte in &with.cte_tables {
-                // An inner definition shadows an outer one with the same name.
-                ctes.retain(|c| c.alias.name != cte.alias.name);
-                ctes.push(cte.clone());
-            }
-        }
         let projection = vec![match item {
             SelectItem::Wildcard(o) => SelectItem::Wildcard(probe_options(o)),
             SelectItem::QualifiedWildcard(k, o) => {
@@ -189,30 +218,16 @@ impl Finder {
         probe_select.sort_by = vec![];
         // Only the CTEs the probe reads: the select's own CTE and the ones
         // after it may not be lowered yet.
-        let mut needed = relation_names(&probe_select.from);
-        loop {
-            let reads: Vec<HashSet<String>> = ctes
-                .iter()
-                .filter(|c| needed.contains(&folded(&c.alias.name)))
-                .map(|c| relation_names(&c.query))
-                .collect();
-            let before = needed.len();
-            needed.extend(reads.into_iter().flatten());
-            if needed.len() == before {
-                break;
-            }
-        }
-        ctes.retain(|c| needed.contains(&folded(&c.alias.name)));
         let mut probe = query.clone();
-        probe.with = (!ctes.is_empty()).then(|| With {
-            with_token: query
+        probe.with = scoped_with(
+            &self.scopes,
+            relation_names(&probe_select.from),
+            query
                 .with
                 .as_ref()
                 .map(|w| w.with_token.clone())
                 .unwrap_or_else(AttachedToken::empty),
-            recursive,
-            cte_tables: ctes,
-        });
+        );
         probe.body = Box::new(SetExpr::Select(Box::new(probe_select)));
         probe.order_by = None;
         probe.limit_clause = None;
@@ -282,15 +297,6 @@ pub(crate) fn apply_expansion(query: &mut Query, columns: &DFSchemaRef) -> Resul
 
 fn quoted(s: &str) -> Ident {
     Ident::with_quote('"', s)
-}
-
-/// The name an identifier written in SQL resolves to.
-fn folded(id: &Ident) -> String {
-    if id.quote_style.is_some() {
-        id.value.clone()
-    } else {
-        id.value.to_lowercase()
-    }
 }
 
 fn column_ref(qualifier: Option<&TableReference>, name: &str) -> Expr {

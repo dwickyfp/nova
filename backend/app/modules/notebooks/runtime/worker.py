@@ -24,6 +24,7 @@ import secrets
 import socket
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 from app.common.audit import write_audit_log
@@ -62,6 +63,33 @@ def owner_hash(user: str) -> str:
 
 def proxy_port() -> int:
     return settings.NOTEBOOK_PROXY_PORT or settings.PROXY_PORT
+
+
+class ProxyTrustUnavailable(Exception):
+    """The certificate sandboxes verify the proxy against cannot be read."""
+
+
+def proxy_trust() -> str | None:
+    """The PEM a sandbox verifies the proxy's TLS certificate against.
+
+    The proxy signs clients in over TLS only on the gateway engine, so the
+    sandbox gets ``PROXY_TLS_CA_FILE`` there, or the proxy's own self-signed
+    certificate. ``None`` on StarRocks, where the sandbox connects as before.
+    """
+    from app.sql_frontend.engine import current_engine
+
+    if current_engine().name != "nova":
+        return None
+    path = (settings.PROXY_TLS_CA_FILE or settings.PROXY_TLS_CERT_FILE).strip()
+    try:
+        text = Path(path).read_text(encoding="ascii") if path else ""
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    if "-----BEGIN CERTIFICATE-----" not in text:
+        raise ProxyTrustUnavailable(
+            "PROXY_TLS_CA_FILE or PROXY_TLS_CERT_FILE must name a readable PEM certificate"
+        )
+    return text
 
 
 #: Where the kernel leaves displays too large for its result (``end()``).
@@ -327,6 +355,12 @@ class NotebookRuntimeWorker:
             runtime.nova_error = "Sign in again to read Nova data in this notebook"
             logger.info("Notebook runtime %s has no usable session: %s", runtime.id, exc)
             return None
+        try:
+            trust = proxy_trust()
+        except ProxyTrustUnavailable as exc:
+            runtime.nova_error = "Data cannot be reached from notebooks on this deployment"
+            logger.warning("Notebook runtime %s has no proxy trust: %s", runtime.id, exc)
+            return None
         issued = await data_tokens.mint(
             session,
             purpose=data_tokens.NOTEBOOK,
@@ -341,6 +375,7 @@ class NotebookRuntimeWorker:
                 "port": proxy_port(),
                 "user": issued.username,
                 "token": issued.token,
+                "tls_ca": trust,
                 "catalogs": await visible_catalogs(session),
             }
         ).encode()

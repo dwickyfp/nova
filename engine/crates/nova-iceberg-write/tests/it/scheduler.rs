@@ -241,13 +241,21 @@ async fn retries_back_off_and_holds_wait_for_an_operator() {
     assert!(!s.cancel(&held).await.unwrap());
 }
 
-/// Sleeps past the lease TTL; the heartbeat must keep the lease.
-struct Slow(Duration);
+/// Runs until the test lets it finish, past the lease TTL; the heartbeat
+/// must keep the lease all along.
+struct Slow(Arc<tokio::sync::Notify>);
+
+impl Slow {
+    fn new() -> (Self, Arc<tokio::sync::Notify>) {
+        let done = Arc::new(tokio::sync::Notify::new());
+        (Self(done.clone()), done)
+    }
+}
 
 #[async_trait]
 impl JobRunner for Slow {
     async fn run(&self, _job: &Job, lease: &LeaseWatch) -> Result<JobResult> {
-        tokio::time::sleep(self.0).await;
+        self.0.notified().await;
         assert!(!lease.is_fenced());
         Ok(JobResult::Succeeded {
             run_id: Some("slow".into()),
@@ -280,18 +288,19 @@ async fn a_worker_heartbeats_a_long_job() {
         .await
         .unwrap();
 
+    let (slow, done) = Slow::new();
     let worker = {
         let s = s.clone();
         let pool = pool.clone();
-        tokio::spawn(async move {
-            run_next(&s, &pool, "w-long", &Slow(Duration::from_millis(2500))).await
-        })
+        tokio::spawn(async move { run_next(&s, &pool, "w-long", &slow).await })
     };
-    // Twice past the TTL, the table is still leased by the long job.
+    // Twice past the TTL, the table is still leased by the long job, which
+    // runs until it is let finish.
     for _ in 0..4 {
         tokio::time::sleep(Duration::from_millis(600)).await;
         assert!(other.claim(&pool, "w-other").await.unwrap().is_none());
     }
+    done.notify_one();
     let ran = worker.await.unwrap().unwrap().unwrap();
     assert_eq!(
         (ran.job_id.as_str(), ran.state),
@@ -303,6 +312,65 @@ async fn a_worker_heartbeats_a_long_job() {
     let next = other.claim(&pool, "w-other").await.unwrap().unwrap();
     assert_eq!(next.job.kind, JobKind::ExpireSnapshots);
     other.succeed(&next, None).await.unwrap();
+}
+
+/// A claim that waits (here on the pool's row, under load on its sweep)
+/// still grants a lease of the full TTL from when it is granted: the
+/// heartbeat keeps the job, and no other worker takes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn a_slow_claim_still_grants_the_full_lease() {
+    let stack = CatalogStack::load();
+    let ttl = Duration::from_secs(1);
+    let s = Arc::new(scheduler(&stack).await.with_lease_ttl(ttl));
+    let other = scheduler(&stack).await.with_lease_ttl(ttl);
+    let pool = unique("pool");
+    s.set_pool(&pool, 2).await.unwrap();
+    let table = unique("sched.slow_claim");
+    let id = s
+        .enqueue(&JobSpec::new(&table, JobKind::RewriteDataFiles, &pool))
+        .await
+        .unwrap()
+        .job_id()
+        .to_string();
+
+    // Another session holds the pool's row for 800 ms while the worker's
+    // claim begins.
+    let (mut holder, connection) =
+        tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+            .await
+            .unwrap();
+    let connection = tokio::spawn(connection);
+    let tx = holder.transaction().await.unwrap();
+    tx.query_one(
+        "SELECT max_running FROM nova_engine.maintenance_pools WHERE pool = $1 FOR UPDATE",
+        &[&pool],
+    )
+    .await
+    .unwrap();
+    let (slow, done) = Slow::new();
+    let worker = {
+        let s = s.clone();
+        let pool = pool.clone();
+        tokio::spawn(async move { run_next(&s, &pool, "w-slow", &slow).await })
+    };
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    tx.rollback().await.unwrap();
+
+    // From the grant on, the lease and its heartbeats hold the job.
+    for _ in 0..5 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert!(other.claim(&pool, "w-other").await.unwrap().is_none());
+    }
+    done.notify_one();
+    let ran = worker.await.unwrap().unwrap().unwrap();
+    assert_eq!(
+        (ran.job_id.as_str(), ran.state),
+        (id.as_str(), JobState::Succeeded)
+    );
+    assert_eq!(s.job(&id).await.unwrap().attempts, 1);
+    drop(holder);
+    connection.await.ok();
 }
 
 /// Records concurrency per pool and per table; fails some jobs once.
@@ -456,4 +524,58 @@ async fn controllers_race_within_quotas() {
             peak[p]
         );
     }
+}
+
+/// A process that stalls while it holds a pool's row (a claim in progress)
+/// blocks no other scheduler for long: a quota that is already set is left
+/// alone without the lock, and a change or a claim gives up after the
+/// session's `lock_timeout` as retryable instead of queueing behind it.
+#[tokio::test]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn a_stalled_pool_holder_does_not_block_other_schedulers() {
+    let stack = CatalogStack::load();
+    let s = scheduler(&stack).await;
+    let pool = unique("pool");
+    s.set_pool(&pool, 1).await.unwrap();
+
+    let (mut holder, connection) =
+        tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+            .await
+            .unwrap();
+    let connection = tokio::spawn(connection);
+    let tx = holder.transaction().await.unwrap();
+    tx.query_one(
+        "SELECT max_running FROM nova_engine.maintenance_pools WHERE pool = $1 FOR UPDATE",
+        &[&pool],
+    )
+    .await
+    .unwrap();
+
+    let started = std::time::Instant::now();
+    s.set_pool(&pool, 1).await.unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+
+    let bounded = Duration::from_secs(20);
+    let changed = tokio::time::timeout(bounded, s.set_pool(&pool, 2))
+        .await
+        .expect("a quota change waited past its lock timeout")
+        .unwrap_err();
+    assert!(changed.retryable(), "{changed}");
+    assert!(has(&changed, "try again"), "{changed}");
+    let claimed = tokio::time::timeout(bounded, s.claim(&pool, "w-a"))
+        .await
+        .expect("a claim waited past its lock timeout")
+        .unwrap_err();
+    assert!(claimed.retryable(), "{claimed}");
+
+    // Once the holder lets go, the same scheduler goes on.
+    tx.rollback().await.unwrap();
+    s.set_pool(&pool, 2).await.unwrap();
+    assert!(s.claim(&pool, "w-a").await.unwrap().is_none());
+    drop(holder);
+    connection.await.ok();
 }

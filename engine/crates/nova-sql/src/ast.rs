@@ -11,6 +11,15 @@ use sqlparser::ast::{Expr, Ident, ObjectName, Query};
 use crate::error::Position;
 use crate::types::NovaType;
 
+/// The name an identifier written in SQL resolves to.
+pub(crate) fn folded(id: &Ident) -> String {
+    if id.quote_style.is_some() {
+        id.value.clone()
+    } else {
+        id.value.to_lowercase()
+    }
+}
+
 /// One parsed statement of a script.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedStatement {
@@ -60,6 +69,8 @@ pub enum Statement {
     Copy(Box<Copy>),
     List(StageFiles),
     Remove(StageFiles),
+    /// `CANCEL QUERY '<query id>'`.
+    CancelQuery(String),
 }
 
 impl Statement {
@@ -107,6 +118,7 @@ impl Statement {
             Statement::Copy(_) => "copy into".into(),
             Statement::List(_) => "list".into(),
             Statement::Remove(_) => "remove".into(),
+            Statement::CancelQuery(_) => "cancel query".into(),
         }
     }
 }
@@ -1219,6 +1231,7 @@ impl fmt::Display for Statement {
                 }
                 Ok(())
             }
+            Statement::CancelQuery(id) => write!(f, "CANCEL QUERY {}", quote_string(id)),
         }
     }
 }

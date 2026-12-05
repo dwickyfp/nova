@@ -5,7 +5,7 @@ The stand-in follows nova-gateway's wire behavior (engine/crates/nova-gateway,
 its payload; a statement is a ``google.protobuf.Any``-wrapped
 ``CommandStatementQuery`` whose ``FlightInfo`` carries the query ID as
 ``app_metadata``; updates answer ``DoPutUpdateResult``; errors carry the
-``nova-*`` fields as metadata. It takes an identity assertion instead of Basic
+``lakespace-*`` fields as metadata. It takes an identity assertion instead of Basic
 credentials, as the identity assertion contract requires.
 """
 
@@ -69,11 +69,16 @@ class _Calls(flight.ServerMiddlewareFactory):
             assertion = authorization.removeprefix("Nova-Assertion ")
             if authorization == assertion or assertion != self.server.accepted_assertion:
                 raise flight.FlightUnauthenticatedError("invalid identity assertion")
-        else:
+        elif not (info.method == flight.FlightMethod.DO_ACTION and not authorization):
             token = authorization.removeprefix("Bearer ")
             if token not in self.server.sessions:
                 raise flight.FlightUnauthenticatedError("sign in first")
+        # An action without a session: only Ready answers it (``do_action``).
         call = _Call(headers, self.server, info.method)
+        if info.method == flight.FlightMethod.DO_ACTION:
+            # An action streams its results, so its headers leave before the
+            # handler runs: a refusal's Nova fields are set up front.
+            call.reply.update(self.server.action_reply)
         if info.method == flight.FlightMethod.HANDSHAKE:
             token = f"token-{len(self.server.sessions) + 1}"
             self.server.sessions.add(token)
@@ -101,6 +106,10 @@ class FakeGateway(flight.FlightServerBase):
         self.statements: list[tuple[str, str]] = []
         self.closed: list[str] = []
         self.results: dict[bytes, pa.Table] = {}
+        # Why the gateway is not ready, or None when it serves (``Ready``).
+        self.not_ready: str | None = None
+        self.ready_asked: list[str] = []
+        self.action_reply: dict[str, str] = {}
         super().__init__(
             self.uri, auth_handler=_NoAuth(), middleware={"calls": _Calls(self)}
         )
@@ -115,11 +124,11 @@ class FakeGateway(flight.FlightServerBase):
         if query.startswith("SELEC "):
             call = context.get_middleware("calls")
             call.reply.update({
-                "nova-code": "NOVA_SYNTAX_ERROR", "nova-sqlstate": "42601",
-                "nova-line": "1", "nova-column": "1", "nova-query-id": "q-err",
-                "nova-retryable": "no",
+                "lakespace-code": "LAKESPACE_SYNTAX_ERROR", "lakespace-sqlstate": "42601",
+                "lakespace-line": "1", "lakespace-column": "1", "lakespace-query-id": "q-err",
+                "lakespace-retryable": "no",
                 # Non-ASCII goes as binary metadata (nova-gateway, NSQL-ERR-004).
-                "nova-hint-bin": "did you mean café?".encode(),
+                "lakespace-hint-bin": "did you mean café?".encode(),
             })
             raise flight.FlightServerError("syntax error: unexpected SELEC")
         if query.startswith("SHOW "):
@@ -144,6 +153,18 @@ class FakeGateway(flight.FlightServerBase):
         writer.write(pa.py_buffer(bytes([0x08, 0x05])))  # DoPutUpdateResult{record_count: 5}
 
     def do_action(self, context, action):
+        if action.type == "Ready":
+            # nova-gateway's Ready: no session; Unavailable until it serves;
+            # the canonical name of a known time zone, InvalidArgument else.
+            zone = action.body.to_pybytes().decode()
+            self.ready_asked.append(zone)
+            if self.not_ready is not None:
+                raise flight.FlightUnavailableError(f"the gateway is not ready: {self.not_ready}")
+            if zone and zone not in {"UTC", "Asia/Jakarta", "Europe/Berlin"}:
+                raise pa.ArrowInvalid("the gateway does not know this time zone")
+            return [flight.Result(zone.encode())]
+        if not context.get_middleware("calls").headers.get("authorization"):
+            raise flight.FlightUnauthenticatedError("sign in first")
         if action.type == "CloseSession":
             token = self._token(context)
             self.closed.append(token)
@@ -209,10 +230,10 @@ def test_a_nova_error_keeps_its_code_sqlstate_and_query_id(server, client) -> No
     assert not isinstance(error, GatewaySessionExpired)
     assert str(error) == "syntax error: unexpected SELEC"
     assert (error.code, error.sqlstate, error.query_id, error.retryable) == (
-        "NOVA_SYNTAX_ERROR", "42601", "q-err", "no"
+        "LAKESPACE_SYNTAX_ERROR", "42601", "q-err", "no"
     )
     assert error.fields["line"] == "1" and error.fields["column"] == "1"
-    assert error.hint == "did you mean café?"  # read from nova-hint-bin, UTF-8
+    assert error.hint == "did you mean café?"  # read from lakespace-hint-bin, UTF-8
 
 
 def test_a_status_without_nova_fields_is_still_a_gateway_failure(server, client) -> None:
@@ -252,3 +273,18 @@ def test_update_counts_decode_from_the_protobuf_wire_format(payload, expected) -
 def test_statements_are_any_wrapped_flight_sql_commands() -> None:
     command = gateway._statement("CommandStatementQuery", "SELECT 'é'")
     assert _unpack(command) == ("CommandStatementQuery", "SELECT 'é'")
+
+
+@pytest.mark.parametrize(
+    ("error", "unreachable"),
+    [
+        (flight.FlightUnavailableError("failed to connect to all addresses"), True),
+        (flight.FlightTimedOutError("Deadline Exceeded"), True),
+        (flight.FlightServerError("permission denied"), False),
+        (flight.FlightInternalError("internal"), False),
+    ],
+)
+def test_only_a_call_without_a_gateway_answer_is_unreachable(error, unreachable) -> None:
+    failure = gateway._failure(error, {}, signing_in=False)
+    assert type(failure) is gateway.GatewayFailure
+    assert failure.unreachable is unreachable

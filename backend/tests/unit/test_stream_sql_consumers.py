@@ -43,7 +43,7 @@ def streams(monkeypatch):
 async def _run(monkeypatch, proxy: bool, sql: str, **kwargs):
     audit = AsyncMock()
     monkeypatch.setattr("app.modules.query.service.write_audit_log", audit)
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda value: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "pw")
     repository = AsyncMock()
     if proxy:
         monkeypatch.setattr(query_service, "_repo", repository)
@@ -99,14 +99,14 @@ async def test_create_fails_closed_without_capture_and_audits_the_statement(
 
 
 @pytest.mark.parametrize("proxy", [False, True])
-@pytest.mark.parametrize("function", ["SYSTEM$STREAM_HAS_DATA", "NOVA_STREAM_HAS_DATA"])
+@pytest.mark.parametrize("function", ["SYSTEM$STREAM_HAS_DATA"])
 async def test_has_data_reaches_the_engine_as_a_literal(monkeypatch, streams, proxy, function):
     from app.modules.query.repository import QueryResult
 
     sql = f"SELECT {function}('analytics.default.s') AS ready"
     audit = AsyncMock()
     monkeypatch.setattr("app.modules.query.service.write_audit_log", audit)
-    monkeypatch.setattr("app.modules.query.service.decrypt_password", lambda value: "pw")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "pw")
     repository = AsyncMock()
     repository.execute_as_user.return_value = QueryResult(columns=["ready"], rows=[[1]])
     if proxy:

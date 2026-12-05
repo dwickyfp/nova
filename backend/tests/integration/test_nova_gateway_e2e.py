@@ -1,8 +1,9 @@
 """W2 exit: the first SELECT from Studio and Dataviz runs end to end on Nova.
 
 Starts the ``nova-gateway`` binary (engine/crates/nova-gateway) on loopback
-with one Parquet table under a static policy, sets ``current_engine()`` to
-the Nova engine *inside this test only*, and drives:
+with one Parquet table under a static policy, selects the Nova engine the
+way a deployment does (``NOVA_ENGINE=nova`` with the gateway location and the
+assertion key, read by ``current_engine()``), and drives:
 
 * Studio's query path: ``QueryService.execute`` (parse, bind through the
   engine's catalog, plan, execute on the caller's own engine session);
@@ -10,9 +11,9 @@ the Nova engine *inside this test only*, and drives:
   (``held_engine_session``), the query service, and the engine's output
   schema.
 
-The product selects StarRocks until the W5 cutover; nothing here changes
-that. No Docker and no StarRocks: audit and metadata writes are recorded in
-memory, because they are not user data and stay with ``NOVA_SYSTEM``.
+StarRocks stays the default engine until the W5 cutover. No Docker and no
+StarRocks: audit and metadata writes are recorded in memory, because they are
+not user data and stay with ``NOVA_SYSTEM``.
 
 Sessions open by identity assertion (IDENTITY_ASSERTION.md), signed with a
 key generated for this test and verified by the gateway with its public key.
@@ -27,6 +28,7 @@ import os
 import subprocess
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pyarrow as pa
@@ -34,15 +36,20 @@ import pyarrow.flight as flight
 import pyarrow.parquet as pq
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    PublicFormat,
+)
+from pydantic import SecretStr
 
 from app.core.exceptions import StarRocksError
 from app.core.metadata_scope import acting_as
 from app.core.security import encrypt_password
 from app.modules.access_control.security_context import SecurityContext
-from app.sql_frontend.engine import starrocks
+from app.sql_frontend.engine import current_engine, selection
 from app.sql_frontend.engine.assertion import AssertionKey, authorization_header, sign_assertion
-from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.nova import NovaEngine, NovaSession
 
 pytestmark = pytest.mark.gateway
@@ -52,12 +59,16 @@ KEY = AssertionKey("e2e-test", Ed25519PrivateKey.generate())  # test-only, per r
 
 
 def _binary() -> Path:
-    """The gateway binary; CI names it in ``NOVA_GATEWAY_BIN`` and never skips."""
-    configured = os.environ.get("NOVA_GATEWAY_BIN")
+    """The gateway binary; CI names it in ``LAKESPACE_GATEWAY_BIN`` and never skips."""
+    prefix = "NOVA_GATEWAY_"  # rebrand-r1: keep
+    old = sorted(name for name in os.environ if name.startswith(prefix))
+    if old:  # renamed in rebrand R1, without a fallback
+        pytest.fail(f"{', '.join(old)} renamed to LAKESPACE_GATEWAY_*")
+    configured = os.environ.get("LAKESPACE_GATEWAY_BIN")
     if configured:
         path = Path(configured)
         if not (path.is_file() and os.access(path, os.X_OK)):
-            pytest.fail(f"NOVA_GATEWAY_BIN is not an executable: {path}")
+            pytest.fail(f"LAKESPACE_GATEWAY_BIN is not an executable: {path}")
         return path
     for candidate in (
         ROOT / "engine/target/release/nova-gateway",
@@ -65,7 +76,7 @@ def _binary() -> Path:
     ):
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate
-    pytest.skip("nova-gateway is not built (cargo build -p nova-gateway, or NOVA_GATEWAY_BIN)")
+    pytest.skip("nova-gateway is not built (cargo build -p nova-gateway, or LAKESPACE_GATEWAY_BIN)")
 
 
 @pytest.fixture
@@ -83,8 +94,8 @@ def gateway_ttl() -> int:
 def gateway(
     tmp_path: Path, gateway_audit: Path, gateway_ttl: int, request: pytest.FixtureRequest
 ) -> Iterator[str]:
-    """The gateway on loopback: alice's analyst role reads eng rows, salary masked."""
-    binary = _binary()
+    """The gateway on loopback: alice's analyst role reads eng rows, salary
+    masked, and may create models in ``nova.public``; bob's reader may not."""
     emp = tmp_path / "emp.parquet"
     pq.write_table(
         pa.table({
@@ -94,8 +105,7 @@ def gateway(
         }),
         emp,
     )
-    config = tmp_path / "gateway.json"
-    config.write_text(json.dumps({
+    settings = {
         "listen": "127.0.0.1:0",
         "session_ttl_secs": gateway_ttl,
         "tables": [{"name": "nova.public.emp", "parquet": str(emp)}],
@@ -105,51 +115,78 @@ def gateway(
         "users": [{"name": "alice", "roles": ["analyst"]}, {"name": "bob", "roles": ["reader"]}],
         "roles": [
             {"name": "analyst", "grants": [{"table": "nova.public.emp",
-             "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}]},
+             "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}],
+             "privileges": [{"privilege": "create model", "on": "nova.public"}]},
             {"name": "reader", "grants": []},
         ],
-    }))
+    }
+    try:
+        with running_gateway(settings, tmp_path, gateway_audit) as address:
+            yield address
+    finally:
+        kept = os.environ.get("LAKESPACE_GATEWAY_LOG_DIR")
+        if kept and gateway_audit.exists():
+            Path(kept).mkdir(parents=True, exist_ok=True)
+            (Path(kept) / f"{request.node.name}.log").write_text(gateway_audit.read_text())
+
+
+@contextmanager
+def running_gateway(settings: dict, tmp_path: Path, gateway_audit: Path) -> Iterator[str]:
+    config = tmp_path / "gateway.json"
+    config.touch(mode=0o600)
+    config.write_text(json.dumps(settings))
+    binary = _binary()
     audit = gateway_audit.open("w")  # its audit lines go to stderr
     process = subprocess.Popen(
         [str(binary), "--config", str(config)],
         stdout=subprocess.PIPE, stderr=audit, text=True,
     )
     try:
-        line = process.stdout.readline() if process.stdout else ""
-        assert line.startswith("nova-gateway listening on "), line
-        yield line.strip().rsplit(" ", 1)[-1]
+        startup = []
+        while True:
+            line = process.stdout.readline() if process.stdout else ""
+            startup.append(line)
+            if line.startswith("nova-gateway listening on "):
+                yield line.strip().rsplit(" ", 1)[-1]
+                break
+            if not line:
+                details = "".join(startup).strip()
+                raise AssertionError(details or "nova-gateway exited before listening")
     finally:
         process.terminate()
         process.wait(timeout=10)
         audit.close()
-        # CI keeps each gateway's log (timestamped audit records, no secrets)
-        # to read after a failure.
-        kept = os.environ.get("NOVA_GATEWAY_LOG_DIR")
-        if kept:
-            Path(kept).mkdir(parents=True, exist_ok=True)
-            (Path(kept) / f"{request.node.name}.log").write_text(gateway_audit.read_text())
-
-
-class RecordingNovaEngine(NovaEngine):
-    """The Nova engine, recording each identity it signs an assertion for."""
-
-    def __init__(self, location: str) -> None:
-        self.opened: list[tuple[str, str, int]] = []
-        super().__init__(
-            GatewayClient(location, timeout_seconds=10), KEY, system=starrocks.StarRocksEngine()
-        )
-
-    def _open(self, identity: SecurityContext) -> NovaSession:
-        self.opened.append(
-            (identity.principal, identity.active_role, identity.security_context_version)
-        )
-        return super()._open(identity)
+        config.unlink(missing_ok=True)
 
 
 @pytest.fixture
-def nova(gateway: str, monkeypatch) -> Iterator[RecordingNovaEngine]:
-    engine = RecordingNovaEngine(f"grpc://{gateway}")
-    monkeypatch.setattr(starrocks, "_ENGINE", engine)  # this test only
+def nova(gateway: str, monkeypatch) -> Iterator[NovaEngine]:
+    """The engine ``current_engine()`` builds from Nova settings, recording
+    each identity it signs an assertion for in ``opened``."""
+    from app.core.config import settings
+
+    raw = KEY.private_key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
+    monkeypatch.setattr(settings, "NOVA_ENGINE", "nova")
+    monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_LOCATION", f"grpc://{gateway}")
+    monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(settings, "NOVA_ASSERTION_KEY_ID", KEY.kid)
+    monkeypatch.setattr(
+        settings, "NOVA_ASSERTION_SIGNING_KEY", SecretStr(base64.b64encode(raw).decode())
+    )
+    monkeypatch.setattr(selection, "_ENGINE", None)  # built from the settings above
+    engine = current_engine()
+    assert isinstance(engine, NovaEngine)
+    opened: list[tuple[str, str, int]] = []
+    open_identity = engine._open
+
+    def recording(identity: SecurityContext) -> NovaSession:
+        opened.append(
+            (identity.principal, identity.active_role, identity.security_context_version)
+        )
+        return open_identity(identity)
+
+    monkeypatch.setattr(engine, "_open", recording)
+    monkeypatch.setattr(engine, "opened", opened, raising=False)
     try:
         yield engine
     finally:
@@ -240,16 +277,29 @@ async def test_dataviz_reads_through_one_held_session_on_nova(nova, audited) -> 
         assert len(nova.opened) == opened_for_request  # both ran on the held session
     assert first.rows == [["eng", "ana"], ["eng", "bo"]]
     assert second.rows == [[2]]
-    schema = starrocks.current_engine().output_schema(first)
+    schema = current_engine().output_schema(first)
     assert [(column.name, column.data_type) for column in schema] == [
         ("dept", "VARCHAR"), ("name", "VARCHAR")
     ]
 
 
+async def test_dataviz_holds_a_session_without_a_stored_password(nova, audited) -> None:
+    from app.modules.viz.dataset_service import held_engine_session
+
+    user = _studio_user()
+    # The gateway signs the held session in by identity; no password needed.
+    signed_in = {key: value for key, value in user.items() if key != "encrypted_password"}
+    async with acting_as(SecurityContext.from_session(user)), held_engine_session(signed_in):
+        assert nova.opened == [("alice", "analyst", 3)]
+        result = await _run(user, "SELECT name FROM nova.public.emp ORDER BY name")
+        assert nova.opened == [("alice", "analyst", 3)]  # ran on the held session
+    assert result.error is None and result.rows == [["ana"], ["bo"]]
+
+
 async def test_a_role_without_a_grant_is_refused_and_audited(nova, audited) -> None:
     with pytest.raises(StarRocksError) as refused:
         await _run(_studio_user("bob", "reader"), "SELECT name FROM nova.public.emp")
-    assert "NOVA_PERMISSION_DENIED" in str(refused.value)
+    assert "LAKESPACE_PERMISSION_DENIED" in str(refused.value)
     assert "SQLSTATE 42501" in str(refused.value)
     actor, event, success = audited[-1]
     assert (actor.principal, actor.active_role, success, event.status) == (
@@ -345,3 +395,161 @@ def test_sign_in_waits_for_a_client_that_writes_late(gateway: str) -> None:
     finally:
         client.close()
     assert time.monotonic() - started < 3
+
+
+async def _run_script(user: dict, sql: str, **extra):
+    from app.modules.query.service import query_service
+
+    async with acting_as(SecurityContext.from_session(user)):
+        return await query_service.execute_statements(
+            sql=sql,
+            username=user["username"],
+            encrypted_password=user["encrypted_password"],
+            role=user["active_role"],
+            session_id=user["session_id"],
+            security_context_version=user["security_context_version"],
+            file_id="worksheet-1",
+            **extra,
+        )
+
+
+async def test_a_worksheet_script_runs_each_statement_on_nova(nova, audited) -> None:
+    results = await _run_script(
+        _studio_user(),
+        "SELECT count(*) AS n FROM nova.public.emp;\n"
+        "SELECT name, salary FROM nova.public.emp ORDER BY name",
+    )
+    assert [result.error for result in results] == [None, None]
+    assert results[0].rows == [[2]]
+    assert results[1].rows == [["ana", None], ["bo", None]]
+    assert set(nova.opened) == {("alice", "analyst", 3)}
+
+
+async def test_a_worksheet_session_statement_is_refused_before_anything_runs(
+    nova, audited
+) -> None:
+    results = await _run_script(
+        _studio_user(), "SELECT name FROM nova.public.emp; SET @limit = 1"
+    )
+    assert len(results) == 1 and results[0].error
+    assert nova.opened == []  # refused by the frontend, not by a half-run script
+
+
+async def test_worksheet_state_left_from_starrocks_does_not_break_a_nova_run(
+    nova, audited, monkeypatch
+) -> None:
+    """Redis sessions outlive a restart that switches the engine. A worksheet
+    that remembers StarRocks settings runs on Nova: the held session keeps
+    its fixed role (no ``SET ROLE``), and the settings Nova refuses are
+    cleared with a notice instead of failing the run."""
+    from app.modules.query import worksheet_session
+    from app.modules.query.worksheet_session import WorksheetState
+
+    user = _studio_user()
+    remembered = WorksheetState("alice", "analyst", 3)
+    remembered.settings["query_timeout"] = "query_timeout = 60"
+    remembered.variables["v1"] = "1"
+
+    class Store:
+        def __init__(self) -> None:
+            self.states = {(user["session_id"], "worksheet-1"): worksheet_session._encode(
+                remembered
+            )}
+
+        async def get_worksheet_state(self, session_id, file_id):
+            return self.states.get((session_id, file_id))
+
+        async def set_worksheet_state(self, session_id, file_id, value):
+            self.states[(session_id, file_id)] = value
+            return True
+
+        async def clear_worksheet_state(self, session_id, file_id):
+            self.states.pop((session_id, file_id), None)
+
+    store = Store()
+    monkeypatch.setattr(worksheet_session, "_store", lambda: store)
+
+    results = await _run_script(user, "SELECT name FROM nova.public.emp ORDER BY name")
+    assert [result.error for result in results] == [None]
+    assert results[0].rows == [["ana"], ["bo"]]
+    notices = " ".join(results[0].warnings)
+    assert "query_timeout" in notices and "@v1" in notices
+    assert store.states == {}  # nothing Nova refused is kept for the next run
+
+
+async def test_the_explorer_lists_what_the_role_may_read_from_the_gateway(nova) -> None:
+    from app.modules.explorer.service import explorer_service
+
+    alice = _studio_user()
+    catalogs = (await explorer_service.get_catalogs(alice)).catalogs
+    assert [(c.name, c.databases) for c in catalogs] == [("nova", ["public"])]
+    objects = await explorer_service.get_database_objects("public", catalog="nova", user=alice)
+    assert objects is not None and [t.name for t in objects.tables] == ["emp"]
+    detail = await explorer_service.get_table_detail("public", "emp", user=alice, catalog="nova")
+    assert detail is not None
+    assert [(c.name, c.data_type) for c in detail.columns] == [
+        ("dept", "VARCHAR"), ("name", "VARCHAR"), ("salary", "INT")
+    ]
+
+    bob = _studio_user("bob", "reader")  # no grant: nothing to list
+    assert (await explorer_service.get_catalogs(bob)).catalogs == []
+    assert await explorer_service.get_table_detail("public", "emp", user=bob,
+                                                   catalog="nova") is None
+
+
+async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
+    nova, gateway_audit
+) -> None:
+    from app.modules.ml_engine.service import ml_engine_service
+    from app.sql_frontend.engine.nova import ModelCreationRefused
+
+    async def authorize(user: dict, schema: str | None) -> None:
+        await ml_engine_service._authorize_create_model(
+            username=user["username"],
+            role=user["active_role"],
+            session_id=user["session_id"],
+            security_context_version=user["security_context_version"],
+            database="nova",
+            schema=schema,
+        )
+
+    await authorize(_studio_user("alice", "analyst"), "public")
+    await authorize(_studio_user("alice", "analyst"), None)  # the session's current schema
+    with pytest.raises(ModelCreationRefused) as refused:
+        await authorize(_studio_user("bob", "reader"), "public")
+    assert "LAKESPACE_PERMISSION_DENIED" in refused.value.message
+    assert refused.value.status_code == 403
+    # Each answer is the caller's own session, never a service principal's.
+    assert nova.opened == [("alice", "analyst", 3), ("alice", "analyst", 3), ("bob", "reader", 3)]
+    records = [
+        json.loads(line.removeprefix("nova-gateway audit: "))
+        for line in gateway_audit.read_text().splitlines()
+        if line.startswith("nova-gateway audit: ")
+    ]
+    decisions = [r for r in records if r.get("event") == "authorize_create_model"]
+    assert [(d.get("principal"), d.get("role"), d.get("outcome")) for d in decisions] == [
+        ("alice", "analyst", "ok"), ("alice", "analyst", "ok"), ("bob", "reader", "denied"),
+    ]
+
+
+async def test_a_refused_role_trains_nothing(nova, monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from app.modules.ml_engine.service import ml_engine_service
+    from app.sql_frontend.engine.nova import ModelCreationRefused
+
+    columns = AsyncMock()
+    local = AsyncMock()
+    monkeypatch.setattr(ml_engine_service, "_check_named_columns", columns)
+    monkeypatch.setattr(ml_engine_service, "train_model_locally", local)
+    with pytest.raises(ModelCreationRefused):
+        await ml_engine_service.train_model(
+            model_name="pay", model_type="regression", algorithm="linear",
+            training_sql="SELECT dept, salary FROM nova.public.emp",
+            target_column="salary", feature_columns=["dept"], hyperparameters=None,
+            test_size=0.2, database_name="nova", schema_name="public", created_by="bob",
+            username="bob", password="", role="reader",
+            security_context_version=3, session_id="sid-bob",
+        )
+    columns.assert_not_awaited()
+    local.assert_not_awaited()

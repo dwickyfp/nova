@@ -12,8 +12,10 @@
 //!   role learns nothing from option checks.
 //! - **Checked before the hook.** Options are read into
 //!   [`MaintenanceAction`]; a value the hook could not honor is refused, not
-//!   dropped. `OPTIMIZE WHERE` is `NOVA_FEATURE_UNSUPPORTED` until partition
-//!   filters reach the rewrite.
+//!   dropped. `OPTIMIZE WHERE` with a column that is not a partition source
+//!   column of the table (or none) is `LAKESPACE_INVALID_PROPERTY`
+//!   (NSQL-MNT-003); one on partition columns only is
+//!   `LAKESPACE_FEATURE_UNSUPPORTED` until partition filters reach the rewrite.
 //! - **A job, or a dry run.** Without `DRY RUN` the hook queues a
 //!   maintenance job and the statement returns its ID; with it, the hook
 //!   reports what the action would do and changes nothing. Each returns one
@@ -42,7 +44,7 @@ use crate::plan::policy::Privilege;
 pub trait TableMaintenance: Debug + Send + Sync {
     /// Queues `action` on `table` as a maintenance job, or, for a dry run,
     /// reports what it would do and changes nothing.
-    /// `NOVA_OBJECT_NOT_FOUND` if the table does not exist.
+    /// `LAKESPACE_OBJECT_NOT_FOUND` if the table does not exist.
     async fn maintain(
         &self,
         table: &TableReference,
@@ -53,6 +55,10 @@ pub trait TableMaintenance: Debug + Send + Sync {
     /// The health of those of `tables` it maintains, in any order; the
     /// others are left out.
     async fn table_health(&self, tables: &[TableReference]) -> Result<Vec<HealthRow>>;
+
+    /// The names of the columns `table`'s current partition spec is built
+    /// on. `LAKESPACE_OBJECT_NOT_FOUND` if the table does not exist.
+    async fn partition_columns(&self, table: &TableReference) -> Result<Vec<String>>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,7 +122,7 @@ fn invalid(msg: impl Into<String>) -> NovaError {
     NovaError::new(ErrorCode::InvalidProperty, msg)
 }
 
-fn seconds(d: &Duration, what: &str) -> Result<std::time::Duration> {
+pub(crate) fn seconds(d: &Duration, what: &str) -> Result<std::time::Duration> {
     if d.negative {
         return Err(invalid(format!("{what} takes a positive duration")));
     }
@@ -161,16 +167,86 @@ fn optimize_options(options: &[Property]) -> Result<(Option<OptimizeStrategy>, O
     Ok((strategy, target))
 }
 
-/// Reads a parsed action; returns it and whether it is a dry run.
+/// The columns an `OPTIMIZE WHERE` predicate reads, lowercased unless
+/// quoted; `None` without `WHERE`.
+pub(crate) fn filter_columns(m: &Maintenance) -> Option<Vec<String>> {
+    use sqlparser::ast::{Expr, Ident};
+    let Maintenance::Optimize {
+        filter: Some(filter),
+        ..
+    } = m
+    else {
+        return None;
+    };
+    let name = |i: &Ident| match i.quote_style {
+        Some(_) => i.value.clone(),
+        None => i.value.to_lowercase(),
+    };
+    let mut columns = vec![];
+    let _ = sqlparser::ast::visit_expressions(filter.as_ref(), |e| {
+        match e {
+            Expr::Identifier(i) => columns.push(name(i)),
+            Expr::CompoundIdentifier(parts) => {
+                if let Some(last) = parts.last() {
+                    columns.push(name(last));
+                }
+            }
+            _ => {}
+        }
+        std::ops::ControlFlow::<()>::Continue(())
+    });
+    columns.sort();
+    columns.dedup();
+    Some(columns)
+}
+
+/// Checks the columns of an `OPTIMIZE WHERE` predicate against the table's
+/// partition columns. Always an error: the rewrite does not take a filter.
+pub(crate) fn refuse_filter(
+    table: &TableReference,
+    read: &[String],
+    partitions: &[String],
+) -> NovaError {
+    let outside: Vec<&str> = read
+        .iter()
+        .filter(|c| !partitions.contains(c))
+        .map(String::as_str)
+        .collect();
+    if read.is_empty() || !outside.is_empty() {
+        let columns = if partitions.is_empty() {
+            "the table is not partitioned".to_owned()
+        } else {
+            format!("its partition columns are {}", partitions.join(", "))
+        };
+        return invalid(if outside.is_empty() {
+            format!("OPTIMIZE WHERE on table {table} needs a predicate on partition columns")
+        } else {
+            format!(
+                "OPTIMIZE WHERE on table {table} reads {}, which is not a partition column",
+                outside.join(", ")
+            )
+        })
+        .with_hint(format!(
+            "OPTIMIZE WHERE limits the rewrite to partitions; {columns}"
+        ));
+    }
+    NovaError::new(
+        ErrorCode::FeatureUnsupported,
+        "OPTIMIZE WHERE is not supported yet",
+    )
+    .with_hint("OPTIMIZE the whole table; it rewrites only the files that need it")
+}
+
+/// Reads a parsed action; returns it and whether it is a dry run. The
+/// caller has refused `OPTIMIZE WHERE` ([`refuse_filter`]).
 pub(crate) fn plan(m: &Maintenance) -> Result<(MaintenanceAction, bool)> {
     Ok(match m {
         Maintenance::Optimize { filter, options } => {
             if filter.is_some() {
                 return Err(NovaError::new(
-                    ErrorCode::FeatureUnsupported,
-                    "OPTIMIZE WHERE is not supported yet",
-                )
-                .with_hint("OPTIMIZE the whole table; it rewrites only the files that need it"));
+                    ErrorCode::Internal,
+                    "OPTIMIZE WHERE reached planning",
+                ));
             }
             let (strategy, target_file_size) = optimize_options(options)?;
             (

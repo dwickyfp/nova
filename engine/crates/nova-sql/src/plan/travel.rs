@@ -1,5 +1,9 @@
 //! Time travel: `t AT | BEFORE (SNAPSHOT => n | TIMESTAMP => tz | OFFSET =>
-//! -1 HOUR)` (grammar/query.md §2.1, NSQL-TT-001..005).
+//! -1 HOUR)` (grammar/query.md §2.1, NSQL-TT-001..005), and change queries:
+//! `t CHANGES (MODE => ALL | APPEND_ONLY) AT (point) [END (point)]`
+//! (NSQL-TT-006/007), which read the table's changes after the snapshot
+//! current at `AT` through the one current at `END` (default: now) with the
+//! stream metadata columns.
 //!
 //! Lowering replaces each such table with a per-statement table
 //! `"nova$travel"."s"."t<N>"`, which [`resolve`] fills with the provider of
@@ -8,11 +12,11 @@
 //! back, so the role's policy applies to it as to the current table.
 //!
 //! - A `TIMESTAMP` point must be `TIMESTAMPTZ`: a wall-clock `TIMESTAMP` is
-//!   `NOVA_TYPE_MISMATCH`. `OFFSET` is relative to the statement's start.
+//!   `LAKESPACE_TYPE_MISMATCH`. `OFFSET` is relative to the statement's start.
 //! - `AT` reads the snapshot current at the point, `BEFORE` the one before.
 //! - The provider resolves the snapshot. A point it no longer holds is
-//!   `NOVA_SNAPSHOT_EXPIRED`; it never substitutes a newer snapshot.
-//! - `QUERY => id` needs a query log and is not served yet.
+//!   `LAKESPACE_SNAPSHOT_EXPIRED`; it never substitutes a newer snapshot.
+//! - `QUERY => id` uses the snapshot recorded for the table by that query.
 
 use std::fmt::Debug;
 use std::ops::ControlFlow;
@@ -46,6 +50,34 @@ pub enum TravelPoint {
     Instant(i64),
 }
 
+impl super::NovaSession {
+    pub(super) fn pin_read_inputs(&self, plan: LogicalPlan) -> Result<LogicalPlan> {
+        let Some(history) = &self.query_history else {
+            return Ok(plan);
+        };
+        history.pin_reads(plan, self.ctx.state().config().target_partitions())
+    }
+}
+
+/// Table bindings from the gateway's statement records.
+#[async_trait]
+pub trait QueryHistory: Send + Sync + Debug {
+    /// Pin the Iceberg inputs used by a recorded statement, before result-cache lookup or execution.
+    fn pin_reads(&self, plan: LogicalPlan, _partitions: usize) -> Result<LogicalPlan> {
+        Ok(plan)
+    }
+
+    /// Resolve an authorized statement's immutable table binding.
+    async fn at_query(
+        &self,
+        table: &TableReference,
+        provider: Arc<dyn TableProvider>,
+        id: uuid::Uuid,
+        whose: super::queries::Whose<'_>,
+        before: bool,
+    ) -> Result<Arc<dyn TableProvider>>;
+}
+
 /// Reads tables at a point in their history. Implemented by the engine that
 /// owns the table format; errors fail the statement.
 #[async_trait]
@@ -53,7 +85,7 @@ pub trait TimeTravel: Send + Sync + Debug {
     /// `table` (its full name, as `provider` is registered under it) as of
     /// `point`: the snapshot current at it, or with `before` the one
     /// before. A point the table no longer holds is
-    /// `NOVA_SNAPSHOT_EXPIRED`.
+    /// `LAKESPACE_SNAPSHOT_EXPIRED`.
     async fn at(
         &self,
         table: &TableReference,
@@ -61,28 +93,59 @@ pub trait TimeTravel: Send + Sync + Debug {
         point: TravelPoint,
         before: bool,
     ) -> Result<Arc<dyn TableProvider>>;
+
+    /// The changes of `table` after the snapshot current at `start` through
+    /// the one current at `end` (`None`: the current snapshot), in commit
+    /// order, with the stream metadata columns; inserts alone when
+    /// `append_only`. A point the table no longer holds is
+    /// `LAKESPACE_SNAPSHOT_EXPIRED`.
+    async fn changes(
+        &self,
+        table: &TableReference,
+        provider: Arc<dyn TableProvider>,
+        start: TravelPoint,
+        end: Option<TravelPoint>,
+        append_only: bool,
+    ) -> Result<Arc<dyn TableProvider>> {
+        let _ = (provider, start, end, append_only);
+        Err(NovaError::new(
+            ErrorCode::FeatureUnsupported,
+            format!("table {table} has no changes to read"),
+        ))
+    }
+}
+
+fn refused_point() -> NovaError {
+    NovaError::new(
+        ErrorCode::SyntaxError,
+        "this time-travel point is not Nova SQL",
+    )
+    .with_hint(
+        "use AT or BEFORE with SNAPSHOT => n, TIMESTAMP => TIMESTAMPTZ '...', \
+         OFFSET => -1 HOUR or QUERY => 'id'",
+    )
 }
 
 /// `(before, point)` of an `AT (...)` or `BEFORE (...)` clause, or the
 /// error the clause is refused with.
 pub(crate) fn point_of(version: &TableVersion) -> Result<(bool, Point)> {
-    let refused = || {
-        NovaError::new(
-            ErrorCode::SyntaxError,
-            "this time-travel point is not Nova SQL",
-        )
-        .with_hint(
-            "use AT or BEFORE with SNAPSHOT => n, TIMESTAMP => TIMESTAMPTZ '...', \
-             or OFFSET => -1 HOUR",
-        )
+    let TableVersion::Function(e) = version else {
+        return Err(refused_point());
     };
-    let TableVersion::Function(Expr::Function(f)) = version else {
+    let (name, point) = named_point(e)?;
+    match name.as_str() {
+        "AT" => Ok((false, point)),
+        "BEFORE" => Ok((true, point)),
+        _ => Err(refused_point()),
+    }
+}
+
+/// The upper-case name and the point of a clause such as `AT (SNAPSHOT =>
+/// 1)` or `END (OFFSET => -1 HOUR)`.
+fn named_point(e: &Expr) -> Result<(String, Point)> {
+    let refused = refused_point;
+    let Expr::Function(f) = e else {
         return Err(refused());
-    };
-    let before = match f.name.to_string().to_ascii_uppercase().as_str() {
-        "AT" => false,
-        "BEFORE" => true,
-        _ => return Err(refused()),
     };
     let FunctionArguments::List(list) = &f.args else {
         return Err(refused());
@@ -115,16 +178,87 @@ pub(crate) fn point_of(version: &TableVersion) -> Result<(bool, Point)> {
                     .with_hint("write it like OFFSET => -1 HOUR"),
             );
         }
-        ("QUERY", Expr::Value(v)) if matches!(v.value, Value::SingleQuotedString(_)) => {
-            return Err(NovaError::new(
-                ErrorCode::FeatureUnsupported,
-                "time travel to a query ID is not served yet",
-            )
-            .with_hint("use SNAPSHOT, TIMESTAMP or OFFSET"));
+        ("QUERY", Expr::Value(v)) => match &v.value {
+            Value::SingleQuotedString(id) => Point::Query(id.clone()),
+            _ => return Err(refused()),
+        },
+        _ => return Err(refused()),
+    };
+    Ok((f.name.to_string().to_ascii_uppercase(), point))
+}
+
+/// A `CHANGES (MODE => ALL | APPEND_ONLY) AT (point) [END (point)]`
+/// clause (grammar/query.md §2.1).
+#[derive(Debug, Clone)]
+pub(crate) struct ChangeRange {
+    pub append_only: bool,
+    pub start: Point,
+    /// `None` for the table's current snapshot.
+    pub end: Option<Point>,
+}
+
+/// The range of a `CHANGES` clause, or the error it is refused with.
+pub(crate) fn changes_of(version: &TableVersion) -> Result<ChangeRange> {
+    let refused = || {
+        NovaError::new(
+            ErrorCode::SyntaxError,
+            "this CHANGES clause is not Nova SQL",
+        )
+        .with_hint(
+            "write CHANGES (MODE => ALL) or CHANGES (MODE => APPEND_ONLY), then AT (...) and \
+             optionally END (...)",
+        )
+    };
+    let TableVersion::Changes { changes, at, end } = version else {
+        return Err(refused());
+    };
+    let Expr::Function(f) = changes else {
+        return Err(refused());
+    };
+    let FunctionArguments::List(list) = &f.args else {
+        return Err(refused());
+    };
+    let append_only = match list.args.as_slice() {
+        [
+            FunctionArg::Named {
+                name,
+                arg: FunctionArgExpr::Expr(Expr::Identifier(mode)),
+                operator: FunctionArgOperator::RightArrow,
+            },
+        ] if name.value.eq_ignore_ascii_case("MODE") && mode.quote_style.is_none() => {
+            match mode.value.to_ascii_uppercase().as_str() {
+                "ALL" => false,
+                "APPEND_ONLY" => true,
+                _ => return Err(refused()),
+            }
         }
         _ => return Err(refused()),
     };
-    Ok((before, point))
+    if !f.name.to_string().eq_ignore_ascii_case("CHANGES")
+        || list.duplicate_treatment.is_some()
+        || !list.clauses.is_empty()
+    {
+        return Err(refused());
+    }
+    let (name, start) = named_point(at)?;
+    if name != "AT" {
+        return Err(refused());
+    }
+    let end = match end {
+        None => None,
+        Some(e) => {
+            let (name, point) = named_point(e)?;
+            if name != "END" {
+                return Err(refused());
+            }
+            Some(point)
+        }
+    };
+    Ok(ChangeRange {
+        append_only,
+        start,
+        end,
+    })
 }
 
 /// One time-travel table of a statement.
@@ -134,6 +268,9 @@ pub(crate) struct Travel {
     pub name: ObjectName,
     pub before: bool,
     pub point: Point,
+    /// For `CHANGES`, the changes from `point` (never `before`) to the
+    /// range's end instead of the table at `point`.
+    pub changes: Option<ChangeRange>,
 }
 
 struct Lower {
@@ -158,7 +295,13 @@ impl VisitorMut for Lower {
         let Some(v) = version.take() else {
             return ControlFlow::Continue(());
         };
-        let (before, point) = match point_of(&v) {
+        let parsed = match &v {
+            TableVersion::Changes { .. } => {
+                changes_of(&v).map(|c| (false, c.start.clone(), Some(c)))
+            }
+            _ => point_of(&v).map(|(before, point)| (before, point, None)),
+        };
+        let (before, point, changes) = match parsed {
             Ok(p) => p,
             Err(e) => {
                 self.error = Some(e);
@@ -192,6 +335,7 @@ impl VisitorMut for Lower {
             name: written,
             before,
             point,
+            changes,
         });
         ControlFlow::Continue(())
     }

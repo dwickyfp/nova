@@ -213,9 +213,35 @@ async fn nsql_show_001_show_returns_its_information_schema_view_body() {
         ["emp_names"]
     );
 
-    // The kinds without objects yet are refused, never empty.
-    let e = s.execute("show tasks").await.unwrap_err();
-    assert_eq!(e.code, ErrorCode::FeatureUnsupported);
+    // Views of objects the session lists through its hook hold the rows
+    // SHOW lists for the database (none without one).
+    for (show, view) in [
+        (
+            "show streams in database nova",
+            "select * from information_schema.streams",
+        ),
+        (
+            "show tasks in database nova",
+            "select * from nova.information_schema.tasks",
+        ),
+        (
+            "show dynamic tables in database nova",
+            "select * from information_schema.dynamic_tables",
+        ),
+    ] {
+        let (shown_schema, shown) = rows(&mut s, show).await.unwrap();
+        let (view_schema, viewed) = rows(&mut s, view).await.unwrap();
+        assert_eq!(
+            column_names(&shown_schema),
+            column_names(&view_schema),
+            "{show}"
+        );
+        assert_eq!(shown, viewed, "{show}");
+    }
+
+    let (task_schema, tasks) = rows(&mut s, "show tasks").await.unwrap();
+    assert!(tasks.is_empty());
+    assert!(column_names(&task_schema).contains(&"schedule".to_owned()));
     // A scope the kind does not take is refused.
     let e = s
         .execute("show databases in schema public")
@@ -324,7 +350,47 @@ async fn nsql_show_005_describe_returns_one_row_per_column_body() {
     assert_eq!(e.hint.as_deref(), Some("use DESCRIBE TABLE"));
     let e = admin.execute("describe table missing").await.unwrap_err();
     assert_eq!(e.code, ErrorCode::ObjectNotFound);
-    let e = admin.execute("describe database nova").await.unwrap_err();
+    // Another kind: one row per property of its SHOW row.
+    let (schema, database) = rows(&mut admin, "describe database nova").await.unwrap();
+    assert_eq!(
+        column_names(&schema),
+        ["property", "value", "default", "source"]
+    );
+    assert_eq!(
+        database,
+        [
+            ["name", "nova", "NULL", "SYSTEM"],
+            ["owner_role", "NULL", "NULL", "SYSTEM"],
+            ["created_at", "NULL", "NULL", "SYSTEM"],
+            ["comment", "NULL", "NULL", "DEFAULT"]
+        ]
+    );
+    let (_, schema) = rows(&mut admin, "describe schema nova.hr").await.unwrap();
+    assert_eq!(
+        schema.iter().map(|r| r[..2].join("=")).collect::<Vec<_>>(),
+        [
+            "name=hr",
+            "database_name=nova",
+            "owner_role=NULL",
+            "created_at=NULL",
+            "comment=NULL"
+        ]
+    );
+    let (_, current) = rows(&mut admin, "describe schema hr").await.unwrap();
+    assert_eq!(current, schema);
+    // A database or schema the role reads nothing in is not found.
+    let mut analyst = session("analyst").await;
+    for sql in ["describe database other", "describe schema nova.nothing"] {
+        let e = analyst.execute(sql).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::ObjectNotFound, "{sql}");
+    }
+    let e = admin
+        .execute("describe database nova.public")
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::SyntaxError);
+    // A kind with no objects yet is not served.
+    let e = admin.execute("describe connection c").await.unwrap_err();
     assert_eq!(e.code, ErrorCode::FeatureUnsupported);
 }
 

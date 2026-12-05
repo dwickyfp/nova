@@ -12,6 +12,10 @@ product behavior unless it says so.
   the Nova policy engine and Polaris RBAC replacing Ranger, the PostgreSQL user
   store, MySQL wire plus Flight SQL, migration of all tables to Iceberg v3, and
   single-host Compose.
+- [ADR-004: Spark Connect on the Nova gateway](ADR-004-spark-connect.md):
+  proposed. Spark Connect for internal notebooks as a gateway protocol, with
+  the [M7-S0 spike report](SPARK_CONNECT_S0.md) (capability matrix,
+  evidence, risks, estimates, go/no-go).
 - [Identity assertion](IDENTITY_ASSERTION.md): the contract by which
   the app and the MySQL proxy open gateway sessions as a user or service
   principal without a password (ADR-003 D3.4).
@@ -19,6 +23,8 @@ product behavior unless it says so.
   [critique](analysis/CRITIQUE.md) and [gap against the codebase](analysis/GAP-VS-CURRENT.md).
 - [Spec source](source/README.md): the v2.0 draft spec, status proposal.
 - [Workload inventory](WORKLOAD_INVENTORY.md) and the [redacted corpus](corpus/README.md).
+- [Analytical SQL research and acceptance cases](analytical-sql.md) and
+  [prioritized dialect backlog](../production-refactor/DELIVERY_STATUS_AND_QA_BACKLOG.md#native-sql-dialect-delivery-order).
 - [Benchmark harness](BASELINE.md): tooling only; no StarRocks baseline is run.
 - [C1 exit report](C1_EXIT_REPORT.md): exit gate state and Engine Port coverage.
 - [M1 exit record](M1_EXIT.md): distributed Iceberg reads, handoff items and
@@ -27,6 +33,17 @@ product behavior unless it says so.
   to their tests, deferrals.
 - [M3 update write amplification](M3_WRITE_AMPLIFICATION.md): what one
   UPDATE writes per format and mode (engine side; no StarRocks baseline).
+- [Roadmap gap audit](ROADMAP_GAP_AUDIT.md): verified state of M0–M6 and
+  W1–W5 on `main`, conformance coverage and prioritized gaps per lane.
+- [StarRocks dependencies before W5](STARROCKS_DEPENDENCIES.md): what still
+  depends on StarRocks and Ranger, by owning lane, and what can go before
+  cutover.
+- [W5 cutover execution plan](W5_CUTOVER_PLAN.md): readiness gates by
+  lane, the window's ordered steps with a gate and rollback each, the point
+  of no return and the rehearsals.
+- [StarRocks → Iceberg v3 table migration](TABLE_MIGRATION.md): cutover
+  tooling that maps tables exactly or reports them, and verifies each copy
+  by row count and content digest (ADR-003 D4).
 - [Ranger → Nova policy migration](RANGER_POLICY_MIGRATION.md): cutover tooling
   that translates Ranger roles and policies exactly or reports them (ADR-003 D1.6).
 

@@ -18,7 +18,7 @@ statement ::= create_stmt | alter_stmt | drop_stmt | undrop_stmt
 -- [v1] general form; each kind below narrows it
 create_stmt ::= CREATE [ OR REPLACE ] kind [ IF NOT EXISTS ] object_name
                 kind_body
--- OR REPLACE together with IF NOT EXISTS is NOVA_PROPERTY_CONFLICT.
+-- OR REPLACE together with IF NOT EXISTS is LAKESPACE_PROPERTY_CONFLICT.
 -- OR REPLACE replaces the object in one metadata commit; readers see the old
 -- or the new object, never neither. The old object enters the drop retention.
 
@@ -74,22 +74,22 @@ create_schema   ::= CREATE [ OR REPLACE ] SCHEMA [ IF NOT EXISTS ] schema_name
 - A new database always contains `public`. `DROP SCHEMA public` is allowed
   only together with its database.
 - A linked database exposes a foreign source (through a connection) as a
-  read-only database. Writes to it are `NOVA_FEATURE_UNSUPPORTED`.
+  read-only database. Writes to it are `LAKESPACE_FEATURE_UNSUPPORTED`.
 - Implemented now (ADR-002 "Schemas"): `CREATE SCHEMA [IF NOT EXISTS]
   [database.]schema` with `COMMENT` and `RETENTION`, which needs `CREATE`
   on the database, and `DROP SCHEMA [IF EXISTS] ... [RESTRICT | CASCADE]`,
   which needs `DROP` or `OWNERSHIP` on the schema. `DROP SCHEMA` is
-  `RESTRICT` by default and fails with `NOVA_DEPENDENT_OBJECTS` while the
+  `RESTRICT` by default and fails with `LAKESPACE_DEPENDENT_OBJECTS` while the
   schema holds a table or view; `CASCADE` drops them, and the views in
   other schemas that read them, in one metadata commit. A schema's
   `RETENTION` is the default for its tables that set none. `SHOW SCHEMAS`
   reads the owner, comment and creation time of schemas Nova made.
 - Not served yet: `CREATE DATABASE` and `DROP DATABASE` are
-  `NOVA_FEATURE_UNSUPPORTED`. A database is a catalog the deployment
+  `LAKESPACE_FEATURE_UNSUPPORTED`. A database is a catalog the deployment
   configures; creating one is control-plane provisioning, so NSQL-NAME-003
   (a new database contains `public`) stays pending until that exists.
   `OR REPLACE`, `CLONE` and other properties on a schema are
-  `NOVA_FEATURE_UNSUPPORTED`.
+  `LAKESPACE_FEATURE_UNSUPPORTED`.
 - Known limits: `UNDROP SCHEMA` is a follow-up. After `DROP SCHEMA ...
   CASCADE`, create the schema again, then `UNDROP TABLE` restores each
   table within its retention; views dropped with them must be created
@@ -149,40 +149,54 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
 - `SET DATA TYPE` accepts only promotions that Iceberg v3 allows without a
   rewrite: `INT` to `BIGINT`, `REAL` to `DOUBLE`, widening `DECIMAL` precision
   with the same scale, and `DATE` to `TIMESTAMP`. Anything else is
-  `NOVA_TYPE_MISMATCH` with a hint to use `CREATE TABLE ... AS SELECT`.
-- `CLONE` is parsed and rejected with `NOVA_FEATURE_UNSUPPORTED` and the hint
+  `LAKESPACE_TYPE_MISMATCH` with a hint to use `CREATE TABLE ... AS SELECT`.
+- `SMALLINT` and `VARCHAR(n)` columns, also inside `ARRAY`, `MAP` and
+  `STRUCT`, are stored as Iceberg `int` and `string`. `CREATE TABLE` and
+  `ADD COLUMN` record the declared type by field ID in the table property
+  `nova.declared-types`, and every write checks it ([dml.md §1](dml.md)).
+  `SET DATA TYPE INT` (or `VARCHAR`) widens such a column by removing its
+  declaration; narrowing a column is `LAKESPACE_TYPE_MISMATCH`. Reads still
+  return these columns as `INT` and `VARCHAR`.
+- `CLONE` is parsed and rejected with `LAKESPACE_FEATURE_UNSUPPORTED` and the hint
   `use CREATE TABLE ... AS SELECT` until the object lifecycle gate OBJ-004
   passes.
 - There is no `TRANSIENT`, `TEMPORARY` or `ICEBERG` table kind in v1.
 - Implemented now (ADR-002 "Table DDL"): the column, `NOT NULL`, `COMMENT`
   and `PARTITION BY` forms of `CREATE TABLE` with the `COMMENT` and
-  `RETENTION` properties, the column actions of `ALTER TABLE` without
-  defaults, `ALTER TABLE ... SET | UNSET` of `COMMENT` and `RETENTION`, and
+  `RETENTION` properties, the column actions of `ALTER TABLE`,
+  `ALTER TABLE ... SET | UNSET` of `COMMENT` and `RETENTION`, and
   `DROP TABLE`, `UNDROP TABLE [RENAME TO]` in the table's own schema, and
   `CREATE OR REPLACE TABLE`.
   `RETENTION` takes whole days; another duration is
-  `NOVA_INVALID_PROPERTY`. A table without `RETENTION` can be restored for
+  `LAKESPACE_INVALID_PROPERTY`. A table without `RETENTION` can be restored for
   1 day after `DROP`. Each table is created at a location of its own, so a
   new table never shares a dropped table's files. `ADD COLUMN` takes a nullable
-  column only. `DATE` to `TIMESTAMP` is `NOVA_FEATURE_UNSUPPORTED` until the
+  column only. `ADD COLUMN ... DEFAULT expr` (NSQL-DDL-013) takes a constant:
+  a literal or an expression of literals and immutable functions, cast to the
+  column type. It sets both the `initial-default`, which existing rows read,
+  and the `write-default`. It needs table format version 3. A non-constant
+  default such as `random()`, `current_timestamp`, a subquery or a column is
+  `LAKESPACE_FEATURE_UNSUPPORTED`. A value that does not cast is
+  `LAKESPACE_INVALID_CAST`. `NOT NULL DEFAULT` is `LAKESPACE_FEATURE_UNSUPPORTED`.
+  `DEFAULT` in `CREATE TABLE` remains unsupported. `DATE` to `TIMESTAMP` is `LAKESPACE_FEATURE_UNSUPPORTED` until the
   Iceberg library promotes it. The other forms above are
-  `NOVA_FEATURE_UNSUPPORTED`.
+  `LAKESPACE_FEATURE_UNSUPPORTED`.
 - `CREATE OR REPLACE TABLE` on an existing table makes a new, empty table
   from the definition, with a new object ID and a location of its own, and
   drops the old table in the same metadata commit; the old table can be
   restored with `UNDROP TABLE ... RENAME TO` within its retention. A
   concurrent reader reads the old or the new table, never neither; a query
   planned against the old table that runs after the swap fails with
-  `NOVA_CATALOG_CONFLICT` if the columns changed, as after a concurrent
+  `LAKESPACE_CATALOG_CONFLICT` if the columns changed, as after a concurrent
   `ALTER`. Replacing needs `CREATE` on the schema and `OWNERSHIP` of the
   existing table; the replacing role owns the new table. Grants on the old
   table do not carry over to the new one (`COPY GRANTS` is a follow-up);
   this differs from `CREATE OR REPLACE VIEW`, which keeps the view's object
-  ID and grants. A table that a view reads is `NOVA_DEPENDENT_OBJECTS`
+  ID and grants. A table that a view reads is `LAKESPACE_DEPENDENT_OBJECTS`
   (drop or replace those views first), and so is a table whose columns a
   row access or masking policy reads (unset the policy first), so no policy
   is left pointing at a dropped column. Without a table of that name it
-  creates one. `OR REPLACE` on a schema stays `NOVA_FEATURE_UNSUPPORTED`.
+  creates one. `OR REPLACE` on a schema stays `LAKESPACE_FEATURE_UNSUPPORTED`.
 
 ## 4. View `[v1]`
 
@@ -206,11 +220,11 @@ instead of silently changing its result type.
   column names and `COMMENT`, reading, `DESCRIBE VIEW`, `SHOW VIEWS`, and
   `DROP VIEW`. Sources are bound by object ID, so renaming a source keeps
   the view. A view that no longer returns its recorded types fails with
-  `NOVA_TYPE_MISMATCH` and is marked invalid. `DROP` of an object a view
-  reads is `NOVA_DEPENDENT_OBJECTS` unless `CASCADE`, which drops those
+  `LAKESPACE_TYPE_MISMATCH` and is marked invalid. `DROP` of an object a view
+  reads is `LAKESPACE_DEPENDENT_OBJECTS` unless `CASCADE`, which drops those
   views too. `SECURE`, column comments, views of another database or of
   `information_schema`, and `AT`/`BEFORE` in a view are
-  `NOVA_FEATURE_UNSUPPORTED`.
+  `LAKESPACE_FEATURE_UNSUPPORTED`.
 - `CREATE OR REPLACE VIEW` replaces an existing view in place, in one
   metadata commit: a concurrent reader sees the old or the new view. The
   view keeps its object ID, so its grants, its owner and the views that
@@ -220,11 +234,11 @@ instead of silently changing its result type.
   of that name it creates one. The new columns are fixed like a new
   view's: views that read it and no longer fit become invalid
   (NSQL-DDL-019), and a replaced invalid view is valid again. A view may
-  not read itself or a view that reads it (`NOVA_DEPENDENT_OBJECTS`).
+  not read itself or a view that reads it (`LAKESPACE_DEPENDENT_OBJECTS`).
 - Known limits: `UNDROP TABLE` restores the table only; views that `DROP
   ... CASCADE` dropped with it stay dropped and must be created again. An
-  invalid view is reported as `NOVA_TYPE_MISMATCH` (or
-  `NOVA_OBJECT_NOT_FOUND` for a dropped source); a dedicated error code is
+  invalid view is reported as `LAKESPACE_TYPE_MISMATCH` (or
+  `LAKESPACE_OBJECT_NOT_FOUND` for a dropped source); a dedicated error code is
   a follow-up.
 
 ## 5. Connection `[v1.x]`
@@ -277,6 +291,7 @@ scope      ::= ACCOUNT | DATABASE database_name | SCHEMA schema_name
 describe_stmt ::= DESCRIBE kind object_name
                 | DESCRIBE SESSION
                 | DESCRIBE QUERY string_literal          -- by query ID
+cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
 ```
 
 - `SHOW <kinds>` returns exactly the rows of the matching
@@ -294,9 +309,50 @@ describe_stmt ::= DESCRIBE kind object_name
   grammar is in [governance.md](governance.md).
 - `DESCRIBE <kind>` returns one row per property (`property`, `value`,
   `default`, `source`); for tables and views, one row per column.
+  The properties are the columns of the object's `SHOW` row, in order;
+  `value` is their text (NULL for NULL). `source` is `DEFAULT` for a
+  property the creator gives that holds its default, `USER` for one that
+  does not, and `SYSTEM` for a value Nova keeps (state, offsets, owner,
+  times); `default` is set for the given properties only. Implemented now
+  (NSQL-SHOW-005): `DATABASE`, `SCHEMA`, `STREAM`, `TASK` and
+  `DYNAMIC TABLE`. A database or schema is described while the role reads
+  a table in it, as `SHOW` lists it. Kinds without objects yet are
+  `LAKESPACE_FEATURE_UNSUPPORTED`.
+- Implemented now (NSQL-SHOW-001): `SHOW DATABASES | SCHEMAS | TABLES |
+  VIEWS | COLUMNS | STREAMS | TASKS | DYNAMIC TABLES` and the
+  `information_schema` views `databases`, `schemata`, `tables`, `views`,
+  `columns`, `streams`, `tasks` and `dynamic_tables`, with the same rows
+  and columns. `SHOW QUERIES` and `SHOW TABLE HEALTH` are inspectors
+  without a view. The other kinds are `LAKESPACE_FEATURE_UNSUPPORTED` until
+  their objects exist.
 - `DESCRIBE SESSION` returns the principal, the single active role, the
   current database and schema, the session parameters and the policy revision.
-- `DESC` is not an abbreviation of `DESCRIBE` (`NOVA_SYNONYM_NOT_ALLOWED`).
+- `DESC` is not an abbreviation of `DESCRIBE` (`LAKESPACE_SYNONYM_NOT_ALLOWED`).
+- Query inspector (M6-004). `SHOW QUERIES` lists statement records newest
+  first, with columns `query_id`, `user_name`, `role_name`, `pool`, `kind`
+  (`read` or `write`), `state` (`running`, `succeeded`, `failed`,
+  `cancelled`, `interrupted`), `error_code`, `reason`, `started_at`,
+  `finished_at`, and the counts `rows_scanned` (rows the scans produced),
+  `bytes_read`, `estimated_rows` (what the scans are expected to produce in
+  all, from table metadata, `NULL` when unknown) and `peak_memory_bytes`
+  (the most memory the query held at once); never a statement's text. The
+  counts are final once a query ended and so far while it runs on the
+  gateway instance asked (its progress, for example "2 of about 5 rows
+  scanned"); they are `NULL` for a statement without rows and for a
+  running statement of another instance. Without `IN` it lists the
+  user's own statements, or every statement under the active role
+  `ACCOUNTADMIN`. `IN USER user_name` names one user (another user only
+  for `ACCOUNTADMIN`), `IN ACCOUNT` every user (`ACCOUNTADMIN` only); other
+  scopes and `LIKE` are `LAKESPACE_FEATURE_UNSUPPORTED`. `DESCRIBE QUERY` returns
+  the same columns for one statement. `CANCEL QUERY` stops a statement
+  that has not ended, whether it waits for its pool, plans, runs without
+  rows or has rows kept or being read, with `LAKESPACE_QUERY_CANCELLED`, frees
+  its place and returns one row,
+  `status` = `cancelled`: the user's own from any of their sessions, any
+  statement under `ACCOUNTADMIN` (audited with reason `accountadmin`). A
+  statement that does not exist, is not visible or is no longer running is
+  `LAKESPACE_OBJECT_NOT_FOUND`, so an ID reveals nothing. These run beside the
+  workload pool's places, so they work while the pool is full.
 
 ## 8. USE and session `[v1]`
 
@@ -328,7 +384,7 @@ explain_stmt ::= EXPLAIN [ LOGICAL | PHYSICAL | DISTRIBUTED ] [ ANALYZE ] statem
 
 `EXPLAIN` redacts policy expressions and secrets. `EXPLAIN ANALYZE` runs the
 statement and needs the privileges of that statement. On DML, DDL and other
-statements with side effects it is `NOVA_FEATURE_UNSUPPORTED` in v1, so an
+statements with side effects it is `LAKESPACE_FEATURE_UNSUPPORTED` in v1, so an
 `EXPLAIN` never writes.
 
 `EXPLAIN` returns `plan_type` and `plan` rows: the query's own logical plan

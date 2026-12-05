@@ -86,8 +86,26 @@ Semantics:
 - A stream records an offset on its source table: the last snapshot it has
   returned. `SELECT` from a stream returns the changes after the offset and
   does **not** move it; reading again returns the same events plus newer
-  ones. `[v1.x]` A DML statement that reads the stream and commits moves the
-  offset in the same commit as its write (NSQL-STRM-002).
+  ones. An `INSERT` whose query reads the stream consumes it
+  (NSQL-STRM-002): once its write is verified committed, the offset moves
+  to the snapshot the statement read up to. A failed `INSERT` moves
+  nothing, and one whose commit outcome is unknown holds the stream until
+  that outcome is resolved (`LAKESPACE_COMMIT_OUTCOME_UNKNOWN`); the next
+  statement on the stream resolves it from the write's transaction, never
+  writing it twice and never skipping its range. The whole range read is
+  consumed, also events a filter or the source's row policy left out, and
+  an `INSERT` whose query returns no rows still consumes it. Two
+  statements never consume the same range: the second is refused
+  (`LAKESPACE_CATALOG_CONFLICT`) and, run again, reads after the new offset. A
+  stream read twice in one statement is one range. Not yet: `INSERT
+  OVERWRITE` that reads a stream, `UPDATE`, `DELETE` and `MERGE` that read
+  one, and an `INSERT` into a table of another database than the stream.
+- Inside an explicit Flight SQL transaction, one INSERT may select directly
+  from one stream in the target database. The staged rows are private and
+  the shared cursor stays at its previous offset through rollback or disconnect.
+  COMMIT claims the captured range. A competing consumer that moved the
+  cursor causes a serialization conflict. If the outcome is unknown, use
+  DESCRIBE QUERY with the COMMIT query ID to settle that range.
 - The offset starts at the source's current snapshot, or at the snapshot an
   `AT` point names. `CREATE STREAM` turns on change tracking on the source
   (table property `nova.change-tracking`); commits before that are not
@@ -111,31 +129,32 @@ Semantics:
 - Access: reading needs a grant on the stream and on its source. The
   source's row filters and masks apply to every event, the before image of a
   delete included. A row filter or mask on the stream itself is refused
-  (`NOVA_FEATURE_UNSUPPORTED`); put it on the source. `CREATE STREAM` needs
+  (`LAKESPACE_FEATURE_UNSUPPORTED`); put it on the source. `CREATE STREAM` needs
   `CREATE` on the schema and read access to the source; `ALTER` and `DROP`
   need those privileges on the stream.
 - A stream is bound to its source by object ID and Iceberg table UUID, never
   by name. When the source is dropped, reading fails with
-  `NOVA_STREAM_STALE` and `SHOW STREAMS` reports `BROKEN_SOURCE`; a new
+  `LAKESPACE_STREAM_STALE` and `SHOW STREAMS` reports `BROKEN_SOURCE`; a new
   table of the same name is never read instead. `UNDROP` of the same table
   (under any name) binds it again.
 - Snapshot expiry run by Nova keeps each live stream's offset snapshot and
   every later snapshot of the source's main branch. If that history is
   removed anyway (for example by maintenance outside Nova), the stream is
-  stale: reading fails with `NOVA_STREAM_STALE` and it is never reset
+  stale: reading fails with `LAKESPACE_STREAM_STALE` and it is never reset
   silently. A stream created `AT` an old snapshot while an expiry removes it
   fails the `CREATE` or becomes stale; it never starts elsewhere.
 - Not supported: reading a stream `AT` or `BEFORE` a point, a view that reads
   a stream, a stream on a table of another database. Each is
-  `NOVA_FEATURE_UNSUPPORTED`.
-- `SHOW STREAMS` and `DESCRIBE STREAM` return one row per stream the role
-  holds a grant on: `name`, `database_name`, `schema_name`, `table_name` (the
+  `LAKESPACE_FEATURE_UNSUPPORTED`.
+- `SHOW STREAMS` (and `information_schema.streams`) returns one row per
+  stream the role holds a grant on; `DESCRIBE STREAM` returns that row as
+  one row per property ([ddl.md §7](ddl.md)). The columns are `name`, `database_name`, `schema_name`, `table_name` (the
   source's full name, NULL once it is dropped), `mode`, `initial_rows`,
   `state` (`ACTIVE`, `STALE` or `BROKEN_SOURCE`), `stale`, `reason`,
   `offset_snapshot_id`, `current_snapshot_id`, `pending_commits` (source
   commits after the offset), `owner_role`, `created_at` and `comment`.
 
-## 5. Task `[v1.x]`
+## 5. Task `[v1; Python v1.x]`
 
 ```ebnf
 create_task ::= CREATE [ OR REPLACE ] TASK [ IF NOT EXISTS ] object_name
@@ -169,7 +188,9 @@ execute_task_stmt ::= EXECUTE TASK object_name
 - A task is created suspended; `ALTER TASK t RESUME` starts it.
 - A root task has `SCHEDULE`, `WHEN`, or both. A child task has `AFTER` and
   no `SCHEDULE`. The task graph must be acyclic; a cycle is rejected at
-  `CREATE` or `ALTER`.
+  `CREATE` or `ALTER`. All members share one database, one owner role and one root.
+  `ADD AFTER` and `REMOVE AFTER` change the predecessors of a task. A parent
+  can be dropped once its dependents have been removed.
 - `WHEN STREAM s HAS DATA` is checked before each scheduled run and skips the
   run when false. Stream names are bound, not strings.
 - A task runs as its owner principal with the execution role persisted at
@@ -181,7 +202,24 @@ execute_task_stmt ::= EXECUTE TASK object_name
   `BEGIN`, `COMMIT` and `ROLLBACK` statements are rejected inside it in
   v1.x, so a block keyword is never confused with a transaction start. A
   task that needs an atomic write uses one statement (for example `MERGE`).
-- `EXECUTE TASK` runs the task once now, even when suspended.
+- `EXECUTE TASK` queues one root occurrence now, even when suspended, and
+  returns its ID. A graph snapshots its edges and member revisions on admission.
+  Each child waits for every predecessor to succeed. A failed or skipped
+  predecessor skips dependent tasks. One optional `FINALIZER_OF = root`
+  runs after successful completion of the graph. A failed, interrupted or
+  cancelled member suppresses it. A skipped root suppresses it as well.
+  A graph root controls scheduling and overlap for all its members.
+  Each node runs as its own recorded principal and role.
+- In the native gateway, `EVERY` uses elapsed time (at least 10 seconds).
+  Five-field `CRON` uses local time in the specified IANA zone or UTC.
+  When clocks move forward, a missing wall time fires at the end of the gap.
+  A repeated wall time fires at its first occurrence. After downtime the
+  gateway records one due occurrence and advances to the next future time.
+- The gateway serves SQL queries and inserts in task bodies. A task with only
+  a stream condition checks every minute. Each check reads as the task
+  owner. A false condition records a skipped run and preserves the cursor.
+  Only a consuming write advances it. A lost run lease records an interruption.
+  A known retryable failure before a write starts can use `RETRIES`.
 
 ## 6. Dynamic table `[v1.x]`
 
@@ -206,3 +244,24 @@ dynamic_table_action ::= REFRESH | SUSPEND | RESUME
   in `DESCRIBE DYNAMIC TABLE`.
 - Each refresh commits one snapshot and records the source snapshots it read.
 - A dynamic table is read-only for DML.
+
+The native gateway records the execution principal and active role at creation.
+`ON_CREATE` queues the first refresh as part of attaching the verified target.
+`ON_SCHEDULE` defers it until the first due, downstream or manual refresh.
+Before the first successful publication, reads fail closed. A downstream
+refresh waits for the particular upstream occurrence it requested and fails if
+that occurrence fails. Suspending the schedule still permits a manual refresh.
+
+Reading the published snapshot requires current target SELECT, target filters
+and masks, and matching effective access to all transitive sources under the
+invoker contract in ADR-002. The same rule applies to aggregate results.
+
+Incremental admission currently covers a projection or filter over one base
+table with row-local expressions. The initial refresh reads the whole source.
+Subsequent refreshes can append output for new files when the retained snapshot
+ancestry contains only appends, the original files are still present unchanged,
+and the source schema and effective policy still match. An empty delta produces
+no new rows. A delete, replacement, expired range or changed source policy
+requires a full recomputation. AUTO can perform that recomputation. Explicit
+INCREMENTAL reports the unsupported range and preserves the previous result.
+DESCRIBE reports the requested strategy and the mode used by the last writer.
