@@ -3483,7 +3483,10 @@ mod iceberg_stack {
         let bad_value = format!(
             "merge into {dst} d using {src} s on d.id = s.id when matched then update set qty = cast(s.region as int)"
         );
-        assert_eq!(nova_code(&mut cy, &bad_value).await, "NOVA_INVALID_CAST");
+        assert_eq!(
+            nova_code(&mut cy, &bad_value).await,
+            "LAKESPACE_INVALID_CAST"
+        );
         assert_eq!(snapshots().await, 8);
         let noop = format!("merge into {dst} d using {src} s on d.id = s.id {insert}");
         assert_eq!(cy.execute_update(noop, None).await.unwrap(), 0);

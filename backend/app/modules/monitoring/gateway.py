@@ -162,30 +162,30 @@ def summarize(text: str) -> dict:
     buckets: dict[float, float] = {}
     summary: dict[str, Any] = {}
     for name, labels, value in _samples(text):
-        if name == "nova_gateway_statements_total":
+        if name == "lakespace_gateway_statements_total":
             total += value
             if labels.get("outcome") == "ok":
                 ok += value
             else:
                 errors += value
-        elif name == "nova_gateway_statements_cancelled_total":
+        elif name == "lakespace_gateway_statements_cancelled_total":
             cancelled += value
-        elif name == "nova_gateway_statement_seconds_sum":
+        elif name == "lakespace_gateway_statement_seconds_sum":
             latency_sum += value
-        elif name == "nova_gateway_statement_seconds_count":
+        elif name == "lakespace_gateway_statement_seconds_count":
             latency_count += value
-        elif name == "nova_gateway_statement_seconds_bucket":
+        elif name == "lakespace_gateway_statement_seconds_bucket":
             le = labels.get("le", "")
             try:
                 upper = math.inf if le == "+Inf" else float(le)
             except ValueError:
                 continue
             buckets[upper] = buckets.get(upper, 0.0) + value
-        elif name == "nova_gateway_sessions_active":
+        elif name == "lakespace_gateway_sessions_active":
             summary["connection_total"] = _number(value)
-        elif name == "nova_gateway_result_cache_hits_total":
+        elif name == "lakespace_gateway_result_cache_hits_total":
             summary["result_cache_hits"] = _number(value)
-        elif name in ("nova_gateway_pool_running", "nova_gateway_pool_queued"):
+        elif name in ("lakespace_gateway_pool_running", "lakespace_gateway_pool_queued"):
             gauge = "queries_running" if name.endswith("running") else "queries_queued"
             summary[gauge] = _number(summary.get(gauge, 0) + value)
     summary.update({

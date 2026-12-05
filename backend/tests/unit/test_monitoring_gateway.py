@@ -26,31 +26,31 @@ ADMIN = SecurityContext(principal="alice", active_role="ACCOUNTADMIN", session_i
 QUERY_ID = "0b6f1d1e-8c1e-4d5c-9a51-6d3f0e2b7a10"
 
 EXPOSITION = """\
-# HELP nova_gateway_statements_total Statements run, by active role and outcome.
-# TYPE nova_gateway_statements_total counter
-nova_gateway_statements_total{role="analyst",outcome="ok"} 7
-nova_gateway_statements_total{role="analyst",outcome="error"} 2
-nova_gateway_statements_total{role="accountadmin",outcome="ok"} 1
-nova_gateway_statement_errors_total{role="analyst",code="NOVA_TIMEOUT"} 2
-# TYPE nova_gateway_statement_seconds histogram
-nova_gateway_statement_seconds_bucket{role="analyst",le="0.005"} 4
-nova_gateway_statement_seconds_bucket{role="analyst",le="0.1"} 8
-nova_gateway_statement_seconds_bucket{role="analyst",le="+Inf"} 9
-nova_gateway_statement_seconds_sum{role="analyst"} 0.9
-nova_gateway_statement_seconds_count{role="analyst"} 9
-nova_gateway_statement_seconds_bucket{role="accountadmin",le="0.005"} 1
-nova_gateway_statement_seconds_bucket{role="accountadmin",le="0.1"} 1
-nova_gateway_statement_seconds_bucket{role="accountadmin",le="+Inf"} 1
-nova_gateway_statement_seconds_sum{role="accountadmin"} 0.1
-nova_gateway_statement_seconds_count{role="accountadmin"} 1
-nova_gateway_statements_cancelled_total{reason="client"} 3
-# TYPE nova_gateway_sessions_active gauge
-nova_gateway_sessions_active 4
-# TYPE nova_gateway_result_cache_hits_total counter
-nova_gateway_result_cache_hits_total 5
-nova_gateway_pool_running{pool="default"} 2
-nova_gateway_pool_running{pool="etl"} 1
-nova_gateway_pool_queued{pool="default"} 3
+# HELP lakespace_gateway_statements_total Statements run, by active role and outcome.
+# TYPE lakespace_gateway_statements_total counter
+lakespace_gateway_statements_total{role="analyst",outcome="ok"} 7
+lakespace_gateway_statements_total{role="analyst",outcome="error"} 2
+lakespace_gateway_statements_total{role="accountadmin",outcome="ok"} 1
+lakespace_gateway_statement_errors_total{role="analyst",code="LAKESPACE_TIMEOUT"} 2
+# TYPE lakespace_gateway_statement_seconds histogram
+lakespace_gateway_statement_seconds_bucket{role="analyst",le="0.005"} 4
+lakespace_gateway_statement_seconds_bucket{role="analyst",le="0.1"} 8
+lakespace_gateway_statement_seconds_bucket{role="analyst",le="+Inf"} 9
+lakespace_gateway_statement_seconds_sum{role="analyst"} 0.9
+lakespace_gateway_statement_seconds_count{role="analyst"} 9
+lakespace_gateway_statement_seconds_bucket{role="accountadmin",le="0.005"} 1
+lakespace_gateway_statement_seconds_bucket{role="accountadmin",le="0.1"} 1
+lakespace_gateway_statement_seconds_bucket{role="accountadmin",le="+Inf"} 1
+lakespace_gateway_statement_seconds_sum{role="accountadmin"} 0.1
+lakespace_gateway_statement_seconds_count{role="accountadmin"} 1
+lakespace_gateway_statements_cancelled_total{reason="client"} 3
+# TYPE lakespace_gateway_sessions_active gauge
+lakespace_gateway_sessions_active 4
+# TYPE lakespace_gateway_result_cache_hits_total counter
+lakespace_gateway_result_cache_hits_total 5
+lakespace_gateway_pool_running{pool="default"} 2
+lakespace_gateway_pool_running{pool="etl"} 1
+lakespace_gateway_pool_queued{pool="default"} 3
 """
 
 
@@ -61,7 +61,7 @@ class Session:
     async def execute(self, sql: str, *, role: str, **_: object) -> QueryResult:
         self.engine.statements.append((sql, role))
         if self.engine.refuse:
-            raise StarRocksError("SQL error: refused (NOVA_PERMISSION_DENIED)")
+            raise StarRocksError("SQL error: refused (LAKESPACE_PERMISSION_DENIED)")
         result = QueryResult(executed_sql=sql)
         if sql == "SHOW QUERIES":
             result.columns = ["query_id", "user_name", "role_name", "pool", "kind", "state",
@@ -170,9 +170,9 @@ def test_the_summary_totals_statements_latency_sessions_and_pools() -> None:
 
 def test_quantiles_use_the_bucket_bounds() -> None:
     text = (
-        'nova_gateway_statement_seconds_bucket{role="r",le="0.005"} 96\n'
-        'nova_gateway_statement_seconds_bucket{role="r",le="0.1"} 99\n'
-        'nova_gateway_statement_seconds_bucket{role="r",le="+Inf"} 100\n'
+        'lakespace_gateway_statement_seconds_bucket{role="r",le="0.005"} 96\n'
+        'lakespace_gateway_statement_seconds_bucket{role="r",le="0.1"} 99\n'
+        'lakespace_gateway_statement_seconds_bucket{role="r",le="+Inf"} 100\n'
     )
     summary = monitoring_gateway.summarize(text)
     assert summary["query_latency_95th_ms"] == 5.0
@@ -180,7 +180,7 @@ def test_quantiles_use_the_bucket_bounds() -> None:
 
 
 def test_an_empty_or_malformed_exposition_gives_zero_totals() -> None:
-    summary = monitoring_gateway.summarize("garbage line\nnova_gateway_sessions_active x\n")
+    summary = monitoring_gateway.summarize("garbage line\nlakespace_gateway_sessions_active x\n")
     assert summary == {"query_total": 0, "query_success": 0, "query_err": 0,
                        "query_cancelled": 0}
 

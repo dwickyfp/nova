@@ -977,12 +977,15 @@ fn metrics_action_is_for_accountadmin_only() {
             .unwrap();
         let text = String::from_utf8(results[0].body.to_vec()).unwrap();
         assert!(
-            text.contains("nova_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 1"),
+            text.contains("lakespace_gateway_statements_total{role=\"analyst\",outcome=\"ok\"} 1"),
             "{text}"
         );
-        assert!(text.contains("nova_gateway_sessions_active 2"), "{text}");
         assert!(
-            text.contains("nova_gateway_result_cache_hits_total"),
+            text.contains("lakespace_gateway_sessions_active 2"),
+            "{text}"
+        );
+        assert!(
+            text.contains("lakespace_gateway_result_cache_hits_total"),
             "{text}"
         );
     });
