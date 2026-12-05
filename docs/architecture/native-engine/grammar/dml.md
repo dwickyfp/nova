@@ -40,11 +40,21 @@ What the engine serves today (`nova-sql` with `nova-gateway`):
 - Values are cast to the column types. A `NOT NULL` column with no value,
   or a `NULL` in one, fails with `NOVA_CONSTRAINT_VIOLATION` and nothing
   is committed. `DEFAULT` in `VALUES` writes `NULL`.
-- The writer checks every row it writes, for every statement and rewrite:
-  a `MAP` that repeats a key fails with `NOVA_CONSTRAINT_VIOLATION` naming
-  the column, never the value, and nothing is committed. (No Arrow map holds
-  a `NULL` key.) A row another engine wrote with such a map can be read but
-  not written again, so a rewrite of its file fails the same way.
+- The writer checks every row it writes, for every statement and rewrite,
+  naming the column, never the value; nothing is committed:
+  - a `MAP` that repeats a key fails with `NOVA_CONSTRAINT_VIOLATION`. (No
+    Arrow map holds a `NULL` key.)
+  - a `SMALLINT` value outside -32768..32767 fails with
+    `NOVA_NUMERIC_OUT_OF_RANGE`, and a `VARCHAR(n)` value longer than `n`
+    characters with `NOVA_VALUE_TOO_LONG`. Iceberg stores these columns as
+    `int` and `string`; the declared type is kept by field ID in the table
+    property `nova.declared-types`, which `CREATE TABLE` sets and
+    `ALTER TABLE` changes in the same commit as the schema (`ADD COLUMN`
+    declares, `DROP COLUMN` and `SET DATA TYPE` remove the declaration, a
+    rename keeps it). A property that does not parse refuses every write.
+
+  A row another engine wrote with such a value can be read but not written
+  again, so a rewrite of its file fails the same way.
 - The result is one row, `rows_inserted`; a Flight SQL update returns the
   same count. An `INSERT` into a change-tracked table is a change that its
   streams return.

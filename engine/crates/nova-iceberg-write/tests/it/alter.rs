@@ -214,6 +214,7 @@ async fn schema_and_partition_evolution_with_time_travel() {
                     ty: PrimitiveType::String,
                     doc: Some("free text".into()),
                     default: None,
+                    declared: None,
                 },
                 SchemaChange::RenameColumn {
                     from: "qty".into(),
@@ -250,6 +251,7 @@ async fn schema_and_partition_evolution_with_time_travel() {
                 ty: PrimitiveType::Int,
                 doc: None,
                 default: None,
+                declared: None,
             },
         ] {
             let e = alter_schema(&c, &table, std::slice::from_ref(&bad))
@@ -363,6 +365,7 @@ async fn schema_and_partition_evolution_with_time_travel() {
                 ty: PrimitiveType::Int,
                 doc: None,
                 default: None,
+                declared: None,
             }]
         };
         let (add_a, add_b) = (add("a"), add("b"));
@@ -494,6 +497,7 @@ async fn current_reads_use_the_current_schema() {
                     ty: PrimitiveType::String,
                     doc: None,
                     default: None,
+                    declared: None,
                 },
             ],
         )
@@ -582,6 +586,7 @@ async fn current_reads_use_the_current_schema() {
                 ty: PrimitiveType::Long,
                 doc: None,
                 default: Some(default),
+                declared: None,
             }]
         };
         let mismatched = alter_schema(&c, &table, &add(Literal::string("7")))

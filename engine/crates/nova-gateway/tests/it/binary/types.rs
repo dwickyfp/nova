@@ -365,3 +365,179 @@ async fn types_keep_their_values_and_writes_refuse_what_the_type_refuses() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The declared types of `table`, from its table property.
+async fn declared(catalog: &impl Catalog, table: &TableIdent) -> Option<String> {
+    let t = catalog.load_table(table).await.unwrap();
+    t.metadata()
+        .properties()
+        .get(nova_iceberg_write::values::DECLARED_TYPES)
+        .cloned()
+}
+
+/// Declared types narrower than their Iceberg type, through Flight SQL:
+///
+/// - NSQL-TYPE-003: a `SMALLINT` column is stored as Iceberg `int`, and a
+///   write of a value outside -32768..32767 fails with
+///   `NOVA_NUMERIC_OUT_OF_RANGE`;
+/// - NSQL-TYPE-011: a `VARCHAR(n)` column is stored as `string`, and a
+///   write of a value longer than `n` characters fails with
+///   `NOVA_VALUE_TOO_LONG`.
+///
+/// Inserts and updates are refused whole. The declared type follows the
+/// column by field ID through a rename, `ADD COLUMN` declares one in the
+/// same commit, and `SET DATA TYPE INT` widens the column.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn declared_types_refuse_values_beyond_them() {
+    let stack = CatalogStack::load();
+    let read = stack.catalog_config(PLANNER);
+    let write = stack.catalog_config(WRITER);
+    let catalog = nova_iceberg::catalog::connect(&write).await.unwrap();
+    let ns = NamespaceIdent::new(WRITE_NS.into());
+    if !catalog.namespace_exists(&ns).await.unwrap() {
+        catalog
+            .create_namespace(&ns, Default::default())
+            .await
+            .unwrap();
+    }
+    let suffix = uuid::Uuid::now_v7().simple();
+    let db = format!("declared_{suffix}");
+    let schema = format!("{db}.{WRITE_NS}");
+    let name = format!("narrow_{suffix}");
+    let t = format!("{schema}.{name}");
+    let ident = TableIdent::new(ns.clone(), name.clone());
+    let dir = dir();
+    let settings = json!({
+        "listen":"127.0.0.1:0",
+        "coordinator":{"db":stack.engine_db_config(),"name":format!("dt_{suffix}"),"heartbeat_secs":1},
+        "databases":[{"name":db,"iceberg":{"uri":read.uri,"warehouse":read.warehouse,"credential":read.credential,"scope":read.scope,"lake_root":stack.lake_root(),"storage":{"s3.region":"us-east-1","s3.path-style-access":"true"},"ddl_credential":write.credential,"engine_db":stack.engine_db_config()}}],
+        "users":[{"name":"alice","salt":"0a0b","password_sha256":password_hash("0a0b","pw"),"default_role":"builder","roles":["builder"]}],
+        "roles":[{"name":"builder",
+            "grants":[{"table":t}],
+            "privileges":[{"privilege":"create","on":schema},{"privilege":"ownership","on":t}]}]
+    });
+    let path = dir.join("gateway.json");
+    std::fs::write(&path, settings.to_string()).unwrap();
+    let (_gateway, address) = start(&path);
+    let mut alice = client(&address).await;
+    alice.handshake("alice", "pw").await.unwrap();
+
+    query(
+        &mut alice,
+        &format!("CREATE TABLE {t} (id BIGINT NOT NULL, n SMALLINT, s VARCHAR(3))"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        column_types(catalog.as_ref(), &ident).await,
+        ["long", "int", "string"]
+    );
+    assert_eq!(
+        declared(catalog.as_ref(), &ident).await.as_deref(),
+        Some(r#"{"2":"SMALLINT","3":"VARCHAR(3)"}"#)
+    );
+    // The limits fit; `s` counts characters, not bytes.
+    query(
+        &mut alice,
+        &format!("INSERT INTO {t} VALUES (1, -32768, 'éèê'), (2, 32767, NULL), (3, NULL, 'abc')"),
+    )
+    .await
+    .unwrap();
+    let all = format!("SELECT id, n, s FROM {t} ORDER BY id");
+    let before = ["1|-32768|éèê", "2|32767|NULL", "3|NULL|abc"];
+    assert_eq!(query(&mut alice, &all).await.unwrap(), before);
+    for (sql, code, rule) in [
+        (
+            format!("INSERT INTO {t} VALUES (4, 1, 'ok'), (5, 32768, 'ok')"),
+            ErrorCode::NumericOutOfRange,
+            "column n: a value is out of range for SMALLINT",
+        ),
+        (
+            format!("INSERT INTO {t} VALUES (4, -32769, NULL)"),
+            ErrorCode::NumericOutOfRange,
+            "column n: a value is out of range for SMALLINT",
+        ),
+        (
+            format!("INSERT INTO {t} VALUES (4, 1, 'abcd')"),
+            ErrorCode::ValueTooLong,
+            "column s: a value is longer than VARCHAR(3)",
+        ),
+        (
+            format!("UPDATE {t} SET n = n + 1 WHERE id = 2"),
+            ErrorCode::NumericOutOfRange,
+            "column n: a value is out of range for SMALLINT",
+        ),
+        (
+            format!("UPDATE {t} SET s = s || 'd' WHERE id = 3"),
+            ErrorCode::ValueTooLong,
+            "column s: a value is longer than VARCHAR(3)",
+        ),
+    ] {
+        let (got, message) = refused(&mut alice, &sql).await;
+        assert_eq!(got, code, "{sql}: {message}");
+        assert!(message.contains(rule), "{sql}: {message}");
+        // The value is never quoted.
+        assert!(
+            !message.contains("32768") && !message.contains("abcd"),
+            "{message}"
+        );
+    }
+    assert_eq!(query(&mut alice, &all).await.unwrap(), before);
+
+    // The declaration follows the field ID through a rename.
+    query(
+        &mut alice,
+        &format!("ALTER TABLE {t} RENAME COLUMN s TO label"),
+    )
+    .await
+    .unwrap();
+    let (code, _) = refused(
+        &mut alice,
+        &format!("INSERT INTO {t} VALUES (4, 1, 'long')"),
+    )
+    .await;
+    assert_eq!(code, ErrorCode::ValueTooLong);
+    // ADD COLUMN declares in the same commit as the new field.
+    query(
+        &mut alice,
+        &format!("ALTER TABLE {t} ADD COLUMN code VARCHAR(2)"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        declared(catalog.as_ref(), &ident).await.as_deref(),
+        Some(r#"{"2":"SMALLINT","3":"VARCHAR(3)","4":"VARCHAR(2)"}"#)
+    );
+    let (code, message) = refused(
+        &mut alice,
+        &format!("INSERT INTO {t} VALUES (4, 1, 'a', 'xyz')"),
+    )
+    .await;
+    assert_eq!(code, ErrorCode::ValueTooLong, "{message}");
+    assert!(message.contains("column code"), "{message}");
+    // SET DATA TYPE INT widens n: its declaration goes, the field stays.
+    query(
+        &mut alice,
+        &format!("ALTER TABLE {t} ALTER COLUMN n SET DATA TYPE INT"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        declared(catalog.as_ref(), &ident).await.as_deref(),
+        Some(r#"{"3":"VARCHAR(3)","4":"VARCHAR(2)"}"#)
+    );
+    query(
+        &mut alice,
+        &format!("INSERT INTO {t} VALUES (4, 40000, 'a', 'xy')"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        query(&mut alice, &format!("SELECT n FROM {t} WHERE id = 4"))
+            .await
+            .unwrap(),
+        ["40000"]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

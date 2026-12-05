@@ -228,8 +228,8 @@ fn format_finding(metadata: &TableMetadata) -> Option<Finding> {
 }
 
 /// Why `schema` of table `name` cannot hold `columns`: a format other than
-/// 3, or another schema than `CREATE TABLE` gives the columns (names, types
-/// and `NOT NULL`).
+/// 3, or another schema than `CREATE TABLE` gives the columns (names, types,
+/// including the declared `SMALLINT` and `VARCHAR(n)`, and `NOT NULL`).
 pub fn shape_finding(
     name: &str,
     metadata: &TableMetadata,
@@ -239,19 +239,25 @@ pub fn shape_finding(
     if let Some(f) = format_finding(metadata) {
         return Ok(Some(f));
     }
-    let expected = nova_gateway::iceberg_source::iceberg_schema(columns)
+    let (expected, declared) = nova_gateway::iceberg_source::iceberg_schema_declared(columns)
         .map_err(|e| format!("table {name}: {}", e.message))?;
+    // SMALLINT and VARCHAR(n) are declared in a table property; a table
+    // without the same declarations would accept values the column refuses.
+    let same_declared = nova_iceberg_write::values::declared_types(metadata.properties())
+        .is_ok_and(|d| d == declared);
     let shape = |s: &iceberg::spec::Schema| {
         iceberg::arrow::schema_to_arrow_schema(s)
             .map(|a| plain_schema(&a))
             .map_err(|e| format!("table {name}: {e}"))
     };
-    Ok((shape(schema)? != shape(&expected)?).then(|| Finding {
-        column: None,
-        code: "target_schema",
-        detail: "the table's columns differ from the mapped columns (names, types or NOT NULL)"
-            .into(),
-    }))
+    Ok(
+        (shape(schema)? != shape(&expected)? || !same_declared).then(|| Finding {
+            column: None,
+            code: "target_schema",
+            detail: "the table's columns differ from the mapped columns (names, types or NOT NULL)"
+                .into(),
+        }),
+    )
 }
 
 /// The finding for a column whose values cannot be compared. `side` is

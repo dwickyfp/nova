@@ -89,12 +89,12 @@ fn reports_types_without_an_exact_mapping() {
             (Some("p"), "aggregate_state_type"),
             (Some("x"), "unknown_type"),
             (Some("nested"), "no_exact_type"),
-            // SMALLINT maps exactly, but the gateway does not create it yet.
-            (Some("small"), "type_not_served"),
         ]
     );
     assert!(m.decisions[9].detail.ends_with("(in [])"));
-    assert!(m.columns.is_empty());
+    // SMALLINT maps exactly; the table declares it.
+    assert_eq!(m.columns.len(), 1);
+    assert_eq!(m.columns[0].column.data_type, NovaType::SmallInt);
     assert!(!m.is_exact(&BTreeSet::new()));
 }
 

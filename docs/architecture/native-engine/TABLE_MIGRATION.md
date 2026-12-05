@@ -46,11 +46,11 @@ approximated, and a reported type has no mapping to verify.
 | StarRocks | Nova | Note |
 |---|---|---|
 | `BOOLEAN` | `BOOLEAN` | |
-| `SMALLINT` | `SMALLINT` | Reported `type_not_served` while the gateway does not create SMALLINT columns (NSQL-TYPE-003) |
+| `SMALLINT` | `SMALLINT` | Stored as `int`; the table declares `SMALLINT` and writes check its range (NSQL-TYPE-003) |
 | `INT`, `BIGINT` | `INT`, `BIGINT` | A display width such as `int(11)` is ignored |
 | `FLOAT`, `DOUBLE` | `REAL`, `DOUBLE` | |
 | `DECIMAL(p,s)`, p ≤ 38 | `DECIMAL(p,s)` | |
-| `VARCHAR(n)` | `VARCHAR(n)` | Info `varchar_length`: StarRocks counts bytes, Nova characters, so every value fits |
+| `VARCHAR(n)` | `VARCHAR(n)` | Info `varchar_length`: StarRocks counts bytes, Nova characters, so every value fits. A target without the declared lengths is `target_schema` |
 | `STRING` | `VARCHAR` | |
 | `BINARY`, `VARBINARY` | `BINARY` | Info `binary_length` when `VARBINARY(n)` has a length |
 | `DATE` | `DATE` | |

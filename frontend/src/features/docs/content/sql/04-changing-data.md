@@ -241,6 +241,8 @@ such as `RANDOM()`.
 | `table customers does not support update` | `UPDATE` works only on primary-key tables. |
 | `Access denied ...` | Your active role may not change this table. |
 | `column m: a MAP has a duplicate key` | In a native Flight SQL session, a `MAP` value saved to a table cannot repeat a key. Rows copied from a table that holds such a value are refused, and nothing is saved. |
+| `column n: a value is out of range for SMALLINT` | In a native Flight SQL session, a `SMALLINT` column holds -32768 to 32767. The statement saves nothing. |
+| `column s: a value is longer than VARCHAR(3)` | In a native Flight SQL session, a `VARCHAR(n)` column holds at most `n` characters. The statement saves nothing. |
 
 - A script that contains a statement needing confirmation does not run at all
   until you confirm.

@@ -485,8 +485,6 @@ pub(crate) fn column_name(id: &sqlparser::ast::Ident) -> String {
 /// without losing part of them.
 fn storable(t: &NovaType) -> Result<()> {
     match t {
-        NovaType::Varchar(Some(_)) => Err(unsupported("a VARCHAR(n) column")
-            .with_hint("use VARCHAR; the table format does not keep the length")),
         NovaType::Variant => Err(unsupported("a VARIANT column in a table")),
         NovaType::Array(i) => storable(i),
         NovaType::Map(k, v) => storable(k).and_then(|_| storable(v)),

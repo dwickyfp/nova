@@ -427,13 +427,30 @@ fn nsql_ddl_012_only_in_place_promotions_change_a_type() {
     .unwrap();
 }
 
+/// NSQL-TYPE-003/011: `SMALLINT` and `VARCHAR(n)` reach the table with the
+/// declared type, which the writer enforces; `ALTER ... ADD COLUMN` too.
+#[test]
+fn declared_types_reach_the_table() {
+    let (out, _, calls) = run(
+        "builder",
+        "create table x (n SMALLINT, s VARCHAR(10), l ARRAY(VARCHAR(3)))",
+    );
+    out.unwrap();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    for t in ["SmallInt", "Varchar(Some(10))", "Varchar(Some(3))"] {
+        assert!(calls[0].contains(t), "{t}: {calls:?}");
+    }
+    let (out, _, calls) = run("builder", "alter table t add column c VARCHAR(4)");
+    out.unwrap();
+    assert!(calls[0].contains("Varchar(Some(4))"), "{calls:?}");
+}
+
 #[test]
 fn what_the_table_cannot_keep_is_refused() {
     for sql in [
         "create table x (n INT DEFAULT 1)",
         "create table x (n INT, primary key (n))",
         "create table x (n INT) cluster by (n)",
-        "create table x (s VARCHAR(10))",
         "create table x (v VARIANT)",
         "alter table t add column m INT NOT NULL",
         "alter table t alter column n set not null",

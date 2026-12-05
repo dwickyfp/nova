@@ -150,6 +150,13 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
   rewrite: `INT` to `BIGINT`, `REAL` to `DOUBLE`, widening `DECIMAL` precision
   with the same scale, and `DATE` to `TIMESTAMP`. Anything else is
   `NOVA_TYPE_MISMATCH` with a hint to use `CREATE TABLE ... AS SELECT`.
+- `SMALLINT` and `VARCHAR(n)` columns, also inside `ARRAY`, `MAP` and
+  `STRUCT`, are stored as Iceberg `int` and `string`. `CREATE TABLE` and
+  `ADD COLUMN` record the declared type by field ID in the table property
+  `nova.declared-types`, and every write checks it ([dml.md §1](dml.md)).
+  `SET DATA TYPE INT` (or `VARCHAR`) widens such a column by removing its
+  declaration; narrowing a column is `NOVA_TYPE_MISMATCH`. Reads still
+  return these columns as `INT` and `VARCHAR`.
 - `CLONE` is parsed and rejected with `NOVA_FEATURE_UNSUPPORTED` and the hint
   `use CREATE TABLE ... AS SELECT` until the object lifecycle gate OBJ-004
   passes.

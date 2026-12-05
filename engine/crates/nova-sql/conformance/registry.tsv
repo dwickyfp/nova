@@ -87,7 +87,7 @@ NSQL-EXPR-009	v1	pass	tests/it/planner.rs	-
 NSQL-EXPR-010	v1	pass	tests/it/planner.rs	-
 NSQL-TYPE-001	v1	pending	-	B-W2
 NSQL-TYPE-002	v1	pass	tests/it/planner.rs	-
-NSQL-TYPE-003	v1	pending	-	B-W2
+NSQL-TYPE-003	v1	pass	gateway:binary/types.rs	-
 NSQL-TYPE-004	v1	pass	tests/it/frontend.rs	-
 NSQL-TYPE-005	v1	pass	tests/it/planner.rs	-
 NSQL-TYPE-006	v1	pass	gateway:binary/types.rs	-
@@ -95,7 +95,7 @@ NSQL-TYPE-007	v1	pass	tests/it/session.rs	-
 NSQL-TYPE-008	v1	pass	tests/it/session.rs	-
 NSQL-TYPE-009	v1	pending	-	B-W2
 NSQL-TYPE-010	v1	pass	gateway:binary/types.rs	-
-NSQL-TYPE-011	v1	pending	-	B-W2
+NSQL-TYPE-011	v1	pass	gateway:binary/types.rs	-
 NSQL-TYPE-012	v1	pass	tests/it/frontend.rs	-
 NSQL-TYPE-013	v1	pass	gateway:binary/types.rs	-
 NSQL-TYPE-014	v1	pass	gateway:binary/types.rs	-
