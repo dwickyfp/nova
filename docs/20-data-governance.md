@@ -57,7 +57,7 @@ ALTER MASKING POLICY email_mask SET BODY -> <new_expression>;
 DROP MASKING POLICY email_mask;
 ```
 
-### Nova UI
+### LakeSpace UI
 
 ```
 ┌─ Data Masking Policies ─────────────────────────────────┐
@@ -119,7 +119,7 @@ ALTER TABLE sales DROP ROW ACCESS POLICY region_policy;
 DROP ROW ACCESS POLICY region_policy;
 ```
 
-### Nova UI
+### LakeSpace UI
 
 ```
 ┌─ Row Access Policies ───────────────────────────────────┐
@@ -181,7 +181,7 @@ enforcement.
 
 Table-to-table lineage is harvested from `NOVA_SYSTEM.AUDIT_LOG`: successful
 `INSERT ... SELECT`, `CREATE TABLE ... AS SELECT`, `CREATE VIEW`, and
-`CREATE MATERIALIZED VIEW` statements run through Nova are parsed with the SQL
+`CREATE MATERIALIZED VIEW` statements run through LakeSpace are parsed with the SQL
 frontend parser (`backend/app/sql_frontend/analysis/lineage.py`) and stored
 per pair of securable ids in `NOVA_SYSTEM.CATALOG_LINEAGE`. A caller sees an
 edge only when both relations are visible to their active role. Column-level

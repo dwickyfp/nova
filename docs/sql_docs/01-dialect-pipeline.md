@@ -1,6 +1,6 @@
 # 01 — The SQL Frontend Pipeline
 
-> Nova parses and plans SQL before routing it to StarRocks or an existing Nova service.
+> LakeSpace parses and plans SQL before routing it to StarRocks or an existing LakeSpace service.
 
 Source of truth: `backend/app/sql_frontend/`. QueryService keeps request lifecycle,
 normalization, metrics, history, script sequencing and response responsibilities.
@@ -39,7 +39,7 @@ Central parsing rejects errors with sanitized line/column diagnostics. Original
 and normalized source remain separate, and token spans refer to normalized
 source. Comments and literals cannot create false stage or ML references.
 Planners select by typed statement, never by a chain of SQL regular expressions.
-Unregistered Nova statement types fail closed.
+Unregistered LakeSpace statement types fail closed.
 
 Native SQL retains its normalized engine text. EXPLAIN is a StarRocks request.
 Native plans do not query metadata or detect engine versions. Extensions request

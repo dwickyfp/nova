@@ -1,6 +1,6 @@
 # Architecture 9: Neva Application Copilot
 
-> Neva uses the active Nova page, its safe actions, and recent outcomes to help users complete platform tasks.
+> Neva uses the active LakeSpace page, its safe actions, and recent outcomes to help users complete platform tasks.
 
 ---
 
@@ -14,7 +14,7 @@ Nova page → useNevaSurface → AssistantProvider → app_context → Neva turn
    └──── action outcome ───────────┘ ← client_action SSE ←───────┘
 ```
 
-Neva is Nova's platform copilot. It helps users navigate, inspect, configure, and troubleshoot Nova. A Nova Studio agent is a user-created agent with its own domain task, configuration, and conversation. Neva can inspect the Studio configuration while the user edits it; it does not use the Studio agent as its own runtime or read its conversation.
+Neva is LakeSpace's platform copilot. It helps users navigate, inspect, configure, and troubleshoot LakeSpace. A LakeStudio agent is a user-created agent with its own domain task, configuration, and conversation. Neva can inspect the Studio configuration while the user edits it; it does not use the Studio agent as its own runtime or read its conversation.
 
 The existing assistant loop, provider, consent broker, SQL tools, knowledge search, and generic `list_ui_operations`/`call_ui_operation` bridge remain in place. Application context adds a current-page observation to each turn. Typed client actions serve frequent UI workflows; the generic API bridge remains available for less common supported operations.
 
@@ -50,7 +50,7 @@ model as untrusted data.
 
 ### Active role
 
-Nova is role-based: every Neva turn runs as the one active role of the user's web session, the role picked in the account menu. The request's `role` field is ignored. Neva's model context names that role and the user's assigned roles, and every query, governed metric and Semantic View lookup uses it.
+LakeSpace is role-based: every Neva turn runs as the one active role of the user's web session, the role picked in the account menu. The request's `role` field is ignored. Neva's model context names that role and the user's assigned roles, and every query, governed metric and Semantic View lookup uses it.
 
 When a check is denied and another assigned role may allow it, Neva offers `USE ROLE <role>` (or `SET ROLE`) as its own statement. A role switch:
 
@@ -64,7 +64,7 @@ Neva never runs a query under a role the user did not activate or approve, and n
 
 `useNevaSurface` registers a page-owned context getter, safe capabilities, and starter actions. The registry reads the getter at turn time, so an editor selection or active tab does not depend on a stale render. Unmounting the page removes its registration and capabilities. New pages add their own registration; assistant core has no route-specific page switch.
 
-Representative integrations cover SQL Workspace, Roles, Query History, Semantic Views, and Nova Studio. Each exposes the entity and view data relevant to that page and a small set of contextual starter actions. The SQL editor contributes its current selection, document ID, execution state, and result schema without copying result rows.
+Representative integrations cover SQL Workspace, Roles, Query History, Semantic Views, and LakeStudio. Each exposes the entity and view data relevant to that page and a small set of contextual starter actions. The SQL editor contributes its current selection, document ID, execution state, and result schema without copying result rows.
 
 ### Client capability bus
 
@@ -143,7 +143,7 @@ Simple supported UI requests can use a deterministic route to avoid a planner ca
 
 ## Integration Points
 
-To make a new Nova page Neva-aware:
+To make a new LakeSpace page Neva-aware:
 
 1. Register its stable surface ID, route, and a getter for the current entity, selection, view, and domain.
 2. Register only typed actions the page actually supports. Use a strict Zod schema and the appropriate risk class.

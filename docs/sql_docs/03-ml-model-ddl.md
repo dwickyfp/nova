@@ -1,6 +1,6 @@
 # 03 — `CREATE ML_MODEL` DDL
 
-> Nova's model-training statement. It is parsed in Python, trained by the ML engine, and **never sent to StarRocks** in its written form.
+> LakeSpace's model-training statement. It is parsed in Python, trained by the ML engine, and **never sent to StarRocks** in its written form.
 
 Sources: `backend/app/modules/query/dialect/ml_model.py`, `backend/app/modules/query/service.py`, `backend/app/modules/ml_engine/service.py`.
 
@@ -8,7 +8,7 @@ Sources: `backend/app/modules/query/dialect/ml_model.py`, `backend/app/modules/q
 
 ## Concept
 
-Classical ML models (scikit-learn) are trained from a SQL query's result set. The user declares the model, its problem type, its target column, and the training query; Nova fetches the rows, trains, evaluates, serializes the model, and stores it in `NOVA_SYSTEM`.
+Classical ML models (scikit-learn) are trained from a SQL query's result set. The user declares the model, its problem type, its target column, and the training query; LakeSpace fetches the rows, trains, evaluates, serializes the model, and stores it in `NOVA_SYSTEM`.
 
 The DDL is intercepted in `QueryService.execute` (`service.py:234`): `is_create_ml_model(normalized_sql)` routes to `_execute_create_ml_model`, which calls `MLEngineService.train_model`. The regular StarRocks repository is never used for this statement (asserted by `test_ml_model_ddl.py::test_query_service_routes_create_ml_model_to_ml_engine`).
 

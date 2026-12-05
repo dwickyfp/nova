@@ -1,4 +1,4 @@
-# Native ML/AI di Nova — Complete Implementation Guide
+# Native ML/AI di LakeSpace — Complete Implementation Guide
 
 > **Status**: Deep Research Complete · Ready for Implementation
 > **Last Updated**: 2026-06-21
@@ -11,7 +11,7 @@
 1. [Executive Summary](#1-executive-summary)
 2. [Cross-Platform Research](#2-cross-platform-research)
 3. [StarRocks Native Capabilities](#3-starrocks-native-capabilities)
-4. [Nova Current State & Gap Analysis](#4-nova-current-state--gap-analysis)
+4. [LakeSpace Current State & Gap Analysis](#4-lakespace-current-state--gap-analysis)
 5. [Architecture Design](#5-architecture-design)
 6. [Phase 1: LLM Function Wrappers](#6-phase-1-llm-function-wrappers)
 7. [Phase 2: Classical ML Engine](#7-phase-2-classical-ml-engine)
@@ -31,7 +31,7 @@
 
 ### Vision
 
-Nova akan menjadi **Snowflake-grade ML/AI console** untuk StarRocks — di mana machine learning models terasa seperti **native database objects**. User bisa:
+LakeSpace akan menjadi **Snowflake-grade ML/AI console** untuk StarRocks — di mana machine learning models terasa seperti **native database objects**. User bisa:
 
 - **Train** model via SQL query (`CREATE ML_MODEL ... AS SELECT`)
 - **Predict** via SQL function (`ML_PREDICT('model_name', col1, col2)`)
@@ -430,7 +430,7 @@ $$;
 
 ---
 
-## 4. Nova Current State & Gap Analysis
+## 4. LakeSpace Current State & Gap Analysis
 
 ### 4.1 What's Already Implemented ✅
 
@@ -522,7 +522,7 @@ CREATE TABLE ML_MODELS (...) PRIMARY KEY (model_id);
 
 ## 5. Architecture Design
 
-### 5.1 The Nova ML Stack
+### 5.1 The LakeSpace ML Stack
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -741,7 +741,7 @@ PROPERTIES ("replication_num" = "1");
 
 ### 6.3 UDF Registration
 
-Nova backend registers SQL UDFs on startup (and when aliases change):
+LakeSpace backend registers SQL UDFs on startup (and when aliases change):
 
 ```sql
 -- AI_COMPLETE: General completion
@@ -2136,7 +2136,7 @@ Week 6 (Optional) ────────────────────�
 
 ## 16. Appendix: Platform Comparison Matrix
 
-| Feature | Snowflake | BigQuery ML | Redshift ML | Databricks | DuckDB | ClickHouse | **Nova (Target)** |
+| Feature | Snowflake | BigQuery ML | Redshift ML | Databricks | DuckDB | ClickHouse | **LakeSpace (Target)** |
 |---------|-----------|-------------|-------------|------------|--------|------------|-------------------|
 | **CREATE MODEL DDL** | ✅ | ✅ | ✅ | ❌ (Python) | ❌ (ext) | ❌ (agg) | ✅ |
 | **Model types** | 3 (class/fore/anom) | 22+ | 4 (auto/xgb/km/forecast) | N/A | 4 (via mlpack) | 3 (lin/log/bayes) | 4 (class/reg/fore/anom) |
@@ -2151,7 +2151,7 @@ Week 6 (Optional) ────────────────────�
 | **Vector search** | ✅ | ✅ | ❌ | ✅ | ❌ | ✅ (ANN) | ✅ (HNSW + cosine) |
 | **RBAC on models** | ✅ `GRANT USAGE` | ✅ IAM | ✅ `GRANT EXECUTE` | ✅ UC | ❌ | ❌ | ⚠️ DB-level only |
 | **Model monitoring** | ✅ `MODEL MONITOR` | ❌ | ❌ | ❌ (manual) | ❌ | ❌ | ⚠️ Basic drift |
-| **In-database training** | ✅ | ✅ | ❌ (SageMaker) | ❌ (Spark) | ❌ (local) | ✅ (aggregate) | ✅ (Nova backend) |
+| **In-database training** | ✅ | ✅ | ❌ (SageMaker) | ❌ (Spark) | ❌ (local) | ✅ (aggregate) | ✅ (LakeSpace backend) |
 
 ---
 

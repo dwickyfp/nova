@@ -74,7 +74,7 @@ SELECT * FROM orders;
 | `csv.escape` | Escape character | — |
 | `parquet.version` | Parquet version | 1.0/2.0 |
 
-### Export to @stage (Nova)
+### Export to @stage (LakeSpace)
 
 ```sql
 -- Export to stage (Nova translates to INSERT INTO FILES)

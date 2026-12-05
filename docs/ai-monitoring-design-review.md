@@ -1,7 +1,7 @@
 # AI Monitoring design review
 
 Scope: the new Monitoring > AI Monitoring page, its API, and navigation entry.
-Direction: Nova's `DESIGN.md`, ENERGY 1 / RHYTHM 2 / MOTION 1. Antislop was
+Direction: LakeSpace's `DESIGN.md`, ENERGY 1 / RHYTHM 2 / MOTION 1. Antislop was
 applied during implementation as requested. Browser evidence uses clearly named
 test fixtures; production data comes exclusively from the monitoring endpoint.
 
@@ -11,7 +11,7 @@ test fixtures; production data comes exclusively from the monitoring endpoint.
 - R-03 PASS: browser layout checks pass at 320px and 1280px, including an assistant panel; controls use a minimum 44px touch height.
 - R-17 PASS: every production metric comes from the usage API; unknown token totals remain unavailable.
 - R-18 PASS: no testimonials, avatars, or customer claims were added.
-- R-23 PASS: the user requested the page and monitoring navigation; existing Nova components and icons supply the visual language.
+- R-23 PASS: the user requested the page and monitoring navigation; existing LakeSpace components and icons supply the visual language.
 - R-24 PASS: the new sidebar URL has a file route and a generated route-tree entry; the production build resolves it.
 - R-25 PASS: browser tests calculate foreground and muted-text contrast against background, card, and summary surfaces in both themes, requiring 4.5:1; the chart bar requires 3:1.
 - R-26 PASS: browser tests activate all four filters, both ranking types, clear filters, refresh, auto-refresh, pagination, and both disclosure controls.
@@ -22,7 +22,7 @@ test fixtures; production data comes exclusively from the monitoring endpoint.
 - R-34 PASS: light/dark browser renders and contrast assertions pass; chart colors resolve against the active theme.
 - R-35 PASS: the production build runs and the real component is exercised in Chromium; live-session verification limits are documented separately.
 - R-36 PASS: no security, performance, billing, or completeness claims are invented; incomplete history has an explicit alert.
-- R-37 PASS: design follows Nova's documented surfaces, typography, spacing, and chart tokens with declared dials.
+- R-37 PASS: design follows LakeSpace's documented surfaces, typography, spacing, and chart tokens with declared dials.
 - R-38 PASS: test fixtures remain in test code; there are no sample metrics or fictional events in the production page.
 
 ## Purpose gate
@@ -46,9 +46,9 @@ test fixtures; production data comes exclusively from the monitoring endpoint.
 - Consistency PASS: quiet console surfaces, varied data sections, and static charts match the dials.
 - Focal point PASS: reported-token total and the single-accent daily chart dominate the screenshot.
 - Whitespace PASS: spacing separates filters, summary, trend, and drill-down information.
-- Accent PASS: Nova's first chart token encodes daily total usage; numbers remain neutral.
-- Identity PASS: shared page header, semantic surfaces, controls, typography, and activity vocabulary belong to the existing Nova console.
-- Design read PASS: this is an operational usage dashboard for Nova administrators, following `DESIGN.md`.
+- Accent PASS: LakeSpace's first chart token encodes daily total usage; numbers remain neutral.
+- Identity PASS: shared page header, semantic surfaces, controls, typography, and activity vocabulary belong to the existing LakeSpace console.
+- Design read PASS: this is an operational usage dashboard for LakeSpace administrators, following `DESIGN.md`.
 
 ## Craftsmanship and consistency
 
@@ -58,10 +58,10 @@ test fixtures; production data comes exclusively from the monitoring endpoint.
 - C-4 PASS: state tests, narrow/desktop layouts, assistant-panel simulation, themes, and keyboard tests cover the new component.
 - C-5 PASS: production values derive from retained records and missing attribution is explicit.
 - R-05 PASS: sections follow the user's monitoring questions, with summaries before attribution and history.
-- R-11 PASS: standard Nova panel and control radii are retained; no pill-based redesign.
+- R-11 PASS: standard LakeSpace panel and control radii are retained; no pill-based redesign.
 - R-15 PASS: actions are named Refresh, Clear filters, Previous, Next, and filter-specific names.
 - R-16 PASS: no marketing buzzwords or unsupported claims.
-- R-20 PASS: content is specific to Nova Studio, Smart coordinator/specialist runs, and AI SQL accounting.
+- R-20 PASS: content is specific to LakeStudio, Smart coordinator/specialist runs, and AI SQL accounting.
 - R-21 PASS: the existing light/dark theme system is used and both themes are tested.
 - R-29 PASS: the page uses neutral semantic surfaces and one chart accent.
 - R-30 PASS: no external product design was copied.

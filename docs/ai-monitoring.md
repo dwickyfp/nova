@@ -50,11 +50,11 @@ The endpoint accepts `days` from 1 through 30, `source`, `model`, `user_name`,
   rows or provider calls. A statement containing multiple functions has a combined
   action label and counts once. Comments, quoted strings, EXPLAIN, and function
   definitions are excluded using the existing StarRocks lexer.
-- Audit timestamps use Nova's configured database timezone. The reader converts
+- Audit timestamps use LakeSpace's configured database timezone. The reader converts
   these timestamps and the query bounds with
   [StarRocks CONVERT_TZ](https://docs.starrocks.io/docs/sql-reference/sql-functions/date-time-functions/convert_tz/)
   so SQL dates align with assistant timestamps, which are stored in UTC.
-- AI SQL wrappers currently return their result without token metadata to Nova.
+- AI SQL wrappers currently return their result without token metadata to LakeSpace.
   SQL activity therefore has unavailable tokens and model, never an estimated
   count or a false zero. Failed statements may have failed before any AI call.
 - AI Search embeddings and connection tests do not have
@@ -76,7 +76,7 @@ Activity pagination does not change aggregate values.
 
 ## Design direction
 
-Use Nova's existing console typography, spacing, semantic surfaces, and chart
+Use LakeSpace's existing console typography, spacing, semantic surfaces, and chart
 tokens from `DESIGN.md`. ENERGY 1 / RHYTHM 2 / MOTION 1: a quiet operational view,
 with the token trend as the focal point and compact comparison tables for detail.
 Separate the total-token summary from coverage so unknown usage is always visible.
@@ -84,7 +84,7 @@ Keep the application header outside the monitoring content scroller; contain
 wide tables in their own horizontal scroll regions.
 
 The total and coverage sit together because a usage number without its missing
-data count is misleading. The chart uses Nova's first chart token only; it
+data count is misleading. The chart uses LakeSpace's first chart token only; it
 answers which dates consumed the most reported tokens. Input/output totals stay
 numeric because not every provider supplies both components. Ranking panels use
 text links so the model or user becomes a filter without another drill-down page.
@@ -113,7 +113,7 @@ assistant panel. The header stays outside the content scroller, the page does
 not acquire horizontal overflow, and long activity tables stay in their own
 horizontal scroll regions. Light and dark screenshots were reviewed.
 
-Live verification is limited: the documented default Nova account was rejected
+Live verification is limited: the documented default LakeSpace account was rejected
 by the running local application, and a read-only StarRocks connection using the
 local CLI configuration returned OperationalError. No account, credential, or
 authentication configuration was changed. The live authenticated route and live

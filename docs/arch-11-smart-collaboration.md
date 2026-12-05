@@ -128,7 +128,7 @@ session, and security-context version. Discovery and spawn use verified agent
 access. Workers revalidate authentication, role version, and specialist access at
 checkpoints. Existing tool execution enforces semantic, connection, SQL, and data
 permissions; delegation does not copy privileged credentials or broaden grants.
-Nova has no separate tenant/workspace identifier on this journal: isolation uses
+LakeSpace has no separate tenant/workspace identifier on this journal: isolation uses
 the existing owner/role/thread/authentication-session boundary.
 
 Context inheritance modes are deliberately bounded:

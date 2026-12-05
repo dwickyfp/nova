@@ -40,7 +40,7 @@ SHOW TABLET FROM orders;  -- shows compaction_score column
 
 ---
 
-## Nova UI
+## LakeSpace UI
 
 ```
 ┌─ Compaction Manager ────────────────────────────────────┐

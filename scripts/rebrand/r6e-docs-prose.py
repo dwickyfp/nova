@@ -97,12 +97,10 @@ def tracked(*pathspec: str) -> list[Path]:
     return [Path(p) for p in out.split("\0") if p]
 
 
-def main() -> int:
-    if not Path(".git").exists():
-        print("run from the repository root", file=sys.stderr)
-        return 1
+def rename_docs(*pathspec: str) -> None:
+    """Rename the Markdown files in pathspec and fix links to changed anchors."""
     changed: dict[Path, dict[str, str]] = {}
-    for path in tracked(f"{SCOPE}/*.md", f":!{SCOPE}/*/source/*"):
+    for path in tracked(*pathspec):
         anchors = rename_file(path)
         if anchors:
             changed[path.resolve()] = anchors
@@ -121,6 +119,13 @@ def main() -> int:
             new = link.sub(fix, text)
             if new != text:
                 path.write_text(new)
+
+
+def main() -> int:
+    if not Path(".git").exists():
+        print("run from the repository root", file=sys.stderr)
+        return 1
+    rename_docs(f"{SCOPE}/*.md", f":!{SCOPE}/*/source/*")
     print("R6e renames applied; review with: git diff --word-diff")
     return 0
 

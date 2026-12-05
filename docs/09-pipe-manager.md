@@ -1,6 +1,6 @@
 # Module 09: Pipe Manager
 
-Nova administers StarRocks file-ingestion pipes through the shared SQL pipeline.
+LakeSpace administers StarRocks file-ingestion pipes through the shared SQL pipeline.
 This describes the API and engine behavior; the archived pipe UI is not an
 active Console route.
 
@@ -12,13 +12,13 @@ privileges. Pipe administration does not open a root or system connection.
 Source statements and errors pass through the shared credential redactor before
 they appear in responses or audit records.
 
-Nova rejects `CREATE PIPE` and execution-enabling
+LakeSpace rejects `CREATE PIPE` and execution-enabling
 `ALTER PIPE` operations (`RESUME`, `RETRY`, and `SET`) during SQL planning. The
 StarRocks 4.1.4 background pipe task builder does not carry the initiating
-principal and active role required by Nova's Ranger contract. This gate applies
+principal and active role required by LakeSpace's Ranger contract. This gate applies
 to the API, SQL endpoint, proxy, and assistant through their shared frontend.
 Inspection, `SUSPEND`, and `DROP` remain available subject to authorization.
-Use caller-scoped `COPY` or scheduled Nova tasks for governed ingestion until
+Use caller-scoped `COPY` or scheduled LakeSpace tasks for governed ingestion until
 background pipe execution preserves the security context end to end.
 
 Before upgrading a deployment that already has pipes, suspend them. The planning
@@ -26,7 +26,7 @@ gate does not stop tasks already running in the engine.
 
 ## SQL operations
 
-Configure storage through Nova connections and stages. User SQL refers to stage
+Configure storage through LakeSpace connections and stages. User SQL refers to stage
 names, rather than entering storage credentials into statements.
 
 ```sql
@@ -70,7 +70,7 @@ All routes use `/api/v1/pipes` and require an authenticated session.
 Create fields are `name`, `database`, `sql`, `auto_ingest`, `poll_interval`,
 `batch_size`, and `batch_files`. API names use simple identifiers. The API
 validates property values before constructing DDL; source SQL still passes
-through Nova parsing, semantic analysis, policy, and execution routing.
+through LakeSpace parsing, semantic analysis, policy, and execution routing.
 
 | Property | API default | API validation |
 | --- | --- | --- |

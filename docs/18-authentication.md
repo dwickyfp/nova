@@ -13,7 +13,7 @@
 | `nova_admin` | `nova` → user changes on first login | Application admin | Full access |
 | Other users | Created by nova_admin | Per-role access | RBAC enforced by StarRocks |
 
-**Critical:** Nova has NO separate user table. StarRocks IS the user database.
+**Critical:** LakeSpace has NO separate user table. StarRocks IS the user database.
 
 ---
 
@@ -214,7 +214,7 @@ async def list_users(request: Request):
 
 ## RBAC Enforcement
 
-StarRocks RBAC is enforced automatically — Nova UI adapts based on privileges.
+StarRocks RBAC is enforced automatically — LakeSpace UI adapts based on privileges.
 
 ```python
 # Query user privileges
@@ -330,4 +330,4 @@ SET GLOBAL ldap_server_port = 389;
 SET GLOBAL ldap_user_basedn = "ou=users,dc=example,dc=com";
 ```
 
-Nova doesn't need changes — StarRocks handles LDAP transparently.
+LakeSpace doesn't need changes — StarRocks handles LDAP transparently.

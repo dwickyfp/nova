@@ -8,7 +8,7 @@
 
 StarRocks 4.1 has a built-in CLucene-based inverted index for full-text search,
 with a native **built-in** implementation available on shared-data clusters.
-Nova exposes index management through the `/api/v1/indexes` API.
+LakeSpace exposes index management through the `/api/v1/indexes` API.
 
 > **Verified against the pinned engine (4.1.4).** Every statement and predicate
 > form below was exercised against `starrocks/fe-ubuntu:4.1.4` by
@@ -125,7 +125,7 @@ DROP INDEX idx_content ON articles;
 
 ### List Indexes
 
-Nova reads `SHOW INDEX FROM <db>.<table>` through
+LakeSpace reads `SHOW INDEX FROM <db>.<table>` through
 `GET /api/v1/indexes/<database>/<table>`. On 4.1.4 the `Index_type` column
 carries the resolved properties, e.g.:
 
@@ -148,7 +148,7 @@ ALTER TABLE logs ADD INDEX idx_log_msg (message) USING NGRAM_BF (
 );
 ```
 
-The `NGRAM_BF` kind is supported by the Nova API (`kind: "NGRAM_BF"` with
+The `NGRAM_BF` kind is supported by the LakeSpace API (`kind: "NGRAM_BF"` with
 `properties: {"gram_num": "3", "bloom_filter_fpp": "0.01"}`). It takes none of
 the GIN properties.
 

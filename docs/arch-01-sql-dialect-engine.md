@@ -1,6 +1,6 @@
 # Architecture 01: SQL Dialect Engine
 
-> Stage lowering and secret injection within Nova's SQL frontend.
+> Stage lowering and secret injection within LakeSpace's SQL frontend.
 
 ## Architecture
 

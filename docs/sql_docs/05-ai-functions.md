@@ -1,6 +1,6 @@
 # 05 — AI Functions (`AI_*`)
 
-> Seven global UDFs that wrap StarRocks' `ai_query()` with a fixed prompt per function type, configured through Nova's provider/model/alias tables.
+> Seven global UDFs that wrap StarRocks' `ai_query()` with a fixed prompt per function type, configured through LakeSpace's provider/model/alias tables.
 
 Sources: `backend/app/modules/llm_functions/service.py`, `backend/app/modules/ai_ml/service.py`, `docker/init-nova.sql`.
 
@@ -8,11 +8,11 @@ Sources: `backend/app/modules/llm_functions/service.py`, `backend/app/modules/ai
 
 ## Concept
 
-Nova registers seven SQL UDFs in StarRocks:
+LakeSpace registers seven SQL UDFs in StarRocks:
 
 `AI_COMPLETE`, `AI_SENTIMENT`, `AI_CLASSIFY`, `AI_SUMMARIZE`, `AI_EXTRACT`, `AI_TRANSLATE`, `AI_FILTER`.
 
-Each one is a thin wrapper around the engine's built-in `ai_query()`. Nova's job is to:
+Each one is a thin wrapper around the engine's built-in `ai_query()`. LakeSpace's job is to:
 
 1. Store provider connections (endpoint + API key) in `NOVA_SYSTEM.CONFIG_AI_PROVIDERS`.
 2. Store model definitions in `NOVA_SYSTEM.CONFIG_AI_MODELS`.
@@ -20,7 +20,7 @@ Each one is a thin wrapper around the engine's built-in `ai_query()`. Nova's job
 4. Generate the UDF body with the resolved provider config baked in, and execute `CREATE GLOBAL FUNCTION`.
 5. Grant `USAGE` on every signature to the standard roles so the functions behave like native built-ins.
 
-When no alias is configured, Nova registers a **placeholder** UDF whose body returns a helpful error string rather than causing `function not found`.
+When no alias is configured, LakeSpace registers a **placeholder** UDF whose body returns a helpful error string rather than causing `function not found`.
 
 > **Credential note:** the resolved provider config (including the decrypted API key) is embedded in the generated UDF body. It is never returned by the provider/model list endpoints — those mask the key (`has_api_key` + `api_key_masked`) and are the only way the UI reads it back. Do not print a generated UDF body in an API response, log, or issue.
 
@@ -131,7 +131,7 @@ Prompt: `Does the following text match this criteria? Reply with ONLY "true" or 
 - The API key is encrypted at rest (`app.common.crypto.encrypt`) and never returned in plaintext. Listing shows `has_api_key` and `api_key_masked`.
 - `test_connection` hits `{endpoint}/models` with the provider-appropriate auth header and returns the available model IDs.
 
-> **The valid config field is `endpoint`, not `endpoint_url`.** `ai_query()`'s JSON config uses `endpoint` (source-verified in `10:71`), and Nova's code reads `provider["endpoint"]` and writes `config["endpoint"]` (`llm_functions/service.py:456-490`). The comment block in `workspace/ai_functions_samples.sql` still says `endpoint_url` — that sample file is **out of sync** and is not authoritative; the fix is tracked separately as NOVA-64.
+> **The valid config field is `endpoint`, not `endpoint_url`.** `ai_query()`'s JSON config uses `endpoint` (source-verified in `10:71`), and LakeSpace's code reads `provider["endpoint"]` and writes `config["endpoint"]` (`llm_functions/service.py:456-490`). The comment block in `workspace/ai_functions_samples.sql` still says `endpoint_url` — that sample file is **out of sync** and is not authoritative; the fix is tracked separately as NOVA-64.
 
 The endpoint is rewritten for the engine: `localhost`/`127.0.0.1` become `host.docker.internal`, and the path is normalised to end in `/chat/completions` (`llm_functions/service.py:468`). So the UI can store `https://api.openai.com/v1` and the engine still receives a valid chat-completions URL.
 
@@ -179,9 +179,9 @@ So a call still succeeds architecturally and returns an explanatory string.
 
 ## `ai_query()` and the engine
 
-The functions are SQL UDFs, so they execute inside StarRocks. `ai_query()` is the engine's built-in LLM call. Nova does not implement an HTTP call path for these; it configures the engine's function. This means:
+The functions are SQL UDFs, so they execute inside StarRocks. `ai_query()` is the engine's built-in LLM call. LakeSpace does not implement an HTTP call path for these; it configures the engine's function. This means:
 
-- Network access to the provider must be reachable **from the StarRocks BE**, not just from the Nova backend.
+- Network access to the provider must be reachable **from the StarRocks BE**, not just from the LakeSpace backend.
 - The provider key travels to the engine inside the UDF definition. It is not stored in `NOVA_SYSTEM` in plaintext (it is encrypted) and is not returned by the API, but it *is* present in the engine's function catalog.
 
 ---
@@ -197,9 +197,9 @@ The backend re-registers them on every startup, so a manual drop is both blocked
 ## Limitations
 
 - Only `openai`, `openai_compatible`, and `anthropic` provider types are implemented in `test_connection`; other types return `Unsupported provider type`.
-- The engine's `ai_query()` is an upstream StarRocks feature. `10:71` lists the full config key set (`model`, `api_key`, `endpoint`, `temperature`, `max_tokens`, `top_p`, `timeout_ms`), sourced from the engine commit pin — **not** from public docs, which have no `ai_query` page; runtime presence in the Nova image remains `[BELUM TERVERIFIKASI]` (`10:107-108`).
+- The engine's `ai_query()` is an upstream StarRocks feature. `10:71` lists the full config key set (`model`, `api_key`, `endpoint`, `temperature`, `max_tokens`, `top_p`, `timeout_ms`), sourced from the engine commit pin — **not** from public docs, which have no `ai_query` page; runtime presence in the LakeSpace image remains `[BELUM TERVERIFIKASI]` (`10:107-108`).
 - `AI_FILTER` compares its string result to `'true'`; a model that returns `True` or extra text will not match cleanly.
-- `AI_CLASSIFY` returns free text; Nova does not validate it against the supplied category list.
+- `AI_CLASSIFY` returns free text; LakeSpace does not validate it against the supplied category list.
 - Placeholder functions return a string, not an error, so a query against an unconfigured function returns rows.
 
 ---

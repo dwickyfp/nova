@@ -13,11 +13,11 @@
 Studio has two top-level tabs. **Agent** is the existing native chat: one
 selected agent per turn, the shared bounded `AssistantLoop`, native charts,
 maps, tables and Intelligent UI. **Dataviz** opens native dashboards: governed
-datasets, charts and dashboards stored as native Nova documents and rendered
+datasets, charts and dashboards stored as native LakeSpace documents and rendered
 by `frontend/src/features/native-dataviz/`, with the Dataviz assistant (Neva)
 on the right. Native Dataviz is the only dashboard engine. Every chart query
-runs as the viewer with exactly one active role through Nova's SQL path, so
-Ranger filters, masks and audit apply. Nova owns identity, the active role,
+runs as the viewer with exactly one active role through LakeSpace's SQL path, so
+Ranger filters, masks and audit apply. LakeSpace owns identity, the active role,
 data authorization, provenance, ontology meaning
 ([Supernova Business Ontology](arch-18-business-ontology.md)) and audit.
 
@@ -90,7 +90,7 @@ Verified in code on 2026-11-08 at `7261701`:
 | Maps saved as tables | `geo-map.tsx`, `route-stops-map.tsx` save `draft.kind = "table"` | GAP-P0-04: maps are typed as maps and never offer Add |
 | Dashboard membership | `create_dashboard_object` sends `PUT /chart/{id} {"dashboards": [id]}`, which **replaces** a chart's memberships | Fixed additively in the new pipeline |
 | Existing dashboards | No code path appends to one; `_position` builds a new layout | New additive layout merge |
-| Shared dashboards | `open_shared_dashboard` returns `viz_spec`; BI dashboards have none, so `SharedDashboardView` shows "no charts" | GAP-P0-05: superseded by D8, Dataviz dashboards are not shared; they belong to a Nova role |
+| Shared dashboards | `open_shared_dashboard` returns `viz_spec`; BI dashboards have none, so `SharedDashboardView` shows "no charts" | GAP-P0-05: superseded by D8, Dataviz dashboards are not shared; they belong to a LakeSpace role |
 | `dashboard_build` | Uses `context.last_result` SQL for every chart | GAP-P1-06: charts name the result they draw |
 | Durable producer record | `CONFIG_ASSISTANT_MESSAGES.steps` keeps each tool step (`tool_call_id`, `evidence_id`, `preview` = executed SQL) and each table/chart/ui block with its `tool_call_id` or `provenance.tool_calls` | The basis of a verifiable `preview_ref` |
 | Ontology on results | `semantic_query` builds `business_context` (release, concepts, bindings) but it lived only in the in-memory evidence tracker | Persisted on the tool step so publications and Dataviz answers can carry it |
@@ -98,7 +98,7 @@ Verified in code on 2026-11-08 at `7261701`:
 
 ## Historical decisions (Superset design)
 
-### D1. A preview reference is a signed pointer to Nova's own record
+### D1. A preview reference is a signed pointer to LakeSpace's own record
 
 `preview_ref` is an opaque, HMAC-signed locator
 `{thread, message, content, node?}` bound to the caller's principal. The server
@@ -167,7 +167,7 @@ Superset 6.1.0 has no compare-and-swap on `position_json`. Its
 `CONFIRM_DASHBOARD_DIFF` check compares only `css` and
 `json_metadata.filter_scopes` (`OVERWRITE_INSPECT_FIELDS`), and the editor's
 `PUT /api/v1/dashboard/<id>` carries no base revision. A Redis lock protects
-Nova writers only. Nova therefore:
+LakeSpace writers only. LakeSpace therefore:
 
 1. computes a dashboard revision (`changed_on` + hash of layout and metadata);
    an assistant change is previewed against it and applied only when it is
@@ -175,16 +175,16 @@ Nova writers only. Nova therefore:
 2. reads the framed editor's unsaved state through Superset's own contract:
    the dashboard registers a `beforeunload` guard that calls
    `preventDefault()` while it has unsaved changes (`useBeforeUnload` /
-   `useUnsavedChangesPrompt`, present in the 6.1.0 bundle). Nova dispatches a
+   `useUnsavedChangesPrompt`, present in the 6.1.0 bundle). LakeSpace dispatches a
    synthetic, cancelable `beforeunload` on the same-origin frame and reads
    `defaultPrevented`; it never parses Superset's DOM. With unsaved changes,
    every write to that dashboard is refused until the user saves or discards;
 3. merges additively at apply time: re-read, add nodes, keep every existing
    node, filter scope and membership, write, read back and verify;
-4. reloads a clean Dataviz frame after a Nova write, so a later manual edit
+4. reloads a clean Dataviz frame after a LakeSpace write, so a later manual edit
    starts from the new layout.
 
-A stale editor in **another** browser tab can still overwrite a Nova change
+A stale editor in **another** browser tab can still overwrite a LakeSpace change
 when it saves; Superset does not expose a base revision we can enforce without
 patching its frontend. This is a stated limitation (see
 [Limitations](#limitations)).
@@ -211,7 +211,7 @@ and it can never trigger a mutation.
 
 **No agent to choose (decided 2026-11-08).** The Dataviz panel does not ask
 the user to pick an agent: a result can come from any agent, and the panel's
-job is Superset. It runs Nova's platform assistant
+job is Superset. It runs LakeSpace's platform assistant
 `nova-dataviz-assistant` (`backend/app/modules/agents/dataviz_assistant.py`),
 assembled per turn like the skill author and run by the same
 `AssistantLoop`. It has no agent grant to verify; it is admitted only on
@@ -291,7 +291,7 @@ model).
   name, and the question's period as a `TEMPORAL_RANGE` filter.
 - The dashboard's own filters are not fixed into the chart, because they
   already apply to every chart on it.
-- A two-period comparison is refused (`COMPUTED_COMPARISON`): Nova computed
+- A two-period comparison is refused (`COMPUTED_COMPARISON`): LakeSpace computed
   it from two queries, and a Superset chart shows one period.
 - The saga creates no dataset and no SQL-backed Studio record for such a
   chart.
@@ -303,24 +303,24 @@ again.
 
 ### D7. Sharing (superseded by D8)
 
-Sharing a BI dashboard through a Nova share was considered (the recipient opens
+Sharing a BI dashboard through a LakeSpace share was considered (the recipient opens
 it in their own BI session, after the owner publishes it) and dropped by D8.
 Legacy `viz_spec` dashboards keep their share and read-only view.
 
-### D8. A Dataviz dashboard belongs to a Nova role, not to shares
+### D8. A Dataviz dashboard belongs to a LakeSpace role, not to shares
 
 Product decision (2026-11-08): Dataviz dashboards are not shared. A dashboard
-belongs to the active Nova role of the session that created it, and everyone
+belongs to the active LakeSpace role of the session that created it, and everyone
 working under that role sees it in Dataviz.
 
-- Superset's own `DASHBOARD_RBAC` carries it. Each Nova mirror user holds its
+- Superset's own `DASHBOARD_RBAC` carries it. Each LakeSpace mirror user holds its
   Superset role (NovaViewer, NovaAuthor or NovaAdmin) plus a permission-less
-  role `Nova role <ROLE>` for its active Nova role; switching the active role
+  role `Nova role <ROLE>` for its active LakeSpace role; switching the active role
   swaps that role on the next request.
-- `nova_superset.role_scope` attaches each newly created dashboard (Nova
+- `nova_superset.role_scope` attaches each newly created dashboard (LakeSpace
   pipeline, Superset UI, copy) to its creator's `Nova role <ROLE>` and
   publishes it, so the role's members can open it at once. Its owners see it
-  whatever their active role; only owners edit it. Nova's BI admin role is not
+  whatever their active role; only owners edit it. LakeSpace's BI admin role is not
   Superset's `Admin`, so it does not see other roles' dashboards either
   (verified: an ACCOUNTADMIN session gets 404 for a retail_steward dashboard).
 - The role scopes who sees the dashboard, never the data: each chart still
@@ -358,7 +358,7 @@ assistant's header (61px, the bar's height) then read as one top bar.
 
 - **Manual edits elsewhere.** Superset's editor saves a whole layout with no
   base revision. A stale editor in another tab can still overwrite a change
-  Nova made. Nova detects unsaved edits in its own frame, checks the revision
+  LakeSpace made. LakeSpace detects unsaved edits in its own frame, checks the revision
   before applying, and never overwrites. It cannot stop another tab from doing
   so.
 - **Charts the bridge sees.** The bridge knows the dashboard, its datasets
@@ -368,10 +368,10 @@ assistant's header (61px, the bar's height) then read as one top bar.
   `nova_pub_*` dataset. It does not reuse the Semantic View's synced dataset
   (P1). Results from the Dataviz assistant do use the dashboard's dataset.
 - **Chart data latency.** Chart data takes about 1 s even when cached: every
-  request through Nova's proxy runs SQLAlchemy's dialect probes (F4 in the
+  request through LakeSpace's proxy runs SQLAlchemy's dialect probes (F4 in the
   lean deployment notes). Documented, not changed.
 - **Role-scoped dashboards (D8).** Dashboards made before D8 have no role.
-  Nova's BI admin role does not see other roles' dashboards. NovaViewer
+  LakeSpace's BI admin role does not see other roles' dashboards. NovaViewer
   inherits Superset `Gamma`, which can create dashboards; that predates this
   work.
 - **Tables.** Studio result tables show raw numbers for every agent, not only

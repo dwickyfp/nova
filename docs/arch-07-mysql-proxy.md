@@ -1,13 +1,13 @@
 # Architecture 07: MySQL Protocol Proxy
 
-> Nova exposes a MySQL protocol endpoint so clients can connect directly (like Snowflake).
+> LakeSpace exposes a MySQL protocol endpoint so clients can connect directly (like Snowflake).
 > Any MySQL client (CLI, JDBC, Python, dbt) can connect to `www.nova.io:4406` and use @stage syntax transparently.
 
 ---
 
 ## Concept
 
-Snowflake exposes `account.snowflakecomputing.com:443` — clients connect with standard JDBC/ODBC. Nova does the same with MySQL protocol:
+Snowflake exposes `account.snowflakecomputing.com:443` — clients connect with standard JDBC/ODBC. LakeSpace does the same with MySQL protocol:
 
 ```
 Client (any MySQL client)
@@ -19,7 +19,7 @@ Client (any MySQL client)
 ```
 
 **Client sees:** A MySQL-compatible endpoint with @stage superpowers.
-**Nova does:** Auth + SQL rewrite + audit + proxy.
+**LakeSpace does:** Auth + SQL rewrite + audit + proxy.
 
 ---
 
@@ -550,7 +550,7 @@ stream {
 | Node.js mysql2 | ✅ | Standard MySQL driver |
 | Go go-sql-driver | ✅ | Standard MySQL driver |
 
-**Any MySQL-compatible client can connect to Nova.**
+**Any MySQL-compatible client can connect to LakeSpace.**
 
 ---
 
@@ -558,8 +558,8 @@ stream {
 
 | Concern | Solution |
 |---------|---------|
-| Password in transit | On StarRocks, TLS in front of the proxy (nginx). On the Nova engine the proxy itself requires TLS (`PROXY_TLS_CERT_FILE`, `PROXY_TLS_KEY_FILE`) and refuses plaintext logins; notebook and task sandboxes verify it against `PROXY_TLS_CA_FILE` (or the self-signed certificate) |
-| Password storage | On StarRocks, never seen: StarRocks' own challenge is relayed. On the Nova engine, verified once per connection against the user store with `caching_sha2_password` full authentication over TLS, never stored or logged ([USER_STORE.md](architecture/native-engine/USER_STORE.md#mysql-proxy-sign-in)) |
+| Password in transit | On StarRocks, TLS in front of the proxy (nginx). On the LakeSpace engine the proxy itself requires TLS (`PROXY_TLS_CERT_FILE`, `PROXY_TLS_KEY_FILE`) and refuses plaintext logins; notebook and task sandboxes verify it against `PROXY_TLS_CA_FILE` (or the self-signed certificate) |
+| Password storage | On StarRocks, never seen: StarRocks' own challenge is relayed. On the LakeSpace engine, verified once per connection against the user store with `caching_sha2_password` full authentication over TLS, never stored or logged ([USER_STORE.md](architecture/native-engine/USER_STORE.md#mysql-proxy-sign-in)) |
 | SQL injection | StarRocks handles parameterized queries |
 | Audit | Every query logged to NOVA_SYSTEM.AUDIT_LOG |
 | Rate limiting | Implement in proxy (max queries/minute per user) |

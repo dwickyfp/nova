@@ -1,6 +1,6 @@
-# Architecture 10: Nova Observability
+# Architecture 10: LakeSpace Observability
 
-> Prometheus metrics and provisioned Grafana dashboards for Nova's engine and runtime processes.
+> Prometheus metrics and provisioned Grafana dashboards for LakeSpace's engine and runtime processes.
 
 ---
 
@@ -18,7 +18,7 @@ Docker Linux runtime :9100 ──┤
 Stage/policy HTTP probes ─────┘
 ```
 
-Nova's existing admin-gated monitoring API continues to provide detailed
+LakeSpace's existing admin-gated monitoring API continues to provide detailed
 query, audit, task, and readiness records. Prometheus stores operational time
 series; Grafana presents those series in six provisioned dashboards. The
 observability stack never queries `NOVA_SYSTEM` directly and adds no persistent
@@ -32,7 +32,7 @@ templates, including nested-router prefixes and aliases. Object IDs never become
 labels. The root Prometheus scrape is excluded; a business endpoint ending in
 `/metrics` retains its full API route label and is still measured.
 `QueryService.execute()` records every SQL statement that passes
-through Nova's query pipeline, including direct calls from features and batch
+through LakeSpace's query pipeline, including direct calls from features and batch
 calls from the editor or MySQL proxy. Sources are restricted to `web`,
 `mysql_proxy`, and `internal`. The proxy records listener availability,
 connections, and command results.
@@ -56,7 +56,7 @@ polling and while all execution slots are occupied. This distinguishes a
 stalled consumer from its independent Redis liveness task without treating a
 long valid job as stalled. Queue depth is sampled from the consumer group in
 the main consume loop. Redis returns an unknown lag after some stream
-mutations; Nova exports `NaN` then instead of a false zero. Grafana aggregates
+mutations; LakeSpace exports `NaN` then instead of a false zero. Grafana aggregates
 the worker target's queue with `max` because each scaled worker observes the
 same consumer-group backlog.
 
@@ -110,8 +110,8 @@ This design adapts the native FE/BE scrape, file provisioning, alerts, and
 acceptance-check pattern from
 [StarRocks Production Automation](https://github.com/abdull93/StarRocks-Production-automation/tree/0c27b7a640cf1f210282e0467444fe6af32de99f).
 That repository's monitoring installer assumes fixed VM counts, dedicated
-Ubuntu hosts, and a specific MinIO appliance. Nova instead uses its own Docker
-topology and storage abstraction. Its source has no license file, so Nova's
+Ubuntu hosts, and a specific MinIO appliance. LakeSpace instead uses its own Docker
+topology and storage abstraction. Its source has no license file, so LakeSpace's
 implementation is independent rather than copied from that code.
 
 ## Configuration
@@ -125,9 +125,9 @@ those ports at the host firewall. Secrets remain in ignored `.env` files.
 
 The dashboards show missing series as **No data**. A service with no scrape
 target is not treated as healthy. FE journal replay lag is not presented as a
-zero-value health signal on Nova's current single-FE topology. Ephemeral ML
+zero-value health signal on LakeSpace's current single-FE topology. Ephemeral ML
 training processes are observed through the API's process and SQL metrics,
-while their detailed run records remain in Nova's ML surfaces. On a multi-host
+while their detailed run records remain in LakeSpace's ML surfaces. On a multi-host
 production deployment, deploy one node exporter per Linux host and select a
 contact point for alert delivery; the local Compose stack does not claim
 Mac-wide host metrics or external notification delivery.

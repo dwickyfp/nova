@@ -7,7 +7,7 @@
 
 ## Purpose
 
-Storage Connections define how Nova talks to object storage (S3, MinIO, Azure Blob, GCS). They are **infrastructure config**, not user data.
+Storage Connections define how LakeSpace talks to object storage (S3, MinIO, Azure Blob, GCS). They are **infrastructure config**, not user data.
 
 ```
 nova.yaml                → storage credentials + connection details (static)
@@ -48,7 +48,7 @@ UI                       → read-only view of connections (no edit)
 ## Secret References (external secret stores)
 
 A connection can name its credential in an external secret store instead of
-carrying the value in `nova.yaml`. Nova persists the **reference**, never the
+carrying the value in `nova.yaml`. LakeSpace persists the **reference**, never the
 value. AWS Secrets Manager is the first supported provider.
 
 ```yaml
@@ -72,7 +72,7 @@ Rules:
   written to `nova.yaml`, `NOVA_SYSTEM`, an audit row, a response, or a log.
 - **Fail-closed, on every path.** If the provider errors, times out, or
   returns an unparseable payload, resolution raises and the operation fails with
-  a redacted error. Nova **never** falls back to the inline `nova.yaml`
+  a redacted error. LakeSpace **never** falls back to the inline `nova.yaml`
   credentials — a connection that opted into a reference must not silently
   authenticate as a different principal. This holds for all reachable
   credential-resolution paths: worksheet `@stage` execution, `EXPLAIN`, the ML
@@ -99,7 +99,7 @@ Rules:
 
 Credentials come from the standard boto3 chain (env vars, instance profile,
 `AWS_PROFILE`); the adapter constructs no client until a reference is resolved,
-so importing Nova never requires AWS credentials.
+so importing LakeSpace never requires AWS credentials.
 
 References may be prefixed with a scheme (`aws://my-secret`) or passed as a bare
 ARN/name, which defaults to AWS Secrets Manager. Azure Key Vault and GCP Secret
