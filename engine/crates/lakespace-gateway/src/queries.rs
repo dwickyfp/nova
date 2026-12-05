@@ -16,6 +16,7 @@
 //!
 //! No statement text and no value read is recorded.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -105,7 +106,7 @@ async fn connect(settings: &str) -> Result<Client> {
 const RECORD: &str = "query_id::text, principal, role, pool, kind, state, error_code, reason,
      (extract(epoch FROM started_at) * 1000)::int8,
      (extract(epoch FROM finished_at) * 1000)::int8,
-     rows_scanned, bytes_read, estimated_rows, peak_memory_bytes";
+     rows_scanned, bytes_read, estimated_rows, peak_memory_bytes, function_calls::text";
 
 fn record(r: &tokio_postgres::Row) -> Result<QueryRow> {
     let bad = |_| unavailable();
@@ -136,6 +137,13 @@ fn record(r: &tokio_postgres::Row) -> Result<QueryRow> {
                 }
                 _ => None,
             }
+        },
+        function_calls: {
+            let calls: Option<String> = r.try_get(14).map_err(bad)?;
+            calls
+                .map(|c| serde_json::from_str::<BTreeMap<String, u64>>(&c))
+                .transpose()
+                .map_err(|_| unavailable())?
         },
     })
 }
@@ -382,7 +390,7 @@ impl QueryLog {
     /// Records how a statement ended, once; a record already closed (by
     /// this instance, or by a successor that fenced it) is left as it is.
     pub async fn finish(&self, query_id: Uuid, outcome: Outcome) -> Result<()> {
-        self.finish_with_snapshots(query_id, outcome, Default::default(), None)
+        self.finish_with_snapshots(query_id, outcome, Default::default(), None, None)
             .await
     }
 
@@ -392,7 +400,12 @@ impl QueryLog {
         outcome: Outcome,
         receipts: crate::query_history::Receipts,
         statistics: Option<Statistics>,
+        function_calls: Option<BTreeMap<String, u64>>,
     ) -> Result<()> {
+        let calls = function_calls
+            .map(|c| serde_json::to_string(&c))
+            .transpose()
+            .map_err(|_| unavailable())?;
         let pins = if outcome == Outcome::Succeeded {
             serde_json::to_string(&receipts).map_err(|_| unavailable())?
         } else {
@@ -413,7 +426,8 @@ impl QueryLog {
             .execute(
                 &format!(
                     "UPDATE {} SET state = $2, error_code = $3, reason = $4, finished_at = now(), snapshots = $5::text::jsonb,
-                         rows_scanned = $6, bytes_read = $7, estimated_rows = $8, peak_memory_bytes = $9
+                         rows_scanned = $6, bytes_read = $7, estimated_rows = $8, peak_memory_bytes = $9,
+                         function_calls = $10::text::jsonb
                      WHERE query_id = $1::text::uuid AND finished_at IS NULL",
                     self.queries()
                 ),
@@ -427,6 +441,7 @@ impl QueryLog {
                     &statistics.map(|s| s.bytes_read),
                     &statistics.and_then(|s| s.estimated_rows),
                     &statistics.map(|s| s.peak_memory_bytes),
+                    &calls,
                 ],
             )
             .await

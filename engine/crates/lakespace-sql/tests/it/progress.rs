@@ -1,6 +1,7 @@
 //! A session's statement observer gets each query's plan; its progress
 //! counts the rows scanned, the estimate and the query's peak memory, and
-//! its memory view leaves every decision to the session's pool.
+//! its memory view leaves every decision to the session's pool. It counts
+//! the rows each user function evaluated (NSQL-SHOW-008).
 
 use std::sync::{Arc, Mutex};
 
@@ -10,6 +11,7 @@ use datafusion::execution::memory_pool::{GreedyMemoryPool, MemoryConsumer, Memor
 use datafusion::parquet::arrow::ArrowWriter;
 use datafusion::prelude::ParquetReadOptions;
 use futures::TryStreamExt;
+use lakespace_sql::plan::function_calls::is_user_function;
 use lakespace_sql::plan::progress::{StatementObserver, StatementPlan, TrackedMemory};
 use lakespace_sql::plan::{LakeSpaceSession, Output};
 
@@ -126,6 +128,98 @@ async fn nothing_observed() {
         .await
         .unwrap();
     assert!(plans.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_query_counts_the_rows_each_user_function_evaluated() {
+    on_large_stack(user_function_calls);
+}
+
+/// `double(x)`, registered below as the user function `sales.double`.
+fn double() -> datafusion::logical_expr::ScalarUDF {
+    use datafusion::logical_expr::{ColumnarValue, Volatility, create_udf};
+    create_udf(
+        "double",
+        vec![DataType::Int64],
+        DataType::Int64,
+        Volatility::Immutable,
+        Arc::new(
+            |args: &[ColumnarValue]| -> datafusion::error::Result<ColumnarValue> {
+                let a = ColumnarValue::values_to_arrays(args)?;
+                Ok(ColumnarValue::Array(arrow::compute::kernels::numeric::add(
+                    &a[0], &a[0],
+                )?))
+            },
+        ),
+    )
+}
+
+/// Runs `sql` to the end; returns its rows and its function calls.
+async fn calls_of(
+    s: &mut LakeSpaceSession,
+    plans: &Plans,
+    sql: &str,
+) -> (usize, Option<std::collections::BTreeMap<String, u64>>) {
+    let Output::Rows { stream, .. } = s.execute_stream(sql).await.unwrap() else {
+        panic!("a query has rows");
+    };
+    let batches: Vec<RecordBatch> = stream.try_collect().await.unwrap();
+    let rows = batches.iter().map(RecordBatch::num_rows).sum();
+    let calls = plans.0.lock().unwrap().last().unwrap().1.function_calls();
+    (rows, calls)
+}
+
+async fn user_function_calls() {
+    let (mut s, plans, _dir) = session(10).await;
+    s.register_user_function("sales.double", double());
+    let state = s.context().state();
+    assert!(is_user_function(&state.scalar_functions()["double"]));
+    assert!(!is_user_function(&state.scalar_functions()["abs"]));
+    s.set_statement_observer(plans.clone());
+    let counts = |pairs: &[(&str, u64)]| {
+        Some(
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), *v))
+                .collect::<std::collections::BTreeMap<_, _>>(),
+        )
+    };
+    // Every row the projection evaluated.
+    assert_eq!(
+        calls_of(&mut s, &plans, "select double(v) from t").await,
+        (10, counts(&[("sales.double", 10)]))
+    );
+    // Only the rows that reach it: the filter keeps three.
+    assert_eq!(
+        calls_of(&mut s, &plans, "select double(v) from t where v < 3").await,
+        (3, counts(&[("sales.double", 3)]))
+    );
+    // In a subquery too.
+    assert_eq!(
+        calls_of(
+            &mut s,
+            &plans,
+            "select v from t where v in (select double(v) from t)"
+        )
+        .await,
+        (5, counts(&[("sales.double", 10)]))
+    );
+    // Built-in functions are not counted: an empty object, not NULL.
+    assert_eq!(
+        calls_of(&mut s, &plans, "select abs(v) from t").await,
+        (10, counts(&[]))
+    );
+    // The rows still come out as the function computes them.
+    let batches = s
+        .execute("select double(v) as d from t where v = 4")
+        .await
+        .unwrap();
+    let d = batches[0]
+        .column(0)
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .unwrap();
+    assert_eq!(d.value(0), 8);
 }
 
 #[test]

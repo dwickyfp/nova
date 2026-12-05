@@ -1,0 +1,1 @@
+<query_id>|alice|analyst|default|read|succeeded|NULL|NULL|<started_at>|<finished_at>|0|0|3|<peak_memory_bytes>|{"sales.double":2}

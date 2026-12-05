@@ -34,11 +34,21 @@ use crate::queries::{Begin, Closed, Liveness, Outcome, QueryLog};
 use crate::query_history::{Receipts, Snapshot};
 use crate::sessions::Sessions;
 
+/// The rows each user function of a statement evaluated, by qualified name
+/// (`DESCRIBE QUERY`'s `function_calls`).
+type FunctionCalls = BTreeMap<String, u64>;
+
 /// How finished records older than this are removed, at start and daily.
 const PURGE_EVERY: Duration = Duration::from_secs(24 * 3600);
 
 enum Write {
-    Finish(Uuid, Outcome, Receipts, Option<Statistics>),
+    Finish(
+        Uuid,
+        Outcome,
+        Receipts,
+        Option<Statistics>,
+        Option<FunctionCalls>,
+    ),
     Flush(oneshot::Sender<()>),
 }
 
@@ -277,9 +287,12 @@ impl Coordinator {
 
     fn finish(&self, query_id: Uuid, outcome: Outcome, receipts: Receipts) {
         let plan = self.live.lock().ok().and_then(|mut l| l.remove(&query_id));
-        let statistics = plan.map(|p| Statistics::from(p.progress()));
+        let statistics = plan.as_ref().map(|p| Statistics::from(p.progress()));
+        let calls = plan.and_then(|p| p.function_calls());
         if let Some(w) = &self.writes {
-            let _ = w.send(Write::Finish(query_id, outcome, receipts, statistics));
+            let _ = w.send(Write::Finish(
+                query_id, outcome, receipts, statistics, calls,
+            ));
         }
     }
 
@@ -289,11 +302,19 @@ impl Coordinator {
         Some(Statistics::from(plan.progress()))
     }
 
+    /// The rows each user function of `query_id` evaluated so far, if it
+    /// runs on this instance.
+    pub fn live_function_calls(&self, query_id: Uuid) -> Option<FunctionCalls> {
+        let plan = self.live.lock().ok()?.get(&query_id).cloned()?;
+        plan.function_calls()
+    }
+
     /// `rows` with the counts so far of those still running here.
     pub(crate) fn with_live_statistics(&self, mut rows: Vec<QueryRow>) -> Vec<QueryRow> {
         for row in rows.iter_mut().filter(|r| r.state == "running") {
             if let Ok(id) = Uuid::parse_str(&row.query_id) {
                 row.statistics = self.live_statistics(id).or(row.statistics);
+                row.function_calls = self.live_function_calls(id).or(row.function_calls.take());
             }
         }
         rows
@@ -409,10 +430,10 @@ impl StatementObserver for Coordinator {
 async fn writer(log: Arc<QueryLog>, mut rx: mpsc::UnboundedReceiver<Write>) {
     while let Some(w) = rx.recv().await {
         match w {
-            Write::Finish(id, outcome, receipts, statistics) => {
+            Write::Finish(id, outcome, receipts, statistics, calls) => {
                 // A record left open is closed by the next stop or start.
                 if log
-                    .finish_with_snapshots(id, outcome, receipts, statistics)
+                    .finish_with_snapshots(id, outcome, receipts, statistics, calls)
                     .await
                     .is_err()
                 {

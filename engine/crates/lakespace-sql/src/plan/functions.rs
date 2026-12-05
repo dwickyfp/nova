@@ -9,6 +9,9 @@
 //! - one with a different shape is lowered to the expression it means (for
 //!   example `IFF` to `CASE`, `COUNT_IF` to a filtered `COUNT`);
 //! - one LakeSpace implements itself is a LakeSpace UDF of the same name;
+//! - a user function the session registered (a SQL UDF or an AI function,
+//!   [`super::function_calls`]) is left as written when no canonical
+//!   function has its name;
 //! - a canonical function not yet available fails with
 //!   `LAKESPACE_FEATURE_UNSUPPORTED`, and a name outside the registry fails with
 //!   `LAKESPACE_OBJECT_NOT_FOUND` and a `did you mean` hint.
@@ -299,8 +302,13 @@ fn path_keys(path: &str) -> Result<Vec<Expr>, LakeSpaceError> {
     Ok(keys)
 }
 
-/// Checks a call against the registry and rewrites it for DataFusion.
-pub(crate) fn lower_call(e: &mut Expr) -> Result<(), LakeSpaceError> {
+/// Checks a call against the registry and rewrites it for DataFusion. A
+/// name outside the registry passes as written when it is one of the
+/// session's `user_functions` (folded names).
+pub(crate) fn lower_call(
+    e: &mut Expr,
+    user_functions: &std::collections::BTreeSet<String>,
+) -> Result<(), LakeSpaceError> {
     let Expr::Function(f) = e else {
         return Ok(());
     };
@@ -314,6 +322,9 @@ pub(crate) fn lower_call(e: &mut Expr) -> Result<(), LakeSpaceError> {
         return Ok(());
     }
     let Some(def) = registry::lookup(&written) else {
+        if user_functions.contains(&written.to_lowercase()) {
+            return Ok(());
+        }
         let mut e = err(
             ErrorCode::ObjectNotFound,
             format!("function {} does not exist", written.to_lowercase()),
