@@ -3271,7 +3271,9 @@ mod iceberg_stack {
                                 {"privilege": "create dynamic table", "on": format!("lake.{WRITE_NS}")},
                                 {"kind": "dynamic_table", "privilege": "ownership", "on": published},
                                 {"kind": "dynamic_table", "privilege": "select", "on": published},
-                                {"privilege": "update", "on": published}]}
+                                {"privilege": "insert", "on": published},
+                                {"privilege": "update", "on": published},
+                                {"privilege": "delete", "on": published}]}
             ]
         });
         let path = dir.join("gateway.json");
@@ -3628,8 +3630,8 @@ mod iceberg_stack {
             nova_code(&mut cy, &dynamic_target).await,
             "LAKESPACE_FEATURE_UNSUPPORTED"
         );
-        // No table DML writes a dynamic table, its owner's included: only
-        // its refresh does.
+        // No table DML writes a dynamic table, its owner's included, even
+        // with every write privilege on its name: only its refresh does.
         for dml in [
             format!("insert into {published} values (99, 'north', 1)"),
             format!("insert overwrite into {published} select id, region, qty from {src}"),
