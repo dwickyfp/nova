@@ -33,6 +33,7 @@ from tests.integration.test_nova_gateway_e2e import (  # noqa: F401
     gateway_audit,
     gateway_ttl,
     nova,
+    session_key,  # autouse: a test-only FERNET_KEY, which minting a data token needs
 )
 from tests.unit.test_proxy_engine_login import _certificate
 
