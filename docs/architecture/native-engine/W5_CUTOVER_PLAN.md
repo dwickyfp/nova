@@ -1,6 +1,6 @@
 # W5 cutover execution plan
 
-Status: **plan, 2026-12-05, at `main` 6c90c7d4.** Nothing here has been run
+Status: **plan, 2026-12-05, at `main` 6c90c7d4; decisions R3, R6, R8 and R11 recorded at e520ed56.** Nothing here has been run
 against a production deployment. StarRocks, the patched FE and Ranger remain
 the product engine. The decision to cut over, and when, stays with the owner
 (ADR-003 wave W5). This plan orders the work so that decision can be taken
@@ -60,15 +60,15 @@ of W5.
 |---|---|---|---|---|
 | R1 | Every app engine path runs on the gateway with `NOVA_ENGINE=nova` | Lane C | Each row of the cutover audit is **Port, Nova-tested**, or the owner decided it out of W5 | In progress, one path per PR |
 | R2 | Policy store: roles, role hierarchy and object privileges in PG (D1.1), the `nova_meta_engine` login | Lane C | PG17 metadata tests. The gateway governs from the store, not from a loaded script | Ownership only (0066) |
-| R3 | Member role decision for the Ranger migration | Owner, then Lane C | Decision recorded. The migration report on the production snapshot is empty or fully decided | Reported, not decided |
+| R3 | Member roles in the Ranger migration | Lane C | The migration report on the production snapshot is empty apart from `member_role` entries, which are recorded as decided | Decided 2026-12-05: not translated (see [Decisions](#decisions)) |
 | R4 | Policy equivalence on the production snapshot (D1.7) | Lane C | `policy-equivalence.json` from the production Ranger snapshot has no mismatch class | Generated corpora pass. The production snapshot has not been run |
-| R5 | User import from StarRocks: role assignments, default roles, forced reset (D3.6), `ACCOUNTADMIN` kept | Lane C | An import tool with tests that refuses to drop or demote `ACCOUNTADMIN`. Counts match on a copy | Not built (USER_STORE.md, "Open until cutover") |
-| R6 | MySQL proxy 4406 on the gateway | Owner (client auth method), then Lane C | Decided auth method over TLS. Proxy client tests on the gateway. BI and `novaduck` connect | Auth method open |
+| R5 | User import from StarRocks: role assignments, default roles, no password (D3.6), `ACCOUNTADMIN` kept | Lane A (import), Lane C (user store, roles in #513) | An import tool with tests that refuses to drop or demote `ACCOUNTADMIN`. Counts match on a copy | In progress: plan, apply and verify in the backend, on the user store repository |
+| R6 | MySQL proxy 4406 on the gateway | Lane C | TLS only, `caching_sha2_password` with full authentication, and data tokens for sandboxes (USER_STORE.md, "MySQL proxy sign-in"). Proxy client tests on the gateway. BI and `novaduck` connect. Step 8 lists the production BI tools that connect | Decided 2026-12-05. On `main` for the Nova engine; mysql 8 CLI and Connector/J tested in CI |
 | R7 | Service principals for tasks and streams on the gateway | Lane C (identity), Lane B (stream journal in the same transaction) | Task run and stream consumption tests on the gateway | Refused on the Nova engine |
-| R8 | Ingestion: routine load, pipes, stages | **Unassigned** (stages and `COPY INTO`: Lane B) | Gateway equivalents with tests, or the owner retires a feature | Open decision |
+| R8 | Ingestion: pipes on the gateway, routine load retired | Lane B (pipes on `COPY INTO` with a scheduled task, STG-001..007) | No routine load is active. Every pipe runs on the gateway, with tests | Decided 2026-12-05. `COPY INTO` pending (Lane B) |
 | R9 | AI functions without StarRocks UDFs | Lane A (M6-001) | UDF sandbox with tests | Not built |
 | R10 | `NOVA_SYSTEM` metadata off StarRocks | Metadata owners | Every row of `METADATA_OWNERSHIP.csv` is PG authority or retired | 17 rows retained, reserved or absent |
-| R11 | Python SQL grammar after cutover | **Unassigned** (ADR-002) | Decision: keep a Nova-dialect parser in the app, or parse in the gateway | Open decision |
+| R11 | The gateway is the only SQL parser | Lane A (parse, bind and classify API over Flight), then Lane C (app consumers, after roles and views/MVs) | The app parses no SQL. Each consumer in [App users of the SQL parser](#app-users-of-the-sql-parser) calls the gateway API, with tests, or is retired | Decided 2026-12-05. API not built |
 | R12 | Production Compose with the gateway, Polaris, object storage and the engine database | Lane A with the deployment owner | `docker compose config` on the credential-free template. Startup is fail-closed when the gateway is not ready (#499) | Development topology only |
 | R13 | Recovery on the new engine | Lane A (`nova-dr`), Owner (RPO/RTO) | Checkpoint, scratch restore and verify drills pass. Off-host copy tested. RPO/RTO recorded | Drills on the catalog stack. Off-host retention open |
 | R14 | Signed benchmark (M6-006) | Owner and Lane A | Signed Tracks A–D report | Needs an approved window |
@@ -115,20 +115,67 @@ for each one, to recreate it on Nova by another route (a view as Nova SQL, a
 reload from its upstream) or to retire it. Step 9 does not start while such
 a table still has readers.
 
+## Decisions
+
+Recorded 2026-12-05 by the coordinator for the owner.
+
+| # | Decision | Consequence |
+|---|---|---|
+| R3 | A Ranger member role (`senior` a member of `analyst`) is **not translated**. The report keeps one `member_role` entry per pair, recorded as decided | Access stays exactly as today: the patched FE sends one active role and StarRocks activates only directly granted roles. Nova role inheritance (#513) is used after cutover as a deliberate change |
+| R6 | Port 4406 keeps **TLS only, `caching_sha2_password` with full authentication** against the user store, and **data tokens** for sandboxes | Clients without TLS or that know only `mysql_native_password` must be upgraded or reconfigured. `mysql_clear_password` over TLS is added only if step 8 shows a production BI tool that needs it |
+| R8 | **Pipes move to `COPY INTO` with a scheduled task** (Lane B). **Routine load is retired** at W5 | The owner confirmed that no production Kafka feed must keep running. Routine loads are stopped at the freeze (step 2) and not recreated |
+| R11 | **The gateway is the only SQL parser.** Lane A builds a parse, bind and classify API over Flight first. Lane C moves the app's consumers once roles and views/MVs are done | The app's StarRocks grammar (`app/sql_dialect`) and its parser users are removed at W5. Every user below needs the gateway API or is retired |
+| D4 | StarRocks `JSON` maps to Nova `VARIANT` | See R16 |
+
+## App users of the SQL parser
+
+What parses SQL in the app today (`app/sql_dialect`, the StarRocks ANTLR
+grammar, and `app/sql_frontend` on top of it), by consumer, at `main`
+e520ed56. R11 moves each one to the gateway API or retires it.
+
+| Consumer | Where | Uses the parse for |
+|---|---|---|
+| Worksheet and query service | `modules/query/service.py`, `query/sql_pipeline.py`, `query/repository.py`, `query/dialect/parser.py`, `query/dialect/translator.py` | Splitting scripts into statements, the AST, binding, analysis and validation, planning, StarRocks-only statements (broker load, unload, backup) |
+| Guard and routing | `sql_frontend/read_only.py`, `security.py`, `planning/`, `execution/`, `capabilities/` | Read-only and effect classification, confirmation of destructive statements, engine routing and capability checks |
+| Studio assistant | `modules/assistant/tools/validate_sql.py`, `assistant/tools/policy.py` | Validating generated SQL; read-only and effect checks before a tool runs |
+| Query Autopilot | `modules/query_autopilot/actions.py`, `service.py`, `telemetry.py`, `payloads.py`, `engine_state.py`, `evidence.py`, `acceptance.py` | Rewrites, query fingerprints and shapes, materialized view shapes |
+| MySQL proxy | `proxy/session.py`, `proxy/executor.py` | Parsing each client statement, stage views, correlation |
+| Dataviz | `modules/viz/dataset_service.py`, `viz/studio_publish.py`, `viz/aggregate.py`, `viz/parameters.py`, `viz/contracts/parameters.py` | Source lineage of a dataset query, binding, bound parameters, identifier quoting |
+| Catalog lineage | `modules/catalog/lineage.py` | Statement lineage |
+| Tasks | `modules/task_orchestration/ddl.py`, `lowering.py`, `stream_when.py` | Task DDL, lowering of a task's statement, stream conditions |
+| Streams | `modules/streams/sql.py`, `streams/namespace.py` | Stream DDL and names, literal rewrites |
+| Pipes | `modules/pipes/definition.py`, `pipes/sql.py`, `pipes/views.py`, `pipes/storage.py` | Pipe definitions and their `INSERT`, stage references (moves with R8) |
+| Ontology and semantic agents | `modules/ontology/derived.py`, `ontology/lint.py`, `ontology/evidence/discovery.py`, `modules/agents/semantic/expressions.py`, `agents/semantic/verification.py` | Parsing metric and concept expressions, join discovery |
+| Other | `integrations/ranger/migration.py` (tokenizer), `modules/monitoring/ai_usage.py` (lexer), `modules/llm_functions/service.py` (R9), `core/config.py` (capability overrides) | Tokenizing policy expressions, counting tokens, AI function DDL, configuration |
+
 ## Rehearsals
 
 | Rehearsal | Where | What it proves | State |
 |---|---|---|---|
 | Offline runbook | CI, `engine/crates/nova-migrate/tests/it/rehearsal.rs` | A sample export through `plan`, `CREATE TABLE` from the plan's column list in a Nova session, `load`, rerun, `verify`, on local files | In review (#507), with a `JSON` table held at every step. Its first run found `VARCHAR(n)` refused by `CREATE TABLE`, which #508 resolved |
-| Runbook on a copy | Scratch catalog stack, export of production | Steps 5–7 at production size, with timings for the window | Not run |
+| Runbook on a copy | Scratch catalog stack, export of production | Steps 4–7 at production size, with timings for the window | Prepared below. Not started: it needs containers and production data, which need the owner's permission |
 | Switch and roll back | Staging deployment | Step 8 and its rollback, twice | Not run |
 | Recovery | Catalog stack (`nova-dr`) | Step 3 checkpoints restore and verify | Drills exist. Off-host copy open |
 
+### Runbook on a copy: steps
+
+Prepared, not started. It starts only with the owner's written permission,
+which names the source deployment, the host and how long the copy is kept.
+Nothing in it writes to production.
+
+| # | Step | Runs | Evidence kept |
+|---|---|---|---|
+| C1 | Owner permission, the host and its free disk (export size × 3), and the retention of the copy | Owner, Operator | The permission message |
+| C2 | Start a scratch catalog stack on that host under its own Compose project and engine database name, never the shared development one. Gateway, Polaris, object storage and the engine database only | Operator, Lane A | `docker compose ls`, the project name |
+| C3 | Export from a StarRocks **replica or backup restore**, not the serving FE: table export per runbook step 2, users (`SHOW USERS`, `SHOW GRANTS FOR`, default roles) and the Ranger snapshot (`migrate --snapshot`) | Operator | Export manifest, users file and snapshot SHA-256 |
+| C4 | Users and policies into a scratch PG `nova_control`: user import plan, apply, verify (R5); Ranger plan and equivalence on the snapshot (R3, R4) | Lane A, Lane C | Import and verify reports, `report.json`, `policy-equivalence.json` |
+| C5 | Tables: runbook steps 3–7 against the scratch stack, timing each step per table | Operator, Lane A | Plan, load and `VERIFIED` reports, timings |
+| C6 | Canary reads: the agreed query set on the copy and on StarRocks, compared row for row | Lane A, Lane C | Comparison report |
+| C7 | Tear down the scratch stack and delete the copy at the end of its retention | Operator | Teardown log |
+
+The copy holds production data: it gets the same access restrictions as
+production, and its reports name tables, columns and counts, never values.
+
 ## Open decisions
 
-- Decided 2026-12-05: StarRocks `JSON` maps to Nova `VARIANT` (R16).
-- R3: member role translation.
-- R6: proxy client authentication method.
-- R8: owner of routine load and pipes on the gateway, or their retirement.
-- R11: owner of the Python SQL grammar after cutover.
 - The retention period in step 10, and the RPO/RTO in R13.
