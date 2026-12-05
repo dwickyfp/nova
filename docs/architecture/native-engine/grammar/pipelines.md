@@ -3,14 +3,14 @@
 Target grammar from [ADR-002](../ADR-002-nova-sql-dialect.md). Notation,
 lexical rules, names, `duration` and `property` are in
 [README.md](README.md). These statements are platform commands: they change
-durable Nova metadata and start no query by themselves.
+durable LakeSpace metadata and start no query by themselves.
 
 ## 1. Stage and files
 
 ```ebnf
 -- [v1]
 create_stage ::= CREATE [ OR REPLACE ] STAGE [ IF NOT EXISTS ] object_name property*
--- properties: CONNECTION = object_name (omit for a Nova-managed stage),
+-- properties: CONNECTION = object_name (omit for a LakeSpace-managed stage),
 --             PATH = string, FORMAT = format_spec, COMMENT
 format_spec  ::= '(' TYPE '=' ( PARQUET | CSV | JSON | AVRO | ORC ) property* ')'
 -- CSV: HEADER = boolean, DELIMITER = string, QUOTE = string, NULL_IF = ( list(string) )
@@ -212,9 +212,9 @@ Semantics:
   `LAKESPACE_STREAM_STALE` and `SHOW STREAMS` reports `BROKEN_SOURCE`; a new
   table of the same name is never read instead. `UNDROP` of the same table
   (under any name) binds it again.
-- Snapshot expiry run by Nova keeps each live stream's offset snapshot and
+- Snapshot expiry run by LakeSpace keeps each live stream's offset snapshot and
   every later snapshot of the source's main branch. If that history is
-  removed anyway (for example by maintenance outside Nova), the stream is
+  removed anyway (for example by maintenance outside LakeSpace), the stream is
   stale: reading fails with `LAKESPACE_STREAM_STALE` and it is never reset
   silently. A stream created `AT` an old snapshot while an expiry removes it
   fails the `CREATE` or becomes stale; it never starts elsewhere.
@@ -271,7 +271,7 @@ execute_task_stmt ::= EXECUTE TASK object_name
 - A task runs as its owner principal with the execution role persisted at
   `CREATE`; both are revalidated before every run. There is no
   `EXECUTE AS USER` and no warehouse property; compute placement is decided by
-  Nova admission.
+  LakeSpace admission.
 - A `BEGIN ... END` body runs its statements in order, each with autocommit,
   and stops at the first error. The block is not a transaction, and
   `BEGIN`, `COMMIT` and `ROLLBACK` statements are rejected inside it in
@@ -312,7 +312,7 @@ dynamic_table_action ::= REFRESH | SUSPEND | RESUME
                        | SET property+ | UNSET list(property_key)
 ```
 
-- `TARGET_LAG` is the maximum staleness Nova tries to keep. `DOWNSTREAM`
+- `TARGET_LAG` is the maximum staleness LakeSpace tries to keep. `DOWNSTREAM`
   refreshes only when a dependent dynamic table needs it.
 - `REFRESH_MODE = INCREMENTAL` is rejected at `CREATE` when the query cannot
   be maintained incrementally; `AUTO` chooses and records the choice, visible

@@ -6,7 +6,7 @@ Status: implemented and locally validated. See the [validation record](../testin
 
 The implementation starts from `main` at `d068264f`, after the reversal of #185. It selectively retains the previous parser, evidence, persistence, action, and sandbox boundaries. It does not restore the old composer or wide card layout.
 
-| Reference | Finding | Nova adaptation | Existing owner |
+| Reference | Finding | LakeSpace adaptation | Existing owner |
 | --- | --- | --- | --- |
 | [Open Intelligent UI, pinned source](https://github.com/thesysdev/open-intelligent-ui/tree/03213439358bf3408ad61a46ec9e3230c5572e48) | A component catalog and reactive variables let prose and useful controls form one answer. | Versioned layout catalog (`nova-layout-1`) streamed per statement; pages with KPIs, native charts, tables and local what-if controls. | `frontend/src/features/studio/intelligent-ui/`, assistant compositor |
 | [Library and prompt generation](https://github.com/thesysdev/open-intelligent-ui/blob/03213439358bf3408ad61a46ec9e3230c5572e48/src/lib/library.ts) | The model needs component signatures and examples matching the renderer. | One Zod source generates the catalog JSON the Python checker and prompt use; a drift check guards it. | `runtime/components/layout.ts`, `assistant/ui_layout.py` |
@@ -14,7 +14,7 @@ The implementation starts from `main` at `d068264f`, after the reversal of #185.
 | [Harness², pinned source](https://github.com/google-research/harness2/tree/1cfe254e8d25b15f37048c3730134686abe60335) | An agent harness is an editable component tree (prompt, guardrails, tool guidance, skills, scripts, hooks) refined by propose–probe–compose with blind selection, reflection verdicts and a lesson library. | A typed, bounded harness policy per agent (standing rules, tool guidance, in-loop guards) beside skills, procedures, memory and budget. One offline cycle: baseline, two proposals (how the agent works; data knowledge), their probes, one composition and probe, then one reflected lesson. Probe tools remain read-only. | agents `harness.py`, `harness_experiments.py`; assistant `guards.py`; existing quality engine |
 | [Harness² experiment protocol](https://github.com/google-research/harness2/blob/1cfe254e8d25b15f37048c3730134686abe60335/docs/EXPERIMENTS.md) | Reproducible experiments require provenance and resumable stage records. | Version/manifest/case fingerprints, deterministic operation identity, stage checkpoints, latency/token budgets and lease fencing. Baseline wins ties and incomplete comparisons. No automatic production promotion. | quality records, versions and release manifests |
 
-Harness² is an optimization reference, not a replacement for Nova's runtime. Published benchmark gains from that project are not measurements of Nova.
+Harness² is an optimization reference, not a replacement for LakeSpace's runtime. Published benchmark gains from that project are not measurements of LakeSpace.
 
 | Behavior | Baseline `d068264f` | Implemented behavior under acceptance |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ turn's verified results, and rewrites it:
   optimized)` (`assistant/ui_public.py`). Places are public places typed by
   the model, so each coordinate is checked: in range, and when its label
   names a known city it must lie within 60 km of that city, or it is moved to
-  the city centre (`corrected`). A place Nova cannot check is drawn as
+  the city centre (`corrected`). A place LakeSpace cannot check is drawn as
   `approximate` with a dashed ring. When a route is asked for, the server
   calls the OSRM server set as `ROUTING_OSRM_URL` (the public server by
   default; empty turns road routes off) `route/v1/driving` service during the statement
@@ -108,7 +108,7 @@ streamed, so a reload replays the same page.
 **When a page is drawn.** The planner chooses `presentation: interactive`
 for dashboards, overviews, comparisons of several figures, results side by
 side and what-if questions over verified figures. A single figure, a short
-list or a plain question stays text; Nova's deterministic views (below)
+list or a plain question stays text; LakeSpace's deterministic views (below)
 still draw one chart, ranking, trend, grid, map or metric by themselves.
 The run records `ui_validity` (statements, errors) and `ui_evidence`.
 
@@ -164,13 +164,13 @@ Charts support bar, line, area, pie/donut and scatter, tooltips, series selectio
 
 GeoMap accepts longitude/latitude columns or validated WKT/GeoJSON Point, LineString and Polygon. Coordinates must be finite, two-dimensional and within longitude ±180 / latitude ±90. Rings must be closed with at least four positions. The renderer does not guess locations or swap coordinates. SQL DECIMAL coordinate columns may use strictly formatted decimal strings; booleans, blank strings, exponent/hex/comma formats and out-of-range values are rejected. GeoJSON positions require numeric values. It caps display at 1,000 rows and 20,000 positions; invalid and omitted counts remain visible, with invalid rows identified in the table.
 
-MapLibre renders point clusters, lines and polygon outlines/fills. Selection is declarative and linked to the location table. The table remains usable if WebGL fails. Radius and containment results must originate in Semantic Views or configured SQL tools through Nova's SQL frontend. Tests use the pinned StarRocks 4.1.4 functions; browser geometry rendering does not establish analytical containment or distance evidence.
+MapLibre renders point clusters, lines and polygon outlines/fills. Selection is declarative and linked to the location table. The table remains usable if WebGL fails. Radius and containment results must originate in Semantic Views or configured SQL tools through LakeSpace's SQL frontend. Tests use the pinned StarRocks 4.1.4 functions; browser geometry rendering does not establish analytical containment or distance evidence.
 
-Basemap (runtime since #217): business and public maps both draw the CARTO street basemap (Positron light, Dark Matter dark) from `basemaps.cartocdn.com` (style, sprites, glyphs) and `tiles.basemaps.cartocdn.com` (vector tiles); the 3D toggle switches to OpenFreeMap Liberty from `tiles.openfreemap.org`. The browser sends those hosts only standard tile and style requests: the tile coordinates (z/x/y) reveal the area being viewed, and the browser's default referrer policy sends Nova's origin. No rows, labels, figures, popups or cookies are sent, and no geocoding service is called. The bundled Natural Earth 1:110m overview (public domain; `frontend/public/licenses/natural-earth.txt`) remains for `basemap="bundled"` (tests and previews without network). Nova sets no Content-Security-Policy today, so no CSP lists these hosts.
+Basemap (runtime since #217): business and public maps both draw the CARTO street basemap (Positron light, Dark Matter dark) from `basemaps.cartocdn.com` (style, sprites, glyphs) and `tiles.basemaps.cartocdn.com` (vector tiles); the 3D toggle switches to OpenFreeMap Liberty from `tiles.openfreemap.org`. The browser sends those hosts only standard tile and style requests: the tile coordinates (z/x/y) reveal the area being viewed, and the browser's default referrer policy sends LakeSpace's origin. No rows, labels, figures, popups or cookies are sent, and no geocoding service is called. The bundled Natural Earth 1:110m overview (public domain; `frontend/public/licenses/natural-earth.txt`) remains for `basemap="bundled"` (tests and previews without network). LakeSpace sets no Content-Security-Policy today, so no CSP lists these hosts.
 
 ## Runtime harness changes
 
-Nova already owns bounded inference, tool authorization, consent, role revalidation, evidence, cancellation and journaled recovery. The changes extend those owners:
+LakeSpace already owns bounded inference, tool authorization, consent, role revalidation, evidence, cancellation and journaled recovery. The changes extend those owners:
 
 - Checkpoints persist remaining turn time, an absolute deadline and consumed measured tokens, alongside existing repairs, tool uses, evidence and operation identities. Downtime cannot replenish the allowance. A budgeted recovery without a valid token counter fails closed before another provider call.
 - Provider retries, tool repairs and UI repair share six repair slots, with stricter per-kind limits. Existing terminal authorization/policy/consent failures do not become retryable. Legacy counts consume the allowance; malformed counts fail closed.

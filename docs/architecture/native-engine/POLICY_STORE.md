@@ -1,10 +1,10 @@
-# Nova policy store: ownership, roles, the role hierarchy and privileges
+# LakeSpace policy store: ownership, roles, the role hierarchy and privileges
 
 Status: **prepared, not active.** Ranger and the patched StarRocks FE keep
 governing the product until the W5 cutover (ADR-003 D1.8). Nothing in the
 product path reads this store yet.
 
-ADR-003 D1.1 puts roles, the role hierarchy and object privileges in Nova
+ADR-003 D1.1 puts roles, the role hierarchy and object privileges in LakeSpace
 PostgreSQL (`nova_control.nova_meta`). Migration **0066** adds which role owns
 each engine object, migration **0068** adds the roles and the role
 hierarchy, and migration **0069** adds privileges: on one object keyed by the

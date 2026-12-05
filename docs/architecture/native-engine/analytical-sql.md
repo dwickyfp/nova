@@ -6,7 +6,7 @@ The [delivery backlog](../production-refactor/DELIVERY_STATUS_AND_QA_BACKLOG.md#
 The examples are proposed acceptance cases based on code and test inspection. This review ran no SQL.
 Product cutover and public dialect documentation have separate gates.
 
-## What the vendor references imply for Nova
+## What the vendor references imply for LakeSpace
 
 These workload and design-goal interpretations are inferences. Each vendor's
 reference defines the behavior in its own SQL dialect.
@@ -24,13 +24,13 @@ identifiers, exact quoted names and one canonical spelling. The
 [grammar](grammar/query.md), [registry at the reviewed SHA](https://github.com/dwickyfp/nova/blob/f8b2c3e58e9fdb47e5e761a85e587de08f3eee04/engine/crates/lakespace-sql/conformance/registry.tsv)
 and [planner tests](../../../engine/crates/lakespace-sql/tests/it/planner.rs) distinguish the accepted contract from each vendor's defaults.
 
-| Decision | Nova acceptance |
+| Decision | LakeSpace acceptance |
 |---|---|
 | Adopt window filtering. NSQL-QRY-001 passes for a window in the predicate and for a projected alias. | Given `rev(id,n)` with rows (4,1), (4,3), (6,2), `SELECT id,n FROM rev QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY n DESC)=1 ORDER BY id` yields (4,3), (6,2). A role that can see only n≤2 gets (4,1), (6,2). The filter and mask feed the window. [PR #450](https://github.com/dwickyfp/nova/pull/450) covers ranking masked values after a role switch. |
 | Adapt tolerant casts. Snowflake restricts the input to strings and limits targets. Databricks distinguishes invalid type pairs from bad values. Google's `SAFE_CAST` still rejects statically impossible casts. [Snowflake](https://docs.snowflake.com/en/sql-reference/functions/try_cast), [Databricks](https://docs.databricks.com/aws/en/sql/language-manual/functions/try_cast), [BigQuery](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/conversion_functions#safe_cast) | NSQL-EXPR-002/003 pass. `SELECT TRY_CAST('17' AS INT), TRY_CAST('x' AS INT), TRY_CAST(70000 AS SMALLINT)` yields (17,NULL,NULL). `SELECT TRY_CAST(raw AS INT) FROM feed` must propagate `LAKESPACE_PERMISSION_DENIED` for denied access or `LAKESPACE_STORAGE_UNAVAILABLE` for an unreadable backing file. Preserve type checking and the canonical `TRY_CAST` hint for `SAFE_CAST`. [Policy test](../../../engine/crates/lakespace-sql/tests/it/policy.rs), [storage test](../../../engine/crates/lakespace-sql/tests/it/try_cast_errors.rs) |
-| Adapt nested expansion. NSQL-QRY-010/011 cover lateral and table forms. Nova lowers them to projection and unnest. | Give `events(id,v)` the VARIANT arrays (4,[8,9]), (6,[]) and (7,[null]). `SELECT id,f.index,TO_JSON(f.value) FROM events,LATERAL FLATTEN(INPUT=>v,OUTER=>TRUE) f ORDER BY id,f.index` yields (4,0,'8'), (4,1,'9'), (6,NULL,NULL), (7,0,'null'). Keep the parent ID. The outer fixture retains the empty array in `this`. Recheck with a masked input on two executors. The ADR records that `seq` restarts per executor task. Its statement-wide uniqueness target needs a cross-task test. [Lowering](../../../engine/crates/lakespace-sql/src/plan/flatten.rs), [distributed tests](../../../engine/crates/lakespace-sql/tests/it/distributed.rs), [ADR-002 §6](ADR-002-nova-sql-dialect.md#6-implementation-design) |
+| Adapt nested expansion. NSQL-QRY-010/011 cover lateral and table forms. LakeSpace lowers them to projection and unnest. | Give `events(id,v)` the VARIANT arrays (4,[8,9]), (6,[]) and (7,[null]). `SELECT id,f.index,TO_JSON(f.value) FROM events,LATERAL FLATTEN(INPUT=>v,OUTER=>TRUE) f ORDER BY id,f.index` yields (4,0,'8'), (4,1,'9'), (6,NULL,NULL), (7,0,'null'). Keep the parent ID. The outer fixture retains the empty array in `this`. Recheck with a masked input on two executors. The ADR records that `seq` restarts per executor task. Its statement-wide uniqueness target needs a cross-task test. [Lowering](../../../engine/crates/lakespace-sql/src/plan/flatten.rs), [distributed tests](../../../engine/crates/lakespace-sql/tests/it/distributed.rs), [ADR-002 §6](ADR-002-nova-sql-dialect.md#6-implementation-design) |
 | Retain name alignment and typed NULL padding (NSQL-QRY-005). Snowflake pads missing fields. GoogleSQL's full outer form pads, while its bare form requires equal name sets. Databricks SQL documents positional operators with equal arity. Defer strict schema checking as a separate design question. [Snowflake set operators](https://docs.snowflake.com/en/sql-reference/operators-query), [GoogleSQL set operations](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/query-syntax#by_name_or_corresponding), [Databricks set operators](https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-setops) | `SELECT 4 AS id,7 AS qty UNION ALL BY NAME SELECT 9 AS qty,3 AS tax` produces columns (id,qty,tax) and rows (4,7,NULL), (NULL,9,3) in either order. Compare the same projection over governed sources locally and on two executors, including filtered rows, masked values and refusal on a denied branch. As a negative admission case, `SELECT 1 AS a INTERSECT ALL BY NAME SELECT 1 AS a` must fail before planning. The validator currently visits both inputs but ignores the quantifier. [Admission](../../../engine/crates/lakespace-sql/src/validate.rs) |
-| Retain star projection. NSQL-QRY-003/004 already cover modifier order and exclusions. | For `rev(id,n)` above, `SELECT * EXCLUDE (n) FROM rev ORDER BY id` yields one column and rows 4,4,6. Keep Nova's `EXCLUDE` spelling. [Lowering](../../../engine/crates/lakespace-sql/src/plan/lower.rs) |
+| Retain star projection. NSQL-QRY-003/004 already cover modifier order and exclusions. | For `rev(id,n)` above, `SELECT * EXCLUDE (n) FROM rev ORDER BY id` yields one column and rows 4,4,6. Keep LakeSpace's `EXCLUDE` spelling. [Lowering](../../../engine/crates/lakespace-sql/src/plan/lower.rs) |
 
 ## Governed writes
 
@@ -38,11 +38,11 @@ and [planner tests](../../../engine/crates/lakespace-sql/tests/it/planner.rs) di
 control ambiguous updates. Databricks permits duplicate unconditional deletes.
 GoogleSQL documents a runtime error for multiple source matches when a
 matched update clause is present and the target is updated or deleted.
-Nova requires every target row to match at most one source row, uses the
+LakeSpace requires every target row to match at most one source row, uses the
 first applicable clause, and reserves `NOT MATCHED BY SOURCE` for Phase 2.
 [Snowflake MERGE](https://docs.snowflake.com/en/sql-reference/sql/merge),
 [GoogleSQL MERGE](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/dml-syntax#merge_statement),
-[Nova DML and transaction rules](grammar/dml.md)
+[LakeSpace DML and transaction rules](grammar/dml.md)
 
 At this revision the parser admits ordinary `MERGE` and holds `ALL BY NAME`.
 Session dispatch sends DML to the insert path, which returns
@@ -74,7 +74,7 @@ WHEN NOT MATCHED THEN INSERT (k,v) VALUES (s.k,s.v);
 
 Adopt point-in-time reads using Iceberg snapshot identity. Snowflake exposes
 `AT/BEFORE`, Databricks lets a reader choose a Delta version, and BigQuery
-uses a timestamp expression after `FOR SYSTEM_TIME AS OF`. Nova snapshot,
+uses a timestamp expression after `FOR SYSTEM_TIME AS OF`. LakeSpace snapshot,
 timestamp and expiry cases already pass (NSQL-TT-001/002/003/005). With
 retained snapshots 81 and 82 holding v=10 and v=11, respectively,
 `SELECT v FROM prices BEFORE (SNAPSHOT=>82)` should return 10 when 81

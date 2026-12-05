@@ -42,7 +42,7 @@ one.
    restored.
 2. **One writer per object.** No product path writes the same object
    through both engines, and no path is decided by both Ranger and the
-   Nova policy engine (ADR-003 D1, transition rule 8). Writes stay frozen
+   LakeSpace policy engine (ADR-003 D1, transition rule 8). Writes stay frozen
    from the export (step 5) until the point of no return.
 3. **Every gate has evidence.** A gate passes on kept artifacts (reports,
    CI runs, test output), never on a statement that it was checked.
@@ -58,13 +58,13 @@ of W5.
 
 | # | Prerequisite | Owner | Gate | State at this plan's date |
 |---|---|---|---|---|
-| R1 | Every app engine path runs on the gateway with `NOVA_ENGINE=nova` | Lane C | Each row of the cutover audit is **Port, Nova-tested**, or the owner decided it out of W5 | In progress, one path per PR |
+| R1 | Every app engine path runs on the gateway with `NOVA_ENGINE=nova` | Lane C | Each row of the cutover audit is **Port, LakeSpace-tested**, or the owner decided it out of W5 | In progress, one path per PR |
 | R2 | Policy store: roles, role hierarchy and object privileges in PG (D1.1), the `nova_meta_engine` login | Lane C | PG17 metadata tests. The gateway governs from the store, not from a loaded script | Ownership only (0066) |
 | R3 | Member roles in the Ranger migration | Lane C | The migration report on the production snapshot is empty apart from `member_role` entries, which are recorded as decided | Decided 2026-12-05: not translated (see [Decisions](#decisions)) |
 | R4 | Policy equivalence on the production snapshot (D1.7) | Lane C | `policy-equivalence.json` from the production Ranger snapshot has no mismatch class | Generated corpora pass. The production snapshot has not been run |
 | R5 | User import from StarRocks: role assignments, default roles, no password (D3.6), `ACCOUNTADMIN` kept | Lane A (import), Lane C (user store, roles in #513) | An import tool with tests that refuses to drop or demote `ACCOUNTADMIN`. Counts match on a copy | In progress: plan, apply and verify in the backend, on the user store repository |
-| R6 | MySQL proxy 4406 on the gateway | Lane C | TLS only, `caching_sha2_password` with full authentication, and data tokens for sandboxes (USER_STORE.md, "MySQL proxy sign-in"). Proxy client tests on the gateway. BI and `novaduck` connect. Step 8 lists the production BI tools that connect | Decided 2026-12-05. On `main` for the Nova engine; mysql 8 CLI and Connector/J tested in CI |
-| R7 | Service principals for tasks and streams on the gateway | Lane C (identity, and the gateway's task impersonation), Lane B (stream journal in the same transaction) | Task run and stream consumption tests on the gateway | Decided 2026-12-05 (option B): the `task_worker` service acts as a task's owner through an `act` claim (owner, role, task), checked against `IMPERSONATE` on the owner, the owner being enabled and holding the role, with the service and task in the audit. The gateway verifies it, with the shared vectors' negative cases. The app's Engine Port still refuses service principals on Nova; tasks and streams move next |
+| R6 | MySQL proxy 4406 on the gateway | Lane C | TLS only, `caching_sha2_password` with full authentication, and data tokens for sandboxes (USER_STORE.md, "MySQL proxy sign-in"). Proxy client tests on the gateway. BI and `novaduck` connect. Step 8 lists the production BI tools that connect | Decided 2026-12-05. On `main` for the LakeSpace engine; mysql 8 CLI and Connector/J tested in CI |
+| R7 | Service principals for tasks and streams on the gateway | Lane C (identity, and the gateway's task impersonation), Lane B (stream journal in the same transaction) | Task run and stream consumption tests on the gateway | Decided 2026-12-05 (option B): the `task_worker` service acts as a task's owner through an `act` claim (owner, role, task), checked against `IMPERSONATE` on the owner, the owner being enabled and holding the role, with the service and task in the audit. The gateway verifies it, with the shared vectors' negative cases. The app's Engine Port still refuses service principals on LakeSpace; tasks and streams move next |
 | R8 | Ingestion: pipes on the gateway, routine load retired | Lane B (pipes on `COPY INTO` with a scheduled task, STG-001..007) | No routine load is active. Every pipe runs on the gateway, with tests | Decided 2026-12-05. `COPY INTO` pending (Lane B) |
 | R9 | AI functions without StarRocks UDFs | Lane A (M6-001) | UDF sandbox with tests | Not built |
 | R10 | `NOVA_SYSTEM` metadata off StarRocks | Metadata owners | Every row of `METADATA_OWNERSHIP.csv` is PG authority or retired | 17 rows retained, reserved or absent |
@@ -93,17 +93,17 @@ must hold before moving on, and how to go back.
 | 5 | **Export and plan tables.** Runbook steps 2–3, one export directory per StarRocks database: `SHOW CREATE TABLE`, counts and Parquet per table, then `lakespace-migrate plan`. A primary key and column defaults are dropped and noted, not decisions (Decisions) | Operator, table owners | Every table is `exact` or has a recorded decision. Tables that stay are listed | Discard the export |
 | 6 | **Create and load.** `accountadmin` owns migrated objects. The governance script grants it `USAGE` and `CREATE SCHEMA` on each migrated database. Through the gateway it creates each schema (`CREATE SCHEMA db.public`) and runs runbook step 4 (`CREATE TABLE`). Then the Ranger plan's grants apply. One targets file per database (one Polaris catalog each), then `lakespace-migrate load` until `LOADED` | Operator, Lane A | Every planned table is `LOADED` | Drop the targets. The source is unchanged |
 | 7 | **Verify.** Runbook step 7: `lakespace-migrate verify` pinned to the loaded snapshots | Operator, Lane A | Run result `VERIFIED`. Reports kept as acceptance evidence | As step 6 |
-| 8 | **Switch, read-only.** Set the engine to the gateway (`NOVA_ENGINE=nova`) in the deployment file, with the proxy on the gateway. Restart the app processes. Writes stay frozen | Operator, Lane C | Processes start only after gateway readiness (#499). Smoke checks: sign-in for a migrated user (forced reset), worksheet `SELECT`, Studio, Dataviz, a BI client through 4406, monitoring (#500). The canary queries agreed in R15 return the same rows as on StarRocks | Set the engine back to `starrocks` and restart. No write reached Nova |
-| 9 | **Point of no return.** Lift the freeze on the gateway: tasks, streams and ingestion resume there | Owner | Owner sign-off on step 8's evidence | Not by routing. After this step, writes exist only on Nova. Going back means a reverse migration, which is not built |
-| 10 | **Retire.** Stop StarRocks and Ranger. Keep their volumes and backups for the agreed retention | Operator | A retention period runs on Nova with no incident that needs StarRocks | Start StarRocks again for reads of the frozen state only |
+| 8 | **Switch, read-only.** Set the engine to the gateway (`NOVA_ENGINE=nova`) in the deployment file, with the proxy on the gateway. Restart the app processes. Writes stay frozen | Operator, Lane C | Processes start only after gateway readiness (#499). Smoke checks: sign-in for a migrated user (forced reset), worksheet `SELECT`, Studio, Dataviz, a BI client through 4406, monitoring (#500). The canary queries agreed in R15 return the same rows as on StarRocks | Set the engine back to `starrocks` and restart. No write reached LakeSpace |
+| 9 | **Point of no return.** Lift the freeze on the gateway: tasks, streams and ingestion resume there | Owner | Owner sign-off on step 8's evidence | Not by routing. After this step, writes exist only on LakeSpace. Going back means a reverse migration, which is not built |
+| 10 | **Retire.** Stop StarRocks and Ranger. Keep their volumes and backups for the agreed retention | Operator | A retention period runs on LakeSpace with no incident that needs StarRocks | Start StarRocks again for reads of the frozen state only |
 | 11 | **Remove.** One change removes the StarRocks and Ranger services, images, patches, CI real-engine job, observability and DR scripts, and updates docs, `README.md`, `HOW_TO_RUN.md` and the `AGENTS.md` contract statements listed in ADR-003 | W5 change (all lanes review) | All CI gates pass on the gateway. The `/docs` pages that describe StarRocks behavior are updated | Revert the change. Volumes from step 10 are still there |
 
 ### Why the switch is read-only first
 
 Before step 9, StarRocks holds every write the product made, and the gateway
 holds only verified copies. Routing back loses nothing. Lifting the freeze
-on Nova before routing is proven would create writes that exist only on
-Nova, and a rollback would lose them. That is why step 8 runs read-only and
+on LakeSpace before routing is proven would create writes that exist only on
+LakeSpace, and a rollback would lose them. That is why step 8 runs read-only and
 step 9 needs the owner's sign-off.
 
 ### Tables that stay
@@ -112,7 +112,7 @@ A table with an unacceptable code (`external_table`, `not_a_table`, a type
 without an exact mapping) is not migrated, and neither is a `JSON` table
 whose export holds a document that does not convert exactly to `VARIANT`
 (`inexact_value`). Before step 9 the owner decides,
-for each one, to recreate it on Nova by another route (a view as Nova SQL, a
+for each one, to recreate it on LakeSpace by another route (a view as LakeSpace SQL, a
 reload from its upstream) or to retire it. Step 9 does not start while such
 a table still has readers.
 
@@ -122,11 +122,11 @@ Recorded 2026-12-05 by the coordinator for the owner. T1–T4 follow the first r
 
 | # | Decision | Consequence |
 |---|---|---|
-| R3 | A Ranger member role (`senior` a member of `analyst`) is **not translated**. The report keeps one `member_role` entry per pair, recorded as decided | Access stays exactly as today: the patched FE sends one active role and StarRocks activates only directly granted roles. Nova role inheritance (#513) is used after cutover as a deliberate change |
+| R3 | A Ranger member role (`senior` a member of `analyst`) is **not translated**. The report keeps one `member_role` entry per pair, recorded as decided | Access stays exactly as today: the patched FE sends one active role and StarRocks activates only directly granted roles. LakeSpace role inheritance (#513) is used after cutover as a deliberate change |
 | R6 | Port 4406 keeps **TLS only, `caching_sha2_password` with full authentication** against the user store, and **data tokens** for sandboxes | Clients without TLS or that know only `mysql_native_password` must be upgraded or reconfigured. `mysql_clear_password` over TLS is added only if step 8 shows a production BI tool that needs it |
 | R8 | **Pipes move to `COPY INTO` with a scheduled task** (Lane B). **Routine load is retired** at W5 | The owner confirmed that no production Kafka feed must keep running. Routine loads are stopped at the freeze (step 2) and not recreated |
 | R11 | **The gateway is the only SQL parser.** Lane A builds a parse, bind and classify API over Flight first. Lane C moves the app's consumers once roles and views/MVs are done | The app's StarRocks grammar (`app/sql_dialect`) and its parser users are removed at W5. Every user below needs the gateway API or is retired |
-| D4 | StarRocks `JSON` maps to Nova `VARIANT` | See R16 |
+| D4 | StarRocks `JSON` maps to LakeSpace `VARIANT` | See R16 |
 | T1 | A **primary key** moves as an informational, unenforced constraint where the grammar allows it in `CREATE TABLE`; until then it is dropped and noted. A **column default** moves as the Iceberg v3 write-default where `CREATE TABLE` takes `DEFAULT`; until then it is dropped and noted. Neither holds a table (rehearsal, 5 December 2026) | `lakespace-migrate plan` applies both as rules, never `decision_needed`, and always gives `columns_sql` |
 | T2 | **`accountadmin` owns migrated objects.** It creates the schemas, then the Ranger plan's grants apply. No rehearsal-only script | Step 6. The policy engine admits `CREATE SCHEMA` granted on a database |
 | T3 | **Service accounts are not users.** The task worker and stream writer are recreated as service principals (#497) | The user import skips them (`service_principal`) |
@@ -157,7 +157,7 @@ e520ed56. R11 moves each one to the gateway API or retires it.
 
 | Rehearsal | Where | What it proves | State |
 |---|---|---|---|
-| Offline runbook | CI, `engine/crates/lakespace-migrate/tests/it/rehearsal.rs` | A sample export through `plan`, `CREATE TABLE` from the plan's column list in a Nova session, `load`, rerun, `verify`, on local files | In review (#507), with a `JSON` table held at every step. Its first run found `VARCHAR(n)` refused by `CREATE TABLE`, which #508 resolved |
+| Offline runbook | CI, `engine/crates/lakespace-migrate/tests/it/rehearsal.rs` | A sample export through `plan`, `CREATE TABLE` from the plan's column list in a LakeSpace session, `load`, rerun, `verify`, on local files | In review (#507), with a `JSON` table held at every step. Its first run found `VARCHAR(n)` refused by `CREATE TABLE`, which #508 resolved |
 | Runbook on a copy | Scratch catalog stack, export of production | Steps 4–7 at production size, with timings for the window | First run 5 December 2026, results below. Every table `VERIFIED`. It found defects that block an unaided window |
 | Switch and roll back | Staging deployment | Step 8 and its rollback, twice | Not run |
 | Recovery | Catalog stack (`lakespace-dr`) | Step 3 checkpoints restore and verify | Drills exist. Off-host copy open |

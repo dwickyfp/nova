@@ -238,7 +238,7 @@ Revoking each fixture's access returned 404 when starting another conversation.
 The agents and conversations were removed. The failed run remains a failure.
 
 A disposable HTTP MCP server exposes only bounded integer multiplication. It
-has no Nova credentials or access to business data. The first temporary tunnel
+has no LakeSpace credentials or access to business data. The first temporary tunnel
 failed to connect; a second HTTP/2 tunnel worked. Discovery then reproduced a
 product defect: one tool was discovered but zero tools appeared in the normal
 selection API. `LIVE_MCP_DISCOVERY_CHECKPOINT.json` retains that failure.
@@ -815,7 +815,7 @@ The final local suite passes 486 real-PG/PgBouncer cases without skips, includin
 cases without skips; changed-file Ruff passes 94 Python files; mypy and agent
 eval (54 scenarios, 189 checks) pass. Earlier fixture failures are retained in
 [the verification packet](../../reports/production-refactor/stage-pg/README.md).
-The fixture contains no Nova schemas or roles after cleanup. All eleven previous
+The fixture contains no LakeSpace schemas or roles after cleanup. All eleven previous
 migration checksums remain unchanged.
 
 The application tree digest is
@@ -982,9 +982,9 @@ No metadata epoch, migration checksum or whole-feature acceptance row changes.
 Provider IDs previously keyed public approval and prefetch state. Three
 controlled trajectories reproduce stale-decision replay, concurrent collision
 and a prefetched result being consumed by the wrong query. Each proposal now
-has its own Nova UUID while provider messages retain the original wire ID.
+has its own LakeSpace UUID while provider messages retain the original wire ID.
 Deferred calls, public events, tool dispatch and artifact provenance share the
-same Nova identity. Repeated identical calls still deduplicate their effect.
+same LakeSpace identity. Repeated identical calls still deduplicate their effect.
 
 The [verification packet](../../reports/production-refactor/proposal-identity/README.md)
 retains parent failures and the subsequent fixture updates. Final local results

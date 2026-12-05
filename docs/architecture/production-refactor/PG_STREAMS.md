@@ -1,6 +1,6 @@
 # Stream control metadata port
 
-Revision 0017 prepares the eight Nova Stream control tables in `nova_meta`:
+Revision 0017 prepares the eight LakeSpace Stream control tables in `nova_meta`:
 `CONFIG_STREAMS`, `CONFIG_STREAM_DEFINITIONS`, `CONFIG_STREAM_SOURCES`,
 `AUDIT_STREAM_CLAIMS`, `AUDIT_STREAM_NAMESPACE_OPERATIONS`,
 `AUDIT_STREAM_CONSUMPTION_OPERATIONS`, `AUDIT_STREAM_CONSUMPTIONS` and
@@ -13,7 +13,7 @@ repository until the all-domain cutover.
 
 ## What stays in the engine
 
-Per the Wave B review, these are Nova control tables only. Out of scope and
+Per the Wave B review, these are LakeSpace control tables only. Out of scope and
 staying in StarRocks:
 
 - the per-source journal (`__nova_stream_changes_*`) and lineage

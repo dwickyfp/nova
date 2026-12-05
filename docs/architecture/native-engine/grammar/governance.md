@@ -22,7 +22,7 @@ user_action ::= SET property+ | UNSET list(property_key)
               | RESET PASSWORD                       -- issues a one-time credential flow
 ```
 
-- Passwords are never written in SQL text. `RESET PASSWORD` starts Nova's
+- Passwords are never written in SQL text. `RESET PASSWORD` starts LakeSpace's
   credential-entry flow and returns no secret.
 - `DEFAULT_ROLE` is the role a new session starts with. A session with no
   valid default role fails closed.
@@ -60,7 +60,7 @@ show_grants  ::= SHOW GRANTS ( ON grant_target | TO ROLE role_name | TO USER use
 - `ALL ... IN` and `FUTURE ... IN` compile to one Ranger policy with a
   wildcard resource. Both therefore cover existing **and** future objects in
   the scope. The documentation states this difference from per-object grants.
-- `GRANT` and `REVOKE` change Ranger policies through Nova's access control
+- `GRANT` and `REVOKE` change Ranger policies through LakeSpace's access control
   service; the result reports the Ranger policy revision.
 - There is no `USE SECONDARY ROLES`; privileges never combine across roles in
   one statement.
@@ -106,7 +106,7 @@ detach_row_access ::= ALTER TABLE object_name DROP ROW ACCESS POLICY object_name
 ```
 
 Decision Q5: a policy body is one top-level `CASE` whose branches test only
-`CURRENT_ROLE()`. Nova compiles it to Ranger and evaluates nothing itself.
+`CURRENT_ROLE()`. LakeSpace compiles it to Ranger and evaluates nothing itself.
 
 - Each `WHEN` branch becomes one Ranger row-filter item for the named roles,
   with `filterExpr` set to the branch expression rewritten over the attached
@@ -141,7 +141,7 @@ Decision Q5: a policy body is one top-level `CASE` whose branches test only
     `COMMENT`, setting or unsetting the masking policy) are not affected.
   - A time-travel read (`AT` or `BEFORE`) of a snapshot that predates an
     attached column is refused with `LAKESPACE_PERMISSION_DENIED`.
-  - The Nova policy engine records each attached column with its Iceberg
+  - The LakeSpace policy engine records each attached column with its Iceberg
     field ID. If another writer changes the table so that the name no longer
     holds that column, reads of the table fail with
     `LAKESPACE_PERMISSION_DENIED`. A table without field IDs is matched by name.

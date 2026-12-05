@@ -1,6 +1,6 @@
 # Assistant, Studio and Notebook repository boundaries
 
-The repository calls classified here address Nova metadata only. This review
+The repository calls classified here address LakeSpace metadata only. This review
 does not certify each route, delegation or runtime, and does not close WP00.
 
 ## Studio configuration and artifacts

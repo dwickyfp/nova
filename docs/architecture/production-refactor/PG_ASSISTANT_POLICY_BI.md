@@ -27,9 +27,9 @@ owner/idempotency scope. Terminal outcomes remain immutable, and role/version
 changes refuse continuation. Reads of author roles have no process-local cache,
 so revocation is reflected on the next identity check.
 
-PG holds Nova's own configuration and journals. Ranger and the patched
+PG holds LakeSpace's own configuration and journals. Ranger and the patched
 StarRocks FE remain the authority for user data: a projection, policy state or
-data-scope row records what Nova asked them to do and never grants access.
+data-scope row records what LakeSpace asked them to do and never grants access.
 
 ## Access
 
