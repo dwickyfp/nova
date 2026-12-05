@@ -755,7 +755,7 @@ jobs:
           docker ps --format '{{.Names}}'
           docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" up -d --wait
 
-      - name: Sign in on the Nova engine (user store and gateway)
+      - name: Sign in and start the app on the Nova engine without StarRocks
         id: sign-in-e2e
         working-directory: backend
         env:
@@ -764,7 +764,9 @@ jobs:
         run: |
           NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
           export NOVA_TEST_METADATA_ADMIN_DSN NOVA_TEST_METADATA_DISPOSABLE=acknowledged
-          uv run pytest tests/integration/test_nova_sign_in_e2e.py -m "gateway and metadata_pg" -v -rs
+          uv run pytest tests/integration/test_nova_sign_in_e2e.py \
+            tests/integration/test_nova_app_without_starrocks.py \
+            -m "gateway and metadata_pg" -v -rs
 
       # The runner's mysql 8 client and a pinned Connector/J sign in to the
       # proxy over TLS against the same user store and gateway.

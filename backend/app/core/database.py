@@ -73,9 +73,15 @@ class StarRocksConnectionFactory:
 
     def __init__(self):
         self._system_pool: asyncmy.Pool | None = None
+        self._opening: asyncio.Lock | None = None
 
     async def init_system_pool(self) -> None:
-        """Create the system connection pool. Call once at startup."""
+        """Create the system connection pool.
+
+        StarRocks' lifecycle calls it at startup. Under ``NOVA_ENGINE=nova``
+        nothing does: the first ``system_conn`` opens it, so a process
+        starts without StarRocks and only a StarRocks surface needs it.
+        """
         self._system_pool = await asyncmy.create_pool(
             host=settings.STARROCKS_HOST,
             port=settings.STARROCKS_FE_MYSQL_PORT,
@@ -87,6 +93,17 @@ class StarRocksConnectionFactory:
             connect_timeout=10,
             init_command=_timezone_init_command(),
         )
+
+    async def _open_on_first_use(self) -> asyncmy.Pool:
+        """Open the pool once for concurrent first users; a failed open
+        fails this use and the next use tries again."""
+        if self._opening is None:
+            self._opening = asyncio.Lock()
+        async with self._opening:
+            if self._system_pool is None:
+                await self.init_system_pool()
+        assert self._system_pool is not None
+        return self._system_pool
 
     async def close_system_pool(self) -> None:
         """Close the system pool. Call at shutdown."""
@@ -119,9 +136,7 @@ class StarRocksConnectionFactory:
                     await cur.execute("SHOW DATABASES")
         """
         record_metadata_borrow()
-        if not self._system_pool:
-            raise RuntimeError("System pool not initialized. Call init_system_pool() first.")
-        pool = self._system_pool
+        pool = self._system_pool or await self._open_on_first_use()
         discarded = False
         try:
             async with pool.acquire() as conn:

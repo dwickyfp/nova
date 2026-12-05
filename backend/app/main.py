@@ -179,9 +179,8 @@ async def lifespan(app: FastAPI):
 async def _serve(app: FastAPI, role: str, service: str):
     """Everything the API process runs once its metadata pool is installed."""
     await current_engine().admin("engine_lifecycle").start()
-    from app.sql_frontend.capabilities.starrocks import resolve_engine_capabilities
-
-    await resolve_engine_capabilities()
+    # StarRocks detects its version and mode; Nova answers without StarRocks.
+    await current_engine().capabilities()
     # StarRocks: align the engine's global time_zone with Nova's session pin
     # (advisory; the per-session init_command is the guarantee). Nova: the
     # gateway must accept the configured zone, which each session takes.

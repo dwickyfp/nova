@@ -4,6 +4,8 @@ The stand-in answers lakespace-gateway's ``Ready`` action as the gateway does
 (engine/crates/lakespace-gateway/src/flight.rs): no session, ``Unavailable`` until
 it serves, the canonical name of a known time zone, ``InvalidArgument`` for an
 unknown one. StarRocks stays the default engine and its lifecycle is unchanged.
+Nova's lifecycle needs no StarRocks: it neither starts nor asks the StarRocks
+administration.
 """
 
 from __future__ import annotations
@@ -150,9 +152,9 @@ async def test_start_fails_closed_while_the_gateway_is_not_ready(
     engine, system = _engine(client)
     with pytest.raises(GatewayNotReady, match="is not ready: .*policy store unreachable"):
         await engine.admin("engine_lifecycle").start()
-    # It asked more than once within the bound, then closed the system pool.
+    # It asked more than once within the bound, and never touched StarRocks.
     assert len(server.ready_asked) > 1
-    assert system.admins["engine_lifecycle"].calls == ["start", "stop"]
+    assert system.admins["engine_lifecycle"].calls == []
 
 
 async def test_start_waits_for_the_gateway_and_checks_the_configured_zone(
@@ -170,7 +172,7 @@ async def test_start_waits_for_the_gateway_and_checks_the_configured_zone(
     engine, system = _engine(client)
     await engine.admin("engine_lifecycle").start()
     assert server.ready_asked[-1] == "Asia/Jakarta"
-    assert system.admins["engine_lifecycle"].calls == ["start"]
+    assert system.admins["engine_lifecycle"].calls == []
 
 
 async def test_start_refuses_a_zone_the_gateway_does_not_know_without_waiting(
@@ -184,7 +186,7 @@ async def test_start_refuses_a_zone_the_gateway_does_not_know_without_waiting(
         await engine.admin("engine_lifecycle").start()
     assert not refused.value.waiting
     assert server.ready_asked == ["Mars/Olympus"]
-    assert system.admins["engine_lifecycle"].calls == ["start", "stop"]
+    assert system.admins["engine_lifecycle"].calls == []
 
 
 async def test_the_time_zone_check_asks_the_gateway_not_the_frontend(
@@ -200,13 +202,26 @@ async def test_the_time_zone_check_asks_the_gateway_not_the_frontend(
         await engine.admin("engine_lifecycle").apply_global_time_zone()
 
 
-async def test_readiness_fails_while_the_gateway_does_not_serve(server, client) -> None:
+async def test_readiness_is_the_gateways_alone(server, client) -> None:
+    from app.core.exceptions import StarRocksError
+
     engine, system = _engine(client)
-    assert await engine.admin("engine_lifecycle").execute("SELECT 1") == {"rows": [[1]]}
+    lifecycle = engine.admin("engine_lifecycle")
+    assert (await lifecycle.execute("select  1"))["rows"] == [[1]]
     server.not_ready = "draining"
     with pytest.raises(GatewayNotReady):
-        await engine.admin("engine_lifecycle").execute("SELECT 1")
-    assert system.admins["engine_lifecycle"].calls == ["execute SELECT 1"]
+        await lifecycle.execute("SELECT 1")
+    # Lifecycle administration runs nothing else, and never on StarRocks.
+    for sql, params in (("SHOW DATABASES", None), ("SELECT 1", [1])):
+        with pytest.raises(StarRocksError):
+            await lifecycle.execute(sql, params)
+    assert system.admins["engine_lifecycle"].calls == []
+
+
+async def test_stop_closes_the_starrocks_pool_a_surface_opened(client) -> None:
+    engine, system = _engine(client)
+    await engine.admin("engine_lifecycle").stop()
+    assert system.admins["engine_lifecycle"].calls == ["stop"]
 
 
 async def test_the_api_does_not_start_while_the_gateway_is_not_ready(
@@ -215,7 +230,6 @@ async def test_the_api_does_not_start_while_the_gateway_is_not_ready(
     from fastapi import FastAPI
 
     from app import main
-    from app.sql_frontend.capabilities import starrocks as capabilities
 
     server.not_ready = "not listening yet"
     engine, system = _engine(client)
@@ -228,7 +242,7 @@ async def test_the_api_does_not_start_while_the_gateway_is_not_ready(
         later.append("session store")
 
     monkeypatch.setattr(main, "current_engine", lambda: engine)
-    monkeypatch.setattr(capabilities, "resolve_engine_capabilities", resolve)
+    monkeypatch.setattr(engine, "capabilities", resolve)
     monkeypatch.setattr(main.session_store, "init", init)
 
     @asynccontextmanager
@@ -241,7 +255,7 @@ async def test_the_api_does_not_start_while_the_gateway_is_not_ready(
         async with serving():
             pass
     assert later == []
-    assert system.admins["engine_lifecycle"].calls == ["start", "stop"]
+    assert system.admins["engine_lifecycle"].calls == []
 
 
 # ── the session time zone ─────────────────────────────────────────────
