@@ -80,3 +80,6 @@ functions behave a little differently:
   past a limit stops with an error; filter the rows first, or ask an
   administrator about the limits.
 - A row whose text is empty (`NULL`) is not sent, and its result is empty.
+- You can't use these functions inside a function you create with
+  `CREATE FUNCTION`. Call them in the query itself; creating such a function
+  fails with an error that says so.
