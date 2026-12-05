@@ -42,13 +42,22 @@ pub fn marker<'a>(keys: impl IntoIterator<Item = &'a String>) -> (String, String
 
 /// The load history of the main branch of `metadata`.
 pub fn history(metadata: &TableMetadata) -> LoadHistory {
+    history_at(
+        metadata,
+        metadata
+            .snapshot_for_ref(MAIN_BRANCH)
+            .map(|s| s.snapshot_id()),
+    )
+}
+
+/// The load history of `snapshot` and its ancestors; empty and complete
+/// for `None` (a table without snapshots).
+pub fn history_at(metadata: &TableMetadata, snapshot: Option<i64>) -> LoadHistory {
     let mut h = LoadHistory {
         complete: true,
         ..Default::default()
     };
-    let mut next = metadata
-        .snapshot_for_ref(MAIN_BRANCH)
-        .map(|s| s.snapshot_id());
+    let mut next = snapshot;
     while let Some(id) = next {
         let Some(snapshot) = metadata.snapshot_by_id(id) else {
             // The ancestry goes on past a snapshot that has expired.
@@ -150,6 +159,13 @@ mod tests {
             h.loaded,
             ["a", "b", "c"].map(String::from).into_iter().collect()
         );
+        // An earlier snapshot's history holds only what was loaded up to it.
+        let at = history_at(&md, Some(2));
+        assert_eq!(
+            at.loaded,
+            ["a", "b"].map(String::from).into_iter().collect()
+        );
+        assert!(at.complete);
         assert!(h.complete);
         assert_eq!(h.since, Some(1_000));
         let (key, value) = marker(&h.loaded);
