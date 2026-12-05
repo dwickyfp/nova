@@ -170,20 +170,6 @@ pub fn map_table(table: &SourceTable) -> Mapping {
             comment: None,
             default: None,
         };
-        // A VARIANT column waits for the VARIANT write path (NSQL-TYPE-009,
-        // Lane B): neither the gateway nor `load` writes one yet. The table
-        // is held, never loaded or verified without it.
-        if holds_variant(&column.data_type) {
-            m.decisions.push(Finding::column(
-                &c.name,
-                VARIANT_WRITE_PENDING,
-                format!(
-                    "JSON maps to {}; the table waits for the VARIANT write path (NSQL-TYPE-009)",
-                    column.data_type
-                ),
-            ));
-            continue;
-        }
         // The gateway decides what it creates.
         if let Err(e) =
             lakespace_gateway::iceberg_source::iceberg_schema(std::slice::from_ref(&column))
@@ -252,19 +238,8 @@ fn at(path: &[String]) -> String {
     }
 }
 
-/// The code of a column whose mapping holds a VARIANT, until the VARIANT
-/// write path exists. Not acceptable: the table stays until then.
-pub const VARIANT_WRITE_PENDING: &str = "variant_write_pending";
-
-fn holds_variant(t: &LakeSpaceType) -> bool {
-    match t {
-        LakeSpaceType::Variant => true,
-        LakeSpaceType::Array(e) => holds_variant(e),
-        LakeSpaceType::Map(k, v) => holds_variant(k) || holds_variant(v),
-        LakeSpaceType::Struct(fields) => fields.iter().any(|f| holds_variant(&f.data_type)),
-        _ => false,
-    }
-}
+/// The info code of a `JSON` column, stored as `VARIANT`.
+pub const JSON_AS_VARIANT: &str = "json_as_variant";
 
 /// Records a decision for a type without an exact mapping.
 fn decide(
@@ -371,8 +346,20 @@ fn lakespace_type(
         }
         SourceType::Date => LakeSpaceType::Date,
         SourceType::Datetime => LakeSpaceType::Timestamp { nanos: false },
-        // Owner decision (2026-12-05): JSON moves to VARIANT.
-        SourceType::Json => LakeSpaceType::Variant,
+        // Owner decision (2026-12-05): JSON moves to VARIANT. The load and
+        // verify read each document and refuse one that does not convert
+        // exactly (`digest::json_exact`).
+        SourceType::Json => {
+            m.info.push(Finding::column(
+                column,
+                JSON_AS_VARIANT,
+                format!(
+                    "JSON{} is stored as VARIANT; a document whose numbers would not keep their value, or that repeats a key, is refused as inexact_value",
+                    at(path)
+                ),
+            ));
+            LakeSpaceType::Variant
+        }
         SourceType::Hll | SourceType::Bitmap | SourceType::Percentile => {
             return decide(
                 m,
