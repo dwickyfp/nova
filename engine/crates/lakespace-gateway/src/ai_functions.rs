@@ -103,7 +103,7 @@ fn failed(code: ErrorCode, message: String) -> LakeSpaceError {
 
 #[async_trait]
 impl AiProvider for AppAiProvider {
-    async fn invoke(&self, request: AiRequest) -> lakespace_sql::Result<AiAnswer> {
+    async fn invoke(&self, request: AiRequest) -> Result<AiAnswer, LakeSpaceError> {
         let name = request.function.sql_name();
         let body = Body {
             user: &request.caller.user,
