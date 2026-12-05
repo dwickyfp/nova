@@ -607,10 +607,7 @@ impl LakeSpaceSession {
             if !self.may_use_function(&function).await? {
                 continue;
             }
-            // Boxed as a trait object: planning a body resolves the
-            // functions it calls, so the future is recursive.
-            let planning: Planned<'_> = Box::pin(self.plan_function(&function));
-            let udf = planning.await?;
+            let udf = self.plan_function(&function).await?;
             let registered = qualified(&function.name);
             self.ctx.register_udf(super::function_calls::user_function(
                 registered.clone(),
@@ -638,149 +635,153 @@ impl LakeSpaceSession {
 
     /// Plans `function`'s body under the active role: one expression of
     /// its arguments, cast to its return type.
-    async fn plan_function(&self, function: &FunctionInfo) -> Result<ScalarUDF> {
-        let registered = qualified(&function.name);
-        {
-            let mut stack = self.function_stack.lock().map_err(|_| {
-                LakeSpaceError::new(ErrorCode::Internal, "the function planner is unavailable")
-            })?;
-            if stack.contains(&registered) {
-                return Err(LakeSpaceError::new(
-                    ErrorCode::FeatureUnsupported,
-                    format!("function {} calls itself", function.name),
-                )
-                .with_hint("a function may not call itself, directly or through another"));
+    fn plan_function<'a>(&'a self, function: &'a FunctionInfo) -> Planned<'a> {
+        // Boxed as a trait object with a declared `Send`: planning a body
+        // resolves the functions it calls, so the future is recursive.
+        Box::pin(async move {
+            let registered = qualified(&function.name);
+            {
+                let mut stack = self.function_stack.lock().map_err(|_| {
+                    LakeSpaceError::new(ErrorCode::Internal, "the function planner is unavailable")
+                })?;
+                if stack.contains(&registered) {
+                    return Err(LakeSpaceError::new(
+                        ErrorCode::FeatureUnsupported,
+                        format!("function {} calls itself", function.name),
+                    )
+                    .with_hint("a function may not call itself, directly or through another"));
+                }
+                if stack.len() >= MAX_DEPTH {
+                    return Err(LakeSpaceError::new(
+                        ErrorCode::FeatureUnsupported,
+                        format!("functions call each other more than {MAX_DEPTH} deep"),
+                    ));
+                }
+                stack.push(registered.clone());
             }
-            if stack.len() >= MAX_DEPTH {
-                return Err(LakeSpaceError::new(
-                    ErrorCode::FeatureUnsupported,
-                    format!("functions call each other more than {MAX_DEPTH} deep"),
+            let _planning = Planning(&self.function_stack);
+            let args: Vec<String> = function
+                .params
+                .iter()
+                .map(|p| format!("CAST(NULL AS {}) AS {}", p.data_type, quoted(&p.name)))
+                .collect();
+            let args = if args.is_empty() {
+                "SELECT 1 AS lakespace_none".to_owned()
+            } else {
+                format!("SELECT {}", args.join(", "))
+            };
+            let returns = &function.returns;
+            let parser = LakeSpaceParser::new();
+            let written = format!(
+                "SELECT CAST((\n{}\n) AS {returns}) FROM ({args}) AS {ARGS}",
+                function.body
+            );
+            let mut stmt = parser
+                .parse_one(&written)
+                .map_err(|e| invalid_body(e.message))?;
+            let template = parser.parse_one(&format!(
+                "SELECT CAST((NULL) AS {returns}) FROM ({args}) AS {ARGS}"
+            ))?;
+            // Everything but the body must be the template: a body that closes
+            // the expression and adds a clause of its own is refused.
+            let body = {
+                let Statement::Query(query) = &mut stmt.statement else {
+                    return Err(invalid_body("it is not an expression"));
+                };
+                let SetExpr::Select(select) = query.body.as_mut() else {
+                    return Err(invalid_body("it is not an expression"));
+                };
+                let [SelectItem::UnnamedExpr(Expr::Cast { expr, .. })] =
+                    select.projection.as_mut_slice()
+                else {
+                    return Err(invalid_body("it is more than one expression"));
+                };
+                let Expr::Nested(inner) = expr.as_mut() else {
+                    return Err(invalid_body("it is not an expression"));
+                };
+                std::mem::replace(inner.as_mut(), Expr::value(sqlparser::ast::Value::Null))
+            };
+            if stmt.to_sql() != template.to_sql() {
+                return Err(invalid_body("it reads more than its arguments"));
+            }
+            if has_subquery(&body) {
+                return Err(invalid_body("it has a subquery"));
+            }
+            // Put the body back and plan it as a query of the arguments.
+            if let Statement::Query(query) = &mut stmt.statement
+                && let SetExpr::Select(select) = query.body.as_mut()
+                && let [SelectItem::UnnamedExpr(Expr::Cast { expr, .. })] =
+                    select.projection.as_mut_slice()
+                && let Expr::Nested(inner) = expr.as_mut()
+            {
+                *inner.as_mut() = body;
+            }
+            validate(&stmt, &ValidationContext::default()).map_err(|e| invalid_body(e.message))?;
+            let Statement::Query(query) = &stmt.statement else {
+                return Err(invalid_body("it is not an expression"));
+            };
+            let plan = self.plan_lowered(&stmt, query.as_ref().clone()).await?;
+            let state = self.ctx.state();
+            let plan = state
+                .analyzer()
+                .execute_and_check(plan, state.config_options(), |_, _| {})
+                .map_err(engine_error)?;
+            let LogicalPlan::Projection(projection) = &plan else {
+                return Err(invalid_body("it is not an expression"));
+            };
+            let (Some(expr), true) = (
+                projection.expr.first(),
+                projection.expr.len() == 1
+                    && matches!(projection.input.as_ref(), LogicalPlan::SubqueryAlias(_)),
+            ) else {
+                return Err(invalid_body(
+                    "it aggregates or reads more than its arguments",
                 ));
-            }
-            stack.push(registered.clone());
-        }
-        let _planning = Planning(&self.function_stack);
-        let args: Vec<String> = function
-            .params
-            .iter()
-            .map(|p| format!("CAST(NULL AS {}) AS {}", p.data_type, quoted(&p.name)))
-            .collect();
-        let args = if args.is_empty() {
-            "SELECT 1 AS lakespace_none".to_owned()
-        } else {
-            format!("SELECT {}", args.join(", "))
-        };
-        let returns = &function.returns;
-        let parser = LakeSpaceParser::new();
-        let written = format!(
-            "SELECT CAST((\n{}\n) AS {returns}) FROM ({args}) AS {ARGS}",
-            function.body
-        );
-        let mut stmt = parser
-            .parse_one(&written)
-            .map_err(|e| invalid_body(e.message))?;
-        let template = parser.parse_one(&format!(
-            "SELECT CAST((NULL) AS {returns}) FROM ({args}) AS {ARGS}"
-        ))?;
-        // Everything but the body must be the template: a body that closes
-        // the expression and adds a clause of its own is refused.
-        let body = {
-            let Statement::Query(query) = &mut stmt.statement else {
-                return Err(invalid_body("it is not an expression"));
             };
-            let SetExpr::Select(select) = query.body.as_mut() else {
-                return Err(invalid_body("it is not an expression"));
+            // The body reads the arguments by position; with none, it reads
+            // nothing of the one-row relation it was planned over.
+            let input: SchemaRef = if function.params.is_empty() {
+                Arc::new(Schema::empty())
+            } else {
+                Arc::new(projection.input.schema().as_arrow().clone())
             };
-            let [SelectItem::UnnamedExpr(Expr::Cast { expr, .. })] =
-                select.projection.as_mut_slice()
-            else {
-                return Err(invalid_body("it is more than one expression"));
+            let over = if function.params.is_empty() {
+                DFSchema::empty()
+            } else {
+                projection.input.schema().as_ref().clone()
             };
-            let Expr::Nested(inner) = expr.as_mut() else {
-                return Err(invalid_body("it is not an expression"));
-            };
-            std::mem::replace(inner.as_mut(), Expr::value(sqlparser::ast::Value::Null))
-        };
-        if stmt.to_sql() != template.to_sql() {
-            return Err(invalid_body("it reads more than its arguments"));
-        }
-        if has_subquery(&body) {
-            return Err(invalid_body("it has a subquery"));
-        }
-        // Put the body back and plan it as a query of the arguments.
-        if let Statement::Query(query) = &mut stmt.statement
-            && let SetExpr::Select(select) = query.body.as_mut()
-            && let [SelectItem::UnnamedExpr(Expr::Cast { expr, .. })] =
-                select.projection.as_mut_slice()
-            && let Expr::Nested(inner) = expr.as_mut()
-        {
-            *inner.as_mut() = body;
-        }
-        validate(&stmt, &ValidationContext::default()).map_err(|e| invalid_body(e.message))?;
-        let Statement::Query(query) = &stmt.statement else {
-            return Err(invalid_body("it is not an expression"));
-        };
-        let plan = self.plan_lowered(&stmt, query.as_ref().clone()).await?;
-        let state = self.ctx.state();
-        let plan = state
-            .analyzer()
-            .execute_and_check(plan, state.config_options(), |_, _| {})
+            let body = datafusion::physical_expr::create_physical_expr(
+                &expr.clone().unalias(),
+                &over,
+                state.execution_props(),
+                &PhysicalPlanningContext::default(),
+            )
             .map_err(engine_error)?;
-        let LogicalPlan::Projection(projection) = &plan else {
-            return Err(invalid_body("it is not an expression"));
-        };
-        let (Some(expr), true) = (
-            projection.expr.first(),
-            projection.expr.len() == 1
-                && matches!(projection.input.as_ref(), LogicalPlan::SubqueryAlias(_)),
-        ) else {
-            return Err(invalid_body(
-                "it aggregates or reads more than its arguments",
-            ));
-        };
-        // The body reads the arguments by position; with none, it reads
-        // nothing of the one-row relation it was planned over.
-        let input: SchemaRef = if function.params.is_empty() {
-            Arc::new(Schema::empty())
-        } else {
-            Arc::new(projection.input.schema().as_arrow().clone())
-        };
-        let over = if function.params.is_empty() {
-            DFSchema::empty()
-        } else {
-            projection.input.schema().as_ref().clone()
-        };
-        let body = datafusion::physical_expr::create_physical_expr(
-            &expr.clone().unalias(),
-            &over,
-            state.execution_props(),
-            &PhysicalPlanningContext::default(),
-        )
-        .map_err(engine_error)?;
-        let returns = Arc::new(
-            plan.schema().fields()[0]
-                .as_ref()
-                .clone()
-                .with_name(registered.clone()),
-        );
-        let types: Vec<DataType> = input
-            .fields()
-            .iter()
-            .map(|f| f.data_type().clone())
-            .collect();
-        let signature = if types.is_empty() {
-            Signature::nullary(Volatility::Volatile)
-        } else {
-            Signature::exact(types, Volatility::Volatile)
-        };
-        Ok(ScalarUDF::new_from_impl(SqlFunction {
-            name: registered,
-            id: function.id.clone(),
-            revision: function.revision,
-            signature,
-            input,
-            body,
-            returns,
-        }))
+            let returns = Arc::new(
+                plan.schema().fields()[0]
+                    .as_ref()
+                    .clone()
+                    .with_name(registered.clone()),
+            );
+            let types: Vec<DataType> = input
+                .fields()
+                .iter()
+                .map(|f| f.data_type().clone())
+                .collect();
+            let signature = if types.is_empty() {
+                Signature::nullary(Volatility::Volatile)
+            } else {
+                Signature::exact(types, Volatility::Volatile)
+            };
+            Ok(ScalarUDF::new_from_impl(SqlFunction {
+                name: registered,
+                id: function.id.clone(),
+                revision: function.revision,
+                signature,
+                input,
+                body,
+                returns,
+            }))
+        })
     }
 }
