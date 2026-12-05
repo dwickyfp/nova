@@ -44,7 +44,9 @@ in one JSON file, kept outside Git with the deployment's other files:
       "storage": {"s3.region": "us-east-1"},
       "ddl_credential": "<client_id>:<client_secret>",
       "maintenance_credential": "<client_id>:<client_secret>",
-      "engine_db": "host=pg dbname=nova_engine user=nova_engine password=<secret>"}}],
+      "engine_db": "host=pg dbname=nova_engine user=nova_engine password=<secret>",
+      "stage_vendor": {"sts_endpoint": "https://sts.example", "access_key_id": "lakespace_stage_vendor",
+                       "secret_key": {"file": "/run/lakespace/stage-vendor.secret"}}}}],
   "assertion_keys": {"app-2026-12": "<standard base64 Ed25519 public key>"},
   "policy_store": {"db": "host=meta dbname=nova_control user=nova_meta_maintenance password=<secret> sslmode=verify-full sslrootcert=/run/nova/meta-ca.crt",
                    "epoch": "<metadata epoch>", "reconcile_secs": 60},
@@ -216,6 +218,17 @@ in one JSON file, kept outside Git with the deployment's other files:
   the gateway process; each applies the table's maintenance policy and the
   safety floors. A database without `maintenance_credential` takes no
   maintenance.
+- Stage files (`LIST`, `REMOVE`, `COPY INTO` a table) need `stage_vendor`
+  on the database: a storage user whose own policy covers only
+  `<lake_root>/_stages/`. After a statement's `READ` or `WRITE` check on a
+  stage, the gateway calls STS `AssumeRole` at `sts_endpoint` as that user,
+  with a session policy limited to the stage's folder and that access, and
+  uses the key at `s3_endpoint` (default: the database's `s3.endpoint`).
+  `secret_key` is `{"env": NAME}` or `{"file": "/absolute/path"}`; the
+  secret is never written in this file, and an inline value is refused
+  without being repeated. `role_arn` is required by AWS STS and unused by
+  MinIO. Keys live `duration_secs` (default 900, 900 to 3600). See the
+  [stage grammar](../docs/architecture/native-engine/grammar/pipelines.md#1-stage-and-files).
 - `policy_store` (optional) is the LakeSpace policy store's object ownership
   ([POLICY_STORE.md](../docs/architecture/native-engine/POLICY_STORE.md)):
   `db` reaches the metadata database as the ownership service on the

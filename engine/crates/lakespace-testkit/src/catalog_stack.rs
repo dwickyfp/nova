@@ -81,6 +81,22 @@ impl CatalogStack {
         format!("s3://{}/warehouse", self.get("LAKE_BUCKET"))
     }
 
+    /// The lake's S3 endpoint, which also answers STS (MinIO).
+    pub fn s3_endpoint(&self) -> String {
+        self.get("LAKESPACE_CATALOG_S3_ENDPOINT")
+    }
+
+    /// The access key ID of the storage user that issues stage credentials
+    /// (`minio-init.sh`); its permissions cover the lake's `_stages/` only.
+    pub fn stage_vendor_access_key(&self) -> String {
+        self.get("LAKESPACE_STAGE_VENDOR_ACCESS_KEY")
+    }
+
+    /// That user's secret key. Never print it.
+    pub fn stage_vendor_secret(&self) -> String {
+        self.get("LAKESPACE_STAGE_VENDOR_SECRET_KEY")
+    }
+
     /// The catalog as one engine principal (`nova_planner`, ...).
     pub fn catalog_config(&self, principal: &str) -> RestCatalogConfig {
         let key = principal.to_uppercase();

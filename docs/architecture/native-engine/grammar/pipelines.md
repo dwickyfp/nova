@@ -41,12 +41,25 @@ remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
   `PATH` names folders below the stage; `.`, `..`, empty folders and storage
   addresses are `LAKESPACE_INVALID_PROPERTY`, and so is a format option of
   another `TYPE`. `SHOW` and `DESCRIBE` never return a storage location.
-- Not served yet: `LIST`, `REMOVE` and reading a stage's files need storage
-  credentials limited to the stage's folder, issued after the privilege
-  check; until then they are `LAKESPACE_FEATURE_UNSUPPORTED` after that check.
-  A stage on a `CONNECTION` is `LAKESPACE_FEATURE_UNSUPPORTED` until the engine
-  resolves a connection's secret reference. The destructive-action
-  confirmation `REMOVE` requires is the client's, as for `DELETE`.
+- Stage files (gateway): `LIST @stage[/path] [LIKE ...]` needs `READ` (or
+  ownership) and returns each file's path below the stage, size, last
+  modification and ETag, never a storage location. `REMOVE @stage[/path]
+  [LIKE ...]` needs `WRITE` and returns the number of files removed. After
+  the privilege check, the gateway issues storage credentials for that one
+  stage: STS `AssumeRole` as the database's `stage_vendor` storage user, with
+  a session policy limited to the stage's folder and to the checked access.
+  A `READ` key gets and lists files; a `WRITE` key puts, deletes and lists
+  them and cannot read them. Neither reaches another stage's folder. Keys
+  live at most `duration_secs` (900 to 3600) and are cached per stage,
+  revision and access until five minutes before they expire. The storage
+  user's own permissions cover only `<lake_root>/_stages/`, and its secret
+  is read from an environment variable or a file, never from the
+  configuration. A database without `stage_vendor` answers
+  `LAKESPACE_FEATURE_UNSUPPORTED` after the privilege check.
+- Not served yet: `SELECT` from `@stage` (NSQL-STG-001). A stage on a
+  `CONNECTION` is `LAKESPACE_FEATURE_UNSUPPORTED` until the engine resolves a
+  connection's secret reference. The destructive-action confirmation
+  `REMOVE` requires is the client's, as for `DELETE` (NSQL-STG-003).
 
 Reading files as a table (see `table_ref` in [query.md](query.md)):
 

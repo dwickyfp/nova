@@ -1,8 +1,8 @@
 //! Stage definitions through the session (grammar/pipelines.md §1): each
 //! catalog database keeps its stages in its engine object catalog. An
 //! internal stage's files live under `<lake_root>/_stages/<object id>/`,
-//! derived from the stage's ID, read and written through the database's
-//! storage profile once a stage's credentials are vended for its prefix.
+//! derived from the stage's ID, read and written with credentials issued
+//! for that folder only (`crate::stage_vending`).
 use super::*;
 use lakespace_sql::plan::stages::{NewStage, StageCatalog, StageChange, StageInfo, StageLocation};
 

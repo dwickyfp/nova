@@ -74,8 +74,9 @@ of W5.
 | R14 | Signed benchmark (M6-006) | Owner and Lane A | Signed Tracks A–D report | Needs an approved window |
 | R15 | Migration rehearsal | Lane A | Offline: `lakespace-migrate` `tests/it/rehearsal.rs` in CI (#507). On a copy: the full runbook on an export of production into a scratch catalog, with every table `VERIFIED` or decided | Offline rehearsal in review. The copy rehearsal has not been run |
 | R16 | VARIANT write path for migrated `JSON` columns | Lane B (NSQL-TYPE-009), then Lane A (`lakespace-migrate` load and verify of VARIANT) | The gateway creates and writes VARIANT columns. `lakespace-migrate` loads and verifies a `JSON` export as VARIANT, with tests, and drops the `variant_write_pending` hold | Owner decision 2026-12-05: `JSON` maps to `VARIANT`. Until this lands, `plan` holds each `JSON` table as `variant_write_pending` (#507) |
+| R17 | Stage credential vendor in production | Owner (deployment), Lane A (gateway) | The owner creates one object storage user for the gateway whose policy allows only the lake root's `_stages/` folder: get, put, delete and multipart upload on `<lake_root>/_stages/*`, and listing with that prefix. Its secret goes in a file with mode 600 next to the deployment file, and the gateway's `stage_vendor` names it with `secret_key: {"file": ...}`. The secret is never written in the configuration or in Git. Smoke: `LIST @stage` as a role with `READ`, and a role without it gets `LAKESPACE_OBJECT_NOT_FOUND` | Gateway side on the stage credential vending PR, tested on the catalog stack (MinIO STS). Production user and secret not created |
 
-R1–R13 and R16 are independent and run in parallel across lanes. R15 on a copy
+R1–R13, R16 and R17 are independent and run in parallel across lanes. R15 on a copy
 runs last, once R12 gives a target deployment.
 
 ## The window
@@ -85,7 +86,7 @@ must hold before moving on, and how to go back.
 
 | Step | Action | Runs | Gate to continue | Rollback |
 |---|---|---|---|---|
-| 1 | **Go.** Confirm R1–R16. Announce the window | Owner | Every readiness gate has evidence | Do not start |
+| 1 | **Go.** Confirm R1–R17. Announce the window | Owner | Every readiness gate has evidence | Do not start |
 | 2 | **Freeze writes.** Pause tasks, streams, routine loads and pipes. Refuse writes and DDL in the app. Reads stay open | Operator, Lane C | No write committed on StarRocks after the freeze time (audit log, task and load history) | Lift the freeze |
 | 3 | **Checkpoint.** StarRocks backup by the existing procedure. `lakespace-dr checkpoint` of the engine stack. Backup of `nova_control` | Operator, Lane A | Each backup restores into scratch and verifies (`lakespace-dr restore`) | Nothing changed yet |
 | 4 | **Users and policies.** Import users (R5) and apply the Ranger plan (R3) to the policy store, which stays inactive | Lane C | User and role-assignment counts match. `ACCOUNTADMIN` is intact. The migration report is empty or decided. Equivalence on this snapshot has no mismatch | Remove the imported rows and grants. The store governs nothing yet |

@@ -266,7 +266,9 @@ to 1105.
   (grants, row filters, masks) and TLS off loopback (`engine/README.md`,
   "Run the gateway"), for Lane C's integration tests. Iceberg tables are
   read through Polaris as one read-only principal with vended, table-scoped
-  credentials and no storage key; each query binds the current snapshot,
+  credentials and no storage key for tables (stage files use a separate
+  storage user limited to `_stages/`, whose keys the gateway issues per
+  stage and access); each query binds the current snapshot,
   and a snapshot whose columns differ from those at start fails the query.
   Tested against the catalog stack (Polaris on PostgreSQL, MinIO with STS)
   in the engine's stack gates. The Nova policy and user stores (W3) replace

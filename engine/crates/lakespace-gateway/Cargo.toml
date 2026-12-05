@@ -27,8 +27,13 @@ arrow-flight = { workspace = true }
 async-trait = { workspace = true }
 aws-lc-rs = { workspace = true }
 base64 = { workspace = true }
+form_urlencoded = { workspace = true }
 futures = { workspace = true }
+# Stage credential vending: the STS AssumeRole request and its signing.
+http = { workspace = true }
 log = { workspace = true }
+# S3 stores for stage files, holding a credential issued for one stage.
+object_store = { workspace = true, features = ["aws"] }
 prost = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

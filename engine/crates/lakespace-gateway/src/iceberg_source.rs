@@ -3,7 +3,8 @@
 //!
 //! Reads go through one read-only catalog principal per database with
 //! vended, table-scoped storage credentials (`StorageProfile::vended`); the
-//! gateway holds no storage key. Schemas and tables are resolved from the
+//! gateway holds no storage key for tables (the stage vendor's key covers
+//! only internal stages, `stage_vending`). Schemas and tables are resolved from the
 //! catalog when a statement names them, so a table created by any writer is
 //! served without a restart. A query binds the table's current snapshot
 //! when it is planned, and every node of one query reads that snapshot.
