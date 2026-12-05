@@ -45,20 +45,32 @@ OTHER_SEED = bytes(range(32, 64))
 NOW = 1_800_000_600
 #: Recent enough that an assertion issued before it has not yet expired.
 GATEWAY_STARTED_AT = NOW - 30
-CLAIMS = {"iss", "aud", "sub", "kind", "role", "scv", "sid", "iat", "exp", "jti", "purpose"}
+CLAIMS = {
+    "iss", "aud", "sub", "kind", "role", "scv", "sid", "iat", "exp", "jti", "purpose", "act",
+}
 ROLE_GRANTS = {
     "alice": ["ANALYST"],
-    "nova_task_worker": ["TASK_ROLE"],
+    "bob": ["ANALYST"],
+    "carol": ["ANALYST"],
+    "task_worker": ["TASK_ROLE"],
+    "other_worker": ["TASK_ROLE"],
     "nova_stream_writer": ["STREAM_WRITER"],
 }
 USERS = {
     "alice": {"enabled": True, "kind": "user"},
     "bob": {"enabled": False, "kind": "user"},
-    "nova_task_worker": {
+    "carol": {"enabled": True, "kind": "user"},
+    "task_worker": {
+        "enabled": True, "kind": "service", "purposes": ["task_worker_impersonation"],
+    },
+    "other_worker": {
         "enabled": True, "kind": "service", "purposes": ["task_worker_impersonation"],
     },
     "nova_stream_writer": {"enabled": True, "kind": "service", "purposes": ["stream_writer"]},
 }
+#: Role -> the users it may act as (``GRANT IMPERSONATE ON USER u TO ROLE r``).
+IMPERSONATION_GRANTS = {"TASK_ROLE": ["alice", "bob", "nova_stream_writer"]}
+ACT = {"sub": "alice", "role": "ANALYST", "task": "task-7"}
 
 
 def _key(seed: bytes = TEST_SEED, kid: str = "test-2026-11") -> AssertionKey:
@@ -91,10 +103,17 @@ def build_vectors() -> dict:
         session="session-1", now=NOW, jti=_jti(1),
     )
     ok_service = sign_assertion(
-        key, principal="nova_task_worker", role="TASK_ROLE", security_context_version=1,
+        key, principal="task_worker", role="TASK_ROLE", security_context_version=1,
         session="task:run-7", kind="service", purpose="task_worker_impersonation",
-        now=NOW, jti=_jti(2),
+        act=ACT, now=NOW, jti=_jti(2),
     )
+    worker = {"sub": "task_worker", "kind": "service", "role": "TASK_ROLE",
+              "purpose": "task_worker_impersonation", "sid": "task:run-7"}
+
+    def acting(n: int, **overrides):
+        claims = _claims(**{**worker, "act": ACT, "jti": _jti(n), **overrides})
+        return sign_jws(key, _header(), claims)
+
     raw = lambda header, claims: sign_jws(key, header, claims)  # noqa: E731
     cases = [
         ("valid_user", ok_user, "ok", None),
@@ -130,15 +149,41 @@ def build_vectors() -> dict:
         ("role_case_differs", raw(_header(), _claims(role="analyst", jti=_jti(17))),
          "refused", "role_not_granted"),
         ("service_without_purpose",
-         raw(_header(), _claims(sub="nova_task_worker", kind="service", role="TASK_ROLE",
+         raw(_header(), _claims(sub="task_worker", kind="service", role="TASK_ROLE",
                                 jti=_jti(18))),
          "refused", "bad_purpose"),
         ("service_wrong_purpose",
-         raw(_header(), _claims(sub="nova_task_worker", kind="service", role="TASK_ROLE",
+         raw(_header(), _claims(sub="task_worker", kind="service", role="TASK_ROLE",
                                 purpose="stream_writer", jti=_jti(19))),
          "refused", "bad_purpose"),
         ("user_with_purpose",
          raw(_header(), _claims(purpose="stream_writer", jti=_jti(20))), "refused", "bad_claims"),
+        # A task worker acting as the task's owner (IDENTITY_ASSERTION.md).
+        ("impersonation_replayed", ok_service, "refused", "replayed"),
+        ("impersonation_without_act", acting(21, act=None), "refused", "bad_claims"),
+        ("act_without_impersonation",
+         acting(22, sub="nova_stream_writer", role="STREAM_WRITER", purpose="stream_writer"),
+         "refused", "bad_claims"),
+        ("act_on_a_user_assertion", raw(_header(), _claims(act=ACT, jti=_jti(23))),
+         "refused", "bad_claims"),
+        ("act_without_task", acting(24, act={"sub": "alice", "role": "ANALYST"}),
+         "refused", "bad_claims"),
+        ("act_with_empty_owner", acting(25, act={**ACT, "sub": ""}), "refused", "bad_claims"),
+        ("impersonation_by_another_service", acting(26, sub="other_worker"),
+         "refused", "bad_purpose"),
+        ("impersonation_of_a_disabled_owner", acting(27, act={**ACT, "sub": "bob"}),
+         "refused", "owner_unavailable"),
+        ("impersonation_of_an_unknown_owner", acting(28, act={**ACT, "sub": "mallory"}),
+         "refused", "owner_unavailable"),
+        ("impersonation_of_a_service",
+         acting(29, act={**ACT, "sub": "nova_stream_writer", "role": "STREAM_WRITER"}),
+         "refused", "owner_unavailable"),
+        ("impersonation_not_granted", acting(30, act={**ACT, "sub": "carol"}),
+         "refused", "impersonation_not_granted"),
+        ("impersonation_role_the_owner_lacks", acting(31, act={**ACT, "role": "ACCOUNTADMIN"}),
+         "refused", "role_not_granted"),
+        ("impersonation_with_a_role_the_service_lacks",
+         acting(32, role="ANALYST"), "refused", "role_not_granted"),
     ]
     public = key.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     return {
@@ -152,6 +197,7 @@ def build_vectors() -> dict:
         "verify_at": NOW,
         "users": USERS,
         "role_grants": ROLE_GRANTS,
+        "impersonation_grants": IMPERSONATION_GRANTS,
         "cases": [
             {"name": name, "token": token, "expect": expect, "reason": reason}
             for name, token, expect, reason in cases
@@ -182,12 +228,21 @@ def reference_verify(token: str, vectors: dict, used: set[str]) -> str | None:
     except InvalidSignature:
         return "bad_signature"
     claims = _decode(body)
-    required = CLAIMS - {"purpose"}
+    required = CLAIMS - {"purpose", "act"}
     if not required <= set(claims) or not set(claims) <= CLAIMS:
         return "bad_claims"
     if claims["iss"] != ISSUER or claims["aud"] != AUDIENCE or not claims["role"]:
         return "bad_claims"
     if claims["kind"] == "user" and "purpose" in claims:
+        return "bad_claims"
+    acting = claims.get("purpose") == "task_worker_impersonation"
+    if acting != ("act" in claims):
+        return "bad_claims"
+    act = claims.get("act")
+    if act is not None and (
+        not isinstance(act, dict) or set(act) != {"sub", "role", "task"}
+        or not all(isinstance(value, str) and value for value in act.values())
+    ):
         return "bad_claims"
     now, skew = vectors["verify_at"], 5
     if claims["exp"] - claims["iat"] > MAX_LIFETIME_SECONDS:
@@ -206,7 +261,18 @@ def reference_verify(token: str, vectors: dict, used: set[str]) -> str | None:
         return "unknown_principal"
     if claims["kind"] == "service" and claims.get("purpose") not in user.get("purposes", []):
         return "bad_purpose"
+    if act is not None and claims["sub"] != "task_worker":
+        return "bad_purpose"
     if claims["role"] not in vectors["role_grants"].get(claims["sub"], []):  # exact match
+        return "role_not_granted"
+    if act is None:
+        return None
+    owner = vectors["users"].get(act["sub"])
+    if owner is None or not owner["enabled"] or owner["kind"] != "user":
+        return "owner_unavailable"
+    if act["sub"] not in vectors["impersonation_grants"].get(claims["role"], []):
+        return "impersonation_not_granted"
+    if act["role"] not in vectors["role_grants"].get(act["sub"], []):
         return "role_not_granted"
     return None
 
@@ -233,7 +299,7 @@ def test_a_signed_assertion_carries_exactly_the_contract_claims() -> None:
     head, body, _ = token.split(".")
     assert _decode(head) == {"alg": "EdDSA", "typ": TYPE, "kid": "test-2026-11"}
     claims = _decode(body)
-    assert set(claims) == CLAIMS - {"purpose"}
+    assert set(claims) == CLAIMS - {"purpose", "act"}
     assert claims["exp"] - claims["iat"] == MAX_LIFETIME_SECONDS
     assert len(base64.urlsafe_b64decode(claims["jti"] + "==")) == 16
     second = sign_assertion(
@@ -255,6 +321,17 @@ def test_a_signed_assertion_carries_exactly_the_contract_claims() -> None:
         {"kind": "service"},  # no purpose
         {"kind": "service", "purpose": "export"},  # not a configured purpose
         {"purpose": "stream_writer"},  # a user never names one
+        # Acting as a task's owner: only the task worker, always with act.
+        {"kind": "service", "principal": "task_worker", "purpose": "task_worker_impersonation"},
+        {"kind": "service", "principal": "other_worker", "purpose": "task_worker_impersonation",
+         "act": {"sub": "alice", "role": "ANALYST", "task": "t"}},
+        {"kind": "service", "principal": "task_worker", "purpose": "task_worker_impersonation",
+         "act": {"sub": "alice", "role": "ANALYST"}},
+        {"kind": "service", "principal": "task_worker", "purpose": "task_worker_impersonation",
+         "act": {"sub": "alice", "role": "", "task": "t"}},
+        {"kind": "service", "principal": "task_worker", "purpose": "stream_writer",
+         "act": {"sub": "alice", "role": "ANALYST", "task": "t"}},
+        {"act": {"sub": "alice", "role": "ANALYST", "task": "t"}},
         {"kind": "admin"},
         {"lifetime_seconds": 61},
         {"lifetime_seconds": 0},

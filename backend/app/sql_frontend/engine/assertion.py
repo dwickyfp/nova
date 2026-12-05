@@ -33,6 +33,10 @@ AUDIENCE = "lakespace-gateway"
 TYPE = "lakespace-assertion+jwt"
 #: The gateway refuses a longer lifetime.
 MAX_LIFETIME_SECONDS = 60
+#: The purpose under which a service acts as a task's owner.
+TASK_WORKER_IMPERSONATION = "task_worker_impersonation"
+#: The only service principal the gateway lets act as a task's owner.
+TASK_WORKER = "task_worker"
 
 Kind = Literal["user", "service"]
 
@@ -132,6 +136,7 @@ def sign_assertion(
     session: str,
     kind: Kind = "user",
     purpose: str | None = None,
+    act: dict[str, str] | None = None,
     lifetime_seconds: int = MAX_LIFETIME_SECONDS,
     now: int | None = None,
     jti: str | None = None,
@@ -142,6 +147,11 @@ def sign_assertion(
     so a bad identity is never put on the wire: an empty principal, role or
     session, a security context version below 1, a service principal without
     a known purpose, a user with one, or a lifetime over 60 seconds.
+
+    ``act`` is the task owner the task worker acts as: exactly ``sub``,
+    ``role`` and ``task``, each non-empty. It is signed only by the
+    ``task_worker`` service for ``task_worker_impersonation``, and that
+    purpose always carries it.
     """
     if not key.kid:
         raise AssertionRefused("the signing key has no kid")
@@ -157,6 +167,15 @@ def sign_assertion(
             raise AssertionRefused("only a service assertion names a purpose")
     else:
         raise AssertionRefused("kind is user or service")
+    if (purpose == TASK_WORKER_IMPERSONATION) != (act is not None):
+        raise AssertionRefused("task_worker_impersonation and act go together")
+    if act is not None:
+        if principal != TASK_WORKER:
+            raise AssertionRefused("only the task worker acts as a task's owner")
+        if set(act) != {"sub", "role", "task"} or not all(
+            isinstance(value, str) and value for value in act.values()
+        ):
+            raise AssertionRefused("act names the owner, its role and the task")
     if type(lifetime_seconds) is not int or not 1 <= lifetime_seconds <= MAX_LIFETIME_SECONDS:
         raise AssertionRefused("an assertion lives at most 60 seconds")
 
@@ -175,6 +194,8 @@ def sign_assertion(
     }
     if purpose is not None:
         claims["purpose"] = purpose
+    if act is not None:
+        claims["act"] = {"sub": act["sub"], "role": act["role"], "task": act["task"]}
     return sign_jws(key, {"alg": "EdDSA", "typ": TYPE, "kid": key.kid}, claims)
 
 

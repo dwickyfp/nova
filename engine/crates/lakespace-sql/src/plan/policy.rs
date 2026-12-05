@@ -181,6 +181,9 @@ pub enum Privilege {
     Write,
     /// Create a stage, on a schema.
     CreateStage,
+    /// Act as a user: the task worker runs a task as its owner
+    /// (IDENTITY_ASSERTION.md). Held only by an explicit grant on the user.
+    Impersonate,
 }
 
 impl Privilege {
@@ -204,6 +207,7 @@ impl Privilege {
             Privilege::Read => "READ",
             Privilege::Write => "WRITE",
             Privilege::CreateStage => "CREATE STAGE",
+            Privilege::Impersonate => "IMPERSONATE",
         }
     }
 }
@@ -228,6 +232,8 @@ pub enum Securable {
     Connection(String),
     /// A stage by its full name.
     Stage(TableReference),
+    /// A user, by name, for `IMPERSONATE`.
+    User(String),
 }
 
 impl std::fmt::Display for Securable {
@@ -240,6 +246,7 @@ impl std::fmt::Display for Securable {
             Securable::Task(t) => write!(f, "task {t}"),
             Securable::Account => write!(f, "the account"),
             Securable::Connection(c) => write!(f, "connection {c}"),
+            Securable::User(u) => write!(f, "user {u}"),
             Securable::Stage(s) => write!(f, "stage {s}"),
         }
     }
