@@ -56,6 +56,11 @@ three dots on the tab) has **Rename**, **Download SQL**, and **Close**.
   where unqualified table names are looked up. Each tab remembers its own
   database.
 - Running `USE <database>` in a tab changes that tab's database too.
+- On the LakeSpace engine, the **Schemas** picker and the **Tables** and
+  **Views** under each schema show only what your active role may read. A
+  table's card lists the columns a query returns under your role, so a masked
+  column is shown as your role sees it. Stages and tasks are not listed under
+  a schema there; run `SHOW STAGES` or `SHOW TASKS` instead.
 
 ```sql
 USE DOCS_QA_SQL;

@@ -851,3 +851,25 @@ async def test_user_functions_are_asked_of_the_gateway_as_the_caller(nova) -> No
     with pytest.raises(functions.GatewayFunctionError, match="SQL functions only"):
         await functions.create_function(body.model_copy(update={"function_type": "java"}), alice)
     assert nova.opened == [("alice", "analyst", 3)] * 2
+
+
+async def test_the_worksheet_object_tree_comes_from_the_callers_gateway_session(nova) -> None:
+    from app.modules.objects.service import object_service
+
+    def ask(user: dict) -> dict:
+        return {"username": user["username"], "encrypted_password": "", "user": user}
+
+    alice, bob = _studio_user(), _studio_user("bob", "reader")
+    assert await object_service.list_schemas("nova", **ask(alice)) == [{"name": "public"}]
+    tree = await object_service.get_schema_tree("nova", "public", **ask(alice))
+    assert tree["tables"] == [{"name": "emp", "database": "nova", "type": "TABLE"}]
+    assert (tree["views"], tree["stages"], tree["tasks"]) == ([], [], [])
+    columns = await object_service.get_columns("nova", "emp", schema="public", **ask(alice))
+    # The columns a SELECT * returns under alice's policy; salary is masked.
+    assert [(c["name"], c["type"]) for c in columns] == [
+        ("dept", "VARCHAR"), ("name", "VARCHAR"), ("salary", "INT")
+    ]
+    # bob's role reads nothing: no schema, no table, no columns.
+    assert await object_service.list_schemas("nova", **ask(bob)) == []
+    assert await object_service.get_columns("nova", "emp", schema="public", **ask(bob)) == []
+    assert nova.opened == [("alice", "analyst", 3)] * 3 + [("bob", "reader", 3)] * 2

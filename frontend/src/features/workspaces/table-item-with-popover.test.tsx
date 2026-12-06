@@ -80,7 +80,9 @@ describe("workspace table hover card", () => {
     const pendingColumns = new Promise<{ columns: typeof columns; count: number }>((resolve) => {
       resolveColumns = resolve;
     });
-    vi.mocked(api.get).mockImplementation((path) => {
+    vi.mocked(api.get).mockImplementation((url) => {
+      // The request names the table's schema: match on the path alone.
+      const path = url.split("?")[0];
       if (path.endsWith("/tables/categories/columns")) {
         return Promise.resolve({ columns: columns.slice(0, 4), count: 4 });
       }
