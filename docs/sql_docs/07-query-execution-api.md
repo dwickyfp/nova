@@ -206,7 +206,7 @@ No `@stage` here, so the statement reaches the engine unchanged.
 - A statement is split on `;` before execution; `execute_statements` does not continue past the first failure.
 - `max_rows` is capped at 5000.
 - `success` requires the explicit `error` marker; a client cannot treat "empty result + warning" as failure.
-- The internal ML endpoints (`/api/v1/internal/ml/*`) require a loopback (or trusted-proxy) peer and the `X-Nova-Internal-Token` shared secret, and fail closed when `NOVA_INTERNAL_TOKEN` is unset (NOVA-90).
+- The internal ML endpoints (`/api/v1/internal/ml/*`) require a loopback (or trusted-proxy) peer and the `X-Nova-Internal-Token` shared secret, and fail closed when `LAKESPACE_INTERNAL_TOKEN` is unset (NOVA-90).
 
 ---
 

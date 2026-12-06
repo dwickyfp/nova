@@ -988,19 +988,19 @@ jobs:
           r() { openssl rand -hex "$1"; }
           signing_key=$(openssl rand -base64 32)
           {
-            for name in NOVA_CATALOG_DB_ADMIN_PASSWORD NOVA_POLARIS_OWNER_PASSWORD \
-                NOVA_POLARIS_APP_PASSWORD NOVA_LAKE_ROOT_PASSWORD NOVA_POLARIS_S3_SECRET_KEY \
+            for name in LAKESPACE_CATALOG_DB_ADMIN_PASSWORD LAKESPACE_POLARIS_OWNER_PASSWORD \
+                LAKESPACE_POLARIS_APP_PASSWORD LAKESPACE_LAKE_ROOT_PASSWORD LAKESPACE_POLARIS_S3_SECRET_KEY \
                 LAKESPACE_ENGINE_DB_OWNER_PASSWORD LAKESPACE_ENGINE_DB_APP_PASSWORD; do
               value=$(r 16); echo "::add-mask::$value" >&2; echo "$name=$value"
             done
-            value=$(r 20); echo "::add-mask::$value" >&2; echo "NOVA_POLARIS_ROOT_SECRET=$value"
-            value=$(r 32); echo "::add-mask::$value" >&2; echo "NOVA_POLARIS_TOKEN_KEY=$value"
-            echo "NOVA_POLARIS_S3_ACCESS_KEY=polaris-$(r 4)"
+            value=$(r 20); echo "::add-mask::$value" >&2; echo "LAKESPACE_POLARIS_ROOT_SECRET=$value"
+            value=$(r 32); echo "::add-mask::$value" >&2; echo "LAKESPACE_POLARIS_TOKEN_KEY=$value"
+            echo "LAKESPACE_POLARIS_S3_ACCESS_KEY=polaris-$(r 4)"
             echo "::add-mask::$signing_key" >&2
-            echo "NOVA_ASSERTION_SIGNING_KEY=$signing_key"
-            echo "NOVA_ASSERTION_KEY_ID=compose-ci"
+            echo "LAKESPACE_ASSERTION_SIGNING_KEY=$signing_key"
+            echo "LAKESPACE_ASSERTION_KEY_ID=compose-ci"
             # Unselected services of the file still need their values to parse.
-            for name in NOVA_SECRET_KEY NOVA_FERNET_KEY RANGER_ADMIN_PASSWORD NOVA_OPENSANDBOX_API_KEY; do
+            for name in LAKESPACE_SECRET_KEY LAKESPACE_FERNET_KEY RANGER_ADMIN_PASSWORD LAKESPACE_OPENSANDBOX_API_KEY; do
               value=$(r 16); echo "::add-mask::$value" >&2; echo "$name=$value"
             done
           } 2>&1 >> "$GITHUB_ENV" | cat
@@ -1020,7 +1020,7 @@ jobs:
 
       - name: Sign in to the gateway over TLS by identity assertion
         run: |
-          $COMPOSE run --rm -T --no-deps -e NOVA_ASSERTION_SIGNING_KEY -e NOVA_ASSERTION_KEY_ID \
+          $COMPOSE run --rm -T --no-deps -e LAKESPACE_ASSERTION_SIGNING_KEY -e LAKESPACE_ASSERTION_KEY_ID \
             --entrypoint python nova-engine-bootstrap -I - <<'PY'
           import os
           import sys
@@ -1030,8 +1030,8 @@ jobs:
           from app.sql_frontend.engine.assertion import load_assertion_key, sign_assertion
           from app.sql_frontend.engine.gateway import GatewayClient
 
-          key = load_assertion_key(os.environ["NOVA_ASSERTION_SIGNING_KEY"],
-                                   os.environ["NOVA_ASSERTION_KEY_ID"])
+          key = load_assertion_key(os.environ["LAKESPACE_ASSERTION_SIGNING_KEY"],
+                                   os.environ["LAKESPACE_ASSERTION_KEY_ID"])
           client = GatewayClient("grpc+tls://nova-gateway:32010",
                                  tls_root_certs=Path("/nova-engine/tls/ca.crt").read_bytes())
           session = client.open_session(sign_assertion(
@@ -1124,11 +1124,11 @@ jobs:
             echo "FERNET_KEY=$encryption_key"
             # Compose also interpolates the unselected app-profile services
             # in the file from which the Ranger definitions are inherited.
-            echo "NOVA_SECRET_KEY=$signing_key"
-            echo "NOVA_FERNET_KEY=$encryption_key"
+            echo "LAKESPACE_SECRET_KEY=$signing_key"
+            echo "LAKESPACE_FERNET_KEY=$encryption_key"
             # The notebook sandbox server (not started here) refuses to run
             # without an API key, so Compose requires one to read the file.
-            echo "NOVA_OPENSANDBOX_API_KEY=$sandbox_key"
+            echo "LAKESPACE_OPENSANDBOX_API_KEY=$sandbox_key"
           } >> "$GITHUB_ENV"
 
       - name: Start the real engine and Ranger control plane

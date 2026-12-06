@@ -39,7 +39,7 @@ uv sync --project "$bench_dir/backend" --python 3.11.13 --frozen --no-dev --no-i
   cd "$bench_dir" || exit 1
   for run in 1 2 3; do
     env -i PATH=/usr/bin:/bin PYTHONPATH="$PWD/backend" PYTHONDONTWRITEBYTECODE=1 \
-      NOVA_ENGINE=nova "$PWD/backend/.venv/bin/python" bench.py || exit 1
+      LAKESPACE_ENGINE=nova "$PWD/backend/.venv/bin/python" bench.py || exit 1
   done
 )
 ```

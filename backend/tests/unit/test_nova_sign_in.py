@@ -1,6 +1,6 @@
 """Sign-in, role switch and password change on the Nova engine (ADR-003 D3).
 
-With ``NOVA_ENGINE=nova`` the PostgreSQL user store checks passwords and holds
+With ``LAKESPACE_ENGINE=nova`` the PostgreSQL user store checks passwords and holds
 roles, and the gateway confirms each identity by assertion before the session
 is used. StarRocks is never asked. Every refusal fails closed and leaves no
 session behind.

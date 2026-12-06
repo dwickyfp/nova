@@ -23,10 +23,10 @@ public class MLPredictUDF {
             "http://host.docker.internal:8000/api/v1/internal/ml/predict");
 
     // Pre-shared secret for Nova's authenticated internal channel. Supplied by
-    // the deployment (NOVA_INTERNAL_TOKEN on the backend); never committed.
+    // the deployment (LAKESPACE_INTERNAL_TOKEN on the backend); never committed.
     private static final String INTERNAL_TOKEN =
         System.getProperty("nova.backend.token",
-            System.getenv("NOVA_INTERNAL_TOKEN"));
+            System.getenv("LAKESPACE_INTERNAL_TOKEN"));
 
     private static final String INTERNAL_TOKEN_HEADER = "X-Nova-Internal-Token";
 
@@ -37,7 +37,7 @@ public class MLPredictUDF {
             return null;
         }
         if (INTERNAL_TOKEN == null || INTERNAL_TOKEN.isEmpty()) {
-            return "ERROR: NOVA_INTERNAL_TOKEN is not configured for the ML_PREDICT UDF";
+            return "ERROR: LAKESPACE_INTERNAL_TOKEN is not configured for the ML_PREDICT UDF";
         }
         try {
             // Build request body

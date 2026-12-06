@@ -207,7 +207,7 @@ async def main() -> None:
         headers = {"Authorization": f"Bearer {token}"}
         if os.environ.get("LAKESPACE_SMOKE_EXTERNAL_WORKER") != "1":
             worker_env = os.environ.copy()
-            worker_env["NOVA_METRICS_AGENT_WORKER_PORT"] = "0"
+            worker_env["LAKESPACE_METRICS_AGENT_WORKER_PORT"] = "0"
             worker = await asyncio.create_subprocess_exec(
                 sys.executable, "-m", "app.agent_worker",
                 env=worker_env,

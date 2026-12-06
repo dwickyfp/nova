@@ -25,8 +25,8 @@ schema=$(docker run --rm --network none --entrypoint python lakespace-backend:ci
 sed -e 's/:__REQUIRED__/:ci/g' \
     -e 's/&public-host __REQUIRED__/\&public-host localhost/' \
     -e "s/&schema-version __REQUIRED__/\&schema-version '$schema'/" \
-    -e "s/NOVA_METADATA_EPOCH: __REQUIRED__/NOVA_METADATA_EPOCH: $epoch/g" \
-    -e "s/NOVA_METADATA_BOOTSTRAP_DEPLOYMENT_ID: __REQUIRED__/NOVA_METADATA_BOOTSTRAP_DEPLOYMENT_ID: $epoch/" \
+    -e "s/LAKESPACE_METADATA_EPOCH: __REQUIRED__/LAKESPACE_METADATA_EPOCH: $epoch/g" \
+    -e "s/LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID: __REQUIRED__/LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID: $epoch/" \
     -e "s/LAKESPACE_RELEASE: __REQUIRED__/LAKESPACE_RELEASE: $GITHUB_SHA/" \
     -e 's/WORKER_IMPERSONATION_USER: __REQUIRED__/WORKER_IMPERSONATION_USER: compose_check/' \
     -e 's/WORKER_IMPERSONATION_ROLE: __REQUIRED__/WORKER_IMPERSONATION_ROLE: checker/' \

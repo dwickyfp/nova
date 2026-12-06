@@ -50,7 +50,7 @@ def observed_loops(monkeypatch):
 async def test_unattended_turn_reads_normalized_configuration_at_call_time(
     monkeypatch, observed_loops, zone,
 ):
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", f" {zone} ")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", f" {zone} ")
     output = await turns.run_agent_turn(AGENT, user=USER, question="Revenue today",
                                        thread_id="timezone-turn")
     assert output.text == "Calendar checked." and output.finish_reason == "stop"
@@ -58,16 +58,16 @@ async def test_unattended_turn_reads_normalized_configuration_at_call_time(
     assert observed_loops[-1].user == USER
     assert await turns.read_only_consent(None, "read_only")
     assert not await turns.read_only_consent(None, "destructive")
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "UTC" if zone != "UTC" else "Europe/Berlin")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "UTC" if zone != "UTC" else "Europe/Berlin")
     await turns.run_agent_turn(AGENT, user=USER, question="Revenue today", thread_id="next-turn")
-    assert observed_loops[-1].execution_timezone == settings.NOVA_TIMEZONE
+    assert observed_loops[-1].execution_timezone == settings.LAKESPACE_TIMEZONE
 
 
 @pytest.mark.parametrize("zone", ZONES)
 async def test_automation_turn_keeps_persisted_timezone_when_deployment_changes(
     monkeypatch, observed_loops, zone,
 ):
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "UTC" if zone != "UTC" else "Asia/Jakarta")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "UTC" if zone != "UTC" else "Asia/Jakarta")
     stored = automation(timezone=zone)
     before = dict(stored)
     text, _, _ = await automations._run_turn(AGENT, stored, "automation-thread")
@@ -80,7 +80,7 @@ async def test_automation_turn_keeps_persisted_timezone_when_deployment_changes(
 
 @pytest.mark.parametrize("override", ("", "Europe/Berlin"))
 async def test_explicit_turn_override_is_not_replaced(monkeypatch, observed_loops, override):
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "UTC")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "UTC")
     await turns.run_agent_turn(AGENT, user=USER, question="Revenue today", thread_id="override",
                                execution_timezone=override)
     assert observed_loops[-1].execution_timezone == override
@@ -90,7 +90,7 @@ async def test_explicit_turn_override_is_not_replaced(monkeypatch, observed_loop
 async def test_readiness_context_uses_deployment_timezone(monkeypatch, zone):
     from app.modules.agents.semantic import access
 
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", f" {zone} ")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", f" {zone} ")
     monkeypatch.setattr(router, "_require_owned_agent", AsyncMock(return_value=AGENT))
     load = AsyncMock(return_value=[])
     monkeypatch.setattr(access, "load_authorized_models", load)
@@ -105,7 +105,7 @@ async def test_research_planning_and_investigations_share_configured_timezone(
 ):
     from app.modules.agents.semantic import access
 
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", zone)
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", zone)
     load = AsyncMock(return_value=[])
     monkeypatch.setattr(access, "load_authorized_models", load)
     monkeypatch.setattr(deep_research, "plan_investigations", AsyncMock(
@@ -129,7 +129,7 @@ async def test_quality_evaluation_uses_configured_timezone(
     from app.core.metadata_actor import acting_as
     from app.modules.access_control.security_context import SecurityContext
 
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", zone)
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", zone)
     manifest = {
         "id": "manifest", "version_id": "version", "fingerprint": "digest",
         "dependencies": {"configuration": {}},
@@ -149,7 +149,7 @@ async def test_neva_stream_uses_configured_timezone(monkeypatch, observed_loops,
     from app.modules.assistant.schemas import MessageRequest
     from app.modules.assistant.state import thread_store
 
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", zone)
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", zone)
     monkeypatch.setattr(neva, "_require_thread", AsyncMock(return_value={
         "title": "Calendar", "thread_id": "neva-timezone",
     }))
@@ -178,7 +178,7 @@ async def test_direct_studio_stream_uses_configured_timezone(monkeypatch, observ
     from app.modules.assistant.schemas import AgentMessageRequest
     from app.modules.assistant.state import thread_store
 
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", zone)
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", zone)
     monkeypatch.setattr(router, "_require_agent", AsyncMock(return_value=AGENT))
     monkeypatch.setattr(router, "_require_agent_thread", AsyncMock(return_value={
         "title": "Calendar", "thread_id": "studio-timezone",

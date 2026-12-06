@@ -305,9 +305,9 @@ async def test_ordinary_cli_verifies_without_secret_output(environment):
         sys.executable, "-m", "app.core.metadata_bootstrap",
         env={
             **os.environ,
-            "NOVA_METADATA_BOOTSTRAP_DSN": env.config.dsn,
-            "NOVA_METADATA_BOOTSTRAP_DEPLOYMENT_ID": str(env.deployment_id),
-            "NOVA_METADATA_BOOTSTRAP_ROLE_PASSWORDS": json.dumps({
+            "LAKESPACE_METADATA_BOOTSTRAP_DSN": env.config.dsn,
+            "LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID": str(env.deployment_id),
+            "LAKESPACE_METADATA_BOOTSTRAP_ROLE_PASSWORDS": json.dumps({
                 role: password.get_secret_value()
                 for role, password in env.credentials.passwords.items()
             }),

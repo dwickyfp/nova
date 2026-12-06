@@ -58,8 +58,8 @@ def test_malformed_oversized_or_duplicate_json_is_refused(raw):
 def test_bootstrap_settings_do_not_load_dotenv_and_hide_inputs(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     for key in ("DSN", "DEPLOYMENT_ID", "ROLE_PASSWORDS"):
-        monkeypatch.delenv("NOVA_METADATA_BOOTSTRAP_" + key, raising=False)
-    (tmp_path / ".env").write_text("NOVA_METADATA_BOOTSTRAP_DSN=dotenv-secret-canary\n")
+        monkeypatch.delenv("LAKESPACE_METADATA_BOOTSTRAP_" + key, raising=False)
+    (tmp_path / ".env").write_text("LAKESPACE_METADATA_BOOTSTRAP_DSN=dotenv-secret-canary\n")
     with pytest.raises(ValidationError) as caught:
         MetadataBootstrapSettings()
     assert "dotenv-secret-canary" not in str(caught.value)

@@ -1,7 +1,7 @@
 # Metadata timestamp provenance
 
 This review concerns the existing development deployment. On 2026-11-13 the
-owner confirmed that its engine timezone and `NOVA_TIMEZONE` have always been
+owner confirmed that its engine timezone and `LAKESPACE_TIMEZONE` have always been
 `Asia/Jakarta`. This is a deployment binding, not a default for another host.
 The exporter verifies the current session and global zones against that binding.
 

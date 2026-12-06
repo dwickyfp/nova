@@ -103,7 +103,7 @@ async def main() -> None:
     settings.STARROCKS_ROOT_PASSWORD = os.environ.get("LAKESPACE_SMOKE_SR_PASSWORD", "")
     existing_redis = urlsplit(settings.REDIS_URL)
     settings.REDIS_URL = os.environ.get("LAKESPACE_SMOKE_REDIS_URL", "redis://nova-redis:6379/15")
-    settings.NOVA_TIMEZONE = "UTC"
+    settings.LAKESPACE_TIMEZONE = "UTC"
     settings.TASK_STREAM_KEY = stream_key
     settings.TASK_STREAM_GROUP = f"nova-smoke-{suffix}"
     settings.WORKER_TASK_POLL_INTERVAL_SECONDS = 0.5

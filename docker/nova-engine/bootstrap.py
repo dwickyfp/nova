@@ -283,10 +283,10 @@ def assertion_keys() -> dict[str, str]:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-    raw = base64.b64decode(env("NOVA_ASSERTION_SIGNING_KEY"), validate=True)
+    raw = base64.b64decode(env("LAKESPACE_ASSERTION_SIGNING_KEY"), validate=True)
     public = Ed25519PrivateKey.from_private_bytes(raw).public_key().public_bytes(
         Encoding.Raw, PublicFormat.Raw)
-    return {env("NOVA_ASSERTION_KEY_ID"): base64.b64encode(public).decode()}
+    return {env("LAKESPACE_ASSERTION_KEY_ID"): base64.b64encode(public).decode()}
 
 
 def policy() -> dict[str, Any]:
@@ -325,7 +325,7 @@ def host_names(variable: str) -> list[str]:
 
 def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]:
     catalog = os.environ.get("LAKESPACE_CATALOG_NAME", "nova")
-    lake_endpoint = os.environ.get("NOVA_LAKE_ENDPOINT", "http://nova-lake:9000")
+    lake_endpoint = os.environ.get("LAKESPACE_LAKE_ENDPOINT", "http://nova-lake:9000")
     ai_endpoint = os.environ.get("LAKESPACE_AI_ENDPOINT")
     ai = {"ai_functions": {"endpoint": ai_endpoint, "token": {"file": env("LAKESPACE_AI_TOKEN_FILE")}}} if ai_endpoint else {}
     return {
@@ -337,7 +337,7 @@ def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]
         "databases": [{
             "name": os.environ.get("LAKESPACE_ENGINE_DATABASE", "lake"),
             "iceberg": {
-                "uri": os.environ.get("NOVA_POLARIS_URI", "http://nova-polaris:8181/api/catalog"),
+                "uri": os.environ.get("LAKESPACE_POLARIS_URI", "http://nova-polaris:8181/api/catalog"),
                 "warehouse": catalog,
                 "credential": principals["nova_planner"],
                 "lake_root": f"s3://{env('LAKE_BUCKET')}/warehouse",
@@ -367,11 +367,11 @@ def main() -> int:
     STATE.mkdir(mode=0o755, exist_ok=True)
     engine_db = engine_database()
     catalog = os.environ.get("LAKESPACE_CATALOG_NAME", "nova")
-    api = os.environ.get("NOVA_POLARIS_MANAGEMENT_URI", "http://nova-polaris:8181")
+    api = os.environ.get("LAKESPACE_POLARIS_MANAGEMENT_URI", "http://nova-polaris:8181")
     for _ in range(120):
         try:
             urllib.request.urlopen(
-                os.environ.get("NOVA_POLARIS_HEALTH_URI", "http://nova-polaris:8182")
+                os.environ.get("LAKESPACE_POLARIS_HEALTH_URI", "http://nova-polaris:8182")
                 + "/q/health/ready", timeout=2)
             break
         except Exception:
@@ -379,7 +379,7 @@ def main() -> int:
     else:
         raise SystemExit("polaris did not become ready")
     principals = polaris(api, catalog, f"s3://{env('LAKE_BUCKET')}/warehouse",
-                         os.environ.get("NOVA_LAKE_ENDPOINT", "http://nova-lake:9000"))
+                         os.environ.get("LAKESPACE_LAKE_ENDPOINT", "http://nova-lake:9000"))
     certificates({
         "gateway": ["nova-gateway", "lakespace-gateway", "localhost", "127.0.0.1"],
         "proxy": ["nova-proxy", "nova-backend", "lakespace-proxy", "localhost", "127.0.0.1",

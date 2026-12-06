@@ -1,4 +1,4 @@
-"""Gateway readiness and the session time zone under ``NOVA_ENGINE=nova``.
+"""Gateway readiness and the session time zone under ``LAKESPACE_ENGINE=nova``.
 
 The stand-in answers lakespace-gateway's ``Ready`` action as the gateway does
 (engine/crates/lakespace-gateway/src/flight.rs): no session, ``Unavailable`` until
@@ -89,7 +89,7 @@ def quick_wait(monkeypatch):
 def jakarta(monkeypatch):
     from app.core.config import settings
 
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "Asia/Jakarta", raising=False)
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "Asia/Jakarta", raising=False)
 
 
 # ── the client ─────────────────────────────────────────────────────────
@@ -189,7 +189,7 @@ async def test_start_refuses_a_zone_the_gateway_does_not_know_without_waiting(
 ) -> None:
     from app.core.config import settings
 
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "Mars/Olympus", raising=False)
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "Mars/Olympus", raising=False)
     engine, system = _engine(client)
     with pytest.raises(GatewayNotReady, match="refuses the configured time zone") as refused:
         await engine.admin("engine_lifecycle").start()

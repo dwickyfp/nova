@@ -97,7 +97,7 @@ async def _start_worker(
     marker: Path | None = None, log: object,
 ) -> asyncio.subprocess.Process:
     worker_env = os.environ.copy()
-    worker_env["NOVA_METRICS_AGENT_WORKER_PORT"] = "0"
+    worker_env["LAKESPACE_METRICS_AGENT_WORKER_PORT"] = "0"
     command = [sys.executable, "-m", "app.agent_worker"]
     if kind:
         assert root_id and marker
