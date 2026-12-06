@@ -167,7 +167,8 @@ def test_a_block_body_runs_its_statements_in_order():
 @pytest.mark.parametrize(
     ("changes", "manual", "active", "reason"),
     [
-        ({"when_expr": "STREAM s HAS DATA"}, (), (), "stream_condition:root"),
+        ({"when_expr": "x > 1"}, (), (), "condition_sql:root"),
+        ({"when_ast": "{}"}, (), (), "condition_not_translated:root"),
         ({}, ("root",), (), "insert_overwrite:root"),
         ({}, (), ("lake.public.root",), "not_drained"),
         ({"timezone": "+07:00"}, (), (), "schedule_timezone"),
@@ -322,3 +323,44 @@ def test_inputs_of_another_format_are_refused(tmp_path):
     path.write_text("{")
     with pytest.raises(om.TransferRefused, match="line 1"):
         om.read_snapshot(path)
+
+
+def test_a_stream_condition_moves_as_the_roots_when():
+    from app.modules.task_orchestration.stream_when import dump
+
+    tree = {"op": "or", "args": [{"op": "has_data", "stream": "lake.feed"},
+                                 {"op": "has_data", "stream": "lake.other"}]}
+    root = sql_task("root", when_expr="SYSTEM$STREAM_HAS_DATA('feed')",
+                    when_ast=dump(tree, {"lake.feed": "s1", "lake.other": "s2"}))
+    child = sql_task("child")
+    edges = [dict(graph_id="lake.public.root", parent_task="root", child_task="child",
+                  edge_kind="after")]
+    snap = snapshot([root, child], edges)
+    # The bodies file carries the typed tree, never the WHEN text.
+    bodies = {b["name"]: b for b in om.bodies_file(snap)["tasks"]}
+    assert bodies["root"]["condition"] == tree and "condition" not in bodies["child"]
+    report = translated(root, child)
+    report["public/root"]["when"] = (
+        "STREAM lake.public.feed HAS DATA OR STREAM lake.public.other HAS DATA")
+    t = om.graph_transfer(snap["ownership"]["graphs"][0], snap, report)
+    # No schedule: a stream-triggered root, checked by the gateway every minute.
+    assert not t.held, t.held
+    assert t.tasks[0].create_sql.startswith(
+        "CREATE TASK lake.public.root WHEN STREAM lake.public.feed HAS DATA OR "
+        "STREAM lake.public.other HAS DATA OVERLAP = SKIP COMMENT = ")
+    # With a schedule the WHEN comes first and gates each scheduled run.
+    root.update(schedule_kind="cron", schedule_expr="0 2 * * *")
+    t = om.graph_transfer(snapshot([root, child], edges)["ownership"]["graphs"][0], snap, report)
+    assert " HAS DATA SCHEDULE = CRON '0 2 * * *' TIMEZONE 'UTC' OVERLAP" in t.tasks[0].create_sql
+
+
+def test_a_condition_on_a_child_stays_on_the_app_scheduler():
+    from app.modules.task_orchestration.stream_when import dump
+
+    root = sql_task("root", schedule_kind="cron", schedule_expr="0 2 * * *")
+    child = sql_task("child", when_ast=dump({"op": "has_data", "stream": "lake.feed"}, {}))
+    edges = [dict(graph_id="lake.public.root", parent_task="root", child_task="child",
+                  edge_kind="after")]
+    snap = snapshot([root, child], edges)
+    t = om.graph_transfer(snap["ownership"]["graphs"][0], snap, translated(root, child))
+    assert t.held == ["condition_on_child:child"]

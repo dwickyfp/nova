@@ -397,6 +397,17 @@ translates, and otherwise `NOT_COMPLETE` (exit 2). A tasks file of another
 format, or one that lists a task twice, is refused (exit 1). Its error names
 only a position, never the SQL.
 
+A task with a stream condition also carries `condition`, the app's stored
+tree (`{"op": "and" | "or" | "not", "args": [...]}` over `{"op":
+"has_data", "stream": "database.name"}`), never its SQL. Its report has
+`when`, the gateway condition after `WHEN`: the tree as an `OR` of `AND`
+groups (`STREAM a HAS DATA AND STREAM c HAS DATA OR STREAM b HAS DATA`),
+because the gateway binds `AND` tighter than `OR`, with each stream named
+by the names file as a table is. `NOT` (`condition_not`), more than 16
+groups (`condition_too_large`), a stream without a name
+(`unmapped_stream`) and any other shape (`condition_shape`) are manual
+items, and the task is `manual`.
+
 Tests: `tests/it/tasks.rs` (an `INSERT ... SELECT`, `UPDATE`, `DELETE` and a
-renamed table, every manual code, and the file checks). No StarRocks and no
+renamed table, stream conditions, every manual code, and the file checks). No StarRocks and no
 gateway.
