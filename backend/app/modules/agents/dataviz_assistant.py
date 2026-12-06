@@ -1,8 +1,8 @@
-"""Nova's Dataviz assistant: a platform agent nobody has to choose.
+"""LakeSpace's Dataviz assistant: a platform agent nobody has to choose.
 
 The Dataviz tab's assistant helps with the dashboards on screen
 (docs/arch-19-studio-dataviz.md, D6). It is not one of the user's agents: like
-the skill author, it is a configuration Nova assembles per turn and runs
+the skill author, it is a configuration LakeSpace assembles per turn and runs
 through the same bounded ``AssistantLoop``. What it may read comes from the
 caller, not from an agent grant:
 
@@ -51,7 +51,7 @@ DASHBOARD_ALIASES = {
 }
 
 MISSION = (
-    "Nova's Dataviz assistant. Help people understand and change the Dataviz dashboards "
+    "LakeSpace's Dataviz assistant. Help people understand and change the Dataviz dashboards "
     "they have open in Dataviz, using only verified data their active role may read."
 )
 
@@ -154,7 +154,7 @@ def dataviz_assistant_config(
     return {
         "agent_id": DATAVIZ_ASSISTANT_ID,
         "owner_name": owner_name,
-        "name": "Nova Dataviz assistant",
+        "name": "LakeSpace Dataviz assistant",
         "description": MISSION,
         "default_tools": list(TOOLS),
         "default_skills": [],

@@ -1,4 +1,4 @@
-"""Nova's internal semantic representation compiled from Ossie metadata."""
+"""LakeSpace's internal semantic representation compiled from Ossie metadata."""
 
 from __future__ import annotations
 

@@ -9,7 +9,7 @@ def skill_author_config(owner_name: str) -> dict:
     return {
         "agent_id": SKILL_AUTHOR_ID,
         "owner_name": owner_name,
-        "name": "Nova Studio",
+        "name": "LakeStudio",
         "description": "Helps you write reusable skills.",
         "default_tools": [],
         "visibility": "private",
@@ -22,7 +22,7 @@ def skill_author_config(owner_name: str) -> dict:
 
 def is_legacy_skill_author(agent: dict) -> bool:
     return (
-        agent.get("name") == "Nova Studio"
+        agent.get("name") == "Nova Studio"  # rebrand-r3f: keep (stored legacy rows)
         and agent.get("description") == "Helps you write reusable skills."
         and agent.get("default_tools") == ["load_skill"]
         and agent.get("visibility") == "private"

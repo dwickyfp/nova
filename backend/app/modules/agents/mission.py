@@ -187,7 +187,7 @@ async def require_thread(thread_id: str, user: dict) -> dict:
     from app.modules.agents.dataviz_assistant import is_dataviz_assistant
 
     if agent_id and is_dataviz_assistant(agent_id):
-        # Nova's Dataviz assistant has no agent grant to verify: the thread is
+        # LakeSpace's Dataviz assistant has no agent grant to verify: the thread is
         # the caller's own, and every query runs under the caller's role.
         return thread
     if agent_id:

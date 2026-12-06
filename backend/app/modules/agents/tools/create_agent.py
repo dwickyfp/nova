@@ -79,7 +79,7 @@ _PARAMETERS = {
         "sample_questions": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "Suggested starter questions shown in Nova Studio.",
+            "description": "Suggested starter questions shown in LakeStudio.",
         },
     },
     "required": ["name"],
@@ -232,7 +232,7 @@ class CreateAgentTool:
             summary=(
                 f"Created agent `{created['name']}` with tools: {', '.join(selected)}"
                 + (f", Semantic Views: {', '.join(names)}" if names else "")
-                + ". Open AI & ML > Agent to review it, or Nova Studio to chat with it. "
+                + ". Open AI & ML > Agent to review it, or LakeStudio to chat with it. "
                 "Do not create it again."
             ),
         )

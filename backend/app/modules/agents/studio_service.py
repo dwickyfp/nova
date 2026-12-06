@@ -1,4 +1,4 @@
-"""Nova Studio service — identity, role/warehouse options, and preferences.
+"""LakeStudio service — identity, role/warehouse options, and preferences.
 
 Studio is a standalone surface but uses the same session and the same StarRocks
 identity. This service answers two questions the Studio Settings panel asks:
@@ -7,7 +7,7 @@ identity. This service answers two questions the Studio Settings panel asks:
   applicable roles; warehouses (resource groups) from the live engine. Both run
   on the caller's connection, so the engine's RBAC decides what is listed.
 * **What are my Studio preferences?** Small UI settings. They live in
-  the preference metadata (Nova has no user table) under
+  the preference metadata (LakeSpace has no user table) under
   ``studio.*`` keys, so they cannot collide with the account flags stored there.
 
 No credential is read or written here; preferences are UI metadata only.
@@ -50,7 +50,7 @@ _BOOL_KEYS = {"extended_thinking"}
 
 
 class StudioService:
-    """Identity resolution and preference storage for Nova Studio."""
+    """Identity resolution and preference storage for LakeStudio."""
 
     @staticmethod
     def runtime_capabilities() -> StudioRuntimeCapabilities:
