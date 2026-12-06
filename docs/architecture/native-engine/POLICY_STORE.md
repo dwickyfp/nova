@@ -258,6 +258,25 @@ a user is refused, and the static configuration has no user privileges.
   `policy_store` (the static configuration) nothing is granted. The
   `lakespace-gateway` test `tests/it/create_ownership.rs` covers this against
   the catalog stack with in-memory stores.
+- **Privileges for DDL.** With `policy_store` and an object catalog,
+  `lakespace_gateway::policy_store::PgPrivileges` reads `policy_store_roles()`
+  and `policy_store_privileges()` as `nova-policy` in one transaction (schema
+  version 69 or later); both lists must carry the same store revision, or the
+  read is refused and the next one is taken. `lakespace_gateway::store_grants`
+  keeps the result as a snapshot on the same terms as impersonation: read at
+  start and every 5 seconds, answering for 30 seconds after the last
+  successful read. The planner asks it (`PolicyProvider::grants`) when the
+  provider refuses a privilege, before ownership. The answer is the policy
+  engine's `may_ddl` over the store's roles and hierarchy: `USAGE` on the
+  database and schema besides the privilege, through the role and what it
+  inherits. A grant on one object is matched by the object ID of the live
+  object of the name asked about, and of its schema, read from the object
+  catalog for each question, so a replaced object's grants never pass to the
+  new one. Grants too old to answer fail the statement
+  (`LAKESPACE_STORAGE_UNAVAILABLE`). Grants by name on the account, a
+  database, and `ALL` or `FUTURE` tables in a schema apply; other `ALL` and
+  `FUTURE` kinds, a whole-database `ALL`/`FUTURE` grant and grants on
+  connections are left out (logged), so they grant nothing yet.
 
 ## Open until W5
 
@@ -272,8 +291,12 @@ a user is refused, and the static configuration has no user privileges.
     and `EXECUTE` on `transfer_ownership` from `nova_meta_maintenance`
     (0071).
 - **The rest of D1.1:**
-  - The engine reads roles, the hierarchy and privileges from this store
-    instead of a governance script.
+  - The engine reads roles, the hierarchy and privileges from this store for
+    DDL (above), in addition to the governance script. Still open: `SELECT`
+    for reads (with the script's row access and masking policies), users'
+    role assignments for `USE ROLE` (the policy reader cannot read
+    `nova_user_roles` yet), the `ALL`/`FUTURE` kinds left out above, and
+    retiring the governance script's roles and privileges.
   - The ownership reconciler also calls `retire_object_privileges`.
   - Granting the task worker's role `IMPERSONATE` on each task owner: no
     caller writes these grants yet; an administrator calls
