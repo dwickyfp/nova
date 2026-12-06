@@ -51,7 +51,9 @@ pub(crate) async fn capture<T>(
     }
     RECEIPTS
         .scope(RefCell::default(), async {
-            let output = work.await;
+            let output = crate::lineage::SOURCES
+                .scope(RefCell::default(), work)
+                .await;
             (output, RECEIPTS.with(RefCell::take))
         })
         .await
@@ -71,9 +73,20 @@ impl lakespace_sql::plan::travel::QueryHistory for Coordinator {
                 let Ok(provider) = source_as_provider(&scan.source) else {
                     return Ok(Transformed::no(LogicalPlan::TableScan(scan)));
                 };
-                let Some(pinned) = pin_iceberg_provider(provider, partitions) else {
+                if let Some(table) = provider.downcast_ref::<crate::iceberg_source::IcebergTable>()
+                    && let Some(endpoint) = &table.lineage
+                {
+                    crate::lineage::read(endpoint.clone());
+                }
+                let Some(pinned) = pin_iceberg_provider(provider.clone(), partitions) else {
                     return Ok(Transformed::no(LogicalPlan::TableScan(scan)));
                 };
+                if let Some(id) = provider
+                    .downcast_ref::<lakespace_iceberg::provider::LakeSpaceIcebergTableProvider>()
+                    .and_then(|p| p.catalog_object_id())
+                {
+                    crate::lineage::read(crate::lineage::Endpoint::engine(id));
+                }
                 let binding = pinned.binding();
                 let snapshot = Snapshot {
                     id: binding.snapshot_id,
@@ -97,6 +110,26 @@ impl lakespace_sql::plan::travel::QueryHistory for Coordinator {
         Ok(out.data)
     }
 
+    fn copy_from_stage(&self, stage_id: &str) {
+        crate::lineage::read(crate::lineage::Endpoint::Stage {
+            object_id: stage_id.to_owned(),
+        });
+    }
+
+    async fn copy_to_stage(&self, stage_id: &str) -> Result<()> {
+        crate::lineage::bind(stage_id, "copy_into_stage").await
+    }
+
+    fn lineage_sources(&self) -> std::collections::BTreeSet<crate::lineage::Endpoint> {
+        crate::lineage::sources()
+    }
+
+    fn resume_lineage(&self, sources: std::collections::BTreeSet<crate::lineage::Endpoint>) {
+        for source in sources {
+            crate::lineage::read(source);
+        }
+    }
+
     async fn at_query(
         &self,
         _table: &TableReference,
@@ -110,6 +143,9 @@ impl lakespace_sql::plan::travel::QueryHistory for Coordinator {
             Whose::User(u) => Some(u),
         };
         let iceberg = crate::iceberg_source::recorded_table(provider.as_ref())?;
+        if let Some(id) = &iceberg.lineage {
+            crate::lineage::read(id.clone());
+        }
         let table_uuid = iceberg.table_uuid();
         let snapshot = self.snapshot(id, table_uuid, user).await?;
         iceberg.at_recorded(&snapshot, before).await

@@ -261,8 +261,8 @@ export function CatalogMetadataSection({
   })
   const securableId = detail.data?.id
   const lineage = useQuery({
-    queryKey: ['catalog-lineage', securityEpoch, securableId],
-    queryFn: () => getLineage(securableId!),
+    queryKey: ['catalog-lineage', securityEpoch, securableId, catalog, database, object],
+    queryFn: () => getLineage(securableId!, catalog, database, object),
     enabled: !!securableId,
     retry: false,
   })
@@ -438,6 +438,9 @@ export function CatalogMetadataSection({
                 <li key={`up-${node.id}`} className='flex items-center gap-1.5'>
                   <ArrowUp className='h-3.5 w-3.5 shrink-0 text-muted-foreground' aria-label='Reads from' />
                   <span className='truncate font-mono text-xs'>{node.full_name}</span>
+                  {node.node_kind === 'external_iceberg' && <span className='text-xs'>External Iceberg</span>}
+                  {node.mapping && <span className='text-xs'>Mapped to {node.mapping.name.join('.')}</span>}
+                  {node.node_kind === 'stage' && <span className='text-xs'>Stage</span>}
                   {node.status === 'dropped' && <Badge variant='outline'>Dropped</Badge>}
                 </li>
               ))}
@@ -445,6 +448,7 @@ export function CatalogMetadataSection({
                 <li key={`down-${node.id}`} className='flex items-center gap-1.5'>
                   <ArrowDown className='h-3.5 w-3.5 shrink-0 text-muted-foreground' aria-label='Feeds' />
                   <span className='truncate font-mono text-xs'>{node.full_name}</span>
+                  {node.node_kind === 'stage' && <span className='text-xs'>Stage</span>}
                   {node.status === 'dropped' && <Badge variant='outline'>Dropped</Badge>}
                 </li>
               ))}

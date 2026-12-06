@@ -39,6 +39,7 @@ pub mod flight;
 pub mod iceberg_source;
 pub mod impersonation;
 pub mod inspector;
+mod lineage;
 mod merge_receipt;
 pub mod metrics;
 pub mod objects;
@@ -83,6 +84,7 @@ pub const MIGRATIONS: &[&str] = &[
     "lakespace-gateway/0030_functions.sql",
     "lakespace-gateway/0031_manual_task_runs.sql",
     "lakespace-gateway/0032_linked_databases.sql",
+    "lakespace-gateway/0033_query_lineage.sql",
 ];
 
 pub use auth::{Authenticator, Principal};

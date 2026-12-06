@@ -162,6 +162,7 @@ impl Drop for Transaction {
 }
 
 struct Staged {
+    sources: std::collections::BTreeSet<super::travel::LineageEndpoint>,
     table: TableReference,
     base: MergeBase,
     context: (String, String, String),
@@ -178,6 +179,7 @@ struct Staged {
 impl Staged {
     fn new(table: TableReference, base: MergeBase, context: (String, String, String)) -> Self {
         Staged {
+            sources: Default::default(),
             table,
             base,
             context,
@@ -209,6 +211,12 @@ impl Transaction {
             staged: None,
         }
     }
+    pub(super) fn remember_sources(&mut self, history: Option<&dyn super::travel::QueryHistory>) {
+        if let (Some(staged), Some(history)) = (&mut self.staged, history) {
+            staged.sources.extend(history.lineage_sources());
+        }
+    }
+
     pub(super) async fn stage(
         &mut self,
         table: TableReference,
@@ -428,6 +436,9 @@ impl LakeSpaceSession {
         let query_id = self
             .query_id()
             .ok_or_else(|| LakeSpaceError::new(ErrorCode::Internal, "COMMIT has no query ID"))?;
+        if let Some(history) = &self.query_history {
+            history.resume_lineage(staged.sources);
+        }
         self.append_store()?
             .commit_append(
                 &staged.table,

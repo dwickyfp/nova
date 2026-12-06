@@ -506,6 +506,30 @@ async def test_the_explorer_lists_what_the_role_may_read_from_the_gateway(nova) 
                                                    catalog="nova") is None
 
 
+async def test_a_request_session_is_the_callers_own_gateway_session(nova) -> None:
+    from app.core.deps import get_starrocks_user_connection, get_user_connection
+    from app.core.exceptions import LakeSpaceException
+
+    alice = {**_studio_user(), "encrypted_password": ""}  # nothing to decrypt
+    async for session in get_user_connection(alice):
+        async with session.cursor() as cursor:
+            await cursor.execute("SELECT name, salary FROM nova.public.emp ORDER BY name")
+            assert await cursor.fetchall() == [("ana", None), ("bo", None)]
+    bob = _studio_user("bob", "reader")
+    with pytest.raises(StarRocksError) as refused:
+        async for session in get_user_connection(bob):
+            async with session.cursor() as cursor:
+                await cursor.execute("SELECT name FROM nova.public.emp")
+    assert "LAKESPACE_PERMISSION_DENIED" in str(refused.value)
+    assert nova.opened == [("alice", "analyst", 3), ("bob", "reader", 3)]
+    # Routes whose SQL is StarRocks syntax refuse before a session opens.
+    with pytest.raises(LakeSpaceException) as unsupported:
+        async for _ in get_starrocks_user_connection(alice):
+            pass
+    assert unsupported.value.status_code == 501
+    assert len(nova.opened) == 2
+
+
 async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
     nova, gateway_audit
 ) -> None:
@@ -562,6 +586,50 @@ async def test_a_refused_role_trains_nothing(nova, monkeypatch) -> None:
         )
     columns.assert_not_awaited()
     local.assert_not_awaited()
+
+
+def _ml_caller(name: str, role: str, **scope):
+    from app.modules.ml_engine.spec import MLSecurityContext
+
+    return MLSecurityContext(
+        username=name, password="", role=role, security_context_version=3,
+        session_id=f"sid-{name}", **scope,
+    )
+
+
+async def _ml_rows(sql: str, security) -> pa.Table:
+    from app.modules.ml_engine.data.mysql_fallback import PreferredDataSource
+
+    batches = [batch async for batch in PreferredDataSource().stream(sql, security)]
+    return pa.Table.from_batches(batches) if batches else pa.table({})
+
+
+async def test_ml_reads_the_callers_rows_on_the_gateway(nova) -> None:
+    from app.modules.ml_engine.data.mysql_fallback import PreferredDataSource
+
+    alice = _ml_caller("alice", "analyst")
+    sql = "SELECT name, salary FROM nova.public.emp ORDER BY name"
+    assert await PreferredDataSource().columns(sql, alice) == ["name", "salary"]
+    rows = await _ml_rows(sql, alice)
+    # Training sees what the role may read: eng rows only, salary masked.
+    assert rows.column("name").to_pylist() == ["ana", "bo"]
+    assert rows.column("salary").to_pylist() == [None, None]
+    # The selected database and schema complete an unqualified name.
+    scoped = _ml_caller("alice", "analyst", database="nova", schema="public")
+    assert (await _ml_rows("SELECT count(*) AS n FROM emp", scoped)).column(
+        "n"
+    ).to_pylist() == [2]
+    assert set(nova.opened) == {("alice", "analyst", 3)}
+
+
+async def test_an_ml_read_without_a_grant_is_refused_on_the_gateway(nova) -> None:
+    with pytest.raises(StarRocksError) as refused:
+        await _ml_rows("SELECT name FROM nova.public.emp", _ml_caller("bob", "reader"))
+    assert "LAKESPACE_PERMISSION_DENIED" in str(refused.value)
+    # A role the principal lacks is refused at sign-in, before any statement.
+    with pytest.raises(StarRocksError, match="refused the caller's identity"):
+        await _ml_rows("SELECT name FROM nova.public.emp", _ml_caller("alice", "reader"))
+    assert nova.opened == [("bob", "reader", 3), ("alice", "reader", 3)]
 
 
 async def test_the_stream_writer_signs_in_as_itself_under_its_role(nova, gateway_audit) -> None:

@@ -1,0 +1,123 @@
+# LakeSpace engine Compose profile (`nova-engine`)
+
+Status: **pre-cutover.** This profile runs the Rust engine next to the
+default stack. StarRocks and Ranger stay in the Compose file and stay the
+default engine; nothing here changes what the app uses unless a deployment
+sets `LAKESPACE_ENGINE=nova`. Switching the production default is the W5 cutover
+decision ([ADR-003](../../docs/architecture/native-engine/ADR-003-access-protocol-platform.md)).
+Which app paths serve the LakeSpace engine is tracked in the
+[Engine Port cutover audit](../../docs/architecture/production-refactor/ENGINE_PORT_CUTOVER_AUDIT.md).
+
+## Services
+
+All of them are in `docker/docker-compose-engine.yml` under the
+`lakespace-engine` profile, on the `nova` network, with no host port.
+
+| Service | Role |
+|---|---|
+| `lakespace-catalog-db` | PostgreSQL 17: the Polaris database and the engine database `nova_engine` |
+| `lakespace-lake`, `lakespace-lake-init` | MinIO with STS: the lake bucket and Polaris's storage user |
+| `lakespace-polaris-bootstrap`, `lakespace-polaris` | The Iceberg REST catalog (Polaris 1.9.1) |
+| `lakespace-engine-bootstrap` | One-shot, idempotent ([`bootstrap.py`](bootstrap.py)): engine database logins and migrations, the lake catalog and one Polaris principal per engine function, runtime TLS, the gateway configuration |
+| `lakespace-gateway` | The Flight SQL gateway (`docker/lakespace-gateway.Dockerfile`), TLS on port 32010 inside the network |
+
+The service definitions follow the tested template in
+[`engine/catalog-stack`](../../engine/catalog-stack/compose.yaml) and reuse
+its `db-init.sh` and `minio-init.sh`.
+
+## Secrets
+
+Every secret comes from the deployment's environment. The bootstrap stops
+when one is missing, and nothing prints a secret.
+
+| Variable | For |
+|---|---|
+| `LAKESPACE_CATALOG_DB_ADMIN_PASSWORD`, `LAKESPACE_POLARIS_OWNER_PASSWORD`, `LAKESPACE_POLARIS_APP_PASSWORD` | The catalog database's admin, the Polaris schema owner and the Polaris server login |
+| `LAKESPACE_ENGINE_DB_OWNER_PASSWORD`, `LAKESPACE_ENGINE_DB_APP_PASSWORD` | The engine database's migration owner and the gateway's login |
+| `LAKESPACE_POLARIS_ROOT_SECRET`, `LAKESPACE_POLARIS_TOKEN_KEY` | The Polaris realm's root principal (bootstrap only) and token signing |
+| `LAKESPACE_LAKE_ROOT_PASSWORD`, `LAKESPACE_POLARIS_S3_ACCESS_KEY`, `LAKESPACE_POLARIS_S3_SECRET_KEY` | MinIO's root login and Polaris's storage user |
+| `LAKESPACE_ASSERTION_SIGNING_KEY`, `LAKESPACE_ASSERTION_KEY_ID` | The app's identity assertion key; the bootstrap gives the gateway its public half only |
+
+Optional bootstrap settings, used by the production Compose
+([deploy/production](../../deploy/production/README.md)):
+
+| Variable | For |
+|---|---|
+| `LAKESPACE_STAGE_VENDOR_ACCESS_KEY`, `LAKESPACE_STAGE_VENDOR_SECRET_FILE` | The gateway's stage vendor (W5 R17): the storage user's access key ID goes into the gateway configuration, with `secret_key: {"file": ...}` naming the file. The gateway reads the secret when it starts |
+| `LAKESPACE_APP_UID` | The user that owns the MySQL proxy's TLS key, so an unprivileged app can read it |
+| `LAKESPACE_PROXY_TLS_NAMES` | Extra comma-separated names on the proxy's certificate, such as the public host name |
+
+Engine principal secrets that Polaris issues are kept in the
+`docker_nova_engine_state` volume (`principals.json`, mode 600).
+
+## TLS
+
+The bootstrap issues a CA and server certificates for the gateway
+(`lakespace-gateway`) and the MySQL proxy (`lakespace-proxy`, `lakespace-backend`) into the
+state volume (`tls/`), once per volume. The CA key is never written, so a new
+volume means a new CA. Keys are mode 600; the gateway's belongs to its
+unprivileged user. Nothing is committed.
+
+## Users and roles
+
+Until the LakeSpace policy store serves roles and grants (ADR-003 D1, W3), the
+gateway reads users and roles from an operator policy file:
+`LAKESPACE_ENGINE_POLICY_FILE` names a JSON file with `users`, `roles` and an
+optional `governance` script (for example the
+[Ranger migration plan](../../docs/architecture/native-engine/RANGER_POLICY_MIGRATION.md)).
+The default, [`policy.example.json`](policy.example.json), names no user, so
+the gateway refuses every identity assertion.
+
+## Run it
+
+```sh
+docker compose -f docker/docker-compose-engine.yml --profile lakespace-engine \
+  up -d --build --wait lakespace-gateway
+```
+
+To point the app at it, a deployment sets `LAKESPACE_ENGINE=nova`,
+`LAKESPACE_GATEWAY_LOCATION=grpc+tls://lakespace-gateway:32010` and
+`LAKESPACE_GATEWAY_TLS_ROOT_CERTS` to the CA file from the state volume
+(`/nova-engine/tls/ca.crt` when the volume is mounted read-only at
+`/nova-engine`). The app refuses to start with an incomplete gateway
+configuration.
+
+CI's "LakeSpace engine Compose profile" job starts the profile from fresh volumes,
+reruns the bootstrap, and signs in to the gateway over this TLS by identity
+assertion.
+
+## Not in this profile
+
+- Data migration from StarRocks to Iceberg v3 (D4) and the Ranger policy
+  import: W5 tasks.
+- The MySQL proxy on the gateway: it needs TLS and a password the user store
+  can verify, which is separate work.
+- Backups of the catalog database, the engine database and the lake: see the
+  [recovery drill](../../engine/README.md#run-a-recovery-drill).
+
+## Offline certificate rotation
+
+Before upgrading, stop all old application, proxy and engine processes. Keep the existing
+Compose project name and all named volumes. Save a restricted backup of the engine state
+volume and record which clients trust its CA. Review the resolved volume names with
+`docker compose config --volumes` and the resolved volume definitions before starting services.
+
+The bootstrap checks the certificate and key for each service and the DNS and IP names
+that the service will use. An incompatible or incomplete TLS directory stops bootstrap.
+To rotate the locally issued CA, keep all clients stopped and use a maintenance mount of
+the same state volume. Move its entire `tls` directory to a private backup on protected
+storage. Leave the rest of the volume in place, including the engine principal credentials.
+Run the engine bootstrap as a one-shot with the new deployment configuration. It issues a
+CA and service certificates in the empty TLS directory. Verify the new CA fingerprint
+through your deployment's trusted channel and install the public CA in every client trust
+store before starting the gateway, proxy and clients. Deployments using their own CA can
+stage a complete replacement certificate and key set from that CA instead. To roll back,
+stop the processes and restore the complete saved TLS set together with the matching
+client trust configuration.
+
+The bootstrap also updates the three S3 endpoint fields in the existing Polaris catalog
+(`endpoint`, `endpointInternal`, and `stsEndpoint`). Each field moves from
+`http://nova-lake:9000` to `http://lakespace-lake:9000` on an exact match. <!-- rebrand-r5b: keep -->
+It uses the catalog version read from Polaris. A version conflict stops the update so the
+next bootstrap can read the new state.
+The update preserves the bucket, allowed locations, storage role and custom endpoints.

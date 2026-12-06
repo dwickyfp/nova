@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only acceptance checks for Nova's Prometheus and Grafana stack."""
+"""Read-only acceptance checks for LakeSpace's Prometheus and Grafana stack."""
 
 from __future__ import annotations
 

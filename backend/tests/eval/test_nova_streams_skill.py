@@ -37,7 +37,7 @@ from tests.benchmark.harness import ScriptedProvider, text_frame, tool_call_fram
         ),
     ],
 )
-async def test_neva_loads_stream_playbook_without_mutation(monkeypatch, prompt, answer):
+async def test_astro_loads_stream_playbook_without_mutation(monkeypatch, prompt, answer):
     from unittest.mock import AsyncMock
 
     mutation = AsyncMock(side_effect=AssertionError("Unexpected SQL or metadata access"))

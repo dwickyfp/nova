@@ -70,7 +70,7 @@ Goal: know exactly what Nove does today and how well, before changing it.
       HTTP clients only in provider, measurements, ui_media, mcp_client; no Nova
       route in assistant or agent code (the Dataviz assistant's Superset route,
       once the one named exception, was removed with Superset on 2026-11-16).
-- [x] 0.4 Parity suite: `tests/unit/test_neva_capability_parity.py` (52 checks:
+- [x] 0.4 Parity suite: `tests/unit/test_astro_capability_parity.py` (52 checks:
       21 tools with read/write class and approval rule, every write needs
       approval, 14 skills load, 16 knowledge documents present and found by a
       question). Behaviour stays covered by the existing `tests/eval/`
@@ -82,7 +82,7 @@ Goal: know exactly what Nove does today and how well, before changing it.
 - [x] 0.5 Lay-user golden set: `golden-set.json`, 40 tasks (explain 8, find 6,
       fix SQL 6, data 8, access 6, maintain 6), English and Indonesian, expected
       outcome and grading rubric each; stratified dev/test split 20/20 fixed
-      before tuning. Runner: `backend/scripts/neva_golden_run.py`.
+      before tuning. Runner: `backend/scripts/astro_golden_run.py`.
 - [x] 0.6 Live Nove baseline: 120 turns judged. Solved 0.21 (0.15–0.28),
       understandable 0.41, correct 0.50, pass^3 0.075, 37% empty answers, p50
       20 s. Details and targets: `phase-0-checkpoint.md`.
@@ -101,7 +101,7 @@ Acceptance: 0.2–0.4 green on today's code; baseline recorded with n and CIs.
       `nove-code-`/`nove-card-`, `nove-new-user-password`.
 - [x] 1.4 Docs: `arch-09` renamed to `arch-09-neva-application-assistant.md`;
       docs mentioning the assistant updated.
-- [x] 1.5 Tests: `test_neva_plain_prompts.py` (persona, knowledge, skill
+- [x] 1.5 Tests: `test_astro_plain_prompts.py` (persona, knowledge, skill
       bodies and tool descriptions carry no "Nove" and no internals).
 - [x] 1.6 Plain-language filter on every Neva and Studio stream
       (`plain_frames`): answer text, errors, steps, tool summaries and
@@ -128,7 +128,7 @@ Acceptance: parity suite and leak check green; stored data untouched
       ceiling (16 steps, 180 s, iterative re-planning, summarization, spend
       limit); once the plan shows a quick turn (explain, help, catalog, a
       question back) it lowers to Studio's fast limits (8 steps, 60 s). It can
-      only lower limits. Trajectories in `test_neva_lookups_and_views.py`.
+      only lower limits. Trajectories in `test_astro_lookups_and_views.py`.
 - [x] 2.4 A bad plan no longer ends the turn: a planning error falls back to
       a read-only plan (look up guides, catalog, governed metrics, read-only
       SQL) with nothing required. When a required check still did not run,
@@ -139,7 +139,7 @@ Acceptance: parity suite and leak check green; stored data untouched
 - [x] 2.5 File attachments reach the loop: up to 3 files (text, PDF, image)
       from the panel composer, validated like Studio, given to the model as
       data (never instructions), kept with the message and audited
-      (`ASSISTANT_ATTACHMENT`). Tests: `test_neva_attachments.py`, composer and
+      (`ASSISTANT_ATTACHMENT`). Tests: `test_astro_attachments.py`, composer and
       stream-client tests.
 - [x] 2.6 "Always allow read-only" kept per user and thread in Redis
       (`read_grants.py`), stamped with the active role and session version;
@@ -152,7 +152,7 @@ Acceptance: parity suite and leak check green; stored data untouched
       memory store under the system id `neva-assistant`; questions and
       credential-shaped text are refused before any model call; writes and
       removals are audited; the person can list and remove them. A different
-      role starts without them. Tests: `test_neva_memory.py`.
+      role starts without them. Tests: `test_astro_memory.py`.
 - [x] 2.8 Trajectories: fallback plan and skipped checks, budget choice,
       view choice, lookup correction, role switch; memory and grant isolation
       across roles in unit tests; the existing consent trajectories unchanged.
@@ -170,7 +170,7 @@ Acceptance: parity suite and leak check green; stored data untouched
       choose, `VIEW_CHOICE_REQUIRED`); a failed lookup that is not an access
       refusal gets one correction, then a plain "couldn't look this up" message
       instead of the engine's text; a missing capability is stated in plain
-      words. Trajectories: `tests/eval/test_neva_lookups_and_views.py`.
+      words. Trajectories: `tests/eval/test_astro_lookups_and_views.py`.
       Also from the measurement: Neva runs the read-only checks the model
       skipped (guide lookup, the editor's failed query, a SQL check on the SQL
       its draft proposes; a draft with no SQL has nothing to check) instead of
@@ -271,11 +271,11 @@ another request.
 | 2026-11-09 | 2.2–2.4 | Analyst budget, governed metrics, read-only fallback plan, plain "won't guess" message; four stale trajectories updated to current behaviour (`sql` key in last result, `load_skill` always registered, chart intent mocked) | see phase 2 entries |
 | 2026-11-09 | 2.9 | Neva follows the UI's active role and switches roles only with approval; views re-listed after a switch | `test_assistant_role_switch.py` |
 | 2026-11-09 | 2.10 | Live run judged: better on every category; wrong governed view found | `phase-2-checkpoint.md` |
-| 2026-11-09 | 2.11 | View choice, lookup correction, plain failure messages | `test_neva_lookups_and_views.py` |
+| 2026-11-09 | 2.11 | View choice, lookup correction, plain failure messages | `test_astro_lookups_and_views.py` |
 | 2026-11-09 | 2b | Re-measured after the fixes: solved 0.21 → 0.67, correct 0.50 → 0.95, empty 0, leaks 0, wrong-and-confident 4 | `phase-2b-checkpoint.md` |
 | 2026-11-09 | 2.3, 2.5–2.8 | Automatic budget, attachments, role-stamped grant in Redis, per-role memory, readable fallback text | tests listed in phase 2 |
-| 2026-11-09 | 3 | Intelligence UI in the panel: shared UI checks, Neva UI routes and actions, blocks and rail in the panel, history search/rename/delete, titles; first step 17 s → 3 s | tests in `test_neva_ui_routes.py`, panel tests |
-| 2026-11-10 | 5.4 (Workspace) | Page work in SQL Workspace: Neva writes, edits and optimizes the open SQL and puts it in the editor as a reviewed diff, then explains the change. Found while testing live: the provider gateway read only the first system message, so the page context, turn plan and loop corrections never reached the model (Neva said "I can't see your editor"). All system instructions now go as one message. Live: explain, optimize and edit-per-city all worked; the edited SQL ran and returned rows per city | `test_provider_request_options.py`, `test_neva_editor_proposal.py`, page-work trajectories in `test_neva_lookups_and_views.py` |
+| 2026-11-09 | 3 | Intelligence UI in the panel: shared UI checks, Neva UI routes and actions, blocks and rail in the panel, history search/rename/delete, titles; first step 17 s → 3 s | tests in `test_astro_ui_routes.py`, panel tests |
+| 2026-11-10 | 5.4 (Workspace) | Page work in SQL Workspace: Neva writes, edits and optimizes the open SQL and puts it in the editor as a reviewed diff, then explains the change. Found while testing live: the provider gateway read only the first system message, so the page context, turn plan and loop corrections never reached the model (Neva said "I can't see your editor"). All system instructions now go as one message. Live: explain, optimize and edit-per-city all worked; the edited SQL ran and returned rows per city | `test_provider_request_options.py`, `test_astro_editor_proposal.py`, page-work trajectories in `test_astro_lookups_and_views.py` |
 | 2026-11-10 | 4–5 | Ontology reader boundaries and Neva glossary tools; SQL checked as the caller before it reaches the editor; written objects read back; source labels; seven more page surfaces; frameless diff review | `f144c34`, `8402b26`, tests listed in phases 4–5 |
 | 2026-11-10 | 6 | Test half solved 0.21 → 0.82 (0.73–0.91), correct 0.95, pass^3 0.75; page context solved 0.92, used the page 1.00; no leaks; Ranger acceptance green; two independent reviews fixed | `phase-6-checkpoint.md` |
 | 2026-11-10 | 6b | Data tasks solved 0.38 → 0.88 (0.75–1.00): usual readings stated, presentation requests never block, years and names in results no longer refused, declared units decide percent; DA04 view choice still wrong | `phase-6b-checkpoint.md` |

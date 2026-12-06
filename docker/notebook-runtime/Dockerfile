@@ -1,4 +1,4 @@
-# Nova Notebook runtime image.
+# LakeSpace Notebook runtime image.
 #
 # A lean Python kernel for one notebook runtime: Jupyter server + ipykernel,
 # DuckDB with its preinstalled extensions, the dataframe stack and the trusted

@@ -729,3 +729,73 @@ async def test_import_runs_only_under_maintenance_and_keeps_legacy_rows(catalogs
     async with catalogs.transaction("maintenance") as (repo, _):
         # An orphan whose catalog never had a row can still be retired.
         assert await repo.retire_catalog_objects("gone", generation=None) == 1
+
+
+async def test_lineage_rollback_starts_fresh_epoch_and_quarantines_late_rows(catalogs):
+    from app.common.metadata_audit import AuditEvent, AuditIdentity, AuditRepository
+    from app.core.metadata_actor import acting_as
+    from app.core.metadata_runtime import install_metadata_db, uninstall_metadata_db
+    from app.modules.catalog.lineage import LineageRepository
+    from app.modules.catalog.lineage_drain import drain
+    from app.modules.catalog.lineage_pin import rollback, verify_cutover
+    from app.modules.catalog.metadata_repository import CATALOG_REFRESHER
+
+    async def append(at, target):
+        record = uuid4()
+        async with catalogs.transaction(name="writer", active="ANALYST") as (_, conn):
+            await AuditRepository(conn).append(
+                AuditIdentity(record, at),
+                AuditEvent(
+                    "query",
+                    "EXECUTE",
+                    "TABLE",
+                    target,
+                    "SUCCESS",
+                    sql_text=f"INSERT INTO {target} SELECT * FROM orders",
+                    database_name="sales",
+                ),
+            )
+        return record
+
+    first = datetime.now(UTC)
+    await append(first, "first_target")
+    database = MetadataDatabase(catalogs.environment.role_config("nova_meta_maintenance"))
+    await database.open(schema_version=len(load_migrations()), metadata_epoch=catalogs.epoch)
+    install_metadata_db(database)
+    try:
+        assert await drain(first) == 1
+        late = await append(first, "late_target")
+        async with catalogs.transaction() as (_, conn):
+            items = await (
+                await conn.execute("SELECT record_id FROM nova_meta.catalog_lineage_late_audit")
+            ).fetchall()
+            assert items == [{"record_id": late}]
+        config = catalogs.environment.role_config("nova_meta_migrator")
+        with pytest.raises(ValueError, match="sealed map"):
+            await verify_cutover(config, 1)
+        from app.core.metadata_cutover import _admit, _connect
+
+        async with await _connect(config) as conn, conn.transaction():
+            await _admit(conn)
+            await conn.execute(
+                "INSERT INTO nova_meta.catalog_lineage_cutover"
+                "(epoch,evidence_sha256,operator_name) VALUES(1,%s,'operator')", ("0" * 64,),
+            )
+        assert (await verify_cutover(config, 1))["drained_rows"] == 1
+        assert await rollback(config, 1, "operator") == 2
+        with pytest.raises(ValueError, match="current lineage epoch"):
+            await verify_cutover(config, 1)
+        await append(datetime.now(UTC), "second_target")
+        with acting_as(CATALOG_REFRESHER):
+            rows = await LineageRepository().statements(first - timedelta(seconds=1))
+        assert [r[3] for r in rows] == ["INSERT INTO second_target SELECT * FROM orders"]
+        assert await drain(datetime.now(UTC)) == 1
+        assert await catalogs.admin(
+            "SELECT epoch,drained_rows FROM nova_meta.catalog_lineage_drain ORDER BY epoch"
+        ) == [{"epoch": 1, "drained_rows": 1}, {"epoch": 2, "drained_rows": 1}]
+        assert (
+            len(await catalogs.admin("SELECT * FROM nova_meta.catalog_lineage_frozen_edges")) == 2
+        )
+    finally:
+        uninstall_metadata_db(database)
+        await database.close()

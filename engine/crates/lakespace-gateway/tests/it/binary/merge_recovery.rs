@@ -415,12 +415,16 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, src: &str, dst: &s
     cleanup.replacement_during_cleanup(false).await;
     cleanup.replacement_during_cleanup(true).await;
 
+    // A writable catalog without query records cannot start, so no write
+    // can run without its intent and lineage journal.
     config.as_object_mut().unwrap().remove("coordinator");
     std::fs::write(path, config.to_string()).unwrap();
-    let (_unrecorded, address) = start(path);
-    let mut owner = client(&address, "cy").await;
-    assert_eq!(query(&mut owner, &current).await.unwrap(), ["1007"]);
-    refused_merge(&mut owner, &merge, "0A000", "none").await;
+    let (code, err) = super::refused(path);
+    assert_ne!(code, Some(0));
+    assert!(
+        err.contains("requires coordinator.db and coordinator.name"),
+        "{err}"
+    );
     assert_eq!(count().await, before + 4);
 }
 

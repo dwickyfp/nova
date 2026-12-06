@@ -1138,7 +1138,7 @@
     {
       "type": "timeseries",
       "title": "FE connections",
-      "description": "StarRocks FE connections, including clients that bypass Nova.",
+      "description": "StarRocks FE connections, including clients that bypass LakeSpace.",
       "datasource": {
         "type": "prometheus",
         "uid": "nova-prometheus"

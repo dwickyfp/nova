@@ -1,5 +1,5 @@
 -- =============================================
--- Nova StarRocks Init Script
+-- LakeSpace StarRocks Init Script
 -- Runs once on first startup via starrocks-init container
 -- =============================================
 
@@ -70,7 +70,7 @@ CREATE DATABASE IF NOT EXISTS NOVA_SYSTEM;
 
 -- ═══════════════════════════════════════
 -- StarRocks has catalog.database.table namespaces (no nested schemas).
--- Nova keeps all state in the single NOVA_SYSTEM database and uses a
+-- LakeSpace keeps all state in the single NOVA_SYSTEM database and uses a
 -- <group>_<table> naming convention to preserve logical grouping.
 --
 -- CONFIG group (Primary Key tables — CRUD)
@@ -217,7 +217,7 @@ CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_ENTITIES (
 DISTRIBUTED BY HASH(catalog_name, database_name, schema_name, name) BUCKETS 1
 PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 
--- Nova Catalog store: catalogs, synced objects and columns, and sync runs.
+-- LakeSpace Catalog store: catalogs, synced objects and columns, and sync runs.
 -- Mirrors backend/app/modules/catalog/repository.py. No credential column.
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CATALOG_CATALOGS (
     name               VARCHAR(256) NOT NULL,
@@ -286,7 +286,7 @@ CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CATALOG_SYNC_RUNS (
 DISTRIBUTED BY HASH(id) BUCKETS 1
 PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 
--- Nova Catalog connections (phase 2): external sources foreign catalogs are
+-- LakeSpace Catalog connections (phase 2): external sources foreign catalogs are
 -- built from. Endpoint metadata and a secret reference only, never a secret.
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CATALOG_CONNECTIONS (
     name             VARCHAR(256) NOT NULL,
@@ -304,7 +304,7 @@ CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CATALOG_CONNECTIONS (
 DISTRIBUTED BY HASH(name) BUCKETS 1
 PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 
--- Credentials entered through Nova for a connection whose secret_ref is
+-- Credentials entered through LakeSpace for a connection whose secret_ref is
 -- nova://<name>. Fernet ciphertext only; never read back to a client.
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CATALOG_CONNECTION_CREDENTIALS (
     connection_name  VARCHAR(256) NOT NULL,
@@ -328,7 +328,7 @@ CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CATALOG_CONNECTION_WRITE_CREDENTIALS (
 DISTRIBUTED BY HASH(connection_name) BUCKETS 1
 PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 
--- Nova Catalog business metadata (phase 3). Securable ids are stable per
+-- LakeSpace Catalog business metadata (phase 3). Securable ids are stable per
 -- catalog, database, relation, and column; tags, annotations, lineage, and
 -- Semantic View/entity links attach to them and outlive a drop. Mirrors
 -- backend/app/modules/catalog/{securables,metadata,lineage,links}.py.
@@ -428,7 +428,7 @@ DISTRIBUTED BY HASH(message_id) BUCKETS 1
 ORDER BY (thread_id, seq)
 PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 
--- Nova Catalog tags, keyed by securable id (CATALOG_SECURABLES.id). Mirrors
+-- LakeSpace Catalog tags, keyed by securable id (CATALOG_SECURABLES.id). Mirrors
 -- backend/app/modules/catalog/metadata.py, which also moves a pre-catalog
 -- name-keyed table aside on startup.
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_OBJECT_TAGS (
@@ -889,7 +889,7 @@ PROPERTIES(
   "dynamic_partition.buckets"="8"
 );
 
-SELECT 'Nova init complete! All tables created.' AS status;
+SELECT 'LakeSpace init complete! All tables created.' AS status;
 
 -- ═══════════════════════════════════════════════════════════════
 -- NOVA_DEMO — E-Commerce Sample Database
@@ -1159,7 +1159,7 @@ INSERT INTO NOVA_ANALYTICS.monthly_revenue VALUES
 
 SELECT 'NOVA_DEMO + NOVA_CATALOG + NOVA_ANALYTICS sample data loaded!' AS status;
 
--- Nova Intelligence Engine: immutable revisions and governed lifecycle
+-- LakeSpace Intelligence Engine: immutable revisions and governed lifecycle
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_CONTEXT_NODES (
     id VARCHAR(64) NOT NULL,
     revision BIGINT NOT NULL,
@@ -1370,9 +1370,9 @@ SELECT m.memory_id,1,'legacy-private-statement-v1',m.user_name,m.agent_id,m.role
 FROM NOVA_SYSTEM.CONFIG_AGENT_MEMORIES m
 LEFT JOIN NOVA_SYSTEM.CONFIG_AGENT_MEMORY_REVISIONS r ON m.memory_id=r.memory_id
 WHERE r.memory_id IS NULL;
--- End Nova Intelligence Engine schema
+-- End LakeSpace Intelligence Engine schema
 
--- Nova News: shared editions over Semantic Views and their access-proven stories
+-- LakeSpace News: shared editions over Semantic Views and their access-proven stories
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_INTELLIGENCE_EDITIONS (
     id VARCHAR(64) NOT NULL,
     revision BIGINT NOT NULL,
@@ -1408,7 +1408,7 @@ CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_INTELLIGENCE_STORY_FEEDBACK (
 ) PRIMARY KEY(user_name, story_id)
 DISTRIBUTED BY HASH(user_name) BUCKETS 1
 PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
--- End Nova News schema
+-- End LakeSpace News schema
 
 -- Supernova Business Ontology: append-only revisions of shared business meaning
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_ONTOLOGY_DOMAINS (
@@ -1616,7 +1616,7 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 -- End Business Event Hub schema
 
 -- ============================================================================
--- Nova Built-in AI/ML UDFs
+-- LakeSpace Built-in AI/ML UDFs
 -- ============================================================================
 -- These SQL UDFs are registered as "built-in" functions that behave like
 -- native StarRocks functions. They wrap the built-in ai_query() function
@@ -1794,7 +1794,7 @@ GRANT USAGE ON GLOBAL FUNCTION ML_PREDICT(VARCHAR(65533), VARCHAR(65533)) TO ROL
 GRANT USAGE ON GLOBAL FUNCTION ML_PREDICT(VARCHAR(65533), VARCHAR(65533)) TO ROLE ACCOUNTADMIN;
 */
 
-SELECT 'Nova built-in AI/ML UDFs registered; access is managed by Ranger.' AS status;
+SELECT 'LakeSpace built-in AI/ML UDFs registered; access is managed by Ranger.' AS status;
 
 -- ── Ranger acceptance fixture (local development only) ─────────────
 -- These roles have no native object grants. They exist only as session markers;
@@ -1838,7 +1838,7 @@ INSERT INTO analytics.customers VALUES
   (1, 'Jakarta', '+62-811-0001'),
   (2, 'Bandung', '+62-811-0002');
 
-SELECT 'Nova Ranger acceptance fixture created!' AS status;
+SELECT 'LakeSpace Ranger acceptance fixture created!' AS status;
 
 -- Query Autopilot
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.QUERY_AUTOPILOT_FAMILIES (

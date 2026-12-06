@@ -230,3 +230,89 @@ async def test_missing_identity_fails_closed_before_extraction():
             test_size=0.2,
             database_name="analytics",
         )
+
+
+class _IdentityEngine:
+    """An engine that signs callers in by identity assertion, as the gateway does."""
+
+    signs_in_by_identity = True
+
+    def __init__(self) -> None:
+        self.opened: list[dict] = []
+        self.cursor = _RecordingCursor()
+
+    def connect_as_caller(self, username, password, *, database=None, identity=None):
+        self.opened.append(
+            {"username": username, "password": password, "database": database,
+             "identity": identity}
+        )
+        cursor = self.cursor
+
+        class Session:
+            def cursor(self, streaming=False):
+                assert streaming
+                return cursor
+
+        class Context:
+            async def __aenter__(self):
+                return Session()
+
+            async def __aexit__(self, *exc):
+                return False
+
+        return Context()
+
+
+@pytest.mark.parametrize("schema", [None, "sales"])
+async def test_on_the_gateway_ml_reads_sign_in_as_the_caller_without_set_role(
+    monkeypatch, schema
+):
+    engine = _IdentityEngine()
+    monkeypatch.setattr(
+        "app.modules.ml_engine.data.mysql_fallback.current_engine", lambda: engine
+    )
+    security = MLSecurityContext(
+        username="analyst",
+        password="",
+        database="analytics",
+        schema=schema,
+        role="analyst_role",
+        security_context_version=4,
+        session_id="sid-analyst",
+    )
+
+    batches = [
+        batch
+        async for batch in MySQLBatchDataSource(batch_size=10).stream(
+            TRAIN_BODY["training_sql"], security
+        )
+    ]
+
+    assert batches[0].num_rows == 2
+    [opened] = engine.opened
+    assert (opened["username"], opened["password"], opened["database"]) == (
+        "analyst", "", "analytics"
+    )
+    identity = opened["identity"]
+    assert (
+        identity.principal,
+        identity.active_role,
+        identity.security_context_version,
+        identity.session_id,
+    ) == ("analyst", "analyst_role", 4, "sid-analyst")
+    use = ["USE SCHEMA sales"] if schema else []
+    # The role is fixed at sign-in: nothing switches or reads it back.
+    assert engine.cursor.executed == [*use, TRAIN_BODY["training_sql"]]
+
+
+async def test_on_the_gateway_an_ml_read_without_one_role_opens_nothing(monkeypatch):
+    from app.modules.ml_engine.spec import InvalidMLSpec
+
+    engine = _IdentityEngine()
+    monkeypatch.setattr(
+        "app.modules.ml_engine.data.mysql_fallback.current_engine", lambda: engine
+    )
+    security = MLSecurityContext(username="analyst", password="", role="a,b")
+    with pytest.raises(InvalidMLSpec):
+        _ = [b async for b in MySQLBatchDataSource().stream("SELECT 1", security)]
+    assert engine.opened == []

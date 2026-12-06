@@ -10,6 +10,7 @@ import pyarrow as pa
 
 from app.common.identifiers import check_identifier
 from app.core.config import settings
+from app.modules.access_control.security_context import SecurityContext
 from app.modules.ml_engine.spec import MLSecurityContext
 from app.sql_frontend.engine import current_engine
 
@@ -24,8 +25,29 @@ class MySQLBatchDataSource:
     async def _caller_cursor(self, security: MLSecurityContext) -> AsyncIterator[Any]:
         """A cursor on the caller's own session with exactly their active role."""
         security.validate()
+        engine = current_engine()
+        if engine.signs_in_by_identity:
+            # The gateway signs the caller in under exactly this role, so the
+            # session's role is fixed at sign-in: no SET ROLE, no password.
+            identity = SecurityContext(
+                principal=security.username,
+                active_role=str(security.role),
+                session_id=security.session_id,
+                security_context_version=security.security_context_version,
+            )
+            async with (
+                engine.connect_as_caller(
+                    security.username, "", database=security.database, identity=identity
+                ) as session,
+                session.cursor(streaming=True) as cursor,
+            ):
+                if security.database and security.schema:
+                    schema = check_identifier(security.schema, field="schema")
+                    await cursor.execute(f"USE SCHEMA {schema}")
+                yield cursor
+            return
         async with (
-            current_engine().connect_as_caller(
+            engine.connect_as_caller(
                 security.username, security.password, database=security.database
             ) as session,
             session.cursor(streaming=True) as cursor,

@@ -1,5 +1,5 @@
 # ═══════════════════════════════════════════════════════════════
-# Nova Configuration
+# LakeSpace Configuration
 # ═══════════════════════════════════════════════════════════════
 
 starrocks:
@@ -66,7 +66,7 @@ storage:
 
     # ── AWS S3 with the credential in AWS Secrets Manager ──
     # The reference is the only credential source for this connection; do not
-    # set access_key/secret_key here. Nova stores the reference, never the
+    # set access_key/secret_key here. LakeSpace stores the reference, never the
     # value, and fails closed if the provider cannot resolve it.
     # aws_prod_secrets:
     #   type: s3

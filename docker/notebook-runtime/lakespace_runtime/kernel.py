@@ -1,11 +1,11 @@
 """The trusted side of a notebook kernel.
 
-Nova's runtime worker calls these functions in the same Python kernel that
+LakeSpace's runtime worker calls these functions in the same Python kernel that
 runs the user's cells. They are conveniences, not a security boundary: user
 code can read and change anything in its own kernel. What protects data is
-outside the sandbox: the network policy lets the kernel reach only Nova's
+outside the sandbox: the network policy lets the kernel reach only LakeSpace's
 MySQL proxy, and the proxy runs every statement as the signed-in user under
-their active role. Writes that need Nova itself (stage files, Postgres or
+their active role. Writes that need LakeSpace itself (stage files, Postgres or
 Snowflake tables) are requests the worker carries out as that user
 (:mod:`lakespace_runtime.lakespace`).
 
@@ -55,7 +55,7 @@ _HIDDEN_NAMES = frozenset(
 
 
 class Payload:
-    """A value whose only representation is a Nova JSON payload."""
+    """A value whose only representation is a LakeSpace JSON payload."""
 
     def __init__(self, data: dict[str, Any]) -> None:
         self.data = data
@@ -75,9 +75,9 @@ class _State:
         self.started = 0.0
         self.nova_attached = False
         self.nova_error: str | None = None
-        #: Nova catalogs attached to the connection: name, alias, type, attached, error.
+        #: LakeSpace catalogs attached to the connection: name, alias, type, attached, error.
         self.catalogs: list[dict[str, Any]] = []
-        #: How long a write request waits for Nova (the cell timeout).
+        #: How long a write request waits for LakeSpace (the cell timeout).
         self.request_timeout = 300.0
         self.original_publish = None
 
@@ -144,10 +144,10 @@ def _alias(name: str) -> str:
 def _attach_nova(con: duckdb.DuckDBPyConnection, credential: dict[str, Any]) -> None:
     """(Re)attach every catalog the role sees through the governed proxy.
 
-    Each catalog is its own attach (``nova`` for Nova's tables, then each
-    external catalog under its Nova name), selected at login with the
+    Each catalog is its own attach (``nova`` for LakeSpace's tables, then each
+    external catalog under its LakeSpace name), selected at login with the
     handshake database ``<catalog>.``. A catalog that fails to attach is
-    reported and skipped; ``nova`` failing means Nova data is unavailable.
+    reported and skipped; ``nova`` failing means LakeSpace data is unavailable.
     """
     catalogs = credential.get("catalogs") or [{"name": "default_catalog", "type": "Internal"}]
     attached = {row[0] for row in _exec(con, "SELECT database_name FROM duckdb_databases()")}
@@ -192,7 +192,7 @@ def _attach_nova(con: duckdb.DuckDBPyConnection, credential: dict[str, Any]) -> 
 
 
 def _publish(data, metadata=None, source=None, *, transient=None, update=False, **kwargs):  # noqa: ARG001
-    """Replacement display publisher: keep what Nova renders, in order."""
+    """Replacement display publisher: keep what LakeSpace renders, in order."""
     if not _STATE.capturing:
         if _STATE.original_publish is not None:
             return _STATE.original_publish(
@@ -383,7 +383,7 @@ def _install_render_hook() -> None:
 def bootstrap(config_json: str) -> Payload:
     """Prepare the kernel: DuckDB as ``db`` and the default, ``nova`` attached.
 
-    ``config_json`` holds limits and, when Nova data is available, the path of
+    ``config_json`` holds limits and, when LakeSpace data is available, the path of
     a one-time credential file the worker wrote for this call.
     """
     config = json.loads(config_json)
@@ -445,7 +445,7 @@ def bootstrap(config_json: str) -> Payload:
     if credential:
         try:
             _attach_nova(con, credential)
-            # Ask Nova alone: listing schemas here would read every catalog.
+            # Ask LakeSpace alone: listing schemas here would read every catalog.
             _exec(con, "SELECT * FROM mysql_query('nova', 'SELECT 1')")
             nova = {"attached": True}
         except Exception as exc:  # noqa: BLE001 - reported, not raised
@@ -561,7 +561,7 @@ def run_sql(payload_json: str) -> Payload:
     ``engine`` ``duckdb`` runs the cell in DuckDB (``nova.*`` tables are read
     through the governed proxy with filter pushdown; ``{{name}}`` references
     resolve to kernel values). ``engine`` ``nova`` sends the whole statement to
-    Nova (full pushdown, Nova SQL such as ``@stage``), read-only, as the user.
+    LakeSpace (full pushdown, LakeSpace SQL such as ``@stage``), read-only, as the user.
 
     A read names its result: the cell name becomes a lazy relation in Python
     and a view for later SQL. Writes run once and report affected rows.
@@ -583,13 +583,13 @@ def run_sql(payload_json: str) -> Payload:
         if engine == "nova":
             if not _STATE.nova_attached:
                 raise RuntimeError(
-                    _STATE.nova_error or "Nova data is not available in this runtime"
+                    _STATE.nova_error or "LakeSpace data is not available in this runtime"
                 )
             text = source.rstrip().rstrip(";")
             if not (_READ_START.match(text) or _METADATA_START.match(text)):
                 # mysql_query returns rows; a change has to go another way.
                 raise ValueError(
-                    "A Nova SQL cell runs a query (SELECT, WITH, SHOW or DESCRIBE). To "
+                    "A LakeSpace SQL cell runs a query (SELECT, WITH, SHOW or DESCRIBE). To "
                     "change data, write SQL on nova.<schema>.<table> in a SQL cell, or "
                     "use con.write(...) / con.merge_into(...)."
                 )
@@ -655,19 +655,19 @@ _READ_START = re.compile(
 
 
 def nova_sql_candidate(sql: str) -> str | None:
-    """This query as Nova SQL, when it reads only Nova catalogs, else ``None``.
+    """This query as LakeSpace SQL, when it reads only LakeSpace catalogs, else ``None``.
 
-    Dataviz re-runs a result in Nova, so a SQL cell qualifies only when every
-    table it reads is in an attached Nova catalog. The catalog names are
-    already Nova's except ``nova`` (Nova's own tables), which becomes
+    Dataviz re-runs a result in LakeSpace, so a SQL cell qualifies only when every
+    table it reads is in an attached LakeSpace catalog. The catalog names are
+    already LakeSpace's except ``nova`` (LakeSpace's own tables), which becomes
     ``default_catalog``; strings and comments are left alone. The worker then
-    checks the statement in Nova before anything relies on it.
+    checks the statement in LakeSpace before anything relies on it.
     """
     aliases = {item["alias"]: item["name"] for item in _STATE.catalogs if item.get("attached")}
     try:
         names = duckdb.get_table_names(sql, qualified=True)
         tokens = duckdb.tokenize(sql)
-    except Exception:  # noqa: BLE001 - local files, Python values: not a Nova query
+    except Exception:  # noqa: BLE001 - local files, Python values: not a LakeSpace query
         return None
     if not names:
         return None
@@ -693,9 +693,9 @@ def nova_sql_candidate(sql: str) -> str | None:
 
 
 def _nova_preview(text: str, limit: int) -> str:
-    """The bounded query a Nova SQL cell previews with, keeping its order.
+    """The bounded query a LakeSpace SQL cell previews with, keeping its order.
 
-    Nova (like MySQL) ignores ORDER BY inside a derived table, so a query is
+    LakeSpace (like MySQL) ignores ORDER BY inside a derived table, so a query is
     limited in place when it has no LIMIT of its own; one that has a LIMIT, or
     that is not a plain query, is wrapped. ``SHOW`` and ``DESCRIBE`` cannot sit
     in a derived table; they run as written (their answers are small).

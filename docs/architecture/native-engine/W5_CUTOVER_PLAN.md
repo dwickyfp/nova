@@ -71,12 +71,12 @@ of W5.
 | R10 | `NOVA_SYSTEM` metadata off StarRocks | Metadata owners | Every row of `METADATA_OWNERSHIP.csv` is PG authority or retired | See the [ownership inventory](../production-refactor/METADATA_OWNERSHIP.csv) for each owner’s runtime disposition and the [metadata import step](#w5-control-metadata) for its receipt |
 | R11 | The gateway is the only SQL parser | Lane A (parse, bind and classify API over Flight), then Lane C (app consumers, after roles and views/MVs) | The app parses no SQL. Each consumer in [App users of the SQL parser](#app-users-of-the-sql-parser) calls the gateway API, with tests, or is retired | Decided 2026-12-05. Stage 1 of the API built: [`AnalyzeStatements`](STATEMENT_ANALYSIS.md), `GatewaySession.analyze`, and in the Engine Port `EngineSession.analyze` with the engine capability `analyzes_statements` (StarRocks refuses `analyze` explicitly, with no fallback). A consumer uses `analyze` where the engine analyses statements and keeps its current path elsewhere until step 11. The assistant and Studio use gateway analysis for the consumer paths listed below. The checklist for step 11 is the Status column of [App users of the SQL parser](#app-users-of-the-sql-parser). Autopilot rewrites come later |
 | R12 | Production Compose with the gateway, Polaris, object storage and the engine database | Lane A with the deployment owner | `docker compose config` on the credential-free template. Startup is fail-closed when the gateway is not ready (#499). FE served by its own nginx image: a frontend service separate from the API gateway nginx, which routes `/` to it and `/api` to the backend on one origin | Template in [deploy/production](../../../deploy/production/README.md): secrets from files, `__REQUIRED__` stops startup, only 443 and 4406 published. CI checks the resolved file, a refused start without secrets, and healthy infrastructure from generated secrets. The app, gateway, Polaris and OpenSandbox have not started together on a production host. CI builds and checks the [frontend nginx image](../../../docker/frontend/README.md) |
-| R13 | Recovery on the new engine | Lane A (`lakespace-dr`), Owner (RPO/RTO) | Checkpoint, scratch restore and verify drills pass. Off-host copy tested. RPO/RTO recorded | Checkpoint, scratch restore and verify, PostgreSQL loss, warehouse loss, independent copy and off-host copy drills pass in CI (`lakespace-dr copy` and `fetch`, #599). Measured on the CI fixture, see [Recovery drills (R13)](#recovery-drills-r13). Target RPO/RTO and off-host retention are open |
+| R13 | Recovery on the new engine | Lane A (`lakespace-dr`), Owner (RPO/RTO) | Checkpoint, scratch restore and verify drills pass. Off-host copy tested. RPO/RTO recorded | Checkpoint, scratch restore and verify, PostgreSQL loss, warehouse loss, independent copy and off-host copy drills pass in CI (`lakespace-dr copy` and `fetch`, #599). Measured on the CI fixture, see [Recovery drills (R13)](#recovery-drills-r13). Decided (owner, 2026-12-06): RPO 24 hours, RTO 4 hours after host loss and 1 hour when the host survives, off-host copies kept 90 days with object lock. Open: a timed restore at production size in the rehearsal window |
 | R14 | Signed benchmark (M6-006) | Owner and Lane A | Signed Tracks A–D report | Needs an approved window |
 | R15 | Migration rehearsal | Lane A | Offline: `lakespace-migrate` `tests/it/rehearsal.rs` in CI (#507). On a copy: the full runbook on an export of production into a scratch catalog, with every table `VERIFIED` or decided. Record the Dataviz pending count, affected owners and review times to size step 8 | Offline rehearsal in review. The copy rehearsal has not been run |
 | R16 | VARIANT write path for migrated `JSON` columns | Lane B (NSQL-TYPE-009), then Lane A (`lakespace-migrate` load and verify of VARIANT) | The gateway creates and writes VARIANT columns. `lakespace-migrate` loads and verifies a `JSON` export as VARIANT, with tests, and drops the `variant_write_pending` hold | Built. Owner decision 2026-12-05: `JSON` maps to `VARIANT`. The gateway writes VARIANT (#522); `lakespace-migrate` maps `JSON` exactly (info `json_as_variant`), loads each document as a variant and verifies row count and content digest, refusing a document that does not convert exactly as `inexact_value`. The offline rehearsal moves a `JSON` table end to end. The `variant_write_pending` hold is gone |
 | R17 | Stage credential vendor in production | Owner (deployment), Lane A (gateway) | The owner creates one object storage user for the gateway whose policy allows only the lake root's `_stages/` folder: get, put, delete and multipart upload on `<lake_root>/_stages/*`, and listing with that prefix. Its secret goes in a file with mode 600 next to the deployment file, and the gateway's `stage_vendor` names it with `secret_key: {"file": ...}`. The secret is never written in the configuration or in Git. Smoke: `LIST @stage` as a role with `READ`, and a role without it gets `LAKESPACE_OBJECT_NOT_FOUND` | Gateway side on the stage credential vending PR, tested on the catalog stack (MinIO STS). Production user and secret not created |
-| R18 | Move PostgreSQL and Snowflake federation to native gateway readers before removing the StarRocks JDBC catalogs | Lane B (PostgreSQL), deployment owner (source accounts and rehearsal) | On the copy, compare reads for each deployed foreign catalog under the same roles. Verify connection and linked database grants, refused writes, and verified TLS with a read-only source account. | Open. PostgreSQL is the first reader (NSQL-DDL-020). Snowflake needs a separate implementation and rehearsal. |
+| R18 | Move PostgreSQL and Snowflake federation to native gateway readers before removing the StarRocks JDBC catalogs | Lane B (PostgreSQL), deployment owner (source accounts and rehearsal) | On the copy, compare reads for each deployed foreign catalog under the same roles. Verify connection and linked database grants, refused writes, and verified TLS with a read-only source account. | Open for PostgreSQL (NSQL-DDL-020, built; rehearsal on the copy remains). Snowflake is not a W5 prerequisite (owner, 2026-12-06): production needs no Snowflake catalog at W5, so the reader is postponed until after W5 and no Snowflake catalog is served between W5 and its delivery. The [design note](SNOWFLAKE_READER.md) keeps the accepted design. |
 | Session self-revocation | Authenticated gateway control call for the LakeSpace Profile page (frame 62b) | Gateway and Profile owners, after the current R11 PRs | As the signed-in principal, end all other MySQL proxy (4406) and Flight SQL sessions for that principal, cancel their in-flight queries, preserve the calling session and audit the action. Verify other principals’ sessions remain usable. | Planned. Profile can currently end Console sessions. After W5 it will also call the gateway. |
 
 At W5, enable `DROP CURRENT GRANTS` on ownership transfer once the live
@@ -107,6 +107,7 @@ must hold before moving on, and how to go back.
 | 7 | **Verify.** Runbook step 7: `lakespace-migrate verify` pinned to the loaded snapshots | Operator, Lane A | Run result `VERIFIED`. Reports kept as acceptance evidence | As step 6 |
 | 7a | **Pipes.** The pipe migration step (Migrated pipes, below), as `accountadmin`: each translated pipe is created suspended, its ownership granted to the original owner role and its run-as user set to the original owner. Untranslatable pipes and files that need a decision are only reported | Operator, Lane B | Every pipe is created and verified (`SHOW PIPES`: owner role and run-as user) or reported. Every pipe's `FINISHED` files have keys, or the pipe stays suspended with a recorded decision | Drop the created pipes. The app's pipes are unchanged |
 | 7b | **Tasks.** The task transfer (Migrated tasks, below): `export`, `lakespace-migrate plan-tasks`, `dry-run`, then `apply`. Each moving graph is fenced on the app scheduler, then created suspended on the gateway, owned by its role and pinned to the role's execution account | Operator, Lane B | Every graph is `applied` or stays on the app scheduler with a reason in the dry-run report | `rollback`: the app scheduler takes each graph back after its gateway watermark |
+| 7c | Drain the legacy catalog lineage harvester through the write freeze. Record its terminal audit watermark and completed harvest before switching | Operator, Lane C | All eligible legacy audit rows visible at the drain have been processed. Keep historical edges. Route late pre-cutover rows to reconciliation by audit ID, without reparsing them or copying statement text | Hold the switch until the drain is verified |
 | 8 | **Switch, read-only.** Set the engine to the gateway (`LAKESPACE_ENGINE=nova`) in the deployment file, with the proxy on the gateway. Restart the app processes. Writes stay frozen | Operator, Lane C | Processes start only after gateway readiness (#499). Smoke checks: sign-in for a migrated user (forced reset), worksheet `SELECT`, Studio, Dataviz, a BI client through 4406, monitoring (#500). The R15 canaries return the same rows. Run the time-boxed [Dataviz owner review](#dataviz-dataset-rebind-review) against the final catalog | Set the engine back to `starrocks` and restart. No write reached LakeSpace |
 | 9 | **Point of no return.** Lift the freeze on the gateway: tasks, streams and ingestion resume there. A migrated pipe is resumed only when all its `FINISHED` files have keys. Migrated tasks resume with the task transfer's `resume` | Owner | The Dataviz step 9 command reports zero pending live revisions for the final window and the owner signs off on step 8. Otherwise execute step 8 rollback | Not by routing. After this step, writes exist only on LakeSpace. Going back means a reverse migration, which is not built |
 | 10 | **Retire.** Stop StarRocks and Ranger. Keep their volumes and backups for the agreed retention | Operator | A retention period runs on LakeSpace with no incident that needs StarRocks | Start StarRocks again for reads of the frozen state only |
@@ -161,7 +162,7 @@ e520ed56. R11 moves each one to the gateway API or retires it.
 | Query Autopilot | `modules/query_autopilot/actions.py`, `service.py`, `telemetry.py`, `payloads.py`, `engine_state.py`, `evidence.py`, `acceptance.py` | Rewrites, query fingerprints and shapes, materialized view shapes | Native structural analysis, snapshot mapping, ordering and aggregate-shape evidence use the source role through AnalyzeAutopilotQuery. StarRocks materialized-view operations are refused on the native engine |
 | MySQL proxy | `proxy/session.py`, `proxy/executor.py` | Parsing each client statement, stage views, correlation | Binary prepare syntax checks, read-only transactions, catalog read checks, result description eligibility and multi-statement preflight use the held gateway session. Execution, script splitting and proxy-managed session commands still have local processing |
 | Dataviz | `modules/viz/dataset_service.py`, `viz/studio_publish.py`, `viz/aggregate.py`, `viz/parameters.py`, `viz/contracts/parameters.py` | Source lineage of a dataset query, binding, bound parameters, identifier quoting | The gateway describes dataset sources on the caller's session. Previews and aggregates bind values through Flight SQL. Studio derives source databases from resolved read relations. Existing publications need the [reviewed rebind](#dataviz-dataset-rebind-review) before reuse when their source identity changes. |
-| Catalog lineage | `modules/catalog/lineage.py` | Statement lineage | Not moved |
+| Catalog lineage | `modules/catalog/lineage.py` | Statement lineage | Native writes record caller-bound object IDs and typed external Iceberg sources. The legacy harvester drains before the switch. See [Catalog lineage at the switch](#catalog-lineage-at-the-switch). |
 | Tasks | `modules/task_orchestration/ddl.py`, `lowering.py`, `stream_when.py` | Task DDL, lowering of a task's statement, stream conditions | Not moved |
 | Streams | `modules/streams/sql.py`, `streams/namespace.py` | Stream DDL and names, literal rewrites | Not moved |
 | Pipes | `modules/pipes/definition.py`, `pipes/sql.py`, `pipes/views.py`, `pipes/storage.py` | Pipe definitions and their `INSERT`, stage references (moves with R8) | Not moved |
@@ -222,6 +223,43 @@ role and privilege grants, and Kafka routine loads. Their W5 dispositions are in
 the R7, R8, access-control and parser inventory rows above. StarRocks broker
 loads, repository backup and restore, and legacy file-export spellings require
 a recorded replacement or retirement before the worksheet cutover.
+
+### Catalog lineage at the switch
+
+After the source write freeze, run `python -m app.modules.catalog.lineage_drain
+--freeze-time <timestamp-with-offset>` with the maintenance workload. Keep the
+drained row count and terminal audit ID and time. This drains the full 0039
+projection under its writer lock. Late pre-freeze rows go to
+`catalog_lineage_late_audit` by audit ID for administrator reconciliation.
+
+While both catalogs are frozen, retain an identity manifest with format
+`lakespace-lineage-identity/1`, the drain `epoch`, and `verified_pairs`.
+Each pair records the original legacy securable ID, catalog, database, name
+and kind, and the verified native object ID, database, schema, name, kind and
+revision. Omit uncertain correspondences. Seal it with
+`python -m app.modules.catalog.lineage_pin --operator <operator> seal
+--engine-service <libpq-service> --manifest <file>`. Keep the manifest with
+the W5 evidence. Only exact, one-to-one live identities enter that epoch's
+map. Administrators can list unresolved historical edge IDs with
+`nova_meta.catalog_lineage_unmapped_edges()`. Step 8 requires the current
+epoch's drain and sealed mapping receipts. Before switching routes, run
+`python -m app.modules.catalog.lineage_pin --operator <operator> verify-cutover --epoch <epoch>`.
+Keep its watermark and evidence digest with the rehearsal. A refused check stops the switch.
+
+After native admission of an external table, an operator may run
+`python -m app.modules.catalog.lineage_pin --operator <operator> approve-external
+--engine-service <catalog-service> --journal-service <query-journal-service>
+--catalog <external-catalog> --iceberg-uuid <uuid> --engine-id <object-id>`.
+The approval verifies the original receipt and locks the live native table identity.
+The API shows the approved link to callers who can see both objects. Historical
+upstream receipts keep their external identity. Later writes record the object
+identity selected by their session.
+
+On rollback, before resuming StarRocks writes, run
+`python -m app.modules.catalog.lineage_pin --operator <operator> rollback
+--epoch <frozen-epoch>`. The returned epoch starts at the recorded rollback
+time. Its next drain and mapping cover only the resumed interval. Prior
+mappings and historical edge IDs remain available for audit.
 
 ## Rehearsals
 
@@ -473,8 +511,7 @@ the load held 1.7 MB. Free disk stayed at or above 14 GiB.
 
 ## Open decisions
 
-- The retention period in step 10, and the RPO/RTO in R13 (proposal in
-  [Recovery drills (R13)](#recovery-drills-r13)).
+- The retention period in step 10.
 
 ### Recovery drills (R13)
 
@@ -506,22 +543,25 @@ These show that the procedure works end to end. They are not production
 figures: times grow with dump size, object count and the network to the copy
 store, and site recovery also needs a host, the stack and its secrets.
 
-**Proposed targets (owner decision):**
+**Targets.** Decided by the owner on 6 December 2026:
 
 - **RPO 24 hours** for the engine database, Polaris metadata and the
   warehouse. Checkpoints are quiesced: a checkpoint requires the gateways to
-  be stopped. Proposal: one checkpoint and off-host copy each night in the
+  be stopped. One checkpoint and off-host copy are taken each night in the
   maintenance window, and one before every migration or cutover step. A
-  shorter RPO needs online checkpoints (PostgreSQL WAL archiving and
+  shorter RPO would need online checkpoints (PostgreSQL WAL archiving and
   point-in-time recovery, with object versioning), which are not built.
 - **RTO 4 hours** after the host is lost: provision the host and the stack
   from the deployment file and secrets, fetch, reload the objects, restore,
   verify, then admit writes. **RTO 1 hour** when the host survives and only
-  a database or the store is lost. Confirm both with a timed drill on a copy
-  of production size before release.
-- **Off-host retention:** 14 nightly copies and the copy taken before each
-  migration, kept for 90 days. Use a bucket on another host or provider, with
-  object lock, and with credentials that can write only that bucket.
+  a database or the store is lost.
+- **Off-host retention 90 days with object lock.** Every off-host copy,
+  nightly and before a migration, is kept 90 days in a bucket on another host
+  or provider, with object lock, written by credentials that can write only
+  that bucket.
+
+**Open:** a timed restore at production size, in the rehearsal window
+(R15), to confirm both RTO targets. The CI figures above do not show it.
 
 ### Dataviz dataset rebind review
 

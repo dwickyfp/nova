@@ -357,12 +357,18 @@ impl LakeSpaceSession {
             written: vec![],
         };
         let unloaded = async {
+            let mut history = self.query_history.as_ref();
             let mut open: Option<(Encoder, u64)> = None;
             while let Some(batch) = rows.next().await {
                 if let Some(access) = &access {
                     access.check()?;
                 }
                 let batch = batch.map_err(engine_error)?;
+                if batch.num_rows() > 0
+                    && let Some(history) = history.take()
+                {
+                    history.copy_to_stage(&stage.id).await?;
+                }
                 let mut offset = 0;
                 while offset < batch.num_rows() {
                     let len = SLICE_ROWS.min(batch.num_rows() - offset);

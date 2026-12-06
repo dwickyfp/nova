@@ -3436,6 +3436,7 @@ dependencies = [
  "parquet-variant-compute",
  "prost",
  "regex",
+ "serde",
  "sha2 0.10.9",
  "sqlparser",
  "tokio",

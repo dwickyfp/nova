@@ -166,7 +166,32 @@ impl Runner {
             })?;
             let admission = session.pool.admit().await?;
             let nova = session.nova.lock().await;
-            let run = ddl.write_refresh(&nova, claim);
+            let id = uuid::Uuid::now_v7();
+            let mut open = self
+                .coordinator
+                .begin(&crate::queries::Begin {
+                    query_id: id,
+                    session_id: &session.id,
+                    principal: &claim.owner,
+                    role: &claim.role,
+                    pool: &session.pool.name,
+                    kind: crate::queries::Kind::Write,
+                })
+                .await?;
+            let run = async {
+                let work = crate::merge_receipt::STATEMENT.scope(
+                    (self.coordinator.clone(), id, open.merge.clone()),
+                    ddl.write_refresh(&nova, claim),
+                );
+                let (result, receipts) =
+                    crate::query_history::capture(&self.coordinator, work).await;
+                open.receipts = receipts;
+                open.finish(match &result {
+                    Ok(()) => crate::queries::Outcome::Succeeded,
+                    Err(e) => crate::queries::Outcome::Failed(e.code),
+                });
+                result
+            };
             match session.pool.statement_timeout() {
                 Some(limit) => tokio::time::timeout(limit, run)
                     .await
@@ -323,7 +348,35 @@ impl Runner {
                         Statement::Query(_)
                     );
                     dispatched_write |= is_write;
-                    discard_rows(&mut nova, &sql).await?;
+                    if is_write {
+                        let id = uuid::Uuid::now_v7();
+                        nova.set_next_query_id(id);
+                        let mut open = self
+                            .coordinator
+                            .begin(&crate::queries::Begin {
+                                query_id: id,
+                                session_id: &session.id,
+                                principal: &run.owner,
+                                role: &run.role,
+                                pool: &session.pool.name,
+                                kind: crate::queries::Kind::Write,
+                            })
+                            .await?;
+                        let work = crate::merge_receipt::STATEMENT.scope(
+                            (self.coordinator.clone(), id, open.merge.clone()),
+                            discard_rows(&mut nova, &sql),
+                        );
+                        let (result, receipts) =
+                            crate::query_history::capture(&self.coordinator, work).await;
+                        open.receipts = receipts;
+                        open.finish(match &result {
+                            Ok(_) => crate::queries::Outcome::Succeeded,
+                            Err(e) => crate::queries::Outcome::Failed(e.code),
+                        });
+                        result?;
+                    } else {
+                        discard_rows(&mut nova, &sql).await?;
+                    }
                 }
                 Ok(true)
             };

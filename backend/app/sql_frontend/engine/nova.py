@@ -319,6 +319,9 @@ class NovaSession:
     async def _update(self, sql: str) -> int:
         return await self._run(partial(GatewaySession.update, sql=sql))
 
+    async def catalog_lineage(self, request: dict[str, Any]) -> dict[str, Any]:
+        return await self._run(partial(GatewaySession.catalog_lineage, request=request))
+
     async def prepare_dataset(self, sql: str, specs: tuple[ParameterSpec, ...],
                               bound: BoundParameters | None = None) -> DatasetQuery:
         return await self._run(partial(GatewaySession.dataset_query, sql=sql,
@@ -832,6 +835,7 @@ class NovaEngine:
 
     name = "nova"
     signs_in_by_identity = True
+    records_catalog_lineage = True
     binds_dataset_queries = True
     analyzes_autopilot = True
 

@@ -1,4 +1,4 @@
-# lakespace-gateway: the Nova engine's Flight SQL gateway (engine/crates/lakespace-gateway).
+# lakespace-gateway: the LakeSpace engine's Flight SQL gateway (engine/crates/lakespace-gateway).
 # Built from the engine workspace with its pinned toolchain and lockfile;
 # the runtime image holds the binary only and runs as an unprivileged user.
 
