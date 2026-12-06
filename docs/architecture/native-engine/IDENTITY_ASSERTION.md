@@ -51,7 +51,7 @@ Claims:
 | `scv` | Security context version, an integer ≥ 1 | Bound to the gateway session (see below) |
 | `sid` | The LakeSpace session the identity comes from; for service work, the purpose and run | Opaque to the gateway; recorded in its audit |
 | `purpose` | Service principals only: `task_worker_impersonation`, `stream_writer`, … | One of the gateway's configured purposes |
-| `act` | `task_worker_impersonation` only: the job's owner. Task work uses `{"sub", "role", "task"}` (owner, role and `task:<id>`); the scheduler's stream trigger check for a task adds `"check": "stream_trigger"` (W5 R7, below). A scheduled Feature View build uses `{"sub", "role", "work_ref"}` with `feature_view:<view uuid>`. Autopilot uses `sub`, `role`, `work_ref`, `enrollment` and `revision` | Present exactly on that purpose; only the `task_worker` service signs it. The owner is an enabled user who holds the role now, and the service's `role` holds `IMPERSONATE` on the owner |
+| `act` | `task_worker_impersonation` only: the job's owner. Task work uses `{"sub", "role", "task"}` (owner, role and `task:<id>`); the scheduler's stream trigger check for a task adds `"check": "stream_trigger"` (W5 R7, below). A scheduled Feature View build uses `{"sub", "role", "work_ref"}` with `feature_view:<view uuid>`, and a Studio agent automation's scheduled run the same form with `automation:<automation id>`. Autopilot uses `sub`, `role`, `work_ref`, `enrollment` and `revision` | Present exactly on that purpose; only the `task_worker` service signs it. The owner is an enabled user who holds the role now, and the service's `role` holds `IMPERSONATE` on the owner |
 | `iat` | Issued at, seconds | Not in the future, allowing 5 seconds of clock skew |
 | `exp` | Expiry, seconds | At most 60 seconds after `iat` |
 | `jti` | 128 random bits, base64url | Accepted once; the gateway keeps used IDs until they expire |
@@ -143,6 +143,21 @@ audited. A malformed view ID refuses the sign-in
 session. The app side that signs this reference for scheduled runs lands
 with the scheduled runs themselves.
 
+### Studio agent automation
+
+A scheduled run of a Studio agent automation runs as the automation's owner
+under the role the automation records. The task worker signs `act` with
+`sub`, `role` and `work_ref` `automation:<automation id>`, where the ID is 1
+to 64 ASCII letters, digits or `-` (the app records a UUID or a SHA-256 hex
+digest). The gateway verifies the owner, role and `IMPERSONATE` grant as for
+a task, fixes the role and records the automation in `automation` on the
+sign-in and statement audit records. The session runs the agent's
+statements under the owner's role, grants, row filters and masks, and an
+expired session signs in again with the same claim. The dataset query action
+is refused, as for any act other than a task's. Before it opens the session,
+the app checks that the automation is still enabled, unchanged and bound to
+the same owner and role.
+
 ## Verification order
 
 The gateway checks, in this order, and stops at the first failure. The audit
@@ -156,7 +171,8 @@ reason for each step is in brackets.
    present exactly when `purpose` is `task_worker_impersonation`, with
    non-empty `sub` and `role`. A task has exactly one additional claim,
    `task:<id>` in `task`. A Feature View build has exactly one,
-   `feature_view:<view uuid>` in `work_ref`. An Autopilot job carries `autopilot:<job_id>` in
+   `feature_view:<view uuid>` in `work_ref`, and an automation's run has
+   `automation:<id>` there. An Autopilot job carries `autopilot:<job_id>` in
    `work_ref`, the enrollment ID, and its positive decimal revision as a string.
    Unknown shapes and work kinds receive `bad_claims`.
 4. `exp` is at most 60 seconds after `iat` [`bad_lifetime`], `iat` is not more
@@ -301,11 +317,12 @@ against the current enabled enrollment and policy before requesting a session.
 Changing or disabling the enrollment invalidates outstanding bindings. The
 gateway verifies the principal, role and impersonation grant and records the
 job ID in `autopilot_job`. An expired session requires a fresh enrollment
-check. Unbound jobs and requests for another role are refused. Studio agent
-automations, ordinary delegation and internal task handlers remain outside
-this contract. Pipes do not need it: on
+check. Unbound jobs and requests for another role are refused. Ordinary
+delegation remains outside this contract. Pipes do not need it: on
 LakeSpace the gateway's task runner loads a pipe as its owner. The scheduled task worker
-(`task:<task id>`) and the stream writer use it. On StarRocks the same call
+(`task:<task id>`), the scheduled internal task handlers (the run's role and
+`task:<task id>`), Studio agent automations (the automation's role and
+`automation:<automation id>`) and the stream writer use it. On StarRocks the same call
 logs in with the service account, activates and confirms its role, and
 impersonates the owner with `EXECUTE AS`. `adopt_authenticated` is refused
 until the W5 cutover. No product setting

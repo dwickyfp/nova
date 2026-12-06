@@ -418,7 +418,12 @@ class AutomationRunner:
         with acting_as(actor):
             if not await self._binding_valid(automation):
                 return RunResult(status="failed:execution_binding_changed", thread_id=None)
-        async with self._executor.owner_connection(owner) as connection:
+        # The run acts as the owner under the automation's role, for this
+        # automation: on LakeSpace the task worker's act claim names both (W5 R7).
+        async with self._executor.owner_connection(
+            owner, role=automation["role_name"],
+            work=f"automation:{automation['automation_id']}",
+        ) as connection:
             async with _dict_cursor(connection) as cursor:
                 await self._executor._prepare_task_session(
                     cursor, TaskSpec(name=automation["title"], body="",

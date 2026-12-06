@@ -56,6 +56,16 @@ FEATURE_VIEW_WORK = "feature_view:"
 _FEATURE_VIEW_ID = re.compile(
     r"[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 )
+#: The prefix of a Studio agent automation's ``act.work_ref``, followed by its
+#: ID (a UUID or a SHA-256 hex digest): 1 to 64 ASCII letters, digits or ``-``.
+AUTOMATION_WORK = "automation:"
+_AUTOMATION_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
+
+
+def automation_work(work: str) -> bool:
+    """Whether ``work`` is ``automation:<id>`` as the gateway reads it."""
+    automation = work.removeprefix(AUTOMATION_WORK)
+    return automation != work and _AUTOMATION_ID.fullmatch(automation) is not None
 
 
 def feature_view_work(work: str) -> bool:
@@ -174,8 +184,9 @@ def sign_assertion(
     session, a security context version below 1, a service principal without
     a known purpose, a user with one, or a lifetime over 60 seconds.
 
-    ``act`` names the owner and role, together with the task or the
-    Autopilot job and its enrollment revision. It is signed only by the
+    ``act`` names the owner and role, together with the task, the Feature
+    View build, the Studio agent automation or the Autopilot job and its
+    enrollment revision. It is signed only by the
     ``task_worker`` service for ``task_worker_impersonation``, and that
     purpose always carries it.
     """
@@ -206,8 +217,11 @@ def sign_assertion(
             if act.get("check", STREAM_TRIGGER_CHECK) != STREAM_TRIGGER_CHECK:
                 raise AssertionRefused("act.check names the stream trigger check")
         elif set(act) == {"sub", "role", "work_ref"}:
-            if not feature_view_work(act["work_ref"]):
-                raise AssertionRefused("act names a Feature View build as feature_view:<uuid>")
+            if not (feature_view_work(act["work_ref"]) or automation_work(act["work_ref"])):
+                raise AssertionRefused(
+                    "act names a Feature View build as feature_view:<uuid> "
+                    "or an automation as automation:<id>"
+                )
         elif set(act) - {"sandbox_database"} == {
             "sub", "role", "work_ref", "enrollment", "revision",
         }:
@@ -220,7 +234,8 @@ def sign_assertion(
                 raise AssertionRefused("act requires a bound Autopilot job")
         else:
             raise AssertionRefused(
-                "act requires a task, a Feature View build or an enrolled Autopilot job"
+                "act requires a task, a Feature View build, an automation or an enrolled "
+                "Autopilot job"
             )
     if type(lifetime_seconds) is not int or not 1 <= lifetime_seconds <= MAX_LIFETIME_SECONDS:
         raise AssertionRefused("an assertion lives at most 60 seconds")
