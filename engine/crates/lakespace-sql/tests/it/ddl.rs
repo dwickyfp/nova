@@ -29,7 +29,9 @@ use lakespace_sql::plan::maintenance::{
     HEALTH_COLUMNS, HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy,
     TableMaintenance,
 };
-use lakespace_sql::plan::policy::{OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy};
+use lakespace_sql::plan::policy::{
+    GrantLookup, OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy,
+};
 use lakespace_sql::plan::{LakeSpaceSession, Output, engine_error};
 use lakespace_sql::types::LakeSpaceType;
 
@@ -1260,6 +1262,114 @@ fn an_unreachable_policy_store_grants_nothing() {
     // A role the policy grants is not held up by the store.
     let granted: Arc<dyn PolicyProvider> = Arc::new(Grants);
     run_as(granted, "janitor", "drop table t").0.unwrap();
+}
+
+/// Grants no DDL privilege itself; privileges come from [`StoreGrants`].
+#[derive(Debug)]
+struct GrantedElsewhere(Arc<StoreGrants>);
+
+impl PolicyProvider for GrantedElsewhere {
+    fn table_policy(&self, _: &TableReference, _: &str) -> Result<TablePolicy> {
+        Ok(TablePolicy::default())
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn revision(&self) -> Result<String> {
+        Ok("r".into())
+    }
+
+    fn grants(&self) -> Option<Arc<dyn GrantLookup>> {
+        Some(self.0.clone())
+    }
+}
+
+/// `builder` holds `CREATE` on schema `nova.public` and `DROP` on
+/// `nova.public.t`. With `broken`, every lookup fails.
+#[derive(Debug, Default)]
+struct StoreGrants {
+    broken: bool,
+    asked: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl GrantLookup for StoreGrants {
+    async fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push(format!("{role} {} {object}", privilege.as_str()));
+        if self.broken {
+            return Err(LakeSpaceError::new(
+                ErrorCode::StorageUnavailable,
+                "the policy store cannot be reached",
+            ));
+        }
+        let schema = Securable::Schema {
+            database: "nova".into(),
+            schema: "public".into(),
+        };
+        let table = Securable::Table(TableReference::full("nova", "public", "t"));
+        Ok(role == "builder"
+            && ((privilege == Privilege::Create && *object == schema)
+                || (privilege == Privilege::Drop && *object == table)))
+    }
+}
+
+/// A privilege the policy store grants is honoured as a granted one: the
+/// store is asked only once the provider refuses, and a role it does not
+/// grant is refused before the hook is asked.
+#[test]
+fn a_privilege_granted_in_the_policy_store_is_held() {
+    let grants = Arc::new(StoreGrants::default());
+    let policy: Arc<dyn PolicyProvider> = Arc::new(GrantedElsewhere(grants.clone()));
+    let (out, _, calls) = run_as(policy.clone(), "builder", "create table y (n INT)");
+    out.unwrap();
+    assert!(
+        calls.len() == 1 && calls[0].starts_with("create nova.public.y"),
+        "{calls:?}"
+    );
+    let (out, _, calls) = run_as(policy.clone(), "builder", "drop table t");
+    out.unwrap();
+    assert!(
+        calls.len() == 1 && calls[0].starts_with("drop nova.public.t"),
+        "{calls:?}"
+    );
+    assert!(
+        grants
+            .asked
+            .lock()
+            .unwrap()
+            .contains(&"builder CREATE schema nova.public".to_owned()),
+        "{:?}",
+        grants.asked.lock().unwrap()
+    );
+    for (role, sql) in [
+        ("reader", "create table z (n INT)"),
+        ("reader", "drop table t"),
+        ("builder", "alter table t add column m INT"),
+    ] {
+        let (out, _, calls) = run_as(policy.clone(), role, sql);
+        assert_eq!(
+            code(&out),
+            Some(ErrorCode::PermissionDenied),
+            "{role}: {sql}"
+        );
+        assert!(calls.is_empty(), "{role}: {sql}: {calls:?}");
+    }
+}
+
+#[test]
+fn a_policy_store_that_cannot_answer_grants_nothing() {
+    let policy: Arc<dyn PolicyProvider> = Arc::new(GrantedElsewhere(Arc::new(StoreGrants {
+        broken: true,
+        ..StoreGrants::default()
+    })));
+    let (out, _, calls) = run_as(policy, "builder", "create table y (n INT)");
+    assert_eq!(code(&out), Some(ErrorCode::StorageUnavailable));
+    assert!(calls.is_empty(), "{calls:?}");
 }
 
 /// NSQL-DDL-013 (session half): `ADD COLUMN ... DEFAULT` reaches the hook

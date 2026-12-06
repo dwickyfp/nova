@@ -143,6 +143,13 @@ pub trait PolicyProvider: Send + Sync + Debug {
         None
     }
 
+    /// Privileges granted outside this provider (the LakeSpace policy
+    /// store, POLICY_STORE.md). The planner asks it when [`may`](Self::may)
+    /// refuses. `None`: privileges are only what `may` answers.
+    fn grants(&self) -> Option<Arc<dyn GrantLookup>> {
+        None
+    }
+
     /// The columns of `table` any row access or masking policy reads, under
     /// every role. `ALTER TABLE` refuses to rename, drop or retype them
     /// until the policy is unset.
@@ -191,6 +198,18 @@ pub trait OwnerLookup: Send + Sync + Debug {
             "GRANT OWNERSHIP needs a writable engine object catalog and policy store",
         ))
     }
+}
+
+/// Privileges held in a store that keys grants on one object by the object
+/// catalog's object ID, so a dropped object's grants never pass to a new
+/// object of the same name.
+#[async_trait::async_trait]
+pub trait GrantLookup: Send + Sync + Debug {
+    /// Whether `role`, through itself or the roles it inherits, holds
+    /// `privilege` on the live `object` with what DDL needs besides (as
+    /// [`PolicyProvider::may`] answers). An error fails the statement: a
+    /// store that cannot answer grants nothing.
+    async fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool>;
 }
 
 /// Who changes ownership: the signed-in user and its active role.
@@ -357,6 +376,10 @@ impl PolicyProvider for OwnedReads<'_> {
 
     fn owners(&self) -> Option<Arc<dyn OwnerLookup>> {
         self.inner.owners()
+    }
+
+    fn grants(&self) -> Option<Arc<dyn GrantLookup>> {
+        self.inner.grants()
     }
 
     fn bound_columns(&self, table: &TableReference) -> Result<Vec<String>> {

@@ -106,7 +106,8 @@ async fn connect(settings: &str) -> Result<Client> {
 const RECORD: &str = "query_id::text, principal, role, pool, kind, state, error_code, reason,
      (extract(epoch FROM started_at) * 1000)::int8,
      (extract(epoch FROM finished_at) * 1000)::int8,
-     rows_scanned, bytes_read, estimated_rows, peak_memory_bytes, function_calls::text";
+     rows_scanned, bytes_read, estimated_rows, peak_memory_bytes, function_calls::text,
+     cpu_time_ms";
 
 fn record(r: &tokio_postgres::Row) -> Result<QueryRow> {
     let bad = |_| unavailable();
@@ -133,6 +134,7 @@ fn record(r: &tokio_postgres::Row) -> Result<QueryRow> {
                         bytes_read,
                         estimated_rows: estimated,
                         peak_memory_bytes,
+                        cpu_time_ms: r.try_get(15).map_err(bad)?,
                     })
                 }
                 _ => None,
@@ -427,7 +429,7 @@ impl QueryLog {
                 &format!(
                     "UPDATE {} SET state = $2, error_code = $3, reason = $4, finished_at = now(), snapshots = $5::text::jsonb,
                          rows_scanned = $6, bytes_read = $7, estimated_rows = $8, peak_memory_bytes = $9,
-                         function_calls = $10::text::jsonb
+                         function_calls = $10::text::jsonb, cpu_time_ms = $11
                      WHERE query_id = $1::text::uuid AND finished_at IS NULL",
                     self.queries()
                 ),
@@ -442,6 +444,7 @@ impl QueryLog {
                     &statistics.and_then(|s| s.estimated_rows),
                     &statistics.map(|s| s.peak_memory_bytes),
                     &calls,
+                    &statistics.and_then(|s| s.cpu_time_ms),
                 ],
             )
             .await

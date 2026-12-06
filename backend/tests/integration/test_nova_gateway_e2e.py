@@ -116,6 +116,7 @@ def gateway(
         ).decode()},
         "users": [
             {"name": "alice", "roles": ["analyst"]}, {"name": "bob", "roles": ["reader"]},
+            {"name": "dana", "roles": ["analyst", "reader"]},  # switches roles
             # Service principals (W5 R7). No role holds IMPERSONATE here.
             {"name": "lakespace_stream_writer", "kind": "service",
              "purposes": ["stream_writer"], "roles": ["reader"]},
@@ -338,7 +339,7 @@ async def test_the_binder_sees_only_what_the_role_may_read(nova) -> None:
     async with acting_as(SecurityContext.from_session(alice)):
         catalog = nova.catalog(ExecutionContext(username="alice"), lambda: "")
         table = await catalog.resolve_table(emp)
-    assert table is not None
+    assert table is not None and table.table_type == "BASE TABLE"
     assert [(c.name, c.data_type) for c in table.columns] == [
         ("dept", "VARCHAR"), ("name", "VARCHAR"), ("salary", "INT")
     ]

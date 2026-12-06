@@ -5,7 +5,8 @@ use datafusion::common::TableReference;
 use lakespace_sql::ast::Connective;
 use lakespace_sql::plan::schedule::{Cron, Schedule, WHEN_ONLY_EVERY};
 use lakespace_sql::plan::tasks::{
-    ManualRun, NewTask, Overlap, TaskChange, TaskKind, TaskState, TaskStatus, schedule_text,
+    ManualRun, NewTask, Overlap, TaskChange, TaskKind, TaskRun as RecordedRun, TaskState,
+    TaskStatus, schedule_text,
 };
 use std::collections::BTreeMap;
 
@@ -248,6 +249,79 @@ impl ObjectCatalog {
                 })
             })
             .collect()
+    }
+
+    /// The newest `limit` runs of the live tasks (or pipes) of `database`
+    /// whose object IDs are `ids`, newest first.
+    pub async fn task_runs(
+        &self,
+        database: &str,
+        ids: &[String],
+        kind: TaskKind,
+        limit: usize,
+    ) -> Result<Vec<RecordedRun>> {
+        if ids.is_empty() || limit == 0 {
+            return Ok(vec![]);
+        }
+        let sql = format!(
+            "SELECT r.run_id::text AS run_id, o.schema_name, o.object_name, r.trigger, r.state,
+                    r.owner_principal, r.run_role, r.requested_by, r.scheduled_at, r.started_at,
+                    r.finished_at, r.attempt, r.failed_statement, r.error_code, r.reason
+             FROM {runs} r JOIN {objects} o ON o.object_id=r.task_id
+             WHERE o.dropped_at IS NULL AND o.kind=$2 AND o.database_name=$1
+               AND r.task_id = ANY($3::text[]::uuid[])
+             ORDER BY r.scheduled_at DESC, r.run_id DESC
+             LIMIT $4",
+            runs = self.runs(),
+            objects = self.objects()
+        );
+        let ids: Vec<String> = ids.to_vec();
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = self
+            .client
+            .lock()
+            .await
+            .query(
+                &sql,
+                &[
+                    &database,
+                    &match kind {
+                        TaskKind::Task => Kind::Task,
+                        TaskKind::Pipe => Kind::Pipe,
+                    }
+                    .as_str(),
+                    &ids,
+                    &limit,
+                ],
+            )
+            .await
+            .map_err(pg)?;
+        Ok(rows
+            .iter()
+            .map(|row| RecordedRun {
+                run_id: row.get("run_id"),
+                name: TableReference::full(
+                    database,
+                    row.get::<_, &str>("schema_name"),
+                    row.get::<_, &str>("object_name"),
+                ),
+                kind,
+                trigger: row.get("trigger"),
+                state: row.get("state"),
+                run_as_user: row.get("owner_principal"),
+                run_as_role: row.get("run_role"),
+                requested_by: row.get("requested_by"),
+                scheduled_at: row.get("scheduled_at"),
+                started_at: row.get("started_at"),
+                finished_at: row.get("finished_at"),
+                attempt: u32::try_from(row.get::<_, i32>("attempt")).unwrap_or(0),
+                failed_statement: row
+                    .get::<_, Option<i32>>("failed_statement")
+                    .and_then(|n| u32::try_from(n).ok()),
+                error_code: row.get("error_code"),
+                reason: row.get("reason"),
+            })
+            .collect())
     }
 
     pub async fn replace_task(&self, old: &Object, new: &NewTask) -> Result<Object> {
