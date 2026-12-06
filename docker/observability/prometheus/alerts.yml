@@ -2,7 +2,7 @@ groups:
   - name: lakespace-availability
     rules:
       - alert: LakeSpaceServiceScrapeDown
-        expr: up{job=~"nova-backend|nova-query|nova-scheduler|nova-worker|nova-proxy|starrocks-fe|starrocks-be|redis|dependency-probe|prometheus|node-exporter"} == 0
+        expr: up{job=~"lakespace-backend|lakespace-query|lakespace-scheduler|lakespace-worker|lakespace-proxy|starrocks-fe|starrocks-be|redis|dependency-probe|prometheus|node-exporter"} == 0
         for: 2m
         labels:
           severity: critical
@@ -11,7 +11,7 @@ groups:
           description: "Check the process and its metrics endpoint."
 
       - alert: LakeSpaceLoopStalled
-        expr: time() - lakespace_service_last_heartbeat_timestamp_seconds{job=~"nova-scheduler|nova-worker"} > 90
+        expr: time() - lakespace_service_last_heartbeat_timestamp_seconds{job=~"lakespace-scheduler|lakespace-worker"} > 90
         for: 2m
         labels:
           severity: critical
@@ -20,7 +20,7 @@ groups:
           description: "The metrics endpoint still responds, but the service loop heartbeat is stale."
 
       - alert: LakeSpaceProxyListenerDown
-        expr: max(lakespace_proxy_expected{job=~"nova-backend|nova-proxy"}) == 1 and max(lakespace_proxy_listener_up{job=~"nova-backend|nova-proxy"}) == 0
+        expr: max(lakespace_proxy_expected{job=~"lakespace-backend|lakespace-proxy"}) == 1 and max(lakespace_proxy_listener_up{job=~"lakespace-backend|lakespace-proxy"}) == 0
         for: 1m
         labels:
           severity: critical
@@ -29,7 +29,7 @@ groups:
           description: "The API process is running, but the MySQL proxy is not accepting sessions."
 
       - alert: LakeSpaceSchedulerNoLeader
-        expr: sum(lakespace_scheduler_leader{job="nova-scheduler"}) == 0 and count(up{job="nova-scheduler"} == 1) > 0
+        expr: sum(lakespace_scheduler_leader{job="lakespace-scheduler"}) == 0 and count(up{job="lakespace-scheduler"} == 1) > 0
         for: 2m
         labels:
           severity: critical
@@ -49,7 +49,7 @@ groups:
   - name: lakespace-performance
     rules:
       - alert: LakeSpaceHttpServerErrorRateHigh
-        expr: sum(rate(lakespace_http_requests_total{job=~"nova-backend|nova-query",status=~"5.."}[5m])) / clamp_min(sum(rate(lakespace_http_requests_total{job=~"nova-backend|nova-query"}[5m])), 0.001) > 0.05 and sum(rate(lakespace_http_requests_total{job=~"nova-backend|nova-query"}[5m])) > 0.5
+        expr: sum(rate(lakespace_http_requests_total{job=~"lakespace-backend|lakespace-query",status=~"5.."}[5m])) / clamp_min(sum(rate(lakespace_http_requests_total{job=~"lakespace-backend|lakespace-query"}[5m])), 0.001) > 0.05 and sum(rate(lakespace_http_requests_total{job=~"lakespace-backend|lakespace-query"}[5m])) > 0.5
         for: 5m
         labels:
           severity: warning
@@ -58,7 +58,7 @@ groups:
           description: "Inspect API route and status panels to find the affected path."
 
       - alert: LakeSpaceTaskQueueBacklog
-        expr: max(lakespace_worker_queue_depth{job="nova-worker"}) > 100
+        expr: max(lakespace_worker_queue_depth{job="lakespace-worker"}) > 100
         for: 10m
         labels:
           severity: warning
@@ -101,7 +101,7 @@ groups:
           description: "The Linux root mount is used when present, with Docker data as fallback. This is not overall macOS disk usage."
 
       - alert: LakeSpaceSchedulerEnqueueFailure
-        expr: increase(lakespace_scheduler_enqueue_failures_total{job="nova-scheduler"}[5m]) > 0
+        expr: increase(lakespace_scheduler_enqueue_failures_total{job="lakespace-scheduler"}[5m]) > 0
         for: 0m
         labels:
           severity: warning
@@ -110,7 +110,7 @@ groups:
           description: "Inspect partial scheduler ticks and the cache and queue service."
 
       - alert: LakeSpaceWorkerReconciliationPartial
-        expr: increase(lakespace_worker_reconciliations_total{job="nova-worker",status="partial"}[5m]) > 0
+        expr: increase(lakespace_worker_reconciliations_total{job="lakespace-worker",status="partial"}[5m]) > 0
         for: 0m
         labels:
           severity: warning
@@ -119,7 +119,7 @@ groups:
           description: "Inspect the worker log and task graph state before retrying."
 
       - alert: LakeSpaceTaskFailureRateHigh
-        expr: sum(rate(lakespace_worker_jobs_total{job="nova-worker",status=~"failed|error"}[5m])) / clamp_min(sum(rate(lakespace_worker_jobs_total{job="nova-worker"}[5m])), 0.001) > 0.1 and sum(rate(lakespace_worker_jobs_total{job="nova-worker"}[5m])) > 0.1
+        expr: sum(rate(lakespace_worker_jobs_total{job="lakespace-worker",status=~"failed|error"}[5m])) / clamp_min(sum(rate(lakespace_worker_jobs_total{job="lakespace-worker"}[5m])), 0.001) > 0.1 and sum(rate(lakespace_worker_jobs_total{job="lakespace-worker"}[5m])) > 0.1
         for: 5m
         labels:
           severity: warning
@@ -128,7 +128,7 @@ groups:
           description: "Inspect task outcomes and the StarRocks engine panels."
 
       - alert: LakeSpaceMigrationJobIncomplete
-        expr: sum(increase(lakespace_migration_worker_jobs_total{job="nova-worker",status=~"partial|failed|interrupted|unfinished"}[5m])) > 0
+        expr: sum(increase(lakespace_migration_worker_jobs_total{job="lakespace-worker",status=~"partial|failed|interrupted|unfinished"}[5m])) > 0
         for: 0m
         labels:
           severity: warning
@@ -137,7 +137,7 @@ groups:
           description: "Inspect migration outcomes and the individual job in Nova."
 
       - alert: LakeSpaceMigrationWorkerPollErrors
-        expr: sum by(phase) (increase(lakespace_migration_worker_poll_errors_total{job="nova-worker"}[10m])) > 3
+        expr: sum by(phase) (increase(lakespace_migration_worker_poll_errors_total{job="lakespace-worker"}[10m])) > 3
         for: 2m
         labels:
           severity: warning
@@ -146,7 +146,7 @@ groups:
           description: "Inspect worker logs and job claim or reconciliation state."
 
       - alert: LakeSpaceSearchIndexingLoopErrors
-        expr: (sum(increase(lakespace_search_poll_errors_total{job="nova-worker",service="nova-maintenance-worker"}[10m])) > 3) or (sum(increase(lakespace_search_reconciliation_errors_total{job="nova-worker",service="nova-maintenance-worker"}[10m])) > 3)
+        expr: (sum(increase(lakespace_search_poll_errors_total{job="lakespace-worker",service="lakespace-maintenance-worker"}[10m])) > 3) or (sum(increase(lakespace_search_reconciliation_errors_total{job="lakespace-worker",service="lakespace-maintenance-worker"}[10m])) > 3)
         for: 2m
         labels:
           severity: warning
@@ -155,7 +155,7 @@ groups:
           description: "Inspect the Search indexing panels and backend logs; builds may remain pending or indexes may become stale."
 
       - alert: LakeSpaceSearchPollStale
-        expr: (time() - lakespace_search_last_successful_poll_timestamp_seconds{job="nova-worker",service="nova-maintenance-worker"} > 120) and on(instance) (time() - process_start_time_seconds{job="nova-worker",service="nova-maintenance-worker"} > 120)
+        expr: (time() - lakespace_search_last_successful_poll_timestamp_seconds{job="lakespace-worker",service="lakespace-maintenance-worker"} > 120) and on(instance) (time() - process_start_time_seconds{job="lakespace-worker",service="lakespace-maintenance-worker"} > 120)
         for: 2m
         labels:
           severity: warning
@@ -164,7 +164,7 @@ groups:
           description: "The backend is running, but search queue polling has not succeeded for over two minutes. A new process gets a two-minute startup grace period."
 
       - alert: LakeSpaceSearchBuildFailure
-        expr: increase(lakespace_search_build_errors_total{job="nova-worker",service="nova-maintenance-worker"}[10m]) > 0
+        expr: increase(lakespace_search_build_errors_total{job="lakespace-worker",service="lakespace-maintenance-worker"}[10m]) > 0
         for: 0m
         labels:
           severity: warning
@@ -182,7 +182,7 @@ groups:
           description: "Inspect pending queries, CPU, memory, and compaction pressure."
 
       - alert: LakeSpaceDatavizQueryLatencyHigh
-        expr: histogram_quantile(0.95, sum by(le) (rate(lakespace_dataviz_read_duration_seconds_bucket{job=~"nova-backend|nova-query",operation="query"}[5m]))) > 3 and sum(rate(lakespace_dataviz_reads_total{job=~"nova-backend|nova-query",operation="query"}[5m])) > 0.1
+        expr: histogram_quantile(0.95, sum by(le) (rate(lakespace_dataviz_read_duration_seconds_bucket{job=~"lakespace-backend|lakespace-query",operation="query"}[5m]))) > 3 and sum(rate(lakespace_dataviz_reads_total{job=~"lakespace-backend|lakespace-query",operation="query"}[5m])) > 0.1
         for: 10m
         labels:
           severity: warning
@@ -191,7 +191,7 @@ groups:
           description: "Inspect StarRocks query latency and Dataviz reads by outcome."
 
       - alert: LakeSpaceDatavizReadFailureRateHigh
-        expr: sum(rate(lakespace_dataviz_reads_total{job=~"nova-backend|nova-query",outcome=~"error|timeout"}[5m])) / clamp_min(sum(rate(lakespace_dataviz_reads_total{job=~"nova-backend|nova-query"}[5m])), 0.001) > 0.05 and sum(rate(lakespace_dataviz_reads_total{job=~"nova-backend|nova-query"}[5m])) > 0.1
+        expr: sum(rate(lakespace_dataviz_reads_total{job=~"lakespace-backend|lakespace-query",outcome=~"error|timeout"}[5m])) / clamp_min(sum(rate(lakespace_dataviz_reads_total{job=~"lakespace-backend|lakespace-query"}[5m])), 0.001) > 0.05 and sum(rate(lakespace_dataviz_reads_total{job=~"lakespace-backend|lakespace-query"}[5m])) > 0.1
         for: 10m
         labels:
           severity: warning
@@ -200,7 +200,7 @@ groups:
           description: "Refusals by role are not counted; check engine health and the reads-by-outcome panel."
 
       - alert: LakeSpaceDatavizScheduledExportFailing
-        expr: sum(increase(lakespace_dataviz_scheduled_exports_total{job="nova-worker",outcome="error"}[1h])) > 0
+        expr: sum(increase(lakespace_dataviz_scheduled_exports_total{job="lakespace-worker",outcome="error"}[1h])) > 0
         for: 5m
         labels:
           severity: warning

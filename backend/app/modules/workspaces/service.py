@@ -43,7 +43,7 @@ class WorkspaceService:
     def _client(self):
         config = load_lakespace_app_config()
         conn = get_storage_connection(config.workspace.storage_connection)
-        # Credentials come from nova.yaml / env — never hardcoded.
+        # Credentials come from lakespace.yaml / env — never hardcoded.
         access_key, secret_key = resolve_storage_credentials(config.workspace.storage_connection)
         return boto3.client(
             "s3",

@@ -52,6 +52,7 @@ from app.sql_frontend.engine.analysis import (
     parse_analysis,
 )
 from app.sql_frontend.engine.assertion import authorization_header
+from app.sql_frontend.engine.autopilot import AutopilotStructure
 from app.sql_frontend.engine.dataset import FORMAT as DATASET_FORMAT
 from app.sql_frontend.engine.dataset import DatasetQuery
 
@@ -566,6 +567,21 @@ class GatewaySession:
             )
 
         self._client._call(ask, first=True)
+
+    def autopilot_structure(self, sql: str, *, mapping: Mapping[str, str] | None = None,
+                                  sandbox: str | None = None) -> AutopilotStructure:
+        body = json.dumps({"format": "lakespace-autopilot-request/1", "sql": sql,
+                           "mapping": dict(mapping or {}), "sandbox": sandbox}).encode()
+
+        def ask() -> list:
+            return list(self._client._flight.do_action(
+                flight.Action("AnalyzeAutopilotQuery", body), self._options()
+            ))
+
+        results = self._client._call(ask, first=True)
+        if len(results) != 1:
+            raise AnalysisFormatError("The gateway returned no workload structure")
+        return AutopilotStructure.model_validate_json(results[0].body.to_pybytes())
 
     def verify_semantic_query(self, expected: str, supplied: str) -> bool:
         body = json.dumps({"format": "lakespace-verify-semantic/1",

@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
 from app.common.identifiers import check_identifier
+from app.sql_frontend.engine.autopilot import AutopilotStructure
 from app.sql_frontend.engine.dataset import DatasetQuery
 from app.sql_frontend.engine.port import ActingAs, AnalysisUnavailable, ServicePrincipalRefused
 
@@ -148,6 +149,10 @@ class StarRocksSession:
                               bound: BoundParameters | None = None) -> DatasetQuery:
         raise AnalysisUnavailable("Dataset query binding requires the LakeSpace gateway")
 
+    async def autopilot_structure(self, sql: str, *, mapping: Mapping[str, str] | None = None,
+                                  sandbox: str | None = None) -> AutopilotStructure:
+        raise AnalysisUnavailable("Autopilot structural analysis requires the LakeSpace engine")
+
     async def verify_semantic_query(self, expected: str, supplied: str) -> bool:
         raise AnalysisUnavailable("Semantic verification requires the LakeSpace engine")
 
@@ -214,6 +219,7 @@ class StarRocksEngine:
     signs_in_by_identity = False
     #: Statement analysis is the gateway's (W5 R11); StarRocks has none.
     binds_dataset_queries = False
+    analyzes_autopilot = False
 
     verifies_semantic_queries = False
     analyzes_statements = False

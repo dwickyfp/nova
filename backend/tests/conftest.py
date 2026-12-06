@@ -404,7 +404,7 @@ async def app(sr_root, minio_client, redis_client):
     cfg.settings.STARROCKS_ROOT_PASSWORD = root_password()
     cfg.settings.REDIS_URL = redis_url()
     cfg.settings.S3_ENDPOINT = f"http://127.0.0.1:{ports['minio']}"
-    # ``nova.yaml`` substitutes ``${MINIO_ACCESS_KEY}`` / ``${MINIO_SECRET_KEY}``,
+    # ``lakespace.yaml`` substitutes ``${MINIO_ACCESS_KEY}`` / ``${MINIO_SECRET_KEY}``,
     # so point those at the stack's credentials before the app config is first
     # loaded — otherwise the placeholder values in a developer's shell leak
     # into storage-backed tests (data movement, @stage FILES()) and MinIO

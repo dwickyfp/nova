@@ -1,4 +1,4 @@
-"""Integration tests for nova-scheduler against real Redis + StarRocks (NOVA-35).
+"""Integration tests for lakespace-scheduler against real Redis + StarRocks (NOVA-35).
 
 The unit suite proves the ordering and idempotency with fakes. This suite proves
 the same properties against the real transports they will run on: a Real Redis

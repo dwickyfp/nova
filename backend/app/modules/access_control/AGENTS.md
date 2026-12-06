@@ -63,7 +63,7 @@ runbook. Its local acceptance command runs inside the configured backend
 container, from the repository root:
 
 ```bash
-docker compose -f docker/docker-compose-engine.yml exec nova-backend python scripts/verify_ranger_e2e.py
+docker compose -f docker/docker-compose-engine.yml exec lakespace-backend python scripts/verify_ranger_e2e.py
 ```
 
 This requires the running `app` profile and the documented Alice/Bob policy

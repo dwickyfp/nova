@@ -53,7 +53,7 @@ CREATE EXTERNAL CATALOG shared_data_from_nova
 PROPERTIES(
     "type" = "hive",
     "hive.metastore.uris" = "thrift://nova-hms:9083",
-    "aws.s3.endpoint" = "http://nova-minio:9000",
+    "aws.s3.endpoint" = "http://lakespace-minio:9000",
     "aws.s3.access_key" = "***",
     "aws.s3.secret_key" = "***"
 );

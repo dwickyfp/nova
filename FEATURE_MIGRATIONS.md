@@ -18,7 +18,7 @@ Related docs: `docs/28-migration-connector.md` (module spec),
 An operator connects to a **source** StarRocks cluster, chooses the source
 databases, reviews a dry-run and ordered plan, and can execute the migration
 after opening the backup gate. Schema application and optional table-data copy
-run in `nova-worker`; the API accepts the request and reports job progress.
+run in `lakespace-worker`; the API accepts the request and reports job progress.
 Execution remains gated on issue **#7 (backup/restore)** and is off by default.
 
 | Dimension | State |
@@ -69,7 +69,7 @@ The user-facing goal decomposes into six capabilities:
     plan, and preflight before execution.
 4. Submit `POST /api/v1/migration/execute-batch` with `databases: string[]`
    (1–50 unique names).
-   The API responds `202` with a job identifier; `nova-worker` claims the job,
+   The API responds `202` with a job identifier; `lakespace-worker` claims the job,
    applies each database, and persists per-database results. Poll
    `GET /api/v1/migration/jobs/{id}` to see completion, failures, and rows
    verified.
@@ -77,7 +77,7 @@ The user-facing goal decomposes into six capabilities:
 The backend does not apply DDL or copy rows in the HTTP request. Start
 `python -m app.worker` alongside the backend, or enable the Compose `app`
 profile. The backend and worker must share StarRocks, Redis, `SECRET_KEY`,
-`FERNET_KEY`, and `nova.yaml`. For a password-protected source, configure the same secret
+`FERNET_KEY`, and `lakespace.yaml`. For a password-protected source, configure the same secret
 provider and access on the worker so it can resolve the source's `secret_ref`.
 The job can only execute while the originating user session
 is valid, and the worker rechecks that user's active role and StarRocks grants.

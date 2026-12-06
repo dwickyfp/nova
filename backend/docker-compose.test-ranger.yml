@@ -35,7 +35,9 @@ services:
 
 volumes:
   ranger_db_data:
+    name: "${COMPOSE_PROJECT_NAME}_ranger_db_data"
   ranger_solr_data:
+    name: "${COMPOSE_PROJECT_NAME}_ranger_solr_data"
 
 networks:
   nova:

@@ -858,7 +858,7 @@ services:
     cpus: 1.0
     networks: [catalog]
 
-  # The LakeSpace engine's Flight SQL gateway (docker/nova-gateway.Dockerfile).
+  # The LakeSpace engine's Flight SQL gateway (docker/lakespace-gateway.Dockerfile).
   lakespace-gateway:
     <<: *unprivileged
     image: lakespace-gateway:__REQUIRED__
@@ -945,13 +945,20 @@ networks:
     internal: true
 
 volumes:
-  config: {}
-  metadata_db: {}
-  redis_data: {}
-  lake_data: {}
-  catalog_db: {}
-  engine_state: {}
-  opensandbox_data: {}
+  config:
+    name: "${COMPOSE_PROJECT_NAME}_config"
+  metadata_db:
+    name: "${COMPOSE_PROJECT_NAME}_metadata_db"
+  redis_data:
+    name: "${COMPOSE_PROJECT_NAME}_redis_data"
+  lake_data:
+    name: "${COMPOSE_PROJECT_NAME}_lake_data"
+  catalog_db:
+    name: "${COMPOSE_PROJECT_NAME}_catalog_db"
+  engine_state:
+    name: "${COMPOSE_PROJECT_NAME}_engine_state"
+  opensandbox_data:
+    name: "${COMPOSE_PROJECT_NAME}_opensandbox_data"
 
 # ── secrets: files next to this file, never in Git ────────────────────
 # deploy/production/README.md says what each holds and which user owns it;

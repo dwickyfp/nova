@@ -1,6 +1,6 @@
 FROM python:3.12.7-slim
 
-WORKDIR /opt/nova-ranger-proxy
+WORKDIR /opt/lakespace-ranger-proxy
 COPY docker/ranger/policy_proxy.py ./policy_proxy.py
 
 EXPOSE 6081

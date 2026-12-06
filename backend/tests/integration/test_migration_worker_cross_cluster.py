@@ -1,4 +1,4 @@
-"""Run a two-database migration through a separate nova-worker process.
+"""Run a two-database migration through a separate lakespace-worker process.
 
 This test is opt-in because it needs two live StarRocks clusters. Point the
 normal integration fixtures at the *target* stack and set

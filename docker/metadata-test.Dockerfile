@@ -8,9 +8,9 @@ WORKDIR /nova/backend
 COPY backend/pyproject.toml backend/uv.lock backend/README.md backend/.python-version ./
 RUN uv sync --locked --no-dev --group test --no-install-project --python /usr/local/bin/python
 COPY backend/tests/integration/build_metadata_pooler.py /tmp/build_metadata_pooler.py
-RUN python /tmp/build_metadata_pooler.py /opt/nova-pgbouncer \
-    && chmod 755 /opt/nova-pgbouncer \
-    && /opt/nova-pgbouncer/pgbouncer --version
+RUN python /tmp/build_metadata_pooler.py /opt/lakespace-pgbouncer \
+    && chmod 755 /opt/lakespace-pgbouncer \
+    && /opt/lakespace-pgbouncer/pgbouncer --version
 COPY backend/app ./app
 COPY backend/tests ./tests
 COPY backend/metadata_migrations ./metadata_migrations
@@ -20,6 +20,6 @@ COPY docs/architecture/production-refactor/inventory.json /nova/docs/architectur
 ENV PATH="/nova/backend/.venv/bin:${PATH}" \
     HOME=/tmp \
     PYTHONDONTWRITEBYTECODE=1 \
-    LAKESPACE_TEST_PGBOUNCER_BINARY=/opt/nova-pgbouncer/pgbouncer
+    LAKESPACE_TEST_PGBOUNCER_BINARY=/opt/lakespace-pgbouncer/pgbouncer
 USER 1000:1000
 ENTRYPOINT ["python"]

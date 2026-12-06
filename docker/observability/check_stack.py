@@ -22,25 +22,25 @@ DEFAULT_ENV_FILE = HERE.parent / ".env"
 ALERTS_FILE = HERE / "prometheus" / "alerts.yml"
 
 APP_TARGETS = {
-    "nova-backend": ("backend", "nova-backend:8000", 8000),
-    "nova-scheduler": ("scheduler", "nova-scheduler:9101", 9101),
-    "nova-worker": ("worker", "nova-worker:9102", 9102),
+    "lakespace-backend": ("backend", "lakespace-backend:8000", 8000),
+    "lakespace-scheduler": ("scheduler", "lakespace-scheduler:9101", 9101),
+    "lakespace-worker": ("worker", "lakespace-worker:9102", 9102),
 }
 WORKER_TARGETS = {
-    "worker": ("nova-worker:9102", 9102),
-    "ingestion-worker": ("nova-ingestion-worker:9105", 9105),
-    "ml-worker": ("nova-ml-worker:9106", 9106),
-    "notebook-worker": ("nova-notebook-worker:9107", 9107),
-    "automation-worker": ("nova-automation-worker:9108", 9108),
-    "autopilot-worker": ("nova-autopilot-worker:9109", 9109),
-    "maintenance-worker": ("nova-maintenance-worker:9110", 9110),
-    "outbox-worker": ("nova-outbox-worker:9111", 9111),
+    "worker": ("lakespace-worker:9102", 9102),
+    "ingestion-worker": ("lakespace-ingestion-worker:9105", 9105),
+    "ml-worker": ("lakespace-ml-worker:9106", 9106),
+    "notebook-worker": ("lakespace-notebook-worker:9107", 9107),
+    "automation-worker": ("lakespace-automation-worker:9108", 9108),
+    "autopilot-worker": ("lakespace-autopilot-worker:9109", 9109),
+    "maintenance-worker": ("lakespace-maintenance-worker:9110", 9110),
+    "outbox-worker": ("lakespace-outbox-worker:9111", 9111),
 }
 #: Tiers a split deployment runs beside the web process. Their replicas are
 #: discovered through DNS, so there is no fixed instance to expect.
 SPLIT_TARGETS = {
-    "nova-query": "query",
-    "nova-proxy": "proxy",
+    "lakespace-query": "query",
+    "lakespace-proxy": "proxy",
 }
 CORE_JOBS = ("prometheus", "starrocks-fe", "starrocks-be", "redis", "node-exporter")
 PROBES = ("stage-storage", "policy-service")
@@ -155,7 +155,7 @@ def check_targets(payload: Any, mode: str, topology: str = "single") -> list[Che
         healthy = bool(found) and all(target.get("health") == "up" for target in found)
         detail = f"{sum(target.get('health') == 'up' for target in found)}/{len(found)} up"
         # A scaled web tier has one instance per replica, not one fixed name.
-        if job in APP_TARGETS and not (split and job == "nova-backend"):
+        if job in APP_TARGETS and not (split and job == "lakespace-backend"):
             _, container_instance, port = APP_TARGETS[job]
             expected = f"host.docker.internal:{port}" if mode == "host" else container_instance
             instance_ok = any(
@@ -170,7 +170,7 @@ def check_targets(payload: Any, mode: str, topology: str = "single") -> list[Che
         expected = f"host.docker.internal:{port}" if mode == "host" else container_instance
         found = [
             target
-            for target in by_job.get("nova-worker", [])
+            for target in by_job.get("lakespace-worker", [])
             if target.get("labels", {}).get("instance") == expected
         ]
         healthy = bool(found) and all(target.get("health") == "up" for target in found)
@@ -191,7 +191,7 @@ def check_targets(payload: Any, mode: str, topology: str = "single") -> list[Che
             )
         )
 
-    optional_proxy = by_job.get("nova-proxy", [])
+    optional_proxy = by_job.get("lakespace-proxy", [])
     if optional_proxy:
         healthy = all(target.get("health") == "up" for target in optional_proxy)
         checks.append(
@@ -226,23 +226,23 @@ def metric_queries(topology: str = "single") -> dict[str, str]:
         for job, (service, _, _) in APP_TARGETS.items()
     }
     for role in WORKER_TARGETS:
-        queries[f"Startup {role}"] = f'lakespace_service_up{{job="nova-worker",service="{role}"}}'
+        queries[f"Startup {role}"] = f'lakespace_service_up{{job="lakespace-worker",service="{role}"}}'
     if split:
         for job, service in SPLIT_TARGETS.items():
             queries[f"Startup {service}"] = f'lakespace_service_up{{job="{job}",service="{service}"}}'
-    proxy_job = "nova-proxy" if split else "nova-backend"
+    proxy_job = "lakespace-proxy" if split else "lakespace-backend"
     queries["SQL proxy listener"] = f'lakespace_proxy_listener_up{{job="{proxy_job}"}}'
     queries["Search indexing metrics"] = (
-        'count(lakespace_search_builds_active{job="nova-worker",'
-        'service="nova-maintenance-worker"}) > bool 0'
+        'count(lakespace_search_builds_active{job="lakespace-worker",'
+        'service="lakespace-maintenance-worker"}) > bool 0'
     )
     queries["Search build error metrics"] = (
-        'count(lakespace_search_build_errors_total{job="nova-worker",'
-        'service="nova-maintenance-worker"}) > bool 0'
+        'count(lakespace_search_build_errors_total{job="lakespace-worker",'
+        'service="lakespace-maintenance-worker"}) > bool 0'
     )
     queries["Search indexing poll succeeded"] = (
-        'lakespace_search_last_successful_poll_timestamp_seconds{job="nova-worker",'
-        'service="nova-maintenance-worker"} > bool 0'
+        'lakespace_search_last_successful_poll_timestamp_seconds{job="lakespace-worker",'
+        'service="lakespace-maintenance-worker"} > bool 0'
     )
     queries["Redis service"] = 'redis_up{job="redis"}'
     queries["Docker Linux CPU metrics"] = (

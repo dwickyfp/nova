@@ -570,7 +570,7 @@ class MLEngineService:
     ) -> dict[str, Any]:
         """Train and register a model, on the worker when that is configured.
 
-        A caller that passes its ``session_id`` lets ``nova-worker`` do the
+        A caller that passes its ``session_id`` lets ``lakespace-worker`` do the
         training, bound to that session. Callers without one (agent tools, the
         feature store) train in this process, as before.
 

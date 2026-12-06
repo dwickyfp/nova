@@ -16,13 +16,13 @@ stages and, through governed write-back, Postgres and Snowflake tables.
 ```
 Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis queue + per-runtime lease
         ▲ SSE (Last-Event-ID)              │                         │
-        └── Redis stream lakespace:nb:ev:<nb>@<person> ◄─┴── notebook runtime worker (nova-worker)
+        └── Redis stream lakespace:nb:ev:<nb>@<person> ◄─┴── notebook runtime worker (lakespace-worker)
                                                     │ OpenSandbox SDK 1.2.0
                                                     ▼
                                   opensandbox-server (compose, only holder of docker.sock)
                                                     │ one container per active runtime
                                                     ▼
-          nova-notebook-runtime: Jupyter kernel + execd + lakespace_runtime (+ egress sidecar)
+          lakespace-notebook-runtime: Jupyter kernel + execd + lakespace_runtime (+ egress sidecar)
       con = lakespace ── ATTACH nova, pg_shop, sf_… (TYPE mysql) ──► MySQL proxy :4406
                          one attach per catalog, notebook data token, as the user's role
       con.write / merge_into / put ── request file + stderr marker ──► worker (as the user)
@@ -33,7 +33,7 @@ Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis 
 |---|---|---|
 | Document (`.ipynb`) | `backend/app/modules/notebooks/document.py`, `documents.py` | nbformat 4.5; stable cell ids; `metadata.nova` holds kind, result name, SQL engine, revision. Outputs are never saved in the file. Stored through `WorkspaceService` (single writer) with revision checks under a Redis lock. |
 | Runtime state | `notebooks/runtime/state.py` | Redis only: live runtime hash, notebook → runtime, queues, leases, in-flight executions, cancel flags, events. |
-| Worker | `notebooks/runtime/worker.py` | Runs inside `nova-worker`. Drains one FIFO queue per runtime under a lease; the only writer of runtime status and execution rows. Idle stop, lifetime cap, reconciliation of orphans and lost sandboxes. |
+| Worker | `notebooks/runtime/worker.py` | Runs inside `lakespace-worker`. Drains one FIFO queue per runtime under a lease; the only writer of runtime status and execution rows. Idle stop, lifetime cap, reconciliation of orphans and lost sandboxes. |
 | Sandbox seam | `notebooks/runtime/provider.py`, `opensandbox_provider.py` | Only the adapter imports the SDK. It reads execd's raw event stream to keep MIME bundles (the pinned SDK keeps only text). |
 | Kernel side | `docker/notebook-runtime/lakespace_runtime/` | Bootstrap (DuckDB, `nova` attach, display capture), SQL bridge, `{{name}}` references, bounded table previews, variables, package installs. Tested inside the image. |
 | Durable rows | `notebooks/repository.py` | `CONFIG_NOTEBOOK_RUNTIMES`, `CONFIG_NOTEBOOK_EXECUTIONS` (written once per execution), `CONFIG_NOTEBOOK_PACKAGES`. Output payloads are objects beside the Workspace (`.notebook-outputs/`). |

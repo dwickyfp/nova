@@ -106,10 +106,20 @@ def _observe_sql_execution(
         result = None
         try:
             with parsing_scope():
+                from app.sql_frontend.engine import current_engine
+
+                gateway_shape = current_engine().analyzes_autopilot
                 if parent is None:
                     identity.policy_revision = collector.policy_revision
+                    if (gateway_shape and provenance is None and not has_parameters
+                            and collector.observes(str(bound.get("sql", "")))):
+                        from hashlib import sha256
+
+                        identity.workload_digest = sha256(
+                            str(bound.get("sql", "")).encode()
+                        ).hexdigest()
                     identity.capture_profile = (
-                        provenance is None and not has_parameters
+                        not gateway_shape and provenance is None and not has_parameters
                         and collector.request_profile(identity, str(bound.get("sql", "")), bound)
                     )
                 try:
@@ -139,9 +149,13 @@ def _observe_sql_execution(
                                 result.fetch_ms = identity.fetch_ms
                             result.nova_ms = max(0, elapsed - (result.engine_roundtrip_ms or 0))
                         observed_sql = str(bound.get("sql", ""))
-                        if provenance is None and collector.observes(observed_sql):
+                        if (provenance is None and collector.observes(observed_sql)
+                                and (not gateway_shape or identity.gateway_shape is not None)):
                             from app.sql_frontend.fingerprint import fingerprint
 
+                            shape = identity.gateway_shape if gateway_shape else await run_sql_cpu(
+                                len(observed_sql), fingerprint, observed_sql
+                            )
                             collector.observe(
                                 identity=identity,
                                 sql=observed_sql,
@@ -150,9 +164,7 @@ def _observe_sql_execution(
                                 elapsed_ms=elapsed,
                                 kwargs=bound,
                                 result=result,
-                                shape=await run_sql_cpu(
-                                    len(observed_sql), fingerprint, observed_sql
-                                ),
+                                shape=shape,
                             )
         finally:
             EXECUTION.reset(token)
@@ -706,7 +718,7 @@ class QueryService:
         Best-effort, like the pre-engine refusal audit: an audit outage must not
         turn a resolvable stage query into an error.
 
-        No-op when no reference was configured, so the ``nova.yaml``-only path
+        No-op when no reference was configured, so the ``lakespace.yaml``-only path
         writes exactly the rows it wrote before.
         """
         facts = drain_secret_resolution_facts()

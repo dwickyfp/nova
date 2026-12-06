@@ -135,6 +135,94 @@ pub async fn analyze_request(
     ))
 }
 
+pub const AUTOPILOT_STRUCTURE: &str = "AnalyzeAutopilotQuery";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AutopilotRequest {
+    format: String,
+    sql: String,
+    #[serde(default)]
+    mapping: BTreeMap<String, String>,
+    sandbox: Option<String>,
+}
+
+pub async fn autopilot_request(
+    session: &LakeSpaceSession,
+    body: &[u8],
+) -> Result<(Value, AnalysisDigest), Status> {
+    if body.len() > MAX_SQL_BYTES {
+        return Err(Status::invalid_argument(
+            "Autopilot analysis request too large",
+        ));
+    }
+    let r: AutopilotRequest = serde_json::from_slice(body)
+        .map_err(|_| Status::invalid_argument("invalid Autopilot request"))?;
+    if r.format != "lakespace-autopilot-request/1"
+        || r.mapping.len() > 1024
+        || r.sandbox.is_some() == r.mapping.is_empty()
+    {
+        return Err(Status::invalid_argument(
+            "invalid Autopilot mapping or format",
+        ));
+    }
+    let parsed = LakeSpaceParser::new()
+        .parse(&r.sql)
+        .map_err(|_| Status::invalid_argument("one query required"))?;
+    let [stmt] = parsed.as_slice() else {
+        return Err(Status::invalid_argument("one query required"));
+    };
+    let Statement::Query(query) = &stmt.statement else {
+        return Err(Status::invalid_argument("one query required"));
+    };
+    let (db, schema) = session.current();
+    let a = analyze_parsed(stmt, &db, &schema);
+    if !a.read_only()
+        || a.carries_secret
+        || !stmt.stage_reads.is_empty()
+        || !stmt.type_refs.is_empty()
+        || a.parameters.positional != 0
+        || !a.parameters.named.is_empty()
+    {
+        return Err(Status::invalid_argument("unsupported Autopilot query"));
+    }
+    session
+        .check_sandbox_statement(stmt)
+        .map_err(|_| Status::permission_denied("Autopilot scope refused"))?;
+    validate(
+        stmt,
+        &ValidationContext {
+            release: Phase::V1,
+            in_transaction: session.in_transaction(),
+        },
+    )
+    .map_err(|_| Status::invalid_argument("unsupported Autopilot query"))?;
+    let (output, _) = session
+        .describe(stmt, &Parameters::default())
+        .await
+        .map_err(|_| {
+            Status::permission_denied("Autopilot query cannot be bound as the active role")
+        })?;
+    let columns: Vec<_> = output.fields().iter().map(|f| f.name().clone()).collect();
+    let result = lakespace_sql::autopilot::structure(
+        query,
+        &db,
+        &schema,
+        &columns,
+        &r.mapping,
+        r.sandbox.as_deref(),
+    )
+    .map_err(Status::invalid_argument)?;
+    Ok((
+        json!({"format":"lakespace-autopilot/1","family":result.family,"tables":result.tables,"enrolled":result.enrolled,
+       "order":result.order,"columns":columns,"aggregate":result.grouped_aggregate,"replay":result.replay}),
+        AnalysisDigest {
+            sha256: hex(&Sha256::digest(r.sql.as_bytes())),
+            statements: 1,
+        },
+    ))
+}
+
 pub const VERIFY_SEMANTIC: &str = "VerifySemanticQuery";
 
 #[derive(Deserialize)]

@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 META_RUNTIME = "nova.runtime_id"
 META_NOTEBOOK = "nova.notebook_id"
 META_OWNER = "nova.owner"
-ENTRYPOINT = ["/opt/nova/entrypoint.sh"]
+ENTRYPOINT = ["/opt/lakespace/entrypoint.sh"]
 
 
 #: Ordinary control calls (list, kill, files) answer quickly.

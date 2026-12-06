@@ -16,7 +16,7 @@ ANALYTICS.raw.import    →  azure://nova-backup/analytics/raw/import/
 ```
 
 Users see: `@stage1.data.file.csv`
-Admin configures: storage connection in `nova.yaml` once.
+Admin configures: storage connection in `lakespace.yaml` once.
 Stage definitions stored in: `NOVA_SYSTEM.CONFIG_STAGES`
 
 ---

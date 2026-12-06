@@ -1,4 +1,4 @@
-"""Migration operations run only in the standalone nova-worker process."""
+"""Migration operations run only in the standalone lakespace-worker process."""
 
 from __future__ import annotations
 
@@ -115,7 +115,7 @@ class MigrationJobWorker:
         self._active_operations: dict[str, str] = {}
 
     async def run_forever(self, stop_event: asyncio.Event) -> None:
-        logger.info("nova-worker migration queue started")
+        logger.info("lakespace-worker migration queue started")
         next_reconcile = 0.0
         while not stop_event.is_set():
             try:

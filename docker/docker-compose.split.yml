@@ -5,22 +5,22 @@
 #     -f docker/docker-compose.split.yml --profile app up -d
 #   docker compose -f docker/docker-compose-engine.yml \
 #     -f docker/docker-compose.split.yml --profile app up -d \
-#     --scale nova-query=3 --scale nova-proxy=2
+#     --scale lakespace-query=3 --scale lakespace-proxy=2
 #
 # The nginx edge (lakespace-edge) takes over the API port and the MySQL port.
-# It is separate from the nova-engine profile's Flight SQL gateway (nova-gateway).
+# It is separate from the lakespace-engine profile's Flight SQL gateway (lakespace-gateway).
 
 services:
-  nova-backend:
+  lakespace-backend:
     # No fixed name, so the web tier can be scaled like the query tier.
     container_name: !reset null
     environment:
       LAKESPACE_PROCESS_ROLE: web
       PROXY_ENABLED: "false"
-      # nova-worker trains models, so no API process holds a training run.
+      # lakespace-worker trains models, so no API process holds a training run.
       ML_TRAINING_EXECUTOR: worker
       # AI_* calls from the engine go straight to the query tier.
-      LLM_GATEWAY_URL: ${LLM_GATEWAY_URL:-http://nova-query:8000}
+      LLM_GATEWAY_URL: ${LLM_GATEWAY_URL:-http://lakespace-query:8000}
     ports: !override []
     healthcheck: &nova-ready
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3).read()"]
@@ -29,9 +29,9 @@ services:
       retries: 30
       start_period: 30s
 
-  nova-query:
+  lakespace-query:
     extends:
-      service: nova-backend
+      service: lakespace-backend
       file: docker-compose-engine.yml
     container_name: !reset null
     environment:
@@ -41,14 +41,14 @@ services:
     ports: !override []
     # The web process creates the schemas a query process reads at startup.
     depends_on:
-      nova-backend:
+      lakespace-backend:
         condition: service_healthy
     healthcheck: *nova-ready
     restart: unless-stopped
 
-  nova-proxy:
+  lakespace-proxy:
     extends:
-      service: nova-backend
+      service: lakespace-backend
       file: docker-compose-engine.yml
     container_name: !reset null
     command: ["python", "-m", "app.proxy"]
@@ -58,7 +58,7 @@ services:
     # MySQL clients connect through the gateway, which balances the replicas.
     ports: !override []
     depends_on:
-      nova-backend:
+      lakespace-backend:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 4406), timeout=3).close()"]
@@ -73,11 +73,11 @@ services:
     image: nginx:1.27-alpine
     container_name: lakespace-edge
     depends_on:
-      nova-backend:
+      lakespace-backend:
         condition: service_healthy
-      nova-query:
+      lakespace-query:
         condition: service_healthy
-      nova-proxy:
+      lakespace-proxy:
         condition: service_healthy
     ports:
       - "127.0.0.1:${LAKESPACE_API_PORT:-8000}:8000"

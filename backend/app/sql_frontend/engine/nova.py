@@ -58,6 +58,7 @@ from app.sql_frontend.engine.assertion import (
     fold_role,
     sign_assertion,
 )
+from app.sql_frontend.engine.autopilot import AutopilotStructure
 from app.sql_frontend.engine.dataset import DatasetQuery, arrow_arguments, declarations
 from app.sql_frontend.engine.gateway import (
     GatewayClient,
@@ -268,6 +269,14 @@ class NovaSession:
         return self._principal
 
     @property
+    def workload_caller(self) -> SecurityContext | None:
+        return self._caller
+
+    @property
+    def workload_database(self) -> str | None:
+        return self._database
+
+    @property
     def handle(self) -> GatewaySession:
         return self._gateway
 
@@ -314,6 +323,11 @@ class NovaSession:
                               bound: BoundParameters | None = None) -> DatasetQuery:
         return await self._run(partial(GatewaySession.dataset_query, sql=sql,
                                        parameters=declarations(specs, bound)))
+
+    async def autopilot_structure(self, sql: str, *, mapping: Mapping[str, str] | None = None,
+                                  sandbox: str | None = None) -> AutopilotStructure:
+        return await self._run(partial(GatewaySession.autopilot_structure, sql=sql, mapping=mapping,
+                                       sandbox=sandbox))
 
     async def verify_semantic_query(self, expected: str, supplied: str) -> bool:
         return await self._run(partial(GatewaySession.verify_semantic_query,
@@ -382,6 +396,11 @@ class NovaSession:
             result.elapsed_ms = round((time.monotonic() - start) * 1000, 2)
             return result
         else:
+            from app.modules.query_autopilot.telemetry import EXECUTION, collector
+
+            observation = EXECUTION.get()
+            if observation is not None and observation.workload_digest:
+                await collector.analyze_workload(observation, self, sql)
             answer = await self._query(sql)
         result.columns = list(answer.schema.names)
         result.column_types = tuple(column_type(field) for field in answer.schema)
@@ -793,6 +812,7 @@ class NovaEngine:
     name = "nova"
     signs_in_by_identity = True
     binds_dataset_queries = True
+    analyzes_autopilot = True
 
     verifies_semantic_queries = True
     analyzes_statements = True

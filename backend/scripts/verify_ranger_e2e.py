@@ -1,6 +1,6 @@
 """Run the real local Ranger security acceptance scenario.
 
-Execute this inside the running ``nova-backend`` container. The script speaks
+Execute this inside the running ``lakespace-backend`` container. The script speaks
 enough MySQL protocol to attach Nova's ``nova_role`` connection attribute,
 then exercises the same assistant SQL tool used by Nova Studio.
 """

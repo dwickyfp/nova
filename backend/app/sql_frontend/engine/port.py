@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from app.sql_frontend.capabilities.starrocks import EngineCapabilities
     from app.sql_frontend.context import ExecutionContext
     from app.sql_frontend.engine.analysis import StatementAnalysis
+    from app.sql_frontend.engine.autopilot import AutopilotStructure
     from app.sql_frontend.engine.dataset import DatasetQuery
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters, ParameterSpec
@@ -181,6 +182,10 @@ class EngineSession(Protocol):
         """Describe a governed composable SELECT with private typed value slots."""
         ...
 
+    async def autopilot_structure(self, sql: str, *, mapping: Mapping[str, str] | None = None,
+                                  sandbox: str | None = None) -> AutopilotStructure:
+        ...
+
     async def verify_semantic_query(self, expected: str, supplied: str) -> bool:
         ...
 
@@ -259,6 +264,9 @@ class Engine(Protocol):
 
     @property
     def binds_dataset_queries(self) -> bool: ...
+
+    @property
+    def analyzes_autopilot(self) -> bool: ...
 
     @property
     def verifies_semantic_queries(self) -> bool: ...

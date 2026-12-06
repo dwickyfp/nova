@@ -106,7 +106,7 @@ The engine's native MySQL port (9030) is not a LakeSpace surface and none of the
 
 These are hard rules from `AGENTS.md`; the tests in `backend/tests/unit/` enforce them.
 
-1. **No credentials in user-visible output.** Storage credentials live in `nova.yaml` + `.env` and in memory. They never appear in `NOVA_SYSTEM` tables, API JSON, frontend state, logs, or error messages. This documentation obeys the same rule — see the placeholder convention below.
+1. **No credentials in user-visible output.** Storage credentials live in `lakespace.yaml` + `.env` and in memory. They never appear in `NOVA_SYSTEM` tables, API JSON, frontend state, logs, or error messages. This documentation obeys the same rule — see the placeholder convention below.
 2. **No credential-injection mechanism that could extract a secret.** The documents show that injection happens and what shape the result has; they do not show how to make the redactor fail or how to read a key back out.
 3. **`@stage` is a first-class abstraction.** It is rewritten to `FILES()` by LakeSpace; the user never writes `s3://` paths or credentials, and the documentation never presents raw storage URIs as the user-facing form.
 4. **LakeSpace SQL goes through the Workspace or `POST /api/v1/query/execute`** (or the proxy on 4406), never directly to port 9030.

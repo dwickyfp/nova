@@ -102,7 +102,7 @@
       },
       "targets": [
         {
-          "expr": "max(up{job=\"nova-backend\"})",
+          "expr": "max(up{job=\"lakespace-backend\"})",
           "legendFormat": "",
           "refId": "A"
         }
@@ -178,7 +178,7 @@
       },
       "targets": [
         {
-          "expr": "max(lakespace_proxy_listener_up{job=~\"nova-backend|nova-proxy\"})",
+          "expr": "max(lakespace_proxy_listener_up{job=~\"lakespace-backend|lakespace-proxy\"})",
           "legendFormat": "",
           "refId": "A"
         }
@@ -254,7 +254,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(lakespace_http_requests_total{job=~\"nova-backend|nova-query\"}[5m]))",
+          "expr": "sum(rate(lakespace_http_requests_total{job=~\"lakespace-backend|lakespace-query\"}[5m]))",
           "legendFormat": "",
           "refId": "A"
         }
@@ -301,7 +301,7 @@
       },
       "targets": [
         {
-          "expr": "(sum(rate(lakespace_http_requests_total{job=~\"nova-backend|nova-query\",status=~\"5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(lakespace_http_requests_total{job=~\"nova-backend|nova-query\"}[5m])), 0.001)",
+          "expr": "(sum(rate(lakespace_http_requests_total{job=~\"lakespace-backend|lakespace-query\",status=~\"5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(lakespace_http_requests_total{job=~\"lakespace-backend|lakespace-query\"}[5m])), 0.001)",
           "legendFormat": "",
           "refId": "A"
         }
@@ -367,7 +367,7 @@
       },
       "targets": [
         {
-          "expr": "max(lakespace_proxy_expected{job=~\"nova-backend|nova-proxy\"})",
+          "expr": "max(lakespace_proxy_expected{job=~\"lakespace-backend|lakespace-proxy\"})",
           "legendFormat": "",
           "refId": "A"
         }
@@ -429,7 +429,7 @@
       },
       "targets": [
         {
-          "expr": "sum(lakespace_proxy_connections_active{job=~\"nova-backend|nova-proxy\"})",
+          "expr": "sum(lakespace_proxy_connections_active{job=~\"lakespace-backend|lakespace-proxy\"})",
           "legendFormat": "",
           "refId": "A"
         }
@@ -476,7 +476,7 @@
       },
       "targets": [
         {
-          "expr": "sum(lakespace_http_requests_in_flight{job=~\"nova-backend|nova-query\"})",
+          "expr": "sum(lakespace_http_requests_in_flight{job=~\"lakespace-backend|lakespace-query\"})",
           "legendFormat": "",
           "refId": "A"
         }
@@ -523,7 +523,7 @@
       },
       "targets": [
         {
-          "expr": "sum(increase(lakespace_proxy_connections_rejected_total{job=~\"nova-backend|nova-proxy\"}[1h]))",
+          "expr": "sum(increase(lakespace_proxy_connections_rejected_total{job=~\"lakespace-backend|lakespace-proxy\"}[1h]))",
           "legendFormat": "",
           "refId": "A"
         }
@@ -570,7 +570,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(route) (rate(lakespace_http_requests_total{job=~\"nova-backend|nova-query\"}[5m]))",
+          "expr": "sum by(route) (rate(lakespace_http_requests_total{job=~\"lakespace-backend|lakespace-query\"}[5m]))",
           "legendFormat": "{{route}}",
           "refId": "A"
         }
@@ -631,7 +631,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(status) (rate(lakespace_http_requests_total{job=~\"nova-backend|nova-query\"}[5m]))",
+          "expr": "sum by(status) (rate(lakespace_http_requests_total{job=~\"lakespace-backend|lakespace-query\"}[5m]))",
           "legendFormat": "{{status}}",
           "refId": "A"
         }
@@ -705,7 +705,7 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.50, sum by(le) (rate(lakespace_http_request_duration_seconds_bucket{job=~\"nova-backend|nova-query\"}[5m])))",
+          "expr": "histogram_quantile(0.50, sum by(le) (rate(lakespace_http_request_duration_seconds_bucket{job=~\"lakespace-backend|lakespace-query\"}[5m])))",
           "legendFormat": "HTTP latency, p50",
           "refId": "A"
         }
@@ -766,7 +766,7 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum by(le) (rate(lakespace_http_request_duration_seconds_bucket{job=~\"nova-backend|nova-query\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by(le) (rate(lakespace_http_request_duration_seconds_bucket{job=~\"lakespace-backend|lakespace-query\"}[5m])))",
           "legendFormat": "HTTP latency, p95",
           "refId": "A"
         }
@@ -827,7 +827,7 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.99, sum by(le, route) (rate(lakespace_http_request_duration_seconds_bucket{job=~\"nova-backend|nova-query\"}[5m])))",
+          "expr": "histogram_quantile(0.99, sum by(le, route) (rate(lakespace_http_request_duration_seconds_bucket{job=~\"lakespace-backend|lakespace-query\"}[5m])))",
           "legendFormat": "{{route}}",
           "refId": "A"
         }
@@ -888,7 +888,7 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum by(le, source) (rate(lakespace_sql_query_duration_seconds_bucket{job=~\"nova-backend|nova-query|nova-proxy\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by(le, source) (rate(lakespace_sql_query_duration_seconds_bucket{job=~\"lakespace-backend|lakespace-query|lakespace-proxy\"}[5m])))",
           "legendFormat": "{{source}}",
           "refId": "A"
         }
@@ -962,7 +962,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(source, status) (rate(lakespace_sql_queries_total{job=~\"nova-backend|nova-query|nova-proxy\"}[5m]))",
+          "expr": "sum by(source, status) (rate(lakespace_sql_queries_total{job=~\"lakespace-backend|lakespace-query|lakespace-proxy\"}[5m]))",
           "legendFormat": "{{source}} · {{status}}",
           "refId": "A"
         }
@@ -1023,7 +1023,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(status) (rate(lakespace_proxy_queries_total{job=~\"nova-backend|nova-proxy\"}[5m]))",
+          "expr": "sum by(status) (rate(lakespace_proxy_queries_total{job=~\"lakespace-backend|lakespace-proxy\"}[5m]))",
           "legendFormat": "{{status}}",
           "refId": "A"
         }
@@ -1084,7 +1084,7 @@
       },
       "targets": [
         {
-          "expr": "sum(lakespace_proxy_connections_active{job=~\"nova-backend|nova-proxy\"})",
+          "expr": "sum(lakespace_proxy_connections_active{job=~\"lakespace-backend|lakespace-proxy\"})",
           "legendFormat": "Open proxy sessions",
           "refId": "A"
         }
@@ -1219,7 +1219,7 @@
       },
       "targets": [
         {
-          "expr": "rate(process_cpu_seconds_total{job=\"nova-backend\"}[5m])",
+          "expr": "rate(process_cpu_seconds_total{job=\"lakespace-backend\"}[5m])",
           "legendFormat": "CPU cores",
           "refId": "A"
         }
@@ -1280,7 +1280,7 @@
       },
       "targets": [
         {
-          "expr": "process_resident_memory_bytes{job=\"nova-backend\"}",
+          "expr": "process_resident_memory_bytes{job=\"lakespace-backend\"}",
           "legendFormat": "Memory",
           "refId": "A"
         }
@@ -1341,7 +1341,7 @@
       },
       "targets": [
         {
-          "expr": "process_open_fds{job=\"nova-backend\"}",
+          "expr": "process_open_fds{job=\"lakespace-backend\"}",
           "legendFormat": "Open file descriptors",
           "refId": "A"
         }
@@ -1402,7 +1402,7 @@
       },
       "targets": [
         {
-          "expr": "process_start_time_seconds{job=\"nova-backend\"}",
+          "expr": "process_start_time_seconds{job=\"lakespace-backend\"}",
           "legendFormat": "",
           "refId": "A"
         }
@@ -1449,7 +1449,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(lakespace_proxy_connections_rejected_total{job=~\"nova-backend|nova-proxy\"}[5m]))",
+          "expr": "sum(rate(lakespace_proxy_connections_rejected_total{job=~\"lakespace-backend|lakespace-proxy\"}[5m]))",
           "legendFormat": "Proxy session rejections",
           "refId": "A"
         }
@@ -1523,7 +1523,7 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum by(le) (rate(lakespace_dataviz_read_duration_seconds_bucket{job=~\"nova-backend|nova-query\",operation=\"query\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by(le) (rate(lakespace_dataviz_read_duration_seconds_bucket{job=~\"lakespace-backend|lakespace-query\",operation=\"query\"}[5m])))",
           "legendFormat": "Dataviz chart queries, p95",
           "refId": "A"
         }
@@ -1584,7 +1584,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(operation, outcome) (rate(lakespace_dataviz_reads_total{job=~\"nova-backend|nova-query\"}[5m]))",
+          "expr": "sum by(operation, outcome) (rate(lakespace_dataviz_reads_total{job=~\"lakespace-backend|lakespace-query\"}[5m]))",
           "legendFormat": "{{operation}} · {{outcome}}",
           "refId": "A"
         }
@@ -1645,7 +1645,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(outcome) (increase(lakespace_dataviz_scheduled_exports_total{job=\"nova-worker\"}[1h]))",
+          "expr": "sum by(outcome) (increase(lakespace_dataviz_scheduled_exports_total{job=\"lakespace-worker\"}[1h]))",
           "legendFormat": "{{outcome}}",
           "refId": "A"
         }

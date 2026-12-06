@@ -47,7 +47,7 @@ Stage definitions. This is what `@stage` resolves against.
 | `name` | VARCHAR(128) | The `@name` users type. |
 | `database_name` | VARCHAR(128) | Access scoping. |
 | `schema_name` | VARCHAR(128) | Access scoping. |
-| `storage_connection` | VARCHAR(128) | **Name** of a connection in `nova.yaml` — never a credential. |
+| `storage_connection` | VARCHAR(128) | **Name** of a connection in `lakespace.yaml` — never a credential. |
 | `base_prefix` | VARCHAR(512) | Path prefix; falls back to `{database}/{schema}/{stage}` when empty. |
 | `created_at` | DATETIME | |
 | `created_by` | VARCHAR(128) | |
