@@ -3,8 +3,11 @@
 The users router sends its role endpoints here on LakeSpace. These tests drive
 it as an administrator through the web login against the real policy and user
 stores: roles listed with their flags, created and dropped, the hierarchy and
-users as members in the StarRocks response shape, privileges read in the
-Ranger grant shape, and the ACCOUNTADMIN guards and the store's refusals.
+users as members in the StarRocks response shape, and the ACCOUNTADMIN guards
+and the store's refusals. Privileges are listed through the caller's engine
+session (``SHOW GRANTS TO ROLE``), stood in for here by a session that lists
+none; their shape is tested in ``tests/unit/test_users_lakespace_privileges.py``
+and the engine's answer in ``lakespace-gateway``.
 """
 
 from __future__ import annotations
@@ -25,10 +28,30 @@ from tests.integration.test_metadata_policy_roles import (  # noqa: F401
 pytestmark = pytest.mark.metadata_pg
 
 
+class _NoGrants:
+    """The caller's engine session, listing no grants."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def cursor(self, dicts: bool = False):
+        return self
+
+    async def execute(self, sql: str) -> None:
+        assert sql.startswith("SHOW GRANTS TO ROLE ")
+
+    async def fetchall(self) -> list:
+        return []
+
+
 @pytest.fixture
 async def admin(store, monkeypatch):  # noqa: F811
     web = await store.database("web")
     monkeypatch.setattr(lakespace_roles, "metadata_db", lambda: web)
+    monkeypatch.setattr(lakespace_roles, "_caller_session", lambda actor: _NoGrants())
     return LakeSpaceRoleAdmin()
 
 
@@ -86,31 +109,6 @@ async def test_members_are_users_and_the_hierarchy(admin, store) -> None:  # noq
     # A role a user still holds is not dropped.
     with pytest.raises(MetadataIntegrityViolation):
         await admin.drop_role(ADMIN, "reader")
-
-
-async def test_privileges_read_in_the_grant_shape(admin, store) -> None:  # noqa: F811
-    await admin.create_role(ADMIN, "analyst")
-    await store.call(
-        "SELECT nova_meta.grant_scope_privilege('database','sales',NULL,NULL,'USAGE',"
-        "'analyst',false)"
-    )
-    await store.call(
-        "SELECT nova_meta.grant_scope_privilege('future','sales','public','table','SELECT',"
-        "'analyst',true)"
-    )
-    privileges = await admin.privileges(ADMIN, "Analyst")
-    assert sorted(
-        (p["OBJECT_TYPE"], p["OBJECT_DATABASE"], p["OBJECT_NAME"], p["PRIVILEGE_TYPE"],
-         p["IS_GRANTABLE"], p["GRANTEE"])
-        for p in privileges
-    ) == [
-        ("DATABASE", "sales", "", "USAGE", "NO", "analyst"),
-        ("FUTURE TABLE", "sales", "public", "SELECT", "YES", "analyst"),
-    ]
-    detail = await admin.detail(ADMIN, "analyst")
-    assert sorted(detail["grants"]) == [
-        "SELECT ON FUTURE TABLE sales.public", "USAGE ON DATABASE sales",
-    ]
 
 
 async def test_only_administrators_change_roles(admin, store) -> None:  # noqa: F811
