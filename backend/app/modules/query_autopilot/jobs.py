@@ -99,7 +99,7 @@ AUTHORIZATION_REASONS = {
     "explicit_active_role_required", "session_expired",
     "security_context_changed", "delegated_credential_unavailable",
     "delegated_identity_unavailable", "engine_authorization_refused",
-    "explicit_execution_consent_required",
+    "explicit_execution_consent_required", "job_enrollment_changed", "job_enrollment_unavailable",
 }
 
 

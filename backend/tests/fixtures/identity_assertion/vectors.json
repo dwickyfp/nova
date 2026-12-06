@@ -273,6 +273,30 @@
       "reason": "role_not_granted"
     },
     {
+      "name": "valid_autopilot",
+      "token": "eyJhbGciOiJFZERTQSIsImtpZCI6InRlc3QtMjAyNi0xMSIsInR5cCI6Imxha2VzcGFjZS1hc3NlcnRpb24rand0In0.eyJhY3QiOnsiZW5yb2xsbWVudCI6InNhbGVzIiwicmV2aXNpb24iOiIyIiwicm9sZSI6IkFOQUxZU1QiLCJzdWIiOiJhbGljZSIsIndvcmtfcmVmIjoiYXV0b3BpbG90OmpvYi03In0sImF1ZCI6Imxha2VzcGFjZS1nYXRld2F5IiwiZXhwIjoxODAwMDAwNjYwLCJpYXQiOjE4MDAwMDA2MDAsImlzcyI6Imxha2VzcGFjZS1hcHAiLCJqdGkiOiJBQUFBQUFBQUFBQUFBQUFBQUFBQUl3Iiwia2luZCI6InNlcnZpY2UiLCJwdXJwb3NlIjoidGFza193b3JrZXJfaW1wZXJzb25hdGlvbiIsInJvbGUiOiJUQVNLX1JPTEUiLCJzY3YiOjEsInNpZCI6ImF1dG9waWxvdDpqb2ItNyIsInN1YiI6InRhc2tfd29ya2VyIn0.TVb8MZK34nYdwo4IUYc9xWmYJ_8qlq7BacxLDfaKT_3_OhKvD4gHFjGXFyLA-MExA0XlPSkTDbA5PKerhspDAg",
+      "expect": "ok",
+      "reason": null
+    },
+    {
+      "name": "autopilot_revoked_role",
+      "token": "eyJhbGciOiJFZERTQSIsImtpZCI6InRlc3QtMjAyNi0xMSIsInR5cCI6Imxha2VzcGFjZS1hc3NlcnRpb24rand0In0.eyJhY3QiOnsiZW5yb2xsbWVudCI6InNhbGVzIiwicmV2aXNpb24iOiIyIiwicm9sZSI6IkFDQ09VTlRBRE1JTiIsInN1YiI6ImFsaWNlIiwid29ya19yZWYiOiJhdXRvcGlsb3Q6am9iLTcifSwiYXVkIjoibGFrZXNwYWNlLWdhdGV3YXkiLCJleHAiOjE4MDAwMDA2NjAsImlhdCI6MTgwMDAwMDYwMCwiaXNzIjoibGFrZXNwYWNlLWFwcCIsImp0aSI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBSkEiLCJraW5kIjoic2VydmljZSIsInB1cnBvc2UiOiJ0YXNrX3dvcmtlcl9pbXBlcnNvbmF0aW9uIiwicm9sZSI6IlRBU0tfUk9MRSIsInNjdiI6Mywic2lkIjoidGFzazpydW4tNyIsInN1YiI6InRhc2tfd29ya2VyIn0.blGCluTkw02F3CwMcy49_bex9ElPJXzyEVjvTo7FGcgxGuhuZW844X6nSmbXOyuF1T2MXnte6ypHBPKRVwAHBA",
+      "expect": "refused",
+      "reason": "role_not_granted"
+    },
+    {
+      "name": "autopilot_unknown_kind",
+      "token": "eyJhbGciOiJFZERTQSIsImtpZCI6InRlc3QtMjAyNi0xMSIsInR5cCI6Imxha2VzcGFjZS1hc3NlcnRpb24rand0In0.eyJhY3QiOnsiZW5yb2xsbWVudCI6InNhbGVzIiwicmV2aXNpb24iOiIyIiwicm9sZSI6IkFOQUxZU1QiLCJzdWIiOiJhbGljZSIsIndvcmtfcmVmIjoib3RoZXI6am9iLTcifSwiYXVkIjoibGFrZXNwYWNlLWdhdGV3YXkiLCJleHAiOjE4MDAwMDA2NjAsImlhdCI6MTgwMDAwMDYwMCwiaXNzIjoibGFrZXNwYWNlLWFwcCIsImp0aSI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBSlEiLCJraW5kIjoic2VydmljZSIsInB1cnBvc2UiOiJ0YXNrX3dvcmtlcl9pbXBlcnNvbmF0aW9uIiwicm9sZSI6IlRBU0tfUk9MRSIsInNjdiI6Mywic2lkIjoidGFzazpydW4tNyIsInN1YiI6InRhc2tfd29ya2VyIn0.cy99CDhNa3nXxqEuijJd49AhEPhqitQvy4SnJ2-Xgk0MfjvaThvW4W017L9Q1vIVcdIfBAnRfOKUDKC48KDSBw",
+      "expect": "refused",
+      "reason": "bad_claims"
+    },
+    {
+      "name": "autopilot_disabled_principal",
+      "token": "eyJhbGciOiJFZERTQSIsImtpZCI6InRlc3QtMjAyNi0xMSIsInR5cCI6Imxha2VzcGFjZS1hc3NlcnRpb24rand0In0.eyJhY3QiOnsiZW5yb2xsbWVudCI6InNhbGVzIiwicmV2aXNpb24iOiIyIiwicm9sZSI6IkFOQUxZU1QiLCJzdWIiOiJib2IiLCJ3b3JrX3JlZiI6ImF1dG9waWxvdDpqb2ItNyJ9LCJhdWQiOiJsYWtlc3BhY2UtZ2F0ZXdheSIsImV4cCI6MTgwMDAwMDY2MCwiaWF0IjoxODAwMDAwNjAwLCJpc3MiOiJsYWtlc3BhY2UtYXBwIiwianRpIjoiQUFBQUFBQUFBQUFBQUFBQUFBQUFKZyIsImtpbmQiOiJzZXJ2aWNlIiwicHVycG9zZSI6InRhc2tfd29ya2VyX2ltcGVyc29uYXRpb24iLCJyb2xlIjoiVEFTS19ST0xFIiwic2N2IjozLCJzaWQiOiJ0YXNrOnJ1bi03Iiwic3ViIjoidGFza193b3JrZXIifQ.oVIla5u0tKs-mXBguEoatDPRPAqtS5LizNwNSOwT8WMJsP2PtgNY_PosnyzNqTRfmDIsgdL_89fWGjwE__e2BA",
+      "expect": "refused",
+      "reason": "owner_unavailable"
+    },
+    {
       "name": "act_work_not_a_task",
       "token": "eyJhbGciOiJFZERTQSIsImtpZCI6InRlc3QtMjAyNi0xMSIsInR5cCI6Imxha2VzcGFjZS1hc3NlcnRpb24rand0In0.eyJhY3QiOnsicm9sZSI6IkFOQUxZU1QiLCJzdWIiOiJhbGljZSIsInRhc2siOiJhdXRvbWF0aW9uOjkifSwiYXVkIjoibGFrZXNwYWNlLWdhdGV3YXkiLCJleHAiOjE4MDAwMDA2NjAsImlhdCI6MTgwMDAwMDYwMCwiaXNzIjoibGFrZXNwYWNlLWFwcCIsImp0aSI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBSVEiLCJraW5kIjoic2VydmljZSIsInB1cnBvc2UiOiJ0YXNrX3dvcmtlcl9pbXBlcnNvbmF0aW9uIiwicm9sZSI6IlRBU0tfUk9MRSIsInNjdiI6Mywic2lkIjoidGFzazpydW4tNyIsInN1YiI6InRhc2tfd29ya2VyIn0.Wx2N2v-fPjAaQt5485SC6SKp-cPyr_kRhTr0PakCpThtq183fn9ecL1DosZu1zLdDyPljfdVRN2jORmtppDOBg",
       "expect": "refused",

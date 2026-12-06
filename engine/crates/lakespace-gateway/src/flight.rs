@@ -132,7 +132,10 @@ pub(crate) fn session_record<'a>(
         service: delegation.map(|d| d.service.as_str()),
         service_role: delegation.map(|d| d.service_role.as_str()),
         owner: delegation.map(|_| session.principal.user.as_str()),
-        task: delegation.map(|d| d.task.as_str()),
+        task: delegation
+            .map(|d| d.work_ref.as_str())
+            .filter(|s| s.starts_with("task:")),
+        autopilot_job: delegation.and_then(|d| d.work_ref.strip_prefix("autopilot:")),
         pool: Some(&session.pool.name),
         ..AuditRecord::default()
     }
@@ -445,7 +448,11 @@ impl FlightSqlGateway {
                     kid: c.kid.as_deref(),
                     principal: c.sub.as_deref(),
                     owner: c.owner.as_deref(),
-                    task: c.task.as_deref(),
+                    task: c.work_ref.as_deref().filter(|s| s.starts_with("task:")),
+                    autopilot_job: c
+                        .work_ref
+                        .as_deref()
+                        .and_then(|s| s.strip_prefix("autopilot:")),
                     jti: c.jti.as_deref(),
                     lakespace_session: c.sid.as_deref(),
                     ..AuditRecord::default()

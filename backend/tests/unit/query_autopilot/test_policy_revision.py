@@ -90,3 +90,44 @@ async def test_engine_authorization_codes_remain_distinct_from_operational_outag
             "SELECT COUNT(*) FROM sales", scope, connection=object(), category="experiment",
         )
     execute.assert_awaited_once()
+
+
+@pytest.mark.parametrize("changed", [
+    None, "reenrolled", "disabled", "policy_disabled", "policy_changed", "other_role", "lost_job",
+])
+async def test_job_assertion_requires_current_enrollment(monkeypatch, changed):
+    from app.modules.query_autopilot import runtime
+    from tests.unit.query_autopilot.test_policy_experiments import fixtures
+    from tests.unit.query_autopilot.test_service import MemoryRepository
+
+    _, enrollment, policy = fixtures()
+    store = MemoryRepository()
+    job = {
+        "id": "finance-7", "enrollment_id": enrollment.id,
+        "enrollment_revision": enrollment.version, "policy_version": policy.version,
+        "cohort_id": enrollment.scope.cohort_id,
+    }
+    scope = enrollment.scope
+    if changed == "reenrolled":
+        enrollment = enrollment.model_copy(update={"version": enrollment.version + 1})
+    if changed == "disabled":
+        enrollment = enrollment.model_copy(update={"enabled": False})
+    if changed == "policy_disabled":
+        policy = policy.model_copy(update={"collection_enabled": False})
+    if changed == "policy_changed":
+        policy = policy.model_copy(update={"version": policy.version + 1})
+    if changed == "other_role":
+        scope = scope.model_copy(update={"active_role": "ACCOUNTADMIN"})
+    store.delegated_job = AsyncMock(return_value=None if changed == "lost_job" else job)
+    await store.put("enrollments", enrollment.id, enrollment.model_dump())
+    await store.put("policies", "default", policy.model_dump())
+    monkeypatch.setattr(runtime, "repository", store)
+    if changed is not None:
+        with pytest.raises(AuthorizationUnavailable):
+            await AuthorizedSQL().job_binding(scope)
+    else:
+        binding = await AuthorizedSQL().job_binding(scope)
+        assert (binding.owner, binding.role, binding.work) == (
+            scope.principal, scope.active_role, "autopilot:finance-7",
+        )
+        assert (binding.enrollment_id, binding.enrollment_revision) == (enrollment.id, 1)

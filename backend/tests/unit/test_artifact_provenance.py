@@ -72,3 +72,27 @@ async def test_proofs_need_redis(monkeypatch):
     with pytest.raises(HTTPException) as unavailable:
         await artifact_provenance.read_provenance("any", USER)
     assert unavailable.value.status_code == 503
+
+
+@pytest.mark.parametrize("answer,stored", [("read", True), ("multi", False), ("down", False)])
+async def test_gateway_proof_requires_one_analyzed_read(redis, monkeypatch, answer, stored):
+    from unittest.mock import AsyncMock
+
+    from app.modules.assistant.tools import policy
+    from app.sql_frontend import engine
+    from app.sql_frontend.engine.analysis import parse_analysis
+    from tests.unit.test_gateway_analysis import golden
+
+    sql, payload = golden()
+    if answer == "read":
+        payload["statements"] = payload["statements"][:1]
+        sql = sql.split(";")[0]
+    gateway = type("Engine", (), {"analyzes_statements": True})()
+    monkeypatch.setattr(engine, "current_engine", lambda: gateway)
+    analyze = AsyncMock(return_value=None if answer == "down" else parse_analysis(payload))
+    monkeypatch.setattr(policy, "analyze_as_caller", analyze)
+    user = {**USER, "database": "sales"}
+    proof = await artifact_provenance.issue_provenance({"sql": sql}, user)
+    analyze.assert_awaited_once_with(sql, user=user, database="sales", engine=gateway)
+    assert bool(proof) is stored
+    assert bool(redis.values) is stored

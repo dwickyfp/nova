@@ -15,7 +15,6 @@ from pydantic import BaseModel, Field
 
 from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
-from app.common.sql_guard import split_sql_statements
 from app.core.deps import get_current_user
 from app.core.security import session_can_connect
 from app.modules.access_control.security_context import SecurityContext
@@ -30,7 +29,7 @@ from app.modules.agents.semantic.runtime import (
     validate_semantic_model_ir,
 )
 from app.modules.agents.semantic.time_ranges import ExecutionTimeContext
-from app.modules.agents.semantic.verification import gateway_verifies, verify_as_caller
+from app.modules.agents.semantic.verification import verify_as_caller
 from app.modules.assistant.skills import contains_credential_shape
 from app.modules.assistant.tools import policy
 from app.modules.intelligence.access import can_manage
@@ -679,12 +678,10 @@ class SemanticViewService:
             )
         if contains_credential_shape(body.model_dump_json()):
             raise HTTPException(status_code=422, detail="Verified query cannot contain credentials")
-        if not gateway_verifies():
-            statements = split_sql_statements(body.verified_sql)
-            classification, decisions = policy.classify_statements(statements)
-            if classification != "read_only" or len(statements) != 1 or len(decisions) != 1:
-                raise HTTPException(status_code=422,
-                                    detail="Verified SQL must be one read-only query")
+        if await policy.single_read_as_caller(
+            body.verified_sql, user=user, database=view.get("database_name")
+        ) is None:
+            raise HTTPException(status_code=422, detail="Verified SQL must be one read-only query")
         try:
             ir = SemanticModelIR.from_ossie(definition)
             plan = SemanticPlan.from_dict(body.semantic_plan)
