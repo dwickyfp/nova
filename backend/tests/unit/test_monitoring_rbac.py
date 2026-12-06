@@ -127,7 +127,7 @@ class _SpyService:
         self.read_calls.append("loads")
         return {"items": [], "total": 0}
 
-    async def get_load_stats(self) -> dict[str, Any]:
+    async def get_load_stats(self, **kwargs) -> dict[str, Any]:
         self.read_calls.append("load_stats")
         return {}
 

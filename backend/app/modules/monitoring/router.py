@@ -315,8 +315,11 @@ async def get_data_loads(
     load_type: str | None = None,
     user: dict = require_read,
 ):
-    """Paginated data load history from information_schema.loads."""
+    """Paginated load history: ``information_schema.loads`` on StarRocks, ``SHOW
+    LOADS`` in the caller's own session on LakeSpace (with rejected rows, the
+    first rejected row's place and the load log)."""
     result = await monitoring_service.get_data_loads(
+        actor=actor_for(user),
         limit=limit,
         offset=offset,
         state=state,
@@ -331,7 +334,7 @@ async def get_load_stats(
     user: dict = require_read,
 ):
     """Aggregate load stats: total, finished, cancelled, loading."""
-    result = await monitoring_service.get_load_stats()
+    result = await monitoring_service.get_load_stats(actor=actor_for(user))
     return LoadStatsResponse(**result)
 
 

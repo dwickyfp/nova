@@ -83,10 +83,18 @@ class MonitoringService:
 
     # ── Data Loads ───────────────────────────────────────────────────
 
-    async def get_data_loads(self, **kwargs) -> dict:
+    async def get_data_loads(self, *, actor: SecurityContext, **kwargs) -> dict:
+        from app.modules.monitoring import gateway
+
+        if gateway.on_nova():
+            return await gateway.loads(actor, **kwargs)
         return await monitoring_repo.get_data_loads(**kwargs)
 
-    async def get_load_stats(self) -> dict:
+    async def get_load_stats(self, *, actor: SecurityContext) -> dict:
+        from app.modules.monitoring import gateway
+
+        if gateway.on_nova():
+            return await gateway.load_stats(actor)
         return await monitoring_repo.get_load_stats()
 
     # ── Alerts ───────────────────────────────────────────────────────
