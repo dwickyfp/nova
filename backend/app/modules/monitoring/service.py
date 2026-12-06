@@ -57,7 +57,23 @@ class MonitoringService:
     # ── Query Cost ───────────────────────────────────────────────────
 
     async def get_query_cost_history(self, **kwargs) -> dict:
-        return await monitoring_repo.get_query_cost_history(**kwargs)
+        """Cost history; each event's ``cpu_time_ms`` on LakeSpace, else None.
+
+        On LakeSpace the CPU time is the sum over the event's engine statements
+        the caller may see in ``SHOW QUERIES`` (their own, or everyone's under
+        ``ACCOUNTADMIN``); None when none of them is visible or counted.
+        """
+        from app.modules.monitoring import gateway
+
+        result = await monitoring_repo.get_query_cost_history(**kwargs)
+        cpu: dict[str, int] = {}
+        if gateway.on_nova() and any(i["engine_query_ids"] for i in result["items"]):
+            cpu = await gateway.cpu_times(kwargs["actor"])
+        for item in result["items"]:
+            ids = [str(q).lower() for q in item.pop("engine_query_ids", None) or ()]
+            known = [cpu[q] for q in ids if q in cpu]
+            item["cpu_time_ms"] = sum(known) if known else None
+        return result
 
     async def get_cost_aggregation(self, **kwargs) -> list[dict]:
         return await monitoring_repo.get_cost_aggregation(**kwargs)
