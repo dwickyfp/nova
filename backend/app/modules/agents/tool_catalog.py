@@ -1,6 +1,6 @@
 """The builtin tool catalog.
 
-Nova's own tools (the ones the loop can call in-process) are the rows the Tools
+LakeSpace's own tools (the ones the loop can call in-process) are the rows the Tools
 Registry shows under ``source = "builtin"``. They are defined here rather than
 discovered: they are code, not a remote catalog.
 
@@ -61,7 +61,7 @@ BUILTIN_TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
     ),
     "describe_agent": (DESCRIPTION, PARAMETERS),
     "search_knowledge": (
-        "Search packaged Nova product guidance and playbooks with source revisions; "
+        "Search packaged LakeSpace product guidance and playbooks with source revisions; "
         "documentation does not establish runtime database facts.",
         {
             "type": "object",
@@ -86,7 +86,7 @@ BUILTIN_TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
         },
     ),
     "semantic_query": (
-        "Answer a governed business-metric question. Nova selects a semantic model, "
+        "Answer a governed business-metric question. LakeSpace selects a semantic model, "
         "validates a SemanticPlan, resolves joins and grain, compiles StarRocks SQL, "
         "and returns verified rows. Do not use for explicit SQL or schema inspection.",
         {
@@ -115,7 +115,7 @@ BUILTIN_TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
         },
     ),
     "ai_search": (
-        "Retrieve governed text from a Nova AI Search index with caller permissions.",
+        "Retrieve governed text from a LakeSpace AI Search index with caller permissions.",
         {
             "type": "object",
             "properties": {
@@ -130,7 +130,7 @@ BUILTIN_TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
         },
     ),
     "semantic_view_query": (
-        "Query a published Nova Semantic View using governed metrics and dimensions.",
+        "Query a published LakeSpace Semantic View using governed metrics and dimensions.",
         {
             "type": "object",
             "properties": {
@@ -148,7 +148,7 @@ BUILTIN_TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
         },
     ),
     "feature_lookup": (
-        "Look up a governed Nova Feature Group by entity key.",
+        "Look up a governed LakeSpace Feature Group by entity key.",
         {
             "type": "object",
             "properties": {
@@ -178,7 +178,7 @@ BUILTIN_TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
     "schedule_automation": (SCHEDULE_DESCRIPTION, SCHEDULE_PARAMETERS),
     "analyze_documents": (ANALYZE_DESCRIPTION, ANALYZE_PARAMETERS),
     "ml_execute": (
-        "Run Nova's bounded ML runtime for forecast, classification, regression, anomaly "
+        "Run LakeSpace's bounded ML runtime for forecast, classification, regression, anomaly "
         "detection, clustering, or route_optimization (shortest stop order per driver or "
         "cluster) over caller-authorized SQL features. Do not approximate "
         "these tasks with prose or arbitrary SQL. Returns a verified result/artifact.",
@@ -215,7 +215,7 @@ BUILTIN_TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
         },
     ),
     "load_skill": (
-        "Load the full playbook for one Nova SQL skill before answering a task it covers.",
+        "Load the full playbook for one LakeSpace SQL skill before answering a task it covers.",
         {
             "type": "object",
             "properties": {
@@ -225,7 +225,8 @@ BUILTIN_TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
         },
     ),
     "create_semantic_view": (
-        "Create, validate, and optionally publish a Nova Semantic View from authorized tables.",
+        "Create, validate, and optionally publish a LakeSpace Semantic View "
+        "from authorized tables.",
         {
             "type": "object",
             "properties": {

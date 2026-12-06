@@ -1,4 +1,4 @@
-"""``ml_execute``: deterministic, user-scoped on-the-fly ML for Nova agents."""
+"""``ml_execute``: deterministic, user-scoped on-the-fly ML for LakeSpace agents."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ class MLExecuteTool:
     nested_requests_measured = True
     name = "ml_execute"
     description = (
-        "Run Nova's bounded ML runtime for forecast, classification, regression, "
+        "Run LakeSpace's bounded ML runtime for forecast, classification, regression, "
         "anomaly detection, clustering, or route_optimization over caller-authorized SQL "
         "features. route_optimization orders stops (row_identifier, latitude, longitude, "
         "one row per stop) into the shortest visiting sequence and returns one row per stop "
@@ -189,7 +189,7 @@ class MLExecuteTool:
                 recoverable=isinstance(exc, (TypeError, ValueError))
                 or "during extraction" in str(exc),
                 safe_detail=(
-                    # Nova's own ML errors say what to change; anything else stays generic.
+                    # LakeSpace's own ML errors say what to change; anything else stays generic.
                     redact_for_output(str(exc)) + " " if isinstance(exc, MLError) else ""
                 ) + "Check the task-specific ML parameters and feature schema. If the "
                 "input query failed, pass evidence_id of a semantic_query result instead.",

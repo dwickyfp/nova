@@ -40,7 +40,7 @@ def _user(context: Any) -> dict | None:
 
 class SemanticViewQueryTool:
     name = "semantic_view_query"
-    description = "Query a published Nova Semantic View using named metrics and dimensions."
+    description = "Query a published LakeSpace Semantic View using named metrics and dimensions."
     parameters = {
         "type": "object",
         "properties": {
@@ -224,7 +224,7 @@ class FeatureLookupTool:
         self.groups = frozenset((bindings or {}).get("feature_groups") or [])
 
     name = "feature_lookup"
-    description = "Look up a Nova Feature Group by its governed entity key."
+    description = "Look up a LakeSpace Feature Group by its governed entity key."
     parameters = {
         "type": "object",
         "properties": {

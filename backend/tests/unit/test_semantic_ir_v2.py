@@ -58,8 +58,8 @@ def test_top_n_per_group_uses_row_number_partitioned_by_the_group():
         top_n_per_group=SemanticTopN(2, ("city",), "product_revenue"),
     )
     assert "ROW_NUMBER() OVER (PARTITION BY q.`city` ORDER BY q.`product_revenue` DESC)" in sql
-    assert "w.`_nova_row` <= 2" in sql
-    assert "`_nova_row`" not in sql.split("FROM (", 1)[0]
+    assert "w.`_lakespace_row` <= 2" in sql
+    assert "`_lakespace_row`" not in sql.split("FROM (", 1)[0]
 
 
 def test_rank_and_running_total():

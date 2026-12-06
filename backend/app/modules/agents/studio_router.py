@@ -1,4 +1,4 @@
-"""Nova Studio + registry API router.
+"""LakeStudio + registry API router.
 
 Mounted at ``/api/v1/agents`` alongside the agent CRUD router. Grouped here:
 the Skill Registry, the Tools Registry (builtin + MCP), and the standalone
@@ -395,7 +395,7 @@ def _check_registration(transport: str, endpoint: str | None, command: str | Non
 
 
 _HEADER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
-#: Headers Nova sets itself for the MCP exchange; a connector cannot override them.
+#: Headers LakeSpace sets itself for the MCP exchange; a connector cannot override them.
 _RESERVED_HEADERS = frozenset({
     "accept", "connection", "content-length", "content-type", "cookie", "host",
     "mcp-protocol-version", "mcp-session-id", "transfer-encoding", "upgrade",
@@ -416,7 +416,8 @@ def _encrypted_auth_headers(headers: dict[str, str]) -> dict[str, object]:
         name = name.strip()
         if not _HEADER_NAME.fullmatch(name) or name.lower() in _RESERVED_HEADERS:
             raise HTTPException(
-                422, "Use a header name of letters, numbers and hyphens that Nova does not set "
+                422,
+                "Use a header name of letters, numbers and hyphens that LakeSpace does not set "
                 "itself (for example Authorization or X-Api-Key).",
             )
         if name.lower() in seen:
@@ -514,7 +515,7 @@ async def discover_mcp_server(
     """Connect to the server and register the tools it exposes.
 
     Discovery records each tool's description, schema and the server's
-    annotation hints (information only). Nova does not start stdio servers.
+    annotation hints (information only). LakeSpace does not start stdio servers.
     """
     _require_connector_admin(user)
     owner = INTERNAL_CONNECTOR_OWNER
@@ -677,7 +678,7 @@ async def verify_agent_access(
 ):
     """Check a role can reach everything this agent uses.
 
-    Resolves the agent's dependencies and checks each against Nova-managed
+    Resolves the agent's dependencies and checks each against LakeSpace-managed
     Ranger policy state. Native StarRocks marker-role grants are not consulted.
     """
     from app.modules.agents.access import verify_access

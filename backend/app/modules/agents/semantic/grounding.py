@@ -14,7 +14,7 @@ infer and the model gets wrong without being told:
 
 * the physical source for each dataset (``database.schema.table``);
 * which fields are time dimensions;
-* that only ``ANSI_SQL``-flavoured expressions are valid, matching Nova's engine;
+* that only ``ANSI_SQL``-flavoured expressions are valid, matching LakeSpace's engine;
 * to return a **single** read-only statement.
 """
 

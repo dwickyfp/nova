@@ -270,7 +270,7 @@ CASES: list[dict[str, Any]] = [
         "v1": [
             _call("c1", "running"),
             _f("tool_status", tool_call_id="c1", status="failed",
-               reason="Nova could not compare those periods as asked."),
+               reason="LakeSpace could not compare those periods as asked."),
             _f("text_delta", text="Name both periods.", content_index=0, content_id="content-0"),
             _f("done", message_id="m6", finish_reason="stop"),
         ],
@@ -635,7 +635,7 @@ def test_a_failed_call_carries_its_short_reason() -> None:
         record["data"] for record in records
         if record["event"] == "tool.status" and record["data"]["status"] == "failed"
     )
-    assert status["reason"] == "Nova could not compare those periods as asked."
+    assert status["reason"] == "LakeSpace could not compare those periods as asked."
 
 
 def test_a_reason_is_only_kept_for_a_failure() -> None:
