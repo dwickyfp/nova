@@ -21,7 +21,7 @@ from app.modules.task_orchestration.transport import LeaderLock
 
 logger = logging.getLogger(__name__)
 
-_LOCK = "nova:news:refresher"
+_LOCK = "lakespace:news:refresher"
 _READERS_PER_PASS = 20
 _CONCURRENCY = 2
 

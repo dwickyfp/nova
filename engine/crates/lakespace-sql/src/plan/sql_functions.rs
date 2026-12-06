@@ -424,7 +424,10 @@ impl LakeSpaceSession {
         privilege: policy::Privilege,
         function: &FunctionInfo,
     ) -> Result<()> {
-        if self.role.is_some() && function.owner_role == self.role {
+        if self.policy.as_ref().and_then(|p| p.owners()).is_none()
+            && self.role.is_some()
+            && function.owner_role == self.role
+        {
             return Ok(());
         }
         self.authorize(

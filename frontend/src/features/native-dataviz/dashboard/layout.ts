@@ -240,7 +240,7 @@ export function slotOnPage(page: Page, w: number, h: number, cell?: { x: number;
 
 /** What a toolbar button carries when it is dragged onto the canvas. */
 export type DropItem = { kind: 'chart'; visual: string } | { kind: 'text' }
-export const DROP_TYPE = 'application/x-nova-dashboard-widget'
+export const DROP_TYPE = 'application/x-lakespace-dashboard-widget'
 /** The item being dragged; drag-over events cannot read the payload itself. */
 export const activeDrop: { item: DropItem | null } = { item: null }
 

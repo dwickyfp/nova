@@ -79,7 +79,7 @@ async def main() -> None:
     worker_role = f"nmt_worker_role_{suffix}"
     owner_password = secrets.token_hex(16)
     worker_password = secrets.token_hex(16)
-    stream_key = f"nova:smoke:minute:{suffix}"
+    stream_key = f"lakespace:smoke:minute:{suffix}"
     schedule_name = os.environ.get("LAKESPACE_SMOKE_SCHEDULE", "interval")
     body_name = os.environ.get("LAKESPACE_SMOKE_BODY", "insert")
     target_runs = int(os.environ.get("LAKESPACE_SMOKE_TARGET_RUNS", "1"))

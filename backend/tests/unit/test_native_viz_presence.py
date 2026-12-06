@@ -45,10 +45,10 @@ async def test_lists_others_but_never_yourself_or_a_session_id(store, redis):
     assert [(item["name"], item["cursor"], item["editing"]) for item in seen["others"]] == [
         ("alice", {"x": 0.25, "y": 3.0}, True)]
     assert seen["viewer"] == viewer_key("bob-login")
-    stored = await redis.hgetall(f"nova:viz:presence:{dashboard}")
+    stored = await redis.hgetall(f"lakespace:viz:presence:{dashboard}")
     assert "alice-login" not in str(stored) and "bob-login" not in str(stored)
     assert "ANALYST" not in str(stored)
-    assert 0 < await redis.ttl(f"nova:viz:presence:{dashboard}") <= 30
+    assert 0 < await redis.ttl(f"lakespace:viz:presence:{dashboard}") <= 30
 
 
 async def test_two_tabs_of_one_person_are_two_viewers(store):
@@ -62,7 +62,7 @@ async def test_two_tabs_of_one_person_are_two_viewers(store):
 
 async def test_stale_and_corrupt_entries_are_dropped(store, redis, monkeypatch):
     dashboard = uuid4()
-    key = f"nova:viz:presence:{dashboard}"
+    key = f"lakespace:viz:presence:{dashboard}"
     clock = iter([1000.0, 1000.0 + 16])
     monkeypatch.setattr(presence_module, "_now", lambda: next(clock))
     await store.beat(person("alice", "a"), dashboard, page_id=None, cursor=None,
@@ -106,7 +106,7 @@ async def test_no_view_access_records_nothing(store, redis):
     with pytest.raises(PermissionError):
         await store.beat(person("mallory", "m"), dashboard, page_id=None, cursor=None,
                          editing=False, can_view=AsyncMock(return_value=False))
-    assert await redis.exists(f"nova:viz:presence:{dashboard}") == 0
+    assert await redis.exists(f"lakespace:viz:presence:{dashboard}") == 0
 
 
 async def test_leave_removes_only_this_viewer(store):
@@ -172,7 +172,7 @@ async def test_presence_rebuilds_after_redis_loses_the_key(store, redis):
     for name in ("alice", "bob"):
         await store.beat(person(name, name), dashboard, page_id=None, cursor=None,
                          editing=False, can_view=allowed)
-    await redis.delete(f"nova:viz:presence:{dashboard}")
+    await redis.delete(f"lakespace:viz:presence:{dashboard}")
     # Each viewer's next heartbeat puts them back; nothing else depends on the key.
     await store.beat(person("alice", "alice"), dashboard, page_id=None, cursor=None,
                      editing=False, can_view=allowed)
@@ -203,7 +203,7 @@ async def test_revoked_view_access_stops_the_next_beat_after_sharing_changes(sto
         await store.beat(person("alice", "a"), dashboard, page_id=None, cursor=None,
                          editing=False, can_view=can_view)
     # Only that dashboard's cached checks are cleared.
-    remaining = [key async for key in redis.scan_iter(match="nova:viz:presence-access:*")]
+    remaining = [key async for key in redis.scan_iter(match="lakespace:viz:presence-access:*")]
     assert remaining and all(str(other) in key for key in remaining)
 
 
@@ -211,7 +211,7 @@ async def test_cached_view_access_expires_within_seconds_without_a_sharing_chang
     dashboard = uuid4()
     await store.beat(person("alice", "a"), dashboard, page_id=None, cursor=None,
                      editing=False, can_view=allowed)
-    cached = [key async for key in redis.scan_iter(match="nova:viz:presence-access:*")]
+    cached = [key async for key in redis.scan_iter(match="lakespace:viz:presence-access:*")]
     assert len(cached) == 1
     assert 0 < await redis.ttl(cached[0]) <= presence_module.ACCESS_SECONDS <= 5
 

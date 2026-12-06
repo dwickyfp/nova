@@ -324,3 +324,54 @@ cargo build -p lakespace-policy --example policy_decisions   # in engine/
 LAKESPACE_RANGER_ORACLE=../engine/fixtures/ranger-oracle.sh \
     uv run pytest tests/policy_equivalence -m policy_equivalence   # in backend/
 ```
+
+## Apply and verify committed grants
+
+Run the migration on the isolated cutover copy after creating its schemas,
+tables and views. Freeze catalog DDL, role assignments and other grant
+writers for the run. Use the operator's metadata web configuration and a
+TLS-verified libpq service with read access to the engine catalog columns
+`object_id`, `kind`, `database_name`, `schema_name`, `object_name` and
+`dropped_at`. The signed-in migration administrator supplies the actor name.
+
+Use the reviewed Ranger snapshot and the table migration's column inventory.
+The inventory is a JSON array with every live table and view in the copy,
+including those with no grant. Each entry has the source `database`, `name`,
+`kind` (`table` or `view`) and all its `columns`. Each column has its source
+name and three type spellings. For example, an integer column has
+`{"name":"quantity","starrocks":"INT","lakespace":"INT","arrow":"Int32"}`.
+The source and target schemas must agree with the table migration. The
+gate checks relation coverage against the live engine catalog.
+
+Build the `policy_decisions` example as above. From the repository's
+`backend` directory, run:
+
+```sh
+uv run python -m app.integrations.ranger.apply apply \
+  --actor "$MIGRATION_ADMIN" --catalog-service "$CATALOG_SERVICE" \
+  --snapshot snapshot.json --tables tables.json --report policy-equivalence.json \
+  --decisions "$POLICY_DECISIONS_BIN"
+```
+
+The command holds untranslated entries except for the decided member-role
+disposition. It creates missing roles and writes the privileges in one
+actor-bound metadata transaction. Resolve each table, view and schema to its
+live engine ID. Database and ALL grants retain their names. User-role
+assignments come from the user import. If role creation must precede
+that import, run the apply, import the users, then run `verify` with the
+same arguments.
+
+After commit, a new transaction reads the role graph, user memberships and
+privileges together. The offline policy engine evaluates those rows with the
+plan's translated mask and filter statements. The pinned Ranger oracle
+evaluates the original snapshot for each user, role, relation and column.
+The report includes every decision mismatch, the engine object ID, and the
+deciding Ranger policy ID when one exists. Membership and implicit denial
+can have no deciding policy. It also compares stored grants, including
+write privileges and grant options, against the plan.
+
+A zero exit status and a fresh `VERIFIED` report for the snapshot and
+inventory digests pass this gate. A mismatch or missing prerequisite leaves
+the gate closed. After interruption or a lost commit acknowledgement run
+`verify` first. That command only reads the committed state. Serving
+authority changes at the cutover documented in [POLICY_STORE.md](POLICY_STORE.md).

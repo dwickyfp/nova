@@ -150,9 +150,8 @@ def sign_assertion(
     session, a security context version below 1, a service principal without
     a known purpose, a user with one, or a lifetime over 60 seconds.
 
-    ``act`` is the task owner the task worker acts as: exactly ``sub``,
-    ``role`` and ``task``, each non-empty, ``task`` being the typed work
-    reference ``task:<id>``. It is signed only by the
+    ``act`` names the owner and role, together with the task or the
+    Autopilot job and its enrollment revision. It is signed only by the
     ``task_worker`` service for ``task_worker_impersonation``, and that
     purpose always carries it.
     """
@@ -175,12 +174,20 @@ def sign_assertion(
     if act is not None:
         if principal != TASK_WORKER:
             raise AssertionRefused("only the task worker acts as a task's owner")
-        if set(act) != {"sub", "role", "task"} or not all(
-            isinstance(value, str) and value for value in act.values()
-        ):
-            raise AssertionRefused("act names the owner, its role and the task")
-        if not act["task"].startswith(TASK_WORK) or act["task"] == TASK_WORK:
-            raise AssertionRefused("act names task work as task:<id>")
+        if not all(isinstance(value, str) and value for value in act.values()):
+            raise AssertionRefused("act requires nonempty strings")
+        if set(act) == {"sub", "role", "task"}:
+            if not act["task"].startswith(TASK_WORK) or act["task"] == TASK_WORK:
+                raise AssertionRefused("act names task work as task:<id>")
+        elif set(act) == {"sub", "role", "work_ref", "enrollment", "revision"}:
+            work = act["work_ref"].removeprefix("autopilot:")
+            revision = act["revision"]
+            if (work == act["work_ref"] or not work or any(c.isspace() for c in work)
+                    or not revision.isascii() or not revision.isdecimal()
+                    or revision.startswith("0") or len(revision) > 18):
+                raise AssertionRefused("act requires a bound Autopilot job")
+        else:
+            raise AssertionRefused("act requires a task or an enrolled Autopilot job")
     if type(lifetime_seconds) is not int or not 1 <= lifetime_seconds <= MAX_LIFETIME_SECONDS:
         raise AssertionRefused("an assertion lives at most 60 seconds")
 
@@ -200,7 +207,7 @@ def sign_assertion(
     if purpose is not None:
         claims["purpose"] = purpose
     if act is not None:
-        claims["act"] = {"sub": act["sub"], "role": act["role"], "task": act["task"]}
+        claims["act"] = dict(act)
     return sign_jws(key, {"alg": "EdDSA", "typ": TYPE, "kid": key.kid}, claims)
 
 

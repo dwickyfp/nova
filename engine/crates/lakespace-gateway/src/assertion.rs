@@ -146,13 +146,13 @@ pub trait ImpersonationGrants: Send + Sync {
     fn may_impersonate(&self, role: &str, user: &str) -> Option<bool>;
 }
 
-/// The service that acts as a task's owner, and for which task.
+/// The service acting as an owner and the typed work reference it signed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delegation {
     pub service: String,
     /// The service's own role, which holds `IMPERSONATE` on the owner.
     pub service_role: String,
-    pub task: String,
+    pub work_ref: String,
 }
 
 /// A verified assertion: the identity a session opens with. For a task
@@ -177,7 +177,7 @@ pub struct RefusalContext {
     pub sid: Option<String>,
     /// The owner and task a task worker's assertion acts for.
     pub owner: Option<String>,
-    pub task: Option<String>,
+    pub work_ref: Option<String>,
 }
 
 /// Checks identity assertions against the configured public keys.
@@ -274,7 +274,7 @@ impl AssertionVerifier {
         if let Some(Value::Object(act)) = claims.get("act") {
             let field = |k: &str| act.get(k).and_then(Value::as_str).map(str::to_owned);
             context.owner = field("sub");
-            context.task = field("task");
+            context.work_ref = field("task").or_else(|| field("work_ref"));
         }
         let Some(c) = Claims::read(&claims) else {
             return refuse(Refusal::BadClaims, &context);
@@ -365,7 +365,7 @@ impl AssertionVerifier {
             delegation: Some(Delegation {
                 service: c.sub,
                 service_role: c.role,
-                task: act.task,
+                work_ref: act.work_ref,
             }),
         })
     }
@@ -393,35 +393,51 @@ struct Claims {
     jti: String,
 }
 
-/// The owner a task worker acts as: `{"sub", "role", "task"}`, each a
-/// non-empty string.
+/// The owner, role and work reference extracted from a signed delegation.
 struct Act {
     sub: String,
     role: String,
-    task: String,
+    work_ref: String,
 }
 
 impl Act {
     fn read(v: &Value) -> Option<Act> {
         let m = v.as_object()?;
-        if m.len() != 3 {
-            return None;
-        }
         let text = |k: &str| {
             m.get(k)?
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
         };
-        // A typed work reference; only task work acts as an owner today.
-        let task = text("task")?;
-        if task.strip_prefix(TASK_WORK).is_none_or(str::is_empty) {
-            return None;
-        }
+        let work_ref = match m.len() {
+            3 => {
+                let task = text("task")?;
+                if task.strip_prefix(TASK_WORK).is_none_or(str::is_empty) {
+                    return None;
+                }
+                task
+            }
+            5 => {
+                let work = text("work_ref")?;
+                let id = work.strip_prefix("autopilot:")?;
+                let revision = text("revision")?;
+                text("enrollment")?;
+                if id.is_empty()
+                    || id.chars().any(char::is_whitespace)
+                    || revision.starts_with('0')
+                    || revision.len() > 18
+                    || !revision.bytes().all(|c| c.is_ascii_digit())
+                {
+                    return None;
+                }
+                work
+            }
+            _ => return None,
+        };
         Some(Act {
             sub: text("sub")?,
             role: text("role")?,
-            task,
+            work_ref,
         })
     }
 }

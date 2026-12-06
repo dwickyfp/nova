@@ -167,6 +167,20 @@ pub trait OwnerLookup: Send + Sync + Debug {
             "GRANT OWNERSHIP needs the policy store",
         ))
     }
+
+    async fn transfer_catalog_object(
+        &self,
+        kind: crate::ast::ObjectKind,
+        object: &Securable,
+        role: &str,
+        actor: &Actor,
+    ) -> Result<()> {
+        let _ = (kind, object, role, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "GRANT OWNERSHIP needs a writable engine object catalog and policy store",
+        ))
+    }
 }
 
 /// Who changes ownership: the signed-in user and its active role.

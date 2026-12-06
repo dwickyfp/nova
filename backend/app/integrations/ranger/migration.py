@@ -133,19 +133,57 @@ class ReportEntry:
         }
 
 
+@dataclass(frozen=True)
+class GrantTarget:
+    """Object names remain separate until apply resolves the live engine ID."""
+
+    kind: str
+    database: str
+    schema: str | None = None
+    name: str | None = None
+    all_in_schema: bool = False
+
+    def sql(self) -> str:
+        path = ".".join(_ident(part) for part in (self.database, self.schema, self.name)
+                        if part is not None)
+        if self.all_in_schema:
+            return f"ALL {self.kind.upper()}S IN SCHEMA {path}"
+        return f"{self.kind.upper()} {path}"
+
+
+@dataclass(frozen=True)
+class PlannedGrant:
+    target: GrantTarget
+    privileges: tuple[str, ...]
+    role: str
+    policy_id: int | None = None
+
+    def sql(self) -> str:
+        privileges = ", ".join(self.privileges)
+        return f"GRANT {privileges} ON {self.target.sql()} TO ROLE {_role(self.role)};"
+
+
 @dataclass
 class MigrationPlan:
     """Nova statements in apply order, notes, and everything left out."""
 
     roles: list[str] = field(default_factory=list)
     role_grants: list[str] = field(default_factory=list)
-    usage_grants: list[str] = field(default_factory=list)
-    object_grants: list[str] = field(default_factory=list)
+    usage: list[PlannedGrant] = field(default_factory=list)
+    grants: list[PlannedGrant] = field(default_factory=list)
     policies: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     report: list[ReportEntry] = field(default_factory=list)
     #: Translations an owner should see that need no decision.
     info: list[ReportEntry] = field(default_factory=list)
+
+    @property
+    def usage_grants(self) -> list[str]:
+        return [grant.sql() for grant in self.usage]
+
+    @property
+    def object_grants(self) -> list[str]:
+        return [grant.sql() for grant in self.grants]
 
     @property
     def statements(self) -> list[str]:
@@ -549,7 +587,7 @@ class Translator:
         if self._system_only(policy):
             return
         refusals = _policy_refusals(policy)
-        grants: list[str] = []
+        grants: list[PlannedGrant] = []
         usage: set[tuple[str, str]] = set()
         try:
             targets, privileges = self._access_targets(policy)
@@ -577,13 +615,11 @@ class Translator:
                     if not names:
                         raise _Refused(label, "no_access", "The item grants no access")
                     for role in roles:
-                        for target, database in targets:
-                            grants.append(
-                                f"GRANT {', '.join(dict.fromkeys(names))} ON {target} "
-                                f"TO ROLE {_role(role)};"
-                            )
-                            if database is not None:
-                                usage.add((role, database))
+                        for target in targets:
+                            grants.append(PlannedGrant(
+                                target, tuple(dict.fromkeys(names)), role, policy.get("id"),
+                            ))
+                            usage.add((role, target.database))
                 except _Refused as refusal:
                     refusals.append(refusal)
         except _Refused as refusal:
@@ -591,12 +627,12 @@ class Translator:
         if refusals:
             self._report("access", policy, refusals)
             return
-        self.plan.object_grants.extend(grants)
+        self.plan.grants.extend(grants)
         self._usage.update(usage)
 
     def _access_targets(
         self, policy: Mapping[str, Any]
-    ) -> tuple[list[tuple[str, str | None]], dict[str, str]]:
+    ) -> tuple[list[GrantTarget], dict[str, str]]:
         resources = policy.get("resources") or {}
         keys = set(resources)
         _check_catalog(resources, self.namespace)
@@ -627,19 +663,16 @@ class Translator:
                     "Grants a subset of columns; Nova grants whole tables",
                 )
             names = _exact(_values(resources, kind) or [], kind)
-            plural = "TABLES" if kind == "table" else "VIEWS"
-            targets: list[tuple[str, str | None]] = []
-            for database in databases:
-                for name in names:
-                    if name == "*":
-                        targets.append((f"ALL {plural} IN SCHEMA {ns.schema_of(database)}",
-                                        database))
-                    else:
-                        targets.append((f"{kind.upper()} {ns.table(database, name)}", database))
+            targets = [
+                GrantTarget(kind, _folded(database), _folded(ns.schema),
+                            None if name == "*" else _folded(name), all_in_schema=name == "*")
+                for database in databases for name in names
+            ]
             return targets, privileges
         if keys == {"catalog", "database"}:
             return (
-                [(f"SCHEMA {ns.schema_of(database)}", database) for database in databases],
+                [GrantTarget("schema", _folded(database), _folded(ns.schema))
+                 for database in databases],
                 SCHEMA_PRIVILEGES,
             )
         raise _Refused("policy", "no_nova_equivalent", f"Resources {sorted(keys)}")
@@ -735,13 +768,9 @@ class Translator:
                 continue
             self._masking_policy(key, policies[0])
         for role, database in sorted(self._usage):
-            self.plan.usage_grants.append(
-                f"GRANT USAGE ON DATABASE {_ident(database)} TO ROLE {_role(role)};"
-            )
-            self.plan.usage_grants.append(
-                f"GRANT USAGE ON SCHEMA {self.namespace.schema_of(database)} "
-                f"TO ROLE {_role(role)};"
-            )
+            for target in (GrantTarget("database", database),
+                           GrantTarget("schema", database, _folded(self.namespace.schema))):
+                self.plan.usage.append(PlannedGrant(target, ("USAGE",), role))
         if self._usage:
             self.plan.notes.append(
                 "USAGE on each database and schema is granted to every role with object "

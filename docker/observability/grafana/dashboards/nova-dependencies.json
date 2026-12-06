@@ -1,10 +1,10 @@
 {
   "id": null,
   "uid": "nova-dependencies",
-  "title": "Nova | Dependencies",
+  "title": "LakeSpace | Dependencies",
   "description": "Cache and queue, stage storage, policy service, and metrics collection.",
   "tags": [
-    "nova",
+    "lakespace",
     "operations"
   ],
   "timezone": "browser",

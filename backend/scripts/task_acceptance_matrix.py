@@ -694,7 +694,7 @@ async def main() -> None:
     settings.REDIS_URL = args.redis_url
     settings.NOVA_TIMEZONE = "UTC"
     matrix = Matrix(args.output)
-    settings.TASK_STREAM_KEY = f"nova:acceptance:{matrix.suffix}"
+    settings.TASK_STREAM_KEY = f"lakespace:acceptance:{matrix.suffix}"
     settings.TASK_STREAM_GROUP = f"acceptance-{matrix.suffix}"
     try:
         await matrix.setup()

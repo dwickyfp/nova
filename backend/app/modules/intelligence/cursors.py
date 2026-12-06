@@ -13,7 +13,7 @@ async def read_cursor(token: str, kind: str, scope: Scope) -> str:
     if not token:
         return ""
     client = session_store._redis
-    value = await client.get(f"nova:intelligence:cursor:{token}") if client else None
+    value = await client.get(f"lakespace:intelligence:cursor:{token}") if client else None
     if value is None:
         raise HTTPException(status_code=410, detail="Page expired; reload the list")
     cursor = json.loads(value)
@@ -28,7 +28,7 @@ async def write_cursor(after: str, kind: str, scope: Scope) -> str:
         raise HTTPException(status_code=503, detail="Pagination is temporarily unavailable")
     token = uuid4().hex
     await client.setex(
-        f"nova:intelligence:cursor:{token}",
+        f"lakespace:intelligence:cursor:{token}",
         900,
         json.dumps({"after": after, "kind": kind, "scope": fingerprint(scope.model_dump())}),
     )

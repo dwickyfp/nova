@@ -157,6 +157,59 @@ fn view(n: &str, sources: &[&str]) -> NewObject {
     }
 }
 
+#[tokio::test]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn ownership_requires_the_exact_live_kind_and_repairs_a_stale_catalog_owner() {
+    use datafusion::common::TableReference;
+    use lakespace_gateway::ownership::StoreOwners;
+    use lakespace_policy::ownership::{CatalogObjects, MemoryOwnership, OwnershipStore, Source};
+    use lakespace_sql::ast::ObjectKind;
+    use lakespace_sql::plan::policy::{Actor, OwnerLookup, Securable};
+
+    with_schema(|stack, schema| async move {
+        let catalog = Arc::new(app(&stack, &schema).await);
+        let record = catalog.create(&view("summary", &[])).await.unwrap();
+        let store = Arc::new(MemoryOwnership::default());
+        store
+            .grant_if_unowned(&record.id, "steward", Source::Create)
+            .await
+            .unwrap();
+        let owners = StoreOwners::new(catalog.clone(), store.clone());
+        let target = Securable::Table(TableReference::full("lake", "sales", "summary"));
+        let actor = Actor {
+            user: "alice".into(),
+            role: "steward".into(),
+        };
+        for kind in [ObjectKind::Table, ObjectKind::Stream] {
+            let e = owners
+                .transfer_catalog_object(kind, &target, "analyst", &actor)
+                .await
+                .unwrap_err();
+            assert_eq!(e.code, ErrorCode::ObjectNotFound);
+        }
+        assert_eq!(
+            owners.owner(&target).await.unwrap().as_deref(),
+            Some("steward")
+        );
+        catalog
+            .refresh_owner(&record.id, store.as_ref())
+            .await
+            .unwrap();
+        let published = catalog.by_id(&record.id).await.unwrap().unwrap();
+        assert_eq!(published.owner_role.as_deref(), Some("steward"));
+        assert_eq!(published.revision, record.revision + 1);
+        catalog
+            .refresh_owner(&record.id, store.as_ref())
+            .await
+            .unwrap();
+        assert_eq!(
+            catalog.by_id(&record.id).await.unwrap().unwrap().revision,
+            published.revision
+        );
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs the catalog stack (engine/catalog-stack)"]
 async fn objects_round_trip_with_compare_and_swap() {
