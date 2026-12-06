@@ -2,7 +2,7 @@
 
 Registering a table as a stream source changes how every writer of that table
 behaves: its writes go through capture (row and lock limits), ALTER TABLE and
-INSERT OVERWRITE are refused, and loads that bypass Nova block the source. That
+INSERT OVERWRITE are refused, and loads that bypass LakeSpace block the source. That
 is an owner's decision, so the first stream on a table needs ALTER on it, the
 privilege the engine already requires for changing a table's definition.
 Later streams on a registered source change nothing for its writers and need
@@ -22,7 +22,7 @@ reason that cannot change anything:
 An access-denied error is a refusal. Any other outcome than the expected
 error (another error, a lost connection, an unexpected success) is not proof,
 so the stream is refused as unverified. The random names use the stream
-journal prefix, which Ranger denies to every user and Nova SQL refuses.
+journal prefix, which Ranger denies to every user and LakeSpace SQL refuses.
 """
 
 from __future__ import annotations

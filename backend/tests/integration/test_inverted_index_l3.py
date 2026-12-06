@@ -8,9 +8,9 @@ Two 4.1 behaviours the unit tests cannot see are asserted here:
 
 1. ``ALTER TABLE ... ADD INDEX ... USING GIN`` is **rejected unless the table has
    ``replicated_storage=false``** (or was created on 4.0+, where the engine
-   disables it automatically). The Nova create path does not set that table
+   disables it automatically). The LakeSpace create path does not set that table
    property — it is the caller's table — so the L3 test creates the fixture with
-   it, mirroring how a Nova DDL table would be created.
+   it, mirroring how a LakeSpace DDL table would be created.
 2. ``MATCH`` / ``MATCH_ANY`` / ``MATCH_ALL`` are **pushdown-only**: they are
    accepted against a GIN-indexed column in a ``WHERE`` clause and rejected
    anywhere else. This is the constraint the API's notes claim, so it is
@@ -68,10 +68,10 @@ async def engine(request):
     try:
         async with conn.cursor() as cur:
             # 4.1.4 gates full-text inverted indexes behind this FE config. The
-            # engine's own error names it, so it is not a Nova invention:
+            # engine's own error names it, so it is not a LakeSpace invention:
             #   The inverted index is disabled, enable it by setting FE config
             #   `enable_experimental_gin` to true.
-            # A production Nova deployment must set it in fe.conf or run the
+            # A production LakeSpace deployment must set it in fe.conf or run the
             # same ADMIN statement; the API surfaces the engine's message
             # verbatim when it is off, which is why this fixture turns it on.
             await cur.execute('ADMIN SET FRONTEND CONFIG ("enable_experimental_gin" = "true")')

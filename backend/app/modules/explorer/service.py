@@ -52,7 +52,7 @@ class ExplorerService:
     """Orchestrate repository calls and build response models.
 
     Visibility comes from the caller's engine session (briefly cached per
-    security context); the Nova Catalog store and the system pool only describe
+    security context); the LakeSpace Catalog store and the system pool only describe
     objects that session listed.
     """
 

@@ -182,7 +182,7 @@ class TestTrustedCallerIsAccepted:
     def test_trusted_proxy_with_valid_token_succeeds(self, predict_app, monkeypatch):
         """Docker BE traffic forwarded by a trusted proxy is allowed in.
 
-        The UDF runs inside the StarRocks BE container and reaches Nova through
+        The UDF runs inside the StarRocks BE container and reaches LakeSpace through
         a proxy on the host, so its peer is the proxy, not loopback.
         """
         from app.core.config import settings

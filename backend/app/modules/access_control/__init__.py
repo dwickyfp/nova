@@ -1,4 +1,4 @@
-"""Nova's centralized authorization domain."""
+"""LakeSpace's centralized authorization domain."""
 
 from .security_context import SecurityContext, SecurityContextError
 

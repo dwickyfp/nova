@@ -1,7 +1,7 @@
-"""Requests a notebook kernel makes to Nova while a cell runs.
+"""Requests a notebook kernel makes to LakeSpace while a cell runs.
 
-``lakespace``'s ``con.write``, ``con.merge_into`` and ``con.put`` need Nova to
-act: load rows into a Nova, Postgres or Snowflake table, or put a file in a
+``lakespace``'s ``con.write``, ``con.merge_into`` and ``con.put`` need LakeSpace to
+act: load rows into a LakeSpace, Postgres or Snowflake table, or put a file in a
 stage. The sandbox reaches only the MySQL proxy, so the kernel asks the worker
 that runs the cell:
 
@@ -13,8 +13,8 @@ that runs the cell:
 3. the kernel, waiting for that file, returns or raises.
 
 A request names no identity: the worker always acts as the user bound to the
-runtime, through the same governed paths as the rest of Nova (QueryService
-for Nova tables, stage authorization for stages, Ranger-checked write-back
+runtime, through the same governed paths as the rest of LakeSpace (QueryService
+for LakeSpace tables, stage authorization for stages, Ranger-checked write-back
 for external catalogs). A request the user's own code forges is the user
 asking for their own rights.
 """
@@ -39,7 +39,7 @@ MARKER = re.compile(r"\x1enova-rpc ([0-9a-f]{32})\x1e\n?")
 _CUT_MARKER = re.compile(
     r"\x1e(?:nova-rpc(?: [0-9a-f]{0,32})?|n(?:o(?:v(?:a(?:-(?:r(?:p)?)?)?)?)?)?)?$"
 )
-#: Rows per statement when Nova tables are written through SQL.
+#: Rows per statement when LakeSpace tables are written through SQL.
 INSERT_BATCH = 2000
 MERGE_BATCH = 500
 _IDENT = re.compile(r"^[^\x00`]{1,256}$")
@@ -47,7 +47,7 @@ _STAGE_PATH = re.compile(r"^@(?P<name>[A-Za-z_][\w.$-]{0,255})/(?P<path>[^\x00]{
 
 
 class RpcError(Exception):
-    """A request Nova refused or could not do; the message is safe to show."""
+    """A request LakeSpace refused or could not do; the message is safe to show."""
 
 
 @dataclass(frozen=True)
@@ -99,7 +99,7 @@ async def handle(
             result = {"ok": False, "error": str(exc)}
         else:
             logger.exception("Notebook request %s failed", request_id)
-            result = {"ok": False, "error": "Nova could not complete this request"}
+            result = {"ok": False, "error": "LakeSpace could not complete this request"}
     body = json.dumps(result, default=str).encode()
     await provider.write_file(sandbox, f"{RPC_DIR}/{request_id}.result.json", body)
 
@@ -108,7 +108,7 @@ async def _caller(session_id: str) -> Caller:
     try:
         session = await data_tokens.resolve_session(session_id)
     except data_tokens.DataTokenError:
-        raise RpcError("Sign in to Nova again to write from this notebook") from None
+        raise RpcError("Sign in to LakeSpace again to write from this notebook") from None
     return Caller(
         username=session.username,
         role=session.active_role,
@@ -177,7 +177,7 @@ async def _dispatch(
     raise RpcError("Unknown request")
 
 
-# ── Nova tables ───────────────────────────────────────────────────────────
+# ── LakeSpace tables ───────────────────────────────────────────────────────────
 
 
 def _quote(name: str) -> str:
@@ -199,7 +199,7 @@ async def _run(caller: Caller, sql: str) -> Any:
     )
     last = results[-1] if results else None
     if last is None or last.error:
-        raise RpcError(str(getattr(last, "error", None) or "Nova refused the statement"))
+        raise RpcError(str(getattr(last, "error", None) or "LakeSpace refused the statement"))
     return last
 
 
@@ -214,7 +214,7 @@ async def _write_nova(
     when_matched: str,
     when_not_matched: str,
 ) -> dict[str, Any]:
-    """Write rows to a Nova table as the user, in batches of literal SQL.
+    """Write rows to a LakeSpace table as the user, in batches of literal SQL.
 
     Values are rendered by the proxy's ``sql_literal`` (escaped, typed), the
     same rendering the proxy uses to bind prepared-statement parameters.

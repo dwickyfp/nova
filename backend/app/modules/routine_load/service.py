@@ -1,21 +1,21 @@
-"""Routine Load from Kafka, run by the engine and governed by Nova.
+"""Routine Load from Kafka, run by the engine and governed by LakeSpace.
 
 The engine's Routine Load job runs in the background, long after the statement
-that created it, without the caller's sign-in. Nova therefore owns three things
+that created it, without the caller's sign-in. LakeSpace therefore owns three things
 around it (design: ``docs/architecture/starrocks-compat/ROUTINE_LOAD.md``):
 
-* **The connection.** ``FROM KAFKA`` names a Nova Kafka connection
-  (``"kafka_connection" = "<name>"``). Nova adds the broker list and the SASL
+* **The connection.** ``FROM KAFKA`` names a LakeSpace Kafka connection
+  (``"kafka_connection" = "<name>"``). LakeSpace adds the broker list and the SASL
   credential when the engine job is created, after authorizing the caller, so
   no broker credential is ever written in SQL, history or audit. A security
   admin decides which roles may load from each Kafka connection.
 * **The owner.** The job is created on the caller's engine session, so the
-  engine and Ranger authorize the write as the caller. Nova records the owner
+  engine and Ranger authorize the write as the caller. LakeSpace records the owner
   principal, the owner role and the security-context version in PostgreSQL
-  before the engine call (intent first); an outcome Nova could not observe is
+  before the engine call (intent first); an outcome LakeSpace could not observe is
   recorded as ``UNKNOWN`` and verified by the reconciler, never replayed.
 * **The lifetime.** Only the owner role and administrators pause, resume,
-  alter or stop a job Nova manages. ``RESUME`` re-checks the owner's access.
+  alter or stop a job LakeSpace manages. ``RESUME`` re-checks the owner's access.
   The reconciler (:mod:`.reconciler`) re-checks every running job and pauses
   one whose owner lost the role, the table write access or the connection.
 """
@@ -47,7 +47,7 @@ ENGINE_RUNNING = frozenset({"NEED_SCHEDULE", "RUNNING", "UNSTABLE"})
 
 
 class RoutineLoadError(Exception):
-    """A routine-load request Nova refused; the message is safe to show."""
+    """A routine-load request LakeSpace refused; the message is safe to show."""
 
 
 @dataclass(frozen=True)
@@ -281,11 +281,11 @@ class RoutineLoadService:
             # The engine may or may not have the job: the reconciler verifies.
             await asyncio.shield(self._finish(security, job, "UNKNOWN"))
             await _audit(security, "CREATE_ROUTINE_LOAD", target, "ERROR",
-                         "Outcome unknown; Nova will verify", redacted)
+                         "Outcome unknown; LakeSpace will verify", redacted)
             if isinstance(exc, asyncio.CancelledError):
                 raise
             raise RoutineLoadError(
-                "The engine did not confirm the routine load; Nova will check whether it "
+                "The engine did not confirm the routine load; LakeSpace will check whether it "
                 "was created. Run SHOW ROUTINE LOAD in a minute."
             ) from None
         engine_id = None
@@ -319,9 +319,9 @@ class RoutineLoadService:
     ) -> None:
         """``PAUSE``, ``RESUME``, ``STOP`` or ``ALTER`` a job, as the caller.
 
-        A job Nova manages is changed only by its owner role or an
-        administrator. ``RESUME`` and ``ALTER`` need a job Nova manages;
-        ``PAUSE`` and ``STOP`` of a job made outside Nova are left to the
+        A job LakeSpace manages is changed only by its owner role or an
+        administrator. ``RESUME`` and ``ALTER`` need a job LakeSpace manages;
+        ``PAUSE`` and ``STOP`` of a job made outside LakeSpace are left to the
         engine, which authorizes them as the caller.
         """
         target = f"{database}.{job_name}"
@@ -345,7 +345,7 @@ class RoutineLoadService:
                 )
             if job is None and operation in {"resume", "alter"}:
                 raise RoutineLoadError(
-                    f"Routine load {target} was not created through Nova; create it again "
+                    f"Routine load {target} was not created through LakeSpace; create it again "
                     "with a Kafka connection (\"kafka_connection\" = ...)"
                 )
             if job is not None and job["owner_role"] != role and not is_admin(role):

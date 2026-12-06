@@ -67,6 +67,8 @@ impl ConnectionCatalog for Store {
         rows.insert(
             new.name.clone(),
             ConnectionInfo {
+                id: "00000000-0000-0000-0000-000000000001".into(),
+                endpoint_revision: 1,
                 name: new.name.clone(),
                 connector_type: new.connector_type.clone(),
                 endpoint: new.endpoint.clone(),
@@ -180,6 +182,13 @@ async fn nsql_ddl_021_a_connection_keeps_only_its_secret_reference() {
             ["owner_role", "admin", "NULL", "SYSTEM"],
             ["created_at", "NULL", "NULL", "SYSTEM"],
             ["comment", "sales replica", "NULL", "USER"],
+            [
+                "object_id",
+                "00000000-0000-0000-0000-000000000001",
+                "NULL",
+                "SYSTEM"
+            ],
+            ["endpoint_revision", "1", "NULL", "SYSTEM"],
         ]
     );
 

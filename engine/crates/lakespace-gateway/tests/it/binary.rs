@@ -2040,6 +2040,79 @@ mod iceberg_stack {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// NSQL-DDL-020: link a PostgreSQL database, enforce its dependency on
+    /// the connection, and refuse writes before opening the source. The CI
+    /// PostgreSQL stack also reads a real table through the HTTPS broker.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn a_linked_database_is_read_only_and_retains_its_connection() {
+        let stack = CatalogStack::load();
+        let dir = dir();
+        let ca = dir.join("ca.pem");
+        let generated = std::process::Command::new("openssl")
+            .current_dir(&dir)
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+                "-keyout",
+                "tls.key",
+                "-out",
+                "ca.pem",
+            ])
+            .output()
+            .unwrap();
+        assert!(generated.status.success());
+        let signing = dir.join("signing");
+        std::fs::write(&signing, "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=").unwrap();
+        let suffix = uuid::Uuid::now_v7().simple();
+        let db = format!("linked_{suffix}");
+        let conn = format!("source_{suffix}");
+        let config = serde_json::json!({
+            "listen":"127.0.0.1:0",
+            "coordinator":{"name":format!("linked-{suffix}"),"db":stack.engine_db_config()},
+            "postgres_reader":{"broker_url":"https://localhost:1/postgres-reader",
+                "broker_ca":ca,"source_ca":ca,"signing_key_id":"ci","signing_key":{"file":signing},"tenant":"tenant"},
+            "users":[{"name":"ada","salt":"0a0b","password_sha256":password_hash("0a0b","pw"),
+                      "default_role":"admin","roles":["admin"]}],
+            "roles":[{"name":"admin","grants":[],"privileges":[
+                {"privilege":"create connection","on":"account"},{"privilege":"create database","on":"account"}]}]
+        });
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, config.to_string()).unwrap();
+        let (_gateway, address) = start(&path);
+        let mut ada = super::transactions::client(&address).await;
+        ada.handshake("ada", "pw").await.unwrap();
+        query(&mut ada, &format!("CREATE CONNECTION {conn} TYPE=POSTGRES ENDPOINT='localhost:5432/sales' SECRET='nova://{conn}'")).await.unwrap();
+        query(
+            &mut ada,
+            &format!("CREATE DATABASE {db} FROM CONNECTION {conn}"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            lakespace_code(&mut ada, &format!("DELETE FROM {db}.public.orders")).await,
+            "LAKESPACE_FEATURE_UNSUPPORTED"
+        );
+        assert_eq!(
+            lakespace_code(&mut ada, &format!("DROP CONNECTION {conn}")).await,
+            "LAKESPACE_DEPENDENT_OBJECTS"
+        );
+        query(&mut ada, &format!("DROP DATABASE {db}"))
+            .await
+            .unwrap();
+        query(&mut ada, &format!("DROP CONNECTION {conn}"))
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Connections through the gateway (NSQL-DDL-021): the engine database
     /// keeps a connection's secret reference, never a credential;
     /// `DESCRIBE CONNECTION` and `SHOW CONNECTIONS` return that reference to

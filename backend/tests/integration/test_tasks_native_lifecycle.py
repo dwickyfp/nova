@@ -1,6 +1,6 @@
 """End-to-end native task lifecycle against a real StarRocks engine.
 
-The Nova ``CREATE TASK`` surface is metadata only (see
+The LakeSpace ``CREATE TASK`` surface is metadata only (see
 ``test_task_orchestration_metadata.py``). This module exercises the **native**
 engine surface — ``SUBMIT TASK`` / ``ALTER TASK … SUSPEND|RESUME`` / ``DROP
 TASK`` — through ``TaskService`` on a real connection, so the whole lifecycle a

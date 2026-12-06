@@ -1,0 +1,79 @@
+"""The gateway identity and source endpoint approved at credential entry."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from uuid import UUID
+
+from app.modules.access_control.security_context import SecurityContext
+
+from .sources.base import Endpoint
+
+
+@dataclass(frozen=True, slots=True)
+class PostgresBinding:
+    connection_id: UUID
+    endpoint_revision: int
+    host: str
+    port: int
+    database: str
+
+    @classmethod
+    def for_endpoint(
+        cls,
+        connection_id: str,
+        endpoint_revision: int,
+        endpoint: Endpoint,
+    ) -> PostgresBinding:
+        if (
+            not endpoint.database
+            or endpoint.database.casefold() == "nova_control"
+            or endpoint_revision < 1
+            or not 1 <= endpoint.port <= 65535
+        ):
+            raise ValueError("Invalid PostgreSQL connection binding")
+        return cls(
+            UUID(connection_id),
+            endpoint_revision,
+            endpoint.host.lower(),
+            endpoint.port,
+            endpoint.database,
+        )
+
+
+async def gateway_binding(
+    name: str, identity: SecurityContext, expected: Endpoint
+) -> PostgresBinding | None:
+    """Capture the engine object an administrator is entering credentials for."""
+    from app.sql_frontend.engine import current_engine
+
+    from .errors import CatalogError, safe_catalog_name
+    from .sources import parse_endpoint
+
+    engine = current_engine()
+    if engine.name != "nova":
+        return None
+    identifier = safe_catalog_name(name).replace('"', '""')
+    async with engine.connect_as_caller(identity.principal, "", identity=identity) as session:
+        result = await session.execute(
+            f'DESCRIBE CONNECTION "{identifier}"', role=identity.active_role
+        )
+    if getattr(result, "error", None):
+        raise CatalogError("The gateway could not verify the PostgreSQL connection")
+    try:
+        props = {row[0]: row[1] for row in result.rows}
+        if props["type"] != "POSTGRES" or props["secret"] != f"nova://{name}":
+            raise ValueError
+        endpoint = parse_endpoint("postgres", props["endpoint"])
+        bound = PostgresBinding.for_endpoint(
+            props["object_id"], int(props["endpoint_revision"]), endpoint
+        )
+        if bound != PostgresBinding.for_endpoint(
+            str(bound.connection_id), bound.endpoint_revision, expected
+        ):
+            raise ValueError
+    except (ValueError, TypeError, KeyError, IndexError, CatalogError):
+        raise CatalogError(
+            "The gateway connection does not match the saved PostgreSQL endpoint"
+        ) from None
+    return bound

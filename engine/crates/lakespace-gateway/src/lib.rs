@@ -47,6 +47,8 @@ pub mod ownership;
 pub mod pg_tls;
 pub mod policy_store;
 pub mod pools;
+mod postgres_broker;
+pub mod postgres_reader;
 pub mod queries;
 mod query_history;
 pub mod schema_version;
@@ -81,7 +83,8 @@ pub const MIGRATIONS: &[&str] = &[
     "lakespace-gateway/0029_pipes.sql",
     "lakespace-gateway/0030_functions.sql",
     "lakespace-gateway/0031_manual_task_runs.sql",
-    "lakespace-gateway/0032_query_lineage.sql",
+    "lakespace-gateway/0032_linked_databases.sql",
+    "lakespace-gateway/0033_query_lineage.sql",
 ];
 
 pub use auth::{Authenticator, Principal};

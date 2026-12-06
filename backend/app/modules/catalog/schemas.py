@@ -1,4 +1,4 @@
-"""Nova Catalog schemas: catalog requests and the catalog store's records.
+"""LakeSpace Catalog schemas: catalog requests and the catalog store's records.
 
 Credential handling rule (AGENTS.md §2, NOVA-62 constraint 1): a request may
 carry a connection *name*, never a secret. A connection's credential is entered
@@ -120,7 +120,7 @@ class CatalogObject(BaseModel):
 class CatalogSummary(BaseModel):
     """A catalog the caller can see, with what the store knows about it.
 
-    ``managed`` is true for catalogs created through Nova; ``source`` says who
+    ``managed`` is true for catalogs created through LakeSpace; ``source`` says who
     first recorded it (``nova`` or ``engine``, for a catalog made in raw SQL).
     ``status`` is the last sync's outcome. No field can carry a credential.
     """
@@ -138,7 +138,7 @@ class CatalogSummary(BaseModel):
 
 
 class CatalogDetail(CatalogSummary):
-    """A catalog with its Nova-side definition and redacted engine DDL."""
+    """A catalog with its LakeSpace-side definition and redacted engine DDL."""
 
     metastore_type: str | None = None
     metastore_uri: str | None = None
@@ -190,7 +190,7 @@ class ConnectionCreate(BaseModel):
 
     ``secret_ref`` names a credential in a secret store (``aws://...`` or an
     AWS Secrets Manager ARN). Alternatively ``credentials`` are entered here and
-    stored encrypted by Nova, and the connection's reference becomes
+    stored encrypted by LakeSpace, and the connection's reference becomes
     ``nova://<name>``. Exactly one of the two is given.
     """
 
@@ -205,7 +205,7 @@ class ConnectionCreate(BaseModel):
 class ConnectionSummary(BaseModel):
     """A connection as users see it: no endpoint, no reference, no credential.
 
-    ``credential_source`` is ``managed`` (entered through Nova) or ``external``
+    ``credential_source`` is ``managed`` (entered through LakeSpace) or ``external``
     (a secret store reference); ``has_credentials`` is false only for a managed
     connection whose credentials were not entered yet.
     """

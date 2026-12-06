@@ -1,4 +1,4 @@
-"""HTTP schemas for Nova Notebook."""
+"""HTTP schemas for LakeSpace Notebook."""
 
 from __future__ import annotations
 

@@ -5,7 +5,7 @@ These pin the three properties PR 1 promises and nothing else:
 * the generated Python target **imports** on the supported interpreter -- the
   upstream lexer ships a Java ``@members`` block that ANTLR copies verbatim and
   which made the file unimportable before the NOVA patch,
-* ``||`` lexes as ``LOGICAL_OR`` on the Nova path (``MODE_DEFAULT``), not as
+* ``||`` lexes as ``LOGICAL_OR`` on the LakeSpace path (``MODE_DEFAULT``), not as
   ``CONCAT`` -- the patched ``LOGICAL_OR`` action must not flip that,
 * a real parser round-trips, and the engine's ``submitTaskStatement`` body
   restriction (CTAS / INSERT / CACHE SELECT only) still holds, so the 9b
@@ -112,7 +112,7 @@ def test_regex_parser_is_untouched_by_this_pr() -> None:
 
 
 # ---------------------------------------------------------------------------
-# PR 2 -- the Nova CREATE TASK clause surface (NOVA-54 / 9b stage 1)
+# PR 2 -- the LakeSpace CREATE TASK clause surface (NOVA-54 / 9b stage 1)
 # ---------------------------------------------------------------------------
 
 
@@ -196,7 +196,7 @@ def test_submit_task_still_parses_after_adding_create() -> None:
 
 
 def test_engine_schedule_form_is_not_shadowed() -> None:
-    # `SCHEDULE START(...) EVERY(...)` is the engine's own form; the Nova
+    # `SCHEDULE START(...) EVERY(...)` is the engine's own form; the LakeSpace
     # `SCHEDULE = '<cron>'` alternative must not break it.
     _, errors = _parse(
         "SUBMIT TASK t SCHEDULE START('2026-09-18 02:00:00') EVERY(INTERVAL 1 DAY) "
@@ -206,7 +206,7 @@ def test_engine_schedule_form_is_not_shadowed() -> None:
 
 
 def test_engine_body_restriction_is_unchanged() -> None:
-    # The Nova clauses do not widen the body: `AS SELECT` is still rejected,
+    # The LakeSpace clauses do not widen the body: `AS SELECT` is still rejected,
     # with or without a clause in front of it.
     assert _parse("SUBMIT TASK t AFTER a AS SELECT 1")[1]
     assert _parse("SUBMIT TASK t WHEN x > 1 AS SELECT 1")[1]

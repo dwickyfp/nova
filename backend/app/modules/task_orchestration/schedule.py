@@ -1,12 +1,12 @@
-"""Pure next-fire computation for Nova's cron/interval scheduler.
+"""Pure next-fire computation for LakeSpace's cron/interval scheduler.
 
 No I/O, no database, no Redis. StarRocks 4.1.1 has no cron and its ``START``
-literals are interpreted in the engine's session timezone, so Nova owns both the
+literals are interpreted in the engine's session timezone, so LakeSpace owns both the
 cron parser and the tick. Every computation here is done against an explicit
 IANA timezone carried by the task — UTC is never assumed.
 
 ``croniter`` (MIT) supplies the cron arithmetic; the interval form is parsed by
-Nova because ``SCHEDULE EVERY(INTERVAL …)`` is a StarRocks-shaped expression,
+LakeSpace because ``SCHEDULE EVERY(INTERVAL …)`` is a StarRocks-shaped expression,
 not a cron expression.
 """
 
@@ -314,7 +314,7 @@ def is_due(
 
     A task with no recorded fire is never due until its first computed fire
     arrives — a newly created cron task must not fire immediately just because
-    Nova has no memory of it. ``last_fired_at`` is the last *scheduled* fire
+    LakeSpace has no memory of it. ``last_fired_at`` is the last *scheduled* fire
     instant (not the last run's start), so a late tick still fires once per due
     occurrence rather than once per tick.
     """

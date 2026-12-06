@@ -1,7 +1,7 @@
-"""Nova parses one SQL dialect; a session must not switch the engine to another.
+"""LakeSpace parses one SQL dialect; a session must not switch the engine to another.
 
 ``SET sql_dialect = 'trino'`` makes StarRocks parse later statements with its
-Trino parser while Nova keeps classifying them with the pinned StarRocks
+Trino parser while LakeSpace keeps classifying them with the pinned StarRocks
 grammar, so effects, stage references and governance decoding could describe a
 different statement from the one the engine runs. The frontend refuses it.
 """

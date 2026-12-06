@@ -17,7 +17,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-#: Engine identifiers Nova accepts. Snapshot/database/table/repository names are
+#: Engine identifiers LakeSpace accepts. Snapshot/database/table/repository names are
 #: interpolated into DDL, so a path segment is validated too.
 NAME_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
 #: A snapshot's qualified name is ``<db>.<snapshot>``.

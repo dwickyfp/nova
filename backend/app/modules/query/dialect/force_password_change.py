@@ -1,6 +1,6 @@
-"""Parser for Nova's `ALTER USER … REQUIRE PASSWORD CHANGE` statement.
+"""Parser for LakeSpace's `ALTER USER … REQUIRE PASSWORD CHANGE` statement.
 
-StarRocks has no "must change password at next login" attribute, so Nova models
+StarRocks has no "must change password at next login" attribute, so LakeSpace models
 it as its own statement: it is **intercepted in Python**, records the flag in
 the preference metadata (PostgreSQL), and is **never sent to StarRocks**. The
 grammar mirrors StarRocks' own ``ALTER USER`` prefix so the statement reads
@@ -15,9 +15,9 @@ The inverse (clearing the flag) is also recognized, because a UI toggle needs it
 
     ALTER USER <name> REQUIRE PASSWORD CHANGE OFF;   -- or NONE
 
-Only the *flag* is Nova's; the password itself stays in StarRocks. A companion
+Only the *flag* is LakeSpace's; the password itself stays in StarRocks. A companion
 statement should set the password (`SET PASSWORD FOR … = PASSWORD('…')` or
-`CREATE USER … IDENTIFIED BY …`), which Nova passes through to the engine.
+`CREATE USER … IDENTIFIED BY …`), which LakeSpace passes through to the engine.
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ class ForcePasswordChangeStatement:
 
 
 def is_force_password_change(sql: str) -> bool:
-    """True when ``sql`` is a Nova password-change-requirement statement."""
+    """True when ``sql`` is a LakeSpace password-change-requirement statement."""
     return bool(_FORCE_CHANGE_PATTERN.match(sql))
 
 

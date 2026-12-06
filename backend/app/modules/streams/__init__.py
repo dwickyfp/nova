@@ -1,1 +1,1 @@
-"""Nova-owned change journals and independently consumed stream cursors."""
+"""LakeSpace-owned change journals and independently consumed stream cursors."""

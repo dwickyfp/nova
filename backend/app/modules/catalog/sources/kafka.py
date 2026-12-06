@@ -1,7 +1,7 @@
-"""A Kafka cluster as a Nova connection for Routine Load.
+"""A Kafka cluster as a LakeSpace connection for Routine Load.
 
 A Kafka connection never becomes a catalog: ``CREATE ROUTINE LOAD ... FROM
-KAFKA ("kafka_connection" = "<name>", ...)`` names it, and Nova supplies the
+KAFKA ("kafka_connection" = "<name>", ...)`` names it, and LakeSpace supplies the
 broker list and the security settings when the engine job is created
 (:mod:`app.modules.routine_load`). The endpoint is
 

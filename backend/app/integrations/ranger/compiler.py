@@ -1,4 +1,4 @@
-"""Compile Nova access-control objects into Ranger policy payloads."""
+"""Compile LakeSpace access-control objects into Ranger policy payloads."""
 
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ def compile_access_policy(
     return RangerPolicy(
         service=settings.RANGER_SERVICE_NAME,
         name=name,
-        description="Managed by Nova. Object authorization is enforced by Ranger.",
+        description="Managed by LakeSpace. Object authorization is enforced by Ranger.",
         resources=resources,
         policyItems=[
             RangerPolicyItem(
@@ -129,7 +129,7 @@ def compile_row_filter_policy(
     return RangerPolicy(
         service=settings.RANGER_SERVICE_NAME,
         name=managed_name("scope", role, catalog, database, table),
-        description="Managed by Nova. Missing scope attributes return no rows.",
+        description="Managed by LakeSpace. Missing scope attributes return no rows.",
         policyType=POLICY_TYPE_ROWFILTER,
         resources=table_resources(catalog, database, table),
         rowFilterPolicyItems=[
@@ -161,7 +161,7 @@ def compile_mask_policy(
     return RangerPolicy(
         service=settings.RANGER_SERVICE_NAME,
         name=managed_name("mask", role, catalog, database, table, column),
-        description="Managed by Nova. Column masking is enforced by Ranger.",
+        description="Managed by LakeSpace. Column masking is enforced by Ranger.",
         policyType=POLICY_TYPE_DATAMASK,
         resources=table_resources(catalog, database, table, column),
         dataMaskPolicyItems=[
@@ -193,7 +193,7 @@ def compile_reflection_policy(catalog: str = "default_catalog") -> RangerPolicy:
     policy = compile_bi_metadata_policy(roles=["ACCOUNTADMIN"], catalog=catalog)
     item = policy.policy_items[0].model_copy(update={"groups": ["public"]})
     return policy.model_copy(update={
-        "description": "Managed by Nova. Table reflection for every user; rows follow each "
+        "description": "Managed by LakeSpace. Table reflection for every user; rows follow each "
                        "person's own object policies.",
         "policy_items": [item],
     })
@@ -211,7 +211,7 @@ def compile_bi_metadata_policy(
     return RangerPolicy(
         service=settings.RANGER_SERVICE_NAME,
         name=managed_name("bi", "metadata", catalog),
-        description="Managed by Nova. Table reflection for the listed roles.",
+        description="Managed by LakeSpace. Table reflection for the listed roles.",
         resources={
             "catalog": RangerPolicyResource(values=[catalog]),
             "database": RangerPolicyResource(values=["information_schema"]),

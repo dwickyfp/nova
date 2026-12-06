@@ -938,9 +938,9 @@ class MigrationService:
 
         rows_imported = 0
         if not export_error:
-            # 2. Import on the target, as the caller. Nova refuses FILES() reads
+            # 2. Import on the target, as the caller. LakeSpace refuses FILES() reads
             # in SQL; this run's own transfer folder, read with exactly the
-            # properties Nova injected, is the one exception.
+            # properties LakeSpace injected, is the one exception.
             with internal_file_read(
                 plan.stage_path,
                 root=stage_root,
@@ -1154,12 +1154,12 @@ class MigrationService:
 
     @staticmethod
     def _filter_sensitive(detail: str | None) -> str | None:
-        """Apply the Nova-side sensitive-property filter to an engine DDL.
+        """Apply the LakeSpace-side sensitive-property filter to an engine DDL.
 
         This is the Ruling 3 hardening: ``SHOW CREATE MATERIALIZED VIEW`` has no
         ``hidePassword`` equivalent, so a future or custom MV property that
         holds a secret would be emitted verbatim. Reusing
-        ``redact_sql_credentials`` means there is one redaction rule in Nova, not
+        ``redact_sql_credentials`` means there is one redaction rule in LakeSpace, not
         two. Fails closed: a statement the redactor refuses is replaced by a
         placeholder rather than returned raw.
         """

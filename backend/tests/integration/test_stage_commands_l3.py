@@ -1,4 +1,4 @@
-"""Run Nova stage command lowering against StarRocks 4.1 and test storage."""
+"""Run LakeSpace stage command lowering against StarRocks 4.1 and test storage."""
 
 from __future__ import annotations
 

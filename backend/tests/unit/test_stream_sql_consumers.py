@@ -1,6 +1,6 @@
 """Stream SQL through both consumers (API and MySQL proxy).
 
-Stream statements are Nova's: they reach the Streams service, never the engine
+Stream statements are LakeSpace's: they reach the Streams service, never the engine
 as written, and the audit records the caller's statement. A stream function
 reaches the engine only as the TRUE/FALSE it evaluated to.
 """

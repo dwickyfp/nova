@@ -13,7 +13,7 @@ Design constraints (roadmap #7, ``docs/21-backup-recovery.md``):
   never accepted on a request or returned in a response, log, or
   ``NOVA_SYSTEM`` row.
 - **Engine surface only.** Snapshot and recycle-bin listings are read with
-  ``SHOW BACKUP`` / ``SHOW CATALOG RECYCLE BIN``; Nova stores no snapshot
+  ``SHOW BACKUP`` / ``SHOW CATALOG RECYCLE BIN``; LakeSpace stores no snapshot
   inventory of its own.
 """
 
@@ -290,11 +290,11 @@ class BackupService:
         ``information_schema.recyclebin_catalogs`` is the StarRocks 4.1.4
         surface (``SHOW CATALOG RECYCLE BIN`` is another engine's syntax), but
         the engine answers it only for ``root`` ("operation can be executed only
-        by root user", verified 2026-11-12). Nova never runs a caller's request
-        as root, so no Nova user can list it. Recovery by exact name still works.
+        by root user", verified 2026-11-12). LakeSpace never runs a caller's request
+        as root, so no LakeSpace user can list it. Recovery by exact name still works.
         """
         raise BackupUnsupported(
-            "Nova cannot list dropped objects: the database engine shows that list "
+            "LakeSpace cannot list dropped objects: the database engine shows that list "
             "only to its own administrator account. Recover a dropped table or "
             "database by its exact name."
         )
@@ -312,7 +312,7 @@ class BackupService:
         name = _safe_ident(body.name, "object name")
         if body.new_name:
             raise BackupUnsupported(
-                "This Nova engine version cannot rename while recovering. "
+                "This LakeSpace engine version cannot rename while recovering. "
                 "Recover the object first, then rename it."
             )
         if body.object_type == "database":

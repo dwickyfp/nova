@@ -76,6 +76,7 @@ of W5.
 | R15 | Migration rehearsal | Lane A | Offline: `lakespace-migrate` `tests/it/rehearsal.rs` in CI (#507). On a copy: the full runbook on an export of production into a scratch catalog, with every table `VERIFIED` or decided. Record the Dataviz pending count, affected owners and review times to size step 8 | Offline rehearsal in review. The copy rehearsal has not been run |
 | R16 | VARIANT write path for migrated `JSON` columns | Lane B (NSQL-TYPE-009), then Lane A (`lakespace-migrate` load and verify of VARIANT) | The gateway creates and writes VARIANT columns. `lakespace-migrate` loads and verifies a `JSON` export as VARIANT, with tests, and drops the `variant_write_pending` hold | Built. Owner decision 2026-12-05: `JSON` maps to `VARIANT`. The gateway writes VARIANT (#522); `lakespace-migrate` maps `JSON` exactly (info `json_as_variant`), loads each document as a variant and verifies row count and content digest, refusing a document that does not convert exactly as `inexact_value`. The offline rehearsal moves a `JSON` table end to end. The `variant_write_pending` hold is gone |
 | R17 | Stage credential vendor in production | Owner (deployment), Lane A (gateway) | The owner creates one object storage user for the gateway whose policy allows only the lake root's `_stages/` folder: get, put, delete and multipart upload on `<lake_root>/_stages/*`, and listing with that prefix. Its secret goes in a file with mode 600 next to the deployment file, and the gateway's `stage_vendor` names it with `secret_key: {"file": ...}`. The secret is never written in the configuration or in Git. Smoke: `LIST @stage` as a role with `READ`, and a role without it gets `LAKESPACE_OBJECT_NOT_FOUND` | Gateway side on the stage credential vending PR, tested on the catalog stack (MinIO STS). Production user and secret not created |
+| R18 | Move PostgreSQL and Snowflake federation to native gateway readers before removing the StarRocks JDBC catalogs | Lane B (PostgreSQL), deployment owner (source accounts and rehearsal) | On the copy, compare reads for each deployed foreign catalog under the same roles. Verify connection and linked database grants, refused writes, and verified TLS with a read-only source account. | Open. PostgreSQL is the first reader (NSQL-DDL-020). Snowflake needs a separate implementation and rehearsal. |
 | Session self-revocation | Authenticated gateway control call for the LakeSpace Profile page (frame 62b) | Gateway and Profile owners, after the current R11 PRs | As the signed-in principal, end all other MySQL proxy (4406) and Flight SQL sessions for that principal, cancel their in-flight queries, preserve the calling session and audit the action. Verify other principals’ sessions remain usable. | Planned. Profile can currently end Console sessions. After W5 it will also call the gateway. |
 
 At W5, enable `DROP CURRENT GRANTS` on ownership transfer once the live
@@ -553,3 +554,25 @@ Keep the validation file and its SHA-256. Publish through
 `python -m app.core.metadata_cutover publish-epoch` with that file, its
 digest, the operator and release. Run `verify-published` above and retain its
 output before proceeding. [Exporter](../../../backend/app/core/metadata_export.py) · [Importer](../../../backend/app/core/metadata_importer.py) · [Epoch publication](../../../backend/app/core/metadata_cutover.py)
+
+### PostgreSQL reader credential boundary
+
+Configure the gateway's `postgres_reader` with the private HTTPS `broker_url`,
+`broker_ca`, `source_ca`, deployment `tenant`, `signing_key_id` and a file
+reference for the Ed25519 `signing_key` (base64 seed). Configure the matching
+public key under that ID in the control plane's `LAKESPACE_GATEWAY_CALLBACK_KEYS`
+and the same `LAKESPACE_TENANT`. Use a dedicated gateway signing key. Keep the
+Fernet key in the control plane. Keep the broker route on the private network.
+
+Each table binding checks the active role before requesting the source
+credential. The signed request expires after 15 seconds and carries the
+session, connection identity, endpoint revision and source address. The broker
+consumes the nonce, verifies the saved binding and audits the outcome.
+The gateway verifies the certificates of both endpoints, bounds the broker
+call to ten seconds and source login to five seconds, and keeps no password cache.
+It wipes its credential buffer after configuring the login and drops the
+driver configuration after connection establishment. The TLS and HTTP libraries
+manage their own transport buffers. `tokio-postgres` 0.7.18 and
+`postgres-protocol` 0.6.12 make internal password copies and expose no API to
+erase them. Revisit this boundary when upstream offers a zeroizing API and
+verify the driver-owned copies are cleared on both success and failure.

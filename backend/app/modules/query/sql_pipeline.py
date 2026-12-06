@@ -1,6 +1,6 @@
 """Shared preparation of user-supplied SQL before it reaches StarRocks.
 
-Every path where a user hands Nova a SQL statement that Nova then executes must
+Every path where a user hands LakeSpace a SQL statement that LakeSpace then executes must
 perform the same four steps, in the same order:
 
 1. **Guard** — reject the statements the SQL guard blocks, and require explicit

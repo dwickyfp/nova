@@ -1,13 +1,13 @@
-"""Catalog connectors: how Nova alters and drops each engine catalog type.
+"""Catalog connectors: how LakeSpace alters and drops each engine catalog type.
 
 A connector turns a credential-free request into the engine statement for one
-catalog type. Nova creates catalogs only from a registered connection
+catalog type. LakeSpace creates catalogs only from a registered connection
 (:mod:`.sources` builds that statement); a connector here covers the changes
 every catalog type still accepts afterwards:
 
 * the native internal catalog, which is synced but never changed;
 * foreign catalogs (one per registered source type, plus ``mysql`` and raw
-  ``jdbc`` catalogs made before or outside Nova), altered only in their pool
+  ``jdbc`` catalogs made before or outside LakeSpace), altered only in their pool
   and cache properties;
 * Iceberg and Hive catalogs made in raw SQL before sources replaced them,
   which can still be altered and dropped (an Iceberg catalog built from an
@@ -133,7 +133,7 @@ _CONNECTORS: dict[str, CatalogConnector] = {c.catalog_type: c for c in _ALL}
 def connector_for(catalog_type: str, *, connection_backed: bool = False) -> CatalogConnector:
     """The connector for an engine or stored catalog type (case-insensitive).
 
-    ``connection_backed``: the catalog was built from a Nova connection, so
+    ``connection_backed``: the catalog was built from a LakeSpace connection, so
     its address, storage and identity come from that connection and only the
     source's own properties can be altered.
     """

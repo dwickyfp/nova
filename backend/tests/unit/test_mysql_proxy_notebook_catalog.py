@@ -1,6 +1,6 @@
-"""DuckDB's catalog queries on a notebook connection follow Nova's catalog rule.
+"""DuckDB's catalog queries on a notebook connection follow LakeSpace's catalog rule.
 
-The scanner reads ``information_schema`` before any Nova query. A role Ranger
+The scanner reads ``information_schema`` before any LakeSpace query. A role Ranger
 refuses ``information_schema`` must still see the databases ``SHOW DATABASES``
 gives it, and the columns ``SHOW FULL COLUMNS`` lets it describe — no more.
 """

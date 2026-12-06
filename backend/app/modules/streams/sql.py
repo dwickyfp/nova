@@ -1,6 +1,6 @@
 """Where Streams meet SQL execution (called from ``FeatureAdapters.execute_engine``).
 
-For each native statement Nova is about to send to the engine:
+For each native statement LakeSpace is about to send to the engine:
 
 * a write (INSERT / UPDATE / DELETE / MERGE / TRUNCATE) to a table that has
   Streams goes to the capture coordinator; other changes to such a table
@@ -375,7 +375,7 @@ class StreamSql:
     async def _refuse_shadowed(streams: list[tuple[StreamName, Any]]) -> None:
         """Refuse a name that is both a Stream and an engine table or view.
 
-        Nova refuses to create such a table, but one made outside Nova (a
+        LakeSpace refuses to create such a table, but one made outside LakeSpace (a
         direct engine login, a native task) can still appear. Neither reading
         the table nor the Stream is safe to choose silently: picking the
         Stream could consume it from an ``INSERT … SELECT`` meant for the
@@ -470,7 +470,7 @@ class StreamSql:
         if any(item.LABEL() for item in node.insertLabelOrColumnAliases()):
             raise StreamError(
                 "STREAM_TARGET_ATOMICITY_UNSUPPORTED",
-                "A consuming INSERT takes Nova's label; remove WITH LABEL",
+                "A consuming INSERT takes LakeSpace's label; remove WITH LABEL",
             )
         anchor = node.partitionNames() or node.qualifiedName()
         return anchor.stop.stop + 1

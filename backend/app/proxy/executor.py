@@ -102,15 +102,15 @@ from app.sql_frontend.session_functions import CORRELATION_SESSION
 
 logger = logging.getLogger(__name__)
 
-#: Nova task statements. Tasks live in Nova's control metadata, which this
-#: process's least-privilege login cannot change; they are managed from Nova.
+#: LakeSpace task statements. Tasks live in LakeSpace's control metadata, which this
+#: process's least-privilege login cannot change; they are managed from LakeSpace.
 _TASK_STATEMENT = re.compile(
     r"^\s*(?:CREATE\s+(?:OR\s+REPLACE\s+)?TASK|ALTER\s+TASK|DROP\s+TASK|EXECUTE\s+TASK"
     r"|DESC(?:RIBE)?\s+TASK|SHOW\s+TASKS)\b",
     re.IGNORECASE,
 )
 TASKS_ELSEWHERE = (
-    "Tasks are managed in Nova, from the SQL worksheet or the Tasks page; a MySQL "
+    "Tasks are managed in LakeSpace, from the SQL worksheet or the Tasks page; a MySQL "
     "client cannot create, change, run or list them"
 )
 
@@ -209,7 +209,7 @@ _BLOB_TYPES = frozenset({TYPE_TINY_BLOB, TYPE_MEDIUM_BLOB, TYPE_LONG_BLOB, TYPE_
 def _column_definition(
     name: str, sample_values: list, native_description: str | None = None
 ) -> ColumnDefinition:
-    """Preserve engine type metadata, inferring types for Nova-generated results.
+    """Preserve engine type metadata, inferring types for LakeSpace-generated results.
 
     The type code is **not** cosmetic, which an earlier revision of this
     docstring got wrong. Clients dispatch on it: ``pymysql``'s converters map a
@@ -446,7 +446,7 @@ class CollectingSink:
 
 
 class ProxyQueryExecutor:
-    """Executes client SQL through the Nova query pipeline."""
+    """Executes client SQL through the LakeSpace query pipeline."""
 
     def __init__(self, session: SessionState) -> None:
         self._session = session
@@ -602,8 +602,8 @@ class ProxyQueryExecutor:
             if self._session.role_locked:
                 part = WireResult(
                     error=(
-                        "The active role of a notebook or task connection follows the Nova "
-                        "session; switch roles in Nova"
+                        "The active role of a notebook or task connection follows the LakeSpace "
+                        "session; switch roles in LakeSpace"
                     ),
                     error_code=1235,
                 )
@@ -724,13 +724,13 @@ class ProxyQueryExecutor:
         """What the proxy answers itself on a notebook connection, or ``None``.
 
         DuckDB opens a transaction around every write. StarRocks explicit
-        transactions refuse DDL and Nova's MERGE, so the proxy answers the
+        transactions refuse DDL and LakeSpace's MERGE, so the proxy answers the
         scanner's ``START TRANSACTION``/``COMMIT``/``ROLLBACK`` and each
         statement commits as it runs (a ``ROLLBACK`` undoes nothing).
 
         StarRocks cannot write to a JDBC catalog (Postgres, Snowflake), so a
         write sent through such a catalog's attach is refused with where writes
-        go instead: the notebook's write-back calls, which Nova governs.
+        go instead: the notebook's write-back calls, which LakeSpace governs.
         """
         if transaction_control(statement) is not None:
             return WireResult()

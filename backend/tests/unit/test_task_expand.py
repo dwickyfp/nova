@@ -506,7 +506,7 @@ class TestExecuteTask:
             database="sales",
             validated_frontend=ExecuteTaskPayload(0, "extract", "sales", "etl"),
         )
-        assert "Nova sign-in" in (proxy.error or "")
+        assert "Nova sign-in" in (proxy.error or "")  # rebrand-r3f: keep (R3a message)
         graph_repo.create_graph_run.assert_not_awaited()
 
     def test_script_and_python_tasks_follow_the_owner_role(self):
@@ -992,7 +992,7 @@ class TestPythonRunner:
 
     async def test_nova_unreachable(self, py_env):
         py_env.sandbox.nova_attached = False
-        with pytest.raises(NodeExecutionError, match="could not reach Nova data"):
+        with pytest.raises(NodeExecutionError, match="could not reach LakeSpace data"):
             await python_task.run_python_task(
                 _py_task("print x"), _manual(py_env), "alice", _Executor(), provider=py_env.sandbox
             )

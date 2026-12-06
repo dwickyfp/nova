@@ -1,4 +1,4 @@
-"""MySQL wire-protocol codec — packet framing and the packets Nova emits.
+"""MySQL wire-protocol codec — packet framing and the packets LakeSpace emits.
 
 This module is deliberately engine-free and socket-free: every function takes
 and returns ``bytes``. That is what lets the proxy's protocol layer be tested
@@ -10,7 +10,7 @@ Scope is exactly the subset the proxy needs:
 * framing (3-byte length + sequence id),
 * the server handshake and the ``mysql_native_password`` auth exchange,
 * OK / ERR / EOF / resultset responses,
-* the client command packets Nova must understand (handshake response,
+* the client command packets LakeSpace must understand (handshake response,
   ``COM_QUERY``, ``COM_INIT_DB``, ``COM_QUIT``, ``COM_PING``).
 
 Capability negotiation is a first-class concern here rather than a constant:
@@ -56,7 +56,7 @@ CLIENT_CONNECT_ATTRS = 1 << 20
 CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA = 1 << 21
 CLIENT_DEPRECATE_EOF = 1 << 24
 
-#: What Nova advertises in its handshake.
+#: What LakeSpace advertises in its handshake.
 #:
 #: Every bit here is a claim the proxy actually honours, and the set mirrors
 #: what StarRocks itself advertises (measured: ``0x38820c``) rather than what is
@@ -89,7 +89,7 @@ SERVER_CAPABILITIES = (
     | CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA
 )
 
-SERVER_VERSION = "8.0.33-Nova"
+SERVER_VERSION = "8.0.33-LakeSpace"
 
 #: Charset id 45 = utf8mb4_general_ci.
 CHARSET_UTF8MB4 = 45
@@ -364,7 +364,7 @@ def generate_scramble() -> bytes:
 def scramble_native_password(password: bytes | str, scramble: bytes) -> bytes:
     """``SHA1(pwd) XOR SHA1(scramble + SHA1(SHA1(pwd)))``.
 
-    Nova verifies credentials against StarRocks via ``verify_credentials``, so
+    LakeSpace verifies credentials against StarRocks via ``verify_credentials``, so
     this function exists to *complete* the handshake, not to authenticate by
     itself: the client computes it from its password, the proxy computes it
     from the password it just proved against StarRocks, and the comparison of

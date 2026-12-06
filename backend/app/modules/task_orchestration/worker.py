@@ -445,7 +445,7 @@ class GraphRunWorker:
             return True
         owner = task.get("created_by") or ""
         if task.get("when_ast"):
-            # A WHEN over streams is Nova's to evaluate, as the run's identity.
+            # A WHEN over streams is LakeSpace's to evaluate, as the run's identity.
             try:
                 allowed = await _stream_when_allows(task, owner)
             except Exception as exc:  # noqa: BLE001 - an error is a failure, not a skip
@@ -597,7 +597,7 @@ class GraphRunWorker:
         owner: str,
         handler: str,
     ) -> None:
-        """Run a SQL script or Python node; Nova executes it, not a native task."""
+        """Run a SQL script or Python node; LakeSpace executes it, not a native task."""
         spec = TaskSpec(
             name=task["name"],
             body="",

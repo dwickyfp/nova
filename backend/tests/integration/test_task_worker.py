@@ -6,7 +6,7 @@ proves the acceptance criteria that only a real engine can:
 * **Delegate-first RBAC** (criterion 2): a restricted user's task whose body
   touches a forbidden table fails with the engine's privilege error; the same
   body succeeds for a user holding the grant. The engine already enforces this;
-  the test proves Nova does not bypass it.
+  the test proves LakeSpace does not bypass it.
 * **A DAG ``A -> B -> [C, D]`` runs to completion** (criterion 3) with the join
   waiting for all parents.
 * **Failure / ``WHEN`` semantics** (criterion 4) and **suspend** (criterion 5).
@@ -290,7 +290,7 @@ async def _drive(run_id: str, graph_id: str) -> GraphState | None:
 
 
 class TestDelegateFirstRbac:
-    """Criterion 2: the engine's RBAC is the enforcement, and Nova does not skip it."""
+    """Criterion 2: the engine's RBAC is the enforcement, and LakeSpace does not skip it."""
 
     async def test_restricted_owner_fails_on_a_forbidden_table(
         self, worker_infra, cleanup_runs, task_definitions
@@ -316,7 +316,7 @@ class TestDelegateFirstRbac:
         # The proof is that the engine itself refused the body at submit time,
         # on the owner's connection: the recorded error is StarRocks' own
         # privilege-denial surface (error 5203 / "Access denied ... INSERT
-        # privilege(s) on TABLE secret"), not a Nova-side error and not the
+        # privilege(s) on TABLE secret"), not a LakeSpace-side error and not the
         # engine executor's internal failure. Nothing else counts as
         # delegate-first RBAC enforcement.
         message = node["error_message"] or ""

@@ -1,9 +1,9 @@
-"""Nova's access-control configuration in PostgreSQL.
+"""LakeSpace's access-control configuration in PostgreSQL.
 
 The prepared replacement for the ``NOVA_SYSTEM`` paths of
 :class:`AccessControlService` (role projections, managed policy state, data
 scope assignments) and of ``business_policy.py``, switched in at the
-all-domain cutover. These rows record what Nova asked Ranger and StarRocks to
+all-domain cutover. These rows record what LakeSpace asked Ranger and StarRocks to
 do and how far that got. They are never an authorization source: Ranger and
 the patched FE decide every user-data read.
 

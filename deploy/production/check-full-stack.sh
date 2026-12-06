@@ -67,9 +67,8 @@ with client.open_session(sign_assertion(key, principal="compose_check", role="ch
     try:
         list(session.query("SELECT AI_COMPLETE('startup check')").batches)
     except GatewayFailure as error:
-        # The gateway passes the app's reason through (AI_COMPLETE is not
-        # set up: The AI function has no model configured).
-        if "AI_COMPLETE is not set up" not in str(error) or "no model configured" not in str(error):
+        # The gateway names the function and repeats the app's refusal.
+        if "AI_COMPLETE is not set up: The AI function has no model configured" not in str(error):
             raise
     else:
         raise AssertionError("empty registry unexpectedly returned a model response")
