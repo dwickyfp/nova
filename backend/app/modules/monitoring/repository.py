@@ -110,6 +110,23 @@ class MonitoringRepository:
             )
             return list(await cursor.fetchall())
 
+    async def ai_function_batches(
+        self, actor: SecurityContext, start: datetime, end: datetime, *, limit: int,
+    ) -> list[dict]:
+        """The LakeSpace gateway's AI function batches (``AI_FUNCTION`` audit
+        events, one per batch with the calling statement's query ID), still
+        subject to the audit log's RLS."""
+        async with metadata_transaction(actor, read_only=True) as scope:
+            cursor = await scope.connection.execute(
+                "SELECT log_id,event_time,user_name,object_name,status,duration_ms,"
+                "engine_query_ids->>0 AS query_id "
+                "FROM nova_meta.audit_log WHERE event_type='AI_FUNCTION' "
+                "AND event_time>=%s AND event_time<%s "
+                "ORDER BY event_time DESC,log_id DESC LIMIT %s",
+                (start, end, limit),
+            )
+            return list(await cursor.fetchall())
+
     # ── Query History (audit events where event_type='query') ────────
     #
     # Audit reads run in the caller's metadata transaction. Row-level security
@@ -407,7 +424,8 @@ class MonitoringRepository:
             rows = await reader.events(
                 selection,
                 ("log_id", "query_id", "event_time", "user_name", "database_name",
-                 "sql_text", "duration_ms", "rows_affected", "status", "error_message"),
+                 "sql_text", "duration_ms", "rows_affected", "status", "error_message",
+                 "engine_query_ids"),
                 limit=limit, offset=offset,
             )
         items = [
@@ -422,6 +440,8 @@ class MonitoringRepository:
                 "rows_affected": row["rows_affected"] or 0,
                 "status": row["status"] or "",
                 "error_message": row["error_message"],
+                # The engine statements the event ran, for their CPU time.
+                "engine_query_ids": list(row.get("engine_query_ids") or ()),
             }
             for row in rows
         ]

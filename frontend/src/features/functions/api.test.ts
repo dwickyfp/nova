@@ -81,6 +81,12 @@ describe('functions API calls', () => {
 
     expect(requestedUrl()).toBe('/api/v1/functions/udf/db%20name/fn%2Fx')
   })
+
+  it('names the schema of a LakeSpace function it deletes', async () => {
+    await deleteUDF({ database: 'sales', name: 'net_price', schema_name: 'fiscal' })
+
+    expect(requestedUrl()).toBe('/api/v1/functions/udf/sales/net_price?schema=fiscal')
+  })
 })
 
 describe('functions response shapes', () => {

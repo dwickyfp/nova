@@ -40,3 +40,13 @@ class PlanEffects:
 
     def includes(self, other: "PlanEffects") -> bool:
         return all(not getattr(other, f.name) or getattr(self, f.name) for f in fields(self))
+
+
+def confirmation_policy(effects: PlanEffects) -> bool:
+    """Whether a statement with ``effects`` runs only after the person confirms it."""
+    return (
+        effects.deletes_rows
+        or effects.updates_rows
+        or effects.drops_objects
+        or effects.exports_data
+    )

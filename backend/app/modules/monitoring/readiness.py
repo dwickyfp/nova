@@ -367,7 +367,9 @@ def assess_security(data: AuditInput) -> list[Finding]:
     ]
 
 
-def external_gate_findings(metrics_ready: bool = True) -> list[Finding]:
+def external_gate_findings(
+    metrics_ready: bool = True, engine: str = "StarRocks",
+) -> list[Finding]:
     """Gates LakeSpace cannot prove from inside the engine.
 
     Always emitted as ``REVIEW``. The lab's acceptance run makes the same
@@ -375,7 +377,7 @@ def external_gate_findings(metrics_ready: bool = True) -> list[Finding]:
     real production prerequisites are unverified.
     """
     prefix = (
-        "StarRocks metrics are readable, but "
+        f"{engine} metrics are readable, but "
         if metrics_ready
         else "Metrics were not fully verified; "
     )
@@ -464,4 +466,74 @@ def build_report(data: AuditInput) -> dict[str, Any]:
         },
         "findings": [f.as_dict() for f in findings],
         **summary,
+    }
+
+
+@dataclass
+class GatewayAuditInput:
+    """What the readiness audit observes of the LakeSpace gateway, as the caller.
+
+    ``serving`` is the gateway's ``Ready`` action. ``metrics_readable`` is
+    whether the caller's own session read the gateway's metrics, which only
+    ``ACCOUNTADMIN`` may; ``None`` when the gateway was not serving.
+    """
+
+    serving: bool
+    metrics_readable: bool | None = None
+
+
+def build_gateway_report(data: GatewayAuditInput) -> dict[str, Any]:
+    """The readiness report on the LakeSpace engine.
+
+    The gateway has no frontend/backend membership, root account or StarRocks
+    repositories to read, so those checks are not emitted. What it can prove
+    is that the gateway serves and that its metrics are readable; the single
+    gateway on one host, off-host recovery and the external gates stay
+    ``REVIEW``.
+    """
+    findings = [
+        Finding(
+            "membership",
+            "Gateway serving",
+            "PASS" if data.serving else "BLOCKED",
+            "The LakeSpace gateway answers its readiness check."
+            if data.serving
+            else "The LakeSpace gateway does not answer its readiness check.",
+        ),
+        Finding(
+            "membership",
+            "Gateway replicas",
+            "REVIEW",
+            "This release runs one gateway on one host; cross-host high "
+            "availability is not established.",
+        ),
+    ]
+    if data.metrics_readable is not None:
+        findings.append(Finding(
+            "monitoring",
+            "Gateway metrics",
+            "PASS" if data.metrics_readable else "REVIEW",
+            "The gateway's metrics are readable."
+            if data.metrics_readable
+            else "The gateway's metrics could not be read; only ACCOUNTADMIN may read them.",
+        ))
+    findings.append(Finding(
+        "backup",
+        "Off-host recovery",
+        "REVIEW",
+        "Recovery of the catalog and the table storage from an off-host copy "
+        "must be proven with a restore drill.",
+    ))
+    findings += external_gate_findings(
+        metrics_ready=bool(data.metrics_readable), engine="LakeSpace",
+    )
+    return {
+        "metadata": {
+            "cluster_id": None,
+            "version": None,
+            "generated_at": datetime.now(UTC).isoformat(),
+            "engine_reachable": data.serving,
+        },
+        "findings": [f.as_dict() for f in findings],
+        **summarize(findings),
     }

@@ -56,6 +56,11 @@ three dots on the tab) has **Rename**, **Download SQL**, and **Close**.
   where unqualified table names are looked up. Each tab remembers its own
   database.
 - Running `USE <database>` in a tab changes that tab's database too.
+- On the LakeSpace engine, the **Schemas** picker and the **Tables** and
+  **Views** under each schema show only what your active role may read. A
+  table's card lists the columns a query returns under your role, so a masked
+  column is shown as your role sees it. Stages and tasks are not listed under
+  a schema there; run `SHOW STAGES` or `SHOW TASKS` instead.
 
 ```sql
 USE DOCS_QA_SQL;
@@ -387,6 +392,7 @@ and permissions.
 | --- | --- |
 | `Access denied; you need (at least one of) the SELECT privilege(s) ...` | Your active role may not read that table or column. Switch role or ask for access. |
 | `Unknown table 'DB.name'` | The table does not exist in the selected database, or the name is misspelled. |
+| `an object the statement names does not exist or the active role may not use it` | On the LakeSpace engine: a table or other object in the statement is missing, misspelled, or your active role may not use it. LakeSpace gives the same message for each, so it never reveals an object your role cannot see. Nothing ran. Check the name, or switch role or ask for access. |
 | `Invalid SQL: 1:13 Unexpected or missing SQL token ...` | A syntax error. The numbers are the line and column. In a script, nothing runs until every statement is valid. |
 | `The run ended with a transaction still open, so Nova rolled it back ...` | Add `COMMIT` (or `ROLLBACK`) at the end of the same run. |
 | `The remembered setting <name> could not be applied again and was cleared.` | A setting kept from an earlier run is no longer accepted by the engine. Set it again if you still need it. |
@@ -402,3 +408,7 @@ and permissions.
   server-wide setting and this worksheet's session together`.
 - `USE ROLE` and `SET ROLE` must run on their own, as described above. A role
   switch clears the settings and variables kept by your SQL files.
+
+On the native engine, a worksheet checks the whole script before running its first statement. Confirm a destructive change or a stage export before submitting it. If the worksheet refuses a command, its message identifies the command. Run a role switch on its own. Changing the active role takes effect on the next worksheet request.
+
+In a native worksheet, connection commands such as `SHOW CONNECTIONS` use the account’s native connection catalog. Manage existing catalog imports through their catalog interface until migration.

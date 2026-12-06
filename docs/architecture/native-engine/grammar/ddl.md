@@ -40,7 +40,7 @@ undrop_stmt  ::= UNDROP kind object_name [ RENAME TO object_name ]           -- 
 -- its RETENTION window. The target name must be free.
 
 kind ::= DATABASE | SCHEMA | TABLE | VIEW | DYNAMIC TABLE | STREAM | TASK
-       | STAGE | PIPE | CONNECTION | ROLE | USER | MODEL | SEMANTIC VIEW
+       | STAGE | FUNCTION | PIPE | CONNECTION | ROLE | USER | MODEL | SEMANTIC VIEW
        | ROW ACCESS POLICY | MASKING POLICY | TAG | SECURE VIEW
 ```
 
@@ -307,12 +307,12 @@ Implemented now (NSQL-DDL-021):
   privileges. A linked database is read-only. Drop the link before dropping
   its connection. Ownership transfer with `GRANT OWNERSHIP` remains open.
 
-## 6. Model `[v1.x]` and semantic view `[P2]`
+## 6. Model `[v1]` and semantic view `[P2]`
 
 ```ebnf
 create_model ::= CREATE [ OR REPLACE ] MODEL [ IF NOT EXISTS ] object_name
                  property+ AS query
--- properties: TYPE = FORECAST | CLASSIFICATION | REGRESSION | ANOMALY
+-- properties: TYPE = FORECAST | CLASSIFICATION | REGRESSION | ANOMALY | CLUSTERING
 --             TARGET = column_name, TIMESTAMP_COLUMN = column_name,
 --             SERIES = ( list(column_name) ), OPTIONS = ( property+ ), COMMENT
 
@@ -327,8 +327,19 @@ sv_relationship ::= identifier '(' list(column_name) ')' REFERENCES identifier
 sv_item         ::= identifier '.' identifier AS expr [ COMMENT '=' string_literal ]
 ```
 
+The LakeSpace app trains a model: its statement path reads the statement
+analysis's `model` detail, asks `AuthorizeCreateModel` (`CREATE MODEL` on the
+current schema) and runs the query as the caller. The model name has one
+part, `SERIES` names one column, and `OPTIONS` takes `ALGORITHM`, `FEATURES`,
+`HYPERPARAMETERS`, `TEST_SIZE`, `HORIZON`, `FREQUENCY` and `MODE`; the app
+refuses anything else, `COMMENT` included. A plain `CREATE MODEL` refuses an
+existing model, `OR REPLACE` trains a new version and `IF NOT EXISTS` keeps
+it. A Flight SQL or ADBC client is refused with a hint to a worksheet or the
+MySQL connection.
+
 Models are queried with `TABLE(FORECAST(MODEL => m, HORIZON => 14))` and
-semantic views with `SEMANTIC_VIEW(...)` ([query.md](query.md)).
+`TABLE(PREDICT(MODEL => m, INPUT => (query)))` ([query.md §2.6](query.md)),
+and semantic views with `SEMANTIC_VIEW(...)` ([query.md](query.md)).
 
 ## 7. Discovery: SHOW and DESCRIBE `[v1]`
 
@@ -373,9 +384,10 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   a table in it, as `SHOW` lists it. Kinds without objects yet are
   `LAKESPACE_FEATURE_UNSUPPORTED`.
 - Implemented now (NSQL-SHOW-001): `SHOW DATABASES | SCHEMAS | TABLES |
-  VIEWS | COLUMNS | STREAMS | TASKS | TASK RUNS | DYNAMIC TABLES` and the
-  `information_schema` views `databases`, `schemata`, `tables`, `views`,
-  `columns`, `streams`, `tasks`, `task_runs` and `dynamic_tables`, with the same rows
+  VIEWS | COLUMNS | STREAMS | TASKS | TASK RUNS | LOADS | DYNAMIC TABLES`
+  and the `information_schema` views `databases`, `schemata`, `tables`,
+  `views`, `columns`, `streams`, `tasks`, `task_runs`, `loads` and
+  `dynamic_tables`, with the same rows
   and columns. `SHOW QUERIES` and `SHOW TABLE HEALTH` are inspectors
   without a view. The other kinds are `LAKESPACE_FEATURE_UNSUPPORTED` until
   their objects exist.
@@ -392,7 +404,9 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   (the most memory the query held at once) and `cpu_time_ms` (the
   milliseconds its operators spent computing, summed over operators and
   partitions; `NULL` for a record written before it was counted,
-  NSQL-SHOW-009); never a statement's text. The
+  NSQL-SHOW-009) and `rows_produced` (the rows the statement returned;
+  `NULL` for a record written before they were counted, NSQL-SHOW-010);
+  never a statement's text. The
   counts are final once a query ended and so far while it runs on the
   gateway instance asked (its progress, for example "2 of about 5 rows
   scanned"); they are `NULL` for a statement without rows and for a

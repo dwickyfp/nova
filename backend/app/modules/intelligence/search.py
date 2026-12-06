@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import json
 import logging
@@ -24,8 +23,9 @@ from app.core.metadata_db import (
     MetadataReadOnlyMaintenance,
 )
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.agents.semantic.expressions import quote_identifier, quote_source
+from app.modules.agents.semantic.expressions import quote_source
 from app.modules.ai_ml.embeddings import ResolvedEmbeddingModel, embedding_service
+from app.modules.intelligence import gateway_store
 from app.modules.intelligence.access import can_manage
 from app.modules.intelligence.entities import entity_registry
 from app.modules.intelligence.metadata_repository import (
@@ -34,7 +34,12 @@ from app.modules.intelligence.metadata_repository import (
     user_actor,
 )
 from app.modules.intelligence.retrieval import SearchCandidate, evaluate_relevance, fuse_results
-from app.modules.intelligence.vector_backend import SearchProjection, vector_backend
+from app.modules.intelligence.vector_backend import (
+    ProjectionRow,
+    SearchProjection,
+    filter_value,
+    vector_backend,
+)
 from app.modules.query.service import query_service
 from app.modules.users.router import ADMIN_ROLES
 from app.observability.metrics import (
@@ -46,14 +51,6 @@ from app.observability.metrics import (
     SEARCH_POLL_ERRORS,
     SEARCH_RECONCILIATION_ERRORS,
 )
-
-
-def _admin():
-    """Engine administration for this module (system_metadata)."""
-    from app.sql_frontend.engine import current_engine
-
-    return current_engine().admin("system_metadata")
-
 
 router = APIRouter()
 CurrentUser = Annotated[dict, Depends(get_current_user)]
@@ -222,17 +219,28 @@ def _source_key(values: list[Any]) -> str:
     return key
 
 
-def _sql_filters(filters: dict, allowed: list[str]) -> tuple[str, list[str]]:
+def _filters(filters: dict, allowed: list[str]) -> dict[str, str]:
+    """The query's filters as text values, each one declared on the index."""
     if any(key not in allowed for key in filters):
         raise HTTPException(status_code=422, detail="Filter is not declared on this search index")
-    clauses = []
-    params = []
+    checked = {}
     for key, value in sorted(filters.items()):
         if not _NAME.fullmatch(key):
             raise HTTPException(status_code=422, detail="Invalid search filter")
-        clauses.append(f"get_json_string(CAST(metadata AS VARCHAR), '$.{key}') = %s")
-        params.append(str(value).lower() if isinstance(value, bool) else str(value))
-    return " AND ".join(clauses), params
+        checked[key] = filter_value(value)
+    return checked
+
+
+def _projection(definition: dict, version: dict) -> SearchProjection:
+    """The engine projection of one index version."""
+    return SearchProjection(
+        definition["id"],
+        version["version"],
+        version["dimensions"],
+        version["metric"],
+        lexical_only=version["model_id"] is None,
+        filter_columns=tuple(definition.get("filter_columns") or ()),
+    )
 
 
 class SearchService:
@@ -253,11 +261,11 @@ class SearchService:
             *definition["filter_columns"],
         )
         source = definition["source_relation"]
-        database = source.split(".")[-2]
+        database = gateway_store.engine_database(source)
         sql = (
             "SELECT "
-            + ", ".join(quote_identifier(column) for column in columns)
-            + f" FROM {quote_source(source)} WHERE 1=0"
+            + ", ".join(gateway_store.engine_identifier(column) for column in columns)
+            + f" FROM {gateway_store.engine_relation(source)} WHERE 1=0"
         )
         try:
             result = await query_service.execute(
@@ -450,18 +458,15 @@ class SearchService:
             *definition["content_columns"],
             *definition["filter_columns"],
         ]
-        ordering = ",".join(quote_identifier(name) for name in definition["key_columns"])
-        source = quote_source(definition["source_relation"])
-        select = ",".join(quote_identifier(name) for name in columns)
         digest = hashlib.sha256()
         offset = 0
         while True:
             if offset >= _MAX_SOURCE_ROWS:
                 raise ValueError("Search source exceeds reconciliation limit")
-            result = await _admin().execute(
-                f"SELECT {select} FROM {source} ORDER BY {ordering} LIMIT {offset},{_BATCH_SIZE}"
+            rows = await vector_backend.read_source(
+                definition["source_relation"], columns, definition["key_columns"],
+                offset, _BATCH_SIZE,
             )
-            rows = result["rows"]
             for row in rows:
                 digest.update(json.dumps(row, default=str, ensure_ascii=False).encode())
                 digest.update(b"\n")
@@ -603,13 +608,7 @@ class SearchService:
         name = definition["name"]
         number = version["version"]
         model = None
-        projection = SearchProjection(
-            definition["id"],
-            number,
-            version["dimensions"],
-            version["metric"],
-            lexical_only=version["model_id"] is None,
-        )
+        projection = _projection(definition, version)
         started = time.monotonic()
         try:
             if version["model_id"]:
@@ -618,22 +617,13 @@ class SearchService:
                 )
             await vector_backend.drop_index(projection)
             await vector_backend.create_index(projection)
-            source = quote_source(definition["source_relation"])
-            columns = (
+            columns = [
                 *definition["key_columns"],
                 *definition["content_columns"],
                 *definition["filter_columns"],
-            )
-            select = ",".join(quote_identifier(column) for column in columns)
-            ordering = ",".join(quote_identifier(column) for column in definition["key_columns"])
-            previous_table = (
-                SearchProjection(
-                    definition["id"],
-                    previous["version"],
-                    previous["dimensions"],
-                    previous["metric"],
-                    previous["model_id"] is None,
-                ).table()
+            ]
+            previous_projection = (
+                _projection(definition, previous)
                 if previous
                 and previous["model_id"] == version["model_id"]
                 and previous["model_revision"] == version["model_revision"]
@@ -646,10 +636,10 @@ class SearchService:
             while True:
                 if count > _MAX_SOURCE_ROWS or time.monotonic() - started > _BUILD_TIMEOUT_SECONDS:
                     raise ValueError("Search build budget exceeded")
-                result = await _admin().execute(
-                    f"SELECT {select} FROM {source} ORDER BY {ordering} LIMIT {count},{_BATCH_SIZE}"
+                rows = await vector_backend.read_source(
+                    definition["source_relation"], columns, definition["key_columns"],
+                    count, _BATCH_SIZE,
                 )
-                rows = result["rows"]
                 if not rows:
                     break
                 for row in rows:
@@ -673,18 +663,13 @@ class SearchService:
                 ]
                 source_keys = [_source_key(row[:key_count]) for row in rows]
                 reusable: set[str] = set()
-                if previous_table and model:
-                    marks = ",".join("%s" for _ in source_keys)
-                    existing = await _admin().execute(
-                        f"SELECT source_key,content_hash FROM {previous_table} "
-                        f"WHERE source_key IN ({marks})",
-                        source_keys,
-                    )
-                    old_hash = {item[0]: item[1] for item in existing["rows"]}
+                existing: dict[str, tuple[str, list[float] | None]] = {}
+                if previous_projection and model:
+                    existing = await vector_backend.previous(previous_projection, source_keys)
                     reusable = {
                         key
                         for key, content_hash in zip(source_keys, hashes, strict=True)
-                        if old_hash.get(key) == content_hash
+                        if key in existing and existing[key][0] == content_hash
                     }
                 missing = [
                     content
@@ -694,6 +679,7 @@ class SearchService:
                 embedded = iter(
                     await embedding_service.embed_batch(missing, model) if model and missing else []
                 )
+                batch: list[ProjectionRow] = []
                 for row, content, source_key, content_hash in zip(
                     rows, texts, source_keys, hashes, strict=True
                 ):
@@ -703,43 +689,21 @@ class SearchService:
                     metadata = dict(
                         zip(definition["filter_columns"], row[key_count + contents :], strict=True)
                     )
-                    if source_key in reusable:
-                        await _admin().execute(
-                            f"INSERT INTO {projection.table()} "
-                            "(source_key,content,metadata,embedding,content_hash,model_id,"
-                            "model_revision,indexed_at) SELECT %s,%s,parse_json(%s),"
-                            f"embedding,%s,%s,%s,NOW() FROM {previous_table} "
-                            "WHERE source_key=%s AND content_hash=%s LIMIT 1",
-                            [
-                                source_key,
-                                content,
-                                json.dumps(metadata, default=str),
-                                content_hash,
-                                version["model_id"],
-                                version["model_revision"],
-                                source_key,
-                                content_hash,
-                            ],
+                    reused = source_key in reusable
+                    batch.append(
+                        ProjectionRow(
+                            source_key=source_key,
+                            content=content,
+                            metadata=metadata,
+                            content_hash=content_hash,
+                            model_id=version["model_id"],
+                            model_revision=version["model_revision"],
+                            vector=None if reused or not model else list(next(embedded)),
+                            reuse=reused,
+                            previous_vector=existing[source_key][1] if reused else None,
                         )
-                        continue
-                    vector = next(embedded) if model else None
-                    literal = (
-                        "NULL" if vector is None else "[" + ",".join(str(x) for x in vector) + "]"
                     )
-                    await _admin().execute(
-                        f"INSERT INTO {projection.table()} "
-                        "(source_key,content,metadata,embedding,content_hash,model_id,"
-                        "model_revision,indexed_at) VALUES "
-                        f"(%s,%s,parse_json(%s),{literal},%s,%s,%s,NOW())",
-                        [
-                            source_key,
-                            content,
-                            json.dumps(metadata, default=str),
-                            content_hash,
-                            version["model_id"],
-                            version["model_revision"],
-                        ],
-                    )
+                await vector_backend.write(projection, previous_projection, batch)
                 count += len(rows)
                 await self._heartbeat(name, number, generation, count, projection)
             finished = await self._finish(
@@ -907,41 +871,23 @@ class SearchService:
             raise HTTPException(status_code=503, detail="Active search version is unavailable")
         if body.mode != "LEXICAL" and not version["model_id"]:
             raise HTTPException(status_code=422, detail="This index supports lexical search only")
-        projection = SearchProjection(
-            definition["id"],
-            version["version"],
-            version["dimensions"],
-            version["metric"],
-            lexical_only=version["model_id"] is None,
-        )
-        filter_sql, filter_params = _sql_filters(body.filters, definition["filter_columns"])
+        projection = _projection(definition, version)
+        filters = _filters(body.filters, definition["filter_columns"])
         limit = min(body.top_k * 4, 400)
         lexical: list[SearchCandidate] = []
         semantic: list[SearchCandidate] = []
         if body.mode in {"LEXICAL", "HYBRID"}:
-            clause = "content MATCH_ANY %s"
-            if filter_sql:
-                clause += " AND " + filter_sql
-            result = await _admin().execute(
-                f"SELECT source_key,content,metadata FROM {projection.table()} "
-                f"WHERE {clause} ORDER BY source_key LIMIT {limit}",
-                [body.query, *filter_params],
-            )
-            lexical = [
-                SearchCandidate(row[0], row[1], _json(row[2]) or {}) for row in result["rows"]
-            ]
+            found = await vector_backend.lexical(projection, body.query, filters, limit)
+            lexical = [SearchCandidate(row[0], row[1], _json(row[2]) or {}) for row in found]
         if body.mode in {"SEMANTIC", "HYBRID"}:
             model = await embedding_service.resolve_model(
                 model_id=version["model_id"], revision=version["model_revision"]
             )
             vector = await embedding_service.embed(body.query, model)
-            sql = vector_backend.vector_sql(projection, vector, limit)
-            if filter_sql:
-                sql = sql.replace(" ORDER BY ", f" WHERE {filter_sql} ORDER BY ", 1)
-            result = await _admin().execute(sql, filter_params)
+            found = await vector_backend.semantic(projection, vector, filters, limit)
             semantic = [
                 SearchCandidate(row[0], row[1], _json(row[2]) or {}, float(row[3]))
-                for row in result["rows"]
+                for row in found
             ]
         ranked = fuse_results(lexical, semantic, mode=body.mode, top_k=100, rrf_k=body.rrf_k)
         hits: list[dict[str, Any]] = []
@@ -950,20 +896,20 @@ class SearchService:
             if not isinstance(key, list) or len(key) != len(definition["key_columns"]):
                 continue
             predicate = " AND ".join(
-                f"{quote_identifier(column)}=FROM_BASE64('{base64.b64encode(str(value).encode()).decode()}')"
+                f"{gateway_store.engine_identifier(column)}={gateway_store.engine_literal(value)}"
                 for column, value in zip(definition["key_columns"], key, strict=True)
             )
             columns = [*definition["content_columns"], *definition["filter_columns"]]
             source = await query_service.execute(
                 sql=(
                     "SELECT "
-                    + ",".join(quote_identifier(column) for column in columns)
-                    + f" FROM {quote_source(definition['source_relation'])} "
+                    + ",".join(gateway_store.engine_identifier(column) for column in columns)
+                    + f" FROM {gateway_store.engine_relation(definition['source_relation'])} "
                     + f"WHERE {predicate} LIMIT 1"
                 ),
                 username=user["username"],
                 encrypted_password=user["encrypted_password"],
-                database=definition["source_relation"].split(".")[-2],
+                database=gateway_store.engine_database(definition["source_relation"]),
                 role=user.get("active_role"),
                 session_id=user.get("session_id"),
                 max_rows=1,

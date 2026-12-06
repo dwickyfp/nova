@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
@@ -59,6 +59,31 @@ type DataLoadItem = {
   error_msg: string | null
   sink_rows: number
   scan_rows: number
+  /** Present on LakeSpace loads; StarRocks reports no rejected rows here. */
+  rows_rejected?: number
+  first_rejected?: FirstRejected | null
+  load_log?: LoadLogEntry[]
+  pipe_name?: string | null
+  stage_name?: string | null
+  user_name?: string | null
+  role_name?: string | null
+}
+
+/** Where the first rejected row is and why; never the row's values. */
+type FirstRejected = {
+  file: string
+  row: number | null
+  column: string | null
+  reason: string | null
+}
+
+/** One file a load read. */
+type LoadLogEntry = {
+  file: string
+  status: string
+  rows_loaded: number
+  rows_rejected: number
+  note: string | null
 }
 
 type DataLoadsResponse = {
@@ -66,8 +91,10 @@ type DataLoadsResponse = {
   total: number
 }
 
-/** Eleven data columns plus the details toggle. */
-const COLUMN_COUNT = 12
+/** Twelve data columns plus the details toggle. */
+const COLUMN_COUNT = 13
+
+const DEFAULT_STATES = ['FINISHED', 'CANCELLED', 'LOADING']
 
 /** Elapsed time from creation to finish, or commit when it has not finished. */
 function loadDuration(item: DataLoadItem): string {
@@ -87,6 +114,52 @@ const PROGRESS_TONE_CLASS = {
   neutral: 'bg-muted-foreground',
   primary: 'bg-brand',
 } as const
+
+/** A labelled part of the details that holds structured content. */
+function DetailSection({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <div>
+      <p className='mb-1.5 text-xs font-medium text-muted-foreground'>{label}</p>
+      {children}
+    </div>
+  )
+}
+
+/** The files a load read, each with its own outcome. */
+function LoadLog({ entries }: { entries: LoadLogEntry[] }) {
+  return (
+    <ul className='divide-y divide-border text-xs'>
+      {entries.map((entry) => (
+        <li
+          key={entry.file}
+          className='flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5'
+        >
+          <span className='min-w-0 flex-1 truncate font-mono' title={entry.file}>
+            {entry.file}
+          </span>
+          <StatusBadge tone={statusTone(entry.status)}>
+            {statusLabel(entry.status)}
+          </StatusBadge>
+          <span className='tabular-nums text-muted-foreground'>
+            {formatNumber(entry.rows_loaded)} loaded
+          </span>
+          <span className='tabular-nums text-muted-foreground'>
+            {formatNumber(entry.rows_rejected)} rejected
+          </span>
+          {entry.note ? (
+            <span className='text-muted-foreground'>{entry.note}</span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 export function MonitoringDataLoads() {
   const [page, setPage] = useState(1)
@@ -142,6 +215,7 @@ export function MonitoringDataLoads() {
         item.load_type,
         item.state,
         item.error_msg ?? '',
+        item.pipe_name ?? '',
       ].some((value) => value.toLowerCase().includes(normalizedSearch))
     )
   }, [items, searchQuery])
@@ -162,6 +236,15 @@ export function MonitoringDataLoads() {
       ),
     ] as string[]
   }, [loadsQuery.data])
+
+  // States come from the loads shown, since LakeSpace and StarRocks name
+  // them differently; the chosen state stays listed while it filters.
+  const stateOptions = useMemo(() => {
+    const states = (loadsQuery.data?.items ?? []).map((item) => item.state)
+    if (stateFilter) states.push(stateFilter)
+    const unique = [...new Set(states.filter(Boolean))]
+    return unique.length > 0 ? unique : DEFAULT_STATES
+  }, [loadsQuery.data, stateFilter])
 
   const typeOptions = useMemo(() => {
     if (!loadsQuery.data?.items) return []
@@ -205,7 +288,7 @@ export function MonitoringDataLoads() {
           {
             label: 'State',
             value: stateFilter,
-            options: ['FINISHED', 'CANCELLED', 'LOADING'],
+            options: stateOptions,
             onChange: (value) => handleFilterChange(setStateFilter, value),
             icon: <CheckCircle2 size={14} />,
           },
@@ -241,6 +324,7 @@ export function MonitoringDataLoads() {
             <TableHead>Progress</TableHead>
             <TableHead className='text-right'>Scan Rows</TableHead>
             <TableHead className='text-right'>Sink Rows</TableHead>
+            <TableHead className='text-right'>Rejected</TableHead>
             <TableHead>Created</TableHead>
             <TableHead className='text-right'>Duration</TableHead>
             <TableHead className='text-center'>Error</TableHead>
@@ -310,6 +394,9 @@ export function MonitoringDataLoads() {
                 const hasError = Boolean(item.error_msg)
                 const normalizedState = item.state.toUpperCase()
                 const duration = loadDuration(item)
+                const rejected = item.rows_rejected ?? 0
+                const first = item.first_rejected
+                const log = item.load_log ?? []
 
                 return (
                   <ExpandableRow
@@ -359,8 +446,47 @@ export function MonitoringDataLoads() {
                               label: 'Sink Rows',
                               value: formatNumber(item.sink_rows ?? 0),
                             },
+                            {
+                              label: 'Rejected Rows',
+                              value: formatNumber(rejected),
+                            },
+                            ...(item.pipe_name
+                              ? [{ label: 'Pipe', value: item.pipe_name }]
+                              : []),
+                            ...(item.stage_name
+                              ? [{ label: 'Stage', value: item.stage_name }]
+                              : []),
+                            ...(item.user_name
+                              ? [{ label: 'Loaded By', value: item.user_name }]
+                              : []),
+                            ...(item.role_name
+                              ? [{ label: 'Role', value: item.role_name }]
+                              : []),
                           ]}
                         />
+                        {first ? (
+                          <DetailSection label='First Rejected Row'>
+                            <DetailFields
+                              fields={[
+                                { label: 'File', value: first.file },
+                                {
+                                  label: 'Row',
+                                  value:
+                                    first.row == null
+                                      ? '—'
+                                      : formatNumber(first.row),
+                                },
+                                { label: 'Column', value: first.column ?? '—' },
+                                { label: 'Reason', value: first.reason ?? '—' },
+                              ]}
+                            />
+                          </DetailSection>
+                        ) : null}
+                        {log.length > 0 ? (
+                          <DetailSection label='Load Log'>
+                            <LoadLog entries={log} />
+                          </DetailSection>
+                        ) : null}
                         {item.error_msg ? (
                           <DetailBlock label='Error Message' tone='error'>
                             {item.error_msg}
@@ -400,13 +526,18 @@ export function MonitoringDataLoads() {
 
                     <TableCell className='px-4 py-3'>
                       <StatusBadge tone={statusTone(item.state)}>
-                        {normalizedState === 'FINISHED' ? (
+                        {normalizedState === 'FINISHED' ||
+                        normalizedState === 'LOADED' ? (
                           <CheckCircle2 className='size-3.5' />
                         ) : null}
                         {normalizedState === 'LOADING' ? (
                           <Clock3 className='size-3.5' />
                         ) : null}
-                        {normalizedState === 'CANCELLED' ? (
+                        {normalizedState === 'PARTIALLY_LOADED' ? (
+                          <AlertTriangle className='size-3.5' />
+                        ) : null}
+                        {normalizedState === 'CANCELLED' ||
+                        normalizedState === 'LOAD_FAILED' ? (
                           <XCircle className='size-3.5' />
                         ) : null}
                         {statusLabel(item.state)}
@@ -436,6 +567,17 @@ export function MonitoringDataLoads() {
 
                     <TableCell className='px-4 py-3 text-right text-xs tabular-nums text-muted-foreground'>
                       {formatNumber(item.sink_rows ?? 0)}
+                    </TableCell>
+
+                    <TableCell
+                      className={cn(
+                        'px-4 py-3 text-right text-xs tabular-nums',
+                        rejected > 0
+                          ? 'font-medium text-warning'
+                          : 'text-muted-foreground'
+                      )}
+                    >
+                      {formatNumber(rejected)}
                     </TableCell>
 
                     <TableCell className='px-4 py-3 text-xs text-muted-foreground'>

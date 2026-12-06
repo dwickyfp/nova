@@ -321,12 +321,15 @@ async fn run(
 ) -> Result<(String, arrow::datatypes::SchemaRef, RowStream), Status> {
     let started = Instant::now();
     let (output, query_id, cancel, role) = {
-        let mut nova = session.sql_session(None, "").await?;
-        let role = nova.role().unwrap_or(&session.principal.role).to_owned();
+        let mut lakespace = session.sql_session(None, "").await?;
+        let role = lakespace
+            .role()
+            .unwrap_or(&session.principal.role)
+            .to_owned();
         let mut pending = Pending::new(&flight.metrics, session, &role);
-        let mut chosen = Chosen::read(&nova);
+        let mut chosen = Chosen::read(&lakespace);
         let work = async {
-            let output = nova
+            let output = lakespace
                 .execute_statement_stream(statement, &translated.parameters)
                 .await?;
             // A result Spark cannot type fails before a row is read.
@@ -698,7 +701,7 @@ impl SparkConnectService for SparkConnectGateway {
             },
         )?;
         let operation = req.operation.unwrap_or_default();
-        let zone = session.nova.lock().await.display_time_zone();
+        let zone = session.lakespace.lock().await.display_time_zone();
         let pairs = config::answer(&operation, &zone).map_err(|e| spark_status(&e))?;
         Ok(Response::new(sc::ConfigResponse {
             session_id: req.session_id,
@@ -887,9 +890,9 @@ impl SparkConnectGateway {
         plan: Option<&sc::Plan>,
     ) -> Result<sc::DataType, Status> {
         let translated = self.translate(session, plan, None).await?;
-        let nova = session.sql_session(None, "").await?;
+        let lakespace = session.sql_session(None, "").await?;
         validated(&translated.statement).map_err(|e| spark_status(&e))?;
-        let logical = nova
+        let logical = lakespace
             .plan_with(&translated.statement, &translated.parameters)
             .await
             .map_err(|e| spark_status(&e))?;

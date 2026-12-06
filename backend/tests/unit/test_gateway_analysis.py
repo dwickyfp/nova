@@ -175,3 +175,180 @@ def test_the_request_names_its_format_and_bindings() -> None:
         "bind": True,
         "parameters": {"names": {"t": "s.t"}},
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command",
+    [
+        "SHOW CONNECTIONS",
+        "DESCRIBE CONNECTION shared",
+        "DROP CONNECTION shared",
+        "CREATE CONNECTION shared TYPE = S3 ENDPOINT = 's3://lake' SECRET = 'aws://reader'",
+    ],
+)
+async def test_native_worksheet_uses_only_the_callers_connection_catalog(monkeypatch, command):
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock, Mock
+
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.query import worksheet
+    from app.modules.query.repository import QueryResult
+
+    identity = SecurityContext("alice", "analyst", session_id="one")
+    _, payload = golden()
+    statement = payload["statements"][0]
+    statement.update(
+        kind=command.lower().split(" shared")[0],
+        target=None if command.startswith(("SHOW", "DESCRIBE")) else 0,
+        carries_secret=command.startswith("CREATE"),
+    )
+    statement["objects"][0]["kind"] = "connection"
+    statement["span"].update(start=0, end=len(command))
+    payload["statements"] = [statement]
+    session = AsyncMock()
+    session.prepare_worksheet.return_value = parse_analysis(payload)
+    session.execute_worksheet.return_value = QueryResult()
+    monkeypatch.setattr(worksheet, "_execute", worksheet._execute.__wrapped__)
+
+    @asynccontextmanager
+    async def connect(principal, password, *, database, identity):
+        assert (principal, password, database, identity.active_role) == (
+            "alice",
+            "",
+            "lake",
+            "analyst",
+        )
+        yield session
+
+    monkeypatch.setattr(worksheet, "current_engine", lambda: Mock(connect_as_caller=connect))
+    results = await worksheet.run_worksheet(
+        command,
+        identity,
+        database="lake",
+        schema=None,
+        max_rows=10,
+        confirm=True,
+        allow_stage_export=True,
+    )
+    assert results[0].result.success
+    session.prepare_worksheet.assert_awaited_once_with(command, None)
+    session.execute_worksheet.assert_awaited_once_with(
+        command, role="analyst", affected_rows=False, max_rows=10
+    )
+    assert results[0].result.executed_sql == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "guard,confirm,code",
+    [
+        (None, True, "analysis_unavailable"),
+        ({"confirmation": True, "stage_export": False}, False, "confirmation_required"),
+        ({"confirmation": False, "stage_export": True}, True, "security_rejection"),
+    ],
+)
+async def test_native_script_preflights_every_statement_before_execution(
+    monkeypatch, guard, confirm, code
+):
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock, Mock
+
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.query import worksheet
+
+    sql, payload = golden()
+    second = payload["statements"][1]
+    if guard is None:
+        second.pop("worksheet")
+    else:
+        second["worksheet"].update(guard)
+    session = AsyncMock()
+    session.prepare_worksheet.return_value = parse_analysis(payload)
+
+    @asynccontextmanager
+    async def connect(*args, **kwargs):
+        yield session
+
+    monkeypatch.setattr(worksheet, "current_engine", lambda: Mock(connect_as_caller=connect))
+    results = await worksheet.run_worksheet(
+        sql,
+        SecurityContext("alice", "analyst"),
+        database=None,
+        schema=None,
+        max_rows=10,
+        confirm=confirm,
+        allow_stage_export=False,
+    )
+    assert results[0].result.error_code == code
+    session.execute_worksheet.assert_not_awaited()
+
+
+def _with_detail(detail: dict) -> dict:
+    _, payload = golden()
+    payload["statements"] = [dict(payload["statements"][1], detail=detail)]
+    return payload
+
+
+def test_user_ddl_and_task_definitions_read_from_the_detail() -> None:
+    from app.sql_frontend.engine.analysis import TaskDefinition, UserStatement
+
+    (user,) = parse_analysis(_with_detail({"user": {
+        "action": "create", "name": "alice", "or_replace": False, "if_not_exists": True,
+        "properties": {"MUST_CHANGE_PASSWORD": True, "DEFAULT_ROLE": "analyst"},
+    }})).statements
+    assert user.user == UserStatement(
+        action="create", name="alice", if_not_exists=True,
+        properties={"MUST_CHANGE_PASSWORD": True, "DEFAULT_ROLE": "analyst"},
+    )
+    assert user.task is None
+    (task,) = parse_analysis(_with_detail({"task": {
+        "name": "etl.public.score", "or_replace": False, "if_not_exists": False,
+        "after": ["etl.public.load"], "when": None, "properties": {"LANGUAGE": "PYTHON"},
+        "language": "python", "body": ["print(1)"],
+    }})).statements
+    assert task.task == TaskDefinition(
+        name="etl.public.score", language="python", body=("print(1)",),
+        after=("etl.public.load",), when=None, properties={"LANGUAGE": "PYTHON"},
+    )
+    from app.sql_frontend.engine.analysis import TaskAlteration
+
+    (altered,) = parse_analysis(_with_detail({"task_alter": {
+        "action": "set", "name": "etl.public.score", "if_exists": False,
+        "properties": {"SCHEDULE": {"every": "5 MINUTES"}}, "unset": [], "after": [],
+        "resume_after": None,
+    }})).statements
+    assert altered.task_alter == TaskAlteration(
+        action="set", name="etl.public.score",
+        properties={"SCHEDULE": {"every": "5 MINUTES"}},
+    )
+    from app.sql_frontend.engine.analysis import ModelDefinition
+
+    (model,) = parse_analysis(_with_detail({"model": {
+        "name": "churn", "or_replace": True, "if_not_exists": False,
+        "properties": {"TYPE": "CLASSIFICATION", "TARGET": "churned",
+                       "OPTIONS": {"ALGORITHM": "random_forest"}},
+        "query": "SELECT * FROM customers",
+    }})).statements
+    assert model.model == ModelDefinition(
+        name="churn", or_replace=True, query="SELECT * FROM customers",
+        properties={"TYPE": "CLASSIFICATION", "TARGET": "churned",
+                    "OPTIONS": {"ALGORITHM": "random_forest"}},
+    )
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        {"user": {"action": "create"}},
+        {"task": {"name": "t", "language": "java", "body": [], "after": [], "properties": {},
+                  "or_replace": False, "if_not_exists": False}},
+        {"model": {}},
+        {"model": {"name": "m", "properties": {}, "query": 5}},
+        {"task_alter": {"action": "set", "name": "t", "properties": [], "if_exists": False}},
+        "user",
+    ],
+)
+def test_a_detail_outside_the_format_is_refused(detail) -> None:
+    with pytest.raises(AnalysisFormatError):
+        parse_analysis(_with_detail(detail))

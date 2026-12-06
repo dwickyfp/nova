@@ -160,7 +160,13 @@ pub(crate) fn table_for(kind: ObjectKind) -> Table {
         ObjectKind::Model => &[
             (
                 "TYPE",
-                ValueKind::Enum(&["FORECAST", "CLASSIFICATION", "REGRESSION", "ANOMALY"]),
+                ValueKind::Enum(&[
+                    "FORECAST",
+                    "CLASSIFICATION",
+                    "REGRESSION",
+                    "ANOMALY",
+                    "CLUSTERING",
+                ]),
             ),
             ("TARGET", ValueKind::Name),
             ("TIMESTAMP_COLUMN", ValueKind::Name),

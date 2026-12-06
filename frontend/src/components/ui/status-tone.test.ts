@@ -34,3 +34,12 @@ describe('engine job and query states', () => {
     expect(statusTone('RUNNING')).toBe('info')
   })
 })
+
+describe('LakeSpace load states', () => {
+  it('shows a full load green, a partial one amber and a failed one red', () => {
+    expect(statusTone('LOADED')).toBe('success')
+    expect(statusTone('PARTIALLY_LOADED')).toBe('warning')
+    expect(statusTone('LOAD_FAILED')).toBe('danger')
+    expect(statusLabel('PARTIALLY_LOADED')).toBe('Partially loaded')
+  })
+})

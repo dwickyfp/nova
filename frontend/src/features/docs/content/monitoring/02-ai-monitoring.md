@@ -51,6 +51,10 @@ Use the filters at the top:
 An **activity** is one saved assistant turn or one audited AI SQL statement. It
 can include several calls to the provider.
 
+On the LakeSpace engine, an **AI Functions** activity lists the functions a
+statement actually called, as the engine reported each call. If any call was
+refused or failed, the activity shows that status.
+
 ## Limits
 
 - Activities whose provider did not report token counts are listed but left

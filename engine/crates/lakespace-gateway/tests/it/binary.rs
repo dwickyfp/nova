@@ -942,6 +942,26 @@ mod asserted {
                 "SUM"
             );
 
+            // Join discovery reads syntax only too; nothing is bound.
+            let joins = serde_json::json!({
+                "format": lakespace_gateway::analyze::JOINS_REQUEST_FORMAT,
+                "statements": [{"sql": "select 1 from emp e join dept d on e.dept = d.id",
+                    "database": "hr"}],
+            })
+            .to_string();
+            let answered: Vec<_> = svc
+                .do_action(Action::new(
+                    lakespace_gateway::analyze::ANALYZE_JOINS,
+                    joins.into_bytes(),
+                ))
+                .await
+                .unwrap()
+                .try_collect()
+                .await
+                .unwrap();
+            let pairs: serde_json::Value = serde_json::from_slice(&answered[0].body).unwrap();
+            assert_eq!(pairs["statements"][0]["pairs"][0]["right_table"], "hr.dept");
+
             // Anything else is refused: a query, statement analysis,
             // semantic verification and the metrics.
             assert_eq!(
@@ -1007,6 +1027,12 @@ mod asserted {
             records
                 .iter()
                 .any(|r| r["event"] == "analyze_expressions" && r["outcome"] == "ok"),
+            "{audit}",
+        );
+        assert!(
+            records
+                .iter()
+                .any(|r| r["event"] == "analyze_joins" && r["outcome"] == "ok"),
             "{audit}"
         );
         assert!(
@@ -1147,7 +1173,7 @@ mod iceberg_stack {
         info.try_decode_schema()
             .unwrap()
             .metadata()
-            .get("nova.warning")
+            .get("lakespace.warning")
             .cloned()
     }
 

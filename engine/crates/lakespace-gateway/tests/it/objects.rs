@@ -33,6 +33,9 @@
 //!   or none at the revision it was read; the sink transaction is recorded
 //!   only on a batch still claimed; completing moves each offset once,
 //!   releasing never does;
+//! - load history: a load is recorded once; its loading user, a role that
+//!   monitors its pipe and accountadmin see it, a reader of the table does
+//!   not; newest first, at most the limit;
 //! - the application login cannot change the schema;
 //! - the migration reverses and applies again.
 //!
@@ -62,8 +65,10 @@ const UP: &str = concat!(
     include_str!("../../migrations/0021_dynamic_refresh.sql"),
     include_str!("../../migrations/0022_dynamic_refresh_mode.sql"),
     include_str!("../../migrations/0031_manual_task_runs.sql"),
+    include_str!("../../migrations/0035_load_history.sql"),
 );
 const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0035_load_history.sql"),
     include_str!("../../migrations/down/0031_manual_task_runs.sql"),
     include_str!("../../migrations/down/0022_dynamic_refresh_mode.sql"),
     include_str!("../../migrations/down/0021_dynamic_refresh.sql"),
@@ -1901,6 +1906,142 @@ async fn manual_runs_are_the_requesters_and_resume_after_coalesces() {
             .await
             .unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidProperty, "{e}");
+    })
+    .await;
+}
+
+fn load(
+    id: &str,
+    user: &str,
+    minute: u64,
+    run: Option<&str>,
+) -> lakespace_sql::plan::loads::LoadRecord {
+    use datafusion::common::TableReference;
+    use lakespace_sql::plan::loads::{FirstRejected, LoadFile, LoadRecord, LoadRun};
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000 + minute * 60);
+    LoadRecord {
+        load_id: id.into(),
+        table: TableReference::full("sales", "public", "orders"),
+        stage: TableReference::full("sales", "public", "landing"),
+        user: user.into(),
+        role: "loader".into(),
+        run: run.map(|task| LoadRun {
+            task_id: task.into(),
+            run_id: uuid::Uuid::now_v7().to_string(),
+        }),
+        pipe: None,
+        state: "partially_loaded".into(),
+        error_code: None,
+        rows_loaded: 9,
+        rows_rejected: 1,
+        first_rejected: Some(FirstRejected {
+            file: "daily/a.csv".into(),
+            row: 4,
+            column: "qty".into(),
+            reason: "does not cast to INT".into(),
+        }),
+        files: vec![LoadFile {
+            file: "daily/a.csv".into(),
+            status: "PARTIALLY_LOADED".into(),
+            rows_loaded: 9,
+            rows_rejected: 1,
+            note: Some("1 row did not cast to its column or left a NOT NULL column empty".into()),
+        }],
+        started_at: at,
+        finished_at: at + std::time::Duration::from_secs(2),
+    }
+}
+
+/// NSQL-STG-009 (store half): a load is recorded once, with its load log
+/// and the place of its first rejected row; its loading user, a role that
+/// monitors its pipe and accountadmin see it, and a reader of the table who
+/// is none of them does not.
+#[tokio::test]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn loads_are_recorded_once_and_shown_only_to_who_may_see_them() {
+    use lakespace_sql::plan::loads::LoadScope;
+    with_schema(|stack, schema| async move {
+        let c = app(&stack, &schema).await;
+        let pipe = uuid::Uuid::now_v7().to_string();
+        let (own, piped, other) = (
+            uuid::Uuid::now_v7().to_string(),
+            uuid::Uuid::now_v7().to_string(),
+            uuid::Uuid::now_v7().to_string(),
+        );
+        c.record_load("sales", &load(&own, "alice", 1, None))
+            .await
+            .unwrap();
+        c.record_load("sales", &load(&piped, "pipe_owner", 2, Some(&pipe)))
+            .await
+            .unwrap();
+        c.record_load("sales", &load(&other, "carol", 3, None))
+            .await
+            .unwrap();
+        // Recording a load again changes nothing.
+        c.record_load("sales", &load(&own, "alice", 9, None))
+            .await
+            .unwrap();
+
+        let ids = |loads: Vec<lakespace_sql::plan::loads::LoadRecord>| {
+            loads.into_iter().map(|l| l.load_id).collect::<Vec<_>>()
+        };
+        let all = c.loads("sales", LoadScope::Everyone, 10).await.unwrap();
+        assert_eq!(
+            ids(all.clone()),
+            [other.clone(), piped.clone(), own.clone()]
+        );
+        let first = &all[2];
+        assert_eq!(first.user, "alice");
+        assert_eq!(first.rows_loaded, 9);
+        assert_eq!(
+            first
+                .first_rejected
+                .as_ref()
+                .map(|f| (f.row, f.column.as_str())),
+            Some((4, "qty"))
+        );
+        assert_eq!(first.files[0].status, "PARTIALLY_LOADED");
+        assert_eq!(
+            c.loads("sales", LoadScope::Everyone, 1)
+                .await
+                .unwrap()
+                .len(),
+            1,
+            "at most the limit"
+        );
+
+        // alice sees her own load; with the pipe monitored, its loads too.
+        let none: Vec<String> = vec![];
+        let mine = LoadScope::Visible {
+            user: "alice",
+            pipes: &none,
+        };
+        assert_eq!(
+            ids(c.loads("sales", mine, 10).await.unwrap()),
+            std::slice::from_ref(&own)
+        );
+        let monitored = vec![pipe.clone()];
+        let watching = LoadScope::Visible {
+            user: "alice",
+            pipes: &monitored,
+        };
+        assert_eq!(
+            ids(c.loads("sales", watching, 10).await.unwrap()),
+            [piped.clone(), own.clone()]
+        );
+        // A reader of the table who neither loaded nor monitors sees none.
+        let reader = LoadScope::Visible {
+            user: "dave",
+            pipes: &none,
+        };
+        assert!(c.loads("sales", reader, 10).await.unwrap().is_empty());
+        // Another database's loads are not listed.
+        assert!(
+            c.loads("other", LoadScope::Everyone, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     })
     .await;
 }

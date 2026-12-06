@@ -65,7 +65,13 @@ The top of the tab shows **Total Queries**, **Success Rate**, **Error Count**,
 **Slow Queries**, and **Active Connections**. The chart **Query Volume &
 Duration Over Time** groups queries **By Hour** or **By Day**. Below it, a table
 lists queries with **User**, **Database**, **SQL**, **Status**, **Duration**,
-and rows affected; click a row for the full SQL.
+**CPU time**, and rows affected; click a row for the full SQL.
+
+**CPU time** is the time the engine spent computing the query, added up over
+all its parallel work, so it can be longer than **Duration**. It shows a dash
+when the engine does not report it: on StarRocks, for queries run before CPU
+time was recorded, and for other users' queries unless your active role is
+`ACCOUNTADMIN`.
 
 ## Autopilot
 
@@ -98,6 +104,28 @@ A replay sample also requires an enabled enrollment that maps every source
 table to the sandbox. Sorting with ambiguous ties cannot establish ordered
 result equivalence.
 
+On the LakeSpace engine, Autopilot reads a query's plan, the measured numbers
+of its past runs (rows scanned, rows returned, data read, peak memory and CPU
+time) and the health of the tables it reads. A query that scans far more rows
+than it returns is reported as an excessive scan. Query profiles, engine logs, resource-group
+metrics and statistics metadata are not available there, so that evidence is
+shown as unsupported.
+
+Its LakeSpace suggestions are statements for the table's owner to review and
+run:
+
+- **Compact table files** when the table's health recommends compaction and a
+  frequent query reads it: `ALTER TABLE orders OPTIMIZE`.
+- **Cluster a table** on columns an administrator chooses when adding a
+  suggestion: `ALTER TABLE orders CLUSTER BY (region)`.
+
+Autopilot checks each suggestion under the owner's role before it lists it,
+and it never runs one itself. A suggestion the role cannot run is marked
+**Blocked** with the reason.
+
 Autopilot refuses StarRocks materialized-view creation, asynchronous refresh
-changes and cloning from a saved view definition on LakeSpace. Dynamic-table
-recommendations and sandbox refresh are planned for the cutover.
+changes, cloning from a saved view definition, statistics collection,
+histograms, indexes, plan baselines and resource-group changes on LakeSpace.
+Table maintenance refreshes statistics there when a table's health asks for
+it. Dynamic-table recommendations and sandbox refresh are planned for the
+cutover.

@@ -48,6 +48,7 @@ NSQL-SHOW-006	v1	pass	tests/it/frontend.rs	-
 NSQL-SHOW-007	v1	pass	tests/it/policy.rs	-
 NSQL-SHOW-008	v1	pass	tests/it/queries.rs	-
 NSQL-SHOW-009	v1	pass	tests/it/queries.rs	-
+NSQL-SHOW-010	v1	pass	tests/it/queries.rs	-
 NSQL-SESS-001	v1	pass	tests/it/policy.rs	-
 NSQL-SESS-002	v1	pass	tests/it/frontend.rs	-
 NSQL-SESS-003	v1	pass	tests/it/session.rs	-
@@ -147,6 +148,7 @@ NSQL-STG-005	v1.x	pass	gateway:binary.rs	-
 NSQL-STG-006	v1.x	pass	gateway:binary.rs	-
 NSQL-STG-007	v1.x	pass	gateway:binary.rs	-
 NSQL-STG-008	v1	pass	tests/it/frontend.rs	-
+NSQL-STG-009	v1.x	pass	tests/it/copy.rs	-
 NSQL-STRM-001	v1	pass	gateway:binary.rs	-
 NSQL-STRM-002	v1.x	frontend	tests/it/streams.rs	B-W5
 NSQL-STRM-003	v1	pass	gateway:binary.rs	-
@@ -170,6 +172,10 @@ NSQL-DT-003	v1.x	pass	../lakespace-gateway/tests/it/binary.rs	-
 NSQL-DT-004	v1.x	pass	../lakespace-gateway/tests/it/binary.rs	-
 NSQL-DT-005	v1.x	pass	../lakespace-gateway/tests/it/binary.rs	-
 NSQL-DT-006	v1.x	pass	../lakespace-gateway/tests/it/binary.rs	-
+NSQL-ML-001	v1	pass	tests/it/ml_functions.rs	-
+NSQL-ML-002	v1	pass	tests/it/ml_functions.rs	-
+NSQL-ML-003	v1	pass	tests/it/ml_functions.rs	-
+NSQL-ML-004	v1	pass	tests/it/ml_functions.rs	-
 NSQL-GOV-001	v1	pending	-	C-W2
 NSQL-GOV-002	v1	pending	-	C-W2
 NSQL-GOV-003	v1	pending	-	C-W2

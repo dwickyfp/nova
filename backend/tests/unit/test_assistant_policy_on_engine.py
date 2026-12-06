@@ -231,3 +231,86 @@ def test_elsewhere_the_grammar_still_decides(monkeypatch, tool):
     monkeypatch.setattr(module, "current_engine", lambda: StarRocksEngine())
     assert tool.classification_for(_call("SELECT 1")) == "read_only"
     assert tool.classification_for(_call("DELETE FROM t")) == "denied"
+
+
+def test_the_model_is_told_the_sql_of_the_engine_it_runs_on(monkeypatch, tool):
+    from app.sql_frontend.engine.starrocks import StarRocksEngine
+
+    monkeypatch.setattr(module, "current_engine", lambda: Engine(analysis()))
+    on_lakespace = tool.description
+    assert "SHOW VIEWS IN SCHEMA" in on_lakespace and "DESCRIBE VIEW" in on_lakespace
+    # The StarRocks spellings fail on the gateway: uppercase information_schema
+    # columns, SHOW CREATE VIEW, and "SHOW VIEWS is unsupported".
+    for starrocks_only in ("TABLE_NAME", "TABLE_SCHEMA", "SHOW CREATE", "unsupported", "Nova"):
+        assert starrocks_only not in on_lakespace
+
+    monkeypatch.setattr(module, "current_engine", lambda: StarRocksEngine())
+    assert "information_schema.views" in tool.description
+    assert "SHOW VIEWS is unsupported" in tool.description
+
+
+class _CallerEngine:
+    """An engine that analyses statements, recording each caller session."""
+
+    analyzes_statements = True
+
+    def __init__(self, answer=None, fail=False):
+        self.answer, self.fail, self.sessions = answer, fail, []
+
+    def connect_as_caller(self, principal, password, *, identity, database):
+        engine = self
+
+        @asynccontextmanager
+        async def session():
+            engine.sessions.append((principal, identity.active_role, database))
+
+            class _Session:
+                async def analyze(self, sql):
+                    if engine.fail:
+                        raise RuntimeError("gateway down")
+                    return engine.answer
+
+            yield _Session()
+
+        return session()
+
+
+@pytest.fixture
+def no_app_grammar(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("the app grammar is not consulted on the LakeSpace engine")
+
+    monkeypatch.setattr(policy, "classify_statements", refuse)
+    monkeypatch.setattr(policy, "is_read_only_statement", refuse)
+
+
+async def test_semantic_tools_classify_as_the_caller_on_the_engine(monkeypatch, no_app_grammar):
+    from app.modules.access_control.security_context import SecurityContext
+
+    engine = _CallerEngine(analysis(statement("SELECT 1", 0, "query")))
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: engine)
+    identity = SecurityContext.from_session(USER)
+    classification, (decision,) = await policy.classify_as_caller(
+        "SELECT 1", identity=identity, database="sales",
+    )
+    assert classification == "read_only" and decision.allowed
+    assert engine.sessions == [("alice", "analyst", "sales")]
+
+    engine.answer = analysis(statement("DELETE FROM t", 0, "delete", effects=DELETE))
+    classification, _ = await policy.classify_as_caller(
+        "DELETE FROM t", identity=identity, database="sales",
+    )
+    assert classification == "denied"
+
+
+async def test_an_unanswered_check_denies(monkeypatch, no_app_grammar):
+    from app.modules.access_control.security_context import SecurityContext
+
+    monkeypatch.setattr(
+        "app.sql_frontend.engine.current_engine", lambda: _CallerEngine(fail=True),
+    )
+    classification, (decision,) = await policy.classify_as_caller(
+        "SELECT 1", identity=SecurityContext.from_session(USER), database=None,
+    )
+    assert classification == "denied" and not decision.allowed
+    assert decision.reason == "The engine could not check the statement."

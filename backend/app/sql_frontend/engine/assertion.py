@@ -36,8 +36,11 @@ MAX_LIFETIME_SECONDS = 60
 #: The purpose of the syntax analysis service (W5 R11), which exists on the
 #: gateway only: its sessions may ask only for analysis that reads nothing.
 SYNTAX_ANALYSIS = "syntax_analysis"
+#: The purpose of the AI Search service (W5 R1), which exists on the gateway
+#: only: it builds and reads the search projections the app owns.
+AI_SEARCH = "ai_search"
 #: The purposes a service assertion may name.
-GATEWAY_SERVICE_PURPOSES = SERVICE_PURPOSES | {SYNTAX_ANALYSIS}
+GATEWAY_SERVICE_PURPOSES = SERVICE_PURPOSES | {SYNTAX_ANALYSIS, AI_SEARCH}
 #: The purpose under which a service acts as a task's owner.
 TASK_WORKER_IMPERSONATION = "task_worker_impersonation"
 #: The only service principal the gateway lets act as a task's owner.

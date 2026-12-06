@@ -23,6 +23,7 @@ use lakespace_sql::ErrorCode;
 use lakespace_sql::error::Result;
 use lakespace_sql::plan::copy::{CopyTarget, LoadedFiles, file_key};
 use lakespace_sql::plan::dml::{InsertColumn, TableWrite};
+use lakespace_sql::plan::loads::LoadRecord;
 use lakespace_sql::plan::merge::MergeBase;
 use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 use lakespace_sql::plan::stages::{
@@ -196,6 +197,9 @@ struct Table {
     commits: Mutex<u32>,
     /// The history is not whole: snapshots before this time expired.
     expired_before: Mutex<Option<SystemTime>>,
+    /// The load records the session wrote; recording fails when set.
+    records: Mutex<Vec<LoadRecord>>,
+    refuse_records: AtomicBool,
 }
 
 fn columns() -> Vec<InsertColumn> {
@@ -219,6 +223,18 @@ fn columns() -> Vec<InsertColumn> {
 
 #[async_trait]
 impl TableWrite for Table {
+    async fn record_load(&self, database: &str, load: &LoadRecord) -> Result<()> {
+        assert_eq!(database, "sales");
+        if self.refuse_records.load(Ordering::SeqCst) {
+            return Err(lakespace_sql::error::LakeSpaceError::new(
+                ErrorCode::StorageUnavailable,
+                "the load history is unavailable",
+            ));
+        }
+        self.records.lock().unwrap().push(load.clone());
+        Ok(())
+    }
+
     async fn copy_target(&self, table: &TableReference) -> Result<Option<CopyTarget>> {
         if table.table() != "t" {
             return Ok(None);
@@ -670,4 +686,132 @@ async fn too_many_files_are_refused() {
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::ResourceExhausted);
     assert!(e.hint.unwrap().contains("PATTERN"));
+}
+
+/// NSQL-STG-009 (session half): a load that read a file is recorded once
+/// it committed or failed, with its load log and the place of its first
+/// rejected row (file, row among its data rows, column, reason) and never a
+/// value it read; a load that read no file is not recorded; a load whose
+/// record cannot be written keeps its outcome and says so.
+#[tokio::test]
+async fn nsql_stg_009_loads_are_recorded_without_their_values() {
+    let f = fixture(Some(CSV));
+    f.files.put("good.csv", "id,name\n1,ann\n", None).await;
+    f.files
+        .put("mixed.csv", "id,name\n2,bo\nx,cy\nNA,dee\n3,NA\n", None)
+        .await;
+    let copy = "copy into sales.public.t from @sales.public.landing on_error = continue";
+    f.copy("loader", copy).await.unwrap();
+    let record = f
+        .table
+        .records
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("the load's record");
+    assert_eq!(record.table.to_string(), "sales.public.t");
+    assert_eq!(record.stage.to_string(), "sales.public.landing");
+    assert_eq!(record.role, "loader");
+    assert_eq!(
+        (record.state.as_str(), record.error_code.as_deref()),
+        ("partially_loaded", None)
+    );
+    assert_eq!((record.rows_loaded, record.rows_rejected), (3, 2));
+    let first = record
+        .first_rejected
+        .as_ref()
+        .expect("its first rejected row");
+    assert_eq!(
+        (first.file.as_str(), first.row, first.column.as_str()),
+        ("mixed.csv", 2, "id")
+    );
+    assert!(first.reason.starts_with("does not cast to "), "{first:?}");
+    let log: Vec<_> = record
+        .files
+        .iter()
+        .map(|f| {
+            (
+                f.file.as_str(),
+                f.status.as_str(),
+                f.rows_loaded,
+                f.rows_rejected,
+            )
+        })
+        .collect();
+    assert_eq!(
+        log,
+        [
+            ("good.csv", "LOADED", 1, 0),
+            ("mixed.csv", "PARTIALLY_LOADED", 2, 2)
+        ]
+    );
+    let debug = format!("{record:?}");
+    for value in ["cy", "dee", "'x'"] {
+        assert!(!debug.contains(value), "{value} in {debug}");
+    }
+
+    // Nothing new to read: no record.
+    f.copy("loader", copy).await.unwrap();
+    assert!(f.table.records.lock().unwrap().is_empty());
+
+    // A NOT NULL column without a value is named as such.
+    f.files.put("empty.csv", "id,name\nNA,eve\n", None).await;
+    f.copy("loader", copy).await.unwrap();
+    let record = f.table.records.lock().unwrap().pop().unwrap();
+    let first = record.first_rejected.unwrap();
+    assert_eq!(
+        (first.row, first.reason.as_str()),
+        (1, "is empty for a NOT NULL column")
+    );
+
+    // A failed load: nothing committed, its code, no engine message.
+    f.files.put("bad.csv", "id,name\nx,bo\n", None).await;
+    let e = f
+        .copy(
+            "loader",
+            "copy into sales.public.t from @sales.public.landing pattern = 'bad.csv'",
+        )
+        .await
+        .unwrap_err();
+    let record = f.table.records.lock().unwrap().pop().unwrap();
+    assert_eq!(record.state, "load_failed");
+    assert_eq!(record.error_code.as_deref(), Some(e.code.as_str()));
+    assert_eq!(
+        (record.rows_loaded, record.first_rejected.as_ref()),
+        (0, None)
+    );
+    assert!(!format!("{record:?}").contains("'x'"));
+
+    // SKIP_FILE: the failed file's note is its code, not the message.
+    f.copy(
+        "loader",
+        "copy into sales.public.t from @sales.public.landing pattern = 'bad.csv' \
+         on_error = skip_file",
+    )
+    .await
+    .unwrap();
+    let record = f.table.records.lock().unwrap().pop().unwrap();
+    assert_eq!(record.state, "load_failed");
+    assert_eq!(record.error_code, None);
+    assert_eq!(
+        record.files[0].note.as_deref(),
+        Some(ErrorCode::InvalidCast.as_str())
+    );
+
+    // A record that cannot be written leaves the load committed, with a warning.
+    f.table.refuse_records.store(true, Ordering::SeqCst);
+    f.files.put("late.csv", "id,name\n9,zed\n", None).await;
+    let mut s = f.session("loader");
+    let out = s
+        .execute("copy into sales.public.t from @sales.public.landing pattern = 'late.csv'")
+        .await
+        .unwrap();
+    assert!(f.rows().contains(&"9|zed".to_owned()));
+    assert_eq!(
+        out[0]
+            .schema()
+            .metadata()
+            .get(lakespace_sql::plan::discovery::WARNING),
+        Some(&lakespace_sql::plan::loads::UNRECORDED.to_owned())
+    );
 }

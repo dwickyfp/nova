@@ -723,6 +723,30 @@ fn lowered_canonical_functions() {
     );
 }
 
+/// The vector functions compare two numeric arrays of one length, as AI
+/// Search ranks its projection on the gateway, and `REGEXP_LIKE` with the
+/// `i` flag matches whole words in any case, as its lexical search does.
+#[test]
+fn vector_functions_and_word_match() {
+    let a = "cast(array_construct(1.0, 0.0) as array(double))";
+    let b = "cast(array_construct(0.0, 1.0) as array(double))";
+    let o = "cast(array_construct(0.0, 0.0) as array(double))";
+    let p = "cast(array_construct(3.0, 4.0) as array(double))";
+    let sql = format!(
+        "select vector_cosine_similarity({a}, {a}) as same, \
+         vector_cosine_similarity({a}, {b}) as square, vector_l2_distance({o}, {p}) as l2"
+    );
+    assert_eq!(rows(&sql), ["1.0|0.0|5.0"]);
+    assert_eq!(types(&sql), vec![DataType::Float64; 3]);
+    assert_eq!(
+        rows(
+            "select regexp_like('Quarterly Revenue', '\\b(revenue|cost)\\b', 'i') as hit, \
+             regexp_like('Revenues', '\\b(revenue)\\b', 'i') as part"
+        ),
+        ["true|false"]
+    );
+}
+
 /// `AVG` over an integer is an exact `DECIMAL`, and `GROUPING` marks the
 /// rolled-up rows.
 #[test]

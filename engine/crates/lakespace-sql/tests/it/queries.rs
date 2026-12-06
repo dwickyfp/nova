@@ -38,6 +38,7 @@ fn row(id: &str, user: &str, state: &str, started: i64) -> QueryRow {
             estimated_rows: None,
             peak_memory_bytes: 2048,
             cpu_time_ms: Some(7),
+            rows_produced: Some(2),
         }),
         // A failed statement keeps the calls it reached; a running one's are
         // live (gateway).
@@ -172,7 +173,7 @@ fn show_queries_columns_and_values() {
         out.unwrap()[1],
         format!(
             "{ALICE_1}|alice|analyst|default|read|failed|LAKESPACE_DIVISION_BY_ZERO|NULL|\
-             1970-01-01T00:00:01Z|1970-01-01T00:00:01.005Z|3|1024|NULL|2048|7"
+             1970-01-01T00:00:01Z|1970-01-01T00:00:01.005Z|3|1024|NULL|2048|7|2"
         )
     );
     assert_eq!(
@@ -192,7 +193,8 @@ fn show_queries_columns_and_values() {
             "bytes_read",
             "estimated_rows",
             "peak_memory_bytes",
-            "cpu_time_ms"
+            "cpu_time_ms",
+            "rows_produced"
         ]
     );
 }
@@ -218,6 +220,42 @@ fn nsql_show_009_queries_carry_their_cpu_time() {
     let (out, _) = run("alice", "analyst", &format!("describe query '{ALICE_2}'"));
     let fields: Vec<String> = out.unwrap()[0].split('|').map(str::to_owned).collect();
     assert_eq!(fields[cpu], "NULL");
+}
+
+/// NSQL-SHOW-010: a statement's record carries `rows_produced`, the rows
+/// it returned, beside `rows_scanned`; `NULL` for a record written before
+/// they were counted, like the other counts of a statement without rows.
+#[test]
+fn nsql_show_010_queries_carry_the_rows_they_produced() {
+    use lakespace_sql::plan::progress::Progress;
+    let counted = Statistics::from(Progress {
+        rows_scanned: 1000,
+        rows_produced: Some(2),
+        ..Progress::default()
+    });
+    assert_eq!(
+        (counted.rows_scanned, counted.rows_produced),
+        (1000, Some(2))
+    );
+    let uncounted = Statistics::from(Progress::default());
+    assert_eq!(uncounted.rows_produced, None);
+    let (out, _) = run("alice", "analyst", &format!("describe query '{ALICE_1}'"));
+    let fields: Vec<String> = out.unwrap()[0].split('|').map(str::to_owned).collect();
+    let produced = COLUMNS.iter().position(|c| *c == "rows_produced").unwrap();
+    let scanned = COLUMNS.iter().position(|c| *c == "rows_scanned").unwrap();
+    assert_eq!(
+        (fields[scanned].as_str(), fields[produced].as_str()),
+        ("3", "2")
+    );
+    let (out, _) = run("alice", "analyst", "show queries");
+    let shown = out.unwrap();
+    assert!(
+        shown.iter().all(|l| l.split('|').count() == COLUMNS.len()),
+        "SHOW QUERIES carries it too: {shown:?}"
+    );
+    let (out, _) = run("alice", "analyst", &format!("describe query '{ALICE_2}'"));
+    let fields: Vec<String> = out.unwrap()[0].split('|').map(str::to_owned).collect();
+    assert_eq!(fields[produced], "NULL");
 }
 
 #[test]

@@ -11,7 +11,7 @@ These endpoints power the Snowsight-style sidebar tree:
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.deps import get_current_user
 from app.modules.objects.service import object_service
@@ -50,6 +50,7 @@ async def get_database(
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         role=role,
+        user=user,
     )
     if not detail:
         raise HTTPException(status_code=404, detail=f"Database '{database}' not found")
@@ -65,6 +66,7 @@ async def list_objects(
     database: str,
     type: str = "all",
     role: str | None = None,
+    schema: str | None = Query(None),
 ):
     """List objects in a database. Filter by type: all, table, view, materialized_view."""
     if type not in ("all", "table", "view", "materialized_view"):
@@ -75,6 +77,8 @@ async def list_objects(
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         role=role,
+        schema=schema,
+        user=user,
     )
 
 
@@ -86,6 +90,7 @@ async def list_tables(
     user: CurrentUser,
     database: str,
     role: str | None = None,
+    schema: str | None = Query(None),
 ):
     """List all tables in a database."""
     tables = await object_service.list_objects(
@@ -94,6 +99,8 @@ async def list_tables(
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         role=role,
+        schema=schema,
+        user=user,
     )
     return {"tables": tables["tables"], "count": len(tables["tables"])}
 
@@ -126,6 +133,7 @@ async def list_views(
     user: CurrentUser,
     database: str,
     role: str | None = None,
+    schema: str | None = Query(None),
 ):
     """List all views in a database."""
     views = await object_service.list_objects(
@@ -134,6 +142,8 @@ async def list_views(
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         role=role,
+        schema=schema,
+        user=user,
     )
     return {"views": views["views"], "count": len(views["views"])}
 
@@ -167,14 +177,17 @@ async def get_columns(
     database: str,
     table: str,
     role: str | None = None,
+    schema: str | None = Query(None),
 ):
-    """Get column list for a table or view."""
+    """Get column list for a table or view (``schema`` names it on LakeSpace)."""
     columns = await object_service.get_columns(
         database,
         table,
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         role=role,
+        schema=schema,
+        user=user,
     )
     return {"columns": columns, "count": len(columns)}
 
@@ -210,6 +223,7 @@ async def list_schemas(
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         role=role,
+        user=user,
     )
     return {"schemas": schemas, "count": len(schemas)}
 
@@ -227,4 +241,5 @@ async def get_schema_tree(
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         role=role,
+        user=user,
     )

@@ -171,6 +171,31 @@ copy_property ::= PATTERN '=' string_literal          -- regular expression on f
 - The result has one row per file: `file`, `status` (`LOADED`,
   `PARTIALLY_LOADED` with skipped rows, `LOAD_FAILED`, `SKIPPED`),
   `rows_loaded`, `rows_skipped` and `note`.
+- Load history (NSQL-STG-009). A `COPY INTO` table that read at least one
+  file, a pipe's loads included, is recorded once it committed or failed:
+  its table, stage, user and role, the pipe run it ran in, its state
+  (`loaded`, `partially_loaded`, `load_failed`), the statement's error code
+  when it failed, the rows it loaded and rejected, its load log (per file:
+  `file`, `status`, `rows_loaded`, `rows_rejected`, `note`) and where its
+  first rejected row is: the file, the row number among the file's data
+  rows (a CSV header is not counted), the column and the reason ("does not
+  cast to INT", "is empty for a NOT NULL column"). It never keeps a value
+  the load read: a failed file's note is its error code, not the engine's
+  message. Under `ON_ERROR = CONTINUE` each file is read in order (one
+  partition) so the row number is exact. A failed load keeps no rows and no
+  rejected row, since nothing of it committed. A load whose record cannot
+  be written keeps its outcome, and its result carries a warning.
+- `SHOW LOADS [LIKE '<table>'] [IN ACCOUNT | DATABASE d | SCHEMA s] [LIMIT n]`
+  and `information_schema.loads` list the loads newest first. A load is
+  visible to the user who loaded it, to every caller under the active role
+  `ACCOUNTADMIN`, and for a pipe's load to the roles that may monitor or
+  operate the pipe. Reading the target table does not show its loads.
+  Columns: `load_id`, `table_name`, `database_name`, `schema_name`,
+  `stage_name`, `user_name`, `role_name`, `pipe_schema`, `pipe_name`, `task_run_id`,
+  `state`, `error_code`, `files_loaded`, `files_failed`, `rows_loaded`,
+  `rows_rejected`, `first_rejected_file`, `first_rejected_row`,
+  `first_rejected_column`, `first_rejected_reason`, `started_at`,
+  `finished_at` and `load_log` (the load log as JSON).
 - On the gateway, `COPY INTO` reads the files with a `READ` key issued for
   that one stage after the privilege checks (§1); a database without
   `stage_vendor` answers `LAKESPACE_FEATURE_UNSUPPORTED` there.

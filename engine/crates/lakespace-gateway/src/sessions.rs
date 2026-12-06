@@ -37,7 +37,7 @@ pub struct GatewaySession {
     /// kind, security context version, LakeSpace session and purpose.
     pub asserted: Option<AssertedIdentity>,
     /// The LakeSpace session; one statement at a time.
-    pub nova: tokio::sync::Mutex<LakeSpaceSession>,
+    pub lakespace: tokio::sync::Mutex<LakeSpaceSession>,
     transaction_connection: Mutex<Option<uuid::Uuid>>,
     /// The workload pool the session's statements run in.
     pub pool: Arc<Pool>,
@@ -81,13 +81,13 @@ impl GatewaySession {
         connection: Option<&crate::connection::Connection>,
         sql: &str,
     ) -> Result<tokio::sync::MutexGuard<'_, LakeSpaceSession>, tonic::Status> {
-        let nova = self.nova.lock().await;
+        let lakespace = self.lakespace.lock().await;
         let id = connection.map(|c| c.attach(self)).transpose()?;
         let mut owner = self
             .transaction_connection
             .lock()
             .expect("transaction owner");
-        if nova.in_transaction() && *owner != id {
+        if lakespace.in_transaction() && *owner != id {
             return Err(tonic::Status::failed_precondition(
                 "the open transaction belongs to another Flight connection",
             ));
@@ -102,19 +102,19 @@ impl GatewaySession {
             ));
         }
         *owner = id;
-        Ok(nova)
+        Ok(lakespace)
     }
 
     pub(crate) async fn disconnect(&self, id: uuid::Uuid) {
-        let mut nova = self.nova.lock().await;
+        let mut lakespace = self.lakespace.lock().await;
         let mut owner = self
             .transaction_connection
             .lock()
             .expect("transaction owner");
         if *owner == Some(id) {
-            if nova.in_transaction() {
+            if lakespace.in_transaction() {
                 self.cancel_all(cancel::DISCONNECTED);
-                nova.rollback_on_disconnect();
+                lakespace.rollback_on_disconnect();
             }
             *owner = None;
         }
@@ -329,46 +329,46 @@ impl Sessions {
 
     /// Opens a session for `principal`; returns its bearer token. The
     /// session may switch roles with `USE ROLE`.
-    pub fn open(&self, principal: Principal, nova: LakeSpaceSession) -> String {
-        self.open_with(principal, nova, false, None)
+    pub fn open(&self, principal: Principal, lakespace: LakeSpaceSession) -> String {
+        self.open_with(principal, lakespace, false, None)
     }
 
     /// Opens a session whose role is fixed: `USE ROLE` is refused. For
     /// sessions opened by an identity assertion, which binds the role to the
     /// caller's security context version (IDENTITY_ASSERTION.md).
-    pub fn open_fixed_role(&self, principal: Principal, nova: LakeSpaceSession) -> String {
-        self.open_with(principal, nova, true, None)
+    pub fn open_fixed_role(&self, principal: Principal, lakespace: LakeSpaceSession) -> String {
+        self.open_with(principal, lakespace, true, None)
     }
 
     /// Opens the session of a verified identity assertion: its role is
     /// fixed, and the assertion's context is kept for audit.
-    pub fn open_asserted(&self, identity: AssertedIdentity, nova: LakeSpaceSession) -> String {
+    pub fn open_asserted(&self, identity: AssertedIdentity, lakespace: LakeSpaceSession) -> String {
         let principal = identity.principal.clone();
-        self.open_with(principal, nova, true, Some(identity))
+        self.open_with(principal, lakespace, true, Some(identity))
     }
 
     fn open_with(
         &self,
         principal: Principal,
-        mut nova: LakeSpaceSession,
+        mut lakespace: LakeSpaceSession,
         fixed: bool,
         asserted: Option<AssertedIdentity>,
     ) -> String {
-        nova.set_user(principal.user.clone());
+        lakespace.set_user(principal.user.clone());
         if let Some(identity) = &asserted
             && identity.kind == crate::assertion::Kind::Service
             && let Some(purpose) = &identity.purpose
         {
-            nova.set_service_purpose(purpose.clone());
+            lakespace.set_service_purpose(purpose.clone());
         }
-        nova.set_role(principal.role.clone());
+        lakespace.set_role(principal.role.clone());
         if fixed {
-            nova.fix_role();
+            lakespace.fix_role();
         }
         // The session's plans run on its pool's memory and spill limits.
         let pool = self.pools.of(&principal.user);
         let runtime = pool.runtime();
-        if nova
+        if lakespace
             .with_state(|state| {
                 let mut config = state.config().clone();
                 let reserve = pool.sort_spill_reservation(config.target_partitions());
@@ -391,13 +391,13 @@ impl Sessions {
         let (sid, scv) = asserted.as_ref().map_or((id.as_str(), 1), |identity| {
             (identity.sid.as_str(), identity.scv)
         });
-        nova.set_reader_identity(sid.to_owned(), scv);
-        nova.set_result_cache(self.result_cache.clone(), id.clone());
+        lakespace.set_reader_identity(sid.to_owned(), scv);
+        lakespace.set_result_cache(self.result_cache.clone(), id.clone());
         let session = Arc::new(GatewaySession {
             id,
             principal,
             asserted,
-            nova: tokio::sync::Mutex::new(nova),
+            lakespace: tokio::sync::Mutex::new(lakespace),
             transaction_connection: Mutex::default(),
             pool,
             results: Mutex::new(VecDeque::new()),
@@ -554,10 +554,14 @@ mod tests {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .build()
                     .unwrap();
-                let mut nova = rt.block_on(fixed.nova.lock());
-                let refused = rt.block_on(nova.execute("use role auditor")).unwrap_err();
+                let mut lakespace = rt.block_on(fixed.lakespace.lock());
+                let refused = rt
+                    .block_on(lakespace.execute("use role auditor"))
+                    .unwrap_err();
                 assert_eq!(refused.code, lakespace_sql::ErrorCode::PermissionDenied);
-                let role = rt.block_on(nova.execute("select current_role()")).unwrap();
+                let role = rt
+                    .block_on(lakespace.execute("select current_role()"))
+                    .unwrap();
                 arrow::util::display::ArrayFormatter::try_new(
                     role[0].column(0).as_ref(),
                     &Default::default(),
@@ -697,12 +701,12 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        let nova = rt.block_on(s.nova.lock());
+        let lakespace = rt.block_on(s.lakespace.lock());
         assert!(Arc::ptr_eq(
-            &nova.context().runtime_env(),
+            &lakespace.context().runtime_env(),
             &pools.of("alice").runtime()
         ));
-        let state = nova.context().state();
+        let state = lakespace.context().state();
         let partitions = state.config().target_partitions();
         assert_eq!(
             state

@@ -84,6 +84,7 @@ from app.proxy.session import (
     activate_client_role,
     bind_placeholders,
     external_catalog,
+    gateway_stage_names,
     handle_set_statement,
     is_catalog_switch,
     is_read_only_transaction_start,
@@ -678,9 +679,11 @@ class ProxyQueryExecutor:
 
         # The read half of ``SET @x = …``: substitution happens here, after the
         # statements before it applied their assignments (NOVA-25).
+        stage_names = await gateway_stage_names(statement, self._session, connection)
         substituted = (
             await run_sql_cpu(
-                len(statement), substitute_user_variables, statement, self._session
+                len(statement), substitute_user_variables, statement, self._session,
+                stage_names,
             )
         ).sql
         return await self.run_engine_statement(
@@ -1070,7 +1073,8 @@ class ProxyQueryExecutor:
     async def _assign_user_variable(
         self, name: str, expression: str, *, username: str, connection, session_id: str | None
     ) -> WireResult:
-        expression = substitute_user_variables(expression, self._session).sql
+        stage_names = await gateway_stage_names(expression, self._session, connection)
+        expression = substitute_user_variables(expression, self._session, stage_names).sql
         token = CORRELATION_SESSION.set(self._session.correlation)
         try:
             results = await query_service.execute_statements(

@@ -9,7 +9,7 @@ is approved.
 | File | Statement family |
 |---|---|
 | [ddl.md](ddl.md) | Common object forms, database, schema, table, view, connection, model, semantic view, `SHOW`, `DESCRIBE`, `USE`, session, `EXPLAIN` |
-| [query.md](query.md) | `SELECT`, expressions, variant paths, `LATERAL FLATTEN`, `ASOF JOIN`, `PIVOT`, time travel, `CHANGES` |
+| [query.md](query.md) | `SELECT`, expressions, variant paths, `LATERAL FLATTEN`, `ASOF JOIN`, `PIVOT`, time travel, `CHANGES`, `FORECAST` and `PREDICT` |
 | [dml.md](dml.md) | `INSERT [OVERWRITE]`, `UPDATE`, `DELETE`, `MERGE`, transactions |
 | [pipelines.md](pipelines.md) | Stage, `COPY INTO`, pipe, stream, task, dynamic table |
 | [governance.md](governance.md) | Roles, users, grants, row access and masking policies, tags |
