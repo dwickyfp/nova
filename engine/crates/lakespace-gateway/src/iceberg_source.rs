@@ -447,13 +447,9 @@ impl IcebergSource {
                 Some(object) if object.table_uuid.as_ref() == Some(&probe.binding().table_uuid) => {
                     crate::lineage::Endpoint::engine(&object.id)
                 }
-                Some(_) => {
-                    return Err(nova(LakeSpaceError::new(
-                        ErrorCode::SerializationConflict,
-                        "the source catalog identity changed during binding",
-                    )));
-                }
-                None => crate::lineage::Endpoint::ExternalIceberg {
+                // No record, or one that names another table than the
+                // catalog now holds: the read is of the catalog's table.
+                _ => crate::lineage::Endpoint::ExternalIceberg {
                     catalog: self.database.clone(),
                     table_uuid: probe.binding().table_uuid.clone(),
                 },
