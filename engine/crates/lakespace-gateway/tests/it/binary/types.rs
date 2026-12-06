@@ -661,6 +661,28 @@ async fn declared_types_refuse_values_beyond_them() {
     }
     assert_eq!(query(&mut alice, &all).await.unwrap(), before);
 
+    query(&mut alice, "BEGIN").await.unwrap();
+    query(
+        &mut alice,
+        &format!("UPDATE {t} SET n = n + 1 WHERE id = 1"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        query(&mut alice, &format!("SELECT n FROM {t} WHERE id = 1"))
+            .await
+            .unwrap(),
+        ["-32767"]
+    );
+    let (code, _) = refused(
+        &mut alice,
+        &format!("UPDATE {t} SET n = n + 1 WHERE id = 2"),
+    )
+    .await;
+    assert_eq!(code, ErrorCode::NumericOutOfRange);
+    query(&mut alice, "ROLLBACK").await.unwrap();
+    assert_eq!(query(&mut alice, &all).await.unwrap(), before);
+
     // The declaration follows the field ID through a rename.
     query(
         &mut alice,
