@@ -67,6 +67,8 @@ impl TransactionalAppend for IcebergDdl {
         changes: Vec<BaseChange>,
         query_id: &str,
     ) -> LakeSpaceResult<()> {
+        self.bind_write_lineage(table, Some(&base.table_uuid), "commit")
+            .await?;
         if !changes.is_empty() {
             if consumed.is_some() {
                 return Err(LakeSpaceError::new(

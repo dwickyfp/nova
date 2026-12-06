@@ -334,6 +334,33 @@ impl Coordinator {
             .await
     }
 
+    pub(crate) async fn lineage(
+        &self,
+        key: &crate::lineage::Endpoint,
+        visible: &[&crate::lineage::Endpoint],
+    ) -> Result<Vec<crate::lineage::Edge>> {
+        self.flush().await;
+        self.log
+            .as_ref()
+            .ok_or_else(no_records)?
+            .lineage(key, visible)
+            .await
+    }
+
+    pub(crate) async fn bind_lineage(
+        &self,
+        id: Uuid,
+        target: &str,
+        kind: &str,
+        sources: &std::collections::BTreeSet<crate::lineage::Endpoint>,
+    ) -> Result<()> {
+        self.log
+            .as_ref()
+            .ok_or_else(no_records)?
+            .bind_lineage(id, target, kind, sources)
+            .await
+    }
+
     pub(crate) fn has_records(&self) -> bool {
         self.log.is_some()
     }

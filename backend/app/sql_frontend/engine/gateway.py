@@ -568,6 +568,18 @@ class GatewaySession:
 
         self._client._call(ask, first=True)
 
+    def catalog_lineage(self, request: dict[str, Any]) -> dict[str, Any]:
+        action = flight.Action("CatalogLineage", json.dumps(request).encode())
+        results = self._client._call(
+            lambda: list(self._client._flight.do_action(action, self._options())), first=True
+        )
+        if len(results) != 1:
+            raise ValueError("Missing catalog lineage response")
+        result = json.loads(results[0].body.to_pybytes())
+        if not isinstance(result, dict):
+            raise ValueError("Invalid catalog lineage response")
+        return result
+
     def autopilot_structure(self, sql: str, *, mapping: Mapping[str, str] | None = None,
                                   sandbox: str | None = None) -> AutopilotStructure:
         body = json.dumps({"format": "lakespace-autopilot-request/1", "sql": sql,

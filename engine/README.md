@@ -294,7 +294,8 @@ in one JSON file, kept outside Git with the deployment's other files:
   `timeout`, `evicted` (a session keeping more than 8 unread results),
   `disconnected`, `shutdown` (drain) or `accountadmin` (`CANCEL QUERY` by
   `accountadmin` of another user's statement).
-- `coordinator` (optional) records each statement in the engine database
+- `coordinator` is required for a native catalog with `ddl_credential` or
+  `maintenance_credential`. Read-only configurations may omit it. It records each statement in the engine database
   (`nova_engine.gateway_queries`, migration 0018) as the application login
   `db`: its query ID (the one clients see), session, principal, role, pool,
   whether it is a `read` or a `write` (anything not parsed as a read), and

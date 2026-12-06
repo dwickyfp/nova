@@ -177,6 +177,8 @@ class EngineSession(Protocol):
         """Close the session so it is never reused, for example after an unknown commit."""
         ...
 
+    async def catalog_lineage(self, request: dict[str, Any]) -> dict[str, Any]: ...
+
     async def prepare_dataset(self, sql: str, specs: tuple[ParameterSpec, ...],
                               bound: BoundParameters | None = None) -> DatasetQuery:
         """Describe a governed composable SELECT with private typed value slots."""
@@ -261,6 +263,9 @@ class Engine(Protocol):
     def signs_in_by_identity(self) -> bool:
         """Whether a caller's session opens by identity assertion, without a password."""
         ...
+
+    @property
+    def records_catalog_lineage(self) -> bool: ...
 
     @property
     def binds_dataset_queries(self) -> bool: ...

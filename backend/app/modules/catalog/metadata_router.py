@@ -43,6 +43,7 @@ router = APIRouter()
 
 CurrentUser = Annotated[dict, Depends(get_current_user)]
 _ID = r"^[0-9a-f]{64}$"
+_LINEAGE_ID = r"^(?:[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$"
 _NAME = r"^[^\x00-\x1f`]{1,256}$"
 
 
@@ -146,8 +147,18 @@ async def annotate(
 
 @router.get("/objects/{securable_id}/lineage", response_model=LineageResponse,
             response_class=SanitizingJSONResponse)
-async def lineage(securable_id: Annotated[str, Path(pattern=_ID)], user: CurrentUser):
+async def lineage(
+    securable_id: Annotated[str, Path(pattern=_LINEAGE_ID)],
+    user: CurrentUser,
+    catalog: Annotated[str | None, Query(pattern=_NAME)] = None,
+    database: Annotated[str | None, Query(pattern=_NAME)] = None,
+    object: Annotated[str | None, Query(pattern=_NAME)] = None,  # noqa: A002
+):
     try:
-        return await governance_service.lineage(securable_id, user)
+        if catalog is None and database is None and object is None:
+            return await governance_service.lineage(securable_id, user)
+        if not catalog or not database or not object:
+            raise MetadataInvalid("Supply the complete relation name")
+        return await governance_service.lineage(securable_id, user, (catalog, database, object))
     except _ERRORS as exc:
         raise _http(exc) from exc

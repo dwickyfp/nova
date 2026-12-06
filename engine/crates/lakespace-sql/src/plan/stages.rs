@@ -915,6 +915,28 @@ impl LakeSpaceSession {
     }
 
     /// `SHOW STAGES [LIKE '...'] [IN ACCOUNT | DATABASE d | SCHEMA s]`.
+    pub async fn readable_stage_ids(&self) -> Result<Vec<(String, TableReference)>> {
+        let Some(catalog) = &self.stages else {
+            return Ok(vec![]);
+        };
+        let mut visible = Vec::new();
+        for database in self
+            .ctx
+            .catalog_names()
+            .into_iter()
+            .filter(|d| !d.starts_with("lakespace$"))
+        {
+            for stage in catalog.stages(&database, None).await? {
+                match self.authorize_stage(policy::Privilege::Read, &stage).await {
+                    Ok(()) => visible.push((stage.id, stage.name)),
+                    Err(error) if error.code == ErrorCode::PermissionDenied => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(visible)
+    }
+
     pub(crate) async fn show_stages(&self, show: &Show) -> Result<RecordBatch> {
         let (database, schema) = self.current();
         let within = super::discovery::object_scope(show, (&database, &schema))?;

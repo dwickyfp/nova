@@ -11,6 +11,7 @@ publish.workspace = true
 autotests = false
 
 [dependencies]
+serde.workspace = true
 sqlparser = { workspace = true }
 datafusion = { workspace = true, features = ["sql"] }
 arrow = { workspace = true, features = ["csv", "json"] }

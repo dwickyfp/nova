@@ -28,6 +28,7 @@ from typing import Any
 
 from app.common.metadata_audit import AuditFilter, AuditReader
 from app.sql_frontend.analysis.lineage import StatementLineage, statement_lineage
+from app.sql_frontend.engine import current_engine
 
 from .metadata_repository import CATALOG_REFRESHER, catalog_transaction
 from .repository import row_id
@@ -76,16 +77,29 @@ class LineageRepository:
 
     async def statements(self, since: datetime) -> list[tuple]:
         async with catalog_transaction(read_only=True) as repo:
+            await repo.connection.execute(
+                "SELECT pg_advisory_xact_lock_shared(hashtextextended('catalog-lineage-drain',0))"
+            )
+            sealed = await repo.connection.execute(
+                "SELECT nova_meta.catalog_lineage_is_drained() AS sealed, "
+                "greatest(%s,nova_meta.catalog_lineage_resume_time()) AS since",
+                (engine_time(since),),
+            )
+            state = await sealed.fetchone()
+            if not state or not state["sealed"] and current_engine().records_catalog_lineage:
+                raise RuntimeError("Native catalog lineage requires a verified legacy drain")
+            if state["sealed"]:
+                return []
             columns = ("query_id", "event_time", "database_name", "sql_text")
             if repo.actor == CATALOG_REFRESHER:
                 cursor = await repo.connection.execute(
                     "SELECT * FROM nova_meta.catalog_lineage_statements(%s,%s)",
-                    (engine_time(since), MAX_ROWS),
+                    (state["since"], MAX_ROWS),
                 )
                 rows = await cursor.fetchall()
             else:
                 rows = await AuditReader(repo.connection).events(
-                    AuditFilter(event_type="query", status="SUCCESS", since=engine_time(since),
+                    AuditFilter(event_type="query", status="SUCCESS", since=state["since"],
                                 sql_present=True, sql_contains_any=("insert", "create")),
                     columns, limit=MAX_ROWS, newest_first=False,
                 )

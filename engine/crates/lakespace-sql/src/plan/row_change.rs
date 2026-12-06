@@ -613,6 +613,7 @@ impl LakeSpaceSession {
             LakeSpaceError::new(ErrorCode::Internal, "the change has no open transaction")
         })?;
         transaction.stage_change(reference, base, context, BaseChange { matches, assign })?;
+        transaction.remember_sources(self.query_history.as_deref());
         Ok(rows)
     }
 

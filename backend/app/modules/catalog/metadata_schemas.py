@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -120,7 +122,16 @@ class SearchResponse(BaseModel):
     truncated: bool = False
 
 
+class LineageMapping(BaseModel):
+    object_id: UUID
+    name: tuple[str, str, str]
+
+
 class LineageNode(BaseModel):
+    mapping: LineageMapping | None = None
+    node_kind: Literal["engine", "stage", "external_iceberg", "legacy"] = "legacy"
+    catalog_identity: str | None = None
+    iceberg_uuid: UUID | None = None
     id: str
     full_name: str
     status: str

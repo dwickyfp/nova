@@ -50,6 +50,10 @@ export interface SearchResponse {
 }
 
 export interface LineageNode {
+  mapping?: { object_id: string; name: [string, string, string] } | null
+  node_kind?: 'engine' | 'stage' | 'external_iceberg' | 'legacy'
+  catalog_identity?: string | null
+  iceberg_uuid?: string | null
   id: string
   full_name: string
   status: 'live' | 'dropped'
@@ -127,6 +131,7 @@ export function annotateSecurable(
   return api.patch<SecurableDetail>(`${BASE}/objects/${id}/annotations`, changes)
 }
 
-export function getLineage(id: string) {
-  return api.get<LineageResponse>(`${BASE}/objects/${id}/lineage`)
+export function getLineage(id: string, catalog: string, database: string, object: string) {
+  const params = new URLSearchParams({ catalog, database, object })
+  return api.get<LineageResponse>(`${BASE}/objects/${id}/lineage?${params}`)
 }

@@ -85,12 +85,14 @@ def warehouse(tmp_path, monkeypatch, request):
     grant = {"table": table}
     if getattr(request, "param", "masked") == "masked":
         grant["masks"] = {"salary": "NULL"}
+    iceberg = catalog_config(Path(stack))
     config = {
+        "coordinator": {"db": iceberg["engine_db"], "name": namespace},
         "listen": "127.0.0.1:0",
         "assertion_keys": {KEY.kid: base64.b64encode(
             KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         ).decode()},
-        "databases": [{"name": "lake", "iceberg": catalog_config(Path(stack))}],
+        "databases": [{"name": "lake", "iceberg": iceberg}],
         "users": [{"name": user, "roles": [role]} for user, role in
                   (("alice", "analyst"), ("bob", "reader"), ("owner", "builder"))],
         "roles": [

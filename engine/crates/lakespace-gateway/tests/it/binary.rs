@@ -169,10 +169,10 @@ fn start_lines(config: &Path) -> (Gateway, String, Vec<String>) {
     let mut before = vec![];
     loop {
         let mut line = String::new();
-        assert!(
-            stdout.read_line(&mut line).unwrap() > 0,
-            "it stopped: {before:?}"
-        );
+        if stdout.read_line(&mut line).unwrap() == 0 {
+            let stderr = child.stderr.take().map(|t| t.join());
+            panic!("it stopped: {before:?}; stderr: {stderr:?}");
+        }
         match line.trim().strip_prefix("lakespace-gateway listening on ") {
             Some(address) => return (child, address.to_owned(), before),
             None => before.push(line.trim().to_owned()),
@@ -4141,6 +4141,7 @@ mod iceberg_stack {
         let filtered = |t: &str| serde_json::json!({"table": t, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}});
         let text = serde_json::json!({
             "listen": "127.0.0.1:0",
+            "coordinator": {"db":stack.engine_db_config(),"name":uuid::Uuid::now_v7().simple().to_string()},
             "databases": [{"name": "lake", "iceberg": {
                 "uri": read.uri, "warehouse": read.warehouse,
                 "credential": read.credential, "scope": read.scope,
@@ -5341,8 +5342,10 @@ mod iceberg_stack {
                 "stage_vendor":{"sts_endpoint":stack.s3_endpoint(),"s3_endpoint":stack.s3_endpoint(),
                     "access_key_id":stack.stage_vendor_access_key(),
                     "secret_key":{"file":secret_file.to_string_lossy()}}}}],
-            "users":[{"name":"mia","salt":"0a0b","password_sha256":password_hash("0a0b","mia-pw"),"default_role":"loader","roles":["loader"]}],
-            "roles":[{"name":"loader","grants":[{"table":copied},{"table":piped},{"table":stream},{"table":sink}],"privileges":[
+            "users":[{"name":"mia","salt":"0a0b","password_sha256":password_hash("0a0b","mia-pw"),"default_role":"loader","roles":["loader","relation_only","stage_only"]}],
+            "roles":[{"name":"relation_only","grants":[{"table":copied}]},
+                      {"name":"stage_only","grants":[],"privileges":[{"kind":"stage","privilege":"read","on":stage}]},
+                      {"name":"loader","grants":[{"table":copied},{"table":piped},{"table":stream},{"table":sink}],"privileges":[
                 {"privilege":"create","on":schema},
                 {"privilege":"create stage","on":schema},
                 {"privilege":"create pipe","on":schema},
@@ -5566,6 +5569,29 @@ mod iceberg_stack {
 
         // Unloading: the query's rows go to a new file below the path, which
         // LIST then shows and a READ key reads back.
+        async fn lineage(
+            client: &mut FlightSqlServiceClient<Channel>,
+            name: &str,
+        ) -> serde_json::Value {
+            let request = serde_json::json!({"name": name.split('.').collect::<Vec<_>>()});
+            let mut stream = client
+                .do_action(arrow_flight::Action::new(
+                    "CatalogLineage",
+                    request.to_string().into_bytes(),
+                ))
+                .await
+                .unwrap();
+            serde_json::from_slice(&stream.message().await.unwrap().unwrap().body).unwrap()
+        }
+        query(&mut mia, &format!("COPY INTO @{stage}/empty FROM (SELECT id FROM {copied} WHERE false) FORMAT = (TYPE = JSON)")).await.unwrap();
+        let before_unload = lineage(&mut mia, &copied).await;
+        assert!(
+            before_unload["edges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|edge| edge["endpoint"]["kind"] != "stage" || edge["upstream"] == true)
+        );
         let out = query(
             &mut mia,
             &format!(
@@ -5575,6 +5601,40 @@ mod iceberg_stack {
         )
         .await
         .unwrap();
+        let visible = lineage(&mut mia, &copied).await;
+        let stage_id = lineage(&mut mia, &stage).await["anchor"]["object_id"]
+            .as_str()
+            .expect("stage lineage anchor has an object ID")
+            .to_owned();
+        for upstream in [true, false] {
+            assert!(
+                visible["edges"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|edge| edge["upstream"] == upstream
+                        && edge["endpoint"]
+                            == serde_json::json!({"kind":"stage","object_id":stage_id}))
+            );
+        }
+        query(&mut mia, "USE ROLE relation_only").await.unwrap();
+        let restricted = lineage(&mut mia, &copied).await;
+        assert!(
+            restricted["edges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|edge| edge["endpoint"]["kind"] != "stage")
+        );
+        assert_eq!(lineage(&mut mia, &stage).await["found"], false);
+        query(&mut mia, "USE ROLE stage_only").await.unwrap();
+        assert!(
+            lineage(&mut mia, &stage).await["edges"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        query(&mut mia, "USE ROLE loader").await.unwrap();
         assert_eq!(out.len(), 1, "{out:?}");
         let row: Vec<&str> = out[0].split('|').collect();
         assert!(
@@ -6574,6 +6634,7 @@ mod iceberg_stack {
         let upkeep = stack.catalog_config(MAINTENANCE);
         let text = serde_json::json!({
             "listen": "127.0.0.1:0",
+            "coordinator": {"db":stack.engine_db_config(),"name":uuid::Uuid::now_v7().simple().to_string()},
             "databases": [{"name": "lake", "iceberg": {
                 "uri": read.uri, "warehouse": read.warehouse,
                 "credential": read.credential, "scope": read.scope,

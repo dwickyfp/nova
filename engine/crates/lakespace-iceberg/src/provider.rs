@@ -23,6 +23,7 @@ use crate::storage::StorageProfiles;
 
 /// Iceberg table provider pinned to one snapshot.
 pub struct LakeSpaceIcebergTableProvider {
+    catalog_object_id: Option<String>,
     binding: TableBinding,
     schema: SchemaRef,
 }
@@ -40,7 +41,11 @@ impl LakeSpaceIcebergTableProvider {
             planner::load_table(profiles, storage_profile, metadata_location, table_ident).await?;
         let binding = planner::bind(&table, metadata_location, storage_profile, options)?;
         let schema = planner::binding_schema(&table, &binding)?;
-        Ok(Self { binding, schema })
+        Ok(Self {
+            binding,
+            schema,
+            catalog_object_id: None,
+        })
     }
 
     /// Resolves `table_ident` through a catalog, then binds its current
@@ -58,7 +63,20 @@ impl LakeSpaceIcebergTableProvider {
 
     /// Rebuilds a provider from a decoded binding (scheduler side).
     pub fn from_binding(binding: TableBinding, schema: SchemaRef) -> Self {
-        Self { binding, schema }
+        Self {
+            binding,
+            schema,
+            catalog_object_id: None,
+        }
+    }
+
+    pub fn with_catalog_object_id(mut self, id: String) -> Self {
+        self.catalog_object_id = Some(id);
+        self
+    }
+
+    pub fn catalog_object_id(&self) -> Option<&str> {
+        self.catalog_object_id.as_deref()
     }
 
     pub fn binding(&self) -> &TableBinding {

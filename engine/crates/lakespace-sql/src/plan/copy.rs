@@ -346,6 +346,9 @@ impl LakeSpaceSession {
             )
         })?;
         let stage = self.resolve_stage(stage_ref, StageAccess::Read).await?;
+        if let Some(history) = &self.query_history {
+            history.copy_from_stage(&stage.id);
+        }
         let format = o
             .format
             .clone()
