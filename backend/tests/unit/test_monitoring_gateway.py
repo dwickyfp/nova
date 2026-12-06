@@ -93,7 +93,7 @@ class Session:
             result.columns = ["query_id", "user_name", "role_name", "pool", "kind", "state",
                               "error_code", "reason", "started_at", "finished_at",
                               "rows_scanned", "bytes_read", "estimated_rows",
-                              "peak_memory_bytes"]
+                              "peak_memory_bytes", "cpu_time_ms"]
             result.rows = self.engine.records
         return result
 
@@ -359,6 +359,68 @@ async def test_a_database_filter_that_is_not_a_name_never_reaches_sql(engine, db
 def test_a_malformed_load_log_reads_as_empty() -> None:
     record = dict(zip(LOAD_COLUMNS, _load("l1", "loaded", 1, load_log="not json"), strict=True))
     assert monitoring_gateway._load_item(record)["load_log"] == []
+
+
+# ── CPU time on the Cost page ─────────────────────────────────────────
+
+def _cost_event(log_id: str, *engine_ids: str) -> dict:
+    return {"log_id": log_id, "query_id": log_id, "event_time": "", "user_name": "bob",
+            "database_name": "sales", "sql_text": "select 1", "duration_ms": 9,
+            "rows_affected": 1, "status": "SUCCESS", "error_message": None,
+            "engine_query_ids": list(engine_ids)}
+
+
+@pytest.fixture
+def cost_events(monkeypatch):
+    from app.modules.monitoring import service as service_module
+
+    events: list[dict] = []
+
+    async def history(**kwargs) -> dict:
+        return {"items": [dict(e) for e in events], "total": len(events)}
+
+    monkeypatch.setattr(service_module.monitoring_repo, "get_query_cost_history", history)
+    return events
+
+
+async def test_cost_history_adds_the_cpu_time_the_caller_may_see(engine, cost_events) -> None:
+    other = "11111111-2222-3333-4444-555555555555"
+    hidden = "99999999-2222-3333-4444-555555555555"
+    engine.records = [
+        [QUERY_ID, "bob", "analyst", "default", "read", "succeeded", None, None, None, None,
+         3, 10, 3, 64, 40],
+        [other, "bob", "analyst", "default", "read", "succeeded", None, None, None, None,
+         3, 10, 3, 64, 2],
+        # A record written before CPU time was counted.
+        ["22222222-3333-4444-5555-666666666666", "bob", "analyst", "default", "read",
+         "succeeded", None, None, None, None, 1, 1, 1, 1, None],
+    ]
+    cost_events.extend([
+        _cost_event("a", QUERY_ID.upper(), other),  # a script: both statements
+        _cost_event("b", hidden),                    # not visible to the caller
+        _cost_event("c"),                            # no engine statement
+        _cost_event("d", "22222222-3333-4444-5555-666666666666"),
+    ])
+    result = await monitoring_service.get_query_cost_history(actor=ADMIN, limit=50, offset=0)
+    assert engine.opened == [("alice", "", ADMIN)]
+    assert engine.statements == [("SHOW QUERIES", "ACCOUNTADMIN")]
+    assert [i["cpu_time_ms"] for i in result["items"]] == [42, None, None, None]
+    assert all("engine_query_ids" not in i for i in result["items"])
+
+
+async def test_cost_history_keeps_its_rows_when_the_gateway_refuses(engine, cost_events) -> None:
+    engine.refuse = True
+    cost_events.append(_cost_event("a", QUERY_ID))
+    result = await monitoring_service.get_query_cost_history(actor=ADMIN, limit=50, offset=0)
+    assert [i["cpu_time_ms"] for i in result["items"]] == [None]
+
+
+async def test_cost_history_without_engine_statements_opens_no_session(
+    engine, cost_events
+) -> None:
+    cost_events.append(_cost_event("a"))
+    result = await monitoring_service.get_query_cost_history(actor=ADMIN, limit=50, offset=0)
+    assert result["items"][0]["cpu_time_ms"] is None and engine.opened == []
 
 
 # ── the default engine ────────────────────────────────────────────────
