@@ -128,8 +128,8 @@ async def approve_external(
     ):
         target = await (
             await engine.execute(
-                "SELECT object_id FROM nova_engine.engine_objects WHERE object_id=%s AND table_uuid=%s "
-                "AND dropped_at IS NULL AND kind='table' FOR SHARE",
+                "SELECT object_id FROM nova_engine.engine_objects WHERE object_id=%s "
+                "AND table_uuid=%s AND dropped_at IS NULL AND kind='table' FOR SHARE",
                 (engine_id, iceberg_uuid),
             )
         ).fetchone()
