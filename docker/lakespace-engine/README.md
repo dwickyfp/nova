@@ -46,6 +46,7 @@ Optional bootstrap settings, used by the production Compose
 | `LAKESPACE_STAGE_VENDOR_ACCESS_KEY`, `LAKESPACE_STAGE_VENDOR_SECRET_FILE` | The gateway's stage vendor (W5 R17): the storage user's access key ID goes into the gateway configuration, with `secret_key: {"file": ...}` naming the file. The gateway reads the secret when it starts |
 | `LAKESPACE_APP_UID` | The user that owns the MySQL proxy's TLS key, so an unprivileged app can read it |
 | `LAKESPACE_PROXY_TLS_NAMES` | Extra comma-separated names on the proxy's certificate, such as the public host name |
+| `LAKESPACE_AI_*`, `LAKESPACE_ML_*`, `LAKESPACE_GATEWAY_POOL_*`, `LAKESPACE_GATEWAY_DRAIN_SECS` | The gateway's AI and ML function limits, its default pool and its drain time, written into the gateway configuration. Each must be a whole number. Unset, the gateway's built-in value is used. The names and the production values are in [deploy/production](../../deploy/production/README.md#settings-the-owner-fills-in) |
 
 Engine principal secrets that Polaris issues are kept in the
 `docker_nova_engine_state` volume (`principals.json`, mode 600).

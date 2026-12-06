@@ -28,7 +28,8 @@ ROOT_START = {
 STATE = {"lakespace-metadata-db", "lakespace-redis", "lakespace-polaris",
          "lakespace-lake", "lakespace-catalog-db"}
 #: Environment names that look like credentials but hold none.
-NOT_SECRET = {"S3_ACCESS_KEY", "POLARIS_STORAGE_AWS_ACCESS_KEY", "STAGE_VENDOR_ACCESS_KEY",
+NOT_SECRET = {"S3_ACCESS_KEY", "LAKESPACE_AI_MAX_TOKENS", "POLARIS_STORAGE_AWS_ACCESS_KEY",
+              "STAGE_VENDOR_ACCESS_KEY",
               "APP_ACCESS_KEY", "POLARIS_S3_ACCESS_KEY", "LAKESPACE_ASSERTION_KEY_ID",
               "LAKESPACE_STAGE_VENDOR_ACCESS_KEY", "LAKESPACE_STAGE_VENDOR_SECRET_FILE",
               "LAKESPACE_SECRETS", "LAKESPACE_SECRET_FILES", "LAKESPACE_METADATA_PASSWORDS_FILE",
@@ -116,6 +117,71 @@ def check(config: dict) -> list[str]:
         entrypoint = spec.get("entrypoint") or []
         if wanted and entrypoint[:2] != ["sh", "/lakespace/secret-env.sh"]:
             fail("does not start through secret-env.sh")
+    errors.extend(gateway_sizing(services))
+    return errors
+
+
+#: Memory the gateway process needs beside its pool: plans, sessions, the
+#: Flight server and the catalog clients.
+GATEWAY_HEADROOM = 1 << 30
+_UNITS = {"": 1, "b": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30}
+
+
+def size(text: str) -> int:
+    """A Compose or tmpfs size (``4g``, ``512m``, ``8589934592``) in bytes."""
+    match = re.fullmatch(r"(\d+)([bkmg]?)", str(text).strip().lower())
+    if not match:
+        raise ValueError(f"unreadable size {text!r}")
+    return int(match.group(1)) * _UNITS[match.group(2)]
+
+
+def seconds(text: str) -> float:
+    """A resolved Compose duration (``1m0s``, ``45s``) in seconds."""
+    total = 0.0
+    for amount, unit in re.findall(r"([\d.]+)(h|ms|m|s)", str(text)):
+        total += float(amount) * {"h": 3600, "m": 60, "s": 1, "ms": 0.001}[unit]
+    return total
+
+
+def gateway_sizing(services: dict) -> list[str]:
+    """The gateway's workload pool fits its container.
+
+    The bootstrap writes the pool from its environment. Spill files go to
+    the gateway's /tmp, a tmpfs that counts against the container's memory,
+    so memory plus spill plus headroom must fit ``mem_limit``, spill must fit
+    the tmpfs, and statements must be given less time to drain than Compose
+    waits before it kills the gateway.
+    """
+    errors: list[str] = []
+    gateway = services.get("lakespace-gateway")
+    bootstrap = services.get("lakespace-engine-bootstrap")
+    if not gateway or not bootstrap:
+        return ["lakespace-gateway or lakespace-engine-bootstrap is missing"]
+    environment = bootstrap.get("environment", {}) or {}
+
+    def setting(name: str) -> int | None:
+        raw = str(environment.get(name, "")).strip()
+        if not raw.isdigit():
+            errors.append(f"lakespace-engine-bootstrap: {name} must be set to a whole number")
+            return None
+        return int(raw)
+
+    memory = setting("LAKESPACE_GATEWAY_POOL_MEMORY_BYTES")
+    spill = setting("LAKESPACE_GATEWAY_POOL_SPILL_BYTES")
+    drain = setting("LAKESPACE_GATEWAY_DRAIN_SECS")
+    limit = size(gateway.get("mem_limit", "0"))
+    tmp = next((entry for entry in gateway.get("tmpfs", []) if entry.startswith("/tmp:")), None)
+    tmp_size = size(re.search(r"size=([^,]+)", tmp).group(1)) if tmp and "size=" in tmp else 0
+    if memory is not None and spill is not None:
+        if memory + spill + GATEWAY_HEADROOM > limit:
+            errors.append(
+                "lakespace-gateway: pool memory plus spill plus 1 GiB is more than its mem_limit")
+        if spill > tmp_size:
+            errors.append("lakespace-gateway: pool spill is more than its /tmp tmpfs")
+    grace = seconds(gateway.get("stop_grace_period", "10s"))
+    if drain is not None and drain >= grace:
+        errors.append("lakespace-gateway: LAKESPACE_GATEWAY_DRAIN_SECS is not below its "
+                      "stop_grace_period")
     return errors
 
 

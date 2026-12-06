@@ -828,6 +828,31 @@ services:
       LAKESPACE_APP_UID: "10001"
       LAKESPACE_AI_ENDPOINT: http://lakespace-web:8000
       LAKESPACE_AI_TOKEN_FILE: /run/secrets/gateway_internal_token
+      # What one SQL statement may send to the AI functions: rows per request,
+      # requests in flight, seconds per request, rows and tokens in all (the
+      # cost cap). FORECAST and PREDICT have their own.
+      LAKESPACE_AI_BATCH_ROWS: "16"
+      LAKESPACE_AI_CONCURRENCY: "4"
+      LAKESPACE_AI_TIMEOUT_SECS: "60"
+      LAKESPACE_AI_MAX_ROWS: "10000"
+      LAKESPACE_AI_MAX_TOKENS: "1000000"
+      LAKESPACE_ML_BATCH_ROWS: "1000"
+      LAKESPACE_ML_CONCURRENCY: "4"
+      LAKESPACE_ML_TIMEOUT_SECS: "120"
+      LAKESPACE_ML_MAX_ROWS: "1000000"
+      # The gateway's one workload pool. Memory plus spill (written to the
+      # gateway's /tmp, a tmpfs that counts against its mem_limit) must fit
+      # the lakespace-gateway container with room for the process;
+      # check-compose.py checks this. Change them with its mem_limit and tmpfs.
+      LAKESPACE_GATEWAY_POOL_MAX_CONCURRENT: "16"
+      LAKESPACE_GATEWAY_POOL_QUEUE_LEN: "64"
+      LAKESPACE_GATEWAY_POOL_QUEUE_TIMEOUT_MS: "30000"
+      LAKESPACE_GATEWAY_POOL_MEMORY_BYTES: "3221225472"  # 3 GiB
+      LAKESPACE_GATEWAY_POOL_SPILL_BYTES: "3221225472"   # 3 GiB, within the 4 GiB /tmp
+      LAKESPACE_GATEWAY_POOL_STATEMENT_TIMEOUT_MS: "0"
+      # Seconds running statements get to finish on stop; below the gateway's
+      # stop_grace_period.
+      LAKESPACE_GATEWAY_DRAIN_SECS: "45"
       LAKESPACE_STAGE_VENDOR_ACCESS_KEY: lakespace-stage-vendor
       LAKESPACE_STAGE_VENDOR_SECRET_FILE: /run/secrets/stage_vendor_secret_key
       # The name MySQL clients use for port 4406, on the proxy's certificate.
