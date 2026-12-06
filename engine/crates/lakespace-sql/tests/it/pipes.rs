@@ -1081,7 +1081,7 @@ fn recorded_load(
         user: user.into(),
         role: "loader".into(),
         run,
-        pipe: pipe.map(str::to_owned),
+        pipe: pipe.map(|p| TableReference::partial("public", p)),
         state: "loaded".into(),
         error_code: None,
         rows_loaded: 2,
@@ -1163,4 +1163,5 @@ async fn nsql_stg_009_loads_are_listed_to_who_may_see_them() {
     assert_eq!(viewed[0].schema().fields(), shown[0].schema().fields());
     // A null pipe name reads as empty here: alice's load was not a pipe's.
     assert_eq!(column(&shown, "pipe_name"), ["p", ""]);
+    assert_eq!(column(&shown, "pipe_schema"), ["public", ""]);
 }

@@ -84,9 +84,9 @@ pub struct LoadRecord {
     pub user: String,
     pub role: String,
     pub run: Option<LoadRun>,
-    /// For a listed record, the pipe's current name; `None` when the load
-    /// was not a pipe's or the pipe is gone.
-    pub pipe: Option<String>,
+    /// For a listed record, the pipe's current schema and name; `None` when
+    /// the load was not a pipe's or the pipe is gone.
+    pub pipe: Option<TableReference>,
     /// `loaded`, `partially_loaded` or `load_failed`.
     pub state: String,
     /// The statement's error code when the load failed.
@@ -244,6 +244,7 @@ fn load_schema() -> Arc<Schema> {
         text("stage_name", false),
         text("user_name", false),
         text("role_name", false),
+        text("pipe_schema", true),
         text("pipe_name", true),
         text("task_run_id", true),
         text("state", false),
@@ -302,7 +303,8 @@ fn load_batch(rows: &[LoadRecord]) -> Result<RecordBatch> {
         text(&|r| Some(r.stage.to_string())),
         text(&|r| Some(r.user.clone())),
         text(&|r| Some(r.role.clone())),
-        text(&|r| r.pipe.clone()),
+        text(&|r| r.pipe.as_ref().and_then(|p| p.schema()).map(str::to_owned)),
+        text(&|r| r.pipe.as_ref().map(|p| p.table().to_owned())),
         text(&|r| r.run.as_ref().map(|run| run.run_id.clone())),
         text(&|r| Some(r.state.clone())),
         text(&|r| r.error_code.clone()),
