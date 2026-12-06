@@ -92,7 +92,7 @@ jobs:
         run: uv sync --locked
       - name: Build pinned metadata test runtime and transaction pooler
         timeout-minutes: 8
-        run: docker build -f docker/metadata-test.Dockerfile -t nova-metadata-test:ci .
+        run: docker build -f docker/metadata-test.Dockerfile -t lakespace-metadata-test:ci .
       - name: Prepare private TLS fixture
         working-directory: backend
         run: uv run python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/nova-metadata-pg"
@@ -109,7 +109,7 @@ jobs:
             -e RUNNER_TEMP \
             -v "$RUNNER_TEMP/nova-metadata-pg:$RUNNER_TEMP/nova-metadata-pg:ro" \
             -v "$RUNNER_TEMP/nova-metadata-report:/reports" \
-            nova-metadata-test:ci - <<'PY'
+            lakespace-metadata-test:ci - <<'PY'
           import json
           import os
           from pathlib import Path
@@ -186,7 +186,7 @@ jobs:
         run: |
           umask 077
           docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" \
-            logs --no-color nova-metadata-db > "$RUNNER_TEMP/nova-metadata-server.log" 2>&1
+            logs --no-color lakespace-metadata-db > "$RUNNER_TEMP/nova-metadata-server.log" 2>&1
           uv run python tests/integration/check_metadata_logs.py "$RUNNER_TEMP/nova-metadata-server.log" \
             > "$RUNNER_TEMP/nova-metadata-report/log-scan.json"
       - uses: actions/upload-artifact@v4
@@ -502,7 +502,7 @@ jobs:
       - name: Build pinned metadata test runtime and transaction pooler
         timeout-minutes: 8
         working-directory: .
-        run: docker build -f docker/metadata-test.Dockerfile -t nova-metadata-test:ci .
+        run: docker build -f docker/metadata-test.Dockerfile -t lakespace-metadata-test:ci .
 
       - name: Start the disposable metadata PostgreSQL
         working-directory: backend
@@ -557,7 +557,7 @@ jobs:
     # metadata schema (docs/architecture/native-engine/POLICY_STORE.md): the
     # metadata job's disposable TLS fixture, a deployment migrated and
     # activated by engine/scripts/policy-store-pg17.py, and the ignored
-    # tests in nova-gateway tests/it/policy_store.rs. Secrets are generated
+    # tests in lakespace-gateway tests/it/policy_store.rs. Secrets are generated
     # per run and never printed.
     name: Engine policy store (PostgreSQL 17)
     needs: [changes]
@@ -594,7 +594,7 @@ jobs:
           echo "binary=$binary" >> "$GITHUB_OUTPUT"
       - name: Build pinned metadata test runtime and transaction pooler
         timeout-minutes: 8
-        run: docker build -f docker/metadata-test.Dockerfile -t nova-metadata-test:ci .
+        run: docker build -f docker/metadata-test.Dockerfile -t lakespace-metadata-test:ci .
       - name: Prepare private TLS fixture
         working-directory: backend
         run: uv run python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/nova-metadata-pg"
@@ -738,7 +738,7 @@ jobs:
         with:
           workspaces: engine -> target
 
-      - name: Build nova-gateway and the policy decisions runner
+      - name: Build lakespace-gateway and the policy decisions runner
         working-directory: engine
         run: |
           cargo build --locked -p lakespace-gateway --bin lakespace-gateway
@@ -781,7 +781,7 @@ jobs:
       # disposable PG17 TLS fixture, the gateway on loopback.
       - name: Build pinned metadata test runtime and transaction pooler
         timeout-minutes: 8
-        run: docker build -f docker/metadata-test.Dockerfile -t nova-metadata-test:ci .
+        run: docker build -f docker/metadata-test.Dockerfile -t lakespace-metadata-test:ci .
 
       - name: Prepare private TLS fixture
         working-directory: backend
@@ -945,11 +945,11 @@ jobs:
         id: gateway-image
         with:
           path: ${{ runner.temp }}/gateway.tar
-          key: production-gateway-${{ runner.arch }}-${{ hashFiles('docker/nova-gateway.Dockerfile', 'engine/**', '.dockerignore') }}
+          key: production-gateway-${{ runner.arch }}-${{ hashFiles('docker/lakespace-gateway.Dockerfile', 'engine/**', '.dockerignore') }}
       - name: Build the gateway release image
         if: steps.gateway-image.outputs.cache-hit != 'true'
         run: |
-          docker build -f docker/nova-gateway.Dockerfile -t lakespace-gateway:ci .
+          docker build -f docker/lakespace-gateway.Dockerfile -t lakespace-gateway:ci .
           docker save -o "$RUNNER_TEMP/gateway.tar" lakespace-gateway:ci
           docker builder prune --all --force
       - uses: actions/cache/save@v4
@@ -968,7 +968,7 @@ jobs:
         run: bash deploy/production/check-full-stack.sh
 
   nova-engine-compose:
-    # The `nova-engine` Compose profile (docker/nova-engine/README.md): the
+    # The `lakespace-engine` Compose profile (docker/nova-engine/README.md): the
     # Rust gateway, Polaris, the lake and the engine database start from a
     # fresh volume, the bootstrap reruns idempotently, and the app signs in to
     # the gateway over the profile's runtime TLS by identity assertion.
@@ -979,7 +979,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      COMPOSE: docker compose -p nova-engine-ci -f docker/docker-compose-engine.yml --profile nova-engine
+      COMPOSE: docker compose -p nova-engine-ci -f docker/docker-compose-engine.yml --profile lakespace-engine
     steps:
       - uses: actions/checkout@v4
 
@@ -1013,26 +1013,26 @@ jobs:
         run: |
           docker compose ls
           $COMPOSE config --quiet
-          $COMPOSE up -d --build --wait nova-gateway
+          $COMPOSE up -d --build --wait lakespace-gateway
 
       - name: The bootstrap reruns without changes
-        run: $COMPOSE run --rm nova-engine-bootstrap
+        run: $COMPOSE run --rm lakespace-engine-bootstrap
 
       - name: Sign in to the gateway over TLS by identity assertion
         run: |
           $COMPOSE run --rm -T --no-deps -e LAKESPACE_ASSERTION_SIGNING_KEY -e LAKESPACE_ASSERTION_KEY_ID \
-            --entrypoint python nova-engine-bootstrap -I - <<'PY'
+            --entrypoint python lakespace-engine-bootstrap -I - <<'PY'
           import os
           import sys
           from pathlib import Path
 
-          sys.path.insert(0, "/opt/nova/backend")
+          sys.path.insert(0, "/opt/lakespace/backend")
           from app.sql_frontend.engine.assertion import load_assertion_key, sign_assertion
           from app.sql_frontend.engine.gateway import GatewayClient
 
           key = load_assertion_key(os.environ["LAKESPACE_ASSERTION_SIGNING_KEY"],
                                    os.environ["LAKESPACE_ASSERTION_KEY_ID"])
-          client = GatewayClient("grpc+tls://nova-gateway:32010",
+          client = GatewayClient("grpc+tls://lakespace-gateway:32010",
                                  tls_root_certs=Path("/nova-engine/tls/ca.crt").read_bytes())
           session = client.open_session(sign_assertion(
               key, principal="compose_check", role="checker", security_context_version=1,
@@ -1046,7 +1046,7 @@ jobs:
 
       - name: Gateway logs
         if: failure()
-        run: $COMPOSE logs --no-color nova-engine-bootstrap nova-gateway nova-polaris | tail -n 300
+        run: $COMPOSE logs --no-color lakespace-engine-bootstrap lakespace-gateway lakespace-polaris | tail -n 300
 
       - name: Tear down the profile
         if: always()
@@ -1444,9 +1444,9 @@ jobs:
       # stack in the image, so their tests run there too. No Nova or network
       # is needed: Nova reads are covered by the backend and live checks.
       - name: Build the notebook runtime image
-        run: docker build -t nova-notebook-runtime:ci docker/notebook-runtime
+        run: docker build -t lakespace-notebook-runtime:ci docker/notebook-runtime
 
       - name: Kernel tests
         run: >-
-          docker run --rm --entrypoint python nova-notebook-runtime:ci
-          -m pytest -q -p no:cacheprovider /opt/nova/tests
+          docker run --rm --entrypoint python lakespace-notebook-runtime:ci
+          -m pytest -q -p no:cacheprovider /opt/lakespace/tests

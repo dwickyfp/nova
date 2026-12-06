@@ -1,24 +1,24 @@
-- targets: ["nova-worker:9102"]
+- targets: ["lakespace-worker:9102"]
   labels:
-    service: nova-worker
-- targets: ["nova-ingestion-worker:9105"]
+    service: lakespace-worker
+- targets: ["lakespace-ingestion-worker:9105"]
   labels:
-    service: nova-ingestion-worker
-- targets: ["nova-ml-worker:9106"]
+    service: lakespace-ingestion-worker
+- targets: ["lakespace-ml-worker:9106"]
   labels:
-    service: nova-ml-worker
-- targets: ["nova-notebook-worker:9107"]
+    service: lakespace-ml-worker
+- targets: ["lakespace-notebook-worker:9107"]
   labels:
-    service: nova-notebook-worker
-- targets: ["nova-automation-worker:9108"]
+    service: lakespace-notebook-worker
+- targets: ["lakespace-automation-worker:9108"]
   labels:
-    service: nova-automation-worker
-- targets: ["nova-autopilot-worker:9109"]
+    service: lakespace-automation-worker
+- targets: ["lakespace-autopilot-worker:9109"]
   labels:
-    service: nova-autopilot-worker
-- targets: ["nova-maintenance-worker:9110"]
+    service: lakespace-autopilot-worker
+- targets: ["lakespace-maintenance-worker:9110"]
   labels:
-    service: nova-maintenance-worker
-- targets: ["nova-outbox-worker:9111"]
+    service: lakespace-maintenance-worker
+- targets: ["lakespace-outbox-worker:9111"]
   labels:
-    service: nova-outbox-worker
+    service: lakespace-outbox-worker

@@ -90,7 +90,7 @@ ID to be named in the evidence file) before it can be `pass`:
 - DDL (A-W3): table DDL, `UNDROP`, partition transforms, type promotion,
   `ADD COLUMN ... DEFAULT`, rename and views are served by the gateway
   (#386, #401, #404, #409, #426, #437) and tested in
-  `nova-gateway/tests/it/binary.rs` (`ddl`, `schemas`).
+  `lakespace-gateway/tests/it/binary.rs` (`ddl`, `schemas`).
 - Discovery (SHOW-001, -005): #371 plus gateway listings.
 - Tasks (TASK-001, -005, -006, -008): `task_lifecycle_uses_the_creators_role_and_gateway_runner`
   creates a suspended task, resumes it, runs `EXECUTE TASK`, stops at a

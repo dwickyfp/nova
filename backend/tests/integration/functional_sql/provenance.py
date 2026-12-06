@@ -19,7 +19,7 @@ def source_snapshot() -> dict[str, str]:
     configuration = [
         backend / "pyproject.toml",
         backend / "uv.lock",
-        backend.parent / "docker/nova.yaml",
+        backend.parent / "docker/lakespace.yaml",
     ]
     for path in configuration:
         digest.update(path.name.encode())

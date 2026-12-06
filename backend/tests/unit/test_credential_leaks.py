@@ -1,6 +1,6 @@
 """Regression tests for hardcoded credential leaks.
 
-Invariant under test (AGENTS.md): credentials come from ``nova.yaml`` / env and
+Invariant under test (AGENTS.md): credentials come from ``lakespace.yaml`` / env and
 never appear as literals in code, FILES() injection, or API responses.
 """
 
@@ -35,7 +35,7 @@ def test_no_hardcoded_credential_literals_in_source(module_name, literal):
 
 
 class TestCredentialParamsFromConfig:
-    """get_credential_params must read nova.yaml, not a constant."""
+    """get_credential_params must read lakespace.yaml, not a constant."""
 
     def test_credentials_come_from_config(self, monkeypatch):
         monkeypatch.setattr(

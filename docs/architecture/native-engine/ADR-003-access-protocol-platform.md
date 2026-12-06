@@ -261,7 +261,7 @@ to 1105.
   with Lane C.
 - **Session close**: the `CloseSession` action is served. Transaction
   rollback on close follows with gateway transactions.
-- **Gateway process**: `nova-gateway --config <file>` runs the Flight SQL
+- **Gateway process**: `lakespace-gateway --config <file>` runs the Flight SQL
   endpoint with Parquet and Iceberg tables, a static fail-closed policy
   (grants, row filters, masks) and TLS off loopback (`engine/README.md`,
   "Run the gateway"), for Lane C's integration tests. Iceberg tables are

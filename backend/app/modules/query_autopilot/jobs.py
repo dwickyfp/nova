@@ -1,4 +1,4 @@
-"""Durable operation intents and leases, consumed by the existing nova-worker."""
+"""Durable operation intents and leases, consumed by the existing lakespace-worker."""
 
 from __future__ import annotations
 

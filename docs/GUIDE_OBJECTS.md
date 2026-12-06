@@ -122,7 +122,7 @@ default_catalog (Internal Catalog)
 │   │   │   │            storage_connection, base_prefix)
 │   │   │   │  Files:   STAGE_FILE_MANIFEST (file_id, stage_id, file_path, file_name,
 │   │   │   │            file_size, file_format, uploaded_at, uploaded_by, checksum)
-│   │   │   │  Storage: Object storage (MinIO/S3/Azure/GCS/OSS) via nova.yaml connections
+│   │   │   │  Storage: Object storage (MinIO/S3/Azure/GCS/OSS) via lakespace.yaml connections
 │   │   │   │  SQL:     `@stage1.file.csv` → rewritten to `FILES('path'='...', 'format'='csv')`
 │   │   │   │
 │   │   │   ├── @stage1/               ← User-facing: browse, upload, download, query
@@ -224,7 +224,7 @@ Instance-Level Objects:
 ├── 👤 USER: nova_admin (ACCOUNTADMIN)
 ├── 🎭 ROLE: ACCOUNTADMIN
 ├── 🔧 LakeSpace Backend (custom — not StarRocks native)
-│   ├── 📦 Storage Connections         ← Configured in nova.yaml (MinIO/S3/Azure/GCS/OSS)
+│   ├── 📦 Storage Connections         ← Configured in lakespace.yaml (MinIO/S3/Azure/GCS/OSS)
 │   │   ├── production                 ← minio://nova-stages/
 │   │   └── backup                     ← s3://nova-backup/
 │   ├── 📝 SQL Rewriter                ← @stage → FILES() rewrite engine
@@ -275,7 +275,7 @@ Instance-Level Objects:
 
 > Reference target: the pinned StarRocks 4.1.4 engine.
 > Cross-checked against a running StarRocks cluster on 2026-06-20.
-> All commands tested via `docker exec nova-starrocks-fe mysql`.
+> All commands tested via `docker exec lakespace-starrocks-fe mysql`.
 
 #### Database-Level Objects (inside a database)
 
@@ -304,7 +304,7 @@ Instance-Level Objects:
 | **Warehouse** | ✅ Native | `CREATE WAREHOUSE` | ❌ N/A | Shared-data mode only (`SHOW WAREHOUSES` → unsupported) |
 | **Repository** | ✅ Native | `CREATE REPOSITORY` | 🔲 Planned | Backup destination for snapshot-based recovery |
 | **Security Integration** | ✅ Native | `CREATE SECURITY INTEGRATION` | 🔲 Potential | SSO/SAML/LDAP auth (empty currently) |
-| **Storage Connection** | ❌ LakeSpace Custom | N/A | ✅ In nova.yaml | Object storage credentials (MinIO/S3/Azure/GCS/OSS) |
+| **Storage Connection** | ❌ LakeSpace Custom | N/A | ✅ In lakespace.yaml | Object storage credentials (MinIO/S3/Azure/GCS/OSS) |
 | **SQL Rewriter** | ❌ LakeSpace Custom | N/A | 🔲 Planned | @stage → FILES() rewrite engine |
 | **Access Checker** | ❌ LakeSpace Custom | N/A | 🔲 Planned | Schema-bound RBAC for stages/workspace |
 

@@ -13,7 +13,7 @@ commands run from the repository root unless stated otherwise. Read
   guide for host-process ownership; do not infer scheduler or agent startup
   from a Compose profile name. Process changes also follow the
   [runtime guide](../backend/app/worker/AGENTS.md).
-- The `nova-engine` profile of `docker/docker-compose-engine.yml` runs the
+- The `lakespace-engine` profile of `docker/docker-compose-engine.yml` runs the
   Rust gateway, Polaris, the lake and the engine database beside the default
   stack, pre-cutover ([docker/nova-engine/README.md](nova-engine/README.md)).
   It never replaces StarRocks or Ranger; the app uses it only when a

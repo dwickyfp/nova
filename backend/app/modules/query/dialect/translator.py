@@ -12,7 +12,7 @@ from app.modules.query.dialect.parser import CommandType, ParsedSQL, StageRefere
 
 @dataclass
 class StorageConfig:
-    """Storage connection config from nova.yaml / stage metadata."""
+    """Storage connection config from lakespace.yaml / stage metadata."""
 
     storage_type: str  # "s3", "azure", "gcs"
     endpoint: str  # e.g. "http://minio:9000"

@@ -1,6 +1,6 @@
 """Secret-reference resolution for storage connections.
 
-A storage connection in ``nova.yaml`` may name a credential in an external
+A storage connection in ``lakespace.yaml`` may name a credential in an external
 secret store instead of carrying the value inline::
 
     storage:
@@ -20,7 +20,7 @@ Design rules (NOVA-58):
   reference is the only durable artefact.
 * **Fail-closed.** When a reference is configured and the provider cannot
   resolve it — error, timeout, malformed payload — resolution raises
-  ``SecretResolutionError``. It never falls back to the inline ``nova.yaml``
+  ``SecretResolutionError``. It never falls back to the inline ``lakespace.yaml``
   credentials for that connection: a connection that explicitly opted into a
   secret reference must not silently authenticate with a different principal.
 * **No stale cache.** An in-memory TTL cache shortens repeated fetches within

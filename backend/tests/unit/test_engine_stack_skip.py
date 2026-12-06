@@ -296,7 +296,7 @@ class TestPortOverrides:
         """
         monkeypatch.setattr(stack_conftest, "_preflight_failure", lambda: None)
         monkeypatch.setattr(stack_conftest, "_port_in_use", _port_busy())
-        monkeypatch.setattr(stack_conftest, "_running_engine", lambda: "nova-starrocks-fe")
+        monkeypatch.setattr(stack_conftest, "_running_engine", lambda: "lakespace-starrocks-fe")
         calls: list[tuple[str, ...]] = []
         monkeypatch.setattr(
             stack_conftest,
@@ -307,15 +307,15 @@ class TestPortOverrides:
         generator = stack_conftest.docker_services.__wrapped__()
         status = next(generator)
         assert status.unavailable
-        assert "nova-starrocks-fe" in status.reason
+        assert "lakespace-starrocks-fe" in status.reason
         assert "LAKESPACE_TEST_ROOT_PASSWORD" in status.reason
         generator.close()
         assert calls == []
 
     def test_running_engine_reads_docker_ps(self, monkeypatch):
-        listed = subprocess.CompletedProcess([], 0, stdout="nova-starrocks-fe\n")
+        listed = subprocess.CompletedProcess([], 0, stdout="lakespace-starrocks-fe\n")
         monkeypatch.setattr(stack_conftest.subprocess, "run", lambda *a, **k: listed)
-        assert stack_conftest._running_engine() == "nova-starrocks-fe"
+        assert stack_conftest._running_engine() == "lakespace-starrocks-fe"
         failed = subprocess.CompletedProcess([], 1, stdout=None)
         monkeypatch.setattr(stack_conftest.subprocess, "run", lambda *a, **k: failed)
         assert stack_conftest._running_engine() is None

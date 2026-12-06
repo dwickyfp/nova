@@ -521,7 +521,7 @@ di gelap" tidak berlaku lagi. Aturannya sekarang:
 | `bg-card/60`, `border-border/70` | `bg-surface-2`, `border-surface-border` |
 | Hex warna di luar `theme.css` | `bg-primary`, `text-brand` |
 | `FILES('s3://...')` di UI | `SELECT * FROM @stage_name.data.csv` |
-| Nama vendor storage di UI/state/log | Nama koneksi (`nova.yaml`) atau `@stage` |
+| Nama vendor storage di UI/state/log | Nama koneksi (`lakespace.yaml`) atau `@stage` |
 | `text-primary`/`bg-primary` untuk keadaan aktif atau seleksi | `text-brand`, `bg-brand/10`, `bg-brand text-brand-foreground` |
 | Ikon AI generik untuk segala arti | Satu ikon, satu arti (B1) |
 

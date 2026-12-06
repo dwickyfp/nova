@@ -25,7 +25,7 @@ cancellations, returns, margins, and monthly sales targets.
 From the repository root, with the local Nova stack running:
 
 ```bash
-docker exec -i nova-starrocks-fe mysql -h 127.0.0.1 -P 9030 -u root \
+docker exec -i lakespace-starrocks-fe mysql -h 127.0.0.1 -P 9030 -u root \
   < workspace/sales_agent/01_create_sales_warehouse.sql
 
 cd backend

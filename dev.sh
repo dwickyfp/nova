@@ -350,7 +350,7 @@ log "starting Nova dev processes..."
 
 RANGER_PASSWORD_VALUE="${RANGER_PASSWORD:-}"
 if [[ -z "$RANGER_PASSWORD_VALUE" ]]; then
-  RANGER_PASSWORD_VALUE="$(container_env_value nova-ranger-admin RANGER_ADMIN_PASSWORD || true)"
+  RANGER_PASSWORD_VALUE="$(container_env_value lakespace-ranger-admin RANGER_ADMIN_PASSWORD || true)"
 fi
 if [[ -z "$RANGER_PASSWORD_VALUE" ]]; then
   die "Ranger's development credential could not be read. Set RANGER_PASSWORD in the shell or start the Docker infrastructure first."
@@ -358,7 +358,7 @@ fi
 
 RANGER_SERVICE_NAME_VALUE="${RANGER_SERVICE_NAME:-}"
 if [[ -z "$RANGER_SERVICE_NAME_VALUE" ]]; then
-  RANGER_SERVICE_NAME_VALUE="$(container_env_value nova-ranger-bootstrap RANGER_SERVICE_NAME || true)"
+  RANGER_SERVICE_NAME_VALUE="$(container_env_value lakespace-ranger-bootstrap RANGER_SERVICE_NAME || true)"
   RANGER_SERVICE_NAME_VALUE="${RANGER_SERVICE_NAME_VALUE:-nova_starrocks}"
 fi
 

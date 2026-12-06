@@ -151,7 +151,9 @@ services:
 
 volumes:
   catalog-db:
+    name: "${COMPOSE_PROJECT_NAME}_catalog-db"
   lake:
+    name: "${COMPOSE_PROJECT_NAME}_lake"
 
 networks:
   catalog:

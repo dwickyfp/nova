@@ -59,8 +59,10 @@ def api_rss_kib(port: int) -> int | None:
 
 
 def engine_running() -> bool:
-    state = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", "nova-starrocks-fe"],
-                           capture_output=True, text=True, timeout=20).stdout.strip()
+    state = subprocess.run(
+        ["docker", "inspect", "-f", "{{.State.Running}}", "lakespace-starrocks-fe"],
+        capture_output=True, text=True, timeout=20,
+    ).stdout.strip()
     return state == "true"
 
 

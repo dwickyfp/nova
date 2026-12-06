@@ -807,7 +807,7 @@ PROPERTIES("replication_num"="1");
 -- USAGE Schema
 -- ═══════════════════════════════════════
 
--- Model training handed to nova-worker; a job names the caller's session and
+-- Model training handed to lakespace-worker; a job names the caller's session and
 -- carries no credential (backend/app/modules/ml_engine/jobs.py).
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_ML_JOBS (
     id                       VARCHAR(64) NOT NULL,

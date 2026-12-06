@@ -463,7 +463,7 @@ def snapshot(**changes):
 def test_registered_body_carries_only_gateway_token(monkeypatch):
     from app.modules.llm_functions.service import render_function
 
-    monkeypatch.setattr(settings, "LLM_GATEWAY_URL", "http://nova-query:8000/")
+    monkeypatch.setattr(settings, "LLM_GATEWAY_URL", "http://lakespace-query:8000/")
     rendered = render_function(
         snapshot(
             parameters={
@@ -480,7 +480,7 @@ def test_registered_body_carries_only_gateway_token(monkeypatch):
         "timeout_ms": 20000,
         "model": "provider-model",
         "api_key": alias_token("alias-1"),
-        "endpoint": "http://nova-query:8000/api/v1/internal/llm/chat/completions",
+        "endpoint": "http://lakespace-query:8000/api/v1/internal/llm/chat/completions",
     }
     assert PROVIDER_KEY not in rendered.create_sql
     assert alias_token("alias-1") not in repr(rendered)

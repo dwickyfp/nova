@@ -24,17 +24,17 @@ Start the StarRocks, Ranger, proxy, and backend stack. With the backend containe
 running, copy the fixture and credentials into it, then seed the data and policy:
 
 ```sh
-docker exec nova-backend mkdir -p /opt/nova/workspace/rbac_city_demo
-docker cp workspace/rbac_city_demo/city_sales.ossie.yaml nova-backend:/opt/nova/workspace/rbac_city_demo/city_sales.ossie.yaml
-docker cp workspace/rbac_city_demo/.env nova-backend:/tmp/nova-rbac-city-demo.env
-docker exec -w /opt/nova/backend nova-backend python scripts/seed_city_rbac_demo.py
+docker exec lakespace-backend mkdir -p /opt/lakespace/workspace/rbac_city_demo
+docker cp workspace/rbac_city_demo/city_sales.ossie.yaml lakespace-backend:/opt/lakespace/workspace/rbac_city_demo/city_sales.ossie.yaml
+docker cp workspace/rbac_city_demo/.env lakespace-backend:/tmp/nova-rbac-city-demo.env
+docker exec -w /opt/lakespace/backend lakespace-backend python scripts/seed_city_rbac_demo.py
 ```
 
 For a new fixture, run the seed once before copying credentials into the
 container. Then save the generated credentials locally with mode `0600`:
 
 ```sh
-docker cp nova-backend:/tmp/nova-rbac-city-demo.env workspace/rbac_city_demo/.env
+docker cp lakespace-backend:/tmp/nova-rbac-city-demo.env workspace/rbac_city_demo/.env
 chmod 600 workspace/rbac_city_demo/.env
 ```
 

@@ -16,7 +16,7 @@
 ## Architecture
 
 ```
-┌─ nova.yaml + .env ────────────────────────────────────┐
+┌─ lakespace.yaml + .env ────────────────────────────────────┐
 │  Storage credentials (static, git-versioned)           │
 │  StarRocks connection                                  │
 │  ⚠️ NEVER in database                                  │
@@ -454,4 +454,4 @@ async def init_nova_system():
 | Catalog Explorer | `NOVA_SYSTEM` hidden |
 | SQL Worksheet | Can query `NOVA_SYSTEM` directly |
 | Admin Analytics | Queries via backend API |
-| Storage credentials | **NEVER** in `NOVA_SYSTEM` — in `nova.yaml` only |
+| Storage credentials | **NEVER** in `NOVA_SYSTEM` — in `lakespace.yaml` only |
