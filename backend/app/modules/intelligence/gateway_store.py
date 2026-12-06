@@ -180,3 +180,13 @@ def engine_literal(value: Any) -> str:
     import base64
 
     return f"FROM_BASE64('{base64.b64encode(str(value).encode()).decode()}')"
+
+
+def engine_database(name: str) -> str | None:
+    """The database to select for a query on ``name``. StarRocks names are
+    ``database.table``; a gateway name is fully qualified as
+    ``database.schema.table``, and a shorter one uses the session's default."""
+    parts = name.split(".")
+    if on_gateway():
+        return parts[0] if len(parts) == 3 else None
+    return parts[-2] if len(parts) >= 2 else None

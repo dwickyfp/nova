@@ -261,7 +261,7 @@ class SearchService:
             *definition["filter_columns"],
         )
         source = definition["source_relation"]
-        database = source.split(".")[-2]
+        database = gateway_store.engine_database(source)
         sql = (
             "SELECT "
             + ", ".join(gateway_store.engine_identifier(column) for column in columns)
@@ -909,7 +909,7 @@ class SearchService:
                 ),
                 username=user["username"],
                 encrypted_password=user["encrypted_password"],
-                database=definition["source_relation"].split(".")[-2],
+                database=gateway_store.engine_database(definition["source_relation"]),
                 role=user.get("active_role"),
                 session_id=user.get("session_id"),
                 max_rows=1,

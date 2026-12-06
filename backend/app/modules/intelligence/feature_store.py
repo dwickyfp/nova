@@ -31,8 +31,10 @@ from app.modules.intelligence import gateway_store
 from app.modules.intelligence.access import can_manage
 from app.modules.intelligence.entities import entity_registry
 from app.modules.intelligence.feature_pit import (
+    FeaturePlanError,
     FeatureRelation,
     TrainingRelation,
+    compile_training_query,
     compile_training_set,
 )
 from app.modules.intelligence.metadata_repository import intelligence_metadata, user_actor
@@ -181,7 +183,7 @@ async def _source_access(relation: str, columns: list[str], user: dict) -> bool:
             sql=sql,
             username=user["username"],
             encrypted_password=user["encrypted_password"],
-            database=relation.split(".")[-2],
+            database=gateway_store.engine_database(relation),
             role=user.get("active_role"),
             session_id=user.get("session_id"),
             max_rows=0,
@@ -636,7 +638,7 @@ class FeatureStoreService:
                 sql=sql,
                 username=user["username"],
                 encrypted_password=user["encrypted_password"],
-                database=definition["source_relation"].split(".")[-2],
+                database=gateway_store.engine_database(definition["source_relation"]),
                 role=user.get("active_role"),
                 session_id=user.get("session_id"),
                 max_rows=1,
@@ -717,44 +719,19 @@ class FeatureStoreService:
                     "transformation": "identity_projection",
                 }
             )
-        if len(features) == 1:
-            sql = compile_training_set(labels, features[0]).sql
-        else:
-            projections = [
-                f"l.{quote_identifier(column)} AS {quote_identifier(column)}"
-                for column in (*body.entity_keys, body.event_timestamp, *body.label_columns)
-            ]
-            joins = []
-            for index, feature in enumerate(features, 1):
-                alias = f"f{index}"
-                projections.extend(
-                    f"{alias}.{quote_identifier(column)} AS {quote_identifier(column)}"
-                    for column in feature.feature_columns
-                )
-                equality = " AND ".join(
-                    f"l.{quote_identifier(key)}={alias}.{quote_identifier(key)}"
-                    for key in body.entity_keys
-                )
-                joins.append(
-                    f"ASOF LEFT JOIN {quote_source(feature.relation)} AS {alias} ON {equality} "
-                    f"AND l.{quote_identifier(body.event_timestamp)}>="
-                    f"{alias}.{quote_identifier(feature.event_timestamp)}"
-                )
-            sql = (
-                "SELECT "
-                + ",".join(projections)
-                + f" FROM {quote_source(body.label_relation)} AS l "
-                + " ".join(joins)
-            )
+        try:
+            sql = compile_training_query(labels, features, gateway=gateway_store.on_gateway())
+        except FeaturePlanError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         range_result = await query_service.execute(
             sql=(
-                f"SELECT MIN({quote_identifier(body.event_timestamp)}),"
-                f"MAX({quote_identifier(body.event_timestamp)}) "
-                f"FROM {quote_source(body.label_relation)}"
+                f"SELECT MIN({gateway_store.engine_identifier(body.event_timestamp)}),"
+                f"MAX({gateway_store.engine_identifier(body.event_timestamp)}) "
+                f"FROM {gateway_store.engine_relation(body.label_relation)}"
             ),
             username=user["username"],
             encrypted_password=user["encrypted_password"],
-            database=body.label_relation.split(".")[-2],
+            database=gateway_store.engine_database(body.label_relation),
             role=user.get("active_role"),
             session_id=user.get("session_id"),
             max_rows=1,
@@ -788,7 +765,7 @@ class FeatureStoreService:
                 sql=f"{sql} LIMIT {body.preview_rows}",
                 username=user["username"],
                 encrypted_password=user["encrypted_password"],
-                database=body.label_relation.split(".")[-2],
+                database=gateway_store.engine_database(body.label_relation),
                 role=user.get("active_role"),
                 session_id=user.get("session_id"),
                 max_rows=body.preview_rows,
@@ -851,7 +828,7 @@ class FeatureStoreService:
                 feature_columns=feature_columns,
                 hyperparameters=None,
                 test_size=body.test_size,
-                database_name=body.label_relation.split(".")[-2],
+                database_name=gateway_store.engine_database(body.label_relation),
                 created_by=user["username"],
                 username=user["username"],
                 password=password,

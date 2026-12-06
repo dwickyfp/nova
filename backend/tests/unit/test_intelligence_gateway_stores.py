@@ -319,3 +319,60 @@ def test_search_filters_are_declared_and_written_as_text() -> None:
         {"version": 1, "dimensions": 3, "metric": "cosine", "model_id": "m"},
     )
     assert projection.filter_columns == ("region",) and not projection.lexical_only
+
+
+# ── training sets ──────────────────────────────────────────────────
+
+
+async def test_a_training_set_runs_the_gateway_asof_query_as_the_caller(
+    gateway, monkeypatch
+) -> None:
+    from unittest.mock import AsyncMock
+
+    service = feature_store.FeatureStoreService()
+    monkeypatch.setattr(service, "_authorized_group", AsyncMock(return_value=(
+        {"entity_id": "customer"}, {"version": 1},
+        [{"view_name": "spend", "version": 2}],
+    )))
+    monkeypatch.setattr(feature_store.entity_registry, "get", AsyncMock(
+        return_value=SimpleNamespace(key_columns=["customer_id"])))
+    monkeypatch.setattr(feature_store, "_source_access", AsyncMock(return_value=True))
+    monkeypatch.setattr(service, "_view_version", AsyncMock(return_value={"definition": {
+        "source_relation": "lake.sales.spend", "event_timestamp": "seen_at",
+        "feature_columns": ["spend_7d"]}}))
+    monkeypatch.setattr(feature_store, "_audit", AsyncMock())
+    asked: list[dict] = []
+
+    async def execute(**kwargs):
+        asked.append(kwargs)
+        return SimpleNamespace(error=None, columns=["a"], rows=[["2026-01-01", "2026-02-01"]])
+
+    monkeypatch.setattr(feature_store.query_service, "execute", execute)
+
+    class _Repo:
+        async def record_training_set(self, record):
+            self.record = record
+
+    @asynccontextmanager
+    async def metadata(actor):
+        yield _Repo()
+
+    monkeypatch.setattr(feature_store, "intelligence_metadata", metadata)
+    body = feature_store.TrainingSetCreate(
+        label_relation="lake.sales.labels", entity_keys=["customer_id"],
+        event_timestamp="event_time", label_columns=["churned"], preview_rows=5,
+    )
+    result = await service.create_training_set("churn", body, USER)
+    assert result["sql"] == (
+        'SELECT l."customer_id" AS "customer_id", l."event_time" AS "event_time", '
+        'l."churned" AS "churned", f1."spend_7d" AS "spend_7d" '
+        'FROM "lake"."sales"."labels" AS l ASOF JOIN "lake"."sales"."spend" AS f1 '
+        'MATCH_CONDITION (l."event_time" >= f1."seen_at") ON l."customer_id" = f1."customer_id"'
+    )
+    assert [call["sql"] for call in asked] == [
+        'SELECT MIN("event_time"),MAX("event_time") FROM "lake"."sales"."labels"',
+        result["sql"] + " LIMIT 5",
+    ]
+    # Each query runs as the caller under the active role, in the label's database.
+    assert {(c["username"], c["role"], c["database"]) for c in asked} == {
+        ("alice", "ANALYST", "lake")}

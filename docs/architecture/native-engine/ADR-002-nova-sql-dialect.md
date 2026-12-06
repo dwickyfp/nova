@@ -525,7 +525,7 @@ same rules and are listed in their own ADR.
 | | `OBJECT_CONSTRUCT` → `VARIANT`; `OBJECT_KEYS`, `OBJECT_INSERT`, `OBJECT_DELETE` | ✓ | `OBJECT_CONSTRUCT_KEEP_NULL`, `{...}` literal |
 | | `STRUCT_CONSTRUCT(name => v, ...)` → `STRUCT` | ✓ | `ROW`, `NAMED_STRUCT` |
 | | `ARRAY_CONSTRUCT` → `ARRAY(T)`; `ARRAY_SIZE`, `ARRAY_CONTAINS(arr, v)`, `ARRAY_APPEND`, `ARRAY_CONCAT`, `ARRAY_SLICE`, `ARRAY_DISTINCT`, `ARRAY_SORT`, `ARRAY_TO_STRING` | ✓ | `[...]` literal, `ARRAY[...]`, `CARDINALITY`, `ARRAY_LENGTH`, `ARRAY_CAT`, `ARRAY_JOIN` |
-| | `VECTOR_COSINE_SIMILARITY(a, b)`, `VECTOR_L2_DISTANCE(a, b)` over numeric arrays of one length → `DOUBLE` (W5 R1, AI Search ranking) | ✓ | `COSINE_DISTANCE`, `ARRAY_DISTANCE`, `approx_cosine_similarity`, `approx_l2_distance` |
+| | `VECTOR_COSINE_SIMILARITY(a, b)`, `VECTOR_L2_DISTANCE(a, b)` over numeric arrays of one length → `DOUBLE` (W5 R1, AI Search ranking) | ✓ | — |
 | | `VARIANT_TYPE`, `IS_ARRAY`, `IS_OBJECT`, `IS_VARIANT_NULL` | ✓ | `TYPEOF`, `IS_NULL_VALUE` |
 | | `FLATTEN` (table function) | — | `UNNEST`, `EXPLODE` |
 | Aggregate | `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `COUNT_IF` | — | `MEAN`, `COUNTIF` |

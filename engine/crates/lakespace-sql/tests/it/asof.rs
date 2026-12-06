@@ -184,6 +184,36 @@ fn nsql_qry_016_each_match_condition_operator() {
     );
 }
 
+/// The point-in-time training set of the Feature Store (W5 R1): one
+/// `ASOF JOIN` per Feature View, chained on the label rows, each matching the
+/// latest observation at or before the label time on every entity key, with
+/// the quoted, folded names the app writes. Every label row is kept.
+#[test]
+fn chained_asof_joins_build_a_point_in_time_training_set() {
+    assert_eq!(
+        rows(
+            "select l.\"sym\" as \"sym\", l.\"ts\" as \"ts\", l.\"qty\" as \"qty\", \
+             f1.\"px\" as \"px\", f2.\"px\" as \"px_before_102\" \
+             from (select sym, sym as sym2, ts, qty from trades) as l \
+             asof join (select sym, sym as sym2, ts, px from quotes) as f1 \
+             match_condition (l.\"ts\" >= f1.\"ts\") \
+             on l.\"sym\" = f1.\"sym\" and l.\"sym2\" = f1.\"sym2\" \
+             asof join (select sym, ts, px from quotes where px < 102) as f2 \
+             match_condition (l.\"ts\" >= f2.\"ts\") on l.\"sym\" = f2.\"sym\" \
+             order by l.\"qty\""
+        ),
+        [
+            "A|10|1|100|100",
+            "A|20|2|102|101",
+            "A|5|3|100|100",
+            "B|15|4|200|NULL",
+            "NULL|12|5|NULL|NULL",
+            "A|NULL|6|NULL|NULL",
+            "C|30|7|NULL|NULL"
+        ]
+    );
+}
+
 #[test]
 fn asof_join_forms() {
     // USING names the key once; every trade is kept, with its own columns.
