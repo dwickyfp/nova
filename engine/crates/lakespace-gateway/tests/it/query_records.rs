@@ -47,9 +47,11 @@ const UP: &str = concat!(
     "\n",
     include_str!("../../migrations/0028_query_function_calls.sql"),
     include_str!("../../migrations/0033_query_lineage.sql"),
-    include_str!("../../migrations/0034_query_cpu_time.sql")
+    include_str!("../../migrations/0034_query_cpu_time.sql"),
+    include_str!("../../migrations/0036_query_rows_produced.sql")
 );
 const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0036_query_rows_produced.sql"),
     include_str!("../../migrations/down/0034_query_cpu_time.sql"),
     include_str!("../../migrations/down/0033_query_lineage.sql"),
     include_str!("../../migrations/down/0028_query_function_calls.sql"),
@@ -853,6 +855,8 @@ fn a_querys_counts_are_recorded_and_shown() {
             assert!(fields[13].parse::<i64>().unwrap() >= 0);
             // NSQL-SHOW-009: its CPU time is counted once it ended.
             assert!(fields[14].parse::<i64>().unwrap() >= 0, "{described:?}");
+            // NSQL-SHOW-010: the rows it returned, beside the rows scanned.
+            assert_eq!(fields[15], "2", "{described:?}");
 
             let shown = query(&mut alice, "show queries").await;
             let row = shown
@@ -931,7 +935,7 @@ fn a_querys_function_calls_are_recorded_and_described() {
             let (udf, builtin) = (ids[0], ids[1]);
             settled(&stack, &schema, &c, &[udf, builtin]).await;
 
-            // ...|peak_memory_bytes|cpu_time_ms|function_calls
+            // ...|peak_memory_bytes|cpu_time_ms|rows_produced|function_calls
             let described = query(&mut alice, &format!("describe query '{udf}'")).await;
             let fields: Vec<&str> = described[0].split('|').collect();
             let golden = include_str!("../fixtures/describe-query-function-calls.txt");
@@ -948,7 +952,7 @@ fn a_querys_function_calls_are_recorded_and_described() {
             assert!(described[0].ends_with("|{}"), "{described:?}");
             let shown = query(&mut alice, "show queries").await;
             assert!(
-                shown.iter().all(|l| l.split('|').count() == 15),
+                shown.iter().all(|l| l.split('|').count() == 16),
                 "SHOW QUERIES keeps its columns: {shown:?}"
             );
             c.stop().await.unwrap();

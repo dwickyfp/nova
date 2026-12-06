@@ -95,8 +95,9 @@ unauthorized.
 On the LakeSpace gateway (`gateway_evidence.py`) the plan is `EXPLAIN <sample>`
 (the `logical_plan` row, summarized as operators, depth and scanned tables),
 the profile is the statement's query-history record from
-`DESCRIBE QUERY '<engine query id>'` (rows scanned, bytes read, peak memory,
-CPU time; never the text), and table evidence is the enrolled table's row of
+`DESCRIBE QUERY '<engine query id>'` (rows scanned, rows produced, bytes
+read, peak memory, CPU time; never the text; rows scanned against rows
+produced feed the scan amplification detector), and table evidence is the enrolled table's row of
 `SHOW TABLE HEALTH IN SCHEMA d.s`. A gateway result carries its query ID, so
 every sampled execution can be read back. `ANALYZE PROFILE`, logs,
 resource-group metrics and statistics metadata have no gateway statement; they

@@ -42,6 +42,10 @@ pub struct Progress {
     /// CPU time, in nanoseconds. Waiting for input, for storage or in a
     /// queue is not counted.
     pub cpu_time_ns: u64,
+    /// Rows the plan's root produced so far: the rows the statement
+    /// returned, or will have returned once its result is read. `None`
+    /// when the plan reports no output count.
+    pub rows_produced: Option<u64>,
 }
 
 /// Receives each query's plan as it starts running.
@@ -99,7 +103,25 @@ impl StatementPlan {
             ..Progress::default()
         };
         visit(&self.plan, &mut progress);
+        progress.rows_produced = produced(&self.plan);
         progress
+    }
+}
+
+/// The output rows of the first node from the root that counts them,
+/// following only single-child nodes: a node that reports no count (a
+/// wrapper) passes on its child's rows unchanged. Rows several children
+/// produce together are not a result, so they are not counted.
+fn produced(plan: &Arc<dyn ExecutionPlan>) -> Option<u64> {
+    let mut node = plan;
+    loop {
+        if let Some(rows) = node.metrics().and_then(|m| m.output_rows()) {
+            return Some(rows as u64);
+        }
+        match node.children().as_slice() {
+            [child] => node = child,
+            _ => return None,
+        }
     }
 }
 

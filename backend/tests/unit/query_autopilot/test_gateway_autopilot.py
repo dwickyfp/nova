@@ -46,7 +46,7 @@ PLAN = (
 QUERY_COLUMNS = [
     "query_id", "user_name", "role_name", "pool", "kind", "state", "error_code", "reason",
     "started_at", "finished_at", "rows_scanned", "bytes_read", "estimated_rows",
-    "peak_memory_bytes", "cpu_time_ms", "function_calls",
+    "peak_memory_bytes", "cpu_time_ms", "rows_produced", "function_calls",
 ]
 HEALTH_COLUMNS = [
     "name", "database_name", "schema_name", "snapshot_count", "data_file_count",
@@ -129,7 +129,7 @@ def answers() -> dict[str, QueryResult]:
             columns=QUERY_COLUMNS,
             rows=[[QUERY, "analyst", "finance", "default", "query", "finished", None, None,
                    "2026-12-07", "2026-12-07", 2_500_000, 80_000_000, 1000, 64_000_000,
-                   4200, None]],
+                   4200, 12, None]],
         ),
         "SHOW TABLE HEALTH": QueryResult(
             columns=HEALTH_COLUMNS,
@@ -165,7 +165,8 @@ async def test_evidence_is_read_with_gateway_statements_only(gateway):
     assert plan.summary["governed_tables"] == 1 and plan.summary["parameter_digest"] == "p"
     # The profile is the statement's record in the query history: numbers only.
     assert profile.availability == Availability.AVAILABLE
-    assert profile.summary["facts"] == {"cpu_ms": 4200, "scanned_rows": 2_500_000}
+    assert profile.summary["facts"] == {
+        "cpu_ms": 4200, "scanned_rows": 2_500_000, "output_rows": 12}
     assert profile.summary["measured"]["peak_memory_bytes"] == 64_000_000
     assert table.availability == Availability.AVAILABLE
     assert table.summary["facts"] == {"compaction_recommended": True}
@@ -197,6 +198,21 @@ def test_query_history_and_health_reject_other_rows():
         gateway_evidence.table_health("orders", "retail")
     with pytest.raises(ValueError):
         gateway_evidence.describe_query("x'; DROP TABLE t; --")
+
+
+def test_scan_amplification_is_detected_from_the_query_history():
+    columns = QUERY_COLUMNS
+    record = [QUERY, "analyst", "finance", "default", "read", "succeeded", None, None,
+              "2026-12-07", "2026-12-07", 2_500_000, 80_000_000, None, 64_000_000, 900, 12,
+              None]
+    summary = gateway_evidence.query_summary(columns, [record], QUERY)
+    facts = Facts(distribution(10, 25), baseline(10, 25), evidence_ids=("profile",),
+                  scanned_rows=summary["facts"]["scanned_rows"],
+                  output_rows=summary["facts"]["output_rows"])
+    assert Detector.SCAN_AMPLIFICATION in {f.detector for f in detect(facts, Policy())}
+    # A record from before rows produced were counted: no ratio, no finding.
+    older = gateway_evidence.query_summary(columns, [record[:15] + [None, None]], QUERY)
+    assert older["facts"] == {"cpu_ms": 900}
 
 
 def test_compaction_finding_on_a_frequent_family():

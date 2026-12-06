@@ -6,8 +6,9 @@ the same three things it reads from StarRocks, with gateway statements:
 - the plan of a replay sample: ``EXPLAIN <query>``, whose ``logical_plan`` row
   is the optimized plan without the role's policy expressions;
 - the measured statistics of one executed statement:
-  ``DESCRIBE QUERY '<query id>'`` (rows scanned, data read, peak memory and
-  CPU time). The gateway shows a statement only to its own user, so the
+  ``DESCRIBE QUERY '<query id>'`` (rows scanned, rows produced, data read,
+  peak memory and CPU time). Rows scanned against rows produced is the scan
+  amplification Autopilot detects. The gateway shows a statement only to its own user, so the
   owner's statements are read in the owner's session or the Autopilot
   service session acting as the owner;
 - the health of an enrolled table: ``SHOW TABLE HEALTH IN SCHEMA d.s``, the
@@ -138,15 +139,19 @@ def query_summary(columns: list[str], rows: list, query_id: str) -> dict:
     facts: dict[str, int] = {}
     if (cpu := number("cpu_time_ms")) is not None:
         facts["cpu_ms"] = cpu
-    if (scanned := number("rows_scanned")) is not None:
+    scanned, produced = number("rows_scanned"), number("rows_produced")
+    # Scan amplification compares the two counts of the same execution; a
+    # record written before rows produced were counted gives neither.
+    if scanned is not None and produced is not None:
         facts["scanned_rows"] = scanned
+        facts["output_rows"] = produced
     return {
         "facts": facts,
         "state": data.get("state"),
         "error_code": data.get("error_code"),
         "measured": {
             key: value
-            for key in ("rows_scanned", "bytes_read", "estimated_rows",
+            for key in ("rows_scanned", "rows_produced", "bytes_read", "estimated_rows",
                         "peak_memory_bytes", "cpu_time_ms")
             if (value := number(key)) is not None
         },

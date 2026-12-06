@@ -93,8 +93,85 @@ def gateway_ttl() -> int:
 
 
 @pytest.fixture
+def ai_app(monkeypatch) -> Iterator[dict]:
+    """The app's internal AI function API (``llm_functions/engine_api.py``)
+    served on loopback, with the internal token the gateway presents. The
+    provider behind it is replaced: no model is called, and each prompt it
+    would have sent is kept in ``prompts``. Audit events go to ``audits``."""
+    import socket
+    import threading
+    from types import SimpleNamespace
+
+    import uvicorn
+    from fastapi import FastAPI
+
+    from app.core.config import settings
+    from app.modules.llm_functions import engine_api
+
+    state: dict = {"token": "e2e-internal-token", "prompts": [], "audits": [],
+                   "refusal": None}
+    monkeypatch.setattr(settings, "LAKESPACE_INTERNAL_TOKEN", state["token"])
+
+    async def selected(function_type: str):
+        if state["refusal"]:
+            return None, state["refusal"]
+        return {"id": "alias-1", "provider_id": "provider-1", "system_prompt": None,
+                "default_params": None}, None
+
+    async def resolve(alias_id: str):
+        return SimpleNamespace(model_name="e2e-model")
+
+    async def send(resolved, payload: dict) -> dict:
+        prompt = payload["messages"][0]["content"]
+        state["prompts"].append(prompt)
+        answer = "eng" if prompt.endswith("ana") or prompt.endswith("bo") else "ops"
+        return {"choices": [{"message": {"content": answer}}], "usage": {"total_tokens": 3}}
+
+    async def audit(**event) -> None:
+        state["audits"].append(event)
+
+    monkeypatch.setattr(engine_api, "_selected", selected)
+    monkeypatch.setattr(engine_api.llm_gateway, "resolve", resolve)
+    monkeypatch.setattr(engine_api.llm_gateway, "send", send)
+    monkeypatch.setattr(engine_api, "write_audit_log", audit)
+    app = FastAPI()
+    app.include_router(engine_api.router, prefix="/api/v1/internal/llm")
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    state["endpoint"] = f"http://127.0.0.1:{listener.getsockname()[1]}"
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="off"))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        if time.monotonic() > deadline or not thread.is_alive():
+            raise AssertionError("the internal AI function API did not start")
+        time.sleep(0.02)
+    try:
+        yield state
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+@pytest.fixture
+def gateway_extra(tmp_path: Path, request: pytest.FixtureRequest) -> dict:
+    """Extra gateway settings: ``ai_functions`` pointing at ``ai_app`` for a
+    test that uses it, with the token in a private file."""
+    if "ai_app" not in request.fixturenames:
+        return {}
+    app = request.getfixturevalue("ai_app")
+    token = tmp_path / "internal-token"
+    token.touch(mode=0o600)
+    token.write_text(app["token"])
+    return {"ai_functions": {"endpoint": app["endpoint"], "token": {"file": str(token)},
+                             "batch_rows": 16, "timeout_secs": 10}}
+
+
+@pytest.fixture
 def gateway(
-    tmp_path: Path, gateway_audit: Path, gateway_ttl: int, request: pytest.FixtureRequest
+    tmp_path: Path, gateway_audit: Path, gateway_ttl: int, gateway_extra: dict,
+    request: pytest.FixtureRequest,
 ) -> Iterator[str]:
     """The gateway on loopback: alice's analyst role reads eng rows, salary
     masked, and may create models in ``nova.public``; bob's reader may not."""
@@ -131,6 +208,7 @@ def gateway(
             {"name": "reader", "grants": []},
             {"name": "accountadmin", "grants": []},
         ],
+        **gateway_extra,
     }
     try:
         with running_gateway(settings, tmp_path, gateway_audit) as address:
@@ -932,3 +1010,41 @@ async def test_studios_query_tool_runs_as_the_caller_on_the_gateway(nova, audite
     assert {who for who in nova.opened} == {("alice", "analyst", 3), ("bob", "reader", 3)}
     outcomes = [(actor.principal, success) for actor, _event, success in audited]
     assert ("alice", True) in outcomes and ("bob", False) in outcomes
+
+
+async def test_ai_functions_are_answered_by_the_app_under_the_caller(nova, ai_app) -> None:
+    """W5 R9: an AI function on the gateway binary is one request per batch
+    to the app's internal API, with the caller and the statement's query ID,
+    over rows the caller's role may read; the app audits the batch under the
+    caller and the gateway counts the rows in ``function_calls``."""
+    result = await _run(
+        _studio_user(),
+        "SELECT name, AI_CLASSIFY(name, 'eng,ops') AS topic FROM nova.public.emp ORDER BY name",
+    )
+    assert result.error is None, result.error
+    # alice's row filter keeps eng's two rows; ops' row never reaches the app.
+    assert [list(row) for row in result.rows] == [["ana", "eng"], ["bo", "eng"]]
+    assert len(ai_app["prompts"]) == 2
+    assert all("eng,ops" in prompt for prompt in ai_app["prompts"])
+    assert not any(prompt.endswith("cy") for prompt in ai_app["prompts"])
+    [event] = ai_app["audits"]
+    assert (event["event_type"], event["object_name"], event["status"]) == (
+        "AI_FUNCTION", "AI_CLASSIFY", "SUCCESS")
+    assert (event["user_name"], event["active_role"].lower()) == ("alice", "analyst")
+    assert event["rows_affected"] == 2
+    assert event["engine_query_ids"] == list(result.engine_query_ids)
+    assert nova.opened == [("alice", "analyst", 3)]
+
+
+async def test_an_ai_function_turned_off_is_refused_with_the_reason(nova, ai_app) -> None:
+    from app.modules.llm_functions import engine_api
+
+    ai_app["refusal"] = engine_api.PROVIDER_OFF
+    result = await _run(
+        _studio_user(), "SELECT AI_SENTIMENT(name) AS s FROM nova.public.emp",
+    )
+    assert result.error is not None
+    assert "provider is turned off" in result.error
+    assert ai_app["prompts"] == []
+    [event] = ai_app["audits"]
+    assert (event["status"], event["user_name"]) == ("DENIED", "alice")

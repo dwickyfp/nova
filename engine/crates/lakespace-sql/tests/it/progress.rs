@@ -111,6 +111,8 @@ async fn a_querys_progress() {
     );
     let after = plans.0.lock().unwrap()[0].1.progress();
     assert_eq!(after.rows_scanned, 1000);
+    // NSQL-SHOW-010: the rows the query returned, beside the rows scanned.
+    assert_eq!(after.rows_produced, Some(500));
     assert_eq!(after.estimated_rows, Some(1000));
     assert!(
         after.peak_memory_bytes > 0,

@@ -105,8 +105,9 @@ table to the sandbox. Sorting with ambiguous ties cannot establish ordered
 result equivalence.
 
 On the LakeSpace engine, Autopilot reads a query's plan, the measured numbers
-of its past runs (rows scanned, data read, peak memory and CPU time) and the
-health of the tables it reads. Query profiles, engine logs, resource-group
+of its past runs (rows scanned, rows returned, data read, peak memory and CPU
+time) and the health of the tables it reads. A query that scans far more rows
+than it returns is reported as an excessive scan. Query profiles, engine logs, resource-group
 metrics and statistics metadata are not available there, so that evidence is
 shown as unsupported.
 
