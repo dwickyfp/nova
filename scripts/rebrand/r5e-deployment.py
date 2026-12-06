@@ -102,3 +102,13 @@ if __name__ == "__main__":
         moved = text.replace("docker/nova-engine", "docker/lakespace-engine")
         if moved != text:
             file.write_text(moved)
+    # The CI Ranger overlay extends the engine file's Ranger services, which
+    # join the renamed network, so it names the same network.
+    overlay = Path("backend/docker-compose.test-ranger.yml")
+    text = overlay.read_text()
+    renamed = "".join(
+        NETWORK_DEFINITION.sub(r"\1lakespace\2", NETWORK_ITEM.sub(r"\1lakespace\2", line))
+        for line in text.splitlines(keepends=True)
+    )
+    if renamed != text:
+        overlay.write_text(renamed)
