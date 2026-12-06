@@ -155,7 +155,7 @@ e520ed56. R11 moves each one to the gateway API or retires it.
 | Guard and routing | `sql_frontend/read_only.py`, `security.py`, `planning/`, `execution/`, `capabilities/` | Read-only and effect classification, confirmation of destructive statements, engine routing and capability checks | Not moved |
 | Studio assistant: SQL check | `modules/assistant/tools/validate_sql.py` | Validating generated SQL | Moved: `analyze` with binding on the LakeSpace engine |
 | Studio assistant: tool policy | `assistant/tools/policy.py` | Read-only and effect checks before a tool runs | Moved for `query_execute`: on the LakeSpace engine its consent classification and its run-time check come from `analyze` on the caller's session, and an unanswered check denies. Moved for Studio agents' custom tools (`agents/tools/custom_tool.py`): consent comes from `analyze` on the caller's session in the tool's database; a write asks first, and a statement the engine refuses or cannot check is denied. Custom tool execution also checks each gateway statement before execution and retains the protected-SQL guard. Semantic View verified-query admission and artifact result proofs use the caller's session to require one read. Semantic rule preview checks each version as the caller and requires exactly one read before execution. Semantic View structural verification and the offline legacy semantic-model import still use the app parser |
-| Query Autopilot | `modules/query_autopilot/actions.py`, `service.py`, `telemetry.py`, `payloads.py`, `engine_state.py`, `evidence.py`, `acceptance.py` | Rewrites, query fingerprints and shapes, materialized view shapes | Not moved |
+| Query Autopilot | `modules/query_autopilot/actions.py`, `service.py`, `telemetry.py`, `payloads.py`, `engine_state.py`, `evidence.py`, `acceptance.py` | Rewrites, query fingerprints and shapes, materialized view shapes | Native structural analysis, snapshot mapping, ordering and aggregate-shape evidence use the source role through AnalyzeAutopilotQuery. StarRocks materialized-view operations are refused on the native engine |
 | MySQL proxy | `proxy/session.py`, `proxy/executor.py` | Parsing each client statement, stage views, correlation | Binary prepare syntax checks, read-only transactions, catalog read checks, result description eligibility and multi-statement preflight use the held gateway session. Execution, script splitting and proxy-managed session commands still have local processing |
 | Dataviz | `modules/viz/dataset_service.py`, `viz/studio_publish.py`, `viz/aggregate.py`, `viz/parameters.py`, `viz/contracts/parameters.py` | Source lineage of a dataset query, binding, bound parameters, identifier quoting | Publishing a Studio result derives its source database from the gateway's resolved read relations. Dataset inspection, previews, aggregates and parameter binding remain open |
 | Catalog lineage | `modules/catalog/lineage.py` | Statement lineage | Not moved |
@@ -164,6 +164,14 @@ e520ed56. R11 moves each one to the gateway API or retires it.
 | Pipes | `modules/pipes/definition.py`, `pipes/sql.py`, `pipes/views.py`, `pipes/storage.py` | Pipe definitions and their `INSERT`, stage references (moves with R8) | Not moved |
 | Ontology and semantic agents | `modules/ontology/derived.py`, `ontology/lint.py`, `ontology/evidence/discovery.py`, `modules/agents/semantic/expressions.py`, `agents/semantic/verification.py` | Parsing metric and concept expressions, join discovery | Verified examples use VerifySemanticQuery under the caller’s role on the native engine. Metric and concept expression parsing and join discovery remain open |
 | Other | `integrations/ranger/migration.py` (tokenizer), `modules/monitoring/ai_usage.py` (lexer), `modules/llm_functions/service.py` (R9), `core/config.py` (capability overrides) | Tokenizing policy expressions, counting tokens, AI function DDL, configuration | Not moved |
+
+After the Autopilot structural API lands, native acceleration recommendations
+will target dynamic tables. Create and refresh each experimental dynamic table
+under the enrolled sandbox execution principal and role. Accept that follow-up
+with confined source references, an audit trail for the job, and rejection of a
+stale enrollment or a widened role. The structural API itself refuses StarRocks
+materialized-view creation, refresh-schedule changes and SHOW CREATE cloning.
+
 
 Before cutover, run the legacy Semantic View import and review
 `needs_caller_bound_import`. Each entry identifies a model and its human
