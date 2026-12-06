@@ -198,7 +198,9 @@ revision. Omit uncertain correspondences. Seal it with
 the W5 evidence. Only exact, one-to-one live identities enter that epoch's
 map. Administrators can list unresolved historical edge IDs with
 `nova_meta.catalog_lineage_unmapped_edges()`. Step 8 requires the current
-epoch's drain and sealed mapping receipts.
+epoch's drain and sealed mapping receipts. Before switching routes, run
+`python -m app.modules.catalog.lineage_pin --operator <operator> verify-cutover --epoch <epoch>`.
+Keep its watermark and evidence digest with the rehearsal. A refused check stops the switch.
 
 After native admission of an external table, an operator may run
 `python -m app.modules.catalog.lineage_pin --operator <operator> approve-external

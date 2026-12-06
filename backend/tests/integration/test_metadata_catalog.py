@@ -716,7 +716,7 @@ async def test_lineage_rollback_starts_fresh_epoch_and_quarantines_late_rows(cat
     from app.core.metadata_runtime import install_metadata_db, uninstall_metadata_db
     from app.modules.catalog.lineage import LineageRepository
     from app.modules.catalog.lineage_drain import drain
-    from app.modules.catalog.lineage_pin import rollback
+    from app.modules.catalog.lineage_pin import rollback, verify_cutover
     from app.modules.catalog.metadata_repository import CATALOG_REFRESHER
 
     async def append(at, target):
@@ -750,7 +750,20 @@ async def test_lineage_rollback_starts_fresh_epoch_and_quarantines_late_rows(cat
             ).fetchall()
             assert items == [{"record_id": late}]
         config = catalogs.environment.role_config("nova_meta_migrator")
+        with pytest.raises(ValueError, match="sealed map"):
+            await verify_cutover(config, 1)
+        from app.core.metadata_cutover import _admit, _connect
+
+        async with await _connect(config) as conn, conn.transaction():
+            await _admit(conn)
+            await conn.execute(
+                "INSERT INTO nova_meta.catalog_lineage_cutover"
+                "(epoch,evidence_sha256,operator_name) VALUES(1,%s,'operator')", ("0" * 64,),
+            )
+        assert (await verify_cutover(config, 1))["drained_rows"] == 1
         assert await rollback(config, 1, "operator") == 2
+        with pytest.raises(ValueError, match="current lineage epoch"):
+            await verify_cutover(config, 1)
         await append(datetime.now(UTC), "second_target")
         with acting_as(CATALOG_REFRESHER):
             rows = await LineageRepository().statements(first - timedelta(seconds=1))

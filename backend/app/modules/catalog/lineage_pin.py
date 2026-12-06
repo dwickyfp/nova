@@ -164,6 +164,27 @@ async def approve_external(
             raise ValueError("The original approval links to a different native object")
 
 
+async def verify_cutover(config: MetadataPoolConfig, epoch: int) -> dict:
+    """Return evidence only for the current fully frozen and mapped epoch."""
+    async with await _connect(config) as control, control.transaction():
+        await _admit(control)
+        await control.execute("LOCK TABLE nova_meta.catalog_lineage_cutover IN SHARE MODE")
+        row = await (
+            await control.execute(
+                "SELECT d.epoch,d.drained_rows,d.freeze_time,d.last_record_id,c.evidence_sha256 "
+                "FROM nova_meta.catalog_lineage_drain d JOIN nova_meta.catalog_lineage_cutover c "
+                "USING(epoch) WHERE d.epoch=%s AND d.epoch=(SELECT max(epoch) "
+                "FROM nova_meta.catalog_lineage_epochs)",
+                (epoch,),
+            )
+        ).fetchone()
+        if not row:
+            raise ValueError(
+                "Switch refused: the current lineage epoch needs a drain and sealed map"
+            )
+        return dict(row)
+
+
 async def rollback(config: MetadataPoolConfig, epoch: int, operator: str) -> int:
     """Open exactly one new source interval before lifting the legacy write freeze."""
     async with await _connect(config) as control, control.transaction():
@@ -199,6 +220,8 @@ def main() -> None:
     approval.add_argument("--catalog", required=True)
     approval.add_argument("--iceberg-uuid", type=UUID, required=True)
     approval.add_argument("--engine-id", type=UUID, required=True)
+    check = actions.add_parser("verify-cutover")
+    check.add_argument("--epoch", required=True, type=int)
     resume = actions.add_parser("rollback")
     resume.add_argument("--epoch", required=True, type=int)
     parser.add_argument("--operator", required=True)
@@ -221,6 +244,9 @@ def main() -> None:
         statement_timeout_ms=settings.statement_timeout_ms,
         lock_timeout_ms=settings.lock_timeout_ms,
     )
+    if args.action == "verify-cutover":
+        print(json.dumps(asyncio.run(verify_cutover(config, args.epoch)), default=str))
+        return
     if args.action == "rollback":
         print(asyncio.run(rollback(config, args.epoch, args.operator)))
         return
