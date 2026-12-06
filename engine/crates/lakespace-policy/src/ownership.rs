@@ -66,7 +66,8 @@ pub trait OwnershipStore: Send + Sync {
     /// Owned objects after `after` in object ID order, at most `limit`.
     async fn owned(&self, after: Option<&str>, limit: usize) -> Result<Vec<String>>;
 
-    /// Removes the owners of `objects`; returns the objects that had one.
+    /// Removes the owners of `objects`, and any privilege grants on them;
+    /// returns the objects that had an owner.
     async fn retire(&self, objects: &[String]) -> Result<Vec<String>>;
 
     /// The store revision; it changes with every ownership change.
