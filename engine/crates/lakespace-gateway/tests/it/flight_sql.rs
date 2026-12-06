@@ -1623,6 +1623,59 @@ fn semantic_verification_binds_both_queries_and_compares_joins_filters_and_proje
     });
 }
 
+/// R11: `AnalyzeExpressions` reads semantic model expressions for any signed-in
+/// session: column spans, outermost aggregates and refusals, with nothing run
+/// and only a valid request accepted.
+#[test]
+fn analyze_expressions_reads_semantic_expressions_for_a_session() {
+    with_gateway(|channel| async move {
+        let alice = signed_in(&channel, "alice", "alice-pw").await;
+        let token = alice.token().unwrap().clone();
+        let body = serde_json::json!({
+            "format": lakespace_gateway::analyze::EXPRESSIONS_REQUEST_FORMAT,
+            "expressions": ["sum(v) / count(distinct v)", "v + (select 1)"],
+        })
+        .to_string()
+        .into_bytes();
+        let out = raw_action(
+            &channel,
+            &token,
+            lakespace_gateway::analyze::ANALYZE_EXPRESSIONS,
+            body.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.len(), 1);
+        let a: serde_json::Value = serde_json::from_slice(&out[0].body).unwrap();
+        assert_eq!(a["format"], lakespace_gateway::analyze::EXPRESSIONS_FORMAT);
+        assert_eq!(a["expressions"][0]["columns"][0]["start"], 4);
+        assert_eq!(a["expressions"][0]["aggregates"][1]["distinct"], true);
+        assert_eq!(
+            a["expressions"][1],
+            serde_json::json!({"refused": "subquery"})
+        );
+
+        let malformed = raw_action(
+            &channel,
+            &token,
+            lakespace_gateway::analyze::ANALYZE_EXPRESSIONS,
+            b"{}".to_vec(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(malformed.code(), Code::InvalidArgument);
+        let nobody = raw_action(
+            &channel,
+            "not-a-token",
+            lakespace_gateway::analyze::ANALYZE_EXPRESSIONS,
+            body,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(nobody.code(), Code::Unauthenticated);
+    });
+}
+
 /// R11: `AnalyzeStatements` parses, validates and classifies a script for
 /// the caller's session without running it: byte spans into the text sent,
 /// kinds, effects, objects resolved in the session's current schema,
