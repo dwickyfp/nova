@@ -5269,8 +5269,10 @@ mod iceberg_stack {
                 "stage_vendor":{"sts_endpoint":stack.s3_endpoint(),"s3_endpoint":stack.s3_endpoint(),
                     "access_key_id":stack.stage_vendor_access_key(),
                     "secret_key":{"file":secret_file.to_string_lossy()}}}}],
-            "users":[{"name":"mia","salt":"0a0b","password_sha256":password_hash("0a0b","mia-pw"),"default_role":"loader","roles":["loader"]}],
-            "roles":[{"name":"loader","grants":[{"table":copied},{"table":piped},{"table":stream},{"table":sink}],"privileges":[
+            "users":[{"name":"mia","salt":"0a0b","password_sha256":password_hash("0a0b","mia-pw"),"default_role":"loader","roles":["loader","relation_only","stage_only"]}],
+            "roles":[{"name":"relation_only","grants":[{"table":copied}]},
+                      {"name":"stage_only","grants":[],"privileges":[{"kind":"stage","privilege":"read","on":stage}]},
+                      {"name":"loader","grants":[{"table":copied},{"table":piped},{"table":stream},{"table":sink}],"privileges":[
                 {"privilege":"create","on":schema},
                 {"privilege":"create stage","on":schema},
                 {"privilege":"create pipe","on":schema},
@@ -5503,6 +5505,52 @@ mod iceberg_stack {
         )
         .await
         .unwrap();
+        async fn lineage(
+            client: &mut FlightSqlServiceClient<Channel>,
+            name: &str,
+        ) -> serde_json::Value {
+            let request = serde_json::json!({"name": name.split('.').collect::<Vec<_>>()});
+            let mut stream = client
+                .do_action(arrow_flight::Action::new(
+                    "CatalogLineage",
+                    request.to_string().into_bytes(),
+                ))
+                .await
+                .unwrap();
+            serde_json::from_slice(&stream.message().await.unwrap().unwrap().body).unwrap()
+        }
+        let visible = lineage(&mut mia, &copied).await;
+        let stage_id = lineage(&mut mia, &stage).await["anchor"]["object_id"].clone();
+        assert!(stage_id.is_string());
+        for upstream in [true, false] {
+            assert!(
+                visible["edges"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|edge| edge["upstream"] == upstream
+                        && edge["endpoint"]
+                            == serde_json::json!({"kind":"stage","object_id":stage_id}))
+            );
+        }
+        query(&mut mia, "USE ROLE relation_only").await.unwrap();
+        let restricted = lineage(&mut mia, &copied).await;
+        assert!(
+            restricted["edges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|edge| edge["endpoint"]["kind"] != "stage")
+        );
+        assert_eq!(lineage(&mut mia, &stage).await["found"], false);
+        query(&mut mia, "USE ROLE stage_only").await.unwrap();
+        assert!(
+            lineage(&mut mia, &stage).await["edges"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        query(&mut mia, "USE ROLE loader").await.unwrap();
         assert_eq!(out.len(), 1, "{out:?}");
         let row: Vec<&str> = out[0].split('|').collect();
         assert!(

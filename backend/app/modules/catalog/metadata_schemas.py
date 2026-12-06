@@ -129,7 +129,7 @@ class LineageMapping(BaseModel):
 
 class LineageNode(BaseModel):
     mapping: LineageMapping | None = None
-    node_kind: Literal["engine", "external_iceberg", "legacy"] = "legacy"
+    node_kind: Literal["engine", "stage", "external_iceberg", "legacy"] = "legacy"
     catalog_identity: str | None = None
     iceberg_uuid: UUID | None = None
     id: str

@@ -460,7 +460,7 @@ impl QueryLog {
                 FROM {schema}.query_write_lineage l,anchor,jsonb_array_elements(l.sources) src
                 WHERE l.target_id=(anchor.key->>'object_id')::uuid
                 UNION ALL
-                SELECT jsonb_build_object('kind','engine','object_id',l.target_id),false,l.statement_kind,l.committed_at,l.query_id
+                SELECT jsonb_build_object('kind',CASE WHEN l.statement_kind='copy_into_stage' THEN 'stage' ELSE 'engine' END,'object_id',l.target_id),false,l.statement_kind,l.committed_at,l.query_id
                 FROM {schema}.query_write_lineage l,anchor WHERE l.sources @> jsonb_build_array(anchor.key)
             ), latest AS (
                 SELECT DISTINCT ON (node,upstream) * FROM candidates,anchor

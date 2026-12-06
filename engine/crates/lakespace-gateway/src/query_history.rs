@@ -110,6 +110,16 @@ impl lakespace_sql::plan::travel::QueryHistory for Coordinator {
         Ok(out.data)
     }
 
+    fn copy_from_stage(&self, stage_id: &str) {
+        crate::lineage::read(crate::lineage::Endpoint::Stage {
+            object_id: stage_id.to_owned(),
+        });
+    }
+
+    async fn copy_to_stage(&self, stage_id: &str) -> Result<()> {
+        crate::lineage::bind(stage_id, "copy_into_stage").await
+    }
+
     fn lineage_sources(&self) -> std::collections::BTreeSet<crate::lineage::Endpoint> {
         crate::lineage::sources()
     }

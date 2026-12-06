@@ -87,6 +87,8 @@ source is identified by its catalog and table UUID. Recreating a table with
 the same name starts a new lineage history. Historical edges appear after
 both endpoints have a verified mapping to their original objects.
 
+For a copy between a stage and a table, lineage shows the stage name while your active role can read the stage and see the table.
+
 An approved external source shows **Mapped to** beside its native table name. Earlier writes keep their original external source.
 
 ## Stages in the tree

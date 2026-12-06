@@ -96,6 +96,28 @@ pub(crate) async fn lookup(
             ));
         }
     }
+    for (id, name) in session
+        .readable_stage_ids()
+        .await
+        .map_err(|e| crate::status::status(&e))?
+    {
+        let parts = [
+            name.catalog().unwrap_or_default().to_owned(),
+            name.schema().unwrap_or_default().to_owned(),
+            name.table().to_owned(),
+        ];
+        let matches = request
+            .object_id
+            .is_some_and(|asked| asked.to_string() == id)
+            || request.name.as_ref() == Some(&parts);
+        let key = Endpoint::Stage { object_id: id };
+        if matches && anchor.replace(key.clone()).is_some() {
+            return Err(tonic::Status::failed_precondition(
+                "ambiguous catalog identity",
+            ));
+        }
+        visible.insert(key, parts);
+    }
     let Some(anchor) = anchor else {
         return Ok(serde_json::json!({"found": false}));
     };

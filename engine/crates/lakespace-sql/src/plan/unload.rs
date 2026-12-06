@@ -348,6 +348,9 @@ impl LakeSpaceSession {
             .await
             .map_err(engine_error)?;
         let schema = rows.schema();
+        if let Some(history) = &self.query_history {
+            history.copy_to_stage(&stage.id).await?;
+        }
         let store = self.stage_store(&stage).await?;
         let mut files = Files {
             store: &store,

@@ -63,6 +63,7 @@ impl super::LakeSpaceSession {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LineageEndpoint {
     Engine { object_id: String },
+    Stage { object_id: String },
     ExternalIceberg { catalog: String, table_uuid: String },
 }
 
@@ -80,6 +81,12 @@ pub trait QueryHistory: Send + Sync + Debug {
     /// Pin the Iceberg inputs used by a recorded statement, before result-cache lookup or execution.
     fn pin_reads(&self, plan: LogicalPlan, _partitions: usize) -> Result<LogicalPlan> {
         Ok(plan)
+    }
+
+    fn copy_from_stage(&self, _stage_id: &str) {}
+
+    async fn copy_to_stage(&self, _stage_id: &str) -> Result<()> {
+        Ok(())
     }
 
     fn lineage_sources(&self) -> std::collections::BTreeSet<LineageEndpoint> {

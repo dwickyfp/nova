@@ -19,13 +19,18 @@ class EngineObject(BaseModel):
     object_id: UUID
 
 
+class StageObject(BaseModel):
+    kind: Literal["stage"]
+    object_id: UUID
+
+
 class ExternalIceberg(BaseModel):
     kind: Literal["external_iceberg"]
     catalog: str
     table_uuid: UUID
 
 
-Endpoint = Annotated[EngineObject | ExternalIceberg, Field(discriminator="kind")]
+Endpoint = Annotated[EngineObject | StageObject | ExternalIceberg, Field(discriminator="kind")]
 Name = tuple[str, str, str]
 
 
@@ -51,7 +56,7 @@ class Lookup(BaseModel):
 
 
 def node(
-    endpoint: EngineObject | ExternalIceberg, name: Name, kind: str, at: datetime | None
+    endpoint: EngineObject | StageObject | ExternalIceberg, name: Name, kind: str, at: datetime | None
 ) -> LineageNode:
     if isinstance(endpoint, ExternalIceberg):
         return LineageNode(
