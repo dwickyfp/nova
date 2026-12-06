@@ -41,6 +41,8 @@ pub const PRIVILEGES_SCHEMA_VERSION: i64 = 69;
 pub const USER_ROLES_SCHEMA_VERSION: i64 = 77;
 /// The schema version that lets the maintenance login transfer ownership.
 pub const TRANSFER_SCHEMA_VERSION: i64 = 71;
+/// GRANT and REVOKE of privileges as the signed-in user (0078).
+pub const GRANT_SCHEMA_VERSION: i64 = 78;
 
 /// The shared lock application transactions hold (`METADATA_DEPLOYMENT_LOCK`).
 const DEPLOYMENT_LOCK: i64 = 0x4E4F_5641_4D45_5441;
@@ -694,6 +696,131 @@ impl OwnershipStore for PgOwnership {
                         .map_err(pg)?
                         .try_get(0)
                         .map_err(|_| mismatch())
+                })
+            })
+            .await
+    }
+}
+
+/// Where one `GRANT` or `REVOKE` lands in the store: one object by its
+/// object ID, or a grant by name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreTarget {
+    Object {
+        id: String,
+        kind: &'static str,
+    },
+    /// `scope` is `account`, `database`, `all` or `future`.
+    Scope {
+        scope: &'static str,
+        database: Option<String>,
+        schema: Option<String>,
+        kind: Option<&'static str>,
+    },
+}
+
+/// A refused privilege change, as the user reads it: the SQLSTATE decides,
+/// never the store's message.
+fn change_refused(e: tokio_postgres::Error) -> LakeSpaceError {
+    match e.code() {
+        Some(c) if *c == SqlState::INSUFFICIENT_PRIVILEGE => LakeSpaceError::new(
+            ErrorCode::PermissionDenied,
+            "the active role cannot change these privileges",
+        )
+        .with_hint(
+            "on one object: an administrator role, its owner or a holder WITH GRANT OPTION; \
+             on the account, a database, ALL or FUTURE: an administrator role",
+        ),
+        Some(c) if *c == SqlState::FOREIGN_KEY_VIOLATION => LakeSpaceError::new(
+            ErrorCode::ObjectNotFound,
+            "the role does not exist in the policy store",
+        ),
+        Some(c) if *c == SqlState::CHECK_VIOLATION || *c == SqlState::INVALID_PARAMETER_VALUE => {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "the policy store does not hold this privilege on this kind of object",
+            )
+        }
+        _ => pg(e),
+    }
+}
+
+impl PgPrivileges {
+    /// Records one `GRANT` (`grant`) or `REVOKE` of `privileges` on
+    /// `target` to or from `role`, as `actor`, in one transaction: each
+    /// privilege or none. `grant_option` is `WITH GRANT OPTION` on a grant
+    /// and `GRANT OPTION FOR` on a revoke. The store's functions check who
+    /// may (0069, 0078), bump the store revision and audit each change.
+    pub async fn change(
+        &self,
+        grant: bool,
+        grant_option: bool,
+        privileges: &[String],
+        target: &StoreTarget,
+        role: &str,
+        actor: &Actor,
+    ) -> Result<()> {
+        let acting = Acting {
+            principal: &actor.user,
+            role: &actor.role,
+            kind: "USER",
+        };
+        let (privileges, target, role) = (privileges.to_vec(), target.clone(), role.to_owned());
+        self.store
+            .acting(true, &acting, GRANT_SCHEMA_VERSION, move |tx| {
+                Box::pin(async move {
+                    for privilege in &privileges {
+                        let done = match (&target, grant) {
+                            (StoreTarget::Object { id, kind }, true) => {
+                                tx.execute(
+                                    "SELECT nova_meta.grant_object_privilege(\
+                                     $1::text::uuid, $2, $3, $4, $5)",
+                                    &[id, kind, privilege, &role, &grant_option],
+                                )
+                                .await
+                            }
+                            (StoreTarget::Object { id, .. }, false) => {
+                                tx.execute(
+                                    "SELECT nova_meta.revoke_object_privilege(\
+                                     $1::text::uuid, $2, $3, $4)",
+                                    &[id, privilege, &role, &grant_option],
+                                )
+                                .await
+                            }
+                            (
+                                StoreTarget::Scope {
+                                    scope,
+                                    database,
+                                    schema,
+                                    kind,
+                                },
+                                grant,
+                            ) => {
+                                let sql = if grant {
+                                    "SELECT nova_meta.grant_scope_privilege(\
+                                     $1, $2, $3, $4, $5, $6, $7)"
+                                } else {
+                                    "SELECT nova_meta.revoke_scope_privilege(\
+                                     $1, $2, $3, $4, $5, $6, $7)"
+                                };
+                                tx.execute(
+                                    sql,
+                                    &[
+                                        scope,
+                                        database,
+                                        schema,
+                                        kind,
+                                        privilege,
+                                        &role,
+                                        &grant_option,
+                                    ],
+                                )
+                                .await
+                            }
+                        };
+                        done.map_err(change_refused)?;
+                    }
+                    Ok(())
                 })
             })
             .await

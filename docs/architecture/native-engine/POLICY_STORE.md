@@ -376,6 +376,20 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   access and masking policies from the governance script. Grants too old to
   answer fail the statement. A gateway without a governance script refuses
   these reads (fail closed).
+- **GRANT and REVOKE of privileges.** A session runs `GRANT <privileges>
+  ON <target> TO ROLE r [WITH GRANT OPTION]` and `REVOKE [GRANT OPTION FOR]
+  <privileges> ON <target> FROM ROLE r` against the policy store
+  (`GrantLookup::change`), as the signed-in user and its active role
+  (0078). A grant on a schema, table, view, stream, dynamic table, stage,
+  task or pipe is recorded by the object's live object ID, so the object
+  must exist. The account, a database, and `ALL` or `FUTURE` tables, views,
+  streams, tasks, stages, pipes or models in a database or schema are
+  recorded by name. Several privileges in one statement are one
+  transaction. The store's functions decide who may, and their refusal
+  (`LAKESPACE_PERMISSION_DENIED`) is the statement's. After a change the
+  gateway reads the store again, so the next statement sees it. Grants on
+  connections, functions, models by name, users, policies, and `ALL`
+  databases or schemas are refused (`LAKESPACE_FEATURE_UNSUPPORTED`).
 
 ## Open until W5
 

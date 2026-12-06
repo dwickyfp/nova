@@ -473,10 +473,11 @@ pub async fn with_store_owners(
         crate::policy_store::PgPrivileges::new(&settings.db, &settings.epoch)
             .map_err(|e| format!("policy_store: {}", e.message))?,
     );
-    let grants = Arc::new(crate::store_grants::StoreGrants::new(
-        catalog.clone(),
-        crate::store_grants::MAX_AGE,
-    ));
+    // The same store records GRANT and REVOKE as the signed-in user (0078).
+    let grants = Arc::new(
+        crate::store_grants::StoreGrants::new(catalog.clone(), crate::store_grants::MAX_AGE)
+            .with_writer(reader.clone()),
+    );
     let refresh = grants.clone().refresh(reader, crate::store_grants::REFRESH);
     Ok(StoreBacked {
         provider: Arc::new(WithOwners {

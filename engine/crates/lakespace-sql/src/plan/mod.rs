@@ -31,6 +31,7 @@ mod explain;
 mod flatten;
 pub mod function_calls;
 mod functions;
+mod grants;
 mod joined_change;
 mod keyed_rows;
 pub mod linked;
@@ -1659,6 +1660,28 @@ impl LakeSpaceSession {
                 current_grants,
             }) => {
                 self.grant_ownership(target, role, *current_grants)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Grant(crate::ast::Grant::Privileges {
+                privileges,
+                target,
+                role,
+                with_grant_option,
+            }) => {
+                self.change_privileges(true, *with_grant_option, privileges, target, role)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Revoke(crate::ast::Revoke::Privileges {
+                grant_option_for,
+                privileges,
+                target,
+                role,
+            }) => {
+                self.change_privileges(false, *grant_option_for, privileges, target, role)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)

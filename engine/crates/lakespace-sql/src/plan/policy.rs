@@ -221,6 +221,53 @@ pub trait GrantLookup: Send + Sync + Debug {
     /// [`PolicyProvider::may`] answers). An error fails the statement: a
     /// store that cannot answer grants nothing.
     async fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool>;
+
+    /// Records `change` as `actor`. The store checks who may: an
+    /// administrator role, the object's owner or a holder of the privilege
+    /// with grant option on one object, an administrator role by name. A
+    /// store that cannot record changes refuses.
+    async fn change(&self, change: &PrivilegeChange, actor: &Actor) -> Result<()> {
+        let _ = (change, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "GRANT and REVOKE of privileges need the policy store",
+        ))
+    }
+}
+
+/// One `GRANT` or `REVOKE` of privileges, as the policy store records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrivilegeChange {
+    /// `GRANT`, or `REVOKE`.
+    pub grant: bool,
+    /// `WITH GRANT OPTION` on a grant; `GRANT OPTION FOR` on a revoke, which
+    /// keeps the privilege and removes only the option.
+    pub grant_option: bool,
+    /// As the store names them: `SELECT`, `CREATE TABLE`, `ALL`.
+    pub privileges: Vec<String>,
+    pub on: GrantOn,
+    pub role: String,
+}
+
+/// What a privilege is granted on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GrantOn {
+    Account,
+    Database(String),
+    /// One catalog object; `kind` is the store's kind name (`table`,
+    /// `dynamic_table`, ...). The store keys the grant by its object ID.
+    Object {
+        kind: &'static str,
+        object: Securable,
+    },
+    /// `ALL` (`future` false) or `FUTURE` objects of `kind` in a database,
+    /// or in a schema of it.
+    Scope {
+        future: bool,
+        kind: &'static str,
+        database: String,
+        schema: Option<String>,
+    },
 }
 
 /// Who changes ownership: the signed-in user and its active role.

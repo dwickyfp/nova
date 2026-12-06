@@ -35,11 +35,13 @@ use datafusion::common::TableReference;
 use lakespace_policy::provider::object_of;
 use lakespace_policy::{Governance, Object};
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
-use lakespace_sql::plan::policy::{GrantLookup, Privilege, Securable};
+use lakespace_sql::plan::policy::{
+    Actor, GrantLookup, GrantOn, Privilege, PrivilegeChange, Securable,
+};
 
 use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
 use crate::ownership::LiveObjects;
-use crate::policy_store::{PgPrivileges, StoredPrivileges};
+use crate::policy_store::{PgPrivileges, StoreTarget, StoredPrivileges};
 
 /// How often the store is read again.
 pub const REFRESH: Duration = Duration::from_secs(5);
@@ -189,6 +191,44 @@ pub struct StoreGrants {
     catalog: Arc<dyn LiveObjects>,
     loaded: RwLock<Option<Loaded>>,
     max_age: Duration,
+    /// Records `GRANT` and `REVOKE`; without it they are refused.
+    writer: Option<Arc<dyn PrivilegeWriter>>,
+}
+
+/// The store's privilege functions as the gateway calls them: a change as
+/// the signed-in user (0078), and the full read the snapshot is made of.
+#[async_trait]
+pub trait PrivilegeWriter: Send + Sync {
+    async fn change(
+        &self,
+        grant: bool,
+        grant_option: bool,
+        privileges: &[String],
+        target: &StoreTarget,
+        role: &str,
+        actor: &Actor,
+    ) -> Result<()>;
+
+    async fn read(&self) -> Result<StoredPrivileges>;
+}
+
+#[async_trait]
+impl PrivilegeWriter for PgPrivileges {
+    async fn change(
+        &self,
+        grant: bool,
+        grant_option: bool,
+        privileges: &[String],
+        target: &StoreTarget,
+        role: &str,
+        actor: &Actor,
+    ) -> Result<()> {
+        PgPrivileges::change(self, grant, grant_option, privileges, target, role, actor).await
+    }
+
+    async fn read(&self) -> Result<StoredPrivileges> {
+        PgPrivileges::read(self).await
+    }
 }
 
 impl std::fmt::Debug for StoreGrants {
@@ -204,7 +244,50 @@ impl StoreGrants {
             catalog,
             loaded: RwLock::new(None),
             max_age,
+            writer: None,
         }
+    }
+
+    /// These grants, recording `GRANT` and `REVOKE` through `writer`.
+    pub fn with_writer(mut self, writer: Arc<dyn PrivilegeWriter>) -> Self {
+        self.writer = Some(writer);
+        self
+    }
+
+    /// Where `on` lands in the store: a grant on one object needs its live
+    /// object ID.
+    async fn target(&self, on: &GrantOn) -> Result<StoreTarget> {
+        let by_name =
+            |scope, database: Option<&String>, schema: Option<&String>, kind| StoreTarget::Scope {
+                scope,
+                database: database.cloned(),
+                schema: schema.cloned(),
+                kind,
+            };
+        Ok(match on {
+            GrantOn::Account => by_name("account", None, None, None),
+            GrantOn::Database(d) => by_name("database", Some(d), None, None),
+            GrantOn::Scope {
+                future,
+                kind,
+                database,
+                schema,
+            } => by_name(
+                if *future { "future" } else { "all" },
+                Some(database),
+                schema.as_ref(),
+                Some(*kind),
+            ),
+            GrantOn::Object { kind, object } => {
+                let id = self.catalog.live(object).await?.ok_or_else(|| {
+                    LakeSpaceError::new(
+                        ErrorCode::ObjectNotFound,
+                        format!("{object} does not exist"),
+                    )
+                })?;
+                StoreTarget::Object { id, kind }
+            }
+        })
     }
 
     /// Replaces the grants with `read`, read now.
@@ -296,6 +379,34 @@ impl GrantLookup for StoreGrants {
         let policy = self.current().ok_or_else(stale)?;
         Ok(policy.may(role, privilege, object, &live)
             || view.is_some_and(|v| policy.may_read_view_in_schema(role, &v)))
+    }
+
+    /// Records `change` in the store as `actor`, then reads the store again
+    /// so the next statement sees it. A failed read leaves the snapshot to
+    /// the next refresh; the change itself is already committed.
+    async fn change(&self, change: &PrivilegeChange, actor: &Actor) -> Result<()> {
+        let writer = self.writer.as_ref().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "GRANT and REVOKE of privileges need the policy store",
+            )
+        })?;
+        let target = self.target(&change.on).await?;
+        writer
+            .change(
+                change.grant,
+                change.grant_option,
+                &change.privileges,
+                &target,
+                &change.role,
+                actor,
+            )
+            .await?;
+        match writer.read().await {
+            Ok(read) => self.replace(read),
+            Err(e) => log::warn!("policy store grants not read after a change: {}", e.message),
+        }
+        Ok(())
     }
 }
 
@@ -607,6 +718,145 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    /// Records each change; its read returns revision 9 with `reader`
+    /// granted SELECT on the table.
+    /// grant, grant option, privileges, target, role, `user/role`.
+    type Recorded = (bool, bool, Vec<String>, StoreTarget, String, String);
+
+    #[derive(Default)]
+    struct Writer {
+        changes: std::sync::Mutex<Vec<Recorded>>,
+    }
+
+    #[async_trait]
+    impl PrivilegeWriter for Writer {
+        async fn change(
+            &self,
+            grant: bool,
+            grant_option: bool,
+            privileges: &[String],
+            target: &StoreTarget,
+            role: &str,
+            actor: &Actor,
+        ) -> Result<()> {
+            self.changes.lock().unwrap().push((
+                grant,
+                grant_option,
+                privileges.to_vec(),
+                target.clone(),
+                role.to_owned(),
+                format!("{}/{}", actor.user, actor.role),
+            ));
+            Ok(())
+        }
+
+        async fn read(&self) -> Result<StoredPrivileges> {
+            Ok(StoredPrivileges {
+                revision: 9,
+                roles: vec![("reader".into(), vec![])],
+                grants: vec![on_object(TABLE_ID, "table", "SELECT", "reader")],
+                users: vec![],
+            })
+        }
+    }
+
+    /// A change on one object is recorded by its live object ID, a grant by
+    /// name as written; the snapshot is read again at once. An object the
+    /// catalog does not have is refused before the store is asked.
+    #[tokio::test]
+    async fn a_change_is_recorded_by_object_id_and_read_back() {
+        let writer = Arc::new(Writer::default());
+        let grants = StoreGrants::new(Arc::new(Catalog), MAX_AGE).with_writer(writer.clone());
+        let actor = Actor {
+            user: "ana".into(),
+            role: "securityadmin".into(),
+        };
+        let change = |on| PrivilegeChange {
+            grant: true,
+            grant_option: false,
+            privileges: vec!["SELECT".into()],
+            on,
+            role: "reader".into(),
+        };
+        grants
+            .change(
+                &change(GrantOn::Object {
+                    kind: "table",
+                    object: table(),
+                }),
+                &actor,
+            )
+            .await
+            .unwrap();
+        assert_eq!(grants.current().unwrap().revision(), 9);
+        grants
+            .change(
+                &change(GrantOn::Scope {
+                    future: true,
+                    kind: "table",
+                    database: "lake".into(),
+                    schema: Some("sales".into()),
+                }),
+                &actor,
+            )
+            .await
+            .unwrap();
+        let gone = Securable::Table(TableReference::full("lake", "sales", "gone"));
+        let e = grants
+            .change(
+                &change(GrantOn::Object {
+                    kind: "table",
+                    object: gone,
+                }),
+                &actor,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::ObjectNotFound);
+        let changes = writer.changes.lock().unwrap();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(
+            changes[0].3,
+            StoreTarget::Object {
+                id: TABLE_ID.into(),
+                kind: "table"
+            }
+        );
+        assert_eq!(
+            changes[1].3,
+            StoreTarget::Scope {
+                scope: "future",
+                database: Some("lake".into()),
+                schema: Some("sales".into()),
+                kind: Some("table"),
+            }
+        );
+        assert_eq!(changes[0].5, "ana/securityadmin");
+    }
+
+    /// Without a writer, GRANT and REVOKE are refused.
+    #[tokio::test]
+    async fn grants_without_a_writer_refuse_changes() {
+        let grants = StoreGrants::new(Arc::new(Catalog), MAX_AGE);
+        let e = grants
+            .change(
+                &PrivilegeChange {
+                    grant: true,
+                    grant_option: false,
+                    privileges: vec!["USAGE".into()],
+                    on: GrantOn::Account,
+                    role: "reader".into(),
+                },
+                &Actor {
+                    user: "ana".into(),
+                    role: "securityadmin".into(),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::FeatureUnsupported);
     }
 
     #[tokio::test]
