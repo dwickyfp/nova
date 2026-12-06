@@ -10,7 +10,9 @@ use datafusion::common::{ScalarValue, TableReference};
 use datafusion::datasource::MemTable;
 use datafusion::prelude::{col, lit};
 use lakespace_sql::plan::LakeSpaceSession;
-use lakespace_sql::plan::policy::{OwnerLookup, PolicyProvider, Securable, TablePolicy};
+use lakespace_sql::plan::policy::{
+    GrantLookup, OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy,
+};
 use lakespace_sql::{ErrorCode, LakeSpaceError};
 
 #[derive(Debug)]
@@ -1064,5 +1066,114 @@ fn an_unreachable_policy_store_lets_no_owner_read() {
     let e = execute_with(provider.clone(), "builder", "select name from emp").unwrap_err();
     assert_eq!(e.code, ErrorCode::StorageUnavailable, "{e}");
     // A granted role is not held up by the store.
+    execute_with(provider, "reader", "select name from emp").unwrap();
+}
+
+/// Grants `reader` the table; refuses every other role. A role granted
+/// `SELECT` in the policy store reads through `granted_table_policy`, which
+/// masks the salary.
+#[derive(Debug)]
+struct StoreGranted(Arc<StoreSelects>);
+
+impl PolicyProvider for StoreGranted {
+    fn table_policy(
+        &self,
+        table: &TableReference,
+        role: &str,
+    ) -> lakespace_sql::error::Result<TablePolicy> {
+        StoreOwned(Arc::default()).table_policy(table, role)
+    }
+
+    fn granted_table_policy(
+        &self,
+        table: &TableReference,
+        _: &str,
+    ) -> lakespace_sql::error::Result<TablePolicy> {
+        assert_eq!(table.to_string(), "nova.public.emp");
+        Ok(TablePolicy {
+            row_filter: None,
+            column_masks: vec![("salary".into(), lit(ScalarValue::Null))],
+            bound: vec![],
+        })
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> lakespace_sql::error::Result<bool> {
+        Ok(false)
+    }
+
+    fn revision(&self) -> lakespace_sql::error::Result<String> {
+        Ok("r".into())
+    }
+
+    fn grants(&self) -> Option<Arc<dyn GrantLookup>> {
+        Some(self.0.clone())
+    }
+}
+
+/// `analyst` holds `SELECT` on `nova.public.emp` in the policy store; with
+/// `broken`, every lookup fails.
+#[derive(Debug, Default)]
+struct StoreSelects {
+    broken: bool,
+    asked: Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl GrantLookup for StoreSelects {
+    async fn may(
+        &self,
+        role: &str,
+        privilege: Privilege,
+        object: &Securable,
+    ) -> lakespace_sql::error::Result<bool> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push(format!("{role} {} {object}", privilege.as_str()));
+        if self.broken {
+            return Err(LakeSpaceError::new(
+                ErrorCode::StorageUnavailable,
+                "the policy store cannot be reached",
+            ));
+        }
+        let emp = Securable::Table(TableReference::full("nova", "public", "emp"));
+        Ok(role == "analyst" && privilege == Privilege::Select && *object == emp)
+    }
+}
+
+/// A role granted `SELECT` in the policy store reads the table with the
+/// table's policies applied; a role without the grant is refused, and a
+/// role the provider grants is read as before without asking the store.
+#[test]
+fn a_select_granted_in_the_policy_store_reads_under_the_tables_policies() {
+    let grants = Arc::new(StoreSelects::default());
+    let provider: Arc<dyn PolicyProvider> = Arc::new(StoreGranted(grants.clone()));
+    let q = "select name, salary from emp order by name";
+    assert_eq!(
+        execute_with(provider.clone(), "analyst", q).unwrap(),
+        ["ana|NULL", "bo|NULL", "cy|NULL"]
+    );
+    assert_eq!(
+        *grants.asked.lock().unwrap(),
+        ["analyst SELECT table nova.public.emp".to_owned()]
+    );
+    let refused = execute_with(provider.clone(), "stranger", q).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied, "{refused}");
+    grants.asked.lock().unwrap().clear();
+    assert_eq!(
+        execute_with(provider, "reader", q).unwrap(),
+        ["ana|300", "bo|200", "cy|100"]
+    );
+    assert!(grants.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_policy_store_that_cannot_answer_lets_no_grant_read() {
+    let provider: Arc<dyn PolicyProvider> = Arc::new(StoreGranted(Arc::new(StoreSelects {
+        broken: true,
+        ..StoreSelects::default()
+    })));
+    let e = execute_with(provider.clone(), "analyst", "select name from emp").unwrap_err();
+    assert_eq!(e.code, ErrorCode::StorageUnavailable, "{e}");
     execute_with(provider, "reader", "select name from emp").unwrap();
 }

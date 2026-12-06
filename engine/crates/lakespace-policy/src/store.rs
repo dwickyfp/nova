@@ -545,6 +545,16 @@ impl Governance {
                         || self.has_privilege(role, OWNERSHIP, object)
                 }
                 ("SELECT", Object::DynamicTable(_)) => self.has_privilege(role, privilege, object),
+                // Reading a table, as `may_read`: granted on the table or on
+                // all tables of its schema.
+                ("SELECT", Object::Table(_)) => {
+                    self.has_privilege(role, privilege, object)
+                        || self.has_privilege(
+                            role,
+                            privilege,
+                            &Object::TablesIn(d.clone(), s.clone()),
+                        )
+                }
                 // A stage's files: each privilege on its own, or the stage's
                 // ownership.
                 ("USAGE" | "READ" | "WRITE", Object::Stage(_)) => {

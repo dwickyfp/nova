@@ -288,6 +288,14 @@ a user is refused, and the static configuration has no user privileges.
   identity assertion may name (IDENTITY_ASSERTION.md step 6), as enabled
   users with no service purpose. A configured principal is answered as
   configured, and a stale snapshot knows no store user.
+- **Reads.** When the provider refuses a role a table it scans, and the role
+  does not own it, the planner asks the same snapshot for `SELECT` on it:
+  granted on the table's object ID or on all tables of its schema, with
+  `USAGE` on the database and schema. A granted table is read through
+  `PolicyProvider::granted_table_policy`, which applies the table's row
+  access and masking policies from the governance script. Grants too old to
+  answer fail the statement. A gateway without a governance script refuses
+  these reads (fail closed).
 
 ## Open until W5
 
@@ -304,9 +312,9 @@ a user is refused, and the static configuration has no user privileges.
 - **The rest of D1.1:**
   - The engine reads roles, the hierarchy and privileges from this store for
     DDL and users' roles for role activation (above), in addition to the
-    governance script. Still open: `SELECT` for reads (with the script's row
-    access and masking policies), the `ALL`/`FUTURE` kinds left out above,
-    and retiring the governance script's roles and privileges.
+    governance script, and `SELECT` for reads (above). Still open: row
+    access and masking policies in this store, the `ALL`/`FUTURE` kinds left
+    out above, and retiring the governance script's roles and privileges.
   - The ownership reconciler also calls `retire_object_privileges`.
   - Granting the task worker's role `IMPERSONATE` on each task owner: no
     caller writes these grants yet; an administrator calls
