@@ -1,5 +1,5 @@
--- Reverses 0084_agent_pause_and_usage.sql. Run only by the metadata migrator
--- (--revert 84), in maintenance, as the schema owner. Paused agents become
+-- Reverses 0085_agent_pause_and_usage.sql. Run only by the metadata migrator
+-- (--revert 85), in maintenance, as the schema owner. Paused agents become
 -- active again; no usage is stored, so none is lost. Transferred agents keep
 -- their new owner; only the record of who gave them is dropped.
 DROP FUNCTION nova_meta.agent_usage_figures(varchar[]);

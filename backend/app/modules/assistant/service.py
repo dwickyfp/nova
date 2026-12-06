@@ -2621,7 +2621,7 @@ class AssistantLoop:
                 resolve_tool_consent,
             )
 
-            # The admin's tool policy (0086): how this tool's calls are approved
+            # The admin's tool policy (0087): how this tool's calls are approved
             # and by which roles. Tools an admin turned off never reach here.
             tool_policy = (getattr(self._registry, "tool_policies", None) or {}).get(tool.name)
             shared_agent = bool(getattr(self._registry, "shared_agent", False))

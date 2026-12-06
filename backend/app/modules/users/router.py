@@ -342,7 +342,7 @@ async def drop_user(
         detail = await user_service.get_user_detail(username, host=host)
         roles = list(detail.get("roles", []))
         revoked: list[str] = []
-        # The person's MCP sign-ins (0088) go first: a removed person keeps no
+        # The person's MCP sign-ins (0089) go first: a removed person keeps no
         # token, and a failure here stops the removal rather than leaving one.
         from app.modules.agents.repository import agent_repository
 

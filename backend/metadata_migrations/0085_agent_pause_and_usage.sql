@@ -235,7 +235,7 @@ BEGIN
         OR (current_user='nova_meta_owner' AND session_user='nova_meta_web'
             AND TG_TABLE_NAME='config_agent_memories' AND TG_OP='DELETE'
             AND nova_meta.agent_actor_bound())
-        -- agent_transfer (0084) moves one named agent's definition rows.
+        -- agent_transfer (0085) moves one named agent's definition rows.
         OR (current_user='nova_meta_owner' AND session_user='nova_meta_web' AND TG_OP='UPDATE'
             AND TG_TABLE_NAME IN ('config_agents','config_agent_roles','config_agent_versions',
                                   'config_agent_release_manifests')

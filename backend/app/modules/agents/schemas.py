@@ -438,7 +438,7 @@ class SkillView(BaseModel):
     uses_30d: int | None = None
     body_kind: Literal["steps", "rules"] | None = None
     body_count: int | None = None
-    #: Roles the skill is shared with (0085). The owner sees them all; someone
+    #: Roles the skill is shared with (0086). The owner sees them all; someone
     #: it is shared with sees the role it reaches them through.
     shared_roles: list[str] = Field(default_factory=list)
     #: How many times it was saved; an import over it adds the next version.
@@ -457,7 +457,7 @@ class SkillCreateRequest(BaseModel):
     description: str = Field(default="", max_length=1024)
     body: str = Field(min_length=1, max_length=5 * 1024 * 1024)
     scope: Literal["user", "global"] = "user"
-    #: Roles to share the new skill with; roles you hold (0085).
+    #: Roles to share the new skill with; roles you hold (0086).
     shared_roles: list[str] = Field(default_factory=list, max_length=32)
 
 

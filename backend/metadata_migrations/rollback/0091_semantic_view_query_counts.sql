@@ -1,5 +1,5 @@
--- Reverses 0090_semantic_view_query_counts.sql. Run only by the metadata
--- migrator (--revert 90), in maintenance, as the schema owner. No usage is
+-- Reverses 0091_semantic_view_query_counts.sql. Run only by the metadata
+-- migrator (--revert 91), in maintenance, as the schema owner. No usage is
 -- stored by it, so none is lost; the list shows no query counts again.
 DROP FUNCTION nova_meta.semantic_view_query_counts(varchar[]);
 DROP POLICY audit_semantic_query_usage_view_counts ON nova_meta.audit_semantic_query_usage;

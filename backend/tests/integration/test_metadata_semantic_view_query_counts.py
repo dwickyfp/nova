@@ -1,4 +1,4 @@
-"""0090: how often each Semantic View is queried, on the real PG17 fixture.
+"""0091: how often each Semantic View is queried, on the real PG17 fixture.
 
 The Semantic Views list (frame 14) shows everyone's queries of a view over
 seven days. Usage rows stay personal; the function returns a count per view
@@ -71,7 +71,7 @@ async def test_the_setting_opens_nothing_and_only_the_web_process_counts(iq):  #
 
 
 def test_rollback_reverses_the_migration():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0090_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0091_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
     for name in ("semantic_view_query_counts", "semantic_view_counted",
                  "audit_semantic_query_usage_view_counts", "config_semantic_views_query_counts"):

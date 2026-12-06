@@ -1,7 +1,7 @@
 """Feature Store schedules, runs and what the Feature Store page reads (frames 19-19c).
 
 A run is a Feature View version: its trigger, start, finish, row count, error
-and column statistics live on the version row (0095). Scheduled runs belong to
+and column statistics live on the version row (0096). Scheduled runs belong to
 the maintenance worker, the same owner as Search builds. It allocates the next
 building version (the persisted intent) before any engine effect, builds it
 with the Feature Store's own materialization and activates it, so serving moves

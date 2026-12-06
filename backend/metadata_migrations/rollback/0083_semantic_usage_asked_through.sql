@@ -1,5 +1,5 @@
--- Reverses 0082_semantic_usage_asked_through.sql. Run only by the metadata
--- migrator (--revert 82), in maintenance, as the schema owner. Usage rows stay;
+-- Reverses 0083_semantic_usage_asked_through.sql. Run only by the metadata
+-- migrator (--revert 83), in maintenance, as the schema owner. Usage rows stay;
 -- only where each question came from is lost.
 REVOKE INSERT (asked_via,asked_via_id) ON nova_meta.audit_semantic_query_usage
     FROM nova_meta_web,nova_meta_agent;

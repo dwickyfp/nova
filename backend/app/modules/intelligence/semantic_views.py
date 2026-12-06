@@ -448,7 +448,7 @@ class SemanticViewService:
                 continue
         if visible:
             # Everyone's semantic queries of each view over seven days, as a
-            # count only (0090). Only the web process reads the counts; a run
+            # count only (0091). Only the web process reads the counts; a run
             # of an agent lists the views without them.
             try:
                 async with intelligence_metadata(_reader(user), read_only=True) as repo:

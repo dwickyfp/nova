@@ -251,7 +251,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
     async def replace_semantic_references(
         self, entry_id: str, references: list[tuple[str, str | None, str]],
     ) -> None:
-        """Index the metrics a SQL file names for a semantic view (0091, frame 15f).
+        """Index the metrics a SQL file names for a semantic view (0092, frame 15f).
 
         ``references`` holds (view name, database or None, metric name). Only a
         metric the named view defines in its live, else latest, version is kept,

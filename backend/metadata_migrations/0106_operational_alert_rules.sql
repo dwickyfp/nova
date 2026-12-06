@@ -30,7 +30,7 @@ INSERT INTO nova_meta.operational_alert_revisions
     (rule_id,revision,action,definition,user_name,active_role,session_id)
 VALUES ('6f6345b8-27d9-478b-a0d4-6890139264fa',1,'create',
     '{"name":"Backend disk usage","signal":"be.disk_used_pct","direction":"above","threshold":85,"duration_minutes":10,"severity":"warning"}',
-    'migration','nova_meta_owner','0105');
+    'migration','nova_meta_owner','0106');
 ALTER TABLE nova_meta.operational_alert_revisions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE nova_meta.operational_alert_revisions FORCE ROW LEVEL SECURITY;
 CREATE POLICY operations_alert_access ON nova_meta.operational_alert_revisions TO nova_meta_web

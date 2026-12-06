@@ -1,4 +1,4 @@
-"""0076: workspace shares with people, version editors and pinned tabs on the real PG fixture."""
+"""0077: workspace shares with people, version editors and pinned tabs on the real PG fixture."""
 
 from __future__ import annotations
 
@@ -316,14 +316,14 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
         return await cursor.fetchall()
 
     with pytest.raises(MetadataSchemaMismatch):
-        await revert(migrator, version=76, directory=tmp_path)  # not in maintenance
+        await revert(migrator, version=77, directory=tmp_path)  # not in maintenance
     await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
     # Later migrations revert first: only the latest applied one can be reverted.
     latest = len(load_migrations(tmp_path))
-    for version in range(latest, 76, -1):
+    for version in range(latest, 77, -1):
         assert (await revert(migrator, version=version, directory=tmp_path)).schema_version \
             == version - 1
-    assert (await revert(migrator, version=76, directory=tmp_path)).schema_version == 75
+    assert (await revert(migrator, version=77, directory=tmp_path)).schema_version == 75
     assert await inspect(
         "SELECT role_name,permission FROM nova_meta.config_workspace_shares "
         "WHERE workspace_id=%s", (space,)) == [{"role_name": "TEAM", "permission": "view"}]
@@ -343,14 +343,14 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
         "SELECT count(*) AS n FROM nova_meta.audit_log WHERE object_name=%s",
         (f"{space}/user:workspace-bob",)) == [{"n": 1}]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions \
-        == tuple(range(76, latest + 1))
+        == tuple(range(77, latest + 1))
     await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
     async with sharing(fixture, session("workspace-carol", active="TEAM")) as (repo, _):
         assert (await repo.get(space))["permission"] == "view"
 
 
 def test_the_reversal_restores_every_function_the_migration_replaces():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0076_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0077_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
     replaced = set(re.findall(
         r"CREATE OR REPLACE FUNCTION (nova_meta\.[a-z_]+)", migration.statement))

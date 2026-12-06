@@ -1,4 +1,4 @@
-"""0089: who reads conversations with an agent, on the real PG17 fixture.
+"""0090: who reads conversations with an agent, on the real PG17 fixture.
 
 Decision B: everyone reads their own; only a security administrator reads other
 people's, read-only, and each such open is audited before content is returned.
@@ -198,7 +198,7 @@ async def test_each_open_of_another_persons_conversation_is_audited(agents, runt
 
 
 def test_rollback_reverses_the_migration():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0089_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0090_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
     for name in (
         "agent_conversation_list",

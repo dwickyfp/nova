@@ -860,7 +860,7 @@ async def test_legacy_semantic_models_are_read_only_but_count_usage(iq):
                 "security_context_version) VALUES ('u-x','iq-bob','sm-1','fp',true,'ANALYST',5)")
 
 
-# The maintenance login reads Feature Views for their scheduled runs (0095).
+# The maintenance login reads Feature Views for their scheduled runs (0096).
 FEATURE_READERS = {"web", "maintenance"}
 # The task login reads entities for Semantic View datasets in scheduled exports (0054).
 ENTITY_READERS = {"web", "agent", "maintenance", "query", "task"}
@@ -949,7 +949,7 @@ async def test_feature_import_is_maintenance_only(iq):
             await repo.create_entity(ENTITY)
 
 
-# ── Revision 0095: Feature View owner roles, schedules and run outcomes ─────
+# ── Revision 0096: Feature View owner roles, schedules and run outcomes ─────
 
 async def test_feature_runs_record_owner_schedule_trigger_and_outcome(iq):
     async with iq.transaction(role="ML_ENG") as (repo, _):

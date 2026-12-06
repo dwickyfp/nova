@@ -1,5 +1,5 @@
--- Reverses 0076_workspace_people_and_editors.sql. Run only by the metadata
--- migrator (--revert 76), in maintenance, as the schema owner. User shares
+-- Reverses 0077_workspace_people_and_editors.sql. Run only by the metadata
+-- migrator (--revert 77), in maintenance, as the schema owner. User shares
 -- cannot be represented by the previous schema, so they are removed; their
 -- grant and removal history stays in nova_meta.audit_log. Version editors are
 -- dropped with their columns. The 0013, 0014 and 0002 function bodies return.

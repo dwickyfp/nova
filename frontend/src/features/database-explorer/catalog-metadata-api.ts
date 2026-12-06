@@ -134,7 +134,9 @@ export function annotateSecurable(
   return api.patch<SecurableDetail>(`${BASE}/objects/${id}/annotations`, changes)
 }
 
-export function getLineage(id: string, catalog: string, database: string, object: string) {
+/** Lineage by id; with the relation's name the server also resolves its catalog identity. */
+export function getLineage(id: string, catalog?: string, database?: string, object?: string) {
+  if (!catalog || !database || !object) return api.get<LineageResponse>(`${BASE}/objects/${id}/lineage`)
   const params = new URLSearchParams({ catalog, database, object })
   return api.get<LineageResponse>(`${BASE}/objects/${id}/lineage?${params}`)
 }

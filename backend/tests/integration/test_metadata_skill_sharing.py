@@ -1,4 +1,4 @@
-"""0085: sharing a skill with roles, on the real PG17 fixture."""
+"""0086: sharing a skill with roles, on the real PG17 fixture."""
 
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ async def test_deleting_a_skill_removes_its_sharing(agents):  # noqa: F811
 
 
 def test_the_reversal_drops_exactly_what_0077_adds():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0085_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0086_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
     for name in ("config_skill_roles", "skill_role_guard", "config_agent_skills_share_check",
                  "config_agent_skills_read"):

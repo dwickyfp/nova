@@ -1,5 +1,5 @@
--- Reverses 0096_ml_serving_usage.sql. Run only by the metadata migrator
--- (--revert 96), in maintenance, as the schema owner. Prediction usage and
+-- Reverses 0097_ml_serving_usage.sql. Run only by the metadata migrator
+-- (--revert 97), in maintenance, as the schema owner. Prediction usage and
 -- training progress are dropped; models, versions and jobs stay.
 REVOKE UPDATE (progress) ON nova_meta.config_ml_jobs FROM nova_meta_ml;
 REVOKE SELECT (progress) ON nova_meta.config_ml_jobs FROM nova_meta_web,nova_meta_query;

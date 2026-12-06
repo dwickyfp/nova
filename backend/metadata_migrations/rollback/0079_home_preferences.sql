@@ -1,8 +1,8 @@
--- Reverses 0078_home_preferences.sql. Run only by the metadata migrator
--- (--revert 78), in maintenance, as the schema owner. The 0076 allowlist
+-- Reverses 0079_home_preferences.sql. Run only by the metadata migrator
+-- (--revert 79), in maintenance, as the schema owner. The 0077 allowlist
 -- returns. Stored home.pins and home.layout rows are kept, like any unknown
 -- legacy key: runtime identities can no longer read or write them, and Home
--- falls back to its defaults until 0078 is applied again.
+-- falls back to its defaults until 0079 is applied again.
 CREATE OR REPLACE FUNCTION nova_meta.preference_is_personal(key text) RETURNS boolean
 LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog AS $body$
     SELECT key IN (
