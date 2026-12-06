@@ -5,8 +5,8 @@ use datafusion::common::TableReference;
 use lakespace_sql::ast::Connective;
 use lakespace_sql::plan::schedule::{Cron, Schedule, WHEN_ONLY_EVERY};
 use lakespace_sql::plan::tasks::{
-    ManualRun, NewTask, Overlap, TaskChange, TaskKind, TaskRun, TaskState, TaskStatus,
-    schedule_text,
+    ManualRun, NewTask, Overlap, TaskChange, TaskKind, TaskRun as RecordedRun, TaskState,
+    TaskStatus, schedule_text,
 };
 use std::collections::BTreeMap;
 
@@ -259,7 +259,7 @@ impl ObjectCatalog {
         ids: &[String],
         kind: TaskKind,
         limit: usize,
-    ) -> Result<Vec<TaskRun>> {
+    ) -> Result<Vec<RecordedRun>> {
         if ids.is_empty() || limit == 0 {
             return Ok(vec![]);
         }
@@ -298,7 +298,7 @@ impl ObjectCatalog {
             .map_err(pg)?;
         Ok(rows
             .iter()
-            .map(|row| TaskRun {
+            .map(|row| RecordedRun {
                 run_id: row.get("run_id"),
                 name: TableReference::full(
                     database,
