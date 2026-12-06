@@ -142,10 +142,17 @@ class MonitoringService:
 
     # ── Production readiness audit ───────────────────────────────────
 
-    async def get_readiness(self) -> dict:
-        """Run the read-only production readiness audit."""
-        from app.modules.monitoring.readiness import build_report
+    async def get_readiness(self, *, actor: SecurityContext) -> dict:
+        """Run the read-only production readiness audit.
 
+        On the LakeSpace gateway the audit is the gateway's own, read as the
+        caller; nothing reaches StarRocks.
+        """
+        from app.modules.monitoring import gateway
+        from app.modules.monitoring.readiness import build_gateway_report, build_report
+
+        if gateway.on_nova():
+            return build_gateway_report(await gateway.readiness_input(actor))
         data = await monitoring_repo.collect_audit_input()
         return build_report(data)
 
