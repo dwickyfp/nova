@@ -274,6 +274,13 @@ async def _preview_on_engine(monkeypatch, sales_definition, engine):
         "session_id": "session-1", "encrypted_password": "sealed",
     }
     monkeypatch.setattr(engines, "current_engine", lambda: engine)
+    # These tests are about the engine checking the preview statements as the
+    # caller. The definition's expressions are read with the app's structure
+    # here; reading them from the gateway's AnalyzeExpressions answers is
+    # tested in test_semantic_expressions_on_gateway.py.
+    from app.modules.agents.semantic import expressions
+
+    monkeypatch.setattr(expressions, "_gateway_structure", expressions._local_structure)
     monkeypatch.setattr(
         agent_router.rule_proposal_repository, "get", AsyncMock(return_value=proposal)
     )
