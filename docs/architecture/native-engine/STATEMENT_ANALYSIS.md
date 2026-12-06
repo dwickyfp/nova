@@ -224,3 +224,18 @@ of 512 and reads the result into `ExpressionAnalysis`
 rewrites column spans in the encoded text. In the Engine Port,
 `EngineSession.analyze_expressions` answers where the engine `analyzes_statements`
 and raises `AnalysisUnavailable` on StarRocks.
+
+### Consumers
+
+`app/modules/agents/semantic/expressions.py` `parse_expression` returns one
+structure for an expression: its columns (character offsets), its outermost
+aggregates with their terms, and whether it is one aggregate. Where the engine
+`analyzes_statements`, the structure comes from the cached `AnalyzeExpressions`
+answer, and the app grammar is not used. Sync code that finds no answer asks
+with `syntax.require_expression`, which waits at most 30 seconds. A refused
+comment, another refusal and a syntax error read as the semantic layer's
+existing errors. On StarRocks the app grammar answers until W5 step 11.
+`qualify_expression`, `referenced_datasets`, `ontology/derived.metric_components`
+and `ontology/lint.aggregate_columns` read that structure.
+`backend/tests/unit/test_semantic_expressions_on_gateway.py` checks them on the
+gateway path with the app grammar disabled.
