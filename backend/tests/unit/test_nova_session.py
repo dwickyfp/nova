@@ -341,6 +341,7 @@ async def test_open_nova_session_signs_one_identity_and_opens_its_session(
         ("-- c\nSHOW TABLES", True),
         ("(SELECT 1)", True),
         ("DESC t", True),
+        ("LIST @sales.public.landing/orders", True),
         ("INSERT INTO t VALUES (1)", False),
         ("USE sales", False),
         ("", False),

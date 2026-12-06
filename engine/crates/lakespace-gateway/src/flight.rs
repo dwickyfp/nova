@@ -1427,9 +1427,9 @@ fn listing_schema(
         && view.invalid_reason.is_none()
         && !columns.fields().is_empty()
     {
-        metadata.insert("lakespace.view_id".into(), view.id.clone());
+        metadata.insert("lakespace.view_id", view.id.clone());
         metadata.insert(
-            "lakespace.view_revision".into(),
+            "lakespace.view_revision",
             format!("{:x}", Sha256::digest(view.definition.as_bytes())),
         );
     }

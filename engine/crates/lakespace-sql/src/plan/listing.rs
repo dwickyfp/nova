@@ -44,6 +44,9 @@ pub struct ListedTable {
     pub schema_record: Option<super::ddl::ObjectInfo>,
 }
 
+type DescribeListing =
+    fn(Option<&dyn TableProvider>, Option<&super::views::ViewDefinition>, &SchemaRef) -> SchemaRef;
+
 impl LakeSpaceSession {
     /// The tables the active role may read, in name order.
     pub async fn readable_tables(&self) -> Result<Vec<ListedTable>> {
@@ -54,11 +57,7 @@ impl LakeSpaceSession {
     /// Derive listing metadata from the same provider whose schema the active role sees.
     pub async fn readable_tables_with_schema(
         &self,
-        describe: fn(
-            Option<&dyn TableProvider>,
-            Option<&super::views::ViewDefinition>,
-            &SchemaRef,
-        ) -> SchemaRef,
+        describe: DescribeListing,
     ) -> Result<Vec<ListedTable>> {
         let role = match (&self.policy, &self.role) {
             (Some(_), None) => {
