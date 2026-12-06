@@ -15,7 +15,7 @@ use lakespace_policy::ownership::{
 };
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
 use lakespace_sql::plan::policy::{
-    Actor, OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy,
+    Actor, GrantLookup, OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy,
 };
 
 use crate::assertion::ImpersonationGrants;
@@ -317,10 +317,12 @@ fn matches_kind(record: Kind, requested: ObjectKind) -> bool {
 }
 
 /// A policy provider whose answers stand, with the policy store's owners
-/// added ([`PolicyProvider::owners`]).
+/// ([`PolicyProvider::owners`]) and privileges ([`PolicyProvider::grants`])
+/// added.
 struct WithOwners {
     inner: Arc<dyn PolicyProvider>,
     owners: Arc<dyn OwnerLookup>,
+    grants: Option<Arc<dyn GrantLookup>>,
     impersonations: Arc<dyn ImpersonationGrants>,
 }
 
@@ -378,6 +380,10 @@ impl PolicyProvider for WithOwners {
         Some(self.owners.clone())
     }
 
+    fn grants(&self) -> Option<Arc<dyn GrantLookup>> {
+        self.grants.clone()
+    }
+
     /// From the policy store's grants as last read: grants that are too old
     /// to answer fail the statement rather than refuse or allow.
     fn may_impersonate(&self, role: &str, user: &str) -> Result<bool> {
@@ -397,31 +403,49 @@ impl PolicyProvider for WithOwners {
 }
 
 /// `provider` with the policy store's owners, over the configured object
-/// catalog. Without an object catalog no object has a recorded owner, so
-/// the provider stands as it is. A catalog that cannot be reached fails the
-/// start.
+/// catalog, and the store's privileges with the task that reads them again
+/// ([`crate::store_grants`]). Without an object catalog no object has a
+/// recorded owner or grant, so the provider stands as it is. A catalog that
+/// cannot be reached, or a bad store setting, fails the start.
 pub async fn with_store_owners(
     provider: Arc<dyn PolicyProvider>,
     store: Arc<dyn OwnershipStore>,
     impersonations: Arc<dyn ImpersonationGrants>,
     config: &GatewayConfig,
-) -> std::result::Result<Arc<dyn PolicyProvider>, String> {
+) -> std::result::Result<(Arc<dyn PolicyProvider>, Option<tokio::task::JoinHandle<()>>), String> {
     // GatewayConfig::check allows one object catalog with a policy store.
-    let Some(db) = config
-        .databases
-        .iter()
-        .find_map(|d| d.iceberg.engine_db.as_deref())
-    else {
-        return Ok(provider);
+    let (Some(db), Some(settings)) = (
+        config
+            .databases
+            .iter()
+            .find_map(|d| d.iceberg.engine_db.as_deref()),
+        &config.policy_store,
+    ) else {
+        return Ok((provider, None));
     };
-    let catalog = ObjectCatalog::connect(db)
-        .await
-        .map_err(|_| "the object catalog cannot be reached for ownership".to_owned())?;
-    Ok(Arc::new(WithOwners {
-        inner: provider,
-        owners: Arc::new(StoreOwners::new(Arc::new(catalog), store)),
-        impersonations,
-    }))
+    let catalog: Arc<dyn LiveObjects> = Arc::new(
+        ObjectCatalog::connect(db)
+            .await
+            .map_err(|_| "the object catalog cannot be reached for ownership".to_owned())?,
+    );
+    let reader = Arc::new(
+        crate::policy_store::PgPrivileges::new(&settings.db, &settings.epoch)
+            .map_err(|e| format!("policy_store: {}", e.message))?,
+    );
+    let grants = Arc::new(crate::store_grants::StoreGrants::new(
+        catalog.clone(),
+        crate::store_grants::MAX_AGE,
+    ));
+    let refresh = grants.clone().refresh(reader, crate::store_grants::REFRESH);
+    Ok((
+        Arc::new(WithOwners {
+            inner: provider,
+            owners: Arc::new(StoreOwners::new(catalog, store)),
+            grants: Some(grants),
+            impersonations,
+        }),
+        Some(refresh),
+    ))
 }
 
 /// Reports each reconciler repair as an `ownership_repair` audit record
@@ -541,6 +565,7 @@ mod tests {
         let wrapped = WithOwners {
             inner: Arc::new(Janitor),
             owners: Arc::new(NoOwners),
+            grants: None,
             impersonations: grants.clone(),
         };
         let db = Securable::Database("lake".into());

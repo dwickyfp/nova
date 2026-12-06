@@ -9,12 +9,15 @@ These endpoints power the Snowsight-style sidebar tree:
   GET /columns/{db}/{tbl} → column list
 """
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.deps import get_current_user
 from app.modules.objects.service import object_service
 
 router = APIRouter()
+CurrentUser = Annotated[dict, Depends(get_current_user)]
 
 
 # ── Databases ──────────────────────────────────────────────────
@@ -22,23 +25,24 @@ router = APIRouter()
 
 @router.get("/databases")
 async def list_databases(
+    user: CurrentUser,
     role: str | None = None,
-    user: dict = Depends(get_current_user),
 ):
     """List all databases with object counts (sidebar root)."""
     databases = await object_service.browse_tree(
         username=user["username"],
-        encrypted_password=user["encrypted_password"],
+        encrypted_password=user.get("encrypted_password") or "",
         role=role,
+        user=user,
     )
     return {"databases": databases, "count": len(databases)}
 
 
 @router.get("/databases/{database}")
 async def get_database(
+    user: CurrentUser,
     database: str,
     role: str | None = None,
-    user: dict = Depends(get_current_user),
 ):
     """Get database detail with object breakdown."""
     detail = await object_service.get_database_detail(
@@ -57,10 +61,10 @@ async def get_database(
 
 @router.get("/databases/{database}/objects")
 async def list_objects(
+    user: CurrentUser,
     database: str,
     type: str = "all",
     role: str | None = None,
-    user: dict = Depends(get_current_user),
 ):
     """List objects in a database. Filter by type: all, table, view, materialized_view."""
     if type not in ("all", "table", "view", "materialized_view"):
@@ -79,9 +83,9 @@ async def list_objects(
 
 @router.get("/databases/{database}/tables")
 async def list_tables(
+    user: CurrentUser,
     database: str,
     role: str | None = None,
-    user: dict = Depends(get_current_user),
 ):
     """List all tables in a database."""
     tables = await object_service.list_objects(
@@ -96,10 +100,10 @@ async def list_tables(
 
 @router.get("/databases/{database}/tables/{table}")
 async def get_table(
+    user: CurrentUser,
     database: str,
     table: str,
     role: str | None = None,
-    user: dict = Depends(get_current_user),
 ):
     """Get table detail — columns, DDL, status."""
     detail = await object_service.get_table_detail(
@@ -119,9 +123,9 @@ async def get_table(
 
 @router.get("/databases/{database}/views")
 async def list_views(
+    user: CurrentUser,
     database: str,
     role: str | None = None,
-    user: dict = Depends(get_current_user),
 ):
     """List all views in a database."""
     views = await object_service.list_objects(
@@ -136,10 +140,10 @@ async def list_views(
 
 @router.get("/databases/{database}/views/{view}")
 async def get_view(
+    user: CurrentUser,
     database: str,
     view: str,
     role: str | None = None,
-    user: dict = Depends(get_current_user),
 ):
     """Get view detail — definition, columns."""
     detail = await object_service.get_view_detail(
@@ -159,10 +163,10 @@ async def get_view(
 
 @router.get("/databases/{database}/tables/{table}/columns")
 async def get_columns(
+    user: CurrentUser,
     database: str,
     table: str,
     role: str | None = None,
-    user: dict = Depends(get_current_user),
 ):
     """Get column list for a table or view."""
     columns = await object_service.get_columns(
@@ -177,10 +181,10 @@ async def get_columns(
 
 @router.get("/databases/{database}/tables/{table}/ddl")
 async def get_table_ddl(
+    user: CurrentUser,
     database: str,
     table: str,
     role: str | None = None,
-    user: dict = Depends(get_current_user),
 ):
     """Get the CREATE TABLE DDL for a table."""
     detail = await object_service.get_table_detail(
@@ -197,9 +201,9 @@ async def get_table_ddl(
 
 @router.get("/databases/{database}/schemas")
 async def list_schemas(
+    user: CurrentUser,
     database: str,
     role: str | None = None,
-    user: dict = Depends(get_current_user),
 ):
     schemas = await object_service.list_schemas(
         database,
@@ -212,10 +216,10 @@ async def list_schemas(
 
 @router.get("/databases/{database}/schemas/{schema}/tree")
 async def get_schema_tree(
+    user: CurrentUser,
     database: str,
     schema: str,
     role: str | None = None,
-    user: dict = Depends(get_current_user),
 ):
     return await object_service.get_schema_tree(
         database,

@@ -1332,6 +1332,7 @@ const SHOW_KINDS: &[(&[&str], Option<&str>)] = &[
     (&["DYNAMIC", "TABLES"], Some("pipeline.dynamic_table")),
     (&["STREAMS"], Some("pipeline.stream")),
     (&["TASKS"], Some("pipeline.task")),
+    (&["TASK", "RUNS"], Some("pipeline.task")),
     (&["STAGES"], None),
     (&["USER", "FUNCTIONS"], None),
     (&["PIPES"], Some("pipeline.pipe")),
