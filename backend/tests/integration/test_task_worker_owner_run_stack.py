@@ -141,12 +141,21 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
             default_roles=["analyst"],
         ))
 
-        select = RolePrivilegeChange(scope="TABLE", catalog=database, database="public",
-                                     object_name=orders, privilege="SELECT",
-                                     selector_mode="specific")
-        # Until the store has the new table's owner the gateway refuses it.
-        await _until(lambda: admin.change_privilege(ADMIN, "analyst", select, grant=True),
-                     "the SELECT grant was accepted")
+        # A read needs USAGE on the database and the schema as well as SELECT.
+        for change in (
+            RolePrivilegeChange(scope="CATALOG", catalog=database, privilege="USAGE"),
+            RolePrivilegeChange(scope="DATABASE", catalog=database, database="public",
+                                privilege="USAGE"),
+            RolePrivilegeChange(scope="TABLE", catalog=database, database="public",
+                                object_name=orders, privilege="SELECT",
+                                selector_mode="specific"),
+        ):
+            # Until the store has the new objects' owner the gateway refuses it.
+            await _until(
+                lambda change=change: admin.change_privilege(ADMIN, "analyst", change,
+                                                             grant=True),
+                f"the {change.privilege} grant on {change.scope} was accepted",
+            )
         granted = await store.call(
             "SELECT nova_meta.grant_impersonation(%s,%s) AS outcome", ("alice", "task_role"))
         assert granted["outcome"] == "granted"
