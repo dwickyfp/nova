@@ -48,10 +48,18 @@ class MonitoringService:
 
     # ── Tasks ────────────────────────────────────────────────────────
 
-    async def get_task_runs(self, **kwargs) -> dict:
+    async def get_task_runs(self, *, actor: SecurityContext, **kwargs) -> dict:
+        from app.modules.monitoring import gateway
+
+        if gateway.on_nova():
+            return await gateway.task_runs(actor, **kwargs)
         return await monitoring_repo.get_task_runs(**kwargs)
 
-    async def get_tasks(self) -> list[dict]:
+    async def get_tasks(self, *, actor: SecurityContext) -> list[dict]:
+        from app.modules.monitoring import gateway
+
+        if gateway.on_nova():
+            return await gateway.tasks(actor)
         return await monitoring_repo.get_tasks()
 
     # ── Query Cost ───────────────────────────────────────────────────

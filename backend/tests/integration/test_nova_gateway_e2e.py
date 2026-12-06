@@ -735,3 +735,20 @@ async def test_the_assistant_checks_sql_with_the_gateways_own_analysis(nova) -> 
     assert [s["dialect"] for s in script.data["statements"]] == [
         "LakeSpace query", "LakeSpace delete"]
     assert not script.data["objects_verified"]
+
+
+async def test_task_runs_and_tasks_are_read_in_the_callers_gateway_session(nova) -> None:
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.monitoring.service import monitoring_service
+
+    alice = SecurityContext.from_session(_studio_user())
+    # No task store in this gateway: the statements parse and run as alice,
+    # and list nothing.
+    assert await monitoring_service.get_task_runs(actor=alice, limit=50, offset=0) == {
+        "items": [], "total": 0
+    }
+    assert await monitoring_service.get_task_runs(
+        actor=alice, limit=50, offset=0, task_name="nova.public.nightly"
+    ) == {"items": [], "total": 0}
+    assert await monitoring_service.get_tasks(actor=alice) == []
+    assert nova.opened == [("alice", "analyst", 3)] * 3
