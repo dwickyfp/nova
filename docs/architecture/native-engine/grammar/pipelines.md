@@ -82,8 +82,12 @@ remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
   (`LAKESPACE_PERMISSION_DENIED`), so a stage never reaches table files.
   The storage user's own policy must allow reading the external locations
   the owner approves; the connection's `SECRET` is not used for stages.
-- The destructive-action confirmation `REMOVE` requires is the client's,
-  as for `DELETE` (NSQL-STG-003).
+- `REMOVE` asks for confirmation (NSQL-STG-003). The confirmation is
+  the client's, as for `DELETE`: the statement analysis (`AnalyzeStatements`)
+  reports `REMOVE` with the effects `drops_objects` and `external_io` and the
+  stage as its `write` target, and the backend's confirmation rule asks
+  before any statement that drops objects. `LIST` and a query over a stage
+  are read-only.
 
 Reading files as a table (see `table_ref` in [query.md](query.md)):
 

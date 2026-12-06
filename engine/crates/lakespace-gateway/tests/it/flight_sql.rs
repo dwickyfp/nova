@@ -1719,6 +1719,53 @@ fn analyze_statements_reports_errors_and_refuses_bad_requests() {
     });
 }
 
+/// NSQL-STG-003: `REMOVE` reaches a client as an analysis whose effects
+/// drop objects, which the backend's confirmation rule reads as needing the
+/// destructive-action confirmation before it runs; `LIST` and a query over
+/// a stage read only, and a query's `$n` over a stage is a column, not a
+/// parameter.
+#[test]
+fn analyze_statements_marks_remove_for_confirmation() {
+    with_gateway(|channel| async move {
+        let alice = signed_in(&channel, "alice", "alice-pw").await;
+        let token = alice.token().unwrap().clone();
+        let sql = "remove @landing/in like '%.csv'; list @landing; select $1 from @landing/in";
+        let a = analyze(&channel, &token, analysis_request(sql, false))
+            .await
+            .unwrap();
+        let (db, schema) = (
+            a["database"].as_str().unwrap().to_owned(),
+            a["schema"].as_str().unwrap().to_owned(),
+        );
+        let s = a["statements"].as_array().unwrap();
+        assert_eq!(s.len(), 3);
+        let stage = |access: &str| {
+            serde_json::json!([{"kind": "stage", "written": "landing",
+                "name": [db, schema, "landing"], "access": access}])
+        };
+
+        let remove = &s[0];
+        assert_eq!(remove["kind"], "remove");
+        assert_eq!(remove["read_only"], false);
+        assert_eq!(remove["effects"]["drops_objects"], true);
+        assert_eq!(remove["effects"]["external_io"], true);
+        assert_eq!(remove["objects"], stage("write"));
+        assert_eq!(remove["target"], 0);
+
+        for read in [&s[1], &s[2]] {
+            assert_eq!(read["read_only"], true, "{read:#}");
+            assert_eq!(read["effects"]["drops_objects"], false);
+            assert_eq!(read["objects"], stage("read"));
+        }
+        assert_eq!(s[1]["kind"], "list");
+        assert_eq!(s[2]["kind"], "query");
+        assert_eq!(
+            s[2]["parameters"],
+            serde_json::json!({"positional": 0, "named": []})
+        );
+    });
+}
+
 /// The `lakespace-analysis/1` golden file, shared with the Python client's
 /// tests: every field and its value for a query and a delete.
 #[test]
