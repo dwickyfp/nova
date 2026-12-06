@@ -1,6 +1,6 @@
 import type { CellKind, RuntimeStatus } from "./types";
 
-export const NOVA_TABLE_MIME = "application/x-nova-table";
+export const NOVA_TABLE_MIME = "application/x-lakespace-table";
 
 /** Starter code for a data file dropped onto the notebook. */
 export function cellForFile(path: string): { kind: CellKind; source: string } | null {

@@ -14,11 +14,11 @@ import secrets
 from contextlib import suppress
 
 import httpx
+from app.modules.agents.capabilities import capability_repository
 
 from app.core.database import db
 from app.core.redis import session_store
 from app.core.security import create_access_token, encrypt_password
-from app.modules.agents.capabilities import capability_repository
 from app.modules.agents.harness_repository import TERMINAL, harness_repository
 from app.modules.agents.repository import agent_repository
 from app.modules.assistant.repository import assistant_repository
@@ -122,7 +122,7 @@ async def main() -> None:
                 },
             ) as response:
                 assert response.status_code == 200, response.status_code
-                root_id = response.headers.get("X-Nova-Run-ID")
+                root_id = response.headers.get("X-LakeSpace-Run-ID")
                 assert root_id, "Auto turn did not expose a root run ID"
 
             deadline = asyncio.get_running_loop().time() + 150

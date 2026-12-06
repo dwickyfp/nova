@@ -22,7 +22,7 @@ from .sync import reconcile_catalogs
 
 logger = logging.getLogger(__name__)
 
-_LOCK = "nova:catalog:refresher"
+_LOCK = "lakespace:catalog:refresher"
 
 
 def _interval() -> int:

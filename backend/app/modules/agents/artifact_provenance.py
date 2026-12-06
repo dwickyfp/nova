@@ -42,7 +42,7 @@ def _redis():
 
 
 def _key(user: dict, identity: str) -> str:
-    return f"nova:artifacts:result-proof:{_scope(user)}:{identity}"
+    return f"lakespace:artifacts:result-proof:{_scope(user)}:{identity}"
 
 
 async def issue_provenance(result: dict, user: dict) -> str | None:

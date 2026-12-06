@@ -182,7 +182,7 @@ class Settings(BaseSettings):
     # web process never runs it. All values live here so both processes read
     # the same source of truth.
     SCHEDULER_POLL_INTERVAL_SECONDS: float = 15.0
-    SCHEDULER_LEADER_LOCK_KEY: str = "nova:scheduler:leader"
+    SCHEDULER_LEADER_LOCK_KEY: str = "lakespace:scheduler:leader"
     SCHEDULER_LEADER_LOCK_TTL_SECONDS: int = 60
     # The StarRocks session timezone of the scheduler's system connection. Nova
     # writes ``NOW()`` values (e.g. ``created_at``) in this zone and reads them
@@ -193,7 +193,7 @@ class Settings(BaseSettings):
 
     # --- Task orchestration: Redis Streams transport (nova-scheduler → workers) ---
     # Redis is ephemeral transport only; NOVA_SYSTEM is the source of truth.
-    TASK_STREAM_KEY: str = "nova:tasks:graph_runs"
+    TASK_STREAM_KEY: str = "lakespace:tasks:graph_runs"
     TASK_STREAM_GROUP: str = "nova-workers"
     TASK_STREAM_MAXLEN: int = 10000
 
@@ -213,7 +213,7 @@ class Settings(BaseSettings):
     WORKER_RECONCILE_INTERVAL_SECONDS: float = 30.0
     #: Process-level heartbeat used by the Cluster Monitor. This is separate
     #: from task-run heartbeats: an idle worker must still be observable.
-    WORKER_REGISTRY_KEY: str = "nova:workers:heartbeats"
+    WORKER_REGISTRY_KEY: str = "lakespace:workers:heartbeats"
     WORKER_PROCESS_HEARTBEAT_INTERVAL_SECONDS: float = 10.0
     WORKER_PROCESS_STALE_SECONDS: int = 30
     #: How many graph runs a worker reads from the stream per drain.

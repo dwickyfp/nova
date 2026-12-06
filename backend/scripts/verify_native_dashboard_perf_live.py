@@ -213,7 +213,7 @@ async def admission_peak(client: httpx.AsyncClient, port: int, stop: asyncio.Eve
     while not stop.is_set():
         try:
             text = (await client.get(url)).text
-            found = re.search(r"^nova_query_admission_active (\S+)$", text, re.M)
+            found = re.search(r"^lakespace_query_admission_active (\S+)$", text, re.M)
             if found:
                 seen.append(float(found.group(1)))
         except httpx.HTTPError:
@@ -422,7 +422,7 @@ async def measure(args: argparse.Namespace, probe: Probe, report: dict[str, Any]
                         rss_after - rss_before < 200_000, growth_kib=rss_after - rss_before)
         # The operator metrics (NDV-OPS-006) saw these reads with bounded labels only.
         text = (await client.get(f"http://127.0.0.1:{args.query_port}/metrics")).text
-        labels = re.findall(r'^nova_dataviz_reads_total\{([^}]*)\}', text, re.M)
+        labels = re.findall(r'^lakespace_dataviz_reads_total\{([^}]*)\}', text, re.M)
         report["operator_metrics"] = sorted(set(labels))
         probe.check("operator metrics count these reads with bounded labels",
                     bool(labels) and all(

@@ -47,7 +47,7 @@ async def exclusive(client, keys: tuple[str, ...], *, renew_interval: float = 10
     renewal = None
     try:
         for key in sorted(set(keys)):
-            lock = LeaderLock(client, key="nova:autopilot:" + digest(key), ttl_seconds=30)
+            lock = LeaderLock(client, key="lakespace:autopilot:" + digest(key), ttl_seconds=30)
             if not await lock.acquire():
                 raise ValueError("operation_in_progress")
             locks.append(lock)

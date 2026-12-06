@@ -33,7 +33,7 @@ class HarnessRepository:
         body_failed = False
         try:
             async with coordination_lock(
-                client, f"nova:auto:event:lock:admission:{scope}",
+                client, f"lakespace:auto:event:lock:admission:{scope}",
                 ttl_seconds=ADMISSION_LOCK_SECONDS, renew_seconds=ADMISSION_LOCK_RENEW_SECONDS,
             ) as assert_owned:
                 async def assert_admitted() -> None:

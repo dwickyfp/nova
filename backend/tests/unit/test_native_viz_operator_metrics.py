@@ -34,7 +34,7 @@ def _samples(prefix: str) -> list[tuple[str, dict[str, str], float]]:
 
 def _count(operation: str, outcome: str) -> float:
     return REGISTRY.get_sample_value(
-        "nova_dataviz_reads_total", {"operation": operation, "outcome": outcome}) or 0.0
+        "lakespace_dataviz_reads_total", {"operation": operation, "outcome": outcome}) or 0.0
 
 
 @pytest.mark.parametrize(("error", "outcome"), [
@@ -86,7 +86,7 @@ async def test_queries_are_counted_by_outcome_without_private_labels(monkeypatch
     for private in (str(identity), USER["username"], USER["active_role"], "session-secret",
                     "not permitted"):
         assert private not in exposition
-    for name, labels, _ in _samples("nova_dataviz_read"):
+    for name, labels, _ in _samples("lakespace_dataviz_read"):
         assert set(labels) <= {"operation", "outcome", "le"}, name
         assert labels["operation"] in DATAVIZ_OPERATIONS
         assert labels["outcome"] in DATAVIZ_OUTCOMES
@@ -96,7 +96,7 @@ async def test_queries_are_counted_by_outcome_without_private_labels(monkeypatch
 async def test_scheduled_exports_are_counted_by_outcome(monkeypatch):
     def exported(outcome: str) -> float:
         return REGISTRY.get_sample_value(
-            "nova_dataviz_scheduled_exports_total", {"outcome": outcome}) or 0.0
+            "lakespace_dataviz_scheduled_exports_total", {"outcome": outcome}) or 0.0
 
     before = {outcome: exported(outcome) for outcome in DATAVIZ_EXPORT_OUTCOMES}
     results = iter([{"status": "saved", "existing": False}, {"status": "saved", "existing": True},
@@ -117,9 +117,9 @@ async def test_scheduled_exports_are_counted_by_outcome(monkeypatch):
         await scheduled_export.run("record", USER)
     for outcome in DATAVIZ_EXPORT_OUTCOMES:
         assert exported(outcome) == before[outcome] + 1, outcome
-    for _, labels, _ in _samples("nova_dataviz_scheduled_exports"):
+    for _, labels, _ in _samples("lakespace_dataviz_scheduled_exports"):
         assert set(labels) <= {"outcome"} and labels["outcome"] in DATAVIZ_EXPORT_OUTCOMES
 
 
 def test_metrics_module_exports_the_dataviz_families():
-    assert metrics.DATAVIZ_READS._name == "nova_dataviz_reads"
+    assert metrics.DATAVIZ_READS._name == "lakespace_dataviz_reads"

@@ -1,10 +1,10 @@
 {
   "id": null,
   "uid": "nova-jobs-agents",
-  "title": "Nova | Jobs and agents",
+  "title": "LakeSpace | Jobs and agents",
   "description": "Scheduler leadership, task worker throughput, and Studio Auto execution.",
   "tags": [
-    "nova",
+    "lakespace",
     "operations"
   ],
   "timezone": "browser",
@@ -178,7 +178,7 @@
       },
       "targets": [
         {
-          "expr": "max(nova_scheduler_leader{job=\"nova-scheduler\"})",
+          "expr": "max(lakespace_scheduler_leader{job=\"nova-scheduler\"})",
           "legendFormat": "",
           "refId": "A"
         }
@@ -254,7 +254,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(nova_scheduler_ticks_total{job=\"nova-scheduler\"}[5m]))",
+          "expr": "sum(rate(lakespace_scheduler_ticks_total{job=\"nova-scheduler\"}[5m]))",
           "legendFormat": "",
           "refId": "A"
         }
@@ -301,7 +301,7 @@
       },
       "targets": [
         {
-          "expr": "max(nova_worker_queue_depth{job=\"nova-worker\"})",
+          "expr": "max(lakespace_worker_queue_depth{job=\"nova-worker\"})",
           "legendFormat": "",
           "refId": "A"
         }
@@ -365,7 +365,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(status) (rate(nova_scheduler_ticks_total{job=\"nova-scheduler\"}[5m]))",
+          "expr": "sum by(status) (rate(lakespace_scheduler_ticks_total{job=\"nova-scheduler\"}[5m]))",
           "legendFormat": "{{status}}",
           "refId": "A"
         }
@@ -426,7 +426,7 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum by(le) (rate(nova_scheduler_tick_duration_seconds_bucket{job=\"nova-scheduler\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by(le) (rate(lakespace_scheduler_tick_duration_seconds_bucket{job=\"nova-scheduler\"}[5m])))",
           "legendFormat": "Scheduler tick duration, p95",
           "refId": "A"
         }
@@ -576,7 +576,7 @@
       },
       "targets": [
         {
-          "expr": "sum(nova_worker_active{job=\"nova-worker\"})",
+          "expr": "sum(lakespace_worker_active{job=\"nova-worker\"})",
           "legendFormat": "",
           "refId": "A"
         }
@@ -623,7 +623,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(nova_worker_jobs_total{job=\"nova-worker\",status=~\"success|completed\"}[5m]))",
+          "expr": "sum(rate(lakespace_worker_jobs_total{job=\"nova-worker\",status=~\"success|completed\"}[5m]))",
           "legendFormat": "",
           "refId": "A"
         }
@@ -670,7 +670,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(nova_worker_jobs_total{job=\"nova-worker\",status=~\"failed|error\"}[5m]))",
+          "expr": "sum(rate(lakespace_worker_jobs_total{job=\"nova-worker\",status=~\"failed|error\"}[5m]))",
           "legendFormat": "",
           "refId": "A"
         }
@@ -734,7 +734,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(status) (rate(nova_worker_jobs_total{job=\"nova-worker\"}[5m]))",
+          "expr": "sum by(status) (rate(lakespace_worker_jobs_total{job=\"nova-worker\"}[5m]))",
           "legendFormat": "{{status}}",
           "refId": "A"
         }
@@ -795,7 +795,7 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum by(le) (rate(nova_worker_job_duration_seconds_bucket{job=\"nova-worker\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by(le) (rate(lakespace_worker_job_duration_seconds_bucket{job=\"nova-worker\"}[5m])))",
           "legendFormat": "Task duration, p95",
           "refId": "A"
         }
@@ -856,7 +856,7 @@
       },
       "targets": [
         {
-          "expr": "max(nova_worker_queue_depth{job=\"nova-worker\"})",
+          "expr": "max(lakespace_worker_queue_depth{job=\"nova-worker\"})",
           "legendFormat": "Pending + lag",
           "refId": "A"
         }
@@ -991,7 +991,7 @@
       },
       "targets": [
         {
-          "expr": "sum(nova_migration_worker_active_jobs{job=\"nova-worker\"})",
+          "expr": "sum(lakespace_migration_worker_active_jobs{job=\"nova-worker\"})",
           "legendFormat": "",
           "refId": "A"
         }
@@ -1038,7 +1038,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(nova_migration_worker_jobs_total{job=\"nova-worker\",status!=\"unfinished\"}[5m]))",
+          "expr": "sum(rate(lakespace_migration_worker_jobs_total{job=\"nova-worker\",status!=\"unfinished\"}[5m]))",
           "legendFormat": "",
           "refId": "A"
         }
@@ -1085,7 +1085,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(nova_migration_worker_jobs_total{job=\"nova-worker\",status=~\"partial|failed|interrupted\"}[5m]))",
+          "expr": "sum(rate(lakespace_migration_worker_jobs_total{job=\"nova-worker\",status=~\"partial|failed|interrupted\"}[5m]))",
           "legendFormat": "",
           "refId": "A"
         }
@@ -1149,7 +1149,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(nova_migration_worker_jobs_total{job=\"nova-worker\",status=\"unfinished\"}[5m]))",
+          "expr": "sum(rate(lakespace_migration_worker_jobs_total{job=\"nova-worker\",status=\"unfinished\"}[5m]))",
           "legendFormat": "",
           "refId": "A"
         }
@@ -1213,7 +1213,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(status) (rate(nova_migration_worker_jobs_total{job=\"nova-worker\",status!=\"unfinished\"}[5m]))",
+          "expr": "sum by(status) (rate(lakespace_migration_worker_jobs_total{job=\"nova-worker\",status!=\"unfinished\"}[5m]))",
           "legendFormat": "{{status}}",
           "refId": "A"
         }
@@ -1274,7 +1274,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(operation) (rate(nova_migration_worker_jobs_total{job=\"nova-worker\",status!=\"unfinished\"}[5m]))",
+          "expr": "sum by(operation) (rate(lakespace_migration_worker_jobs_total{job=\"nova-worker\",status!=\"unfinished\"}[5m]))",
           "legendFormat": "{{operation}}",
           "refId": "A"
         }
@@ -1335,7 +1335,7 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum by(le, operation) (rate(nova_migration_worker_job_duration_seconds_bucket{job=\"nova-worker\",status!=\"unfinished\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by(le, operation) (rate(lakespace_migration_worker_job_duration_seconds_bucket{job=\"nova-worker\",status!=\"unfinished\"}[5m])))",
           "legendFormat": "{{operation}}",
           "refId": "A"
         }
@@ -1396,7 +1396,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(phase) (rate(nova_migration_worker_poll_errors_total{job=\"nova-worker\"}[5m]))",
+          "expr": "sum by(phase) (rate(lakespace_migration_worker_poll_errors_total{job=\"nova-worker\"}[5m]))",
           "legendFormat": "{{phase}}",
           "refId": "A"
         }
@@ -1470,7 +1470,7 @@
       },
       "targets": [
         {
-          "expr": "sum(nova_search_builds_active{job=\"nova-worker\",service=\"nova-maintenance-worker\"})",
+          "expr": "sum(lakespace_search_builds_active{job=\"nova-worker\",service=\"nova-maintenance-worker\"})",
           "legendFormat": "",
           "refId": "A"
         }
@@ -1517,7 +1517,7 @@
       },
       "targets": [
         {
-          "expr": "time() - (nova_search_last_successful_poll_timestamp_seconds{job=\"nova-worker\",service=\"nova-maintenance-worker\"} > 0)",
+          "expr": "time() - (lakespace_search_last_successful_poll_timestamp_seconds{job=\"nova-worker\",service=\"nova-maintenance-worker\"} > 0)",
           "legendFormat": "",
           "refId": "A"
         }
@@ -1581,7 +1581,7 @@
       },
       "targets": [
         {
-          "expr": "sum(increase(nova_search_build_errors_total{job=\"nova-worker\",service=\"nova-maintenance-worker\"}[1h]))",
+          "expr": "sum(increase(lakespace_search_build_errors_total{job=\"nova-worker\",service=\"nova-maintenance-worker\"}[1h]))",
           "legendFormat": "",
           "refId": "A"
         }
@@ -1645,7 +1645,7 @@
       },
       "targets": [
         {
-          "expr": "sum(increase(nova_search_poll_errors_total{job=\"nova-worker\",service=\"nova-maintenance-worker\"}[1h]))",
+          "expr": "sum(increase(lakespace_search_poll_errors_total{job=\"nova-worker\",service=\"nova-maintenance-worker\"}[1h]))",
           "legendFormat": "",
           "refId": "A"
         }
@@ -1709,7 +1709,7 @@
       },
       "targets": [
         {
-          "expr": "sum(increase(nova_search_reconciliation_errors_total{job=\"nova-worker\",service=\"nova-maintenance-worker\"}[1h]))",
+          "expr": "sum(increase(lakespace_search_reconciliation_errors_total{job=\"nova-worker\",service=\"nova-maintenance-worker\"}[1h]))",
           "legendFormat": "",
           "refId": "A"
         }
@@ -1773,7 +1773,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(status) (rate(nova_search_builds_total{job=\"nova-worker\",service=\"nova-maintenance-worker\"}[5m]))",
+          "expr": "sum by(status) (rate(lakespace_search_builds_total{job=\"nova-worker\",service=\"nova-maintenance-worker\"}[5m]))",
           "legendFormat": "{{status}}",
           "refId": "A"
         }
@@ -1834,7 +1834,7 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum by(le) (rate(nova_search_build_duration_seconds_bucket{job=\"nova-worker\",service=\"nova-maintenance-worker\",status=~\"success|failed\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by(le) (rate(lakespace_search_build_duration_seconds_bucket{job=\"nova-worker\",service=\"nova-maintenance-worker\",status=~\"success|failed\"}[5m])))",
           "legendFormat": "Build duration, p95",
           "refId": "A"
         }
@@ -1895,12 +1895,12 @@
       },
       "targets": [
         {
-          "expr": "rate(nova_search_poll_errors_total{job=\"nova-worker\",service=\"nova-maintenance-worker\"}[5m])",
+          "expr": "rate(lakespace_search_poll_errors_total{job=\"nova-worker\",service=\"nova-maintenance-worker\"}[5m])",
           "legendFormat": "Poll failures",
           "refId": "A"
         },
         {
-          "expr": "rate(nova_search_reconciliation_errors_total{job=\"nova-worker\",service=\"nova-maintenance-worker\"}[5m])",
+          "expr": "rate(lakespace_search_reconciliation_errors_total{job=\"nova-worker\",service=\"nova-maintenance-worker\"}[5m])",
           "legendFormat": "Reconciliation failures",
           "refId": "B"
         }
@@ -1974,7 +1974,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(nova_scheduler_due_graphs_total{job=\"nova-scheduler\"}[5m]))",
+          "expr": "sum(rate(lakespace_scheduler_due_graphs_total{job=\"nova-scheduler\"}[5m]))",
           "legendFormat": "Graphs found due",
           "refId": "A"
         }
@@ -2035,7 +2035,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(nova_scheduler_enqueued_graphs_total{job=\"nova-scheduler\"}[5m]))",
+          "expr": "sum(rate(lakespace_scheduler_enqueued_graphs_total{job=\"nova-scheduler\"}[5m]))",
           "legendFormat": "Graphs enqueued",
           "refId": "A"
         }
@@ -2096,7 +2096,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(nova_scheduler_enqueue_failures_total{job=\"nova-scheduler\"}[5m]))",
+          "expr": "sum(rate(lakespace_scheduler_enqueue_failures_total{job=\"nova-scheduler\"}[5m]))",
           "legendFormat": "Enqueue failures",
           "refId": "A"
         }
@@ -2157,7 +2157,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(nova_scheduler_invalid_schedules_total{job=\"nova-scheduler\"}[5m]))",
+          "expr": "sum(rate(lakespace_scheduler_invalid_schedules_total{job=\"nova-scheduler\"}[5m]))",
           "legendFormat": "Invalid schedules",
           "refId": "A"
         }
@@ -2218,7 +2218,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(nova_scheduler_overlap_skips_total{job=\"nova-scheduler\"}[5m]))",
+          "expr": "sum(rate(lakespace_scheduler_overlap_skips_total{job=\"nova-scheduler\"}[5m]))",
           "legendFormat": "Overlap skips",
           "refId": "A"
         }
@@ -2279,7 +2279,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(status) (rate(nova_worker_reconciliations_total{job=\"nova-worker\"}[5m]))",
+          "expr": "sum by(status) (rate(lakespace_worker_reconciliations_total{job=\"nova-worker\"}[5m]))",
           "legendFormat": "{{status}}",
           "refId": "A"
         }
@@ -2340,7 +2340,7 @@
       },
       "targets": [
         {
-          "expr": "time() - nova_service_last_heartbeat_timestamp_seconds{job=~\"nova-scheduler|nova-worker\"}",
+          "expr": "time() - lakespace_service_last_heartbeat_timestamp_seconds{job=~\"nova-scheduler|nova-worker\"}",
           "legendFormat": "{{job}}",
           "refId": "A"
         }

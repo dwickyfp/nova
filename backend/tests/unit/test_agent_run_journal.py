@@ -287,7 +287,7 @@ async def test_direct_cancel_requires_current_security_context(monkeypatch, vali
     if valid_scope:
         result = await router.cancel_agent_run("sales", "thread", "run", user)
         assert result["cancelling"]
-        redis.set.assert_awaited_once_with("nova:agent-run:cancel:run", "1", ex=3600)
+        redis.set.assert_awaited_once_with("lakespace:agent-run:cancel:run", "1", ex=3600)
     else:
         with pytest.raises(HTTPException) as exc:
             await router.cancel_agent_run("sales", "thread", "run", user)

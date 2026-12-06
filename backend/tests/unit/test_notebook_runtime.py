@@ -499,13 +499,13 @@ async def test_cells_queued_before_a_restart_do_not_run_after_it(env):
 
 async def test_stop_kills_the_sandbox_and_revokes_nova_access(env):
     runtime = await started(env)
-    assert await env["redis"].keys("nova:nb:token:*")
+    assert await env["redis"].keys("lakespace:nb:token:*")
     await env["service"].stop(env["user"], "nb-1")
     await drain(env["worker"])
     assert env["provider"].killed == ["sb-1"]
     assert await state.active_runtime(CH) is None
     assert not await env["redis"].exists(state.rt_key(runtime.id))
-    assert not await env["redis"].keys("nova:nb:token:*")
+    assert not await env["redis"].keys("lakespace:nb:token:*")
     status = await env["service"].status(env["user"], "nb-1")
     assert status["runtime"]["status"] == "STOPPED"
 
