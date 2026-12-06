@@ -214,3 +214,116 @@ async def test_rule_approval_publishes_only_without_regression_acknowledgement(
         set_status.assert_awaited_once()
     add_version.assert_awaited_once()
     validate.assert_awaited_once_with("view-1", 2, user)
+
+
+def _analysing_engine(answer, asked):
+    from contextlib import asynccontextmanager
+
+    class Engine:
+        analyzes_statements = True
+
+        def connect_as_caller(self, username, password, *, database=None, identity=None):
+            class Session:
+                async def analyze(self, sql, *, bind=False, names=None):
+                    asked.append((username, identity.active_role, database))
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return answer(sql)
+
+            @asynccontextmanager
+            async def opened():
+                yield Session()
+
+            return opened()
+
+    return Engine()
+
+
+def _analysed(kind, effects):
+    from app.sql_frontend.engine.analysis import AnalyzedStatement, StatementAnalysis
+
+    def answer(sql):
+        statement = AnalyzedStatement(
+            index=0, start=0, end=len(sql.encode()), line=1, column=1, kind=kind,
+            effects=effects, read_only=effects.reads_data and not effects.mutates,
+            transaction_control=False, session_state=False, allowed_in_transaction=True,
+            carries_secret=False, objects=(), target=None, positional_parameters=0,
+            named_parameters=(), columns=None, error=None,
+        )
+        return StatementAnalysis("sales_db", None, (statement,), None)
+
+    return answer
+
+
+async def _preview_on_engine(monkeypatch, sales_definition, engine):
+    import app.sql_frontend.engine as engines
+    from app.modules.query.service import query_service
+
+    _, prior_expression, old_fp, new_fp, _, _ = candidate_definition(
+        sales_definition, "total_revenue", "SUM(orders.total_amount) - 1"
+    )
+    proposal = {
+        "proposal_id": "proposal-1", "semantic_model_id": "model-1",
+        "metric_name": "total_revenue", "proposed_expression": "SUM(orders.total_amount) - 1",
+        "prior_expression": prior_expression, "prior_fingerprint": old_fp,
+        "proposed_fingerprint": new_fp, "status": "pending", "previewed_at": None,
+    }
+    user = {
+        "username": "analyst", "active_role": "sales", "assigned_roles": ["sales"],
+        "roles": ["sales"], "default_role": "sales", "security_context_version": 1,
+        "session_id": "session-1", "encrypted_password": "sealed",
+    }
+    monkeypatch.setattr(engines, "current_engine", lambda: engine)
+    monkeypatch.setattr(
+        agent_router.rule_proposal_repository, "get", AsyncMock(return_value=proposal)
+    )
+    monkeypatch.setattr(
+        semantic_view_service, "get_active_for_agent",
+        AsyncMock(return_value={
+            "id": "model-1", "owner_name": "analyst", "version": 1,
+            "definition": sales_definition, "database_name": "sales_db",
+        }),
+    )
+    execute = AsyncMock(side_effect=[
+        [SimpleNamespace(rows=[[100]], error=None)],
+        [SimpleNamespace(rows=[[99]], error=None)],
+    ])
+    monkeypatch.setattr(query_service, "execute_statements", execute)
+    monkeypatch.setattr(agent_router.rule_proposal_repository, "mark_previewed", AsyncMock())
+    monkeypatch.setattr(agent_router, "write_audit_log", AsyncMock())
+    return execute, agent_router.preview_rule_proposal("model-1", "proposal-1", user)
+
+
+@pytest.mark.asyncio
+async def test_rule_preview_is_checked_by_the_engine_as_the_caller(
+    monkeypatch: pytest.MonkeyPatch, sales_definition: dict
+) -> None:
+    from app.sql_frontend.analysis.effects import PlanEffects
+
+    asked: list = []
+    engine = _analysing_engine(_analysed("query", PlanEffects(reads_data=True)), asked)
+    execute, preview = await _preview_on_engine(monkeypatch, sales_definition, engine)
+    result = await preview
+    assert (result.prior_value, result.proposed_value) == ("100", "99")
+    # Both versions, on the caller's session, in the model's database.
+    assert asked == [("analyst", "sales", "sales_db")] * 2
+    assert execute.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ["write", "unanswered"])
+async def test_rule_preview_runs_nothing_the_engine_does_not_confirm_as_a_read(
+    monkeypatch: pytest.MonkeyPatch, sales_definition: dict, answer: str
+) -> None:
+    from app.sql_frontend.analysis.effects import PlanEffects
+
+    engine = _analysing_engine(
+        _analysed("delete", PlanEffects(writes_data=True, deletes_rows=True))
+        if answer == "write" else RuntimeError("engine down"),
+        [],
+    )
+    execute, preview = await _preview_on_engine(monkeypatch, sales_definition, engine)
+    with pytest.raises(HTTPException) as exc:
+        await preview
+    assert exc.value.status_code == 422
+    execute.assert_not_awaited()
