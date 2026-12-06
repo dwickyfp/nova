@@ -359,7 +359,9 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
 - **Reads.** When the provider refuses a role a table it scans, and the role
   does not own it, the planner asks the same snapshot for `SELECT` on it:
   granted on the table's object ID or on all tables of its schema, with
-  `USAGE` on the database and schema. A granted table is read through
+  `USAGE` on the database and schema. A view is also read through `SELECT`
+  on all views (or future views) of its schema; that grant reads no table
+  and allows no row changes. A granted table is read through
   `PolicyProvider::granted_table_policy`, which applies the table's row
   access and masking policies from the governance script. Grants too old to
   answer fail the statement. A gateway without a governance script refuses
