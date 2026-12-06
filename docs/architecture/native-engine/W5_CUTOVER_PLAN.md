@@ -156,7 +156,7 @@ e520ed56. R11 moves each one to the gateway API or retires it.
 
 | Consumer | Where | Uses the parse for | Status |
 |---|---|---|---|
-| Worksheet and query service | `modules/query/service.py`, `query/sql_pipeline.py`, `query/repository.py`, `query/dialect/parser.py`, `query/dialect/translator.py` | Splitting scripts into statements, the AST, binding, analysis and validation, planning, StarRocks-only statements (broker load, unload, backup) | Not moved |
+| Worksheet and query service | `modules/query/service.py`, `query/sql_pipeline.py`, `query/repository.py`, `query/dialect/parser.py`, `query/dialect/translator.py` | Splitting scripts into statements, the AST, binding, analysis and validation, planning, StarRocks-only statements (broker load, unload, backup) | Native worksheet Execute and Explain use gateway analysis on the caller session. The remaining app-command decisions and contracts are in the [R1 worksheet dispatch gate](#r1-worksheet-dispatch-gate). Other query service entry points remain in the inventory. |
 | Guard and routing | `sql_frontend/read_only.py`, `security.py`, `planning/`, `execution/`, `capabilities/` | Read-only and effect classification, confirmation of destructive statements, engine routing and capability checks | Not moved |
 | Studio assistant: SQL check | `modules/assistant/tools/validate_sql.py` | Validating generated SQL | Moved: `analyze` with binding on the LakeSpace engine |
 | Studio assistant: tool policy | `assistant/tools/policy.py` | Read-only and effect checks before a tool runs | Moved for `query_execute`: on the LakeSpace engine its consent classification and its run-time check come from `analyze` on the caller's session, and an unanswered check denies. Moved for Studio agents' custom tools (`agents/tools/custom_tool.py`): consent comes from `analyze` on the caller's session in the tool's database; a write asks first, and a statement the engine refuses or cannot check is denied. Custom tool execution also checks each gateway statement before execution and retains the protected-SQL guard. Semantic View verified-query admission and artifact result proofs use the caller's session to require one read. Semantic rule preview checks each version as the caller and requires exactly one read before execution. Semantic View structural verification calls `VerifySemanticQuery` on LakeSpace and the app parser only on StarRocks; the offline legacy semantic-model import defers models with verified SQL to caller-bound imports on LakeSpace |
@@ -212,6 +212,37 @@ row-filter policies the gateway actually applied and the columns they affected.
 Omit data values. The LakeSpace Audit page can then show **Masked** when the
 receipt confirms masking. Until then, it can classify only records that carry
 an explicit decision.
+
+### R1 worksheet dispatch gate
+
+The worksheet sends admitted native SQL to its caller's gateway session. Existing
+HTTP operations retain their current owners. For every row below, W5 requires
+either an implemented typed dispatch with caller, role and refusal tests, or an
+explicit retirement decision from the named domain owner. Record that evidence
+in the row before cutover.
+
+| R1 worksheet command | Current app owner | Pending decision or contract |
+|---|---|---|
+| PG catalog connections → native account connections | Catalog connections and gateway | Before W5, migrate PG catalog connections into the single native account namespace used by DDL-020 linked databases. Report every name collision for resolution and never merge same-name entries automatically. On the native worksheet, unqualified `CREATE`, `ALTER`, `DROP`, `DESCRIBE CONNECTION` and `SHOW CONNECTIONS` already refer exclusively to native account connections. The catalog HTTP API remains available. |
+| `CREATE FOREIGN CATALOG` | External catalogs | Resolve the configured connection through its owner. |
+| `REFRESH CATALOG` | External catalogs | Authorize and record the refresh. |
+| `CREATE ML_MODEL` | ML | Create the definition and admit the training job as its owner. |
+| `ML_PREDICT` scalar call | ML | Resolve and authorize the model and its input relations. |
+| `ML_PREDICT_TABLE` table call | ML | Authorize the prediction materialization and its target. |
+| `ML_FORECAST` table call | ML | Resolve the model, input series and caller-visible result. |
+| `ALTER USER … REQUIRE PASSWORD CHANGE [OFF or NONE]` | Access control | Preserve the reset requirement and audit the change. |
+| `CREATE USER … IDENTIFIED BY '<temporary_password>'` with protected worksheet input | Access control | Bind the separate secret input without writing it to SQL history. |
+| `SET ROLE` and default-role spellings | Session authentication | Preserve the authenticated session revision change. The native `USE ROLE` route uses the gateway's typed role result. |
+| `SET <name>` and `SET @variable` | Worksheet sessions | Decide the native replacement or retirement of remembered per-file settings and variables. |
+| `SUBMIT TASK` | Task orchestration | Resolve the R7 task-body spelling and verify execution as the task owner. |
+| `CREATE`, `ALTER`, `PAUSE`, `RESUME`, `STOP ROUTINE LOAD` | Ingestion | Retire each legacy job under R8 and confirm its workload disposition. |
+| `SHOW ROUTINE LOAD`, `SHOW CREATE ROUTINE LOAD`, `SHOW ROUTINE LOAD TASK` | Ingestion | Retire with the R8 jobs and retain the required operational records. |
+
+The legacy planner also intercepts streams, tasks, pipes, stage reads and loads,
+role and privilege grants, and Kafka routine loads. Their W5 dispositions are in
+the R7, R8, access-control and parser inventory rows above. StarRocks broker
+loads, repository backup and restore, and legacy file-export spellings require
+a recorded replacement or retirement before the worksheet cutover.
 
 ### Catalog lineage at the switch
 

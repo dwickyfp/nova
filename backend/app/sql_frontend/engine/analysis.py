@@ -39,6 +39,7 @@ class AnalysisError:
     column: int | None = None
     statement_index: int | None = None
     hint: str | None = None
+    worksheet_command: str | None = None
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,30 @@ class OutputColumn:
 
 
 @dataclass(frozen=True)
+class WorksheetRequirements:
+    confirmation: bool
+    stage_export: bool
+    affected_rows: bool
+    switch_role: str | None
+    refusal: str | None
+
+
+def _worksheet(value: Any) -> WorksheetRequirements | None:
+    if value is None:
+        return None
+    obj = _require(value, Mapping, "worksheet")
+    role = obj.get("switch_role")
+    refusal = obj.get("refusal")
+    return WorksheetRequirements(
+        _require(obj.get("confirmation"), bool, "worksheet.confirmation"),
+        _require(obj.get("stage_export"), bool, "worksheet.stage_export"),
+        _require(obj.get("affected_rows"), bool, "worksheet.affected_rows"),
+        None if role is None else _require(role, str, "worksheet.switch_role"),
+        None if refusal is None else _require(refusal, str, "worksheet.refusal"),
+    )
+
+
+@dataclass(frozen=True)
 class AnalyzedStatement:
     index: int
     #: Byte offsets into the UTF-8 script, end exclusive, without the ``;``.
@@ -89,6 +114,8 @@ class AnalyzedStatement:
     #: A query's output columns, when bound.
     columns: tuple[OutputColumn, ...] | None
     error: AnalysisError | None
+
+    worksheet: WorksheetRequirements | None = None
 
     def objects_with(self, *access: str) -> tuple[AnalyzedObject, ...]:
         """The objects used with one of ``access``."""
@@ -133,6 +160,11 @@ def _error(value: Any) -> AnalysisError | None:
     position = e.get("position") or {}
     return AnalysisError(
         code=_require(e.get("code"), str, "error.code"),
+        worksheet_command=(
+            None
+            if e.get("worksheet_command") is None
+            else _require(e["worksheet_command"], str, "error.worksheet_command")
+        ),
         sqlstate=_require(e.get("sqlstate"), str, "error.sqlstate"),
         message=_require(e.get("message"), str, "error.message"),
         line=position.get("line"),
@@ -180,6 +212,7 @@ def _statement(value: Any) -> AnalyzedStatement:
         line=_require(span.get("line"), int, "span.line"),
         column=_require(span.get("column"), int, "span.column"),
         kind=_require(s.get("kind"), str, "kind"),
+        worksheet=_worksheet(s.get("worksheet")),
         effects=_effects(s.get("effects")),
         read_only=_require(s.get("read_only"), bool, "read_only"),
         transaction_control=_require(s.get("transaction_control"), bool, "transaction_control"),
