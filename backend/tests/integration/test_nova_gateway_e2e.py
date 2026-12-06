@@ -1085,6 +1085,28 @@ async def test_a_pipe_create_is_decided_by_the_gateway_as_the_caller(nova) -> No
     assert nova.opened == [("alice", "analyst", 3)]
 
 
+async def test_the_stage_manager_asks_the_gateway_as_the_caller(nova) -> None:
+    """W5 R8: the Stages API lists stages with ``SHOW STAGES`` and a stage's
+    files with ``LIST`` in the caller's own gateway session, and the gateway's
+    own answer comes back. This gateway has no stage catalog, so it answers
+    that stages are not served here; upload never opens a session."""
+    from fastapi import HTTPException
+
+    from app.modules.stages import router
+    from app.modules.stages.gateway import NO_FILE_TRANSFER, GatewayStageError
+
+    user = _studio_user()
+    with pytest.raises(GatewayStageError, match="STAGE on this gateway is not served yet"):
+        await router.list_stages(user)
+    with pytest.raises(GatewayStageError, match="STAGE on this gateway is not served yet"):
+        await router.list_files("stage-id", prefix="", user=user)
+    assert nova.opened == [("alice", "analyst", 3)] * 2
+    with pytest.raises(HTTPException) as upload:
+        await router.upload_file("stage-id", file=None, user=user)  # type: ignore[arg-type]
+    assert upload.value.detail == NO_FILE_TRANSFER
+    assert nova.opened == [("alice", "analyst", 3)] * 2
+
+
 async def test_routine_load_is_refused_as_retired_on_nova(nova, audited) -> None:
     """W5 R8: routine load is retired. The gateway refuses the statement at
     parsing, and the worksheet names the retirement and what to use."""
