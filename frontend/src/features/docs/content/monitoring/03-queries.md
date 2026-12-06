@@ -91,3 +91,13 @@ Autopilot needs enough history before it reports a slowdown: it compares
 Workload observations arrive asynchronously. If recording is unavailable, a
 query can still succeed, but Autopilot may have gaps in its evidence. Query
 success alone does not confirm that an observation was recorded.
+
+On the LakeSpace engine, Autopilot analyzes a query under the role that ran it.
+It records a query family only when the gateway can bind the source objects.
+A replay sample also requires an enabled enrollment that maps every source
+table to the sandbox. Sorting with ambiguous ties cannot establish ordered
+result equivalence.
+
+Autopilot refuses StarRocks materialized-view creation, asynchronous refresh
+changes and cloning from a saved view definition on LakeSpace. Dynamic-table
+recommendations and sandbox refresh are planned for the cutover.
