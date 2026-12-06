@@ -552,3 +552,41 @@ async def test_broker_map_fails_closed_to_hidden(monkeypatch):
         "app.modules.routine_load.repository.routine_load_transaction", broken
     )
     assert await frontend.broker_connection_map("alice", "marketing") == []
+
+
+async def test_on_lakespace_routine_load_is_retired_and_audited(store, monkeypatch):
+    """W5 R8: no routine load is created or changed on the LakeSpace engine."""
+    from app.modules.routine_load.service import RETIRED
+
+    monkeypatch.setattr(service, "retired", lambda: True)
+    engine = Engine()
+    with pytest.raises(RoutineLoadError, match="retired on the LakeSpace engine"):
+        await routine_load_service.create(request(), ALICE, engine)
+    for operation in ("pause", "resume", "stop", "alter"):
+        with pytest.raises(RoutineLoadError) as refused:
+            await routine_load_service.control(
+                operation, "shop", "orders_job", "x", ALICE, engine)
+        assert str(refused.value) == RETIRED
+    assert engine.statements == [] and store.jobs == {}
+    assert [(a["action"], a["status"]) for a in store.audits] == [
+        ("CREATE_ROUTINE_LOAD", "DENIED"), ("PAUSE_ROUTINE_LOAD", "DENIED"),
+        ("RESUME_ROUTINE_LOAD", "DENIED"), ("STOP_ROUTINE_LOAD", "DENIED"),
+        ("ALTER_ROUTINE_LOAD", "DENIED"),
+    ]
+
+
+async def test_on_lakespace_the_reconciler_checks_nothing_until_stopped(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(reconciler, "retired", lambda: True)
+
+    async def forbidden():
+        raise AssertionError("a reconciler pass ran on LakeSpace")
+
+    monkeypatch.setattr(reconciler, "run_once_if_leader", forbidden)
+    stop = asyncio.Event()
+    loop = asyncio.create_task(reconciler.run(stop))
+    await asyncio.sleep(0.05)
+    assert not loop.done()
+    stop.set()
+    await asyncio.wait_for(loop, timeout=1)

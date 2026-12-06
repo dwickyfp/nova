@@ -1050,3 +1050,50 @@ async def test_an_ai_function_turned_off_is_refused_with_the_reason(
     assert ai_app["prompts"] == []
     [event] = ai_app["audits"]
     assert (event["status"], event["user_name"]) == ("DENIED", "alice")
+
+
+async def test_pipes_are_the_gateways_and_read_in_the_callers_session(nova) -> None:
+    """W5 R8: the Pipes API is a control surface over the gateway's pipes,
+    each request in the caller's own gateway session under the active role."""
+    from app.modules.pipes import router
+
+    user = _studio_user()
+    listed = await router.list_pipes(user, database="nova", schema="public")
+    assert (listed.count, listed.pipes) == (0, [])
+    assert await router.list_pipes(user, database=None, schema=None) is not None
+    assert nova.opened == [("alice", "analyst", 3)] * 2
+
+
+async def test_a_pipe_create_is_decided_by_the_gateway_as_the_caller(nova) -> None:
+    """A pipe created through the API reaches the gateway as ``CREATE PIPE ...
+    AS COPY INTO``, without the StarRocks properties' defaults, and the
+    gateway's own answer comes back. This gateway has no stage, so it refuses."""
+    from app.modules.pipes import router
+    from app.modules.pipes.gateway import GatewayPipeError
+    from app.modules.pipes.schemas import PipeCreate
+
+    body = PipeCreate(
+        name="emp_pipe", database="nova", sql="COPY INTO nova.public.emp FROM @nova.public.landing"
+    )
+    with pytest.raises(GatewayPipeError) as refused:
+        await router.create_pipe(body, _studio_user())
+    assert "StarRocks pipe properties" not in str(refused.value)
+    assert nova.opened == [("alice", "analyst", 3)]
+    # A StarRocks property is refused by the app before any session opens.
+    with pytest.raises(GatewayPipeError, match="StarRocks pipe properties"):
+        await router.create_pipe(body.model_copy(update={"poll_interval": 30}), _studio_user())
+    assert nova.opened == [("alice", "analyst", 3)]
+
+
+async def test_routine_load_is_refused_as_retired_on_nova(nova, audited) -> None:
+    """W5 R8: routine load is retired. The gateway refuses the statement at
+    parsing, and the worksheet names the retirement and what to use."""
+    from app.modules.routine_load.service import RETIRED
+
+    results = await _run_script(
+        _studio_user(),
+        'CREATE ROUTINE LOAD nova.emp_job ON emp PROPERTIES ("format" = "json") '
+        'FROM KAFKA ("kafka_connection" = "events", "kafka_topic" = "emp")',
+    )
+    assert len(results) == 1 and results[0].error == RETIRED
+    assert set(nova.opened) == {("alice", "analyst", 3)}

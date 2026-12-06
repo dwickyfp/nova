@@ -46,6 +46,21 @@ ENGINE_LIVE = frozenset({"NEED_SCHEDULE", "RUNNING", "PAUSED", "UNSTABLE"})
 ENGINE_RUNNING = frozenset({"NEED_SCHEDULE", "RUNNING", "UNSTABLE"})
 
 
+#: Why a routine load is refused on the LakeSpace engine (W5 R8): Kafka
+#: routine loads stop at the cutover freeze and are not recreated.
+RETIRED = (
+    "Routine load is retired on the LakeSpace engine. Load files from a stage "
+    "with COPY INTO, or create a pipe to load new files as they arrive"
+)
+
+
+def retired() -> bool:
+    """Whether routine loads are retired: the process runs on the LakeSpace engine."""
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().name == "nova"
+
+
 class RoutineLoadError(Exception):
     """A routine-load request LakeSpace refused; the message is safe to show."""
 
@@ -204,6 +219,9 @@ class RoutineLoadService:
 
         target = f"{request.database}.{request.job_name}"
         role, principal = security.active_role, security.principal
+        if retired():
+            await _audit(security, "CREATE_ROUTINE_LOAD", target, "DENIED", RETIRED)
+            raise RoutineLoadError(RETIRED)
         try:
             async with routine_load_transaction(security, read_only=True) as repo:
                 connection, roles = await grant_state(repo, request.connection_name)
@@ -327,6 +345,9 @@ class RoutineLoadService:
         target = f"{database}.{job_name}"
         action = f"{operation.upper()}_ROUTINE_LOAD"
         role = security.active_role
+        if retired():
+            await _audit(security, action, target, "DENIED", RETIRED)
+            raise RoutineLoadError(RETIRED)
         try:
             async with routine_load_transaction(security, read_only=True) as repo:
                 job = await repo.live_job(database, job_name)
