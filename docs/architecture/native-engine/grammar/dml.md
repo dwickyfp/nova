@@ -59,8 +59,11 @@ What the engine serves today (`lakespace-sql` with `lakespace-gateway`):
   database the deployment configures without write credentials: `INSERT`,
   `INSERT OVERWRITE`, `UPDATE`, `DELETE` and `MERGE` fail with
   `LAKESPACE_FEATURE_UNSUPPORTED` and commit nothing, whatever the role's
-  privileges. Linked databases (NSQL-DDL-020) are not served yet; their
-  refusal is added with them, so NSQL-DML-013 stays pending.
+  privileges. The same holds for a table of a linked database (`CREATE
+  DATABASE ... FROM CONNECTION`, NSQL-DDL-020), inside a transaction too:
+  the refusal comes before the source table is opened, and a role without
+  `USAGE` on the linked database or its connection is refused with
+  `LAKESPACE_PERMISSION_DENIED` first (NSQL-DML-013).
 - The result is one row, `rows_inserted`; a Flight SQL update returns the
   same count. An `INSERT` into a change-tracked table is a change that its
   streams return.

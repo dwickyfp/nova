@@ -110,8 +110,11 @@ For a connection named `sales_source`, run
 `CREATE DATABASE sales FROM CONNECTION sales_source` with a role that can
 create databases and use the connection. Query a table by its full name,
 such as `sales.public.orders`. Readers need access to the linked database,
-the connection and the table. Writes to linked tables are refused. If the
-source endpoint changes, enter the credentials again before querying.
+the connection and the table. A linked database is read-only: `INSERT`,
+`INSERT OVERWRITE`, `UPDATE`, `DELETE` and `MERGE` into one of its tables
+fail, also inside a transaction, and nothing is written to the source. To
+change the data, write to the PostgreSQL database itself. If the source
+endpoint changes, enter the credentials again before querying.
 
 The PostgreSQL reader supports boolean, integer, floating-point, text,
 varchar and bytea columns. A relation containing another type cannot be

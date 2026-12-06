@@ -184,9 +184,10 @@ The VARIANT writer also has an independent Iceberg Java readback test.
 | NSQL-DML-013 | v1 | DML on a dynamic table or a linked database is rejected |
 | NSQL-DML-014 | v1 | Iceberg v3 row lineage (`_row_id`, `_last_updated_sequence_number`) is correct after update and merge |
 
-NSQL-DML-013 stays pending until linked databases (NSQL-DDL-020) exist. The
-refusal for dynamic tables and for databases configured without write
-credentials is tested already; the linked-database half lands with DDL-020.
+NSQL-DML-013 is tested in the session for linked databases
+(`tests/it/linked.rs`: every DML form, inside a transaction, and a role
+without `USAGE`) and through the gateway for dynamic tables and databases
+configured without write credentials.
 
 ## TXN: transactions (LANG-005)
 

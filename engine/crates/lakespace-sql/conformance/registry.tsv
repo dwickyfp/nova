@@ -123,7 +123,7 @@ NSQL-DML-009	v1	pass	../lakespace-gateway/tests/it/binary.rs	-
 NSQL-DML-010	v1	pending	-	B-W2
 NSQL-DML-011	v1	pass	tests/it/frontend.rs	-
 NSQL-DML-012	v1	pass	tests/it/frontend.rs	-
-NSQL-DML-013	v1	pending	-	A-W4
+NSQL-DML-013	v1	pass	tests/it/linked.rs	-
 NSQL-DML-014	v1	pending	-	B-W2
 NSQL-TXN-001	v1	pass	../lakespace-gateway/tests/it/binary/transactions.rs	-
 NSQL-TXN-002	v1	pass	../lakespace-gateway/tests/it/binary/transactions.rs	-
