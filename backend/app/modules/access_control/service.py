@@ -6,7 +6,7 @@ import fnmatch
 import hashlib
 import json
 import re
-from typing import Literal
+from typing import Any, Literal
 
 from app.common.audit import write_audit_log
 from app.common.identifiers import check_identifier
@@ -60,6 +60,25 @@ def _stored_message(exc: BaseException | str | None) -> str | None:
 class AccessControlError(RuntimeError):
     pass
 
+
+
+#: Flags Ranger leaves out of a stored policy when they are false.
+_RANGER_FALSE_DEFAULTS = frozenset({"isExcludes", "isRecursive", "delegateAdmin"})
+
+
+def _ranger_canonical(value: Any) -> Any:
+    """A policy part as Ranger stores it: Ranger serializes its model without
+    empty lists, empty maps and null fields, and without false default flags,
+    so a stored mask item has no ``users: []`` that the compiled one carries."""
+    if isinstance(value, dict):
+        return {
+            key: _ranger_canonical(item)
+            for key, item in value.items()
+            if item not in (None, [], {}) and not (key in _RANGER_FALSE_DEFAULTS and item is False)
+        }
+    if isinstance(value, list):
+        return [_ranger_canonical(item) for item in value]
+    return value
 
 class AccessControlService:
     """The only write path for marker roles and Ranger authorization state."""
@@ -793,12 +812,15 @@ class AccessControlService:
         if any(live.get(key) for key in ("conditions", "policyConditions", "validitySchedules",
                                          "additionalResources", "zoneName")):
             return False
-        return all(live.get(key, default) == expected[key] for key, default in (
-            ("name", ""), ("service", ""), ("policyType", 0), ("policyPriority", 0),
-            ("isEnabled", True), ("resources", {}), ("dataMaskPolicyItems", []),
-            ("policyItems", []), ("denyPolicyItems", []), ("allowExceptions", []),
-            ("denyExceptions", []), ("rowFilterPolicyItems", []),
-        ))
+        return all(
+            _ranger_canonical(live.get(key, default)) == _ranger_canonical(expected[key])
+            for key, default in (
+                ("name", ""), ("service", ""), ("policyType", 0), ("policyPriority", 0),
+                ("isEnabled", True), ("resources", {}), ("dataMaskPolicyItems", []),
+                ("policyItems", []), ("denyPolicyItems", []), ("allowExceptions", []),
+                ("denyExceptions", []), ("rowFilterPolicyItems", []),
+            )
+        )
 
     async def put_mask(
         self,

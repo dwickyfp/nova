@@ -83,8 +83,12 @@ def _protect(name: str) -> None:
 
 
 def generated_password() -> str:
+    """16 letters and digits, at least one of them a digit (the password rule)."""
     alphabet = string.ascii_letters + string.digits
-    return "".join(secrets.choice(alphabet) for _ in range(16))
+    while True:
+        password = "".join(secrets.choice(alphabet) for _ in range(16))
+        if any(character in string.digits for character in password):
+            return password
 
 
 class LakeSpaceUserAdmin:

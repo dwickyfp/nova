@@ -869,3 +869,32 @@ async def test_mask_exception_is_local_to_one_active_role_rule():
     empty = compile_named_mask(name="only_one", roles=["ANALYST"], except_roles=["ANALYST"],
                                **resource)
     assert not empty.is_enabled and not empty.data_mask_policy_items
+
+
+def test_a_stored_mask_matches_its_definition_without_ranger_empty_fields():
+    """Ranger stores a policy without empty lists, nulls and false default flags."""
+    from app.integrations.ranger.compiler import compile_named_mask
+    from app.modules.access_control.service import AccessControlService
+
+    expected = compile_named_mask(
+        name="emails", roles=["ANALYST"], except_roles=[], database="sales",
+        table="orders", column="email", mask_type="MASK_NULL",
+    ).to_api()
+
+    def stored(value):
+        if isinstance(value, dict):
+            return {
+                key: stored(item) for key, item in value.items()
+                if item not in ([], {}, None)
+                and not (key in {"isExcludes", "isRecursive", "delegateAdmin"} and item is False)
+            }
+        if isinstance(value, list):
+            return [stored(item) for item in value]
+        return value
+
+    live = {**stored(expected), "id": 21, "guid": "g", "version": 1}
+    assert "users" not in live["dataMaskPolicyItems"][0]
+    assert AccessControlService._same_mask(live, expected)
+    changed = json.loads(json.dumps(live))
+    changed["dataMaskPolicyItems"][0]["roles"] = ["OTHER"]
+    assert not AccessControlService._same_mask(changed, expected)

@@ -4,14 +4,18 @@ Thin wrapper that delegates to the repository layer.
 Add data transformation or cross-cutting concerns here as the module evolves.
 """
 
+import logging
 from uuid import UUID
 
 from fastapi import HTTPException
 
 from app.common.audit import write_audit_log
+from app.core.metadata_db import MetadataUnavailable
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.monitoring.repository import monitoring_repo
 from app.modules.monitoring.runtime_health import RuntimeHealthResponse, runtime_health_probe
+
+logger = logging.getLogger(__name__)
 
 
 class MonitoringService:
@@ -178,6 +182,10 @@ class MonitoringService:
             # sees the built-in rules only.
             if exc.status_code != 403:
                 raise
+            rules = []
+        except MetadataUnavailable:
+            # The engine's own rules still answer while metadata is down.
+            logger.warning("Operational alert rules are unavailable")
             rules = []
         results.extend(operational_rules.evaluate_rule(row, metrics) for row in rules)
         definitions = {str(row["rule_id"]): row for row in rules}

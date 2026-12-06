@@ -104,9 +104,22 @@ async def test_only_accountadmin_reads_the_gateway_metrics(engine) -> None:
     assert summary["query_total"] >= 1 and summary["query_success"] >= 1
 
 
-async def test_a_stop_for_an_unknown_or_malformed_query_is_refused(engine) -> None:
+async def test_a_stop_for_an_unknown_or_malformed_query_is_refused(engine, monkeypatch) -> None:
+    from app.modules.monitoring import service as service_module
+
+    # The stop is audited before and after the gateway answers; this stack has
+    # no metadata database, so the audit records are captured here.
+    audited: list[str] = []
+
+    async def audit(**event):
+        audited.append(event["status"])
+        return f"request-{len(audited)}"
+
+    monkeypatch.setattr(service_module, "write_audit_log", audit)
     alice = _actor("alice", "analyst")
     assert await monitoring_service.kill_query("not-a-query-id", actor=alice) is False
     assert engine.opened == []  # refused before any gateway session opens
+    assert audited == []
     assert await monitoring_service.kill_query(str(uuid.uuid4()), actor=alice) is False
     assert engine.opened == [("alice", "analyst", 3)]
+    assert audited == ["STARTED", "UNCONFIRMED"]

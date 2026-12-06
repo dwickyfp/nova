@@ -26,7 +26,7 @@ from tests.integration.test_metadata_policy_roles import (  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
 
-PASSWORD = "correct horse battery"
+PASSWORD = "correct horse battery 7"
 
 
 @pytest.fixture
@@ -74,7 +74,7 @@ async def test_an_update_is_one_transaction(admin, store) -> None:  # noqa: F811
     await admin.create(ADMIN, _create())
     done = await admin.update(ADMIN, "ana", UserUpdate(
         granted_roles_add=["READER"], granted_roles_remove=["analyst"],
-        default_role_mode="explicit", default_roles=["reader"], password="a new passphrase",
+        default_role_mode="explicit", default_roles=["reader"], password="a new passphrase 8",
     ))
     assert done == ["GRANT ROLE reader", "SET DEFAULT ROLE reader", "REVOKE ROLE analyst",
                     "SET PASSWORD"]
