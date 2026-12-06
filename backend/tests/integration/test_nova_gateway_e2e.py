@@ -116,6 +116,7 @@ def gateway(
         ).decode()},
         "users": [
             {"name": "alice", "roles": ["analyst"]}, {"name": "bob", "roles": ["reader"]},
+            {"name": "dana", "roles": ["analyst", "reader"]},  # switches roles
             # Service principals (W5 R7). No role holds IMPERSONATE here.
             {"name": "lakespace_stream_writer", "kind": "service",
              "purposes": ["stream_writer"], "roles": ["reader"]},
