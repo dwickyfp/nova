@@ -11,8 +11,7 @@
 //! rewrite stores such a value. A row that already holds one, written by
 //! another engine, fails a rewrite of its file with the same error.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fmt;
+use std::collections::HashSet;
 
 use datafusion::arrow::array::{Array, AsArray, MapArray};
 use datafusion::arrow::datatypes::{DataType, Field, Int32Type};
@@ -25,75 +24,9 @@ use parquet::arrow::PARQUET_FIELD_ID_META_KEY;
 /// and the rule, never the value.
 pub const INVALID_VALUE: &str = "LAKESPACE_INVALID_VALUE";
 
-/// The table property holding [`DeclaredTypes`] as a JSON object from field
-/// ID to type name, for example `{"3":"SMALLINT","4":"VARCHAR(20)"}`.
-pub const DECLARED_TYPES: &str = "nova.declared-types";
-
-/// A type narrower than the Iceberg type that stores it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Declared {
-    /// Stored as `int`.
-    SmallInt,
-    /// Stored as `string`; at most this many characters.
-    Varchar(u32),
-}
-
-impl fmt::Display for Declared {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Declared::SmallInt => f.write_str("SMALLINT"),
-            Declared::Varchar(n) => write!(f, "VARCHAR({n})"),
-        }
-    }
-}
-
-impl Declared {
-    fn parse(text: &str) -> Option<Self> {
-        if text == "SMALLINT" {
-            return Some(Declared::SmallInt);
-        }
-        let n = text.strip_prefix("VARCHAR(")?.strip_suffix(')')?;
-        n.parse().ok().filter(|n| *n > 0).map(Declared::Varchar)
-    }
-}
-
-/// Declared types by field ID.
-pub type DeclaredTypes = BTreeMap<i32, Declared>;
-
-/// The declared types of a table's properties. A property that does not
-/// parse fails, so no write skips a check it should make.
-pub fn declared_types(props: &HashMap<String, String>) -> Result<DeclaredTypes> {
-    let Some(text) = props.get(DECLARED_TYPES) else {
-        return Ok(DeclaredTypes::new());
-    };
-    let bad = || {
-        Error::new(
-            ErrorKind::DataInvalid,
-            format!("table property {DECLARED_TYPES} is not valid"),
-        )
-    };
-    let raw: BTreeMap<String, String> = serde_json::from_str(text).map_err(|_| bad())?;
-    raw.into_iter()
-        .map(|(id, t)| {
-            Ok((
-                id.parse().map_err(|_| bad())?,
-                Declared::parse(&t).ok_or_else(bad)?,
-            ))
-        })
-        .collect()
-}
-
-/// The property value of `declared`; `None` when nothing is declared.
-pub fn declared_property(declared: &DeclaredTypes) -> Option<String> {
-    if declared.is_empty() {
-        return None;
-    }
-    let raw: BTreeMap<String, String> = declared
-        .iter()
-        .map(|(id, t)| (id.to_string(), t.to_string()))
-        .collect();
-    serde_json::to_string(&raw).ok()
-}
+pub use lakespace_iceberg::declared::{
+    DECLARED_TYPES, Declared, DeclaredTypes, declared_property, declared_types,
+};
 
 /// Why a value was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,6 +190,7 @@ fn check_keys(column: &str, map: &MapArray) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::sync::Arc;
 
     use datafusion::arrow::array::{

@@ -90,7 +90,7 @@ NSQL-EXPR-007	v1	pass	tests/it/planner.rs	-
 NSQL-EXPR-008	v1	pass	tests/it/frontend.rs	-
 NSQL-EXPR-009	v1	pass	tests/it/planner.rs	-
 NSQL-EXPR-010	v1	pass	tests/it/planner.rs	-
-NSQL-TYPE-001	v1	pending	-	B-W2
+NSQL-TYPE-001	v1	pass	gateway:binary/types.rs	-
 NSQL-TYPE-002	v1	pass	tests/it/planner.rs	-
 NSQL-TYPE-003	v1	pass	gateway:binary/types.rs	-
 NSQL-TYPE-004	v1	pass	tests/it/frontend.rs	-

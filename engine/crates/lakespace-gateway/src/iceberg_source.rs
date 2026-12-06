@@ -389,9 +389,12 @@ impl IcebergSource {
         let Some(table) = self.load(namespace, name).await? else {
             return Ok(None);
         };
-        iceberg::arrow::schema_to_arrow_schema(table.metadata().current_schema())
-            .map(|schema| Some(Arc::new(schema)))
-            .map_err(|_| nova(unavailable("read the policy binding schema")))
+        lakespace_iceberg::declared::read_schema(
+            table.metadata().current_schema(),
+            table.metadata().properties(),
+        )
+        .map(|schema| Some(Arc::new(schema)))
+        .map_err(|_| nova(unavailable("read the policy binding schema")))
     }
 
     /// The table `namespace.name` as it is now; `None` if it does not exist.
