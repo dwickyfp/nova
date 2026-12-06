@@ -735,7 +735,7 @@ class TestStreamRoundTrip:
         cleanup_runs["graph"].append(run_id)
         cleanup_runs["task"].append(ids[name])
 
-        stream_key = f"nova:test:stream:{suffix}"
+        stream_key = f"lakespace:test:stream:{suffix}"
         group = f"nova-test-group-{suffix}"
         consumer = GraphRunConsumer(
             client, group=group, consumer=f"c-{suffix}", stream_key=stream_key
@@ -795,7 +795,7 @@ class TestCredentialInvisible:
 
     async def test_stream_payload_has_no_credential(self, worker_infra):
         client: aioredis.Redis = worker_infra
-        stream_key = f"nova:test:worker:{uuid4().hex}"
+        stream_key = f"lakespace:test:worker:{uuid4().hex}"
         transport_payload = {
             "graph_run_id": str(uuid4()),
             "graph_id": "g1",

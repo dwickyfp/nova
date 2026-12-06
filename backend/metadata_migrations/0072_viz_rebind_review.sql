@@ -13,7 +13,7 @@ CREATE UNIQUE INDEX viz_rebind_one_open ON nova_meta.viz_rebind_windows ((true))
 
 -- Read as the metadata owner by the one-shot inventory command. Include
 -- all retained publications of live roots, even when a newer publication exists.
-CREATE VIEW nova_meta.viz_rebind_inventory AS
+CREATE VIEW nova_meta.viz_rebind_live_pins AS
 WITH RECURSIVE pins(resource_id,revision,root_id,publication_id,chart_id) AS (
     SELECT resource_id,draft_revision,resource_id,NULL::uuid,
            CASE WHEN kind='chart' THEN resource_id END
@@ -29,14 +29,25 @@ WITH RECURSIVE pins(resource_id,revision,root_id,publication_id,chart_id) AS (
     FROM pins p JOIN nova_meta.viz_revision_dependencies e USING(resource_id,revision)
     JOIN nova_meta.viz_resources child ON child.resource_id=e.depends_on
 )
+SELECT * FROM pins;
+
+CREATE VIEW nova_meta.viz_rebind_archival AS
+SELECT p.publication_id,p.resource_id,p.revision,r.owner_name
+FROM nova_meta.viz_publications p JOIN nova_meta.viz_resources r USING(resource_id)
+WHERE r.deleted_at IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM nova_meta.viz_rebind_live_pins live
+    WHERE (live.resource_id,live.revision)=(p.resource_id,p.revision)
+);
+
+CREATE VIEW nova_meta.viz_rebind_inventory AS
 SELECT DISTINCT p.resource_id AS dataset_id,p.revision,d.owner_name AS dataset_owner,
        p.root_id AS resource_id,r.kind,r.owner_name,p.publication_id,p.chart_id,c.owner_name AS chart_owner
-FROM pins p JOIN nova_meta.viz_resources d ON d.resource_id=p.resource_id
+FROM nova_meta.viz_rebind_live_pins p JOIN nova_meta.viz_resources d ON d.resource_id=p.resource_id
 JOIN nova_meta.viz_resources r ON r.resource_id=p.root_id
 LEFT JOIN nova_meta.viz_resources c ON c.resource_id=p.chart_id
 JOIN nova_meta.viz_revisions v ON (v.resource_id,v.revision)=(p.resource_id,p.revision)
 WHERE d.kind='dataset'
-AND v.definition->'source'->>'kind' IN ('table','view','sql','semantic_model');
+AND v.definition->'source'->>'kind' IS DISTINCT FROM 'dashboard_local_metric_view';
 
 CREATE TABLE nova_meta.viz_rebind_receipts (
     window_id uuid NOT NULL REFERENCES nova_meta.viz_rebind_windows,

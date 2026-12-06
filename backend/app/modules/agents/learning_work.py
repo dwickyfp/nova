@@ -25,7 +25,7 @@ async def enqueue_pending_learning(
 ) -> int:
     queued = 0
     client = session_store._redis
-    cursor_key = "nova:intelligence:learning-admission-cursor"
+    cursor_key = "lakespace:intelligence:learning-admission-cursor"
     after = await client.get(cursor_key) if client is not None and user is None else ""
     if isinstance(after, bytes):
         after = after.decode()

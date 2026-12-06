@@ -190,7 +190,7 @@ async def _turn(
         json={"content": question, "provider_id": provider_id, "model": model_name},
     ) as response:
         assert response.status_code == 200, response.status_code
-        root_id = response.headers.get("X-Nova-Run-ID")
+        root_id = response.headers.get("X-LakeSpace-Run-ID")
         assert root_id, "Auto turn did not expose its run ID"
     return thread_id, root_id
 

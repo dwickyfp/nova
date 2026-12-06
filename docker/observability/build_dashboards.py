@@ -140,7 +140,7 @@ def health(title: str, job: str, *, w: int = 4) -> dict[str, Any]:
 def leader_state() -> dict[str, Any]:
     result = stat(
         "Leader active",
-        'max(nova_scheduler_leader{job="nova-scheduler"})',
+        'max(lakespace_scheduler_leader{job="nova-scheduler"})',
         status=True,
         w=6,
         description="1 means a scheduler owns the active leader lease.",
@@ -154,7 +154,7 @@ def leader_state() -> dict[str, Any]:
 def proxy_config_state() -> dict[str, Any]:
     result = stat(
         "Proxy configured",
-        'max(nova_proxy_expected{job=~"nova-backend|nova-proxy"})',
+        'max(lakespace_proxy_expected{job=~"nova-backend|nova-proxy"})',
         w=6,
         description="Shows whether a MySQL listener is expected in this deployment.",
     )
@@ -244,7 +244,7 @@ def dashboard(
         "uid": uid,
         "title": title,
         "description": description,
-        "tags": ["nova", "operations"],
+        "tags": ["lakespace", "operations"],
         "timezone": "browser",
         "schemaVersion": 41,
         "version": 1,
@@ -269,11 +269,11 @@ def dashboard(
 
 overview = dashboard(
     "nova-overview",
-    "Nova | Operations overview",
+    "LakeSpace | Operations overview",
     "Service availability and the signals that need immediate attention.",
     [
         text_panel(
-            "**Nova operations**  ·  Check availability first, then laten"
+            "**LakeSpace operations**  ·  Check availability first, then laten"
             "cy, errors, and queue pressure. Use the links above to inves"
             "tigate a service."
         ),
@@ -281,7 +281,7 @@ overview = dashboard(
         health("API", "nova-backend", w=6),
         stat(
             "SQL proxy",
-            'max(nova_proxy_listener_up{job=~"nova-backend|nova-proxy"})',
+            'max(lakespace_proxy_listener_up{job=~"nova-backend|nova-proxy"})',
             status=True,
             w=6,
             description=(
@@ -296,7 +296,7 @@ overview = dashboard(
         row("Traffic and latency"),
         line(
             "API requests by status",
-            'sum by(status) (rate(nova_http_requests_total{job=~"nova-backend|nova-query"}[5m]))',
+            'sum by(status) (rate(lakespace_http_requests_total{job=~"nova-backend|nova-query"}[5m]))',
             legend="HTTP {{status}}",
             unit="reqps",
             description="Completed HTTP requests per second, split by response code.",
@@ -304,7 +304,7 @@ overview = dashboard(
         line(
             "API latency, p95",
             (
-                "histogram_quantile(0.95, sum by(le) (rate(nova_http_request_"
+                "histogram_quantile(0.95, sum by(le) (rate(lakespace_http_request_"
                 'duration_seconds_bucket{job=~"nova-backend|nova-query"}[5m])'
                 "))"
             ),
@@ -314,7 +314,7 @@ overview = dashboard(
         line(
             "SQL queries by source",
             (
-                'sum by(source) (rate(nova_sql_queries_total{job=~"nova-backe'
+                'sum by(source) (rate(lakespace_sql_queries_total{job=~"nova-backe'
                 'nd|nova-query|nova-proxy"}[5m]))'
             ),
             legend="{{source}}",
@@ -323,7 +323,7 @@ overview = dashboard(
         line(
             "SQL latency, p95",
             (
-                "histogram_quantile(0.95, sum by(le) (rate(nova_sql_query_dur"
+                "histogram_quantile(0.95, sum by(le) (rate(lakespace_sql_query_dur"
                 'ation_seconds_bucket{job=~"nova-backend|nova-query|nova-prox'
                 'y"}[5m])))'
             ),
@@ -332,7 +332,7 @@ overview = dashboard(
         row("Execution pressure"),
         stat(
             "Pending + lag",
-            'max(nova_worker_queue_depth{job="nova-worker"})',
+            'max(lakespace_worker_queue_depth{job="nova-worker"})',
             unit="short",
             warning=25,
             critical=100,
@@ -343,12 +343,12 @@ overview = dashboard(
         ),
         stat(
             "Active task jobs",
-            'sum(nova_worker_active{job="nova-worker"})',
+            'sum(lakespace_worker_active{job="nova-worker"})',
             unit="short",
         ),
         stat(
             "SQL proxy sessions",
-            'sum(nova_proxy_connections_active{job=~"nova-backend|nova-proxy"})',
+            'sum(lakespace_proxy_connections_active{job=~"nova-backend|nova-proxy"})',
             unit="short",
         ),
         stat(
@@ -367,14 +367,14 @@ overview = dashboard(
         ),
         line(
             "Task results",
-            'sum by(status) (rate(nova_worker_jobs_total{job="nova-worker"}[5m]))',
+            'sum by(status) (rate(lakespace_worker_jobs_total{job="nova-worker"}[5m]))',
             legend="{{status}}",
             unit="reqps",
         ),
         line(
             "Service loop age",
             (
-                "time() - nova_service_last_heartbeat_timestamp_seconds{job=~"
+                "time() - lakespace_service_last_heartbeat_timestamp_seconds{job=~"
                 '"nova-scheduler|nova-worker"}'
             ),
             legend="{{job}}",
@@ -410,7 +410,7 @@ overview = dashboard(
 
 api_sql = dashboard(
     "nova-api-sql",
-    "Nova | API and SQL",
+    "LakeSpace | API and SQL",
     "HTTP, SQL pipeline, and MySQL proxy behavior.",
     [
         text_panel(
@@ -422,7 +422,7 @@ api_sql = dashboard(
         health("API scrape", "nova-backend", w=6),
         stat(
             "Proxy listener",
-            'max(nova_proxy_listener_up{job=~"nova-backend|nova-proxy"})',
+            'max(lakespace_proxy_listener_up{job=~"nova-backend|nova-proxy"})',
             status=True,
             w=6,
             description=(
@@ -432,16 +432,16 @@ api_sql = dashboard(
         ),
         stat(
             "HTTP requests/s",
-            'sum(rate(nova_http_requests_total{job=~"nova-backend|nova-query"}[5m]))',
+            'sum(rate(lakespace_http_requests_total{job=~"nova-backend|nova-query"}[5m]))',
             unit="reqps",
             w=6,
         ),
         stat(
             "HTTP 5xx rate",
             (
-                '(sum(rate(nova_http_requests_total{job=~"nova-backend|nova-q'
+                '(sum(rate(lakespace_http_requests_total{job=~"nova-backend|nova-q'
                 'uery",status=~"5.."}[5m])) or vector(0)) / clamp_min(sum(rat'
-                'e(nova_http_requests_total{job=~"nova-backend|nova-query"}[5'
+                'e(lakespace_http_requests_total{job=~"nova-backend|nova-query"}[5'
                 "m])), 0.001)"
             ),
             unit="percentunit",
@@ -455,32 +455,32 @@ api_sql = dashboard(
         proxy_config_state(),
         stat(
             "Proxy sessions",
-            'sum(nova_proxy_connections_active{job=~"nova-backend|nova-proxy"})',
+            'sum(lakespace_proxy_connections_active{job=~"nova-backend|nova-proxy"})',
             unit="short",
             w=6,
         ),
         stat(
             "In-flight HTTP",
-            'sum(nova_http_requests_in_flight{job=~"nova-backend|nova-query"})',
+            'sum(lakespace_http_requests_in_flight{job=~"nova-backend|nova-query"})',
             unit="short",
             w=6,
         ),
         stat(
             "Refused proxy sessions",
-            'sum(increase(nova_proxy_connections_rejected_total{job=~"nova-backend|nova-proxy"}[1h]))',
+            'sum(increase(lakespace_proxy_connections_rejected_total{job=~"nova-backend|nova-proxy"}[1h]))',
             unit="short",
             w=6,
             description="Connections rejected by the proxy capacity limit in the last hour.",
         ),
         line(
             "Requests by route",
-            'sum by(route) (rate(nova_http_requests_total{job=~"nova-backend|nova-query"}[5m]))',
+            'sum by(route) (rate(lakespace_http_requests_total{job=~"nova-backend|nova-query"}[5m]))',
             legend="{{route}}",
             unit="reqps",
         ),
         line(
             "Responses by status",
-            'sum by(status) (rate(nova_http_requests_total{job=~"nova-backend|nova-query"}[5m]))',
+            'sum by(status) (rate(lakespace_http_requests_total{job=~"nova-backend|nova-query"}[5m]))',
             legend="{{status}}",
             unit="reqps",
         ),
@@ -488,7 +488,7 @@ api_sql = dashboard(
         line(
             "HTTP latency, p50",
             (
-                "histogram_quantile(0.50, sum by(le) (rate(nova_http_request_"
+                "histogram_quantile(0.50, sum by(le) (rate(lakespace_http_request_"
                 'duration_seconds_bucket{job=~"nova-backend|nova-query"}[5m])'
                 "))"
             ),
@@ -497,7 +497,7 @@ api_sql = dashboard(
         line(
             "HTTP latency, p95",
             (
-                "histogram_quantile(0.95, sum by(le) (rate(nova_http_request_"
+                "histogram_quantile(0.95, sum by(le) (rate(lakespace_http_request_"
                 'duration_seconds_bucket{job=~"nova-backend|nova-query"}[5m])'
                 "))"
             ),
@@ -506,7 +506,7 @@ api_sql = dashboard(
         line(
             "HTTP latency, p99 by route",
             (
-                "histogram_quantile(0.99, sum by(le, route) (rate(nova_http_r"
+                "histogram_quantile(0.99, sum by(le, route) (rate(lakespace_http_r"
                 'equest_duration_seconds_bucket{job=~"nova-backend|nova-query'
                 '"}[5m])))'
             ),
@@ -516,7 +516,7 @@ api_sql = dashboard(
         line(
             "SQL latency, p95 by source",
             (
-                "histogram_quantile(0.95, sum by(le, source) (rate(nova_sql_q"
+                "histogram_quantile(0.95, sum by(le, source) (rate(lakespace_sql_q"
                 'uery_duration_seconds_bucket{job=~"nova-backend|nova-query|n'
                 'ova-proxy"}[5m])))'
             ),
@@ -527,7 +527,7 @@ api_sql = dashboard(
         line(
             "SQL results by source and status",
             (
-                'sum by(source, status) (rate(nova_sql_queries_total{job=~"no'
+                'sum by(source, status) (rate(lakespace_sql_queries_total{job=~"no'
                 'va-backend|nova-query|nova-proxy"}[5m]))'
             ),
             legend="{{source}} · {{status}}",
@@ -535,13 +535,13 @@ api_sql = dashboard(
         ),
         line(
             "Proxy results by status",
-            'sum by(status) (rate(nova_proxy_queries_total{job=~"nova-backend|nova-proxy"}[5m]))',
+            'sum by(status) (rate(lakespace_proxy_queries_total{job=~"nova-backend|nova-proxy"}[5m]))',
             legend="{{status}}",
             unit="reqps",
         ),
         line(
             "Open proxy sessions",
-            'sum(nova_proxy_connections_active{job=~"nova-backend|nova-proxy"})',
+            'sum(lakespace_proxy_connections_active{job=~"nova-backend|nova-proxy"})',
             unit="short",
         ),
         line(
@@ -576,7 +576,7 @@ api_sql = dashboard(
         ),
         line(
             "Proxy session rejections",
-            'sum(rate(nova_proxy_connections_rejected_total{job=~"nova-backend|nova-proxy"}[5m]))',
+            'sum(rate(lakespace_proxy_connections_rejected_total{job=~"nova-backend|nova-proxy"}[5m]))',
             unit="reqps",
             w=24,
         ),
@@ -584,7 +584,7 @@ api_sql = dashboard(
         line(
             "Dataviz chart queries, p95",
             (
-                "histogram_quantile(0.95, sum by(le) (rate(nova_dataviz_read_"
+                "histogram_quantile(0.95, sum by(le) (rate(lakespace_dataviz_read_"
                 'duration_seconds_bucket{job=~"nova-backend|nova-query",operat'
                 'ion="query"}[5m])))'
             ),
@@ -594,7 +594,7 @@ api_sql = dashboard(
         line(
             "Dataviz reads by outcome",
             (
-                'sum by(operation, outcome) (rate(nova_dataviz_reads_total{job=~"'
+                'sum by(operation, outcome) (rate(lakespace_dataviz_reads_total{job=~"'
                 'nova-backend|nova-query"}[5m]))'
             ),
             legend="{{operation}} · {{outcome}}",
@@ -606,7 +606,7 @@ api_sql = dashboard(
         ),
         line(
             "Scheduled exports by outcome",
-            'sum by(outcome) (increase(nova_dataviz_scheduled_exports_total{job="nova-worker"}[1h]))',
+            'sum by(outcome) (increase(lakespace_dataviz_scheduled_exports_total{job="nova-worker"}[1h]))',
             legend="{{outcome}}",
             unit="short",
             w=24,
@@ -616,7 +616,7 @@ api_sql = dashboard(
 
 jobs_agents = dashboard(
     "nova-jobs-agents",
-    "Nova | Jobs and agents",
+    "LakeSpace | Jobs and agents",
     "Scheduler leadership, task worker throughput, and Studio Auto execution.",
     [
         text_panel(
@@ -629,13 +629,13 @@ jobs_agents = dashboard(
         leader_state(),
         stat(
             "Tick rate",
-            'sum(rate(nova_scheduler_ticks_total{job="nova-scheduler"}[5m]))',
+            'sum(rate(lakespace_scheduler_ticks_total{job="nova-scheduler"}[5m]))',
             unit="reqps",
             w=6,
         ),
         stat(
             "Pending + lag",
-            'max(nova_worker_queue_depth{job="nova-worker"})',
+            'max(lakespace_worker_queue_depth{job="nova-worker"})',
             unit="short",
             warning=25,
             critical=100,
@@ -644,14 +644,14 @@ jobs_agents = dashboard(
         ),
         line(
             "Scheduler ticks by result",
-            'sum by(status) (rate(nova_scheduler_ticks_total{job="nova-scheduler"}[5m]))',
+            'sum by(status) (rate(lakespace_scheduler_ticks_total{job="nova-scheduler"}[5m]))',
             legend="{{status}}",
             unit="reqps",
         ),
         line(
             "Scheduler tick duration, p95",
             (
-                "histogram_quantile(0.95, sum by(le) (rate(nova_scheduler_tic"
+                "histogram_quantile(0.95, sum by(le) (rate(lakespace_scheduler_tic"
                 'k_duration_seconds_bucket{job="nova-scheduler"}[5m])))'
             ),
             unit="s",
@@ -660,19 +660,19 @@ jobs_agents = dashboard(
         health("Task worker scrape", "nova-worker", w=6),
         stat(
             "Active jobs",
-            'sum(nova_worker_active{job="nova-worker"})',
+            'sum(lakespace_worker_active{job="nova-worker"})',
             unit="short",
             w=6,
         ),
         stat(
             "Completed/s",
-            'sum(rate(nova_worker_jobs_total{job="nova-worker",status=~"success|completed"}[5m]))',
+            'sum(rate(lakespace_worker_jobs_total{job="nova-worker",status=~"success|completed"}[5m]))',
             unit="reqps",
             w=6,
         ),
         stat(
             "Failed/s",
-            'sum(rate(nova_worker_jobs_total{job="nova-worker",status=~"failed|error"}[5m]))',
+            'sum(rate(lakespace_worker_jobs_total{job="nova-worker",status=~"failed|error"}[5m]))',
             unit="reqps",
             warning=0.01,
             critical=0.1,
@@ -680,21 +680,21 @@ jobs_agents = dashboard(
         ),
         line(
             "Task results",
-            'sum by(status) (rate(nova_worker_jobs_total{job="nova-worker"}[5m]))',
+            'sum by(status) (rate(lakespace_worker_jobs_total{job="nova-worker"}[5m]))',
             legend="{{status}}",
             unit="reqps",
         ),
         line(
             "Task duration, p95",
             (
-                "histogram_quantile(0.95, sum by(le) (rate(nova_worker_job_du"
+                "histogram_quantile(0.95, sum by(le) (rate(lakespace_worker_job_du"
                 'ration_seconds_bucket{job="nova-worker"}[5m])))'
             ),
             unit="s",
         ),
         line(
             "Pending + lag",
-            'max(nova_worker_queue_depth{job="nova-worker"})',
+            'max(lakespace_worker_queue_depth{job="nova-worker"})',
             unit="short",
             description=(
                 "Redis consumer-group pending deliveries plus undelivered lag"
@@ -710,21 +710,21 @@ jobs_agents = dashboard(
         row("Migration jobs"),
         stat(
             "Active migrations",
-            'sum(nova_migration_worker_active_jobs{job="nova-worker"})',
+            'sum(lakespace_migration_worker_active_jobs{job="nova-worker"})',
             unit="short",
             w=6,
             description="Migration jobs currently executing inside the task worker process.",
         ),
         stat(
             "Terminal jobs/s",
-            'sum(rate(nova_migration_worker_jobs_total{job="nova-worker",status!="unfinished"}[5m]))',
+            'sum(rate(lakespace_migration_worker_jobs_total{job="nova-worker",status!="unfinished"}[5m]))',
             unit="reqps",
             w=6,
             description="Completed attempts that persisted a terminal outcome.",
         ),
         stat(
             "Non-success/s",
-            'sum(rate(nova_migration_worker_jobs_total{job="nova-worker",status=~"partial|failed|interrupted"}[5m]))',
+            'sum(rate(lakespace_migration_worker_jobs_total{job="nova-worker",status=~"partial|failed|interrupted"}[5m]))',
             unit="reqps",
             warning=0.01,
             critical=0.1,
@@ -736,7 +736,7 @@ jobs_agents = dashboard(
         ),
         stat(
             "Unfinished/s",
-            'sum(rate(nova_migration_worker_jobs_total{job="nova-worker",status="unfinished"}[5m]))',
+            'sum(rate(lakespace_migration_worker_jobs_total{job="nova-worker",status="unfinished"}[5m]))',
             unit="reqps",
             warning=0.01,
             critical=0.1,
@@ -749,7 +749,7 @@ jobs_agents = dashboard(
         line(
             "Migration outcomes",
             (
-                'sum by(status) (rate(nova_migration_worker_jobs_total{job="n'
+                'sum by(status) (rate(lakespace_migration_worker_jobs_total{job="n'
                 'ova-worker",status!="unfinished"}[5m]))'
             ),
             legend="{{status}}",
@@ -758,7 +758,7 @@ jobs_agents = dashboard(
         line(
             "Migration operations",
             (
-                "sum by(operation) (rate(nova_migration_worker_jobs_total{job"
+                "sum by(operation) (rate(lakespace_migration_worker_jobs_total{job"
                 '="nova-worker",status!="unfinished"}[5m]))'
             ),
             legend="{{operation}}",
@@ -767,7 +767,7 @@ jobs_agents = dashboard(
         line(
             "Migration duration, p95",
             (
-                "histogram_quantile(0.95, sum by(le, operation) (rate(nova_mi"
+                "histogram_quantile(0.95, sum by(le, operation) (rate(lakespace_mi"
                 'gration_worker_job_duration_seconds_bucket{job="nova-worker"'
                 ',status!="unfinished"}[5m])))'
             ),
@@ -776,7 +776,7 @@ jobs_agents = dashboard(
         ),
         line(
             "Migration poll errors",
-            'sum by(phase) (rate(nova_migration_worker_poll_errors_total{job="nova-worker"}[5m]))',
+            'sum by(phase) (rate(lakespace_migration_worker_poll_errors_total{job="nova-worker"}[5m]))',
             legend="{{phase}}",
             unit="reqps",
             description="Polling, claiming, or reconciling a migration job failed.",
@@ -784,14 +784,14 @@ jobs_agents = dashboard(
         row("Search indexing"),
         stat(
             "Active builds",
-            f"sum(nova_search_builds_active{{{SEARCH_TARGET}}})",
+            f"sum(lakespace_search_builds_active{{{SEARCH_TARGET}}})",
             unit="short",
             w=8,
             description="Search index builds currently executing in the maintenance worker.",
         ),
         stat(
             "Last successful poll age",
-            f"time() - (nova_search_last_successful_poll_timestamp_seconds{{{SEARCH_TARGET}}} > 0)",
+            f"time() - (lakespace_search_last_successful_poll_timestamp_seconds{{{SEARCH_TARGET}}} > 0)",
             unit="s",
             warning=60,
             critical=120,
@@ -801,7 +801,7 @@ jobs_agents = dashboard(
         ),
         stat(
             "Build errors, 1h",
-            f"sum(increase(nova_search_build_errors_total{{{SEARCH_TARGET}}}[1h]))",
+            f"sum(increase(lakespace_search_build_errors_total{{{SEARCH_TARGET}}}[1h]))",
             unit="short",
             warning=1,
             critical=4,
@@ -809,7 +809,7 @@ jobs_agents = dashboard(
         ),
         stat(
             "Poll errors, 1h",
-            f"sum(increase(nova_search_poll_errors_total{{{SEARCH_TARGET}}}[1h]))",
+            f"sum(increase(lakespace_search_poll_errors_total{{{SEARCH_TARGET}}}[1h]))",
             unit="short",
             warning=1,
             critical=4,
@@ -817,7 +817,7 @@ jobs_agents = dashboard(
         ),
         stat(
             "Reconcile errors, 1h",
-            f"sum(increase(nova_search_reconciliation_errors_total{{{SEARCH_TARGET}}}[1h]))",
+            f"sum(increase(lakespace_search_reconciliation_errors_total{{{SEARCH_TARGET}}}[1h]))",
             unit="short",
             warning=1,
             critical=4,
@@ -827,14 +827,14 @@ jobs_agents = dashboard(
         ),
         line(
             "Build outcomes",
-            f"sum by(status) (rate(nova_search_builds_total{{{SEARCH_TARGET}}}[5m]))",
+            f"sum by(status) (rate(lakespace_search_builds_total{{{SEARCH_TARGET}}}[5m]))",
             legend="{{status}}",
             unit="reqps",
         ),
         line(
             "Build duration, p95",
             "histogram_quantile(0.95, sum by(le) (rate("
-            f"nova_search_build_duration_seconds_bucket{{{SEARCH_TARGET},"
+            f"lakespace_search_build_duration_seconds_bucket{{{SEARCH_TARGET},"
             'status=~"success|failed"}[5m])))',
             unit="s",
             description="95th percentile duration of completed build attempts.",
@@ -843,11 +843,11 @@ jobs_agents = dashboard(
             "Indexing loop errors",
             [
                 (
-                    f"rate(nova_search_poll_errors_total{{{SEARCH_TARGET}}}[5m])",
+                    f"rate(lakespace_search_poll_errors_total{{{SEARCH_TARGET}}}[5m])",
                     "Poll failures",
                 ),
                 (
-                    f"rate(nova_search_reconciliation_errors_total{{{SEARCH_TARGET}}}[5m])",
+                    f"rate(lakespace_search_reconciliation_errors_total{{{SEARCH_TARGET}}}[5m])",
                     "Reconciliation failures",
                 ),
             ],
@@ -858,39 +858,39 @@ jobs_agents = dashboard(
         row("Progress and recovery"),
         line(
             "Graphs found due",
-            'sum(rate(nova_scheduler_due_graphs_total{job="nova-scheduler"}[5m]))',
+            'sum(rate(lakespace_scheduler_due_graphs_total{job="nova-scheduler"}[5m]))',
             unit="reqps",
         ),
         line(
             "Graphs enqueued",
-            'sum(rate(nova_scheduler_enqueued_graphs_total{job="nova-scheduler"}[5m]))',
+            'sum(rate(lakespace_scheduler_enqueued_graphs_total{job="nova-scheduler"}[5m]))',
             unit="reqps",
         ),
         line(
             "Enqueue failures",
-            'sum(rate(nova_scheduler_enqueue_failures_total{job="nova-scheduler"}[5m]))',
+            'sum(rate(lakespace_scheduler_enqueue_failures_total{job="nova-scheduler"}[5m]))',
             unit="reqps",
         ),
         line(
             "Invalid schedules",
-            'sum(rate(nova_scheduler_invalid_schedules_total{job="nova-scheduler"}[5m]))',
+            'sum(rate(lakespace_scheduler_invalid_schedules_total{job="nova-scheduler"}[5m]))',
             unit="reqps",
         ),
         line(
             "Overlap skips",
-            'sum(rate(nova_scheduler_overlap_skips_total{job="nova-scheduler"}[5m]))',
+            'sum(rate(lakespace_scheduler_overlap_skips_total{job="nova-scheduler"}[5m]))',
             unit="reqps",
         ),
         line(
             "Worker reconciliation",
-            'sum by(status) (rate(nova_worker_reconciliations_total{job="nova-worker"}[5m]))',
+            'sum by(status) (rate(lakespace_worker_reconciliations_total{job="nova-worker"}[5m]))',
             legend="{{status}}",
             unit="reqps",
         ),
         line(
             "Loop age by process",
             (
-                "time() - nova_service_last_heartbeat_timestamp_seconds{job=~"
+                "time() - lakespace_service_last_heartbeat_timestamp_seconds{job=~"
                 '"nova-scheduler|nova-worker"}'
             ),
             legend="{{job}}",
@@ -903,7 +903,7 @@ jobs_agents = dashboard(
 
 starrocks = dashboard(
     "nova-starrocks",
-    "Nova | StarRocks engine",
+    "LakeSpace | StarRocks engine",
     "Frontend query service and backend storage and compute health.",
     [
         text_panel(
@@ -1046,7 +1046,7 @@ starrocks = dashboard(
 
 host_system = dashboard(
     "nova-host-system",
-    "Nova | Host system",
+    "LakeSpace | Host system",
     "CPU, memory, filesystems, disk I/O, and networking of the Docker Linux runtime.",
     [
         text_panel(
@@ -1299,7 +1299,7 @@ host_system = dashboard(
 
 dependencies = dashboard(
     "nova-dependencies",
-    "Nova | Dependencies",
+    "LakeSpace | Dependencies",
     "Cache and queue, stage storage, policy service, and metrics collection.",
     [
         text_panel(

@@ -27,9 +27,8 @@ ON r.resource_id=i.dataset_id
 ORDER BY i.dataset_id,i.revision,i.resource_id,i.publication_id
 """
 _ARCHIVAL = """
-SELECT p.publication_id,p.resource_id,r.owner_name
-FROM nova_meta.viz_publications p JOIN nova_meta.viz_resources r USING(resource_id)
-WHERE r.deleted_at IS NOT NULL ORDER BY p.publication_id
+SELECT publication_id,resource_id,owner_name FROM nova_meta.viz_rebind_archival
+ORDER BY publication_id
 """
 
 
@@ -82,9 +81,8 @@ async def run(
                 await connection.execute(
                     "INSERT INTO nova_meta.viz_archival_publications "
                     "(publication_id,resource_id,revision,window_id) "
-                    "SELECT p.publication_id,p.resource_id,p.revision,%s "
-                    "FROM nova_meta.viz_publications p JOIN nova_meta.viz_resources r "
-                    "USING(resource_id) WHERE r.deleted_at IS NOT NULL ON CONFLICT DO NOTHING",
+                    "SELECT publication_id,resource_id,revision,%s "
+                    "FROM nova_meta.viz_rebind_archival ON CONFLICT DO NOTHING",
                     (window,),
                 )
             await connection.execute(
