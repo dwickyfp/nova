@@ -130,6 +130,11 @@ pub trait LiveObjects: Send + Sync {
         Ok(false)
     }
 
+    /// Whether the live object `id` is a view.
+    async fn is_view(&self, _id: &str) -> Result<bool> {
+        Ok(false)
+    }
+
     fn writable_catalog(&self) -> Option<&ObjectCatalog> {
         None
     }
@@ -146,6 +151,13 @@ impl LiveObjects for ObjectCatalog {
 
     fn writable_catalog(&self) -> Option<&ObjectCatalog> {
         Some(self)
+    }
+
+    async fn is_view(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .by_id(id)
+            .await?
+            .is_some_and(|object| object.kind == crate::objects::Kind::View))
     }
 
     async fn live(&self, object: &Securable) -> Result<Option<String>> {
