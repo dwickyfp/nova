@@ -93,23 +93,26 @@ def _parent(name: str, database: str | None, schema: str) -> str:
     return bare
 
 
-def _when_tree(when: Any, database: str | None) -> dict[str, Any] | None:
+def _when_tree(
+    when: Any, database: str | None, schema: str | None,
+) -> dict[str, Any] | None:
     """``STREAM a HAS DATA AND STREAM b HAS DATA OR ...`` as the scheduler's tree:
-    ``AND`` binds before ``OR``, as in SQL."""
+    ``AND`` binds before ``OR``, as in SQL. Each stream is a gateway stream,
+    named ``database.schema.stream`` with the session's defaults, as the
+    gateway resolves the name (W5 R7)."""
     if not when:
         return None
     streams, connectives = list(when["streams"]), list(when["connectives"])
     leaves = []
     for stream in streams:
         parts = _parts(stream)
-        if len(parts) == 3:
-            raise TaskDDLError(
-                f"{stream}: the app scheduler names a stream database.stream"
-            )
-        stream_database = parts[0] if len(parts) == 2 else database
-        if not stream_database:
-            raise TaskDDLError(f"{stream}: name the stream's database")
-        leaves.append({"op": "has_data", "stream": f"{stream_database}.{parts[-1]}"})
+        stream_database = parts[0] if len(parts) == 3 else database
+        stream_schema = parts[-2] if len(parts) >= 2 else schema
+        if not stream_database or not stream_schema:
+            raise TaskDDLError(f"{stream}: name the stream database.schema.stream")
+        leaves.append({
+            "op": "has_data", "stream": f"{stream_database}.{stream_schema}.{parts[-1]}",
+        })
     groups: list[list[dict[str, Any]]] = [[leaves[0]]]
     for connective, leaf in zip(connectives, leaves[1:], strict=True):
         if connective == "and":
@@ -181,7 +184,7 @@ def lower_definition(
         raise TaskDDLError("AFTER lists the same parent more than once")
     finalize = properties.get("FINALIZER_OF")
     finalize = None if finalize is None else _parent(str(finalize), task_database, task_schema)
-    when_tree = _when_tree(definition.when, task_database)
+    when_tree = _when_tree(definition.when, database, schema)
     schedule_kind, schedule_expr, zone = _schedule(properties.get("SCHEDULE"))
     if when_tree is not None and schedule_kind == "manual" and not after and finalize is None:
         schedule_kind = "stream"
@@ -224,8 +227,38 @@ def _not_found(name: str) -> TaskLoweringError:
     return TaskLoweringError(f"Task {name} does not exist or is not owned by your role")
 
 
+def _gateway_stream_binder(user: dict[str, Any]) -> Any:
+    """Binds a ``WHEN``'s gateway streams in the creator's own gateway session:
+    each stream exists and the creator's role may read it (W5 R7)."""
+
+    async def bind(task: LoweredTask) -> str | None:
+        if task.when_tree is None:
+            return None
+        from app.core.metadata_scope import actor_for
+        from app.modules.streams.schemas import StreamError
+        from app.modules.task_orchestration import gateway_streams
+        from app.modules.task_orchestration.stream_when import dump
+        from app.sql_frontend.engine import current_engine
+
+        identity = actor_for(user)
+        bound: dict[str, str] = {}
+        async with current_engine().connect_as_caller(
+            identity.principal, "", identity=identity,
+        ) as session:
+            for text in task.stream_names:
+                try:
+                    bound[text] = await gateway_streams.bind(
+                        session, identity.active_role, text
+                    )
+                except StreamError as exc:
+                    raise TaskLoweringError(f"WHEN reads stream {text}: {exc}") from None
+        return dump(task.when_tree, bound)
+
+    return bind
+
+
 async def _create(
-    definition: TaskDefinition, *, username: str, role: str | None,
+    definition: TaskDefinition, *, user: dict[str, Any], role: str | None,
     database: str | None, schema: str | None,
 ) -> str:
     from app.modules.task_orchestration.lowering import persist_lowered_task
@@ -250,7 +283,8 @@ async def _create(
     ) is not None:
         return f"Task {task.qualified_name} already exists"
     await persist_lowered_task(
-        task, created_by=username, owner_role=role, route_stream_body=False,
+        task, created_by=user["username"], owner_role=role, route_stream_body=False,
+        bind_streams=_gateway_stream_binder(user),
     )
     return (
         f"Task {task.qualified_name} saved. It has not run yet: run it with EXECUTE TASK, "
@@ -370,7 +404,7 @@ async def apply_task_statement(
     """
     if item.task is not None:
         return await _create(
-            item.task, username=user["username"], role=user.get("active_role"),
+            item.task, user=user, role=user.get("active_role"),
             database=database, schema=schema,
         )
     if item.task_alter is not None:

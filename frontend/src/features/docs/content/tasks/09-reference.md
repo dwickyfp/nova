@@ -125,7 +125,16 @@ that runs after one, and their graphs. For those tasks:
 - `ALTER TASK` takes `RESUME`, `SUSPEND` and `SET SCHEDULE = ...` or
   `SET OVERLAP = ...`. Schedule only the graph's root task. For any other
   change, drop the task and create it again.
-- A stream in `WHEN` is named `database.stream`.
+- A stream in `WHEN` is a LakeSpace stream, named like a table:
+  `stream`, `schema.stream` or `database.schema.stream`, with plain names.
+  `CREATE TASK` checks that the stream exists and that your active role may
+  read it. The task is tied to that stream: if the stream is dropped and
+  created again, the task stops with an error until you create the task
+  again.
+- A task whose only trigger is `WHEN` starts a run when one of its streams
+  has new changes. A scheduled task with `WHEN` skips a run when its streams
+  have none. LakeSpace checks the streams as the task's owner under the
+  task's role. That check can only list streams; it reads no data.
 
 ```sql
 CREATE TASK etl.public.score

@@ -192,8 +192,22 @@ fn the_verified_identity_is_the_signed_one() {
             service_role: "TASK_ROLE".into(),
             work_ref: "task:7".into(),
             sandbox_database: None,
+            stream_trigger_check: false,
         })
     );
+
+    // The scheduler's stream trigger check (W5 R7): the same owner, role and
+    // task, flagged so the session runs SHOW STREAMS only.
+    let check = checker
+        .verify(&token("valid_stream_trigger_check"), now)
+        .unwrap();
+    assert_eq!(
+        (check.principal.user.as_str(), check.principal.role.as_str()),
+        ("alice", "ANALYST")
+    );
+    let delegation = check.delegation.unwrap();
+    assert!(delegation.stream_trigger_check);
+    assert_eq!(delegation.work_ref, "task:7");
 
     let job = checker.verify(&token("valid_autopilot"), now).unwrap();
     assert_eq!(job.principal.user, "alice");

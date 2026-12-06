@@ -464,7 +464,16 @@ impl FlightSqlGateway {
         }
     }
 
-    fn open_verified(&self, identity: AssertedIdentity, session: LakeSpaceSession) -> String {
+    fn open_verified(&self, identity: AssertedIdentity, mut session: LakeSpaceSession) -> String {
+        // The scheduler's stream trigger check runs SHOW STREAMS as the task's
+        // owner and nothing else (W5 R7).
+        if identity
+            .delegation
+            .as_ref()
+            .is_some_and(|d| d.stream_trigger_check)
+        {
+            session.confine_stream_trigger_check();
+        }
         let token = self.sessions.open_asserted(identity, session);
         self.signed_in("assertion", &token);
         token

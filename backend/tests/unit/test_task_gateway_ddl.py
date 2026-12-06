@@ -72,15 +72,19 @@ def test_a_sql_task_after_an_app_task_and_a_script() -> None:
 
 
 def test_when_binds_and_before_or() -> None:
+    # Gateway streams, named as the gateway resolves them: one part in the
+    # session's schema, two parts schema.stream, three database.schema.stream.
     task = _lower(_definition(when={
-        "streams": ["s1", "db2.s2", "s3"], "connectives": ["or", "and"],
+        "streams": ["s1", "raw.s2", "db2.raw.s3"], "connectives": ["or", "and"],
     }))
     assert task.when_tree == {"op": "or", "args": [
-        {"op": "has_data", "stream": "etl.s1"},
+        {"op": "has_data", "stream": "etl.public.s1"},
         {"op": "and", "args": [
-            {"op": "has_data", "stream": "db2.s2"}, {"op": "has_data", "stream": "etl.s3"},
+            {"op": "has_data", "stream": "etl.raw.s2"},
+            {"op": "has_data", "stream": "db2.raw.s3"},
         ]},
     ]}
+    assert task.stream_names == ("etl.public.s1", "etl.raw.s2", "db2.raw.s3")
     assert task.schedule_kind == "stream"
 
 
@@ -93,7 +97,7 @@ def test_when_binds_and_before_or() -> None:
      "need LANGUAGE"),
     ({"properties": {"SCHEDULE": {"cron": "not cron"}}}, None),
     ({"body": ("def (",)}, "syntax error"),
-    ({"when": {"streams": ["a.b.c"], "connectives": []}}, "database.stream"),
+    ({"when": {"streams": ["a.b.c.d"], "connectives": []}}, "not a task name"),
 ])
 def test_what_the_app_scheduler_cannot_hold_is_refused(changes, message) -> None:
     with pytest.raises(TaskDDLError, match=message):
@@ -147,7 +151,7 @@ async def _apply(item):
 async def test_create_persists_the_lowered_task_as_the_caller(monkeypatch, repository) -> None:
     saved = []
 
-    async def persist(task, *, created_by, owner_role, route_stream_body):
+    async def persist(task, *, created_by, owner_role, route_stream_body, bind_streams):
         saved.append((task.qualified_name, created_by, owner_role, route_stream_body))
 
     monkeypatch.setattr("app.modules.task_orchestration.lowering.persist_lowered_task", persist)

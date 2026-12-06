@@ -29,7 +29,9 @@
 //!    on that user [`Refusal::ImpersonationNotGranted`]; and the owner holds
 //!    the claimed role now [`Refusal::RoleNotGranted`]. The session runs as
 //!    the owner under that role, and its audit records name the service, its
-//!    role and the task.
+//!    role and the task. With `act.check` = [`STREAM_TRIGGER_CHECK`] the
+//!    session is the scheduler's check of the task's stream condition: it
+//!    runs `SHOW STREAMS` and nothing else (W5 R7).
 //!
 //! Every refusal reaches the client as the same `Unauthenticated` "invalid
 //! identity assertion"; the reason goes only to the audit record. Used IDs
@@ -62,6 +64,9 @@ pub const TASK_WORKER: &str = "task_worker";
 pub const SYNTAX_ANALYSIS: &str = "syntax_analysis";
 /// The prefix of the only work reference `act.task` may name.
 pub const TASK_WORK: &str = "task:";
+/// `act.check` of the scheduler's stream trigger check for a task (W5 R7):
+/// the session may only run `SHOW STREAMS`.
+pub const STREAM_TRIGGER_CHECK: &str = "stream_trigger";
 
 /// Why an assertion was refused; for the audit record only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,6 +168,8 @@ pub struct Delegation {
     pub service_role: String,
     pub work_ref: String,
     pub sandbox_database: Option<String>,
+    /// The scheduler's stream trigger check: only `SHOW STREAMS` runs.
+    pub stream_trigger_check: bool,
 }
 
 /// A verified assertion: the identity a session opens with. For a task
@@ -385,6 +392,7 @@ impl AssertionVerifier {
                 service_role: c.role,
                 work_ref: act.work_ref,
                 sandbox_database: act.sandbox_database,
+                stream_trigger_check: act.stream_trigger_check,
             }),
         })
     }
@@ -415,6 +423,7 @@ struct Claims {
 /// The owner, role and work reference extracted from a signed delegation.
 struct Act {
     sandbox_database: Option<String>,
+    stream_trigger_check: bool,
     sub: String,
     role: String,
     work_ref: String,
@@ -430,7 +439,10 @@ impl Act {
                 .map(str::to_owned)
         };
         let work_ref = match m.len() {
-            3 => {
+            3 | 4 => {
+                if m.len() == 4 && text("check")? != STREAM_TRIGGER_CHECK {
+                    return None;
+                }
                 let task = text("task")?;
                 if task.strip_prefix(TASK_WORK).is_none_or(str::is_empty) {
                     return None;
@@ -461,6 +473,7 @@ impl Act {
             _ => return None,
         };
         Some(Act {
+            stream_trigger_check: m.len() == 4,
             sandbox_database: text("sandbox_database"),
             sub: text("sub")?,
             role: text("role")?,

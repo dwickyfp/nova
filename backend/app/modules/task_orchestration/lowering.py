@@ -21,6 +21,7 @@ self-cycle.
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC
 from typing import Any
@@ -59,6 +60,7 @@ async def persist_lowered_task(
     owner_role: str | None = None,
     graph_id: str | None = None,
     route_stream_body: bool = True,
+    bind_streams: Callable[[LoweredTask], Awaitable[str | None]] | None = None,
 ) -> PersistedTask:
     """Write ``task`` and its edges, then validate the merged graph.
 
@@ -76,6 +78,10 @@ async def persist_lowered_task(
     ``database.schema.name`` exists, or when the merged graph would contain a
     cycle, after removing the rows this call created so a rejected statement
     leaves no partial task behind.
+
+    ``bind_streams`` binds the ``WHEN``'s streams instead of the app's stream
+    registry: on the LakeSpace engine, the gateway's streams as the creator
+    (``gateway_ddl``).
     """
     if await task_orchestration_repository.find_task(
         task.name, task.database_name, task.schema_name
@@ -88,7 +94,10 @@ async def persist_lowered_task(
     graph_key = graph_id or await _graph_key_for_task(task)
     if owner_role:
         await _validate_owner_role(task, graph_key, owner_role)
-    when_ast = await _bind_streams(task, created_by, owner_role)
+    when_ast = (
+        await bind_streams(task) if bind_streams is not None
+        else await _bind_streams(task, created_by, owner_role)
+    )
     if route_stream_body:
         # On the LakeSpace engine (``gateway_ddl``) a SQL node runs on the
         # gateway, which advances a stream in the statement's own transaction.

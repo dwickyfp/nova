@@ -319,6 +319,24 @@
       "token": "eyJhbGciOiJFZERTQSIsImtpZCI6InRlc3QtMjAyNi0xMSIsInR5cCI6Imxha2VzcGFjZS1hc3NlcnRpb24rand0In0.eyJhY3QiOnsicm9sZSI6IkFOQUxZU1QiLCJzdWIiOiJhbGljZSIsInRhc2siOiJ0YXNrOiJ9LCJhdWQiOiJsYWtlc3BhY2UtZ2F0ZXdheSIsImV4cCI6MTgwMDAwMDY2MCwiaWF0IjoxODAwMDAwNjAwLCJpc3MiOiJsYWtlc3BhY2UtYXBwIiwianRpIjoiQUFBQUFBQUFBQUFBQUFBQUFBQUFJZyIsImtpbmQiOiJzZXJ2aWNlIiwicHVycG9zZSI6InRhc2tfd29ya2VyX2ltcGVyc29uYXRpb24iLCJyb2xlIjoiVEFTS19ST0xFIiwic2N2IjozLCJzaWQiOiJ0YXNrOnJ1bi03Iiwic3ViIjoidGFza193b3JrZXIifQ.NigA-DjgIkWSvz507Uu-sNyoEPg1lrTTmMMcfUBCrIuIkDA6FaDgHhZhNnxnby-fbah_1vte6F2SZGWUVnTKDQ",
       "expect": "refused",
       "reason": "bad_claims"
+    },
+    {
+      "name": "valid_stream_trigger_check",
+      "token": "eyJhbGciOiJFZERTQSIsImtpZCI6InRlc3QtMjAyNi0xMSIsInR5cCI6Imxha2VzcGFjZS1hc3NlcnRpb24rand0In0.eyJhY3QiOnsiY2hlY2siOiJzdHJlYW1fdHJpZ2dlciIsInJvbGUiOiJBTkFMWVNUIiwic3ViIjoiYWxpY2UiLCJ0YXNrIjoidGFzazo3In0sImF1ZCI6Imxha2VzcGFjZS1nYXRld2F5IiwiZXhwIjoxODAwMDAwNjYwLCJpYXQiOjE4MDAwMDA2MDAsImlzcyI6Imxha2VzcGFjZS1hcHAiLCJqdGkiOiJBQUFBQUFBQUFBQUFBQUFBQUFBQUtRIiwia2luZCI6InNlcnZpY2UiLCJwdXJwb3NlIjoidGFza193b3JrZXJfaW1wZXJzb25hdGlvbiIsInJvbGUiOiJUQVNLX1JPTEUiLCJzY3YiOjMsInNpZCI6InRhc2s6cnVuLTciLCJzdWIiOiJ0YXNrX3dvcmtlciJ9.NARPSMD2Vg0-_2RmjIlsabznpPtN0zEVO2aP-hSROdR82AW8odbOVzimk9Vg7PZMokRdgJ39pwbdLt-MgBY3Aw",
+      "expect": "ok",
+      "reason": null
+    },
+    {
+      "name": "stream_trigger_check_other_value",
+      "token": "eyJhbGciOiJFZERTQSIsImtpZCI6InRlc3QtMjAyNi0xMSIsInR5cCI6Imxha2VzcGFjZS1hc3NlcnRpb24rand0In0.eyJhY3QiOnsiY2hlY2siOiJldmVyeXRoaW5nIiwicm9sZSI6IkFOQUxZU1QiLCJzdWIiOiJhbGljZSIsInRhc2siOiJ0YXNrOjcifSwiYXVkIjoibGFrZXNwYWNlLWdhdGV3YXkiLCJleHAiOjE4MDAwMDA2NjAsImlhdCI6MTgwMDAwMDYwMCwiaXNzIjoibGFrZXNwYWNlLWFwcCIsImp0aSI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBS2ciLCJraW5kIjoic2VydmljZSIsInB1cnBvc2UiOiJ0YXNrX3dvcmtlcl9pbXBlcnNvbmF0aW9uIiwicm9sZSI6IlRBU0tfUk9MRSIsInNjdiI6Mywic2lkIjoidGFzazpydW4tNyIsInN1YiI6InRhc2tfd29ya2VyIn0.XRnfXx_N8YKYnEYB19cMx-6Ikkxim1ta5waS99hIi7ZVGlqXgeS3Ku-94cR_hmnl2cmW-Q7mlHvk3CkEUgmxAQ",
+      "expect": "refused",
+      "reason": "bad_claims"
+    },
+    {
+      "name": "stream_trigger_check_on_autopilot_work",
+      "token": "eyJhbGciOiJFZERTQSIsImtpZCI6InRlc3QtMjAyNi0xMSIsInR5cCI6Imxha2VzcGFjZS1hc3NlcnRpb24rand0In0.eyJhY3QiOnsiY2hlY2siOiJzdHJlYW1fdHJpZ2dlciIsImVucm9sbG1lbnQiOiJzYWxlcyIsInJldmlzaW9uIjoiMiIsInJvbGUiOiJBTkFMWVNUIiwic3ViIjoiYWxpY2UiLCJ3b3JrX3JlZiI6ImF1dG9waWxvdDpqb2ItNyJ9LCJhdWQiOiJsYWtlc3BhY2UtZ2F0ZXdheSIsImV4cCI6MTgwMDAwMDY2MCwiaWF0IjoxODAwMDAwNjAwLCJpc3MiOiJsYWtlc3BhY2UtYXBwIiwianRpIjoiQUFBQUFBQUFBQUFBQUFBQUFBQUFLdyIsImtpbmQiOiJzZXJ2aWNlIiwicHVycG9zZSI6InRhc2tfd29ya2VyX2ltcGVyc29uYXRpb24iLCJyb2xlIjoiVEFTS19ST0xFIiwic2N2IjozLCJzaWQiOiJ0YXNrOnJ1bi03Iiwic3ViIjoidGFza193b3JrZXIifQ.L2Rzzq2vQIuCQ0Mm7-wwU3NgwRdNeqZ3Yi81Um6KytZlyLQlGtiUkd2JmX-7-YzQOJqbim6ItZQwLF3QA6e0Bg",
+      "expect": "refused",
+      "reason": "bad_claims"
     }
   ]
 }

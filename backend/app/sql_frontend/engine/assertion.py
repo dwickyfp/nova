@@ -47,6 +47,9 @@ TASK_WORKER_IMPERSONATION = "task_worker_impersonation"
 TASK_WORKER = "task_worker"
 #: The prefix of the only work reference the gateway accepts in ``act``.
 TASK_WORK = "task:"
+#: ``act.check`` of the scheduler's stream trigger check for a task (W5 R7):
+#: the gateway confines that session to ``SHOW STREAMS``.
+STREAM_TRIGGER_CHECK = "stream_trigger"
 
 Kind = Literal["user", "service"]
 
@@ -185,9 +188,11 @@ def sign_assertion(
             raise AssertionRefused("only the task worker acts as a task's owner")
         if not all(isinstance(value, str) and value for value in act.values()):
             raise AssertionRefused("act requires nonempty strings")
-        if set(act) == {"sub", "role", "task"}:
+        if set(act) - {"check"} == {"sub", "role", "task"}:
             if not act["task"].startswith(TASK_WORK) or act["task"] == TASK_WORK:
                 raise AssertionRefused("act names task work as task:<id>")
+            if act.get("check", STREAM_TRIGGER_CHECK) != STREAM_TRIGGER_CHECK:
+                raise AssertionRefused("act.check names the stream trigger check")
         elif set(act) - {"sandbox_database"} == {
             "sub", "role", "work_ref", "enrollment", "revision",
         }:

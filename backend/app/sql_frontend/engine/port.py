@@ -82,7 +82,13 @@ class ActingAs:
 
     sandbox_database: str | None = None
 
+    #: The scheduler's check of a task's stream condition (W5 R7): on the
+    #: LakeSpace engine the session may only run ``SHOW STREAMS``.
+    stream_trigger_check: bool = False
+
     def __post_init__(self) -> None:
+        if self.stream_trigger_check and self.work_kind != "task":
+            raise ServicePrincipalRefused("A stream trigger check is a task's")
         if (self.work_kind == "autopilot-sandbox") != bool(self.sandbox_database):
             raise ServicePrincipalRefused("Sandbox work requires its enrolled database")
         if self.work_kind in {"autopilot", "autopilot-sandbox"}:

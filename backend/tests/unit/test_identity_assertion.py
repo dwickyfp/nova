@@ -210,6 +210,14 @@ def build_vectors() -> dict:
          "refused", "bad_claims"),
         ("act_work_without_an_id", acting(34, act={**ACT, "task": "task:"}),
          "refused", "bad_claims"),
+        # The scheduler's stream trigger check for a task (W5 R7): the gateway
+        # confines the session to SHOW STREAMS.
+        ("valid_stream_trigger_check",
+         acting(41, act={**ACT, "check": "stream_trigger"}), "ok", None),
+        ("stream_trigger_check_other_value",
+         acting(42, act={**ACT, "check": "everything"}), "refused", "bad_claims"),
+        ("stream_trigger_check_on_autopilot_work",
+         acting(43, act={**autopilot, "check": "stream_trigger"}), "refused", "bad_claims"),
     ]
     public = key.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     return {
@@ -268,8 +276,10 @@ def reference_verify(token: str, vectors: dict, used: set[str]) -> str | None:
     if act is not None:
         if not isinstance(act, dict) or not all(isinstance(v, str) and v for v in act.values()):
             return "bad_claims"
-        if set(act) == {"sub", "role", "task"}:
+        if set(act) - {"check"} == {"sub", "role", "task"}:
             if not act["task"].startswith("task:") or act["task"] == "task:":
+                return "bad_claims"
+            if act.get("check", "stream_trigger") != "stream_trigger":
                 return "bad_claims"
         elif set(act) - {"sandbox_database"} == {
             "sub", "role", "work_ref", "revision", "enrollment",

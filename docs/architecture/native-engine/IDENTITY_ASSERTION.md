@@ -51,7 +51,7 @@ Claims:
 | `scv` | Security context version, an integer ≥ 1 | Bound to the gateway session (see below) |
 | `sid` | The LakeSpace session the identity comes from; for service work, the purpose and run | Opaque to the gateway; recorded in its audit |
 | `purpose` | Service principals only: `task_worker_impersonation`, `stream_writer`, … | One of the gateway's configured purposes |
-| `act` | `task_worker_impersonation` only: the job's owner. Task work uses `{"sub", "role", "task"}` (owner, role and `task:<id>`). Autopilot uses `sub`, `role`, `work_ref`, `enrollment` and `revision` | Present exactly on that purpose; only the `task_worker` service signs it. The owner is an enabled user who holds the role now, and the service's `role` holds `IMPERSONATE` on the owner |
+| `act` | `task_worker_impersonation` only: the job's owner. Task work uses `{"sub", "role", "task"}` (owner, role and `task:<id>`); the scheduler's stream trigger check for a task adds `"check": "stream_trigger"` (W5 R7, below). Autopilot uses `sub`, `role`, `work_ref`, `enrollment` and `revision` | Present exactly on that purpose; only the `task_worker` service signs it. The owner is an enabled user who holds the role now, and the service's `role` holds `IMPERSONATE` on the owner |
 | `iat` | Issued at, seconds | Not in the future, allowing 5 seconds of clock skew |
 | `exp` | Expiry, seconds | At most 60 seconds after `iat` |
 | `jti` | 128 random bits, base64url | Accepted once; the gateway keeps used IDs until they expire |
@@ -167,6 +167,17 @@ reason for each step is in brackets.
    workload pool. Its sign-in and statement audit records name the owner as
    `principal` and `role`, and add `service`, `service_role` and `task`. A
    refusal's record adds `owner` and `task` to `sub`.
+
+   With `act.check` = `stream_trigger` (decided 2026-12-07, W5 R7) the
+   session is the app scheduler's check of a task's stream condition, for a
+   task the app scheduler keeps (a Python task or a task after one). The
+   gateway verifies it as above, then confines the session: `SHOW STREAMS`
+   runs, and every other statement and the catalog listing are refused with
+   `LAKESPACE_PERMISSION_DENIED` ("a task's stream trigger check may only run
+   SHOW STREAMS"). Its audit records name the owner and the task like any
+   task session. `check` with another value, or on Autopilot work, is
+   [`bad_claims`]. The StarRocks engine refuses such a session, because it
+   cannot confine one.
 
 Every failure returns `Unauthenticated` with the same message, "invalid
 identity assertion". The reason (for example `expired`, `replayed`,
