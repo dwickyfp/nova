@@ -17,8 +17,11 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+from app.core import security
+from app.core.config import settings
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.monitoring import gateway as monitoring
 from app.modules.monitoring.service import monitoring_service
@@ -39,6 +42,9 @@ def engine(tmp_path, monkeypatch):
     stack = os.environ.get("LAKESPACE_INSPECT_TEST_CATALOG")
     if not stack:
         pytest.skip("requires the disposable catalog stack's engine database")
+    # The signed-in sessions carry an encrypted session password.
+    monkeypatch.setattr(settings, "FERNET_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr(security, "_fernet", None)
     emp = tmp_path / "emp.parquet"
     pq.write_table(pa.table({"name": ["ana", "bo"]}), emp)
     config = {
