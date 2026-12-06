@@ -112,6 +112,34 @@ current path on StarRocks until the grammar is deleted (W5 step 11).
   `test_gateway_client.py`: the golden file read as typed statements, byte
   spans, errors, refused payloads, and the request sent over Flight.
 
+## Worksheet statements
+
+On an engine whose `analyzes_statements` holds, `QueryService.execute` and
+`execute_statements` (`app/modules/query/native.py`) parse nothing in the app.
+Each statement is analysed with binding on the caller's gateway session; its
+kind and effects decide the destructive confirmation (`confirmation_policy`)
+and a stage-write refusal, and fill the result and the audit. The statement
+then runs on that same session. A script is split by the app's lexical
+splitter (`common/sql_guard.py`), the ACCOUNTADMIN guard runs on each part,
+and every part is analysed without binding before the first one runs, so one
+confirmation covers the script. Binding waits until each part runs.
+
+The app keeps three intercepts, decided 6 December 2026:
+
+- a `user` detail runs through the user store as the caller
+  (`modules/auth/user_ddl.py`), with the Users page's authorization and audit;
+  SQL carries no password;
+- a task the app scheduler owns (a Python body, `AFTER` an app task, or
+  `ALTER`, `DROP` or `EXECUTE TASK` of an app task) goes through the app's
+  statement pipeline;
+- ML training, prediction and forecasting (`CREATE ML_MODEL`, `ML_PREDICT`,
+  `ML_FORECAST`, `ML_MATERIALIZE`), recognised lexically, go through the app's
+  pipeline.
+
+The last two still use the app grammar until the gateway reports ML forms and
+the app creates its tasks from the `task` detail. AI functions run on the
+gateway.
+
 ## Autopilot structural analysis
 
 `AnalyzeAutopilotQuery` accepts one read under the session's active role.

@@ -253,6 +253,15 @@ class LakeSpaceUserRepository:
             (password_hash, must_change_password), expected_revision,
         )
 
+    async def set_must_change_password(
+        self, name: str, required: bool, *, expected_revision: int,
+    ) -> int:
+        """Require, or stop requiring, a password change at the next sign-in."""
+        await self._bound()
+        return await self._change(
+            name, "must_change_password=%s", (required,), expected_revision,
+        )
+
     async def set_locked(self, name: str, locked: bool, *, expected_revision: int) -> int:
         await self._bound()
         return await self._change(name, "locked=%s", (locked,), expected_revision)
