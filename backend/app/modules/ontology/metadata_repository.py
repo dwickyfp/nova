@@ -1,9 +1,7 @@
 """Business ontology revisions in the caller's PostgreSQL transaction.
 
-The prepared replacement for the ``NOVA_SYSTEM`` paths of
-:class:`~app.modules.ontology.repository.RevisionRepository` (ontology kinds
-only), switched in at the all-domain cutover. It keeps that repository's
-model and method shapes:
+It replaced the ``NOVA_SYSTEM`` revision repository (now retired) at the
+all-domain cutover and keeps that repository's model and method shapes:
 
 * every change is a new immutable ``(id, revision)`` row and the newest
   revision of an id is current;

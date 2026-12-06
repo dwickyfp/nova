@@ -8,29 +8,12 @@ metadata uses PostgreSQL; startup never applies these definitions.
 """
 
 
-from asyncmy.errors import ProgrammingError
-
 from app.modules.access_control.security_context import SecurityContext
 
 #: The StarRocks database that holds the legacy system tables. It retires
 #: with StarRocks at the W5 cutover; callers outside this module use the name.
 SYSTEM_DATABASE = "NOVA_SYSTEM"
 
-
-def _admin():
-    """Engine administration for this module (system_metadata)."""
-    from app.sql_frontend.engine import current_engine
-
-    return current_engine().admin("system_metadata")
-
-
-AI_MODEL_COLUMN_MIGRATIONS: tuple[tuple[str, str], ...] = (
-    ("logical_alias", "VARCHAR(128)"),
-    ("revision", "VARCHAR(128)"),
-    ("dimensions", "INT"),
-    ("modality", "VARCHAR(32)"),
-    ("metric", "VARCHAR(32)"),
-)
 
 WORKSPACE_ENTRIES_DDL = """
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_WORKSPACE_ENTRIES (
@@ -230,96 +213,6 @@ DISTRIBUTED BY HASH(assignment_id) BUCKETS 1
 PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
 """,
 )
-
-#: Additive migrations for tables that shipped without a heartbeat column.
-#: ``CREATE TABLE IF NOT EXISTS`` cannot evolve an existing table, and the
-#: heartbeat is what lets a restarted worker tell a live run from an abandoned
-#: one (acceptance criterion 7), so it is added explicitly.
-#:
-#: StarRocks rejects ``ALTER TABLE … ADD COLUMN IF NOT EXISTS`` (verified on
-#: 4.1.1: "No viable statement for input 'ADD COLUMN IF'"), so idempotency is
-#: the caller's job: each entry is ``(table, column, type)`` and the migration
-#: is applied only when ``information_schema.columns`` says it is absent.
-TASK_ORCHESTRATION_COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
-    ("CONFIG_TASKS", "handler", 'VARCHAR(64) DEFAULT "sql"'),
-    ("CONFIG_TASKS", "handler_config", "JSON"),
-    ("CONFIG_TASK_GRAPH_RUNS", "execution_session_id", "VARCHAR(128)"),
-    ("CONFIG_TASK_GRAPH_RUNS", "execution_user", "VARCHAR(128)"),
-    ("CONFIG_TASK_GRAPH_RUNS", "execution_role", "VARCHAR(128)"),
-    ("CONFIG_TASK_RUNS", "heartbeat_at", "DATETIME"),
-    ("CONFIG_TASK_GRAPH_RUNS", "heartbeat_at", "DATETIME"),
-    # LakeSpace's own consecutive-failure counter. The engine auto-pauses a task
-    # after ``max_task_consecutive_fail_count`` consecutive failures but does
-    # not expose the count, so LakeSpace keeps its own to detect the threshold
-    # (NOVA-37 AC #3). Reset to 0 on a successful run.
-    ("CONFIG_TASKS", "consecutive_fail_count", 'INT DEFAULT "0"'),
-    # Tasks are scoped to a database.schema like a stage (CONFIG_STAGES). The
-    # column was added after the table shipped, so an existing install needs the
-    # additive migration; existing rows default to NULL and are treated as the
-    # legacy flat-``name`` scope until re-created.
-    ("CONFIG_TASKS", "schema_name", "VARCHAR(128)"),
-    # NOVA-54 / 9b: distinguishes a normal dependency edge (``after``) from a
-    # ``FINALIZE`` edge. The finalizer must be stored, not dropped: its run
-    # semantics are wired in PR 3b, and losing the flag here would make a
-    # finalizer indistinguishable from an ordinary dependency. Existing rows
-    # default to ``after``, which is the behaviour they already had.
-    ("CONFIG_TASK_EDGES", "edge_kind", "VARCHAR(16) NOT NULL DEFAULT 'after'"),
-    # NOVA-54 / 9b stage 3b: the overlap policy is copied onto the graph run at
-    # enqueue so the worker can honour QUEUE (defer while another run for the
-    # same graph is active) versus ALLOW (proceed concurrently). Existing rows
-    # default to ``skip``, the strictest policy, so nothing starts overlapping
-    # behaviour simply because the column arrived.
-    ("CONFIG_TASK_GRAPH_RUNS", "overlap_policy", "VARCHAR(16) NOT NULL DEFAULT 'skip'"),
-    # Script and Python tasks: what a node run reported (the tail of a Python
-    # task's printed output, a script's statement summary). Never a credential.
-    ("CONFIG_TASK_RUNS", "output", "TEXT"),
-    # Snowflake lifecycle: tasks created by SQL start SUSPENDED and run on a
-    # schedule or stream trigger only after ALTER TASK … RESUME. Existing rows
-    # keep running (STARTED), so no schedule changes behaviour on upgrade.
-    ("CONFIG_TASKS", "lifecycle_state", 'VARCHAR(16) DEFAULT "STARTED"'),
-    # A WHEN over streams, compiled (task_orchestration/stream_when.py).
-    ("CONFIG_TASKS", "when_ast", "STRING"),
-)
-
-
-async def _column_exists(table: str, column: str) -> bool:
-    result = await _admin().execute(
-        "SELECT COLUMN_NAME FROM information_schema.columns "
-        "WHERE TABLE_SCHEMA = 'NOVA_SYSTEM' AND TABLE_NAME = %s "
-        "AND COLUMN_NAME = %s",
-        [table, column],
-    )
-    return bool(result["rows"])
-
-
-async def migrate_task_orchestration_columns() -> None:
-    """Add late-arriving columns to an existing ``CONFIG_TASK*`` table."""
-    for table, column, column_type in TASK_ORCHESTRATION_COLUMN_MIGRATIONS:
-        if await _column_exists(table, column):
-            continue
-        try:
-            await _admin().execute(
-                f"ALTER TABLE NOVA_SYSTEM.{table} ADD COLUMN {column} {column_type}"
-            )
-        except ProgrammingError:
-            # Web, scheduler, and worker initialize concurrently in development.
-            # Another process may add the column after our existence check.
-            if not await _column_exists(table, column):
-                raise
-
-
-async def migrate_ai_model_columns() -> None:
-    """Add embedding metadata to existing AI model registries."""
-    for column, column_type in AI_MODEL_COLUMN_MIGRATIONS:
-        if await _column_exists("CONFIG_AI_MODELS", column):
-            continue
-        try:
-            await _admin().execute(
-                f"ALTER TABLE NOVA_SYSTEM.CONFIG_AI_MODELS ADD COLUMN {column} {column_type}"
-            )
-        except ProgrammingError:
-            if not await _column_exists("CONFIG_AI_MODELS", column):
-                raise
 
 
 async def init_task_orchestration() -> None:
