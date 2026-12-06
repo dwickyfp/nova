@@ -137,12 +137,20 @@ The app keeps four intercepts, decided 6 December 2026:
   engine as the caller (`modules/ml_engine/gateway_models.py`), after the
   gateway's `AuthorizeCreateModel`;
 - the app's own ML syntax (`CREATE ML_MODEL`, `ML_PREDICT`, `ML_FORECAST`,
-  `ML_MATERIALIZE`), recognised lexically, still goes through the app's
-  pipeline.
+  `ML_MATERIALIZE`), recognised lexically, is refused before analysis with
+  `feature_unsupported`, an audit event and a hint to `CREATE MODEL`,
+  `TABLE(PREDICT(...))`, `TABLE(FORECAST(...))` or `CREATE TABLE ... AS`
+  over them.
 
-The app's ML syntax uses the app grammar until the gateway's `FORECAST` and
-`PREDICT` table functions replace it (W5 R11). AI functions run on the
-gateway.
+Predictions and forecasts run on the gateway: `TABLE(PREDICT(...))` and
+`TABLE(FORECAST(...))` ([query.md §2.6](grammar/query.md)) plan the input
+as the caller and ask the app's internal ML API
+(`modules/ml_engine/engine_api.py`) under the caller's user, role, database
+and query ID, as AI functions ask the app's AI API. The query an ML job
+reads (training, batch prediction) is analysed with binding on the caller's
+session and must be exactly one read; an unanswered check refuses, and the
+app grammar parses none of it (`MLEngineService._gateway_read`). The app's ML
+syntax stays on StarRocks until step 11.
 
 ## Autopilot structural analysis
 

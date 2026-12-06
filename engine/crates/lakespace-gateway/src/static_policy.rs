@@ -619,10 +619,22 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         )),
         None => None,
     };
+    // FORECAST and PREDICT are answered by the app's internal ML API.
+    let ml_functions = match &config.ml_functions {
+        Some(c) => Some((
+            Arc::new(crate::ml_functions::AppMlProvider::open(c)?)
+                as Arc<dyn lakespace_sql::plan::ml_functions::MlProvider>,
+            c.limits(),
+        )),
+        None => None,
+    };
     let open: Arc<dyn Fn() -> LakeSpaceSession + Send + Sync> = Arc::new(move || {
         let mut session = LakeSpaceSession::new();
         if let Some((provider, limits)) = &ai_functions {
             session.set_ai_functions(provider.clone(), *limits);
+        }
+        if let Some((provider, limits)) = &ml_functions {
+            session.set_ml_functions(provider.clone(), *limits);
         }
         let ctx = session.context();
         for (name, table) in &tables {

@@ -170,6 +170,10 @@ NSQL-DT-003	v1.x	pass	../lakespace-gateway/tests/it/binary.rs	-
 NSQL-DT-004	v1.x	pass	../lakespace-gateway/tests/it/binary.rs	-
 NSQL-DT-005	v1.x	pass	../lakespace-gateway/tests/it/binary.rs	-
 NSQL-DT-006	v1.x	pass	../lakespace-gateway/tests/it/binary.rs	-
+NSQL-ML-001	v1	pass	tests/it/ml_functions.rs	-
+NSQL-ML-002	v1	pass	tests/it/ml_functions.rs	-
+NSQL-ML-003	v1	pass	tests/it/ml_functions.rs	-
+NSQL-ML-004	v1	pass	tests/it/ml_functions.rs	-
 NSQL-GOV-001	v1	pending	-	C-W2
 NSQL-GOV-002	v1	pending	-	C-W2
 NSQL-GOV-003	v1	pending	-	C-W2

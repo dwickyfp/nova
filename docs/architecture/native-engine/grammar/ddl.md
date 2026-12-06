@@ -338,7 +338,8 @@ it. A Flight SQL or ADBC client is refused with a hint to a worksheet or the
 MySQL connection.
 
 Models are queried with `TABLE(FORECAST(MODEL => m, HORIZON => 14))` and
-semantic views with `SEMANTIC_VIEW(...)` ([query.md](query.md)).
+`TABLE(PREDICT(MODEL => m, INPUT => (query)))` ([query.md §2.6](query.md)),
+and semantic views with `SEMANTIC_VIEW(...)` ([query.md](query.md)).
 
 ## 7. Discovery: SHOW and DESCRIBE `[v1]`
 

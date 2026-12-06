@@ -292,21 +292,25 @@ async def test_a_model_the_app_cannot_train_is_a_failed_result(
     assert session.executed == []
 
 
-async def test_ml_statements_still_go_to_the_app(monkeypatch, audits) -> None:
+async def test_the_apps_ml_syntax_is_refused_with_the_lakespace_forms(
+    monkeypatch, audits,
+) -> None:
     assert native.is_ml_statement("SELECT ML_PREDICT('m', a) FROM t")
     assert native.is_ml_statement("  create ml_model m TYPE = REGRESSION AS SELECT 1")
     assert not native.is_ml_statement("SELECT 'ML_PREDICT(' AS x -- ML_FORECAST(\n")
+    assert not native.is_ml_statement("SELECT * FROM TABLE(PREDICT(MODEL => m, INPUT => (t)))")
     session = _Session({})
     service, _ = _service(monkeypatch, session)
-    sent = []
 
     async def planned(**kwargs):
-        sent.append(kwargs["sql"])
-        return QueryResult()
+        raise AssertionError("the app statement pipeline is not used")
 
     monkeypatch.setattr(service, "_execute_planned", planned)
-    await _run(service, "SELECT ML_PREDICT('m', a) FROM t")
-    assert sent and session.analyzed == []
+    result = await _run(service, "SELECT ML_PREDICT('m', a) FROM t")
+    assert result.error_code == "feature_unsupported"
+    assert "TABLE(PREDICT(MODEL => name, INPUT => (query)))" in result.error
+    assert "CREATE MODEL name TYPE" in result.error
+    assert session.analyzed == [] and session.executed == []
 
 
 async def test_a_script_is_checked_whole_then_runs_on_one_session(

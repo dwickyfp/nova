@@ -259,6 +259,15 @@ configured without write credentials.
 | NSQL-DT-005 | v1.x | Incremental and full refresh give identical rows |
 | NSQL-DT-006 | v1.x | `ALTER DYNAMIC TABLE ... REFRESH`, `SUSPEND` and `RESUME` |
 
+## ML: model functions (query.md §2.6)
+
+| ID | Phase | Case |
+|---|---|---|
+| NSQL-ML-001 | v1 | `TABLE(FORECAST(...))` returns the model's forecast rows, asked as the caller in the current database |
+| NSQL-ML-002 | v1 | `TABLE(PREDICT(...))` returns the input rows with `prediction`, sending only the rows the input returns, in batches |
+| NSQL-ML-003 | v1 | `PREDICT` past the statement's row limit fails with `LAKESPACE_RESOURCE_EXHAUSTED` |
+| NSQL-ML-004 | v1 | Without the ML service both forms fail with `LAKESPACE_FEATURE_UNSUPPORTED`; a malformed call is a syntax error and nothing runs |
+
 ## GOV and POL: grants and policies
 
 | ID | Phase | Case |
