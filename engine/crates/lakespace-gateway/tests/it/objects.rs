@@ -48,6 +48,7 @@ use lakespace_gateway::objects::{
     ObjectName, StreamMode,
 };
 use lakespace_sql::error::ErrorCode;
+use lakespace_sql::plan::tasks::ManualRun;
 use lakespace_testkit::catalog_stack::CatalogStack;
 
 const UP: &str = concat!(
@@ -60,8 +61,10 @@ const UP: &str = concat!(
     include_str!("../../migrations/0020_task_graphs.sql"),
     include_str!("../../migrations/0021_dynamic_refresh.sql"),
     include_str!("../../migrations/0022_dynamic_refresh_mode.sql"),
+    include_str!("../../migrations/0031_manual_task_runs.sql"),
 );
 const DOWN: &str = concat!(
+    include_str!("../../migrations/down/0031_manual_task_runs.sql"),
     include_str!("../../migrations/down/0022_dynamic_refresh_mode.sql"),
     include_str!("../../migrations/down/0021_dynamic_refresh.sql"),
     include_str!("../../migrations/down/0020_task_graphs.sql"),
@@ -123,6 +126,16 @@ pub(crate) async fn app(stack: &CatalogStack, schema: &str) -> ObjectCatalog {
     ObjectCatalog::connect_to(&stack.engine_db_config(), schema)
         .await
         .expect("the engine database refused its application login")
+}
+
+/// A manual request that runs as the task's run-as user, as
+/// `ALTER PIPE ... REFRESH` asks.
+fn queued_by(user: &str) -> ManualRun {
+    ManualRun {
+        user: user.into(),
+        role: "operations".into(),
+        as_requester: false,
+    }
 }
 
 fn name(n: &str) -> ObjectName {
@@ -1267,7 +1280,7 @@ async fn task_occurrences_are_fenced_and_never_replay_an_expired_run() {
             .unwrap()
         );
         transaction.rollback().await.unwrap();
-        let manual = second.execute_task(&task, "operator").await.unwrap();
+        let manual = second.execute_task(&task, &queued_by("operator")).await.unwrap();
         assert!(
             second
                 .claim_task("lake", "two", 30)
@@ -1336,9 +1349,9 @@ async fn task_occurrences_are_fenced_and_never_replay_an_expired_run() {
                 .await
                 .unwrap();
             let current = first.get(&new.name).await.unwrap().unwrap();
-            first.execute_task(&current, "operator").await.unwrap();
+            first.execute_task(&current, &queued_by("operator")).await.unwrap();
             let active = first.claim_task("lake", "one", 30).await.unwrap().unwrap();
-            let another = second.execute_task(&current, "operator").await.unwrap();
+            let another = second.execute_task(&current, &queued_by("operator")).await.unwrap();
             let next = second.claim_task("lake", "two", 30).await.unwrap();
             if overlap == Overlap::Skip {
                 assert!(next.is_none());
@@ -1369,7 +1382,7 @@ async fn task_occurrences_are_fenced_and_never_replay_an_expired_run() {
             );
         }
         let task = first.get(&new.name).await.unwrap().unwrap();
-        first.execute_task(&task, "operator").await.unwrap();
+        first.execute_task(&task, &queued_by("operator")).await.unwrap();
         first.drop_task(&task).await.unwrap();
         assert!(
             first
@@ -1688,7 +1701,10 @@ async fn a_pipes_owner_and_run_as_user_change_its_run_identity() {
             comment: None,
         }));
         let object = c.create(&new).await.unwrap();
-        let queued = c.execute_task(&object, "operator").await.unwrap();
+        let queued = c
+            .execute_task(&object, &queued_by("operator"))
+            .await
+            .unwrap();
 
         let current = c.get(&new.name).await.unwrap().unwrap();
         c.alter_task(&current, &TaskChange::Owner("analyst".into()))
@@ -1733,11 +1749,158 @@ async fn a_pipes_owner_and_run_as_user_change_its_run_identity() {
             .get(0);
         assert_eq!(state, "cancelled");
         // A load queued now runs as bob under analyst.
-        c.execute_task(&c.get(&new.name).await.unwrap().unwrap(), "bob")
+        c.execute_task(&c.get(&new.name).await.unwrap().unwrap(), &queued_by("bob"))
             .await
             .unwrap();
         let run = c.claim_task("lake", "w", 30).await.unwrap().unwrap();
         assert_eq!((run.owner.as_str(), run.role.as_str()), ("bob", "analyst"));
+    })
+    .await;
+}
+
+/// `EXECUTE TASK` runs as the requester under the requester's active role,
+/// for the root and every member of the graph run it starts, and records
+/// the requester's role and the owner role. Scheduled runs keep the task's
+/// run-as user. `RESUME AFTER` an instant that has passed makes exactly one
+/// occurrence due, which `last_scheduled_at` then reports.
+#[tokio::test]
+#[ignore = "needs catalog-stack PostgreSQL"]
+async fn manual_runs_are_the_requesters_and_resume_after_coalesces() {
+    use lakespace_gateway::objects::tasks::RunOutcome;
+    use lakespace_sql::plan::schedule::Schedule;
+    use lakespace_sql::plan::tasks::{NewTask, Overlap, TaskChange, TaskKind};
+    use std::time::{Duration, SystemTime};
+
+    with_schema(|stack, schema| async move {
+        let c = app(&stack, &schema).await;
+        let admin = owner(&stack).await;
+        let task = |n: &str, after: Vec<String>, schedule: Option<Schedule>| {
+            let mut new = table(n);
+            new.kind = NewKind::Task(Box::new(NewTask {
+                kind: TaskKind::Task,
+                owner_principal: "scheduler".into(),
+                service_purpose: None,
+                after,
+                finalizer_of: None,
+                run_role: "builder".into(),
+                body: vec!["SELECT 1".into()],
+                bindings: Default::default(),
+                schedule,
+                when_streams: vec![],
+                when_connectives: vec![],
+                overlap: Overlap::Allow,
+                retries: 0,
+                timeout: None,
+                comment: None,
+            }));
+            new
+        };
+        let hourly = Schedule::every(Duration::from_secs(3600)).unwrap();
+        let root = c
+            .create(&task("root", vec![], Some(hourly)))
+            .await
+            .unwrap();
+        c.create(&task("child", vec![root.id.clone()], None))
+            .await
+            .unwrap();
+
+        let request = ManualRun {
+            user: "carol".into(),
+            role: "analyst".into(),
+            as_requester: true,
+        };
+        let queued = c.execute_task(&root, &request).await.unwrap();
+        let first = c.claim_task("lake", "w", 30).await.unwrap().unwrap();
+        assert_eq!(first.id, queued);
+        assert_eq!(
+            (first.owner.as_str(), first.role.as_str()),
+            ("carol", "analyst")
+        );
+        assert_eq!(first.manual_root.as_deref(), Some(root.id.as_str()));
+        let row = admin
+            .query_one(
+                &format!("SELECT requested_by, requested_role, task_owner_role FROM {schema}.engine_task_runs WHERE run_id=$1::text::uuid"),
+                &[&queued],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                row.get::<_, Option<String>>(0),
+                row.get::<_, Option<String>>(1),
+                row.get::<_, Option<String>>(2)
+            ),
+            (
+                Some("carol".into()),
+                Some("analyst".into()),
+                Some("builder".into())
+            )
+        );
+        assert!(
+            c.finish_task(&first, RunOutcome::Succeeded)
+                .await
+                .unwrap()
+        );
+        let member = c.claim_task("lake", "w", 30).await.unwrap().unwrap();
+        assert_ne!(member.task_id, root.id);
+        assert_eq!(
+            (member.owner.as_str(), member.role.as_str()),
+            ("carol", "analyst")
+        );
+        assert_eq!(member.manual_root.as_deref(), Some(root.id.as_str()));
+        assert!(
+            c.finish_task(&member, RunOutcome::Succeeded)
+                .await
+                .unwrap()
+        );
+
+        // RESUME AFTER an instant three hours back: one occurrence is due at
+        // once (the first hour after it), then the schedule moves to the
+        // future. Not the three missed hours.
+        let watermark = SystemTime::now() - Duration::from_secs(3 * 3600);
+        let current = c.get(&root.name).await.unwrap().unwrap();
+        c.alter_task(&current, &TaskChange::ResumeAfter(watermark))
+            .await
+            .unwrap();
+        assert_eq!(c.schedule_tasks("lake").await.unwrap(), 1);
+        assert_eq!(c.schedule_tasks("lake").await.unwrap(), 0);
+        let scheduled = c.claim_task("lake", "w", 30).await.unwrap().unwrap();
+        assert_eq!(
+            (scheduled.owner.as_str(), scheduled.role.as_str()),
+            ("scheduler", "builder")
+        );
+        assert!(scheduled.manual_root.is_none());
+        let status = c
+            .task_status("lake", Some(&root.name), TaskKind::Task)
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        let due = status.last_scheduled_at.unwrap();
+        let expected = watermark + Duration::from_secs(3600);
+        let gap = due
+            .duration_since(expected)
+            .unwrap_or_else(|e| e.duration());
+        assert!(gap < Duration::from_millis(1), "{due:?} vs {expected:?}");
+        assert!(status.next_run_at.unwrap() > SystemTime::now());
+
+        // A started task refuses a watermark, and so does a future instant.
+        let current = c.get(&root.name).await.unwrap().unwrap();
+        let e = c
+            .alter_task(&current, &TaskChange::ResumeAfter(watermark))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidProperty, "{e}");
+        c.alter_task(&current, &TaskChange::Suspend).await.unwrap();
+        let current = c.get(&root.name).await.unwrap().unwrap();
+        let e = c
+            .alter_task(
+                &current,
+                &TaskChange::ResumeAfter(SystemTime::now() + Duration::from_secs(600)),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidProperty, "{e}");
     })
     .await;
 }

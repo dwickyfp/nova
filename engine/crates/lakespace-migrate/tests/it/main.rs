@@ -9,5 +9,6 @@ mod load;
 mod mapping;
 mod rehearsal;
 mod support;
+mod tasks;
 mod verify;
 mod views;

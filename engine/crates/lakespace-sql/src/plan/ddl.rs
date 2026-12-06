@@ -411,9 +411,14 @@ pub trait TableDdl: Debug + Send + Sync {
         Err(unsupported("DROP TASK"))
     }
 
-    /// Records one run of `task` due now; returns its ID.
-    async fn execute_task(&self, task: &TableReference, id: &str, actor: &str) -> Result<String> {
-        let _ = (task, id, actor);
+    /// Records one run of `task` due now, as `request` says; returns its ID.
+    async fn execute_task(
+        &self,
+        task: &TableReference,
+        id: &str,
+        request: &super::tasks::ManualRun,
+    ) -> Result<String> {
+        let _ = (task, id, request);
         Err(unsupported("EXECUTE TASK"))
     }
 }

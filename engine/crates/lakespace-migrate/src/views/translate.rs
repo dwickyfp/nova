@@ -27,8 +27,8 @@ use std::ops::ControlFlow;
 
 use lakespace_sql::validate::{ValidationContext, validate};
 use sqlparser::ast::{
-    BinaryOperator, Expr, Ident, ObjectName, ObjectNamePart, Query, Visit, Visitor,
-    visit_expressions, visit_expressions_mut, visit_relations_mut,
+    BinaryOperator, Expr, Ident, ObjectName, ObjectNamePart, Query, Statement, Visit, VisitMut,
+    Visitor, visit_expressions, visit_expressions_mut, visit_relations_mut,
 };
 use sqlparser::dialect::MySqlDialect;
 use sqlparser::keywords::ALL_KEYWORDS;
@@ -623,9 +623,14 @@ struct Rewrite {
     tables: BTreeMap<(String, String), TargetName>,
 }
 
-fn rewrite(query: &mut Query, own_db: &str, target: &TargetName, names: &Names) -> Rewrite {
+fn rewrite<T: Visit + VisitMut>(
+    query: &mut T,
+    own_db: &str,
+    target: &TargetName,
+    names: &Names,
+) -> Rewrite {
     let mut ctes = CteNames::default();
-    let _ = query.visit(&mut ctes);
+    let _ = Visit::visit(query, &mut ctes);
     let mut rw = Rewrite::default();
     let _ = visit_relations_mut(query, |name: &mut ObjectName| {
         let Some(p) = parts(name) else {
@@ -969,4 +974,70 @@ pub fn check(sql: &str) -> Result<(), String> {
         [one] => validate(one, &ValidationContext::default()).map_err(|e| e.to_string()),
         _ => Err("the translation is not one statement".into()),
     }
+}
+
+/// Translates one statement of a migrated task's body (W5 R7): a query,
+/// `INSERT`, `UPDATE` or `DELETE` in StarRocks SQL run in database
+/// `own_db`, for the task `target`. Names, functions and operators are
+/// rewritten as in a view, by the same rules; anything else is a manual
+/// item. Returns the LakeSpace statement, or every manual item found.
+pub fn translate_statement(
+    text: &str,
+    own_db: &str,
+    target: &TargetName,
+    names: &Names,
+) -> Result<String, Vec<Finding>> {
+    let text = text.trim().trim_end_matches(';').trim();
+    let parsed = Parser::new(&MySqlDialect {})
+        .try_with_sql(text)
+        .and_then(|mut p| p.parse_statements());
+    let mut statement = match parsed {
+        Ok(mut v) if v.len() == 1 => v.remove(0),
+        Ok(_) => {
+            return Err(vec![manual(
+                "statement",
+                "a task body element must hold one statement",
+            )]);
+        }
+        Err(e) => {
+            return Err(vec![manual(
+                "unreadable_statement",
+                format!("the statement cannot be read: {e}"),
+            )]);
+        }
+    };
+    match &statement {
+        Statement::Query(_)
+        | Statement::Insert(_)
+        | Statement::Update(_)
+        | Statement::Delete(_) => {}
+        other => {
+            let kind = other.to_string();
+            let word = kind
+                .split_whitespace()
+                .next()
+                .unwrap_or("this")
+                .to_uppercase();
+            return Err(vec![manual(
+                "statement",
+                format!("{word} is not a statement a migrated task runs; recreate it by hand"),
+            )]);
+        }
+    }
+    if let Statement::Insert(i) = &statement
+        && i.overwrite
+    {
+        return Err(vec![manual(
+            "insert_overwrite",
+            "INSERT OVERWRITE replaces StarRocks partitions; decide the LakeSpace statement by hand",
+        )]);
+    }
+    let rw = rewrite(&mut statement, own_db, target, names);
+    if !rw.manual.is_empty() {
+        return Err(rw.manual);
+    }
+    let sql =
+        requote(&statement.to_string()).map_err(|e| vec![manual("unreadable_statement", e)])?;
+    check(&sql).map_err(|e| vec![manual("sql_refused", e)])?;
+    Ok(sql)
 }

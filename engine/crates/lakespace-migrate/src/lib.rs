@@ -23,5 +23,6 @@ pub mod export;
 pub mod load;
 pub mod mapping;
 pub mod target;
+pub mod tasks;
 pub mod verify;
 pub mod views;

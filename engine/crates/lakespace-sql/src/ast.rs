@@ -620,6 +620,9 @@ pub enum AlterAction {
     UnsetTags(Vec<ObjectName>),
     Table(TableAction),
     Resume,
+    /// `ALTER TASK t RESUME AFTER '<instant>'`: the first scheduled run is
+    /// the first schedule time strictly after the instant (W5 R7).
+    ResumeAfter(String),
     Suspend,
     Refresh(Option<Ident>),
     AddAfter(Vec<ObjectName>),
@@ -1078,6 +1081,7 @@ impl fmt::Display for AlterAction {
             AlterAction::UnsetTags(tags) => write!(f, "UNSET TAGS ({})", comma(tags)),
             AlterAction::Table(a) => write!(f, "{a}"),
             AlterAction::Resume => f.write_str("RESUME"),
+            AlterAction::ResumeAfter(t) => write!(f, "RESUME AFTER {}", quote_string(t)),
             AlterAction::Suspend => f.write_str("SUSPEND"),
             AlterAction::Refresh(None) => f.write_str("REFRESH"),
             AlterAction::Refresh(Some(s)) => write!(f, "REFRESH SCHEMA {s}"),
