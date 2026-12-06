@@ -311,6 +311,17 @@ def test_user_ddl_and_task_definitions_read_from_the_detail() -> None:
         name="etl.public.score", language="python", body=("print(1)",),
         after=("etl.public.load",), when=None, properties={"LANGUAGE": "PYTHON"},
     )
+    from app.sql_frontend.engine.analysis import TaskAlteration
+
+    (altered,) = parse_analysis(_with_detail({"task_alter": {
+        "action": "set", "name": "etl.public.score", "if_exists": False,
+        "properties": {"SCHEDULE": {"every": "5 MINUTES"}}, "unset": [], "after": [],
+        "resume_after": None,
+    }})).statements
+    assert altered.task_alter == TaskAlteration(
+        action="set", name="etl.public.score",
+        properties={"SCHEDULE": {"every": "5 MINUTES"}},
+    )
 
 
 @pytest.mark.parametrize(
@@ -320,6 +331,7 @@ def test_user_ddl_and_task_definitions_read_from_the_detail() -> None:
         {"task": {"name": "t", "language": "java", "body": [], "after": [], "properties": {},
                   "or_replace": False, "if_not_exists": False}},
         {"model": {}},
+        {"task_alter": {"action": "set", "name": "t", "properties": [], "if_exists": False}},
         "user",
     ],
 )

@@ -56,7 +56,7 @@ Each statement has these fields:
 | `target` | Index in `objects` of what the statement writes, creates, alters or drops, for lineage. `null` for a query |
 | `parameters` | `positional` is the number of `?` placeholders, or the highest `$n`. `named` lists the `IDENTIFIER(:name)` names |
 | `columns` | Only with `bind: true`, and only for a query: `{name, type, nullable}` with the LakeSpace type name, from the session's catalog and its active role's policies |
-| `detail` | Only for statements the app still applies itself on LakeSpace (W5 R11). `user` for `CREATE`, `ALTER` and `DROP USER`: `action` (`create`, `set`, `unset`, `reset_password`, `rename`, `drop`, `other`), `name`, `properties` (upper-case keys, booleans and strings as JSON and anything else as written), `unset`, `if_exists`, `if_not_exists`, `or_replace` and `rename_to`. The app applies these through its user store. `task` for `CREATE TASK`: `name`, `language` (`sql` or `python`), `body` (the SQL statements as the engine prints them, or the Python code), `after`, `when` (`streams` and `connectives`), `properties`, `or_replace` and `if_not_exists`. The app scheduler keeps Python bodies and mixed graphs. Nothing in it is bound |
+| `detail` | Only for statements the app still applies itself on LakeSpace (W5 R11). `user` for `CREATE`, `ALTER` and `DROP USER`: `action` (`create`, `set`, `unset`, `reset_password`, `rename`, `drop`, `other`), `name`, `properties` (upper-case keys, booleans and strings as JSON and anything else as written), `unset`, `if_exists`, `if_not_exists`, `or_replace` and `rename_to`. The app applies these through its user store. `task` for `CREATE TASK`: `name`, `language` (`sql` or `python`), `body` (the SQL statements as the engine prints them, or the Python code), `after`, `when` (`streams` and `connectives`), `properties`, `or_replace` and `if_not_exists`. The app scheduler keeps Python bodies and mixed graphs. `task_alter` for `ALTER TASK`: `action` (`resume`, `suspend`, `set`, `unset`, `add_after`, `remove_after`, `other`), `name`, `if_exists`, `properties`, `unset`, `after` and `resume_after`. In `properties`, a list is a JSON array and `SCHEDULE` is `{"every": "5 MINUTES"}` or `{"cron": ..., "timezone": ...}`. Nothing in it is bound |
 | `error` | `{code, sqlstate, message, position, statement_index, hint}` when the statement fails validation or binding. The other statements are still analysed |
 
 The analysis comes from the parse alone, so it reveals nothing about what
@@ -130,15 +130,15 @@ The app keeps three intercepts, decided 6 December 2026:
   (`modules/auth/user_ddl.py`), with the Users page's authorization and audit;
   SQL carries no password;
 - a task the app scheduler owns (a Python body, `AFTER` an app task, or
-  `ALTER`, `DROP` or `EXECUTE TASK` of an app task) goes through the app's
-  statement pipeline;
+  `ALTER`, `DROP` or `EXECUTE TASK` of an app task) is applied through the
+  scheduler from the `task` and `task_alter` details
+  (`modules/task_orchestration/gateway_ddl.py`), as the caller;
 - ML training, prediction and forecasting (`CREATE ML_MODEL`, `ML_PREDICT`,
   `ML_FORECAST`, `ML_MATERIALIZE`), recognised lexically, go through the app's
   pipeline.
 
-The last two still use the app grammar until the gateway reports ML forms and
-the app creates its tasks from the `task` detail. AI functions run on the
-gateway.
+ML still uses the app grammar until the gateway reports ML forms. AI functions
+run on the gateway.
 
 ## Autopilot structural analysis
 

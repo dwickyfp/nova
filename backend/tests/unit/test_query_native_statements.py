@@ -197,23 +197,32 @@ async def test_user_ddl_goes_to_the_user_store(monkeypatch, audits, no_app_gramm
     assert audits[-1]["event_type"] == "USER"
 
 
-async def test_a_python_task_stays_with_the_app_scheduler(monkeypatch, audits) -> None:
+async def test_a_python_task_goes_to_the_app_scheduler_without_the_app_grammar(
+    monkeypatch, audits, no_app_grammar,
+) -> None:
     sql = "CREATE TASK t LANGUAGE = PYTHON AS $$print(1)$$"
     task = _kind(SELECT, "create task", detail={"task": {
         "name": "t", "or_replace": False, "if_not_exists": False, "after": [], "when": None,
-        "properties": {}, "language": "python", "body": ["print(1)"],
+        "properties": {"LANGUAGE": "PYTHON"}, "language": "python", "body": ["print(1)"],
     }})
     session = _Session({sql: _analysis(task)})
     service, _ = _service(monkeypatch, session)
-    sent = []
+    applied = []
 
-    async def planned(**kwargs):
-        sent.append(kwargs["sql"])
-        return QueryResult(columns=["status"], rows=[["created"]])
+    async def apply(item, *, user, session_id, database, schema):
+        applied.append((item.task.name, user["username"], user["active_role"], database))
+        return "Task etl.default.t saved"
 
-    monkeypatch.setattr(service, "_execute_planned", planned)
+    async def pipeline(**kwargs):
+        raise AssertionError("the app statement pipeline is not used")
+
+    monkeypatch.setattr(
+        "app.modules.task_orchestration.gateway_ddl.apply_task_statement", apply,
+    )
+    monkeypatch.setattr(service, "_execute_planned", pipeline)
     result = await _run(service, sql)
-    assert sent == [sql] and result.rows == [["created"]]
+    assert applied and applied[0][0] == "t"
+    assert result.rows == [["Task etl.default.t saved"]] and result.error is None
     assert session.executed == []
 
 
