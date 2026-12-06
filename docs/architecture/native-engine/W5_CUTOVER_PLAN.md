@@ -186,6 +186,25 @@ caller-bound import that verifies the SQL with their active role. Reconcile
 those imports by model ID and owner. The deferred list must be empty before
 cutover.
 
+### Parser users owned by other phases
+
+R11 ends when `app/sql_dialect` has no caller on the LakeSpace engine. Each
+user below is assigned to the phase that removes it (coordinator decision,
+6 December 2026). Each has an owner lane, a row here, and a criterion that
+closes it.
+
+| Parser user | Where | Phase | Owner | Closed when |
+|---|---|---|---|---|
+| Semantic View structural verification | `agents/semantic/verification.py`, `intelligence/semantic_migration.py` (verified SQL check) | R11 Semantic Views | Lane A (gateway verification API), Lane C (app caller) | Structural checks come from the gateway (`VerifySemanticQuery` or `AnalyzeStatements` on the caller's session), and the LakeSpace path imports nothing from `app/sql_dialect` |
+| Offline legacy semantic-model import | `intelligence/semantic_migration.py` | Before cutover (above) | Lane C | The deferred import list is empty and the caller-bound re-imports are reconciled; the import runs against StarRocks and retires at step 11 |
+| Pipe definitions and their `INSERT` | `pipes/definition.py`, `pipes/sql.py`, `pipes/views.py`, `pipes/storage.py` | R8 | Lane B | Every pipe runs on the gateway on `COPY INTO` with a scheduled task; the app's pipe surface on LakeSpace reads the gateway's definitions and parses none |
+| SQL nodes of the app scheduler's graphs | `task_orchestration/execution.py` (stage check and `SUBMIT TASK`) | R7 task scheduler ownership | Lane C (task impersonation), Lane B | SQL nodes of mixed graphs run on the gateway under the run's caller and role; the app checks no SQL body with its grammar |
+| Stream SQL | `streams/sql.py`, `streams/namespace.py` | R7 | Lane B | Stream DDL and consumption run on the gateway in the statement's transaction; the app's stream SQL serves StarRocks only |
+| ML statements | `common/ml_intercept.py`, `query/dialect/ml_model.py` | R11 ML | Lane A (grammar, analysis, table functions), Lane C (app training and scoring) | On LakeSpace, `CREATE MODEL ... AS query` trains through the app after `AuthorizeCreateModel`, `FORECAST` and the predict form are gateway table functions that call the app as the caller, and the app's ML syntax is refused with a hint. **W5 blocker until it lands** |
+| Ranger policy tokenizer | `integrations/ranger/migration.py` | Step 11 | Lane C | It reads StarRocks Ranger policies for the migration and is deleted with them |
+| AI function UDF bodies | `llm_functions/service.py` (`function_body_matches`) | R9, step 11 | Lane A | It compares StarRocks global UDFs; on LakeSpace the AI functions call the internal API (#597), and the comparison is deleted at step 11 |
+| Autopilot local parsing | `query_autopilot/actions.py` | Step 11 | Lane A | It runs only on StarRocks (`native_structure()`); LakeSpace uses `AnalyzeAutopilotQuery` |
+
 ### Audit follow-up after R11
 
 Record a receipt for each query in the audit log with the IDs of masking and
