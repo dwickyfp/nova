@@ -17,7 +17,7 @@ use arrow::row::{OwnedRow, RowConverter, Rows, SortField};
 
 use super::engine_error;
 use super::merge::MergeApply;
-use super::row_change::{RowAssign, RowMatch};
+use super::row_change::{RowAssign, RowMatch, cast_row_column};
 use crate::error::{ErrorCode, LakeSpaceError, Result};
 
 /// How keys compare.
@@ -177,7 +177,7 @@ impl KeyedRows {
                         )
                     })?;
                 // Keep the reading batch's field types exactly.
-                out[i] = cast(value, field.data_type()).map_err(|e| engine_error(e.into()))?;
+                out[i] = cast_row_column(value, field)?;
             }
             RecordBatch::try_new(schema, out).map_err(|e| engine_error(e.into()))
         })

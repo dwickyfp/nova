@@ -188,7 +188,7 @@ pub fn binding_schema(table: &Table, binding: &TableBinding) -> Result<SchemaRef
         .metadata()
         .schema_by_id(binding.schema_id)
         .ok_or_else(|| DataFusionError::Plan(format!("schema {} is missing", binding.schema_id)))?;
-    let arrow = iceberg::arrow::schema_to_arrow_schema(schema).map_err(ice)?;
+    let arrow = crate::declared::read_schema(schema, table.metadata().properties()).map_err(ice)?;
     if !binding.row_lineage {
         return Ok(Arc::new(arrow));
     }

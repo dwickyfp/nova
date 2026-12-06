@@ -167,6 +167,75 @@ async fn rename_nested(
     .unwrap();
 }
 
+// NSQL-TYPE-001: the scalar columns and a nested SMALLINT list, through
+// CREATE, INSERT, an Iceberg scan and Flight IPC. The same stack test
+// exercises UUID, nanosecond timestamps, STRUCT, MAP and VARIANT below.
+async fn scalar_round_trip(alice: &mut FlightSqlServiceClient<Channel>, table: &str) {
+    let columns = [
+        ("BOOLEAN", "TRUE"),
+        ("SMALLINT", "-32768"),
+        ("INT", "2147483647"),
+        ("BIGINT", "9007199254740993"),
+        ("DECIMAL(24,6)", "'12345678901234567.123456'"),
+        ("REAL", "0.125"),
+        ("DOUBLE", "-123456.125"),
+        ("VARCHAR", "'café'"),
+        ("VARCHAR(3)", "'éèê'"),
+        ("BINARY", "'bytes'"),
+        ("DATE", "'2024-02-29'"),
+        ("TIME", "'19:23:45.123456'"),
+        ("TIMESTAMP", "'2024-02-29 19:23:45.123456'"),
+        ("TIMESTAMPTZ", "'2024-02-29 19:23:45.123456 +00:00'"),
+    ];
+    let definitions = columns
+        .iter()
+        .enumerate()
+        .map(|(i, (ty, _))| format!("c{i} {ty}"))
+        .chain(["items ARRAY(SMALLINT)".to_owned()])
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = columns
+        .iter()
+        .map(|(ty, value)| format!("CAST({value} AS {ty})"))
+        .chain(["ARRAY_CONSTRUCT(CAST(17 AS SMALLINT), CAST(NULL AS SMALLINT))".to_owned()])
+        .collect::<Vec<_>>()
+        .join(", ");
+    query(alice, &format!("CREATE TABLE {table} ({definitions})"))
+        .await
+        .unwrap();
+    let expected = query(alice, &format!("SELECT {source}")).await.unwrap();
+    query(alice, &format!("INSERT INTO {table} SELECT {source}"))
+        .await
+        .unwrap();
+    let info = alice
+        .execute(format!("SELECT * FROM {table}"), None)
+        .await
+        .unwrap();
+    let batches: Vec<RecordBatch> = alice
+        .do_get(info.endpoint[0].ticket.clone().unwrap())
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+    assert_eq!(rows(&batches), expected);
+    let schema = batches[0].schema();
+    let types = schema
+        .fields()
+        .iter()
+        .map(|f| lakespace_sql::plan::types::type_name(f))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        types,
+        columns
+            .iter()
+            .map(|(ty, _)| *ty)
+            .chain(["ARRAY(SMALLINT)"])
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(schema.field(1).data_type(), &DataType::Int16);
+}
+
 /// Types on Iceberg v3 tables through Flight SQL:
 ///
 /// - NSQL-TYPE-006: `TIMESTAMP(9)` and `TIMESTAMPTZ(9)` are stored as
@@ -206,11 +275,11 @@ async fn types_keep_their_values_and_writes_refuse_what_the_type_refuses() {
     let suffix = uuid::Uuid::now_v7().simple();
     let db = format!("types_{suffix}");
     let schema = format!("{db}.{WRITE_NS}");
-    let [times, nested, maps, copy, variants] =
-        ["times", "nested", "maps", "copy", "variants"].map(|t| format!("{t}_{suffix}"));
+    let [times, nested, maps, copy, variants, scalars] =
+        ["times", "nested", "maps", "copy", "variants", "scalars"].map(|t| format!("{t}_{suffix}"));
     let full = |t: &str| format!("{schema}.{t}");
     let ident = |t: &str| TableIdent::new(ns.clone(), t.to_string());
-    let tables: Vec<String> = [&times, &nested, &maps, &copy, &variants]
+    let tables: Vec<String> = [&times, &nested, &maps, &copy, &variants, &scalars]
         .map(|t| full(t))
         .to_vec();
     let dir = dir();
@@ -230,6 +299,8 @@ async fn types_keep_their_values_and_writes_refuse_what_the_type_refuses() {
     let (_gateway, address) = start(&path);
     let mut alice = client(&address).await;
     alice.handshake("alice", "pw").await.unwrap();
+
+    scalar_round_trip(&mut alice, &full(&scalars)).await;
 
     // NSQL-TYPE-006 and NSQL-TYPE-013.
     let t = full(&times);
@@ -353,6 +424,37 @@ async fn types_keep_their_values_and_writes_refuse_what_the_type_refuses() {
     )
     .await
     .unwrap();
+    let info = alice
+        .execute(format!("SELECT m FROM {m2}"), None)
+        .await
+        .unwrap();
+    let batches: Vec<RecordBatch> = alice
+        .do_get(info.endpoint[0].ticket.clone().unwrap())
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+    let map = batches[0]
+        .column(0)
+        .as_any()
+        .downcast_ref::<MapArray>()
+        .unwrap();
+    let options = FormatOptions::default();
+    let keys = ArrayFormatter::try_new(map.keys().as_ref(), &options).unwrap();
+    assert_eq!(
+        [keys.value(0).to_string(), keys.value(1).to_string()],
+        ["a", "b"]
+    );
+    assert_eq!(
+        map.values()
+            .as_any()
+            .downcast_ref::<Int32Array>()
+            .unwrap()
+            .values()
+            .as_ref(),
+        &[1, 1]
+    );
     let (code, message) = refused(&mut alice, &format!("INSERT INTO {m2} SELECT * FROM {m}")).await;
     assert_eq!(code, ErrorCode::ConstraintViolation, "{message}");
     assert!(
@@ -501,6 +603,16 @@ async fn declared_types_refuse_values_beyond_them() {
         declared(catalog.as_ref(), &ident).await.as_deref(),
         Some(r#"{"2":"SMALLINT","3":"VARCHAR(3)"}"#)
     );
+    assert_eq!(
+        query(&mut alice, &format!("DESCRIBE TABLE {t}"))
+            .await
+            .unwrap(),
+        [
+            "id|BIGINT|false|NULL",
+            "n|SMALLINT|true|NULL",
+            "s|VARCHAR(3)|true|NULL"
+        ]
+    );
     // The limits fit; `s` counts characters, not bytes.
     query(
         &mut alice,
@@ -549,6 +661,28 @@ async fn declared_types_refuse_values_beyond_them() {
     }
     assert_eq!(query(&mut alice, &all).await.unwrap(), before);
 
+    query(&mut alice, "BEGIN").await.unwrap();
+    query(
+        &mut alice,
+        &format!("UPDATE {t} SET n = n + 1 WHERE id = 1"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        query(&mut alice, &format!("SELECT n FROM {t} WHERE id = 1"))
+            .await
+            .unwrap(),
+        ["-32767"]
+    );
+    let (code, _) = refused(
+        &mut alice,
+        &format!("UPDATE {t} SET n = n + 1 WHERE id = 2"),
+    )
+    .await;
+    assert_eq!(code, ErrorCode::NumericOutOfRange);
+    query(&mut alice, "ROLLBACK").await.unwrap();
+    assert_eq!(query(&mut alice, &all).await.unwrap(), before);
+
     // The declaration follows the field ID through a rename.
     query(
         &mut alice,
@@ -580,6 +714,16 @@ async fn declared_types_refuse_values_beyond_them() {
     .await;
     assert_eq!(code, ErrorCode::ValueTooLong, "{message}");
     assert!(message.contains("column code"), "{message}");
+    query(
+        &mut alice,
+        &format!("ALTER TABLE {t} ALTER COLUMN n SET DATA TYPE SMALLINT"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        declared(catalog.as_ref(), &ident).await.as_deref(),
+        Some(r#"{"2":"SMALLINT","3":"VARCHAR(3)","4":"VARCHAR(2)"}"#)
+    );
     // SET DATA TYPE INT widens n: its declaration goes, the field stays.
     query(
         &mut alice,
