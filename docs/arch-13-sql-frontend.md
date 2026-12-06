@@ -216,7 +216,7 @@ of a worksheet with remembered state, runs on one held connection instead
   user variables as literals of the value read back with `SELECT @v, typeof(@v)`
   at the end of the run (never the assignment expression). ARRAY, MAP and
   STRUCT values, `SET NAMES` and `SET TRANSACTION` last for the run only.
-- State is stored in Redis (`nova:worksheet_session:<session id>`, one field per
+- State is stored in Redis (`lakespace:worksheet_session:<session id>`, one field per
   worksheet file id), Fernet-encrypted, with the sign-in session TTL, and carries
   principal, active role and security-context version. A mismatch deletes it;
   a role switch and sign-out delete the whole hash. It is applied, after

@@ -79,6 +79,26 @@ names = [
 ]
 
 [[phases]]
+id = "R5c"
+done = true
+scope = "Metrics, dashboards, the run header and Redis keys (scripts/rebrand/r5c-observability.sh): nova_* metrics become lakespace_*, dashboard and alert labels say LakeSpace, X-Nova-Run-ID becomes X-LakeSpace-Run-ID, the in-app drag types become application/x-lakespace-*, and Redis keys move from nova:<area>: to lakespace:<area>:. Sessions, worksheets, data tokens, delegated and job sessions written before the upgrade move on first read and notebook runtime keys by a startup sweep, until R5d. UUID5 seeds, hashed resource keys, nova:// URIs, dashboard UIDs and slugs, the StarRocks UDF's X-Nova-Internal-Token (W5) and Prometheus job names (R5b) stay."
+names = [
+  '\bnova_(?=(?:http_request|sql_quer|dataviz_(?:read|scheduled_export)|engine_admin_uses|llm_function_(?:request|token)|metadata_(?:ready|writes_paused)|migration_worker_|proxy_(?:connections|expected|listener|queries)|query_admission_|report_widget_results|scheduler_|search_|service_(?:up|last_heartbeat)|stream_(?:backlog|capture|consumptions|read_|reads|reducer|retention|source_blocks|sources|stale|tasks_not|trigger)|streams\b|studio_(?:first_useful|workflow_)|worker_(?:active|job|queue|reconciliation)))',
+  '(?<![\w/.-])nova:(?=(?:jobs:wakeup|scheduler:leader|tasks:graph_runs|workers:heartbeats|session:|worksheet_session:|control-plane:|bi:|nb:|task:|artifacts:|harness-experiment:|auto:event:|intelligence:|agent-run:|catalog:(?:refresher|visible)|news:|migration:job-session:|ml:job-session:|monitoring:|routine-load:|stream:source-lock:|viz:presence|workspace-objects:|autopilot:|test:|smoke:|acceptance:))',
+  'X-Nova-Run-ID',
+  '\bx-nova-(?:table|dashboard-widget)\b',
+]
+
+[[phases]]
+id = "R5d"
+done = false
+scope = "Remove the one-release read of Redis keys written under nova: (backend/app/core/legacy_redis_keys.py and its callers) and the notebook key sweep (backend/app/modules/notebooks/runtime/key_sweep.py)."
+names = [
+  '\blegacy_redis_keys\b',
+  '\bsweep_legacy_keys\b',
+]
+
+[[phases]]
 id = "R6e"
 done = true
 scope = "The product name in the prose of the Markdown under docs/architecture (scripts/rebrand/r6e-docs-prose.py): Nova Studio becomes LakeStudio and Nova becomes LakeSpace. Code names such as NovaEngine, NOVA_SYSTEM or nova_meta rename with their own phase."

@@ -57,7 +57,8 @@ to you; missing role or source permissions keep the access check from succeeding
 
 Agent usage groups activity by UTC calendar day, including today. The totals
 and daily chart cover the same selected period. Session traces show your own
-conversations with that agent.
+conversations with that agent. API clients can read the run ID from the
+streaming response header `X-LakeSpace-Run-ID`.
 
 ## Concurrent changes and scheduled reports
 

@@ -169,7 +169,7 @@ async def _stream_run(
     async with client.stream(method, f"{BASE_URL}/{path}", json=body) as response:
         if response.status_code != 200:
             raise RuntimeError(f"{method} {path} returned HTTP {response.status_code}")
-        run_id = response.headers.get("X-Nova-Run-ID")
+        run_id = response.headers.get("X-LakeSpace-Run-ID")
         frames = [frame async for frame in _sse(response) if frame[0] != "ping"]
     return run_id, frames
 
@@ -296,7 +296,7 @@ async def main() -> None:
             ) as response:
                 if response.status_code != 200:
                     raise RuntimeError(f"Auto turn returned HTTP {response.status_code}")
-                root_id = response.headers.get("X-Nova-Run-ID")
+                root_id = response.headers.get("X-LakeSpace-Run-ID")
                 if not root_id:
                     raise AssertionError("Auto did not expose a durable run ID")
             print(f"Auto root run: {root_id}")

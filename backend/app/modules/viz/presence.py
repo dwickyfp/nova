@@ -29,8 +29,8 @@ STALE_SECONDS = 15
 ACCESS_SECONDS = 5
 #: Most people listed per dashboard; the rest are counted.
 MAX_LISTED = 20
-KEY = "nova:viz:presence:{dashboard}"
-ACCESS = "nova:viz:presence-access:{dashboard}:{viewer}:{version}"
+KEY = "lakespace:viz:presence:{dashboard}"
+ACCESS = "lakespace:viz:presence-access:{dashboard}:{viewer}:{version}"
 
 _client: aioredis.Redis | None = None
 

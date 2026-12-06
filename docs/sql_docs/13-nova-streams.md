@@ -239,20 +239,20 @@ when its Streams have data; see [the task manager](../08-task-manager.md#stream-
 
 `404` means missing or not readable (the same answer), `410` stale.
 
-Metrics (Prometheus, no per-stream labels): `nova_stream_capture_commits_total{kind}`,
-`nova_stream_capture_rows_total`, `nova_stream_capture_failures_total{code}`,
-`nova_stream_capture_duration_seconds`, `nova_stream_source_blocks_total{status}`,
-`nova_stream_reads_total{result}`, `nova_stream_read_duration_seconds`,
-`nova_stream_reducer_rows_total{side}`, `nova_stream_consumptions_total{result}`,
+Metrics (Prometheus, no per-stream labels): `lakespace_stream_capture_commits_total{kind}`,
+`lakespace_stream_capture_rows_total`, `lakespace_stream_capture_failures_total{code}`,
+`lakespace_stream_capture_duration_seconds`, `lakespace_stream_source_blocks_total{status}`,
+`lakespace_stream_reads_total{result}`, `lakespace_stream_read_duration_seconds`,
+`lakespace_stream_reducer_rows_total{side}`, `lakespace_stream_consumptions_total{result}`,
 and, refreshed by the scheduler's maintenance pass every
-`STREAM_MAINTENANCE_INTERVAL_SECONDS` (300 s): `nova_streams{status}`,
-`nova_stream_sources{status}`, `nova_stream_backlog_commits_max`,
-`nova_stream_retention_seconds_remaining_min`, `nova_stream_stale_total`.
-Task triggers add `nova_stream_trigger_runs_total`,
-`nova_stream_trigger_errors_total{code}` and `nova_stream_tasks_not_consuming`.
-Alert on any `nova_stream_source_blocks_total` increase, on
-`nova_stream_retention_seconds_remaining_min` below a day, and on
-`nova_stream_tasks_not_consuming` above zero.
+`STREAM_MAINTENANCE_INTERVAL_SECONDS` (300 s): `lakespace_streams{status}`,
+`lakespace_stream_sources{status}`, `lakespace_stream_backlog_commits_max`,
+`lakespace_stream_retention_seconds_remaining_min`, `lakespace_stream_stale_total`.
+Task triggers add `lakespace_stream_trigger_runs_total`,
+`lakespace_stream_trigger_errors_total{code}` and `lakespace_stream_tasks_not_consuming`.
+Alert on any `lakespace_stream_source_blocks_total` increase, on
+`lakespace_stream_retention_seconds_remaining_min` below a day, and on
+`lakespace_stream_tasks_not_consuming` above zero.
 
 ## Deployment
 

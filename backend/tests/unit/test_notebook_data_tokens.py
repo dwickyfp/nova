@@ -50,14 +50,14 @@ async def _mint(session, runtime_id="rt-1") -> data_tokens.DataToken:
 
 
 async def _runtime_live(redis, runtime_id="rt-1"):
-    await redis.hset(f"nova:nb:rt:{runtime_id}", mapping={"status": "READY"})
+    await redis.hset(f"lakespace:nb:rt:{runtime_id}", mapping={"status": "READY"})
 
 
 async def test_notebook_tokens_live_in_their_own_namespace(redis):
     session = await _session()
     issued = await _mint(session)
-    assert await redis.keys("nova:nb:token:*")
-    assert not await redis.keys("nova:bi:token:*")
+    assert await redis.keys("lakespace:nb:token:*")
+    assert not await redis.keys("lakespace:bi:token:*")
     scramble = b"x" * 20
     response = scramble_native_password(issued.token, scramble)
     # Not a task token…

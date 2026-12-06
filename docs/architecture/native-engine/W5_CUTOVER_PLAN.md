@@ -76,6 +76,13 @@ of W5.
 | R16 | VARIANT write path for migrated `JSON` columns | Lane B (NSQL-TYPE-009), then Lane A (`lakespace-migrate` load and verify of VARIANT) | The gateway creates and writes VARIANT columns. `lakespace-migrate` loads and verifies a `JSON` export as VARIANT, with tests, and drops the `variant_write_pending` hold | Built. Owner decision 2026-12-05: `JSON` maps to `VARIANT`. The gateway writes VARIANT (#522); `lakespace-migrate` maps `JSON` exactly (info `json_as_variant`), loads each document as a variant and verifies row count and content digest, refusing a document that does not convert exactly as `inexact_value`. The offline rehearsal moves a `JSON` table end to end. The `variant_write_pending` hold is gone |
 | R17 | Stage credential vendor in production | Owner (deployment), Lane A (gateway) | The owner creates one object storage user for the gateway whose policy allows only the lake root's `_stages/` folder: get, put, delete and multipart upload on `<lake_root>/_stages/*`, and listing with that prefix. Its secret goes in a file with mode 600 next to the deployment file, and the gateway's `stage_vendor` names it with `secret_key: {"file": ...}`. The secret is never written in the configuration or in Git. Smoke: `LIST @stage` as a role with `READ`, and a role without it gets `LAKESPACE_OBJECT_NOT_FOUND` | Gateway side on the stage credential vending PR, tested on the catalog stack (MinIO STS). Production user and secret not created |
 
+At W5, enable `DROP CURRENT GRANTS` on ownership transfer once the live
+gateway reads the privilege store and removal of the previous grants can
+commit with the transfer. Enable database and account-connection ownership
+transfer once these targets have stable catalog identities and their readers
+honor the transferred ownership. Until then both operations fail explicitly.
+
+
 R1–R13, R16 and R17 are independent and run in parallel across lanes. R15 on a copy
 runs last, once R12 gives a target deployment.
 
@@ -164,6 +171,13 @@ caller-bound import that verifies the SQL with their active role. Reconcile
 those imports by model ID and owner. The deferred list must be empty before
 cutover.
 
+### Audit follow-up after R11
+
+Record a receipt for each query in the audit log with the IDs of masking and
+row-filter policies the gateway actually applied and the columns they affected.
+Omit data values. The LakeSpace Audit page can then show **Masked** when the
+receipt confirms masking. Until then, it can classify only records that carry
+an explicit decision.
 
 ## Rehearsals
 
