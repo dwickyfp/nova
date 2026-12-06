@@ -105,11 +105,17 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
             {"name": "task_worker", "kind": "service",
              "purposes": ["task_worker_impersonation"], "roles": ["task_role"]},
         ],
-        "roles": [{"name": "accountadmin", "grants": [{"table": table}], "privileges": [
-            {"privilege": "create", "on": database},
-            {"privilege": "create", "on": schema},
-            {"privilege": "ownership", "on": table},
-        ]}],
+        # Every role a configured user names is configured; what they may
+        # read comes from the store, so analyst and task_role grant nothing here.
+        "roles": [
+            {"name": "accountadmin", "grants": [{"table": table}], "privileges": [
+                {"privilege": "create", "on": database},
+                {"privilege": "create", "on": schema},
+                {"privilege": "ownership", "on": table},
+            ]},
+            {"name": "analyst", "grants": []},
+            {"name": "task_role", "grants": []},
+        ],
     }
     async with AsyncExitStack() as cleanup:
         address = cleanup.enter_context(running_gateway(config, tmp_path, gateway_audit))
