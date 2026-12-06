@@ -85,8 +85,9 @@ if TYPE_CHECKING:
 _T = TypeVar("_T")
 
 #: Statements that answer with rows; everything else is an update.
+#: ``LIST @stage`` answers with the stage's files (grammar/pipelines.md §1).
 _ROW_STATEMENTS = frozenset(
-    {"SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "VALUES", "TABLE", "FROM"}
+    {"SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "VALUES", "TABLE", "FROM", "LIST"}
 )
 #: Rows handed to a row sink per call, as the StarRocks executor does.
 _SINK_BATCH_ROWS = 1000
