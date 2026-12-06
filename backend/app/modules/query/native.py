@@ -19,11 +19,12 @@ The app keeps only what it owns (coordinator decisions, 6 December 2026):
   app's ML engine trains it as the caller after the gateway's
   ``AuthorizeCreateModel`` (``app.modules.ml_engine.gateway_models``).
 
-The app's own ML syntax (``CREATE ML_MODEL``, ``ML_PREDICT``, ``ML_FORECAST``,
-``ML_MATERIALIZE``) still goes through the app's statement pipeline:
-``QueryService`` routes it there before any analysis until the gateway's
-``FORECAST`` and ``PREDICT`` table functions replace it, and
-W5_CUTOVER_PLAN.md records that as open.
+The gateway answers ``TABLE(FORECAST(...))`` and ``TABLE(PREDICT(...))`` itself,
+asking the app's internal ML API as the caller
+(``app.modules.ml_engine.engine_api``). The app's own ML syntax
+(``CREATE ML_MODEL``, ``ML_PREDICT``, ``ML_FORECAST``, ``ML_MATERIALIZE``) is
+refused before any analysis with ``ML_SYNTAX_REFUSED``, which names the
+LakeSpace forms; it stays on StarRocks until step 11.
 Everything else, AI functions included, runs on the gateway.
 """
 
@@ -45,8 +46,8 @@ from app.sql_frontend.analysis.effects import PlanEffects, confirmation_policy
 from app.sql_frontend.engine.analysis import AnalysisError, AnalyzedStatement
 from app.sql_frontend.errors import ConfirmationRequiredError
 
-#: ML statements the app trains and scores itself. A lexical check is enough to
-#: route them: the app's ML pipeline parses and refuses anything malformed.
+#: The app's own ML syntax. On the LakeSpace engine it is refused with
+#: ``ML_SYNTAX_REFUSED``; a lexical check is enough to recognise it.
 _ML = re.compile(
     r"^\s*CREATE\s+ML_MODEL\b|\bML_(?:PREDICT|FORECAST|MATERIALIZE)\s*\(",
     re.IGNORECASE,
@@ -54,8 +55,18 @@ _ML = re.compile(
 _TASK_KINDS = frozenset({"alter task", "drop task", "execute task"})
 
 
+#: Why the app's ML syntax is refused on LakeSpace, with the forms that replace it.
+ML_SYNTAX_REFUSED = (
+    "CREATE ML_MODEL, ML_PREDICT, ML_FORECAST and ML_MATERIALIZE are not LakeSpace SQL. "
+    "Train with CREATE MODEL name TYPE = ... AS query, score rows with "
+    "SELECT * FROM TABLE(PREDICT(MODEL => name, INPUT => (query))) and forecast with "
+    "SELECT * FROM TABLE(FORECAST(MODEL => name, HORIZON => n)); "
+    "CREATE TABLE ... AS SELECT * FROM TABLE(PREDICT(...)) keeps the scores."
+)
+
+
 def is_ml_statement(sql: str) -> bool:
-    """An ML statement the app's ML engine runs (see the module docstring)."""
+    """The app's own ML syntax (see ``ML_SYNTAX_REFUSED``)."""
     from app.common.sql_guard import _blank_string_literals, strip_sql_comments
 
     return bool(_ML.search(_blank_string_literals(strip_sql_comments(sql))))
@@ -128,6 +139,21 @@ async def caller_session(
         username, "", identity=security, database=database,
     ) as session:
         yield session
+
+
+async def refuse_ml_syntax(
+    sql: str, *, username: str, role: str | None, database: str | None,
+    session_id: str | None, file_id: str | None,
+) -> QueryResult:
+    """The refusal of the app's ML syntax on LakeSpace, audited under the caller."""
+    await write_audit_log(
+        event_type="query", user_name=username, action="execute", object_type="sql",
+        object_name=database or "workspace", status="ERROR",
+        sql_text=redact_for_output(sql), rewritten_sql=redact_for_output(sql),
+        error_message=ML_SYNTAX_REFUSED, session_id=session_id, file_id=file_id,
+        database_name=database, active_role=role,
+    )
+    return _failure(sql, ML_SYNTAX_REFUSED, "feature_unsupported")
 
 
 async def run_statement(
@@ -315,7 +341,7 @@ async def script_effects(
     confirmation: tuple[str, str] | None = None
     for statement in statements:
         if is_ml_statement(statement):
-            continue
+            return effects, confirmation, (statement, ML_SYNTAX_REFUSED)
         checked = await session.analyze(statement)
         if checked.error is not None:
             return effects, confirmation, (statement, checked.error)

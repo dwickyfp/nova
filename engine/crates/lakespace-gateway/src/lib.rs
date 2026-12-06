@@ -42,6 +42,7 @@ pub mod inspector;
 mod lineage;
 mod merge_receipt;
 pub mod metrics;
+pub mod ml_functions;
 pub mod objects;
 pub mod ownership;
 pub mod pg_tls;

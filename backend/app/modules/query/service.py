@@ -567,7 +567,12 @@ class QueryService:
                     worker_session=worker_session,
                 )
 
-            if _engine().analyzes_statements and not native.is_ml_statement(normalized_sql):
+            if _engine().analyzes_statements and native.is_ml_statement(normalized_sql):
+                return await native.refuse_ml_syntax(
+                    sql, username=username, role=role, database=database,
+                    session_id=session_id, file_id=file_id,
+                )
+            if _engine().analyzes_statements:
                 # W5 R11: the gateway parses; the app runs only what it owns.
                 async with native.caller_session(
                     username, security, database, connection,
@@ -1218,8 +1223,7 @@ class QueryService:
                         database=database, schema=schema, role=role, max_rows=max_rows,
                         session_id=session_id, confirm_destructive=confirm_destructive,
                         allow_stage_export=allow_stage_export, file_id=file_id,
-                        # ML runs in the app's ML engine, which opens its own sessions.
-                        connection=None if native.is_ml_statement(stmt_sql) else session,
+                        connection=session,
                         **({"row_sink": row_sink} if row_sink is not None else {}),
                         client_transaction=client_transaction,
                     )
