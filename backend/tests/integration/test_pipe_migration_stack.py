@@ -20,6 +20,7 @@ import asyncio
 import base64
 import os
 import time
+from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -82,7 +83,9 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
 
     database = "pipes_" + uuid4().hex[:12]
     schema = f"{database}.public"
-    table, stage, pipe_name = f"{schema}.orders", f"{schema}.landing", "orders_pipe"
+    orders = f"orders_{uuid4().hex[:12]}"
+    app_table = f"{database}.{orders}"
+    table, stage, pipe_name = f"{schema}.{orders}", f"{schema}.landing", "orders_pipe"
     iceberg = catalog_config(stack)
     iceberg["stage_vendor"] = {
         "sts_endpoint": values["LAKESPACE_CATALOG_S3_ENDPOINT"],
@@ -127,7 +130,8 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
                 ]},
             ],
         }
-        with running_gateway(config, tmp_path, tmp_path / "audit.log") as address:
+        async with AsyncExitStack() as cleanup:
+            address = cleanup.enter_context(running_gateway(config, tmp_path, tmp_path / "audit.log"))
             engine = NovaEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY,
                                 system=starrocks.StarRocksEngine())
             monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
@@ -141,7 +145,9 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
             # app's files in it.
             await rows(f"CREATE SCHEMA IF NOT EXISTS {schema}")
             await rows(f"CREATE TABLE {table} (id BIGINT NOT NULL, name VARCHAR)")
+            cleanup.push_async_callback(rows, f"DROP TABLE {table}")
             await rows(f"CREATE STAGE {stage}")
+            cleanup.push_async_callback(rows, f"DROP STAGE {stage}")
 
             async def put(row_id: int, name: str) -> str:
                 """Unload one row to a new file below orders/; its path."""
@@ -160,8 +166,8 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
             # The app loaded both; it saw `changed` at another version.
             app_pipe = {
                 "id": str(uuid4()), "database_name": database, "name": pipe_name,
-                "target_table": f"{database}.orders",
-                "definition": f"INSERT INTO {database}.orders SELECT * FROM @landing/orders/*.json",
+                "target_table": app_table,
+                "definition": f"INSERT INTO {app_table} SELECT * FROM @landing/orders/*.json",
                 "source": {"form": "stage", "stage_name": "landing", "format": "json",
                            "options": [], "stage_label": f"@{database}.raw.landing",
                            "segments": ["orders", "*.json"]},
@@ -180,7 +186,7 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
             file_rows, keyed = await m.files_step([app_pipe], stages, {}, run)
             assert file_rows[0]["status"] == "needs_decision"
             assert file_rows[0]["needs_decision"] == [{"file": changed, "reason": "changed"}]
-            [key] = keyed[f"{database}.orders"]
+            [key] = keyed[app_table]
             described = {r["property"]: r["value"] for r in await rows(f"DESCRIBE STAGE {stage}")}
             assert key == {"stage": described["object_id"], "path": kept,
                            "size": listed[kept]["size"], "etag": listed[kept]["etag"]}
@@ -208,14 +214,14 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
             assert again[0]["status"] == "verified" and again[0]["already_created"] is True
 
             # Held while a loaded file is undecided or the table unverified.
-            held = await m.resume_step([app_pipe], stages, {}, {f"{database}.orders"}, run)
+            held = await m.resume_step([app_pipe], stages, {}, {app_table}, run)
             assert held[0]["status"] == "held"
             assert held[0]["reasons"] == ["1 loaded files need a decision"]
             shown = await rows(f"SHOW PIPES LIKE '{pipe_name}' IN SCHEMA {schema}")
             assert str(shown[0]["state"]).lower() == "suspended"
             decided = {f"{database}.{pipe_name}": {"skip": set(), "force": {changed}}}
             resumed = await m.resume_step([app_pipe], stages, decided,
-                                          {f"{database}.orders"}, run)
+                                          {app_table}, run)
             assert resumed[0]["status"] == "resumed", resumed
 
             # A new file arrives. Each load runs as alice under sales_etl
