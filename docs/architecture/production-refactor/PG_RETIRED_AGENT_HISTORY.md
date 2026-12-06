@@ -58,7 +58,6 @@ records 76 focused passes, followed by 409 PG17/PgBouncer passes without skips.
 The final suite includes 31 historical-store cases and all 45 preceding retained
 store cases, as well as the existing metadata boundary suites.
 
-Final source schema comparison, encrypted exports, timestamp/redaction review,
-resumable import and counts/key-set/digest validation remain open. No historical
-production/development row has been copied by these schema tests, and StarRocks
-remains the live metadata authority.
+The November frozen import validated these archive tables with the other present
+sources before publishing the metadata epoch. The current runtime has no reader
+or writer for the three archives. [Activation record](../../reports/production-refactor/importer-agent-cutover/README.md#active-cutover)
