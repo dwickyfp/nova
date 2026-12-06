@@ -847,6 +847,14 @@ class NovaEngine:
         self._key = key
         self._system = system
 
+    async def serving(self) -> bool:
+        """Whether the gateway answers its ``Ready`` action now, without a session."""
+        try:
+            await asyncio.to_thread(self._client.ready)
+        except GatewayFailure:
+            return False
+        return True
+
     def _open(self, identity: SecurityContext) -> NovaSession:
         from app.core.database import configured_timezone
 
