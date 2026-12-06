@@ -1,8 +1,8 @@
 """Run the real local Ranger security acceptance scenario.
 
 Execute this inside the running ``lakespace-backend`` container. The script speaks
-enough MySQL protocol to attach Nova's ``nova_role`` connection attribute,
-then exercises the same assistant SQL tool used by Nova Studio.
+enough MySQL protocol to attach LakeSpace's ``nova_role`` connection attribute,
+then exercises the same assistant SQL tool used by LakeStudio.
 """
 
 from __future__ import annotations
@@ -334,7 +334,7 @@ def verify_proxy() -> None:
     except MySQLError:
         pass
     else:
-        raise AssertionError("root was accepted by the public Nova proxy")
+        raise AssertionError("root was accepted by the public LakeSpace proxy")
 
 
 def _inherit_pid_one_environment() -> None:

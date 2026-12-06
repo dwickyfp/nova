@@ -1,4 +1,4 @@
-"""A small TPC-H-shaped database for testing join discovery on a schema Nova did not design.
+"""A small TPC-H-shaped database for testing join discovery on a schema LakeSpace did not design.
 
 The eight tables, their keys and their nine single-column foreign keys follow the
 TPC-H specification (``c_custkey``, ``o_custkey``, ``l_suppkey``…). Rows are

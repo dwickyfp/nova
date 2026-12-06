@@ -1,4 +1,4 @@
-"""Schema acceptance through Nova HTTP; inserts one row in the owned source fixture."""
+"""Schema acceptance through LakeSpace HTTP; inserts one row in the owned source fixture."""
 
 from __future__ import annotations
 

@@ -31,7 +31,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "starrocks_compat"))
 
-from unload_live import Nova  # noqa: E402
+from unload_live import LakeSpace  # noqa: E402
 
 from app.core.config import settings  # noqa: E402
 from app.integrations.ranger.client import ranger_client  # noqa: E402
@@ -111,8 +111,8 @@ def main() -> None:
         "result": "FAIL", "cleanup": "NOT_RUN",
     }
     policies: list[str] = []
-    admin = Nova("nova_admin", "information_schema")
-    alice = Nova("alice", DB)
+    admin = LakeSpace("nova_admin", "information_schema")
+    alice = LakeSpace("alice", DB)
     space_id: str | None = None
     dataset = str(uuid.uuid4())
     board = str(uuid.uuid4())

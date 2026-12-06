@@ -5,7 +5,7 @@ event journal plus what the runner attached (dataset previews, thread trace
 steps, a deep-research result). The answer text is kept only as a length:
 nothing here reads prose. Figures come from typed places: table parts (rows
 bound to a ``tool_call_id``), KPI items (``evidence_id`` + ``column``), page
-programs evaluated by :mod:`ui_tree`, bound dataset rows, and Nova's own
+programs evaluated by :mod:`ui_tree`, bound dataset rows, and LakeSpace's own
 numeric claims when the product sends them.
 """
 

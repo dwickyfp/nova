@@ -1,4 +1,4 @@
-"""Collect natural-window workload through Nova and inspect durable detection.
+"""Collect natural-window workload through LakeSpace and inspect durable detection.
 
 This explicit isolated-engine acceptance takes about two hours. It never
 imports historical measurements or changes observation timestamps.

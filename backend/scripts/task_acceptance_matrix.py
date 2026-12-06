@@ -117,7 +117,8 @@ class Matrix:
             )
         )
         self.output.joinpath("samples.sql").write_text(
-            "-- Acceptance fixtures; run CREATE TASK through Nova, not directly in StarRocks.\n"
+            "-- Acceptance fixtures; run CREATE TASK through LakeSpace, "
+            "not directly in StarRocks.\n"
             + "\n\n".join(statement + ";" for statement in self.statements)
             + "\n"
         )

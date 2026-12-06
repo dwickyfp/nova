@@ -19,11 +19,11 @@ their --before rows. Reasons, first match wins:
   docs_error         Syntax the engine rejects, placeholders, objects created twice,
                      reused labels, statements merged in the docs, printed output.
   engine_differs     The pinned 4.1.4 engine rejects what the docs describe (newer or
-                     different behaviour); the same error comes back without Nova.
+                     different behaviour); the same error comes back without LakeSpace.
   timing             An asynchronous job (schema change, rollup, MV) was still running.
   missing_object     An object the docs assume is still missing (no fixture possible:
                      it comes from a load, an external system, or another session).
-  nova_gap           Nova fails, the engine runs it from the same starting state.
+  nova_gap           LakeSpace fails, the engine runs it from the same starting state.
 """
 
 from __future__ import annotations

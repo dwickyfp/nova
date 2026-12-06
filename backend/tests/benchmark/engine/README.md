@@ -6,8 +6,8 @@ This page covers the query-history extractor (S2). The inventory it feeds is
 
 ## Run the query-history extractor
 
-The extractor reads Nova query history from PostgreSQL, read-only, and writes a
-redacted corpus. Run it on the host that runs the Nova backend, from a checkout
+The extractor reads LakeSpace query history from PostgreSQL, read-only, and writes a
+redacted corpus. Run it on the host that runs the LakeSpace backend, from a checkout
 that contains this folder (the main checkout once this change is merged):
 
 ```sh
@@ -18,7 +18,7 @@ uv run python -m tests.benchmark.engine.extract_corpus \
 ```
 
 - `--principal` is the actor recorded on the read transaction. Use an existing
-  Nova user with the `ACCOUNTADMIN` role (change it with `--role`). No password is
+  LakeSpace user with the `ACCOUNTADMIN` role (change it with `--role`). No password is
   needed or used: the actor context is what lets row-level security return
   every user's query events.
 - `--since 2026-06-01` limits the history to events on or after a date.
@@ -95,22 +95,22 @@ After a clean check, share the two files. They go under
 ## Run the harness (S3)
 
 No StarRocks baseline is run: the owner decided on 2026-11-30 that the engine
-change needs no StarRocks tests. The harness is tooling for measuring the Nova
+change needs no StarRocks tests. The harness is tooling for measuring the LakeSpace
 engine later. `EnginePortExecutor` in [`runner.py`](runner.py) runs the same
 cases directly through the Engine Port (`app.sql_frontend.engine`) as one
 caller with one role, for any engine that implements the port.
 
 The command below runs the BI cases in [`cases.py`](cases.py) through the normal
 product path: the user signs in through `/auth/login` and every statement goes
-through `POST /query/execute`, so the Nova SQL frontend, Ranger and audit
-apply. It needs a running Nova backend, StarRocks and Ranger. It never starts,
+through `POST /query/execute`, so the LakeSpace SQL frontend, Ranger and audit
+apply. It needs a running LakeSpace backend, StarRocks and Ranger. It never starts,
 stops or recreates containers. Check `docker compose ls` and `docker ps` first.
 
 Prerequisites:
 
 - The TPC-H lab database exists (`python -m tests.benchmark.tpch_lab.seed`
   prints its SQL; an administrator loads it once).
-- A non-root Nova user whose active role can `SELECT` from it. `root` is
+- A non-root LakeSpace user whose active role can `SELECT` from it. `root` is
   refused.
 
 ```sh

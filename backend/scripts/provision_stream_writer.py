@@ -1,7 +1,7 @@
-"""Provision the Nova Streams writer account (``STREAM_WRITER_USER``).
+"""Provision the LakeSpace Streams writer account (``STREAM_WRITER_USER``).
 
 The writer commits every captured write to a stream source together with its
-change journal, in one engine transaction. Nova grants it each source table
+change journal, in one engine transaction. LakeSpace grants it each source table
 and journal through Ranger when a stream is created; this script creates the
 account and its role only. Run with administrative engine and Ranger
 configuration (the backend's environment):

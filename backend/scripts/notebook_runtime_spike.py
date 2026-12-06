@@ -1,4 +1,4 @@
-"""M0 spike: verify OpenSandbox + the Nova notebook runtime image end to end.
+"""M0 spike: verify OpenSandbox + the LakeSpace notebook runtime image end to end.
 
 Run from backend/ with the local OpenSandbox server up (docker compose service
 ``opensandbox-server``)::

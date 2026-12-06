@@ -9,7 +9,7 @@ pre-registered protocol (docs/testing/supernova/join-precision-protocol.md):
   numbers DOUBLE, everything else VARCHAR; BLOB columns are left out;
 * a table above ``SAMPLE_ROWS`` rows that no foreign key targets is sampled
   deterministically, so every remaining child value is still in its parent;
-* an identifier Nova refuses (anything but letters, digits and underscores) is
+* an identifier LakeSpace refuses (anything but letters, digits and underscores) is
   rewritten with underscores, the same way for a column and the keys that name it.
 
 It writes the answer key as JSON (``db.table.column`` pairs) to stdout. The
@@ -38,7 +38,7 @@ TEXT_LIMIT = 60_000
 
 
 def identifier(name: str) -> str:
-    """Nova's accepted identifier for a source name."""
+    """LakeSpace's accepted identifier for a source name."""
     cleaned = re.sub(r"[^A-Za-z0-9_]", "_", name.strip())
     if not cleaned or not re.match(r"[A-Za-z_]", cleaned[0]):
         cleaned = "c_" + cleaned

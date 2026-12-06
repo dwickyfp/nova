@@ -3,9 +3,9 @@
 Expected figures are the ``required_measures`` cells of a reference result
 (executed as the user under test). They are matched against the figures the
 user could see, each carrying its source (table part, KPI item, evaluated page,
-bound dataset, Nova claim). Prose is never parsed: a figure stated only in
+bound dataset, LakeSpace claim). Prose is never parsed: a figure stated only in
 prose is invisible here, and the grader sends such turns to the judge until
-Nova's claims are on the wire.
+LakeSpace's claims are on the wire.
 """
 
 from __future__ import annotations

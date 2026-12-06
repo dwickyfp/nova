@@ -3,7 +3,7 @@
 Requires the local API, agent worker, Redis, StarRocks, and an existing
 ``nova_admin`` session with ACCOUNTADMIN active. Reuses that session without
 reading or printing its password. Leaves the two test threads and runs in
-place so their evidence can be inspected in Nova Studio.
+place so their evidence can be inspected in LakeStudio.
 
 Run from ``backend/`` with the same environment as ``dev.sh``::
 

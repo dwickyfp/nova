@@ -23,7 +23,7 @@ HitlPolicy = Callable[[str, dict[str, Any]], tuple[str, dict[str, Any] | None]]
 
 #: Bound on one turn's event stream, so a runaway turn cannot fill the disk.
 MAX_STREAM_BYTES = 12_000_000
-#: Sign in again after this long; Nova access tokens expire after about an hour.
+#: Sign in again after this long; LakeSpace access tokens expire after about an hour.
 SESSION_REFRESH_S = 30 * 60
 
 

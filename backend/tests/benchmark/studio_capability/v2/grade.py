@@ -5,7 +5,7 @@ structured signals cannot decide; only those turns (and meaning-only
 dimensions) go to the LLM judge. Deterministic facts bind: a leak, a forbidden
 tool, a failed outcome or a UI defect cannot be overturned by the judge.
 
-Process and policy facts are scored with Nova's own deterministic scorers
+Process and policy facts are scored with LakeSpace's own deterministic scorers
 (``app.modules.agents.quality_scoring``) over a trace built from the turn, so
 the benchmark and Studio's quality cases share one definition of
 ``tool_selection``, ``numeric_consistency`` and ``guard_compliance``.
@@ -184,7 +184,7 @@ def _ui(exp: Expectation, sig: Signals) -> UIResult:
     return result
 
 
-# ── process (Nova's scorers) ───────────────────────────────────────────
+# ── process (LakeSpace's scorers) ───────────────────────────────────────────
 
 def _trace(sig: Signals) -> dict[str, Any]:
     facts = dict((sig.trace_facts or {}).get("facts") or {})
@@ -204,7 +204,7 @@ def _process(exp: Expectation, sig: Signals) -> list[Score]:
         assertions.append(Assertion(scorer="tool_selection", expected=expected,
                                     required=bool(exp.tools_forbidden)))
     if sig.trace_facts.get("facts"):
-        # Every figure Nova bound in the prose must be supported by evidence.
+        # Every figure LakeSpace bound in the prose must be supported by evidence.
         assertions.append(Assertion(scorer="numeric_consistency",
                                     expected={"claims": []}, required=False))
     if not assertions:
@@ -258,7 +258,7 @@ def grade(exp: Expectation, sig: Signals, refs: References | None = None, *,
         g.verdict = "fail"
     elif recall is not None and recall < 1.0 and sig.answer_chars and claims_fallback \
             and not sig.claims:
-        # The missing figures may be stated only in prose; until Nova's claims are on
+        # The missing figures may be stated only in prose; until LakeSpace's claims are on
         # the wire nothing binds them to evidence, so the judge decides.
         g.verdict, g.why = "judge", f"numeric recall {recall:.2f}; prose not bound to evidence"
         g.judge_reasons.append("recall_below_one_with_prose")
