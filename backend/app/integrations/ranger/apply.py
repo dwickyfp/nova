@@ -19,7 +19,13 @@ from psycopg.rows import dict_row
 
 from app.core.metadata_db import MetadataOutcomeUnknown
 from app.core.metadata_process import open_process_metadata
-from app.integrations.ranger.applied_store import ApplyRefused, apply_grants, live_catalog, readback
+from app.integrations.ranger.applied_store import (
+    ApplyRefused,
+    apply_data_policies,
+    apply_grants,
+    live_catalog,
+    readback,
+)
 from app.integrations.ranger.apply_gate import check, tables_for_gate
 from app.integrations.ranger.migrate import read_snapshot
 from app.integrations.ranger.migration import NamespaceMap, translate
@@ -91,6 +97,7 @@ async def run(args: argparse.Namespace) -> int:
                 ]
                 async with database.transaction(actor) as conn:
                     await apply_grants(conn, plan, roles, before)
+                    await apply_data_policies(conn, plan)
             async with database.transaction(actor, read_only=True) as conn:
                 store = await readback(conn)
             after = await live_catalog(engine_catalog)

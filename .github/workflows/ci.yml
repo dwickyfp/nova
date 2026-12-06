@@ -77,6 +77,28 @@ jobs:
             python .github/scripts/rebrand_guard.py
           fi
 
+  w5-readiness:
+    # W5 go/no-go report (scripts/w5_readiness.py): each prerequisite of the
+    # cutover plan as done, open with its remaining step, or waiting on the
+    # owner, from the plan, the cutover audit, the ownership inventory and
+    # the evidence each row names. A report, not a gate: the job never fails
+    # the run, and its result is in the job summary.
+    name: W5 readiness (report)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Report tests
+        run: python -m unittest discover -s scripts -p 'test_w5_readiness.py'
+      - name: Readiness report
+        run: |
+          python3 scripts/w5_readiness.py
+          python3 scripts/w5_readiness.py --format markdown >> "$GITHUB_STEP_SUMMARY"
+
   metadata-pg:
     name: PostgreSQL 17 metadata boundaries
     needs: [changes]
@@ -163,6 +185,8 @@ jobs:
               "tests/integration/test_metadata_lakespace_users_admin.py",
               "tests/integration/test_metadata_policy_user_roles.py",
               "tests/integration/test_metadata_policy_grant_login.py",
+              "tests/integration/test_metadata_policy_data_policies.py",
+              "tests/integration/test_metadata_policy_engine_login.py",
               "tests/integration/test_metadata_workspace_objects.py",
               "tests/integration/test_metadata_workspace_files.py",
               "tests/integration/test_metadata_workspace_service.py",

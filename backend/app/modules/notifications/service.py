@@ -15,7 +15,7 @@ caller can already read, in one read-only metadata transaction as the caller.
   still open. Row security on alerts admits only the owner's rows in the
   active role.
 * ``access``: one of the caller's roles granted or revoked by someone else in
-  the last 30 days, from the security audit (0090 lets a person read the
+  the last 30 days, from the security audit (0092 lets a person read the
   role-membership events that name them).
 * ``astro``: a Studio run the caller started, in one of their roles, that
   failed or stopped in the last 7 days, or finished after running a minute or

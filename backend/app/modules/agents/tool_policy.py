@@ -1,6 +1,6 @@
 """Platform tool policy: which tools agents may call and how calls are approved.
 
-A security admin sets one policy per tool (migration 0089, frames 13, 13a
+A security admin sets one policy per tool (migration 0091, frames 13, 13a
 and 13c): whether agents may call it, how a call is approved (every time,
 once per chat, or not asked) and which roles may approve it. A tool without a
 policy keeps the default: allowed, read tools run without asking and anything

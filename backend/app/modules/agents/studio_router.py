@@ -774,7 +774,7 @@ async def discover_mcp_server(
     return McpDiscoverResponse(ok=True, status="connected", tools_discovered=len(discovered))
 
 
-# ── MCP sign-in (0091) ─────────────────────────────────────────
+# ── MCP sign-in (0093) ─────────────────────────────────────────
 #
 # Administrators choose how each server is signed in to. With OAuth each person
 # signs in for themselves; tokens stay encrypted in the metadata store and are
@@ -1218,7 +1218,7 @@ async def agent_thread_trace(agent_id: str, thread_id: str, user: dict = Depends
 
 
 async def _require_observable_agent(agent_id: str, user: dict) -> None:
-    """The agent's owner, or a security administrator auditing any agent (0092)."""
+    """The agent's owner, or a security administrator auditing any agent (0094)."""
     if user.get("active_role") in observability.AUDITOR_ROLES:
         return
     await _require_agent(agent_id, user["username"])

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
-from app.integrations.ranger.migration import GrantTarget, MigrationPlan
+from app.integrations.ranger.migration import GrantTarget, MigrationPlan, PlannedDataPolicy
 from app.modules.auth.user_store import Connection
 
 
@@ -86,11 +86,79 @@ async def apply_grants(
                 )
 
 
+async def _stored_data_policies(connection: Connection) -> list[dict[str, Any]]:
+    cursor = await connection.execute(
+        "SELECT policy_name, policy_kind, definition, database_name, schema_name, table_name, "
+        "column_name, bound_columns FROM nova_meta.policy_store_data_policies()"
+    )
+    return [dict(row) for row in await cursor.fetchall()]
+
+
+def _attachment_key(row: dict[str, Any]) -> tuple[str, str, str, str]:
+    return (row["database_name"], row["schema_name"], row["table_name"], row["column_name"] or "")
+
+
+async def apply_data_policies(connection: Connection, plan: MigrationPlan) -> None:
+    """Records the plan's row access and masking policies and attaches them.
+
+    A policy or attachment already recorded exactly as planned is kept, so a
+    second apply of the same plan changes nothing; one recorded differently
+    refuses the apply (the whole transaction), since the store holds a policy
+    the plan does not."""
+    stored = await _stored_data_policies(connection)
+    policies = {
+        (r["policy_name"], r["policy_kind"]): r["definition"]
+        for r in stored
+        if r["database_name"] is None
+    }
+    names = {name for name, _ in policies}
+    attached = {_attachment_key(r): r for r in stored if r["database_name"] is not None}
+    planned: PlannedDataPolicy
+    for planned in plan.data_policies:
+        key = (planned.full_name, planned.kind)
+        if key in policies:
+            if policies[key] != planned.definition:
+                raise ApplyRefused(f"The policy {planned.full_name} differs from the plan")
+        elif planned.full_name in names:
+            raise ApplyRefused(f"The policy {planned.full_name} is of another kind")
+        else:
+            await connection.execute(
+                "SELECT nova_meta.create_data_policy(%s,%s,%s,false)",
+                (planned.full_name, planned.kind, planned.definition),
+            )
+            policies[key] = planned.definition
+            names.add(planned.full_name)
+        at = (*planned.table, planned.column or "")
+        current = attached.get(at)
+        if current is not None:
+            if (current["policy_name"], current["policy_kind"], list(current["bound_columns"])) != (
+                planned.full_name,
+                planned.kind,
+                list(planned.bound),
+            ):
+                where = ".".join(planned.table) + (f".{planned.column}" if planned.column else "")
+                raise ApplyRefused(f"{where} has another policy than the plan")
+            continue
+        await connection.execute(
+            "SELECT nova_meta.attach_data_policy(%s,%s,%s,%s,%s,%s,%s)",
+            (
+                *planned.table,
+                planned.column or "",
+                planned.kind,
+                planned.full_name,
+                list(planned.bound),
+            ),
+        )
+
+
 @dataclass
 class Readback:
     roles: list[dict[str, Any]]
     memberships: list[dict[str, Any]]
     privileges: list[dict[str, Any]]
+    #: Policy rows (``database_name`` None) then attachment rows, as
+    #: ``policy_store_data_policies()`` lists them.
+    data_policies: list[dict[str, Any]] = field(default_factory=list)
 
 
 async def readback(connection: Connection) -> Readback:
@@ -102,17 +170,45 @@ async def readback(connection: Connection) -> Readback:
         "ORDER BY user_name,role_name) "
         "FROM nova_meta.nova_user_roles) memberships, "
         "(SELECT jsonb_agg(to_jsonb(p) ORDER BY to_jsonb(p)) "
-        "FROM nova_meta.policy_store_privileges() p) privileges"
+        "FROM nova_meta.policy_store_privileges() p) privileges, "
+        "(SELECT jsonb_agg(to_jsonb(d) - 'store_revision' ORDER BY d.database_name NULLS FIRST, "
+        "d.schema_name, d.table_name, d.column_name, d.policy_name) "
+        "FROM nova_meta.policy_store_data_policies() d) data_policies"
     )
     row = await cursor.fetchone()
     if not row or not row["roles"]:
         raise ApplyRefused("No committed policy store roles")
-    return Readback(row["roles"], row["memberships"] or [], row["privileges"] or [])
+    return Readback(
+        row["roles"], row["memberships"] or [], row["privileges"] or [], row["data_policies"] or []
+    )
 
 
-def governance(
-    store: Readback, catalog: dict[GrantTarget, CatalogObject], policies: list[str]
-) -> str:
+def policy_statements(store: Readback) -> list[str]:
+    """The committed row access and masking policies as the gateway loads them
+    (``StoredPrivileges::policy_statements``)."""
+    statements = []
+    for row in store.data_policies:
+        if row["database_name"] is None:
+            statements.append(row["definition"] + ";")
+    for row in store.data_policies:
+        if row["database_name"] is None:
+            continue
+        table = ".".join(quoted(row[k]) for k in ("database_name", "schema_name", "table_name"))
+        policy = ".".join(quoted(part) for part in row["policy_name"].split("."))
+        if row["column_name"]:
+            statements.append(
+                f"ALTER TABLE {table} ALTER COLUMN {quoted(row['column_name'])} "
+                f"SET MASKING POLICY {policy};"
+            )
+        else:
+            columns = ", ".join(quoted(c) for c in row["bound_columns"])
+            statements.append(f"ALTER TABLE {table} ADD ROW ACCESS POLICY {policy} ON ({columns});")
+    return statements
+
+
+def governance(store: Readback, catalog: dict[GrantTarget, CatalogObject]) -> str:
+    """The committed roles, memberships, privileges and policies as one
+    governance script, which the offline policy engine evaluates."""
     by_id = {obj.object_id: obj for obj in catalog.values()}
     statements = []
     for role in store.roles:
@@ -151,4 +247,4 @@ def governance(
         statements.append(
             f"GRANT {grant['privilege']} ON {target} TO ROLE {quoted(grant['grantee_role'])};"
         )
-    return "\n".join([*statements, *policies])
+    return "\n".join([*statements, *policy_statements(store)])

@@ -142,7 +142,7 @@ async def renew(
 
 @router.post("/logout")
 async def logout(user: CurrentUser):
-    """Delete the current session and the person's MCP sign-ins (0091)."""
+    """Delete the current session and the person's MCP sign-ins (0093)."""
     from app.modules.agents.repository import agent_repository
 
     try:

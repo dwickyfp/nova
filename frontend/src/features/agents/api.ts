@@ -654,7 +654,7 @@ export type StudioCapabilities = {
   }[];
 };
 
-/** An admin's approval policy for one tool (0089). */
+/** An admin's approval policy for one tool (0091). */
 export type ToolPolicy = {
   tool_key: string;
   allowed: boolean;

@@ -1,6 +1,6 @@
 -- A skill can be shared with roles (LakeSpace frames 12 and 12b, "Share with").
 --
--- A skill is instructions plus its reference files (0083). Sharing it never
+-- A skill is instructions plus its reference files (0085). Sharing it never
 -- adds access: whoever uses a shared skill, a person or an agent run, reads
 -- data and calls tools under the active role of the person asking, exactly as
 -- without the skill. Sharing only lets that role read the skill.
@@ -11,7 +11,7 @@
 -- widen what they read. Only the skill's owner, or a security admin, adds or
 -- removes a role; the row guard checks that the skill exists for the named
 -- owner and stamps who shared it and when. The web process records each
--- change in the audit log. The statement guard from 0021 (the 0087 version)
+-- change in the audit log. The statement guard from 0021 (the 0089 version)
 -- refuses writes outside an active epoch, as for every other skill row.
 CREATE TABLE nova_meta.config_skill_roles (
     skill_id varchar(64) NOT NULL CHECK (octet_length(skill_id)<=64),
@@ -87,7 +87,7 @@ CREATE TRIGGER config_skill_roles_row_guard
 
 -- A role a skill is shared with reads the skill row. The policy keeps its 0021
 -- clauses and adds the active-role share. The body parts (0021) and reference
--- files (0083) are read wherever the caller reads the skill row, so they follow
+-- files (0085) are read wherever the caller reads the skill row, so they follow
 -- the share without a change of their own.
 DROP POLICY config_agent_skills_read ON nova_meta.config_agent_skills;
 CREATE POLICY config_agent_skills_read ON nova_meta.config_agent_skills FOR SELECT

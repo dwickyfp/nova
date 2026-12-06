@@ -3,7 +3,7 @@
 "Need approval" is the default: read-only queries ask too. "Always allow
 read-only" runs a SELECT without asking but still asks for writes, and a
 statement the classifier cannot call read-only asks. An admin tool policy
-(0089) decides on its own, so the chat's mode never loosens it.
+(0091) decides on its own, so the chat's mode never loosens it.
 """
 
 from __future__ import annotations

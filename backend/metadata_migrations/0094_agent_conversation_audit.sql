@@ -5,7 +5,7 @@
 -- ACCOUNTADMIN, SECURITYADMIN or security_admin) reads other
 -- people's, read-only, through the two functions below. An agent's owner who
 -- is not an administrator gets only their own conversations, plus the content-
--- free figures of agent_usage_figures (0087). The web process writes an
+-- free figures of agent_usage_figures (0089). The web process writes an
 -- AGENT_CONVERSATION_VIEW audit event each time an administrator opens
 -- another person's conversation, before it returns any content.
 --

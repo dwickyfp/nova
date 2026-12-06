@@ -7,7 +7,7 @@ grant is narrow on purpose:
 * It covers the sources the approved call read, as the role it ran as: the
   databases its SQL names, or the tool itself when the call carries no SQL.
   A later call that reads another database, or runs as another role, asks.
-* It never goes above the admin's tool policy (0089): a tool set to ask every
+* It never goes above the admin's tool policy (0091): a tool set to ask every
   time keeps asking, whatever was granted in the chat.
 
 The grant lives with the conversation's runtime consent policy, like the

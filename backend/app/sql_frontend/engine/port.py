@@ -46,9 +46,9 @@ if TYPE_CHECKING:
     from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
 
-#: The kinds of work a service principal may act as an owner for. Only task
-#: work signs in on Nova today; the others are named so later callers keep
-#: this shape (W5 R7).
+#: The kinds of work a service principal may act as an owner for. Task,
+#: Autopilot, automation and Feature View work sign in on LakeSpace; the
+#: others are named so later callers keep this shape (W5 R7).
 WORK_KINDS = (
     "task", "autopilot", "autopilot-sandbox", "automation", "pipe", "delegation", "feature_view",
 )

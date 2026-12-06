@@ -24,7 +24,7 @@
 -- Reading:
 --   semantic_metric_reference_counts(view_id, metrics) counts every place for
 --   each metric, for everyone, and returns nothing else (no id, no name). It
---   counts only views the caller may see (semantic_view_counted, 0093).
+--   counts only views the caller may see (semantic_view_counted, 0095).
 --   semantic_metric_places(view_id, metric) lists only the places the caller
 --   can open, by name: agents they may use, dashboards they may view, files in
 --   workspaces they belong to.

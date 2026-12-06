@@ -1,5 +1,5 @@
--- Reverses 0084_task_failure_notifications.sql. Run only by the metadata
--- migrator (--revert 84), in maintenance, as the schema owner. The targets and
+-- Reverses 0086_task_failure_notifications.sql. Run only by the metadata
+-- migrator (--revert 86), in maintenance, as the schema owner. The targets and
 -- the failure events kept for them are dropped; runs themselves are untouched.
 DROP TRIGGER config_task_graph_runs_failure_events ON nova_meta.config_task_graph_runs;
 DROP FUNCTION nova_meta.task_run_failure_events();

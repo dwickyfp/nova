@@ -26,6 +26,7 @@ graph — the abandoned row is not trusted as progress.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
@@ -41,7 +42,7 @@ from app.modules.task_orchestration.dag import (
     finalizers_ready,
     graph_from_task_rows,
 )
-from app.modules.task_orchestration.ddl import SCRIPT_HANDLERS
+from app.modules.task_orchestration.ddl import GATEWAY_SCOPE, SCRIPT_HANDLERS
 from app.modules.task_orchestration.execution import (
     DelegateExecutor,
     NodeExecutionError,
@@ -66,6 +67,29 @@ class TaskLookup(Protocol):
     """Resolves a task id to its definition row."""
 
     async def get_task(self, task_id: str) -> dict[str, Any] | None: ...
+
+
+def task_scope(task: dict[str, Any]) -> tuple[str | None, str | None]:
+    """The database and schema a task's statements run in.
+
+    On the LakeSpace engine a task the app scheduler kept through the W5
+    cutover carries the LakeSpace database and schema its translated body
+    runs in (``handler_config.gateway_scope``, written by the task transfer's
+    ``rewrite-bodies``); its stored names stay the StarRocks ones, which its
+    graph is keyed by.
+    """
+    from app.sql_frontend.engine import current_engine
+
+    config = task.get("handler_config")
+    if isinstance(config, str):
+        try:
+            config = json.loads(config)
+        except ValueError:
+            config = None
+    scope = config.get(GATEWAY_SCOPE) if isinstance(config, dict) else None
+    if isinstance(scope, dict) and current_engine().signs_in_by_identity:
+        return scope.get("database"), scope.get("schema")
+    return task.get("database_name"), task.get("schema_name")
 
 
 @dataclass(frozen=True)
@@ -461,10 +485,10 @@ class GraphRunWorker:
         spec = TaskSpec(
             name=task["name"],
             body=task.get("definition") or "",
-            database=task.get("database_name"),
+            database=task_scope(task)[0],
             active_role=task.get("owner_role"),
             execution_session_id=job.execution_session_id if job.trigger_type == "manual" else None,
-            schema=task.get("schema_name"),
+            schema=task_scope(task)[1],
             work=f"task:{task['id']}",
         )
         try:
@@ -532,10 +556,10 @@ class GraphRunWorker:
         spec = TaskSpec(
             name=task["name"],
             body=body,
-            database=task.get("database_name"),
+            database=task_scope(task)[0],
             active_role=task.get("owner_role"),
             execution_session_id=job.execution_session_id if job.trigger_type == "manual" else None,
-            schema=task.get("schema_name"),
+            schema=task_scope(task)[1],
             work=f"task:{task['id']}",
             native_name=native_attempt_name(run_id),
         )
@@ -609,10 +633,10 @@ class GraphRunWorker:
         spec = TaskSpec(
             name=task["name"],
             body="",
-            database=task.get("database_name"),
+            database=task_scope(task)[0],
             active_role=task.get("owner_role"),
             execution_session_id=job.execution_session_id if job.trigger_type == "manual" else None,
-            schema=task.get("schema_name"),
+            schema=task_scope(task)[1],
             work=f"task:{task['id']}",
         )
 

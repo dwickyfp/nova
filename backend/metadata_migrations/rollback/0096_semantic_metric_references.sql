@@ -1,5 +1,5 @@
--- Reverses 0094_semantic_metric_references.sql. Run only by the metadata
--- migrator (--revert 94), in maintenance, as the schema owner. The index is
+-- Reverses 0096_semantic_metric_references.sql. Run only by the metadata
+-- migrator (--revert 96), in maintenance, as the schema owner. The index is
 -- derived from agents, dashboards and saved files, so nothing is lost; the
 -- Semantic View page shows no "Used in" figures again.
 DROP FUNCTION nova_meta.semantic_metric_places(varchar,varchar);

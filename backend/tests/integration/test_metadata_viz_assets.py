@@ -1,7 +1,7 @@
-"""Dashboard images on PG17 (0064, widened by 0080): Edit registers a picture as
+"""Dashboard images on PG17 (0064, widened by 0082): Edit registers a picture as
 the uploader, View reads it, nobody else learns it exists, a row never changes,
 every registration is audited, and the object reconciler sees keys and nothing
-else. 0080 admits rebuilt SVG drawings and pictures up to 5 MB; its reversal
+else. 0082 admits rebuilt SVG drawings and pictures up to 5 MB; its reversal
 keeps rows registered under it."""
 
 from __future__ import annotations
@@ -140,8 +140,8 @@ CHECKS = (
 
 
 async def _revert_above_0069(migrator) -> None:
-    """Later migrations come off first, so 0080 is the newest when it reverts."""
-    for version in range(len(load_migrations()), 80, -1):
+    """Later migrations come off first, so 0082 is the newest when it reverts."""
+    for version in range(len(load_migrations()), 82, -1):
         assert (await revert(migrator, version=version)).schema_version == version - 1
 
 
@@ -151,16 +151,16 @@ async def test_0069_reverts_in_maintenance_keeping_its_rows_and_reapplies(viz): 
     kept = await register(viz, board, SVG)
     await viz.environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
     await _revert_above_0069(migrator)
-    assert (await revert(migrator, version=80)).schema_version == 79
+    assert (await revert(migrator, version=82)).schema_version == 81
     checks = await viz.inspect(CHECKS)
-    # The 0064 checks return for new rows; the SVG row registered under 0080 stays.
+    # The 0064 checks return for new rows; the SVG row registered under 0082 stays.
     assert [row["convalidated"] for row in checks] == [False, False]
     assert "image/svg+xml" not in checks[0]["definition"] and "2097152" in checks[1]["definition"]
     assert await viz.inspect(
         "SELECT media_type FROM nova_meta.viz_assets WHERE asset_id=%s", (kept["asset_id"],)
     ) == [{"media_type": "image/svg+xml"}]
     assert (await migrate(migrator, app_version="d" * 40)).applied_versions == tuple(
-        range(80, len(load_migrations()) + 1)
+        range(82, len(load_migrations()) + 1)
     )
     assert [row["convalidated"] for row in await viz.inspect(CHECKS)] == [True, True]
     await viz.environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
@@ -173,12 +173,12 @@ async def test_0069_reverts_to_validated_checks_when_nothing_needs_it(viz):  # n
     await register(viz, board, PICTURE)
     await viz.environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
     await _revert_above_0069(migrator)
-    assert (await revert(migrator, version=80)).schema_version == 79
+    assert (await revert(migrator, version=82)).schema_version == 81
     checks = await viz.inspect(CHECKS)
     assert [row["convalidated"] for row in checks] == [True, True]
     assert "image/svg+xml" not in checks[0]["definition"] and "2097152" in checks[1]["definition"]
     assert (await migrate(migrator, app_version="d" * 40)).applied_versions == tuple(
-        range(80, len(load_migrations()) + 1)
+        range(82, len(load_migrations()) + 1)
     )
 
 

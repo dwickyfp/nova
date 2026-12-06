@@ -234,6 +234,68 @@ impl LakeSpacePolicy {
     pub fn governance(&self) -> &Governance {
         &self.governance
     }
+
+    /// Compiles each table's policies on its own: a table whose policies do
+    /// not compile, or whose schema is not in `schemas`, is left out and
+    /// returned, so a caller refuses reads of it (fail closed) while the
+    /// other tables keep their policies.
+    pub async fn compile_each(
+        governance: Governance,
+        schemas: &BTreeMap<TableName, SchemaRef>,
+    ) -> (Self, BTreeMap<TableName, String>) {
+        let mut failed = BTreeMap::new();
+        let mut rows = BTreeMap::new();
+        for (table, binding) in &governance.row_access {
+            let policy = &governance.row_policies[&binding.policy];
+            match compile_policy(schemas, table, binding, policy, false).await {
+                Ok(compiled) => {
+                    rows.insert(table.clone(), compiled);
+                }
+                Err(e) => {
+                    failed.insert(table.clone(), e.message);
+                }
+            }
+        }
+        let mut masks: BTreeMap<TableName, Vec<(String, Compiled)>> = BTreeMap::new();
+        for (table, columns) in &governance.masks {
+            for (column, binding) in columns {
+                let policy = &governance.masking_policies[&binding.policy];
+                match compile_policy(schemas, table, binding, policy, true).await {
+                    Ok(compiled) => masks
+                        .entry(table.clone())
+                        .or_default()
+                        .push((column.clone(), compiled)),
+                    Err(e) => {
+                        failed.entry(table.clone()).or_insert(e.message);
+                    }
+                }
+            }
+        }
+        for table in failed.keys() {
+            rows.remove(table);
+            masks.remove(table);
+        }
+        (
+            LakeSpacePolicy {
+                governance,
+                rows,
+                masks,
+            },
+            failed,
+        )
+    }
+
+    /// The row filter and masks on `table` for `role` and the roles it
+    /// inherits, without asking whether `role` may read it.
+    pub fn policies_on(&self, table: &TableName, role: &str) -> TablePolicy {
+        self.effective_policy(table.clone(), role)
+            .unwrap_or_default()
+    }
+
+    /// Whether a row access or masking policy is attached to `table`.
+    pub fn has_policies(&self, table: &TableName) -> bool {
+        self.rows.contains_key(table) || self.masks.contains_key(table)
+    }
 }
 
 async fn compile_policy(
@@ -408,7 +470,7 @@ fn unqualified(expr: Expr) -> std::result::Result<Expr, String> {
     .map_err(|_| "the policy plan has an unexpected shape".to_owned())
 }
 
-fn full_name(table: &TableReference) -> Option<TableName> {
+pub fn full_name(table: &TableReference) -> Option<TableName> {
     match table {
         TableReference::Full {
             catalog,

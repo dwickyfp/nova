@@ -1,7 +1,7 @@
--- Reverses 0090_notification_access_and_sidebar.sql. Run only by the metadata
--- migrator (--revert 90), in maintenance, as the schema owner. Audit rows are
+-- Reverses 0092_notification_access_and_sidebar.sql. Run only by the metadata
+-- migrator (--revert 92), in maintenance, as the schema owner. Audit rows are
 -- untouched; a member can again read only the audit events they wrote, and the
--- bell shows no role changes until 0090 is applied again. The 0086 allowlist
+-- bell shows no role changes until 0092 is applied again. The 0088 allowlist
 -- returns; stored sidebar.layout rows are kept like any unknown legacy key and
 -- the sidebar shows its default layout.
 DROP POLICY audit_role_member_read ON nova_meta.audit_log;

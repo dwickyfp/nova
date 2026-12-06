@@ -1,6 +1,6 @@
 -- Frame 15d (Semantic View · Versions): "Changed 1 metric · 6 dashboards
 -- affected". A version's impact is the number of distinct dashboards that use
--- any of the metrics it changed, for everyone, from the 0094 reference index.
+-- any of the metrics it changed, for everyone, from the 0096 reference index.
 --
 -- Like semantic_metric_reference_counts this is content free: it returns one
 -- number, only for a view the caller may see, and never names a dashboard.

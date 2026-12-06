@@ -676,7 +676,9 @@ class ProxyConnection:
 
         try:
             self._ctx.connection = await self._sessions.enter_async_context(
-                owner_session(token_session.username, token_session.active_role)
+                owner_session(
+                    token_session.username, token_session.active_role, token_session.run
+                )
             )
         except DelegationError as exc:
             assert self._ctx.token_binding is not None

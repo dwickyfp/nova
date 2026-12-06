@@ -56,6 +56,12 @@ pub enum Object {
     /// `ALL VIEWS IN SCHEMA` or `FUTURE VIEWS IN SCHEMA`, read from the
     /// policy store: every view of the schema, whenever it was created.
     ViewsIn(String, String),
+    /// `ALL TABLES IN DATABASE` or `FUTURE TABLES IN DATABASE`, read from the
+    /// policy store: every table of every schema of the database.
+    TablesInDatabase(String),
+    /// `ALL VIEWS IN DATABASE` or `FUTURE VIEWS IN DATABASE`, read from the
+    /// policy store: every view of every schema of the database.
+    ViewsInDatabase(String),
 }
 
 /// A row access or masking policy: `CASE WHEN CURRENT_ROLE() ...`.
@@ -184,6 +190,41 @@ impl Governance {
             }
         }
         g
+    }
+
+    /// Adds the row access and masking policies of `statements` (the
+    /// policy store's `CREATE ... POLICY` definitions and their attachments
+    /// as `ALTER TABLE` statements, metadata 0079). Only those statements
+    /// load; a role a branch names need not exist, as in a script.
+    pub fn add_policies(&mut self, statements: &str) -> Result<()> {
+        for parsed in lakespace_sql::parse(statements)? {
+            match &parsed.statement {
+                Statement::Create(create)
+                    if matches!(
+                        create.body,
+                        CreateBody::RowAccessPolicy(_) | CreateBody::MaskingPolicy(_)
+                    ) =>
+                {
+                    self.create(create)
+                }
+                Statement::Alter(alter) => self.alter(alter),
+                other => Err(refused(format!(
+                    "{} is not a policy statement",
+                    other.kind_name()
+                ))),
+            }
+            .map_err(|e| e.at_if_unset(Some(parsed.position)))?;
+        }
+        Ok(())
+    }
+
+    /// The tables with a row access or masking policy.
+    pub fn policy_tables(&self) -> BTreeSet<TableName> {
+        self.row_access
+            .keys()
+            .chain(self.masks.keys())
+            .cloned()
+            .collect()
     }
 
     /// `user` is granted `roles` directly (the user store, metadata 0065).
@@ -327,7 +368,13 @@ impl Governance {
             } => {
                 let role = self.role(role)?;
                 let object = object(target)?;
-                if matches!(object, Object::TablesIn(..) | Object::ViewsIn(..)) {
+                if matches!(
+                    object,
+                    Object::TablesIn(..)
+                        | Object::ViewsIn(..)
+                        | Object::TablesInDatabase(_)
+                        | Object::ViewsInDatabase(_)
+                ) {
                     return Err(refused("ownership is granted on one object at a time"));
                 }
                 if *current_grants == Some(false) {
@@ -453,6 +500,8 @@ impl Governance {
                     | Object::Schema(db, _)
                     | Object::TablesIn(db, _)
                     | Object::ViewsIn(db, _)
+                    | Object::TablesInDatabase(db)
+                    | Object::ViewsInDatabase(db)
                     | Object::Table((db, _, _))
                     | Object::Task((db, _, _))
                     | Object::DynamicTable((db, _, _))
@@ -553,11 +602,7 @@ impl Governance {
                 // all tables of its schema.
                 ("SELECT", Object::Table(_)) => {
                     self.has_privilege(role, privilege, object)
-                        || self.has_privilege(
-                            role,
-                            privilege,
-                            &Object::TablesIn(d.clone(), s.clone()),
-                        )
+                        || self.tables_in_granted(role, privilege, d, s)
                 }
                 // A stage's files: each privilege on its own, or the stage's
                 // ownership.
@@ -598,11 +643,7 @@ impl Governance {
                 // schema, or held as the table's owner.
                 ("INSERT" | "UPDATE" | "DELETE", Object::Table(_)) => {
                     self.has_privilege(role, privilege, object)
-                        || self.has_privilege(
-                            role,
-                            privilege,
-                            &Object::TablesIn(d.clone(), s.clone()),
-                        )
+                        || self.tables_in_granted(role, privilege, d, s)
                         || self.has_privilege(role, OWNERSHIP, object)
                 }
                 _ => false,
@@ -631,7 +672,8 @@ impl Governance {
     pub fn may_read_views_in(&self, role: &str, d: &str, s: &str) -> bool {
         self.has_privilege(role, "USAGE", &Object::Database(d.to_owned()))
             && self.has_privilege(role, "USAGE", &Object::Schema(d.to_owned(), s.to_owned()))
-            && self.has_privilege(role, "SELECT", &Object::ViewsIn(d.to_owned(), s.to_owned()))
+            && (self.has_privilege(role, "SELECT", &Object::ViewsIn(d.to_owned(), s.to_owned()))
+                || self.has_privilege(role, "SELECT", &Object::ViewsInDatabase(d.to_owned())))
     }
 
     /// Whether `role` may read `table`: `USAGE` on its database and schema,
@@ -641,7 +683,17 @@ impl Governance {
         self.has_privilege(role, "USAGE", &Object::Database(d.clone()))
             && self.has_privilege(role, "USAGE", &Object::Schema(d.clone(), s.clone()))
             && (self.has_privilege(role, "SELECT", &Object::Table(table.clone()))
-                || self.has_privilege(role, "SELECT", &Object::TablesIn(d.clone(), s.clone())))
+                || self.tables_in_granted(role, "SELECT", d, s))
+    }
+
+    /// Whether `role` holds `privilege` on all tables of schema `d.s`, granted
+    /// on the schema or on the whole database.
+    fn tables_in_granted(&self, role: &str, privilege: &str, d: &str, s: &str) -> bool {
+        self.has_privilege(
+            role,
+            privilege,
+            &Object::TablesIn(d.to_owned(), s.to_owned()),
+        ) || self.has_privilege(role, privilege, &Object::TablesInDatabase(d.to_owned()))
     }
 }
 

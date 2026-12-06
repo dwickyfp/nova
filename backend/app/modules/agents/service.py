@@ -140,7 +140,7 @@ class AgentService:
         from app.modules.agents.tool_policy import apply_tool_policies
 
         # Tools an admin turned off leave the registry; the rest carry their
-        # approval policy to the consent gate (0089).
+        # approval policy to the consent gate (0091).
         await apply_tool_policies(registry, agent)
 
         from app.modules.agents.tools.describe_agent import DescribeAgentTool
@@ -173,7 +173,7 @@ class AgentService:
             await agent_repository.list_skills(owner_name=owner_name) if owner_name else []
         )
         user_skills = {str(skill["name"]): skill for skill in stored_skills}
-        # A skill shared with the asking person's active role (0088) loads only
+        # A skill shared with the asking person's active role (0090) loads only
         # when the agent names it; the owner's own skill of that name wins. It
         # is instructions only: every read and tool call below still runs
         # under the role of the person asking.

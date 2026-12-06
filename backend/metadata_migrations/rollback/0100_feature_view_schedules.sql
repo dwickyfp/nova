@@ -1,5 +1,5 @@
--- Reverses 0098_feature_view_schedules.sql. Run only by the metadata migrator
--- (--revert 98), in maintenance, as the schema owner. Schedules, run outcomes
+-- Reverses 0100_feature_view_schedules.sql. Run only by the metadata migrator
+-- (--revert 100), in maintenance, as the schema owner. Schedules, run outcomes
 -- and owner roles are dropped; the views and their built versions stay.
 REVOKE INSERT (view_name,version,relation_name,definition,status,run_trigger),
     UPDATE (status,row_count,error,column_stats)

@@ -1,5 +1,5 @@
--- Reverses 0088_skill_sharing.sql. Run only by the metadata migrator
--- (--revert 88), in maintenance, as the schema owner. Shared skills become
+-- Reverses 0090_skill_sharing.sql. Run only by the metadata migrator
+-- (--revert 90), in maintenance, as the schema owner. Shared skills become
 -- private to their owners again; the skills themselves are kept.
 DROP POLICY config_agent_skills_read ON nova_meta.config_agent_skills;
 CREATE POLICY config_agent_skills_read ON nova_meta.config_agent_skills FOR SELECT

@@ -1,4 +1,4 @@
-"""Share a skill with roles (frames 12 and 12b, "Share with"; migration 0088).
+"""Share a skill with roles (frames 12 and 12b, "Share with"; migration 0090).
 
 A skill is instructions plus reference files. Sharing lets people whose active
 role is listed read the skill and attach it to their agents; it never adds
@@ -19,7 +19,7 @@ from app.common.audit import write_audit_log
 from app.core.metadata_db import MetadataPermissionDenied
 from app.modules.access_control.security_context import SecurityContext
 
-#: The active roles the 0088 policies accept as a security admin
+#: The active roles the 0090 policies accept as a security admin
 #: (nova_meta.apb_security_admin, 0024).
 SECURITY_ADMIN_ROLES = frozenset({"ACCOUNTADMIN", "SECURITYADMIN", "security_admin"})
 _ROLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")

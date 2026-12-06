@@ -1,4 +1,4 @@
-"""0083: reference files beside a personal skill, on the real PG17 fixture."""
+"""0085: reference files beside a personal skill, on the real PG17 fixture."""
 
 from __future__ import annotations
 
@@ -126,7 +126,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
     latest = len(load_migrations(tmp_path))
-    for version in range(latest, 82, -1):
+    for version in range(latest, 84, -1):
         assert (await revert(migrator, version=version, directory=tmp_path)).schema_version \
             == version - 1
     cursor = await environment.admin.execute(
@@ -134,11 +134,11 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
         "AND table_name='config_skill_files'")
     assert (await cursor.fetchall()) == [{"n": 0}]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions \
-        == tuple(range(83, latest + 1))
+        == tuple(range(85, latest + 1))
 
 
 def test_the_reversal_drops_exactly_what_0072_adds():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0083_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0085_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
     for name in ("config_skill_files", "skill_file_guard"):
         assert re.search(rf"\b{name}\b", migration.statement)

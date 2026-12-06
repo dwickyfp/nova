@@ -227,7 +227,7 @@ to a dashboard picture by `asset_id`, never by URL.
   entity, then rebuilds the drawing from an element and attribute allowlist (no
   script, event handler, `foreignObject`, style, animation or link outside the
   drawing), and the rebuilt bytes are stored and digested. Migration
-  `0080_viz_assets_svg.sql` widens the 0064 checks to `image/svg+xml` and
+  `0082_viz_assets_svg.sql` widens the 0064 checks to `image/svg+xml` and
   5242880 bytes; its reversal keeps rows registered under it and applies the
   narrower checks to new rows only. The bytes are written through the
   workspace storage owner under the dashboard workspace's area
@@ -391,8 +391,8 @@ to a dashboard picture by `asset_id`, never by URL.
   the row; a picture of another dashboard is not found; a forged uploader,
   update and delete are refused; key and type checks hold; the audit row has
   no picture; the reconciler principal sees only keys, another service sees
-  nothing; the query and task logins are refused; after 0080 a rebuilt SVG and
-  a 5 MB picture register, a GIF or 5 MB + 1 byte is refused, and 0080 reverts
+  nothing; the query and task logins are refused; after 0082 a rebuilt SVG and
+  a 5 MB picture register, a GIF or 5 MB + 1 byte is refused, and 0082 reverts
   in maintenance (validated narrow checks when no row needs the wider ones,
   NOT VALID and the rows kept otherwise) and reapplies. Registered in the CI
   `metadata-pg` job with `test_metadata_workspace_objects.py`.

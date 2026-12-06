@@ -631,7 +631,7 @@ fit switch to compact notation.
 Authoring (P2, part 3) adds dashboard pictures: an **Image** tool, image
 description/fit/replace, and a page background photo with fit and darkening
 (`images.ts`, `picture.tsx`). Pictures are registered in `nova_meta.viz_assets`
-(migration 0064; 0080 admits rebuilt SVG drawings and 5 MB) by `backend/app/modules/viz/assets.py` and served per request
+(migration 0064; 0082 admits rebuilt SVG drawings and 5 MB) by `backend/app/modules/viz/assets.py` and served per request
 to viewers of the dashboard by `assets_router.py`; the bytes are kept by the
 workspace storage owner under `.viz-assets/` and swept by the workspace object
 reconciler when no registry row holds them. See ADR-001, "Images (P2, part 3)".
@@ -645,7 +645,7 @@ budget, judged over five drags by `frame-budget.ts` and run alone by
 keyboard-only editor test and the editor browser suites. Part 3 is tested by
 `test_native_viz_assets.py`, `test_metadata_viz_assets.py` (PG17, CI) and the
 image browser tests; it is active only where migration 0064 is applied, and
-SVG or pictures over 2 MB only where 0080 is applied. Open:
+SVG or pictures over 2 MB only where 0082 is applied. Open:
 reference scenario 9 on the shared development database after 0064 is applied,
 resolving data-point anchors and value bindings, and P3 Neva on canvas
 operations.

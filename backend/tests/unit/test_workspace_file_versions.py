@@ -48,7 +48,7 @@ class _FakeRepo:
         next(row for row in self.versions if row["id"] == version_id).update(fields)
 
     async def replace_semantic_references(self, entry_id, references):
-        # A save re-indexes the metrics a SQL file names (0094).
+        # A save re-indexes the metrics a SQL file names (0096).
         self.references = (entry_id, references)
 
     async def list_versions(self, _namespace, _entry_id, limit=100):

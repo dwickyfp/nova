@@ -88,7 +88,7 @@ Privileges per kind:
 | `USER` | `IMPERSONATE`: the role may act as that user, which the task worker does to run a task as its owner ([IDENTITY_ASSERTION.md](../IDENTITY_ASSERTION.md)). It is granted in the policy store (metadata 0070, [POLICY_STORE.md](../POLICY_STORE.md)), not in a governance script: a script that grants `IMPERSONATE`, `ALL` or `OWNERSHIP` on a user is refused |
 | `ACCOUNT` | `CREATE DATABASE`, `CREATE ROLE`, `CREATE USER`, `CREATE CONNECTION`, `MONITOR` |
 
-## 3. Row access policy `[v1.x]`
+## 3. Row access policy `[v1]`
 
 ```ebnf
 create_row_access_policy ::= CREATE [ OR REPLACE ] ROW ACCESS POLICY [ IF NOT EXISTS ] object_name
@@ -135,7 +135,7 @@ Decision Q5: a policy body is one top-level `CASE` whose branches test only
   `LAKESPACE_FEATURE_UNSUPPORTED` and a hint naming the allowed form.
 - Roles are identifiers, bound and checked at `CREATE`. A missing role is
   `LAKESPACE_OBJECT_NOT_FOUND`.
-- One row access policy per table in v1.x.
+- One row access policy per table.
 - A policy stays on the columns it was attached to. Applies to row access
   and masking policies:
   - `ALTER TABLE ... RENAME COLUMN`, `DROP COLUMN` or `ALTER COLUMN ... SET
@@ -154,8 +154,17 @@ Decision Q5: a policy body is one top-level `CASE` whose branches test only
     field IDs. Reads of it are refused until the policy is attached to it
     again.
   - Policies following a renamed column is a later extension.
+- Moved from v1.x to v1 on 7 December 2026 (W5 R2): a session runs these
+  statements against the policy store, which keeps them for the gateway
+  ([POLICY_STORE.md](../POLICY_STORE.md), 0079). There, policies and tables
+  are named in full and keyed by name, so a table re-created under a
+  policed table's name keeps its policies: the gateway compiles them against
+  the new table's columns, and a table whose policy no longer compiles (for
+  example a dropped attached column) is refused to every role until the
+  policy is detached or fixed. `CREATE OR REPLACE` of a stored policy is
+  refused; drop it and create it again.
 
-## 4. Masking policy `[v1.x]`
+## 4. Masking policy `[v1]`
 
 ```ebnf
 create_masking_policy ::= CREATE [ OR REPLACE ] MASKING POLICY [ IF NOT EXISTS ] object_name

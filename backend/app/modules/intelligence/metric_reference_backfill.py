@@ -1,8 +1,8 @@
-"""One-shot operator command: index the SQL files saved before migration 0094.
+"""One-shot operator command: index the SQL files saved before migration 0096.
 
-Migration 0094 indexes existing agents and dashboards from their definitions in
+Migration 0096 indexes existing agents and dashboards from their definitions in
 PG. A SQL file's text lives in workspace object storage, which a migration does
-not read, so files saved before 0094 are indexed once by this command. Files
+not read, so files saved before 0096 are indexed once by this command. Files
 saved afterwards are indexed by the save itself.
 
 Run it once, outside application processes, with the migrator login

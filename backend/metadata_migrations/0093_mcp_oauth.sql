@@ -66,7 +66,7 @@ CREATE TABLE nova_meta.config_mcp_oauth_tokens (
 );
 CREATE INDEX config_mcp_oauth_tokens_user ON nova_meta.config_mcp_oauth_tokens (user_name);
 
--- The agent write guard (0021, 0087), plus one branch: mcp_oauth_forget_user
+-- The agent write guard (0021, 0089), plus one branch: mcp_oauth_forget_user
 -- deletes a removed person's rows as the owner, inside the web process.
 CREATE FUNCTION nova_meta.mcp_oauth_write_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog AS $body$

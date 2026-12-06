@@ -1,5 +1,5 @@
--- Reverses 0097_sourceless_entities.sql. Run only by the metadata migrator
--- (--revert 97), in maintenance, as the schema owner. Refuses while a
+-- Reverses 0099_sourceless_entities.sql. Run only by the metadata migrator
+-- (--revert 99), in maintenance, as the schema owner. Refuses while a
 -- sourceless entity exists, because relation_name cannot be NOT NULL again.
 DO $check$
 BEGIN

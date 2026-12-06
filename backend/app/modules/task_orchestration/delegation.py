@@ -7,7 +7,14 @@ no password. The proxy opens that session here: the dedicated worker account
 for owners it was granted per owner (``scripts/provision_task_worker_access.py``).
 Delegation is authorized by actually impersonating the owner and activating
 the run's role in that session, so the engine, not a LakeSpace lookup, decides.
-Nothing falls back to a service identity.
+Nothing falls back to a service identity. The worker account acts for the
+owner under the run's role and, when the run names one, for
+``delegation:<run>`` (its sandbox runtime).
+
+This is the StarRocks path only. On LakeSpace (W5 R7) the proxy opens a
+delegated run as its owner through the run's signed grant
+(:mod:`app.modules.access_control.run_delegation`), and ``owner_session``
+refuses rather than sign an owner in without that grant.
 """
 
 from __future__ import annotations
@@ -20,6 +27,7 @@ from typing import Any
 from app.core.config import settings
 from app.modules.access_control.role_activation import RoleActivationError, role_activation_service
 from app.modules.task_orchestration.credentials import CredentialUnavailable
+from app.sql_frontend.engine import current_engine
 
 _PRINCIPAL = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,127}$")
 _PRIVILEGED = frozenset({"root", "nova_admin"})
@@ -59,21 +67,28 @@ def check_principal(username: str) -> str:
 
 
 @asynccontextmanager
-async def _impersonated(username: str) -> AsyncIterator[Any]:
+async def _impersonated(username: str, role: str, run: str) -> AsyncIterator[Any]:
+    work = f"delegation:{run}" if run else None
     try:
-        async with _executor().owner_connection(username) as connection:
+        async with _executor().owner_connection(username, role=role, work=work) as connection:
             yield connection
     except CredentialUnavailable as exc:
         raise DelegationError(str(exc)) from None
 
 
 @asynccontextmanager
-async def owner_session(username: str, role: str) -> AsyncIterator[Any]:
-    """An engine session as ``username`` with exactly ``role`` active."""
+async def owner_session(username: str, role: str, run: str = "") -> AsyncIterator[Any]:
+    """An engine session as ``username`` with exactly ``role`` active, for ``run``."""
     check_principal(username)
-    if not role or role.strip().upper() in {"", "DEFAULT", "NONE", "ALL"} or "," in role:
+    if not role:
+        raise DelegationError("A delegated session names the run's role")
+    if role.strip().upper() in {"", "DEFAULT", "NONE", "ALL"} or "," in role:
         raise DelegationError("Delegated work requires one named role")
-    async with _impersonated(username) as connection:
+    if current_engine().signs_in_by_identity:
+        raise DelegationError(
+            "On LakeSpace a background run signs in with its signed run grant"
+        )
+    async with _impersonated(username, role, run) as connection:
         try:
             active, _assignments = await role_activation_service.activate(
                 connection, principal=username, requested_role=role, known_default_role=role

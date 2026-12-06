@@ -76,8 +76,8 @@ features! {
     "pipeline.dynamic_table", V1, "DYNAMIC TABLE", None;
     "pipeline.file_format_object", P2, "FILE FORMAT", Some("use FORMAT = (TYPE = ...)");
     // Governance (governance.md)
-    "gov.row_access_policy", V1x, "ROW ACCESS POLICY", None;
-    "gov.masking_policy", V1x, "MASKING POLICY", None;
+    "gov.row_access_policy", V1, "ROW ACCESS POLICY", None;
+    "gov.masking_policy", V1, "MASKING POLICY", None;
     "gov.tag", P2, "TAG", None;
     // Maintenance (maintenance.md)
     "maint.actions", V1, "table maintenance", None;
