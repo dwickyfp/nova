@@ -273,3 +273,73 @@ def test_a_refused_metrics_action_is_a_gateway_failure(server, monkeypatch) -> N
                 session.metrics()
     finally:
         client.close()
+
+
+# ── alerts ────────────────────────────────────────────────────────────
+
+
+def _serving(monkeypatch, engine: Engine, serving: bool) -> None:
+    from app.sql_frontend.engine import nova
+
+    class Gateway(Engine, nova.NovaEngine):  # type: ignore[misc]
+        def __init__(self) -> None:  # the fake's state, not a gateway client
+            Engine.__init__(self)
+
+        async def serving(self) -> bool:
+            return serving
+
+    fake = Gateway()
+    fake.statements, fake.opened, fake.refuse = engine.statements, engine.opened, engine.refuse
+    from app.sql_frontend import engine as engine_package
+
+    monkeypatch.setattr(engine_package, "current_engine", lambda: fake)
+
+
+async def test_alerts_on_the_gateway_are_its_own_rules_read_as_the_caller(
+    engine, monkeypatch
+) -> None:
+    _serving(monkeypatch, engine, True)
+    report = await monitoring_service.get_alerts(actor=ADMIN)
+    by_id = {alert["id"]: alert for alert in report["alerts"]}
+    # No StarRocks FE, BE, journal, heap or compaction rule on LakeSpace.
+    assert list(by_id) == [
+        "lakespace_gateway_unreachable",
+        "lakespace_query_error_rate_high",
+        "lakespace_query_latency_high",
+    ]
+    assert by_id["lakespace_gateway_unreachable"]["status"] == "ok"
+    # 2 errors of 10 statements: above the 10% threshold.
+    assert by_id["lakespace_query_error_rate_high"]["status"] == "firing"
+    assert by_id["lakespace_query_error_rate_high"]["value"] == pytest.approx(0.2)
+    # The 95th percentile falls in the +Inf bucket: unknown, never guessed.
+    assert by_id["lakespace_query_latency_high"]["status"] == "unknown"
+    assert report["summary"]["overall"] == "warning"
+    assert engine.opened == [("alice", "", ADMIN)]  # metrics read as the caller
+
+
+async def test_without_accountadmin_the_metric_rules_are_unknown_not_ok(
+    engine, monkeypatch
+) -> None:
+    engine.refuse = True
+    _serving(monkeypatch, engine, True)
+    analyst = SecurityContext(principal="bob", active_role="analyst")
+    report = await monitoring_service.get_alerts(actor=analyst)
+    statuses = {alert["id"]: alert["status"] for alert in report["alerts"]}
+    assert statuses == {
+        "lakespace_gateway_unreachable": "ok",
+        "lakespace_query_error_rate_high": "unknown",
+        "lakespace_query_latency_high": "unknown",
+    }
+    assert report["summary"]["overall"] == "degraded"
+
+
+async def test_a_gateway_that_is_not_serving_fires_and_opens_no_session(
+    engine, monkeypatch
+) -> None:
+    _serving(monkeypatch, engine, False)
+    report = await monitoring_service.get_alerts(actor=ADMIN)
+    statuses = {alert["id"]: alert["status"] for alert in report["alerts"]}
+    assert statuses["lakespace_gateway_unreachable"] == "firing"
+    assert statuses["lakespace_query_error_rate_high"] == "unknown"
+    assert report["summary"]["overall"] == "unavailable"
+    assert engine.opened == []

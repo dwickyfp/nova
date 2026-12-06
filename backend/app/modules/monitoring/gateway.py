@@ -24,6 +24,7 @@ from app.core.exceptions import StarRocksError
 
 if TYPE_CHECKING:
     from app.modules.access_control.security_context import SecurityContext
+    from app.modules.monitoring.alerts import AlertMetrics
 
 logger = logging.getLogger(__name__)
 
@@ -212,3 +213,27 @@ async def metrics_summary(actor: SecurityContext) -> dict:
         logger.warning("Failed to read gateway metrics: %s", type(exc).__name__)
         return {}
     return summarize(text)
+
+
+async def alert_metrics(actor: SecurityContext) -> AlertMetrics:
+    """The alert snapshot on the gateway, observed as the caller.
+
+    Reachability is the gateway's ``Ready`` action. The error rate and p95
+    latency come from its metrics, which only ``ACCOUNTADMIN`` may read; for
+    anyone else, or when the gateway is not serving, they stay unknown.
+    """
+    from app.modules.monitoring.alerts import AlertMetrics
+    from app.sql_frontend.engine import current_engine
+    from app.sql_frontend.engine.nova import NovaEngine
+
+    engine = current_engine()
+    serving = isinstance(engine, NovaEngine) and await engine.serving()
+    metrics = AlertMetrics(gateway_serving=serving, engine_reachable=serving)
+    if not serving:
+        return metrics
+    summary = await metrics_summary(actor)
+    total = summary.get("query_total")
+    if total:
+        metrics.query_err_rate = summary.get("query_err", 0) / total
+    metrics.query_latency_p95_ms = summary.get("query_latency_95th_ms")
+    return metrics
