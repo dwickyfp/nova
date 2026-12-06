@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
+import secrets
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
@@ -35,7 +36,8 @@ from app.modules.task_orchestration.execution import (
 )
 from app.modules.task_orchestration.script_task import run_sql_script
 from app.modules.users.lakespace_roles import LakeSpaceRoleAdmin, RoleAdminError
-from app.modules.users.schemas import RolePrivilegeChange
+from app.modules.users.lakespace_users import LakeSpaceUserAdmin
+from app.modules.users.schemas import RolePrivilegeChange, UserCreate
 from app.sql_frontend.engine import selection, starrocks
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.nova import NovaEngine
@@ -86,9 +88,10 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
 
     monkeypatch.setattr(audit, "_persist", persist)
     web = await store.database("web")
-    from app.modules.users import lakespace_roles
+    from app.modules.users import lakespace_roles, lakespace_users
 
     monkeypatch.setattr(lakespace_roles, "metadata_db", lambda: web)
+    monkeypatch.setattr(lakespace_users, "metadata_db", lambda: web)
     gateway_audit = tmp_path / "audit.log"
     config = {
         "listen": "127.0.0.1:0",
@@ -131,6 +134,12 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
         admin = LakeSpaceRoleAdmin()
         for role in ("analyst", "task_role"):
             await admin.create_role(ADMIN, role)
+        # IMPERSONATE names a user of the user store: alice, holding analyst.
+        await LakeSpaceUserAdmin().create(ADMIN, UserCreate(
+            username="alice", password="owner run " + secrets.token_hex(8),
+            granted_roles=["analyst"], default_role_mode="explicit",
+            default_roles=["analyst"],
+        ))
 
         select = RolePrivilegeChange(scope="TABLE", catalog=database, database="public",
                                      object_name=orders, privilege="SELECT",
