@@ -1,9 +1,9 @@
 """Server-verified references to a result shown in a Studio answer.
 
-A ``preview_ref`` names one table, chart, KPI or map that Nova itself recorded
+A ``preview_ref`` names one table, chart, KPI or map that LakeSpace itself recorded
 in a caller's conversation (docs/arch-19-studio-dataviz.md, D1). The client
 only *locates* it (thread, message, content and, for an interactive answer,
-the node); everything else is read back from Nova's persisted message:
+the node); everything else is read back from LakeSpace's persisted message:
 
 * the statement comes only from the producing tool step, followed by
   ``tool_call_id`` (or a chart's ``evidence_id``) inside the same message, or
@@ -143,7 +143,7 @@ class ResolvedPreview:
     chart_spec: dict[str, Any] | None = None
     #: Why provenance is missing or inconsistent, when it is.
     provenance_issue: str | None = None
-    #: The rows Nova recorded with the result (bounded; never returned to
+    #: The rows LakeSpace recorded with the result (bounded; never returned to
     #: clients by this module), used to check what the native view drew.
     rows: list[dict[str, Any]] = field(default_factory=list)
 
@@ -238,8 +238,8 @@ NOTEBOOK_PREFIX = "notebook:"
 async def _resolve_notebook(locator: Locator, user: dict[str, Any]) -> ResolvedPreview:
     """A SQL cell's table, read back from the notebook's own record.
 
-    Only a cell whose query reads Nova catalogs alone has a governed statement
-    Dataviz can run again: the Nova SQL the worker checked when the cell ran
+    Only a cell whose query reads LakeSpace catalogs alone has a governed statement
+    Dataviz can run again: the LakeSpace SQL the worker checked when the cell ran
     (``nova_sql`` on the table), with the cell unchanged since, under the same
     role. Results built from local files or Python values have none.
     """
@@ -285,7 +285,7 @@ async def _resolve_notebook(locator: Locator, user: dict[str, Any]) -> ResolvedP
         issue = (
             "This result uses data only the notebook has (local files, Python values or "
             "DuckDB-only SQL), so Dataviz cannot keep it up to date. A SQL cell that reads "
-            "only Nova catalogs can be added."
+            "only LakeSpace catalogs can be added."
         )
     elif not unchanged:
         issue = "The cell changed since it ran. Run it again to add this result."
@@ -343,7 +343,7 @@ def _native_component(
 
 
 async def resolve(locator: Locator, user: dict[str, Any]) -> ResolvedPreview:
-    """Read the located result back from Nova's own record of it."""
+    """Read the located result back from LakeSpace's own record of it."""
     from app.modules.assistant.security import (
         observation_context,
         same_ui_context,

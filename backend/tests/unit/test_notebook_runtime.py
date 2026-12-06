@@ -1,7 +1,7 @@
-"""Nova Notebook runtimes: lifecycle, queue, execution, cancel, security.
+"""LakeSpace Notebook runtimes: lifecycle, queue, execution, cancel, security.
 
 The sandbox is a fake provider that behaves like execd + lakespace_runtime: it
-answers the trusted calls (bootstrap, begin, end, run_sql) with Nova payloads
+answers the trusted calls (bootstrap, begin, end, run_sql) with LakeSpace payloads
 and runs a tiny "user code" language (print, errors, sleeping). Redis is
 fakeredis, so queues, leases, locks and streams are the real commands.
 """
@@ -483,7 +483,7 @@ async def test_a_kernel_that_died_is_restarted_with_nova_bootstrapped(env):
     assert env["provider"].restarts == 1
     runtime = await state.active_runtime(CH)
     assert runtime.status == "READY" and runtime.generation == 2
-    # The new kernel ran Nova's bootstrap, so lakespace and SQL cells work again.
+    # The new kernel ran LakeSpace's bootstrap, so lakespace and SQL cells work again.
     assert any("__lakespace__.bootstrap" in code for code in env["provider"].ran[-3:])
     assert "runtime.restarted" in [name for name, _ in await events_of(env["redis"])]
 

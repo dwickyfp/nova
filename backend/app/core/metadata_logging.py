@@ -9,7 +9,7 @@ import psycopg
 from psycopg import sql
 
 # Parameter-length limits do not redact values embedded in PostgreSQL's ERROR
-# message itself. Workload sessions report sanitized categories through Nova;
+# message itself. Workload sessions report sanitized categories through LakeSpace;
 # database background processes retain the operator's server logging policy.
 METADATA_LOGGING_SETTINGS = MappingProxyType({
     "log_min_messages": "fatal",

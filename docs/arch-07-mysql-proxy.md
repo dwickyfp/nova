@@ -293,7 +293,7 @@ class MySQLProtocol:
     
     async def _send_handshake(self, writer, conn_id: int, scramble: bytes):
         payload = b"\x0a"  # protocol version
-        payload += b"8.0.33-Nova\x00"  # server version
+        payload += b"8.0.33-LakeSpace\x00"  # server version
         payload += struct.pack("<I", conn_id)
         payload += scramble[:8]
         payload += b"\x00"

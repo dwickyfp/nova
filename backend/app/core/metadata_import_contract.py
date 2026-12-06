@@ -31,7 +31,7 @@ _TABLE = re.compile(r"[A-Z][A-Z0-9_]{0,62}")
 _TARGET = re.compile(r"[a-z][a-z0-9_]{0,62}")
 
 #: Writer clocks a reviewed DATETIME column may carry. ``ENGINE_SESSION`` is the
-#: zone Nova pins on its engine connections, ``ENGINE_GLOBAL`` the engine's
+#: zone LakeSpace pins on its engine connections, ``ENGINE_GLOBAL`` the engine's
 #: global zone seen by unpinned raw connections and column defaults.
 CLOCKS = ("ENGINE_SESSION", "ENGINE_GLOBAL", "UTC")
 #: Classifications that cannot be imported without row-specific reconciliation.

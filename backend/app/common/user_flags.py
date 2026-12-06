@@ -1,6 +1,6 @@
 """Per-user account flags stored in the preference metadata (PostgreSQL).
 
-Nova has no user table (StarRocks is the source of truth, AGENTS.md rule #5), so
+LakeSpace has no user table (StarRocks is the source of truth, AGENTS.md rule #5), so
 a per-user flag cannot live on a user row. It lives in the preferences table,
 namespaced by a reserved key prefix so it can never collide with a UI preference.
 

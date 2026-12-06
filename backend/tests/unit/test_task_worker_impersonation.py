@@ -316,7 +316,7 @@ async def test_an_owner_connection_without_role_and_work_is_refused_on_nova(monk
             @asynccontextmanager
             async def refused():
                 raise ServicePrincipalRefused(
-                    "On Nova, acting as an owner needs the work's recorded role and a typed "
+                    "On LakeSpace, acting as an owner needs the work's recorded role and a typed "
                     "work reference"
                 )
                 yield  # pragma: no cover

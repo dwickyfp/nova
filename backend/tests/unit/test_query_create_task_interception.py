@@ -1,7 +1,7 @@
 """``CREATE TASK`` must be intercepted by the pipeline, never sent to the engine.
 
-This is the acceptance criterion that makes the Nova surface safe: a
-``CREATE TASK`` is a Nova statement, lowered to ``CONFIG_TASK*`` metadata, and the
+This is the acceptance criterion that makes the LakeSpace surface safe: a
+``CREATE TASK`` is a LakeSpace statement, lowered to ``CONFIG_TASK*`` metadata, and the
 engine must never see the raw text. The recording repository is what proves it —
 it captures exactly the SQL the engine would receive, so an empty call list is
 evidence, not an inference.
@@ -164,7 +164,7 @@ class TestRawCreateTaskNeverReachesEngine:
             database="db1",
             schema="default",
         )
-        # `executed_sql` is the Nova statement, not an engine statement; the
+        # `executed_sql` is the LakeSpace statement, not an engine statement; the
         # note says the task was saved and has not run, in the user's terms.
         assert not result.executed_sql.upper().startswith("SUBMIT TASK")
         assert result.warnings == [TASK_SAVED_NOTE]
@@ -378,9 +378,9 @@ class TestValidationFailureIsReported:
 
 class TestNonTaskStatementsAreUnaffected:
     async def test_native_submit_task_never_reaches_the_engine(self, wired):
-        """SUBMIT TASK is a Nova task run under the caller's sign-in and role.
+        """SUBMIT TASK is a LakeSpace task run under the caller's sign-in and role.
 
-        Without a Nova session (a MySQL client) its run could never start, so
+        Without a LakeSpace session (a MySQL client) its run could never start, so
         nothing is saved and the engine never receives the statement.
         """
         service, engine, tasks, _ = wired
@@ -393,7 +393,7 @@ class TestNonTaskStatementsAreUnaffected:
             schema="default",
         )
         assert not result.success
-        assert "Nova sign-in" in (result.error or "")
+        assert "Nova sign-in" in (result.error or "")  # rebrand-r3f: keep (R3a message)
         assert not engine.calls, "the engine must not receive SUBMIT TASK"
         assert tasks.tasks == {}, "SUBMIT TASK without a session must not save a task"
 

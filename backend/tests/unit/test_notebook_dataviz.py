@@ -1,4 +1,4 @@
-"""Add to Dataviz from a notebook: only a result Nova can run again qualifies."""
+"""Add to Dataviz from a notebook: only a result LakeSpace can run again qualifies."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ async def test_a_notebook_only_result_explains_why_not(monkeypatch):
     _setup(monkeypatch, table=TABLE)
     resolved = await previews._resolve_notebook(LOCATOR, USER)
     assert resolved.sql is None and resolved.provenance == "none"
-    assert "only Nova catalogs" in (resolved.provenance_issue or "")
+    assert "only LakeSpace catalogs" in (resolved.provenance_issue or "")
 
 
 async def test_a_changed_cell_or_another_role_cannot_be_added(monkeypatch):

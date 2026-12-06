@@ -5,7 +5,7 @@ durable record of executions and runtime lifecycles is in ``NOVA_SYSTEM``.
 Every key here expires on its own.
 
 * ``lakespace:nb:rt:<runtime>``      hash: the live runtime. Its existence is what a
-  notebook data token is bound to, so deleting it revokes Nova data access.
+  notebook data token is bound to, so deleting it revokes LakeSpace data access.
 * ``lakespace:nb:active:<notebook>`` the notebook's live runtime id.
 * ``lakespace:nb:last:<notebook>``   hash: how the last runtime ended.
 * ``lakespace:nb:runtimes``          set of live runtime ids (quotas, sweeps).
@@ -122,7 +122,7 @@ class RuntimeState:
     sandbox_id: str = ""
     context_id: str = ""
     generation: int = 1
-    #: The Nova session whose identity the runtime reads data as.
+    #: The LakeSpace session whose identity the runtime reads data as.
     session_id: str = ""
     active_role: str = ""
     security_version: int = 0

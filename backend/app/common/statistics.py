@@ -1,6 +1,6 @@
 """Small, dependency-free statistics for measured claims.
 
-Every quality number Nova shows carries its uncertainty. These are the
+Every quality number LakeSpace shows carries its uncertainty. These are the
 standard estimators the ontology evaluation and the benchmarks share:
 
 - ``wilson``: a 95% interval for a proportion, well behaved at small n and

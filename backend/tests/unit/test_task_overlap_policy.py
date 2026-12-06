@@ -1,7 +1,7 @@
 """`OVERLAP_POLICY` runtime enforcement (NOVA-54 / 9b stage 3b).
 
 Stage 2 stored ``overlap_policy`` and validated its value, but the scheduler and
-worker never read it — the policy was inert. These tests pin the three Nova
+worker never read it — the policy was inert. These tests pin the three LakeSpace
 semantics at graph-run **enqueue** (scheduler) and at **claim** (worker queue
 deferral), with in-memory fakes and no engine.
 

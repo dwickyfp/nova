@@ -13,7 +13,7 @@ connection with it — nothing caches it.
 
 ``SessionCredentialProvider`` reads the password from the existing session path:
 an authenticated user's Fernet-encrypted password in the Redis session store.
-Nova has no reverse index from username to session id, so the provider scans the
+LakeSpace has no reverse index from username to session id, so the provider scans the
 live session keys and matches on the ``username`` field. It is not used by the
 standalone worker. Manual runs resolve their exact persisted session reference
 in DelegateExecutor; schedules use a role-bound service account.

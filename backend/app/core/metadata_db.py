@@ -1,4 +1,4 @@
-"""Transactional PostgreSQL access for Nova's control plane.
+"""Transactional PostgreSQL access for LakeSpace's control plane.
 
 Repositories receive a connection only inside an actor-bound transaction. This
 module does not initialize schemas or retry transactions with uncertain outcomes.

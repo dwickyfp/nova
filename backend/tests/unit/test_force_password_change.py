@@ -1,6 +1,6 @@
-"""Nova's `ALTER USER … REQUIRE PASSWORD CHANGE` statement and its flag store.
+"""LakeSpace's `ALTER USER … REQUIRE PASSWORD CHANGE` statement and its flag store.
 
-The statement is Nova metadata (StarRocks has no such attribute): it records a
+The statement is LakeSpace metadata (StarRocks has no such attribute): it records a
 flag in `nova_meta.config_user_preferences`, and login reads it to require a
 password change at first use. These tests pin the parser, the store helper, and
 the login/change-password wiring.

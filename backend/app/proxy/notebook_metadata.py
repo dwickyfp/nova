@@ -1,15 +1,15 @@
 """Catalog answers for the DuckDB MySQL scanner on a notebook connection.
 
-A notebook's DuckDB attaches Nova with the ``mysql`` extension, which reads
+A notebook's DuckDB attaches LakeSpace with the ``mysql`` extension, which reads
 the catalog with four fixed ``information_schema`` queries before it scans a
 table or runs ``mysql_query``. Ranger governs ``information_schema`` column by
 column, so a role that may read its own tables can still be refused the
-catalog itself, and every Nova query in its notebook would fail.
+catalog itself, and every LakeSpace query in its notebook would fail.
 
-Nova's rule for "which databases may this role see" is ``SHOW DATABASES``
+LakeSpace's rule for "which databases may this role see" is ``SHOW DATABASES``
 (``catalog/access.py``), so the scanner's queries are answered with it:
 
-* schemas: ``SHOW DATABASES`` through the governed path, Nova's hidden
+* schemas: ``SHOW DATABASES`` through the governed path, LakeSpace's hidden
   databases removed, exactly as a MySQL client sees them;
 * columns: the scanner's own query first; when the engine refuses it,
   ``SHOW TABLES`` and ``SHOW FULL COLUMNS`` through the governed path, so the

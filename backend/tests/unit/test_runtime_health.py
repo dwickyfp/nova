@@ -1,4 +1,4 @@
-"""Unit coverage for Nova runtime service health signals."""
+"""Unit coverage for LakeSpace runtime service health signals."""
 
 from __future__ import annotations
 
