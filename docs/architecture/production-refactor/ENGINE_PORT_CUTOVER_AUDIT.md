@@ -78,7 +78,7 @@ proxy addendum, [IDENTITY_ASSERTION.md](../native-engine/IDENTITY_ASSERTION.md),
 | Engine lifecycle | `main.py`, `proxy/__main__.py`, `worker/__main__.py`, `scheduler/__main__.py`, seed scripts | `admin("engine_lifecycle")` start, time zone, stop | **Port, LakeSpace-tested** for startup and readiness (`test_the_app_starts_and_serves_a_query_without_starrocks`) | On LakeSpace, start waits for the gateway and opens no StarRocks pool; capabilities come from the engine and the readiness `SELECT 1` is answered by the gateway. The StarRocks administrative pool opens on first use, so a StarRocks-only surface fails on its own request while StarRocks is absent instead of stopping the process |
 | Monitoring | `modules/monitoring/repository.py`, `routine_load/reconciler.py` | `admin("engine_monitoring")`, direct FE settings | System | Gateway metrics and `SHOW QUERIES` replace FE monitoring |
 | AI functions | `modules/llm_functions/*` | `admin("ai_functions")`, root connection | System | StarRocks UDF registration; no LakeSpace UDF sandbox yet (M6-001) |
-| Migration target | `modules/migration/repository.py` | `admin("migration_target")` | System | Table migration to Iceberg v3 is a W5 task (D4) |
+| Migration target | `modules/migration/` | `admin("migration_target")` | **Retired at W5** (owner decision, 2026-12-06) | None. The module copies tables from one StarRocks cluster into another and has no LakeSpace meaning, so it is not ported. `lakespace-migrate` replaces it: it exports from StarRocks and loads Iceberg v3 tables on the gateway (D4, R15) |
 | Functions | `modules/functions/service.py` | `admin("object_lifecycle")` | System | StarRocks function DDL |
 
 ## Gaps to close, in order

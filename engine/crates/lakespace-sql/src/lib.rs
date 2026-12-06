@@ -11,6 +11,7 @@ pub mod ast;
 pub mod autopilot;
 pub mod dialect;
 pub mod error;
+pub mod expression;
 pub mod features;
 pub mod functions;
 pub mod parser;

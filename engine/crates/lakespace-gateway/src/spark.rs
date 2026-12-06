@@ -205,6 +205,7 @@ impl SparkConnectGateway {
                 }
             }
         };
+        crate::flight::refuse_syntax_only(&session)?;
         if let Some(user) = caller.user
             && !user.user_id.is_empty()
             && user.user_id != session.principal.user

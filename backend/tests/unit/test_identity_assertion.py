@@ -349,6 +349,23 @@ def test_a_signed_assertion_carries_exactly_the_contract_claims() -> None:
     assert authorization_header(token) == ("authorization", f"LakeSpace-Assertion {token}")
 
 
+def test_the_syntax_analysis_service_signs_with_its_purpose_and_no_act() -> None:
+    token = sign_assertion(
+        _key(), principal="svc_syntax", role="syntax_analysis", security_context_version=1,
+        session="syntax", kind="service", purpose="syntax_analysis", now=NOW,
+    )
+    claims = _decode(token.split(".")[1])
+    assert (claims["sub"], claims["kind"], claims["purpose"]) == (
+        "svc_syntax", "service", "syntax_analysis")
+    assert "act" not in claims
+    with pytest.raises(AssertionRefused):
+        sign_assertion(
+            _key(), principal="svc_syntax", role="syntax_analysis", security_context_version=1,
+            session="syntax", kind="service", purpose="syntax_analysis", now=NOW,
+            act={"sub": "alice", "role": "ANALYST", "task": "task:t"},
+        )
+
+
 @pytest.mark.parametrize(
     "overrides",
     [

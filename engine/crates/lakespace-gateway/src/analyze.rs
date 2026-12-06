@@ -295,6 +295,94 @@ fn worksheet_refusal(a: &StatementAnalysis) -> Option<&'static str> {
     None
 }
 
+/// The `AnalyzeExpressions` action (R11): semantic model expressions, each
+/// parsed on its own by the engine's grammar (`lakespace_sql::expression`).
+///
+/// Request (`lakespace-expressions-request/1`):
+/// `{"format": ..., "expressions": ["SUM(amount)", ...]}`, at most
+/// [`MAX_EXPRESSIONS`] of at most [`MAX_EXPRESSION_BYTES`] bytes each.
+///
+/// Result (`lakespace-expressions/1`), one entry per expression in order:
+/// its column references with byte spans, its outermost aggregates and
+/// whether it is one aggregate; or `refused` (`comment`, `subquery`,
+/// `variable`, `window`); or a syntax `error`. Nothing is read: the analysis
+/// is the same under any role. The text is never echoed except as the
+/// engine prints an aggregate and its terms; the audit records the body's
+/// SHA-256 and the number of expressions.
+pub const ANALYZE_EXPRESSIONS: &str = "AnalyzeExpressions";
+pub const EXPRESSIONS_REQUEST_FORMAT: &str = "lakespace-expressions-request/1";
+pub const EXPRESSIONS_FORMAT: &str = "lakespace-expressions/1";
+pub const MAX_EXPRESSIONS: usize = 512;
+pub const MAX_EXPRESSION_BYTES: usize = 16_000;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExpressionsRequest {
+    format: String,
+    expressions: Vec<String>,
+}
+
+pub fn expressions_request(body: &[u8]) -> Result<(Value, AnalysisDigest), Status> {
+    if body.len() > MAX_SQL_BYTES {
+        return Err(Status::invalid_argument(
+            "the expressions request is too large",
+        ));
+    }
+    let r: ExpressionsRequest = serde_json::from_slice(body).map_err(|_| {
+        Status::invalid_argument(format!(
+            "the body is not a {EXPRESSIONS_REQUEST_FORMAT} request"
+        ))
+    })?;
+    if r.format != EXPRESSIONS_REQUEST_FORMAT {
+        return Err(Status::invalid_argument(format!(
+            "the request format is not {EXPRESSIONS_REQUEST_FORMAT}"
+        )));
+    }
+    if r.expressions.len() > MAX_EXPRESSIONS
+        || r.expressions.iter().any(|e| e.len() > MAX_EXPRESSION_BYTES)
+    {
+        return Err(Status::invalid_argument(format!(
+            "at most {MAX_EXPRESSIONS} expressions of at most {MAX_EXPRESSION_BYTES} bytes"
+        )));
+    }
+    let expressions: Vec<Value> = r
+        .expressions
+        .iter()
+        .map(String::as_str)
+        .map(expression_json)
+        .collect();
+    Ok((
+        json!({"format": EXPRESSIONS_FORMAT, "dialect": lakespace_sql::expression::DIALECT, "expressions": expressions}),
+        AnalysisDigest {
+            sha256: hex(&Sha256::digest(body)),
+            statements: r.expressions.len(),
+        },
+    ))
+}
+
+fn expression_json(sql: &str) -> Value {
+    match lakespace_sql::expression::analyze_expression(sql) {
+        Err(e) => json!({"error": error_json(&e)}),
+        Ok(Err(refusal)) => json!({"refused": refusal.as_str()}),
+        Ok(Ok(a)) => json!({
+            "columns": a.columns.iter().map(|c| json!({
+                "parts": c.parts,
+                "quoted": c.quoted,
+                "start": c.bytes.start,
+                "end": c.bytes.end,
+            })).collect::<Vec<_>>(),
+            "aggregates": a.aggregates.iter().map(|g| json!({
+                "function": g.function,
+                "distinct": g.distinct,
+                "text": g.text,
+                "columns": g.columns,
+                "terms": g.terms,
+            })).collect::<Vec<_>>(),
+            "whole": a.whole,
+        }),
+    }
+}
+
 async fn statement_json(
     nova: &LakeSpaceSession,
     s: &SpannedStatement,
@@ -447,4 +535,59 @@ fn error_json(e: &LakeSpaceError) -> Value {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod expression_tests {
+    use super::*;
+
+    fn request(expressions: &[&str]) -> Vec<u8> {
+        serde_json::to_vec(
+            &json!({"format": EXPRESSIONS_REQUEST_FORMAT, "expressions": expressions}),
+        )
+        .unwrap()
+    }
+
+    /// The golden file the Python client's tests read too.
+    #[test]
+    fn the_golden_expressions_analyse_as_recorded() {
+        let golden: Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/lakespace-expressions-1.json"
+        ))
+        .unwrap();
+        let expressions: Vec<&str> = golden["expressions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e.as_str().unwrap())
+            .collect();
+        let (v, digest) = expressions_request(&request(&expressions)).unwrap();
+        assert_eq!(v, golden["result"], "{v:#}");
+        assert_eq!(digest.statements, expressions.len());
+        assert!(
+            !v.to_string().contains("SELECT 1"),
+            "a refusal echoes nothing"
+        );
+    }
+
+    #[test]
+    fn a_syntax_error_is_the_expressions_error() {
+        let (v, _) = expressions_request(&request(&["a +", "b"])).unwrap();
+        assert_eq!(
+            v["expressions"][0]["error"]["code"],
+            "LAKESPACE_SYNTAX_ERROR"
+        );
+        assert_eq!(v["expressions"][1]["columns"][0]["parts"], json!(["b"]));
+    }
+
+    #[test]
+    fn malformed_and_oversized_requests_are_refused() {
+        assert!(expressions_request(b"{}").is_err());
+        let wrong = serde_json::to_vec(&json!({"format": "x", "expressions": []})).unwrap();
+        assert!(expressions_request(&wrong).is_err());
+        let long = "a".repeat(MAX_EXPRESSION_BYTES + 1);
+        assert!(expressions_request(&request(&[long.as_str()])).is_err());
+        let many = vec!["a"; MAX_EXPRESSIONS + 1];
+        assert!(expressions_request(&request(&many)).is_err());
+    }
 }
