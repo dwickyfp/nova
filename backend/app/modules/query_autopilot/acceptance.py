@@ -60,6 +60,7 @@ async def collect_ranger_acceptance(
 
     from app.common.identifiers import check_identifier
     from app.modules.access_control.service import access_control_service
+    from app.modules.query_autopilot.actions import native_structure, require_native_action
     from app.modules.query_autopilot.correctness import (
         equivalent,
         prove_result,
@@ -73,6 +74,9 @@ async def collect_ranger_acceptance(
     from app.modules.query_autopilot.models import utcnow
     from app.sql_frontend.autopilot import deterministic_order
 
+    require_native_action(candidate.kind)
+    if native_structure():
+        raise ValueError("patched_fe_acceptance_requires_starrocks")
     if not candidate.scope.policy_revision:
         raise ValueError("ranger_acceptance_unsupported")
     group = check_identifier(enrollment.budget.resource_group, field="resource group")

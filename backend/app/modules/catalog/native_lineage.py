@@ -56,7 +56,10 @@ class Lookup(BaseModel):
 
 
 def node(
-    endpoint: EngineObject | StageObject | ExternalIceberg, name: Name, kind: str, at: datetime | None
+    endpoint: EngineObject | StageObject | ExternalIceberg,
+    name: Name,
+    kind: str,
+    at: datetime | None,
 ) -> LineageNode:
     if isinstance(endpoint, ExternalIceberg):
         return LineageNode(

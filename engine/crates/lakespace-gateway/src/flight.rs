@@ -1405,10 +1405,15 @@ impl FlightSqlService for FlightSqlGateway {
         let action = request.get_ref().r#type.as_str();
         if matches!(
             action,
-            crate::analyze::ANALYZE_STATEMENTS | crate::analyze::VERIFY_SEMANTIC
+            crate::analyze::ANALYZE_STATEMENTS
+                | crate::analyze::VERIFY_SEMANTIC
+                | crate::analyze::AUTOPILOT_STRUCTURE
         ) {
+            let structural = action == crate::analyze::AUTOPILOT_STRUCTURE;
             let verify = action == crate::analyze::VERIFY_SEMANTIC;
-            let event = if verify {
+            let event = if structural {
+                "autopilot_structure"
+            } else if verify {
                 "verify_semantic_query"
             } else {
                 "analyze_statements"
@@ -1416,7 +1421,9 @@ impl FlightSqlService for FlightSqlGateway {
             let session = self.session(request.metadata())?;
             let analysed = {
                 let nova = session.nova.lock().await;
-                if verify
+                if structural {
+                    crate::analyze::autopilot_request(&nova, &request.get_ref().body).await
+                } else if verify
                     && session
                         .asserted
                         .as_ref()
@@ -1530,6 +1537,10 @@ impl FlightSqlService for FlightSqlGateway {
             Ok(ActionType {
                 r#type: crate::dataset_query::ACTION.into(),
                 description: "Bind a dataset source with typed query parameters".into(),
+            }),
+            Ok(ActionType {
+                r#type: crate::analyze::AUTOPILOT_STRUCTURE.into(),
+                description: "Bound workload shape and snapshot mapping for the active role".into(),
             }),
             Ok(ActionType {
                 r#type: crate::analyze::VERIFY_SEMANTIC.into(),
