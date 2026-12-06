@@ -843,7 +843,7 @@ fn castable_rows(
         } else {
             lit(true)
         };
-        let code = if t.nullable {
+        let mut code = if t.nullable {
             when(!casts, lit(DOES_NOT_CAST as i8))
         } else {
             when(value.is_null(), lit(EMPTY_NOT_NULL as i8)).when(!casts, lit(DOES_NOT_CAST as i8))

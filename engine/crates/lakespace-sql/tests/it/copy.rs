@@ -227,7 +227,7 @@ impl TableWrite for Table {
         assert_eq!(database, "sales");
         if self.refuse_records.load(Ordering::SeqCst) {
             return Err(lakespace_sql::error::LakeSpaceError::new(
-                ErrorCode::ServiceUnavailable,
+                ErrorCode::StorageUnavailable,
                 "the load history is unavailable",
             ));
         }
@@ -776,7 +776,10 @@ async fn nsql_stg_009_loads_are_recorded_without_their_values() {
     let record = f.table.records.lock().unwrap().pop().unwrap();
     assert_eq!(record.state, "load_failed");
     assert_eq!(record.error_code.as_deref(), Some(e.code.as_str()));
-    assert_eq!((record.rows_loaded, record.first_rejected), (0, None));
+    assert_eq!(
+        (record.rows_loaded, record.first_rejected.as_ref()),
+        (0, None)
+    );
     assert!(!format!("{record:?}").contains("'x'"));
 
     // SKIP_FILE: the failed file's note is its code, not the message.

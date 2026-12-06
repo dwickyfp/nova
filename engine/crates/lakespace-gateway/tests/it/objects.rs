@@ -2018,7 +2018,7 @@ async fn loads_are_recorded_once_and_shown_only_to_who_may_see_them() {
         };
         assert_eq!(
             ids(c.loads("sales", mine, 10).await.unwrap()),
-            [own.clone()]
+            std::slice::from_ref(&own)
         );
         let monitored = vec![pipe.clone()];
         let watching = LoadScope::Visible {

@@ -1726,6 +1726,16 @@ fn grant_as(policy: Arc<dyn PolicyProvider>, role: &str, sql: &str) -> Result<()
         .unwrap()
 }
 
+/// statement, grant, grant option, privileges, target, role.
+type Case = (
+    &'static str,
+    bool,
+    bool,
+    Vec<&'static str>,
+    GrantOn,
+    &'static str,
+);
+
 /// `GRANT` and `REVOKE` of privileges reach the policy store's grants as
 /// the store records them, as the signed-in user and its active role:
 /// names resolved against the current database and schema, roles folded,
@@ -1740,7 +1750,7 @@ fn grant_and_revoke_of_privileges_reach_the_policy_store() {
         kind: "table",
         object: Securable::Table(TableReference::full("nova", "public", t)),
     };
-    let cases: Vec<(&str, bool, bool, Vec<&str>, GrantOn, &str)> = vec![
+    let cases: Vec<Case> = vec![
         (
             "grant select, insert on table t to role Analyst with grant option",
             true,

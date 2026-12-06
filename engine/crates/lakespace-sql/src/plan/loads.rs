@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use arrow::array::{Array, ArrayRef, Int64Array, StringArray, TimestampMicrosecondArray};
+use arrow::array::{ArrayRef, Int64Array, StringArray, TimestampMicrosecondArray};
 use arrow::datatypes::{DataType, Field, Schema, TimeUnit};
 use arrow::record_batch::RecordBatch;
 use datafusion::common::TableReference;
@@ -290,7 +290,9 @@ fn load_batch(rows: &[LoadRecord]) -> Result<RecordBatch> {
             .filter(|f| (f.status == "LOAD_FAILED") == failed && f.status != "SKIPPED")
             .count() as i64
     };
-    let rejected = |r: &LoadRecord| r.first_rejected.as_ref();
+    fn rejected(r: &LoadRecord) -> Option<&FirstRejected> {
+        r.first_rejected.as_ref()
+    }
     let mut log = Vec::with_capacity(rows.len());
     for r in rows {
         log.push(serde_json::to_string(&r.files).map_err(json_error)?);
