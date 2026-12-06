@@ -17,7 +17,9 @@ create_role ::= CREATE [ OR REPLACE ] ROLE [ IF NOT EXISTS ] role_name property*
 -- properties: COMMENT
 create_user ::= CREATE [ OR REPLACE ] USER [ IF NOT EXISTS ] user_name property*
 -- properties: DEFAULT_ROLE = role_name, MUST_CHANGE_PASSWORD = boolean,
---             DISABLED = boolean, COMMENT
+--             DISABLED = boolean, COMMENT, and the user's defaults for the
+--             session parameters TIMEZONE, QUERY_TAG, STATEMENT_TIMEOUT,
+--             DATE_OUTPUT_FORMAT, TIMESTAMP_OUTPUT_FORMAT, BINARY_OUTPUT_FORMAT
 user_action ::= SET property+ | UNSET list(property_key)
               | RESET PASSWORD                       -- issues a one-time credential flow
 ```

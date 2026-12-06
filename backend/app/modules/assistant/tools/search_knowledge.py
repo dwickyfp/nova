@@ -144,8 +144,9 @@ class SearchKnowledgeTool:
     description = (
         "Search packaged Nova product guidance and SQL playbooks using topic keywords "
         "in English or Indonesian. Returns bounded guidance. "
-        "For exact packaged SQL grammar use query 'syntax:CREATE TABLE' or "
-        "'syntax:createTableStatement'; referenced rules can be looked up the same way. "
+        "For the exact SQL grammar of the connected engine use query 'syntax:CREATE TABLE' "
+        "or an exact rule name from an earlier answer; referenced rules can be looked up "
+        "the same way. "
         "These references describe Nova; they do not prove current "
         "database contents, privileges, deployment configuration, or task status."
     )

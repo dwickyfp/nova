@@ -1,0 +1,791 @@
+-- LakeSpace SQL grammar reference, generated from docs/architecture/native-engine/grammar
+-- by backend/scripts/generate_lakespace_grammar_reference.py. Do not edit.
+
+-- source: README.md#lexical-structure-v1
+identifier        ::= unquoted_identifier | quoted_identifier
+
+-- source: README.md#lexical-structure-v1
+unquoted_identifier ::= letter_or_underscore ( letter_or_underscore | digit | '$' )*
+                      -- folded to lowercase (ADR-002 Q1)
+
+-- source: README.md#lexical-structure-v1
+quoted_identifier ::= '"' ( any_char_except_double_quote | '""' )+ '"'
+                      -- kept exactly as written, case-sensitive
+
+-- source: README.md#lexical-structure-v1
+letter_or_underscore ::= 'a'..'z' | 'A'..'Z' | '_'
+
+-- source: README.md#lexical-structure-v1
+string_literal    ::= "'" ( any_char_except_single_quote | "''" )* "'"
+                      -- no backslash escapes
+
+-- source: README.md#lexical-structure-v1
+dollar_string     ::= '$$' any_text_without_double_dollar '$$'
+                      -- only for task and model bodies written in another language
+
+-- source: README.md#lexical-structure-v1
+integer_literal   ::= digit+
+
+-- source: README.md#lexical-structure-v1
+decimal_literal   ::= digit+ '.' digit* | '.' digit+
+
+-- source: README.md#lexical-structure-v1
+float_literal     ::= ( integer_literal | decimal_literal ) ( 'e' | 'E' ) [ '+' | '-' ] digit+
+
+-- source: README.md#lexical-structure-v1
+boolean_literal   ::= TRUE | FALSE
+
+-- source: README.md#lexical-structure-v1
+null_literal      ::= NULL
+
+-- source: README.md#lexical-structure-v1
+typed_literal     ::= ( DATE | TIME | TIMESTAMP | TIMESTAMPTZ | UUID ) string_literal
+                    | DECIMAL '(' integer_literal ',' integer_literal ')' string_literal
+
+-- source: README.md#lexical-structure-v1
+parameter         ::= '?' | '$' digit+          -- chosen by the client protocol
+
+-- source: README.md#lexical-structure-v1
+named_parameter   ::= ':' identifier            -- scripting and IDENTIFIER() only
+
+-- source: README.md#lexical-structure-v1
+line_comment      ::= '--' any_text_to_end_of_line
+
+-- source: README.md#lexical-structure-v1
+block_comment     ::= '/*' any_text '*/'        -- not nested
+
+-- source: README.md#lexical-structure-v1
+statement_list    ::= statement ( ';' statement )* [ ';' ]
+
+-- source: README.md#names-v1
+object_name   ::= identifier
+                | identifier '.' identifier
+                | identifier '.' identifier '.' identifier
+                -- name | schema.name | database.schema.name
+
+-- source: README.md#names-v1
+schema_name   ::= identifier | identifier '.' identifier
+
+-- source: README.md#names-v1
+database_name ::= identifier
+
+-- source: README.md#names-v1
+column_name   ::= identifier
+
+-- source: README.md#names-v1
+role_name     ::= identifier
+
+-- source: README.md#names-v1
+user_name     ::= identifier
+
+-- source: README.md#names-v1
+dynamic_name  ::= IDENTIFIER '(' named_parameter ')'
+                -- binds a name from a parameter; never from a string literal
+
+-- source: README.md#names-v1
+stage_ref     ::= '@' object_name [ '/' stage_path ]
+
+-- source: README.md#names-v1
+stage_path    ::= path_segment ( '/' path_segment )* [ '/' ]
+
+-- source: README.md#common-value-forms-v1
+duration      ::= integer_literal duration_unit
+
+-- source: README.md#common-value-forms-v1
+duration_unit ::= SECOND | SECONDS | MINUTE | MINUTES | HOUR | HOURS | DAY | DAYS
+                -- singular and plural are one spelling: the number decides
+
+-- source: README.md#common-value-forms-v1
+signed_duration ::= [ '-' ] duration
+
+-- source: README.md#common-value-forms-v1
+property      ::= property_key '=' property_value
+
+-- source: README.md#common-value-forms-v1
+property_key  ::= identifier                    -- checked against the kind's property table
+
+-- source: README.md#common-value-forms-v1
+property_value ::= literal
+                 | identifier                   -- object name or enum keyword
+                 | duration
+                 | '(' list(property_value) ')' -- list
+                 | '(' property+ ')'            -- nested properties
+
+-- source: README.md#common-value-forms-v1
+literal       ::= string_literal | integer_literal | decimal_literal | float_literal
+                | boolean_literal | null_literal | typed_literal
+
+-- source: ddl.md#1-common-object-forms
+statement ::= create_stmt | alter_stmt | drop_stmt | undrop_stmt
+            | show_stmt | describe_stmt | use_stmt | session_stmt | explain_stmt
+            | query | dml_stmt | transaction_stmt            -- query.md, dml.md
+            | grant_stmt | revoke_stmt                       -- governance.md
+            | copy_stmt | list_stmt | remove_stmt | execute_task_stmt  -- pipelines.md
+
+-- source: ddl.md#1-common-object-forms
+-- [v1] general form; each kind below narrows it
+create_stmt ::= CREATE [ OR REPLACE ] kind [ IF NOT EXISTS ] object_name
+                kind_body
+-- OR REPLACE together with IF NOT EXISTS is LAKESPACE_PROPERTY_CONFLICT.
+-- OR REPLACE replaces the object in one metadata commit; readers see the old
+-- or the new object, never neither. The old object enters the drop retention.
+
+-- source: ddl.md#1-common-object-forms
+-- [P2] declarative form; reserved in v1
+create_or_alter_stmt ::= CREATE OR ALTER kind object_name kind_body
+
+-- source: ddl.md#1-common-object-forms
+alter_stmt   ::= ALTER kind [ IF EXISTS ] object_name alter_action
+
+-- source: ddl.md#1-common-object-forms
+alter_action ::= SET property+                                   -- [v1]
+               | UNSET list(property_key)                        -- [v1]
+               | RENAME TO object_name                           -- [v1]
+               | kind_action                                     -- per kind
+
+-- source: ddl.md#1-common-object-forms
+drop_stmt    ::= DROP kind [ IF EXISTS ] object_name [ CASCADE | RESTRICT ]   -- [v1]
+-- Default is RESTRICT for every kind: the drop fails while another object
+-- depends on it. CASCADE drops the dependents in the same metadata commit.
+
+-- source: ddl.md#1-common-object-forms
+undrop_stmt  ::= UNDROP kind object_name [ RENAME TO object_name ]           -- [v1] TABLE; other kinds [v1.x]
+-- Restores the most recently dropped object of that name while it is inside
+-- its RETENTION window. The target name must be free.
+
+-- source: ddl.md#1-common-object-forms
+kind ::= DATABASE | SCHEMA | TABLE | VIEW | DYNAMIC TABLE | STREAM | TASK
+       | STAGE | FUNCTION | PIPE | CONNECTION | ROLE | USER | MODEL | SEMANTIC VIEW
+       | ROW ACCESS POLICY | MASKING POLICY | TAG | SECURE VIEW
+
+-- source: ddl.md#2-database-and-schema
+-- [v1]
+create_database ::= CREATE [ OR REPLACE ] DATABASE [ IF NOT EXISTS ] database_name
+                    [ FROM CONNECTION object_name ]      -- [v1.x] linked database
+                    property*
+-- properties: COMMENT, RETENTION
+
+-- source: ddl.md#2-database-and-schema
+database_action ::= REFRESH [ SCHEMA identifier ]        -- [v1.x] linked database only
+
+-- source: ddl.md#2-database-and-schema
+create_schema   ::= CREATE [ OR REPLACE ] SCHEMA [ IF NOT EXISTS ] schema_name
+                    [ CLONE schema_name [ time_travel ] ]  -- [P2]
+                    property*
+-- properties: COMMENT, RETENTION
+
+-- source: ddl.md#3-table-v1
+create_table ::= CREATE [ OR REPLACE ] TABLE [ IF NOT EXISTS ] object_name
+                 ( '(' list(table_element) ')' [ table_clause* ] property* [ AS query ]
+                 | table_clause* property* AS query
+                 | CLONE object_name [ time_travel ] property* )     -- CLONE: [P2]
+
+-- source: ddl.md#3-table-v1
+table_element ::= column_def | table_constraint
+
+-- source: ddl.md#3-table-v1
+column_def    ::= column_name data_type [ column_option* ]
+
+-- source: ddl.md#3-table-v1
+column_option ::= NOT NULL
+                | DEFAULT expr                    -- constant or deterministic expression
+                | COMMENT '=' string_literal
+                | WITH MASKING POLICY object_name  -- [v1.x]
+
+-- source: ddl.md#3-table-v1
+table_constraint ::= [ CONSTRAINT identifier ] PRIMARY KEY '(' list(column_name) ')'
+                   -- informational only: not enforced, used by the optimizer and
+                   -- semantic views; NOT ENFORCED is implied and not written
+
+-- source: ddl.md#3-table-v1
+table_clause  ::= PARTITION BY '(' list(partition_transform) ')'
+                | CLUSTER BY '(' list(column_name) ')'
+
+-- source: ddl.md#3-table-v1
+partition_transform ::= column_name
+                      | ( YEAR | MONTH | DAY | HOUR ) '(' column_name ')'
+                      | BUCKET '(' integer_literal ',' column_name ')'
+                      | TRUNCATE '(' integer_literal ',' column_name ')'
+-- properties: COMMENT, RETENTION
+
+-- source: ddl.md#3-table-v1
+table_action ::= ADD COLUMN [ IF NOT EXISTS ] column_def
+               | DROP COLUMN [ IF EXISTS ] column_name
+               | RENAME COLUMN column_name TO column_name
+               | ALTER COLUMN column_name column_change
+               | PARTITION BY '(' list(partition_transform) ')'   -- partition evolution
+               | CLUSTER BY '(' list(column_name) ')'
+               | DROP CLUSTER BY
+               | ADD ROW ACCESS POLICY object_name ON '(' list(column_name) ')'   -- [v1.x]
+               | DROP ROW ACCESS POLICY object_name                              -- [v1.x]
+               | SWAP WITH object_name                                           -- [P2]
+               | maintenance_action                                              -- maintenance.md
+
+-- source: ddl.md#3-table-v1
+column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
+                | SET NOT NULL | DROP NOT NULL
+                | SET DEFAULT expr | DROP DEFAULT
+                | SET COMMENT '=' string_literal | UNSET COMMENT
+                | SET MASKING POLICY object_name | UNSET MASKING POLICY        -- [v1.x]
+
+-- source: ddl.md#4-view-v1
+create_view ::= CREATE [ OR REPLACE ] [ SECURE ] VIEW [ IF NOT EXISTS ] object_name
+                [ '(' list(column_name [ COMMENT '=' string_literal ]) ')' ]
+                property* AS query
+-- SECURE: [P2]. properties: COMMENT
+
+-- source: ddl.md#4-view-v1
+view_action ::= SET SECURE | UNSET SECURE      -- [P2]
+
+-- source: ddl.md#5-connection-v1x
+create_connection ::= CREATE [ OR REPLACE ] CONNECTION [ IF NOT EXISTS ] object_name property+
+-- required: TYPE = POSTGRES | STARROCKS | SNOWFLAKE | S3 | ...
+--           ENDPOINT = string, SECRET = string (a reference to a managed secret)
+-- optional: COMMENT
+
+-- source: ddl.md#6-model-v1x-and-semantic-view-p2
+create_model ::= CREATE [ OR REPLACE ] MODEL [ IF NOT EXISTS ] object_name
+                 property+ AS query
+-- properties: TYPE = FORECAST | CLASSIFICATION | REGRESSION | ANOMALY
+--             TARGET = column_name, TIMESTAMP_COLUMN = column_name,
+--             SERIES = ( list(column_name) ), OPTIONS = ( property+ ), COMMENT
+
+-- source: ddl.md#6-model-v1x-and-semantic-view-p2
+create_semantic_view ::= CREATE [ OR REPLACE ] SEMANTIC VIEW [ IF NOT EXISTS ] object_name
+    TABLES '(' list(sv_table) ')'
+    [ RELATIONSHIPS '(' list(sv_relationship) ')' ]
+    [ DIMENSIONS '(' list(sv_item) ')' ]
+    [ METRICS '(' list(sv_item) ')' ]
+    property*
+
+-- source: ddl.md#6-model-v1x-and-semantic-view-p2
+sv_table        ::= identifier AS object_name [ PRIMARY KEY '(' list(column_name) ')' ]
+
+-- source: ddl.md#6-model-v1x-and-semantic-view-p2
+sv_relationship ::= identifier '(' list(column_name) ')' REFERENCES identifier
+
+-- source: ddl.md#6-model-v1x-and-semantic-view-p2
+sv_item         ::= identifier '.' identifier AS expr [ COMMENT '=' string_literal ]
+
+-- source: ddl.md#7-discovery-show-and-describe-v1
+show_stmt  ::= SHOW show_kind [ LIKE string_literal ] [ IN scope ] [ LIMIT integer_literal ]
+             | show_grants                               -- governance.md
+
+-- source: ddl.md#7-discovery-show-and-describe-v1
+show_kind  ::= DATABASES | SCHEMAS | TABLES | VIEWS | DYNAMIC TABLES | STREAMS | TASKS
+             | STAGES | PIPES | CONNECTIONS | ROLES | USERS | MODELS | SEMANTIC VIEWS
+             | ROW ACCESS POLICIES | MASKING POLICIES | TAGS | COLUMNS | FUNCTIONS
+             | USER FUNCTIONS | PARAMETERS | QUERIES | TABLE HEALTH
+
+-- source: ddl.md#7-discovery-show-and-describe-v1
+scope      ::= ACCOUNT | DATABASE database_name | SCHEMA schema_name
+             | TABLE object_name | SESSION | ROLE role_name | USER user_name
+
+-- source: ddl.md#7-discovery-show-and-describe-v1
+describe_stmt ::= DESCRIBE kind object_name
+                | DESCRIBE SESSION
+                | DESCRIBE QUERY string_literal          -- by query ID
+
+-- source: ddl.md#7-discovery-show-and-describe-v1
+cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
+
+-- source: ddl.md#8-use-and-session-v1
+use_stmt     ::= USE DATABASE database_name
+               | USE SCHEMA schema_name
+               | USE ROLE role_name
+
+-- source: ddl.md#8-use-and-session-v1
+session_stmt ::= ALTER SESSION SET property+
+               | ALTER SESSION UNSET list(property_key)
+               | ALTER USER user_name SET property+        -- user-level defaults
+               | ALTER ACCOUNT SET property+               -- ACCOUNTADMIN only
+
+-- source: ddl.md#9-explain-v1
+explain_stmt ::= EXPLAIN [ LOGICAL | PHYSICAL | DISTRIBUTED ] [ ANALYZE ] statement
+
+-- source: ddl.md#10-sql-function-v1
+create_function ::= CREATE [ OR REPLACE ] FUNCTION [ IF NOT EXISTS ] object_name
+                    '(' [ list(argument_name type) ] ')' RETURNS type
+                    [ LANGUAGE SQL ] property* AS ( string_literal | dollar_string )
+-- properties: COMMENT
+
+-- source: ddl.md#10-sql-function-v1
+drop_function   ::= DROP FUNCTION [ IF EXISTS ] object_name
+
+-- source: ddl.md#10-sql-function-v1
+show_functions  ::= SHOW USER FUNCTIONS [ LIKE string_literal ]
+                    [ IN ( ACCOUNT | DATABASE database_name | SCHEMA schema_name ) ]
+
+-- source: dml.md#1-insert-v1
+dml_stmt     ::= insert_stmt | update_stmt | delete_stmt | merge_stmt
+
+-- source: dml.md#1-insert-v1
+insert_stmt  ::= INSERT [ OVERWRITE ] INTO object_name
+                 [ '(' list(column_name) ')' | BY NAME ]
+                 ( VALUES list('(' list(expr_or_default) ')') | query )
+
+-- source: dml.md#1-insert-v1
+expr_or_default ::= expr | DEFAULT
+
+-- source: dml.md#2-update-v1
+update_stmt ::= UPDATE object_name [ alias ]
+                SET list(column_name '=' expr_or_default)
+                [ FROM list(from_item) ]
+                [ WHERE expr ]
+
+-- source: dml.md#3-delete-v1
+delete_stmt ::= DELETE FROM object_name [ alias ]
+                [ USING list(from_item) ]
+                [ WHERE expr ]
+
+-- source: dml.md#4-merge-v1
+merge_stmt   ::= MERGE INTO object_name [ alias ]
+                 USING ( object_name [ time_travel ] | '(' query ')' ) [ alias ]
+                 ON expr
+                 merge_when+
+
+-- source: dml.md#4-merge-v1
+merge_when   ::= WHEN MATCHED [ AND expr ] THEN matched_action
+               | WHEN NOT MATCHED [ BY TARGET ] [ AND expr ] THEN not_matched_action
+               | WHEN NOT MATCHED BY SOURCE [ AND expr ] THEN matched_action      -- [P2]
+
+-- source: dml.md#4-merge-v1
+matched_action ::= UPDATE SET list(column_name '=' expr_or_default)
+                 | UPDATE ALL BY NAME
+                 | DELETE
+
+-- source: dml.md#4-merge-v1
+not_matched_action ::= INSERT [ '(' list(column_name) ')' ] VALUES '(' list(expr_or_default) ')'
+                     | INSERT ALL BY NAME
+
+-- source: dml.md#5-transactions-v1
+transaction_stmt ::= BEGIN
+                   | COMMIT
+                   | ROLLBACK
+
+-- source: governance.md#1-roles-and-users-v1
+create_role ::= CREATE [ OR REPLACE ] ROLE [ IF NOT EXISTS ] role_name property*
+-- properties: COMMENT
+
+-- source: governance.md#1-roles-and-users-v1
+create_user ::= CREATE [ OR REPLACE ] USER [ IF NOT EXISTS ] user_name property*
+-- properties: DEFAULT_ROLE = role_name, MUST_CHANGE_PASSWORD = boolean,
+--             DISABLED = boolean, COMMENT, and the user's defaults for the
+--             session parameters TIMEZONE, QUERY_TAG, STATEMENT_TIMEOUT,
+--             DATE_OUTPUT_FORMAT, TIMESTAMP_OUTPUT_FORMAT, BINARY_OUTPUT_FORMAT
+
+-- source: governance.md#1-roles-and-users-v1
+user_action ::= SET property+ | UNSET list(property_key)
+              | RESET PASSWORD                       -- issues a one-time credential flow
+
+-- source: governance.md#2-grants-v1
+grant_stmt  ::= GRANT privileges ON grant_target TO ROLE role_name [ WITH GRANT OPTION ]
+              | GRANT ROLE role_name TO ( ROLE role_name | USER user_name )
+              | GRANT OWNERSHIP ON grant_target TO ROLE role_name
+                [ ( KEEP | DROP ) CURRENT GRANTS ]
+
+-- source: governance.md#2-grants-v1
+revoke_stmt ::= REVOKE [ GRANT OPTION FOR ] privileges ON grant_target FROM ROLE role_name
+              | REVOKE ROLE role_name FROM ( ROLE role_name | USER user_name )
+
+-- source: governance.md#2-grants-v1
+privileges   ::= ALL | list(privilege)
+
+-- source: governance.md#2-grants-v1
+privilege    ::= SELECT | INSERT | UPDATE | DELETE
+               | USAGE | CREATE kind | MONITOR | OPERATE | APPLY | READ | WRITE
+
+-- source: governance.md#2-grants-v1
+grant_target ::= kind object_name                 -- kind: ddl.md section 1
+               | ALL show_kind IN ( DATABASE database_name | SCHEMA schema_name )
+               | FUTURE show_kind IN ( DATABASE database_name | SCHEMA schema_name )
+               | ACCOUNT
+-- show_kind (ddl.md section 7) is the plural spelling, for example TABLES
+
+-- source: governance.md#2-grants-v1
+show_grants  ::= SHOW GRANTS ( ON grant_target | TO ROLE role_name | TO USER user_name
+                             | OF ROLE role_name )
+
+-- source: governance.md#3-row-access-policy-v1x
+create_row_access_policy ::= CREATE [ OR REPLACE ] ROW ACCESS POLICY [ IF NOT EXISTS ] object_name
+                             ON '(' list(identifier data_type) ')'
+                             property*
+                             AS role_case
+-- properties: COMMENT
+
+-- source: governance.md#3-row-access-policy-v1x
+role_case     ::= CASE role_branch+ ELSE branch_expr END
+
+-- source: governance.md#3-row-access-policy-v1x
+role_branch   ::= WHEN role_test THEN branch_expr
+
+-- source: governance.md#3-row-access-policy-v1x
+role_test     ::= CURRENT_ROLE '(' ')' '=' role_name
+                | CURRENT_ROLE '(' ')' IN '(' list(role_name) ')'
+
+-- source: governance.md#3-row-access-policy-v1x
+branch_expr   ::= expr                 -- restricted, see below
+
+-- source: governance.md#3-row-access-policy-v1x
+attach_row_access ::= ALTER TABLE object_name ADD ROW ACCESS POLICY object_name
+                      ON '(' list(column_name) ')'
+
+-- source: governance.md#3-row-access-policy-v1x
+detach_row_access ::= ALTER TABLE object_name DROP ROW ACCESS POLICY object_name
+
+-- source: governance.md#4-masking-policy-v1x
+create_masking_policy ::= CREATE [ OR REPLACE ] MASKING POLICY [ IF NOT EXISTS ] object_name
+                          ON '(' identifier data_type ')'
+                          property*
+                          AS role_case
+-- properties: COMMENT
+
+-- source: governance.md#4-masking-policy-v1x
+attach_mask ::= ALTER TABLE object_name ALTER COLUMN column_name SET MASKING POLICY object_name
+
+-- source: governance.md#4-masking-policy-v1x
+detach_mask ::= ALTER TABLE object_name ALTER COLUMN column_name UNSET MASKING POLICY
+
+-- source: governance.md#5-tags-p2
+create_tag ::= CREATE [ OR REPLACE ] TAG [ IF NOT EXISTS ] object_name property*
+-- properties: ALLOWED_VALUES = ( list(string_literal) ), COMMENT
+
+-- source: governance.md#5-tags-p2
+set_tags   ::= ALTER kind object_name SET TAGS '=' '(' list(object_name '=' string_literal) ')'
+
+-- source: governance.md#5-tags-p2
+unset_tags ::= ALTER kind object_name UNSET TAGS '(' list(object_name) ')'
+
+-- source: governance.md#5-tags-p2
+tag_mask   ::= ALTER TAG object_name SET MASKING POLICY object_name
+
+-- source: maintenance.md#1-actions-v1
+maintenance_action ::= OPTIMIZE [ WHERE expr ] [ maintenance_option* ]
+                     | EXPIRE SNAPSHOTS ( OLDER THAN duration | RETAIN LAST integer_literal )
+                       [ DRY RUN ]
+                     | REMOVE ORPHAN FILES [ OLDER THAN duration ] [ DRY RUN ]
+                     | REWRITE MANIFESTS
+
+-- source: maintenance.md#1-actions-v1
+maintenance_option ::= STRATEGY '=' ( BINPACK | SORT )
+                     | TARGET_FILE_SIZE '=' integer_literal          -- bytes
+-- used as:  ALTER TABLE object_name maintenance_action
+
+-- source: pipelines.md#1-stage-and-files
+-- [v1]
+create_stage ::= CREATE [ OR REPLACE ] STAGE [ IF NOT EXISTS ] object_name property*
+-- properties: CONNECTION = object_name (omit for a LakeSpace-managed stage),
+--             PATH = string, FORMAT = format_spec, COMMENT
+
+-- source: pipelines.md#1-stage-and-files
+format_spec  ::= '(' TYPE '=' ( PARQUET | CSV | JSON | AVRO | ORC ) property* ')'
+-- CSV: HEADER = boolean, DELIMITER = string, QUOTE = string, NULL_IF = ( list(string) )
+--      SKIP_ROWS = integer, ENCODING = string
+-- JSON: STRIP_OUTER_ARRAY = boolean
+
+-- source: pipelines.md#1-stage-and-files
+list_stmt    ::= LIST stage_ref [ LIKE string_literal ]
+
+-- source: pipelines.md#1-stage-and-files
+remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
+
+-- source: pipelines.md#2-copy-into-v1x
+copy_stmt ::= COPY INTO object_name [ '(' list(column_name) ')' ]
+              FROM ( stage_ref | '(' SELECT list(expr) FROM stage_ref ')' )
+              copy_property*
+            | COPY INTO stage_ref
+              FROM ( object_name | '(' query ')' )
+              copy_property*
+
+-- source: pipelines.md#2-copy-into-v1x
+copy_property ::= PATTERN '=' string_literal          -- regular expression on file names
+                | FORMAT '=' format_spec
+                | ON_ERROR '=' ( ABORT | SKIP_FILE | CONTINUE )
+                | MATCH_BY_NAME '=' boolean_literal
+                | FORCE '=' boolean_literal           -- reload already loaded files
+                | MAX_FILE_SIZE '=' integer_literal   -- unload only, bytes
+
+-- source: pipelines.md#3-pipe-v1x
+create_pipe ::= CREATE [ OR REPLACE ] PIPE [ IF NOT EXISTS ] object_name
+                property* AS copy_stmt
+-- properties: AUTO_INGEST = boolean, COMMENT
+
+-- source: pipelines.md#3-pipe-v1x
+pipe_action ::= RESUME | SUSPEND | REFRESH
+
+-- source: pipelines.md#4-stream-v1
+create_stream ::= CREATE [ OR REPLACE ] STREAM [ IF NOT EXISTS ] object_name
+                  ON TABLE object_name
+                  [ AT '(' point ')' ]
+                  property*
+-- properties: MODE = ALL | APPEND_ONLY   (default ALL)
+--             INITIAL_ROWS = boolean     (default FALSE)
+--             COMMENT
+
+-- source: pipelines.md#4-stream-v1
+stream_action ::= SET property+ | UNSET list(property_key)    -- MODE is fixed at CREATE
+
+-- source: pipelines.md#5-task-v1-python-v1x
+create_task ::= CREATE [ OR REPLACE ] TASK [ IF NOT EXISTS ] object_name
+                [ AFTER list(object_name) ]
+                [ WHEN task_condition ]
+                task_property*
+                AS task_body
+
+-- source: pipelines.md#5-task-v1-python-v1x
+task_condition ::= STREAM object_name HAS DATA
+                   ( ( AND | OR ) STREAM object_name HAS DATA )*
+
+-- source: pipelines.md#5-task-v1-python-v1x
+task_property ::= SCHEDULE '=' schedule
+                | OVERLAP '=' ( SKIP | QUEUE | ALLOW )        -- default SKIP
+                | FINALIZER_OF '=' object_name
+                | LANGUAGE '=' ( SQL | PYTHON )               -- default SQL
+                | RUNTIME_VERSION '=' string_literal          -- PYTHON only
+                | PACKAGES '=' '(' list(string_literal) ')'   -- PYTHON only
+                | RETRIES '=' integer_literal
+                | TIMEOUT '=' duration
+                | COMMENT '=' string_literal
+
+-- source: pipelines.md#5-task-v1-python-v1x
+schedule  ::= EVERY duration
+            | CRON string_literal [ TIMEZONE string_literal ]  -- five-field cron, IANA zone
+
+-- source: pipelines.md#5-task-v1-python-v1x
+task_body ::= statement
+            | BEGIN ( statement ';' )+ END
+            | dollar_string                                    -- LANGUAGE = PYTHON
+
+-- source: pipelines.md#5-task-v1-python-v1x
+task_action ::= RESUME [ AFTER string_literal ] | SUSPEND
+              | SET task_property+ | UNSET list(property_key)
+              | SET RUN_AS_USER '=' user_name
+              | ADD AFTER list(object_name) | REMOVE AFTER list(object_name)
+
+-- source: pipelines.md#5-task-v1-python-v1x
+execute_task_stmt ::= EXECUTE TASK object_name
+
+-- source: pipelines.md#6-dynamic-table-v1x
+create_dynamic_table ::= CREATE [ OR REPLACE ] DYNAMIC TABLE [ IF NOT EXISTS ] object_name
+                         [ '(' list(column_name [ COMMENT '=' string_literal ]) ')' ]
+                         [ table_clause* ]
+                         property+
+                         AS query
+-- required: TARGET_LAG = duration | DOWNSTREAM
+-- optional: REFRESH_MODE = AUTO | FULL | INCREMENTAL (default AUTO)
+--           INITIALIZE = ON_CREATE | ON_SCHEDULE   (default ON_CREATE)
+--           RETENTION, COMMENT
+
+-- source: pipelines.md#6-dynamic-table-v1x
+dynamic_table_action ::= REFRESH | SUSPEND | RESUME
+                       | SET property+ | UNSET list(property_key)
+
+-- source: query.md#1-query-structure-v1
+query        ::= [ with_clause ] set_expr [ order_by ] [ limit_clause ]
+
+-- source: query.md#1-query-structure-v1
+with_clause  ::= WITH [ RECURSIVE ] list(cte)
+
+-- source: query.md#1-query-structure-v1
+cte          ::= identifier [ '(' list(column_name) ')' ] AS '(' query ')'
+
+-- source: query.md#1-query-structure-v1
+set_expr     ::= select_core
+               | '(' query ')'
+               | set_expr set_op set_expr
+
+-- source: query.md#1-query-structure-v1
+set_op       ::= UNION [ ALL ] [ BY NAME ]
+               | INTERSECT
+               | EXCEPT
+-- INTERSECT binds tighter than UNION and EXCEPT, which associate left.
+-- UNION BY NAME matches columns by name; a column missing on one side is NULL.
+
+-- source: query.md#1-query-structure-v1
+select_core  ::= SELECT [ DISTINCT ] list(select_item)
+                 [ FROM list(from_item) ]
+                 [ WHERE expr ]
+                 [ group_by ]
+                 [ HAVING expr ]
+                 [ WINDOW list(identifier AS '(' window_spec ')') ]
+                 [ QUALIFY expr ]
+
+-- source: query.md#1-query-structure-v1
+select_item  ::= expr [ [ AS ] identifier ]
+               | [ identifier '.' ] '*' star_modifiers
+
+-- source: query.md#1-query-structure-v1
+star_modifiers ::= [ ILIKE string_literal | EXCLUDE '(' list(column_name) ')' ]
+                   [ REPLACE '(' list(expr AS column_name) ')' ]
+                   [ RENAME '(' list(column_name AS identifier) ')' ]
+-- ILIKE and EXCLUDE are mutually exclusive. The modifiers appear in this order.
+
+-- source: query.md#1-query-structure-v1
+group_by     ::= GROUP BY ALL
+               | GROUP BY list(group_element)
+
+-- source: query.md#1-query-structure-v1
+group_element ::= expr
+                | ROLLUP '(' list(expr) ')'
+                | CUBE '(' list(expr) ')'
+                | GROUPING SETS '(' list('(' [ list(expr) ] ')') ')'
+
+-- source: query.md#1-query-structure-v1
+order_by     ::= ORDER BY list(expr [ ASC | DESC ] [ NULLS ( FIRST | LAST ) ])
+
+-- source: query.md#1-query-structure-v1
+limit_clause ::= LIMIT expr [ OFFSET expr ]
+
+-- source: query.md#2-from-items
+from_item    ::= table_ref
+               | from_item join_type JOIN from_item join_condition
+               | from_item CROSS JOIN from_item
+               | from_item NATURAL join_type JOIN from_item          -- rejected, see below
+               | from_item ASOF JOIN from_item
+                   MATCH_CONDITION '(' expr asof_op expr ')'
+                   [ ON expr | USING '(' list(column_name) ')' ]          -- [v1, single node]
+               | from_item ',' LATERAL flatten_call [ alias ]            -- [v1]
+               | from_item ',' LATERAL '(' query ')' alias              -- [v1]
+               | from_item pivot_clause                                  -- [v1]
+               | from_item unpivot_clause                                -- [v1]
+
+-- source: query.md#2-from-items
+join_type    ::= [ INNER ] | LEFT [ OUTER ] | RIGHT [ OUTER ] | FULL [ OUTER ]
+
+-- source: query.md#2-from-items
+join_condition ::= ON expr | USING '(' list(column_name) ')'
+
+-- source: query.md#2-from-items
+asof_op      ::= '>=' | '>' | '<=' | '<'
+
+-- source: query.md#2-from-items
+table_ref    ::= object_name [ time_travel | changes_clause ] [ sample_clause ] [ alias ]
+               | dynamic_name [ alias ]
+               | '(' query ')' alias
+               | TABLE '(' table_function_call ')' [ alias ]
+               | stage_ref [ '(' FORMAT '=>' format_spec ')' ] [ alias ]  -- pipelines.md
+               | SEMANTIC_VIEW '(' semantic_view_query ')' [ alias ]       -- [P2]
+
+-- source: query.md#2-from-items
+alias        ::= [ AS ] identifier [ '(' list(identifier) ')' ]
+
+-- source: query.md#2-from-items
+table_function_call ::= identifier '(' [ list(named_arg) ] ')'
+
+-- source: query.md#2-from-items
+named_arg    ::= identifier '=>' expr
+
+-- source: query.md#21-time-travel-and-change-queries
+time_travel    ::= ( AT | BEFORE ) '(' point ')'                  -- [v1]
+
+-- source: query.md#21-time-travel-and-change-queries
+point          ::= SNAPSHOT '=>' integer_literal
+                 | TIMESTAMP '=>' expr                             -- must be TIMESTAMPTZ
+                 | OFFSET '=>' signed_duration
+                 | QUERY '=>' string_literal                       -- a LakeSpace query ID
+
+-- source: query.md#21-time-travel-and-change-queries
+changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
+                   AT '(' point ')' [ END '(' point ')' ]          -- [v1]
+
+-- source: query.md#22-sampling-v1
+sample_clause ::= SAMPLE '(' ( integer_literal ROWS | decimal_or_integer PERCENT ) ')'
+                  [ SEED '(' integer_literal ')' ]
+
+-- source: query.md#23-flatten-v1
+flatten_call ::= FLATTEN '(' INPUT '=>' expr
+                 [ ',' PATH '=>' string_literal ]
+                 [ ',' OUTER '=>' boolean_literal ]
+                 [ ',' RECURSIVE '=>' boolean_literal ]
+                 [ ',' MODE '=>' ( OBJECT | ARRAY | BOTH ) ] ')'
+
+-- source: query.md#24-pivot-and-unpivot-v1
+pivot_clause   ::= PIVOT '(' aggregate_call FOR column_name IN '(' pivot_values ')' ')'
+                   [ alias ]
+
+-- source: query.md#24-pivot-and-unpivot-v1
+pivot_values   ::= list(expr [ AS identifier ])
+                 | ANY [ ORDER BY list(expr [ ASC | DESC ]) ]
+                 | query
+
+-- source: query.md#24-pivot-and-unpivot-v1
+unpivot_clause ::= UNPIVOT [ INCLUDE NULLS | EXCLUDE NULLS ]
+                   '(' identifier FOR identifier IN '(' list(column_name [ AS identifier ]) ')' ')'
+                   [ alias ]
+
+-- source: query.md#25-window-specification-v1
+window_call ::= function_call [ ( IGNORE | RESPECT ) NULLS ] OVER ( identifier | '(' window_spec ')' )
+
+-- source: query.md#25-window-specification-v1
+window_spec ::= [ identifier ]
+                [ PARTITION BY list(expr) ]
+                [ order_by ]
+                [ frame ]
+
+-- source: query.md#25-window-specification-v1
+frame       ::= ( ROWS | RANGE | GROUPS ) ( frame_bound | BETWEEN frame_bound AND frame_bound )
+
+-- source: query.md#25-window-specification-v1
+frame_bound ::= UNBOUNDED PRECEDING | UNBOUNDED FOLLOWING | CURRENT ROW
+              | expr PRECEDING | expr FOLLOWING
+
+-- source: query.md#3-expressions-v1
+expr ::= literal | parameter | column_ref | '(' expr ')' | '(' query ')'
+       | unary_op expr | expr binary_op expr
+       | expr '::' data_type
+       | CAST '(' expr AS data_type ')'
+       | TRY_CAST '(' expr AS data_type ')'
+       | expr variant_path
+       | expr [ NOT ] ( LIKE | ILIKE ) expr
+       | expr [ NOT ] ( LIKE | ILIKE ) ( ANY | ALL ) '(' list(expr) ')'
+       | expr [ NOT ] BETWEEN expr AND expr
+       | expr [ NOT ] IN '(' ( list(expr) | query ) ')'
+       | expr IS [ NOT ] NULL
+       | expr IS [ NOT ] DISTINCT FROM expr
+       | expr IS [ NOT ] ( TRUE | FALSE )
+       | [ NOT ] EXISTS '(' query ')'
+       | case_expr
+       | function_call | aggregate_call | window_call
+       | array_constructor | struct_constructor
+       | interval_expr
+
+-- source: query.md#3-expressions-v1
+column_ref     ::= identifier [ '.' identifier [ '.' identifier [ '.' identifier ] ] ]
+                 -- column | rel.column | schema.rel.column | db.schema.rel.column
+
+-- source: query.md#3-expressions-v1
+case_expr      ::= CASE [ expr ] ( WHEN expr THEN expr )+ [ ELSE expr ] END
+
+-- source: query.md#3-expressions-v1
+function_call  ::= object_name '(' [ list(expr) | list(named_arg) ] ')'
+
+-- source: query.md#3-expressions-v1
+aggregate_call ::= identifier '(' [ DISTINCT ] [ list(expr) | '*' ] ')'
+                   [ WITHIN GROUP '(' order_by ')' ]
+                   [ FILTER '(' WHERE expr ')' ]
+
+-- source: query.md#3-expressions-v1
+array_constructor  ::= ARRAY_CONSTRUCT '(' [ list(expr) ] ')'
+
+-- source: query.md#3-expressions-v1
+struct_constructor ::= STRUCT_CONSTRUCT '(' [ list(identifier '=>' expr) ] ')'
+
+-- source: query.md#3-expressions-v1
+interval_expr  ::= INTERVAL signed_duration
+                 | INTERVAL integer_literal ( MONTH | MONTHS | YEAR | YEARS )
+
+-- source: query.md#32-variant-paths-v1
+variant_path ::= ':' path_key path_step*
+               | '[' expr ']' path_step*
+
+-- source: query.md#32-variant-paths-v1
+path_step    ::= '.' path_key | '[' expr ']'
+
+-- source: query.md#32-variant-paths-v1
+path_key     ::= unquoted_identifier | quoted_identifier
+
+-- source: query.md#34-semantic-view-query-p2
+semantic_view_query ::= object_name
+                        [ DIMENSIONS list(identifier) ]
+                        [ METRICS list(identifier) ]
+                        [ WHERE expr ]
