@@ -26,7 +26,7 @@ merges with its checks.
 
 Source: `docker/docker-compose-engine.yml` (development topology),
 `docker/docker-compose.split.yml`, `docker/docker-compose.dev.yml`,
-`docker/nova.yaml`.
+`docker/lakespace.yaml`.
 
 | Dependency | Where | Owner | Before cutover |
 |---|---|---|---|
@@ -34,10 +34,10 @@ Source: `docker/docker-compose-engine.yml` (development topology),
 | Patched FE image and BE image | `docker/ranger/starrocks-fe.Dockerfile`, `docker/starrocks-be.Dockerfile`, `patches/starrocks/` (six 4.1.4 patches, `verify.sh`) | W5 | No |
 | FE and BE configuration, bootstrap SQL | `docker/fe.conf`, `docker/be.conf`, `docker/init-nova.sql`, `docker/init-entrypoint.sh` | W5 | No |
 | Ranger services: `ranger-solr`, `ranger-db`, `ranger-admin`, `ranger-policy-proxy`, `ranger-bootstrap` | `docker-compose-engine.yml`, `docker/ranger/` (`bootstrap.py`, `ranger-starrocks-security.xml`) | W5, after the policy store holds roles and privileges (Lane C) | No |
-| App services wait for `starrocks-init` and `ranger-bootstrap` and get `STARROCKS_*` and `RANGER_*` settings | `nova-backend`, `nova-query`, workers in `docker-compose-engine.yml` and `docker-compose.split.yml` | W5 | No: the default engine needs them |
-| `starrocks:` block (root user for system work) | `docker/nova.yaml` | W5 with Lane C (System rows of the cutover audit) | No |
+| App services wait for `starrocks-init` and `ranger-bootstrap` and get `STARROCKS_*` and `RANGER_*` settings | `lakespace-backend`, `lakespace-query`, workers in `docker-compose-engine.yml` and `docker-compose.split.yml` | W5 | No: the default engine needs them |
+| `starrocks:` block (root user for system work) | `docker/lakespace.yaml` | W5 with Lane C (System rows of the cutover audit) | No |
 | StarRocks compat fixtures: `kafka`, `iceberg-rest`, `iceberg-minio-init` (profile `starrocks-compat`) | `docker-compose-engine.yml`, [starrocks-compat/INFRA.md](../starrocks-compat/INFRA.md) | W5 | Only by profile; they never start by default |
-| Gateway side already present: `lakespace-gateway`, `nova-polaris`, `nova-lake`, `nova-catalog-db`, `nova-engine-bootstrap` | `docker-compose-engine.yml` | Lane A / Lane C | Stays |
+| Gateway side already present: `lakespace-gateway`, `lakespace-polaris`, `lakespace-lake`, `lakespace-catalog-db`, `lakespace-engine-bootstrap` | `docker-compose-engine.yml` | Lane A / Lane C | Stays |
 
 ## Identity, governance and metadata
 

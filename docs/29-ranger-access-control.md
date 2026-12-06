@@ -47,7 +47,7 @@ suite from the backend container:
 
 ```bash
 docker compose --env-file docker/.env \
-  -f docker/docker-compose-engine.yml exec nova-backend \
+  -f docker/docker-compose-engine.yml exec lakespace-backend \
   python scripts/verify_ranger_e2e.py
 ```
 
@@ -62,7 +62,7 @@ StarRocks BE, Redis, object storage, LakeSpace API, and the LakeSpace MySQL prox
 Admin is bound to loopback on port 6080. Raw StarRocks SQL port 9030 is not
 published.
 
-For host-side application development, leave the `nova-backend` profile off and
+For host-side application development, leave the `lakespace-backend` profile off and
 use the development override before running `./dev.sh`:
 
 ```bash

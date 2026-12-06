@@ -113,7 +113,7 @@ class SchedulerService:
                 await renewal
 
     async def run_forever(self, stop_event: asyncio.Event) -> None:
-        logger.info("nova-scheduler started (poll=%.1fs)", self._poll_interval)
+        logger.info("lakespace-scheduler started (poll=%.1fs)", self._poll_interval)
         while not stop_event.is_set():
             try:
                 ran = await self.run_once()
@@ -129,7 +129,7 @@ class SchedulerService:
 
         await self._leader_lock.release()
         SCHEDULER_LEADER.set(0)
-        logger.info("nova-scheduler stopped")
+        logger.info("lakespace-scheduler stopped")
 
 
 def build_scheduler_service(

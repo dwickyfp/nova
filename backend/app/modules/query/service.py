@@ -679,7 +679,7 @@ class QueryService:
         Best-effort, like the pre-engine refusal audit: an audit outage must not
         turn a resolvable stage query into an error.
 
-        No-op when no reference was configured, so the ``nova.yaml``-only path
+        No-op when no reference was configured, so the ``lakespace.yaml``-only path
         writes exactly the rows it wrote before.
         """
         facts = drain_secret_resolution_facts()

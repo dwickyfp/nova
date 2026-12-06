@@ -420,7 +420,7 @@ app = FastAPI(lifespan=lifespan)
 ## Config
 
 ```yaml
-# nova.yaml
+# lakespace.yaml
 proxy:
   enabled: true
   host: "0.0.0.0"
@@ -484,7 +484,7 @@ services:
       NOVA_PROXY_ENABLED: "false"
       NOVA_STARROCKS_HOST: starrocks-fe
 
-  nova-proxy:
+  lakespace-proxy:
     build: ./backend
     command: python -m app.proxy
     ports:
@@ -524,7 +524,7 @@ server {
 # MySQL Proxy — TCP passthrough
 stream {
     upstream nova_proxy {
-        server nova-proxy:4406;
+        server lakespace-proxy:4406;
     }
     server {
         listen 4406;

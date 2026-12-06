@@ -44,7 +44,9 @@ def test_ranger_adapter_separates_admin_password_and_keeps_nova_service_owner(
 def test_compose_admin_clients_and_authenticated_readiness_use_admin_secret():
     config = yaml.safe_load((ROOT / "docker/docker-compose-engine.yml").read_text())
     services = config["services"]
-    for name in ["nova-backend", "nova-worker", "ranger-bootstrap", "ranger-policy-proxy"]:
+    for name in (
+        "lakespace-backend", "lakespace-worker", "ranger-bootstrap", "ranger-policy-proxy",
+    ):
         value = services[name]["environment"]["RANGER_PASSWORD"]
         assert "RANGER_ADMIN_PASSWORD" in value
         assert "RANGER_DB_PASSWORD" not in value
@@ -53,5 +55,5 @@ def test_compose_admin_clients_and_authenticated_readiness_use_admin_secret():
     assert "$${RANGER_ADMIN_PASSWORD}" in readiness
     assert services["ranger-admin"]["entrypoint"] == [
         "/bin/bash",
-        "/opt/nova/ranger-admin-start.sh",
+        "/opt/lakespace/ranger-admin-start.sh",
     ]

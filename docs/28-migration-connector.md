@@ -1,7 +1,7 @@
 # Module 28: Migration Connector
 
 > Connect to a source StarRocks cluster, select databases, review a plan,
-> and execute the migration in `nova-worker`.
+> and execute the migration in `lakespace-worker`.
 
 ---
 
@@ -10,7 +10,7 @@
 Source discovery, dry-run, planning, preflight, and execution are
 implemented. The operator first enters the source address and optional secret reference,
 then selects one or more databases returned by that source. The API persists
-job state in `NOVA_SYSTEM`; `nova-worker` performs source reads and target
+job state in `NOVA_SYSTEM`; `lakespace-worker` performs source reads and target
 mutations. Execution is always available; each job still requires omission
 acknowledgement and an explicit confirmation phrase.
 
@@ -202,7 +202,7 @@ worker:
    route still requires its target database name.
 
 The HTTP process performs no source enumeration, DDL, export, or import during
-execution. `nova-worker` claims a durable job from `NOVA_SYSTEM`, resolves the
+execution. `lakespace-worker` claims a durable job from `NOVA_SYSTEM`, resolves the
 originating session from Redis, and runs under that user's active role. The job
 record contains request options and progress, never a password or encrypted
 password. If the session disappears or its security context changes before

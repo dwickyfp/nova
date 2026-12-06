@@ -170,7 +170,7 @@ async def test_an_interrupted_worker_cannot_finish_and_its_job_is_retained(ml):
     async with ml.transaction("ml") as (repo, _):
         generation = await repo.claim_job("job-1")
     await asyncio.sleep(0.05)
-    async with ml.transaction("ml", name="nova-ml-worker", service=True) as (repo, _):
+    async with ml.transaction("ml", name="lakespace-ml-worker", service=True) as (repo, _):
         assert await repo.interrupt_stale_jobs(older_than_seconds=0) == ["job-1"]
     async with ml.transaction("ml") as (repo, _):
         assert await repo.finish_job("job-1", "succeeded", generation=generation,
@@ -181,7 +181,7 @@ async def test_an_interrupted_worker_cannot_finish_and_its_job_is_retained(ml):
         assert await repo.withdraw_queued_job("job-2", error_kind="worker_unavailable",
                                               error_message="No worker") is True
     await ml.backdate_finished("job-2")
-    async with ml.transaction("ml", name="nova-ml-worker", service=True) as (repo, _):
+    async with ml.transaction("ml", name="lakespace-ml-worker", service=True) as (repo, _):
         assert await repo.prune_finished_jobs() == 1
         assert await repo.get_job("job-1") is not None
         assert await repo.get_job("job-2") is None

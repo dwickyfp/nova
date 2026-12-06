@@ -861,7 +861,7 @@
       },
       "targets": [
         {
-          "expr": "1 - up{job=~\"starrocks-fe|starrocks-be|nova-backend|nova-query|nova-scheduler|nova-worker|redis\"}",
+          "expr": "1 - up{job=~\"starrocks-fe|starrocks-be|lakespace-backend|lakespace-query|lakespace-scheduler|lakespace-worker|redis\"}",
           "legendFormat": "{{job}}",
           "refId": "A"
         }

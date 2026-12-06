@@ -31,7 +31,7 @@ cleanly on `SIGINT`/`SIGTERM`, draining in-flight queries before it exits.
 ## Configuration
 
 Environment variables (all optional; defaults match the `proxy:` block in
-`docker/nova.yaml`):
+`docker/lakespace.yaml`):
 
 | Variable | Default | Meaning |
 |---|---|---|

@@ -18,16 +18,16 @@ class StackAcceptanceTests(unittest.TestCase):
             for job in check_stack.CORE_JOBS
         ]
         targets.append(
-            {"labels": {"job": "nova-backend", "instance": "nova-backend:8000"}, "health": "up"}
+            {"labels": {"job": "lakespace-backend", "instance": "lakespace-backend:8000"}, "health": "up"}
         )
         checks = {
             check.name: check
             for check in check_stack.check_targets({"data": {"activeTargets": targets}}, "host")
         }
 
-        self.assertFalse(checks["Scrape nova-backend"].ok)
-        self.assertFalse(checks["Scrape nova-scheduler"].ok)
-        self.assertFalse(checks["Scrape nova-worker"].ok)
+        self.assertFalse(checks["Scrape lakespace-backend"].ok)
+        self.assertFalse(checks["Scrape lakespace-scheduler"].ok)
+        self.assertFalse(checks["Scrape lakespace-worker"].ok)
         self.assertFalse(checks["Scrape role automation-worker"].ok)
         self.assertFalse(checks["Scrape probe stage-storage"].ok)
 
@@ -44,20 +44,20 @@ class StackAcceptanceTests(unittest.TestCase):
         return {"data": {"activeTargets": targets}}
 
     def test_split_topology_requires_the_query_tier_and_the_standalone_proxy(self) -> None:
-        payload = self._targets({"nova-backend": ["172.18.0.5:8000", "172.18.0.6:8000"]})
+        payload = self._targets({"lakespace-backend": ["172.18.0.5:8000", "172.18.0.6:8000"]})
         checks = {
             check.name: check for check in check_stack.check_targets(payload, "container", "split")
         }
 
         # Replicas are discovered by address, so no fixed web instance is expected.
-        self.assertTrue(checks["Scrape nova-backend"].ok)
-        self.assertFalse(checks["Scrape nova-query"].ok)
-        self.assertFalse(checks["Scrape nova-proxy"].ok)
+        self.assertTrue(checks["Scrape lakespace-backend"].ok)
+        self.assertFalse(checks["Scrape lakespace-query"].ok)
+        self.assertFalse(checks["Scrape lakespace-proxy"].ok)
 
     def test_other_healthy_workers_cannot_hide_a_missing_ml_worker(self) -> None:
         payload = self._targets(
             {
-                "nova-worker": [
+                "lakespace-worker": [
                     instance
                     for role, (instance, _) in check_stack.WORKER_TARGETS.items()
                     if role != "ml-worker"
@@ -74,36 +74,36 @@ class StackAcceptanceTests(unittest.TestCase):
     def test_split_topology_passes_when_every_replica_is_up(self) -> None:
         payload = self._targets(
             {
-                "nova-backend": ["172.18.0.5:8000"],
-                "nova-query": ["172.18.0.7:8000", "172.18.0.8:8000"],
-                "nova-proxy": ["172.18.0.9:9104"],
+                "lakespace-backend": ["172.18.0.5:8000"],
+                "lakespace-query": ["172.18.0.7:8000", "172.18.0.8:8000"],
+                "lakespace-proxy": ["172.18.0.9:9104"],
             }
         )
         checks = {
             check.name: check for check in check_stack.check_targets(payload, "container", "split")
         }
 
-        self.assertTrue(checks["Scrape nova-query"].ok)
-        self.assertEqual(checks["Scrape nova-query"].detail, "2/2 up")
-        self.assertTrue(checks["Scrape nova-proxy"].ok)
+        self.assertTrue(checks["Scrape lakespace-query"].ok)
+        self.assertEqual(checks["Scrape lakespace-query"].detail, "2/2 up")
+        self.assertTrue(checks["Scrape lakespace-proxy"].ok)
 
     def test_single_topology_does_not_ask_for_split_tiers(self) -> None:
         names = {check.name for check in check_stack.check_targets(self._targets({}), "container")}
 
-        self.assertNotIn("Scrape nova-query", names)
-        self.assertNotIn("Scrape nova-proxy", names)
+        self.assertNotIn("Scrape lakespace-query", names)
+        self.assertNotIn("Scrape lakespace-proxy", names)
 
     def test_split_topology_reads_the_proxy_listener_from_the_proxy_job(self) -> None:
         single, split = check_stack.metric_queries(), check_stack.metric_queries("split")
 
-        self.assertIn('job="nova-backend"', single["SQL proxy listener"])
-        self.assertIn('job="nova-proxy"', split["SQL proxy listener"])
+        self.assertIn('job="lakespace-backend"', single["SQL proxy listener"])
+        self.assertIn('job="lakespace-proxy"', split["SQL proxy listener"])
         self.assertIn('service="query"', split["Startup query"])
         self.assertNotIn("Startup query", single)
         for name, query in single.items():
             if name.startswith("Search "):
-                self.assertIn('job="nova-worker"', query)
-                self.assertIn('service="nova-maintenance-worker"', query)
+                self.assertIn('job="lakespace-worker"', query)
+                self.assertIn('service="lakespace-maintenance-worker"', query)
 
     def test_split_prometheus_config_is_the_base_config_with_dns_discovery(self) -> None:
         import build_prometheus_split as builder

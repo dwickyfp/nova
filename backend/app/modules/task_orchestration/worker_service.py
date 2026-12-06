@@ -1,6 +1,6 @@
 """The long-running worker loop: consume jobs, reconcile lost work.
 
-``nova-worker`` scales horizontally — N instances share the scheduler's stream
+``lakespace-worker`` scales horizontally — N instances share the scheduler's stream
 through a consumer group. The loop does three things on each cycle:
 
 1. **Drain** new stream deliveries; process each to a stable point.
@@ -188,7 +188,7 @@ class WorkerService:
         return True, list(report.requeue)
 
     async def run_forever(self, stop_event: asyncio.Event) -> None:
-        logger.info("nova-worker started; waiting for graph runs")
+        logger.info("lakespace-worker started; waiting for graph runs")
         await self._consumer.ensure_group()
 
         # Reconciliation runs as its own background task, not inline in the
@@ -264,7 +264,7 @@ class WorkerService:
             for task in done:
                 if not task.cancelled() and (error := task.exception()):
                     logger.error("worker shutdown task failed: %s", type(error).__name__)
-            logger.info("nova-worker stopped")
+            logger.info("lakespace-worker stopped")
 
     async def _reconcile_forever(self, stop_event: asyncio.Event) -> None:
         """Run reconciliation on its own interval, independently of execution."""
