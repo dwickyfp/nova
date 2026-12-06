@@ -326,7 +326,10 @@ def host_names(variable: str) -> list[str]:
 def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]:
     catalog = os.environ.get("LAKESPACE_CATALOG_NAME", "nova")
     lake_endpoint = os.environ.get("NOVA_LAKE_ENDPOINT", "http://nova-lake:9000")
+    ai_endpoint = os.environ.get("LAKESPACE_AI_ENDPOINT")
+    ai = {"ai_functions": {"endpoint": ai_endpoint, "token": {"file": env("LAKESPACE_AI_TOKEN_FILE")}}} if ai_endpoint else {}
     return {
+        **ai,
         "listen": "0.0.0.0:32010",
         "tls": {"cert": str(STATE / "tls/gateway.crt"), "key": str(STATE / "tls/gateway.key")},
         "metrics_listen": "127.0.0.1:32011",
