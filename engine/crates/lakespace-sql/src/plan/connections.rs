@@ -197,7 +197,7 @@ fn not_found(name: &str) -> LakeSpaceError {
 }
 
 /// The one-part name of a connection.
-fn connection_name(name: &ObjectName) -> Result<String> {
+pub(super) fn connection_name(name: &ObjectName) -> Result<String> {
     match name.0.as_slice() {
         [ObjectNamePart::Identifier(id)] => Ok(crate::ast::folded(id)),
         _ => Err(LakeSpaceError::new(
@@ -262,7 +262,7 @@ fn batch(rows: &[ConnectionInfo]) -> Result<RecordBatch> {
 }
 
 impl LakeSpaceSession {
-    fn connection_catalog(&self) -> Result<Arc<dyn ConnectionCatalog>> {
+    pub(super) fn connection_catalog(&self) -> Result<Arc<dyn ConnectionCatalog>> {
         self.connections
             .clone()
             .ok_or_else(|| unsupported("CONNECTION on this gateway"))
@@ -287,7 +287,7 @@ impl LakeSpaceSession {
 
     /// The connection `name`, when the active role may see it: one it does
     /// not hold `USAGE` on is reported as missing.
-    async fn visible_connection(
+    pub(super) async fn visible_connection(
         &self,
         catalog: &dyn ConnectionCatalog,
         name: &str,
