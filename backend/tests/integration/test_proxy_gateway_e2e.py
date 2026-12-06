@@ -1,19 +1,21 @@
 """MySQL clients through the proxy on the gateway engine, end to end (ADR-003 D3).
 
-The real mysql 8 CLI and MySQL Connector/J sign in over TLS with
-``caching_sha2_password``; the proxy checks the password against the user
-store on a disposable PostgreSQL 17 deployment through its own metadata login
-(migrations 0065 and 0067) and runs the query on the ``lakespace-gateway`` binary
-on loopback, under the gateway's policy.
+The real mysql 8 CLI, MySQL Connector/J and a notebook sandbox's DuckDB
+``mysql`` extension sign in over TLS with ``caching_sha2_password``; the proxy
+checks the password against the user store on a disposable PostgreSQL 17
+deployment through its own metadata login (migrations 0065 and 0067) and runs
+the query on the ``lakespace-gateway`` binary on loopback, under the gateway's
+policy.
 Plaintext, a wrong password and a disabled user are refused.
 
-CI installs both clients; a missing client fails the test rather than
-skipping it. No StarRocks.
+CI installs the clients (the sandbox's from the notebook runtime's lock); a
+missing client fails the test rather than skipping it. No StarRocks.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import secrets
 import shutil
@@ -43,6 +45,8 @@ PASSWORD = "alice chose this password"
 QUERY = "SELECT name, salary FROM nova.public.emp ORDER BY name"
 EXPECTED = ["ana\tNULL", "bo\tNULL"]  # eng rows only, salary masked
 PROBE = Path(__file__).parent / "clients" / "JdbcProbe.java"
+SANDBOX_PROBE = Path(__file__).parent / "clients" / "sandbox_probe.py"
+RUNTIME = Path(__file__).parents[3] / "docker" / "notebook-runtime"
 
 
 def _required(name: str) -> str:
@@ -57,6 +61,13 @@ def _connector_j() -> str:
     if not jar or not Path(jar).is_file():
         pytest.fail("MYSQL_CONNECTOR_J_JAR must name the MySQL Connector/J jar")
     return jar
+
+
+def _sandbox_python() -> str:
+    python = os.environ.get("LAKESPACE_SANDBOX_PYTHON", "")
+    if not python or not Path(python).is_file():
+        pytest.fail("LAKESPACE_SANDBOX_PYTHON must name a Python with the runtime's DuckDB")
+    return python
 
 
 async def _run(*command: str, env: dict[str, str] | None = None) -> tuple[int, str]:
@@ -113,6 +124,17 @@ class Proxy:
         return await _run(
             _required("java"), "-cp", _connector_j(), str(PROBE), url, user, sql,
             env={"PROBE_PASSWORD": password},
+        )
+
+    async def sandbox(self, user: str, token: str, sql: str):
+        """Attach LakeSpace through the notebook runtime's own code, as a sandbox does."""
+        credential = {
+            "host": "127.0.0.1", "port": self.server.bound_port, "user": user,
+            "token": token, "tls_ca": Path(self.ca).read_text(),
+        }
+        return await _run(
+            _sandbox_python(), "-I", str(SANDBOX_PROBE), str(RUNTIME), sql,
+            env={"PROBE_CREDENTIAL": json.dumps(credential)},
         )
 
 
@@ -255,5 +277,46 @@ async def test_a_scheduled_runs_token_reads_as_its_owner_only_while_its_run_last
             assert [opened[:2] for opened in nova.opened][-1] == ("alice", "analyst")
         code, output = await proxy.mysql("alice", issued.token, QUERY)
         assert code != 0 and "1045" in output, output  # the run ended
+    finally:
+        await redis.aclose()
+
+
+async def test_a_notebook_sandbox_reads_through_the_gateway_with_its_token(
+    proxy, store, nova, monkeypatch  # noqa: F811
+) -> None:
+    """The sandbox's own client (DuckDB ``mysql``) signs in over TLS with a data token.
+
+    ``_attach_nova`` verifies the proxy against the CA the worker sends and
+    authenticates with ``caching_sha2_password`` full authentication; the
+    query runs as the session the token was minted for. A stopped runtime's
+    token no longer attaches.
+    """
+    import fakeredis.aioredis
+
+    from app.core.config import settings
+    from app.core.redis import session_store
+    from app.modules.access_control import data_tokens
+
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr(session_store, "_redis", redis)
+    monkeypatch.setattr(settings, "NOTEBOOK_SANDBOX_NETWORKS", "127.0.0.0/8")
+    try:
+        session_id = await session_store.create(
+            "alice", "", ["analyst"], default_role="analyst", active_role="analyst",
+        )
+        await redis.set(f"{data_tokens.NOTEBOOK.subject_key_prefix}rt-2", "live")
+        issued = await data_tokens.mint(
+            await data_tokens.resolve_session(session_id), purpose=data_tokens.NOTEBOOK,
+            ttl=300, max_per_principal=4, subject="rt-2",
+        )
+        code, output = await proxy.sandbox("alice", issued.token, QUERY)
+        assert code == 0, output
+        assert output.splitlines() == EXPECTED
+        assert [opened[:2] for opened in nova.opened] == [("alice", "analyst")]
+
+        await redis.delete(f"{data_tokens.NOTEBOOK.subject_key_prefix}rt-2")
+        code, output = await proxy.sandbox("alice", issued.token, QUERY)
+        assert code == 2 and "Access denied" in output, output  # the runtime stopped
+        assert issued.token not in output
     finally:
         await redis.aclose()

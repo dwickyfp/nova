@@ -839,15 +839,30 @@ jobs:
           path: ~/.cache/mysql-connector-j
           key: mysql-connector-j-8.4.0-d77962877d01
 
-      # The runner's mysql 8 client and a pinned Connector/J sign in to the
-      # proxy over TLS against the same user store and gateway.
-      - name: MySQL clients through the proxy (mysql 8 CLI and Connector/J)
+      # A notebook sandbox's client: the runtime's pinned DuckDB (hashes from
+      # its lock) with the mysql extension installed the way the image does.
+      - name: Sandbox DuckDB client
+        run: |
+          awk '/^duckdb==/{p=1} p{print} p&&!/\\$/{exit}' docker/notebook-runtime/requirements.lock \
+            > "$RUNNER_TEMP/sandbox-requirements.txt"
+          uv venv --python 3.12 "$RUNNER_TEMP/sandbox"
+          uv pip install --python "$RUNNER_TEMP/sandbox/bin/python" --require-hashes \
+            -r "$RUNNER_TEMP/sandbox-requirements.txt"
+          LAKESPACE_DUCKDB_EXTENSION_DIR="$RUNNER_TEMP/duckdb-extensions" \
+            "$RUNNER_TEMP/sandbox/bin/python" -c 'import duckdb, os; con = duckdb.connect(config={"extension_directory": os.environ["LAKESPACE_DUCKDB_EXTENSION_DIR"]}); con.install_extension("mysql"); print(duckdb.__version__)'
+
+      # The runner's mysql 8 client, a pinned Connector/J and the sandbox's
+      # DuckDB sign in to the proxy over TLS against the same user store and
+      # gateway.
+      - name: MySQL clients through the proxy (mysql 8 CLI, Connector/J and the sandbox)
         id: proxy-e2e
         working-directory: backend
         env:
           LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
           MYSQL_CONNECTOR_J_JAR: ${{ runner.temp }}/mysql-connector-j-8.4.0.jar
+          LAKESPACE_SANDBOX_PYTHON: ${{ runner.temp }}/sandbox/bin/python
+          LAKESPACE_DUCKDB_EXTENSION_DIR: ${{ runner.temp }}/duckdb-extensions
         run: |
           mysql --version
           cp ~/.cache/mysql-connector-j/mysql-connector-j-8.4.0.jar "$MYSQL_CONNECTOR_J_JAR"
