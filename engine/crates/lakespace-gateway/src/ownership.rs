@@ -119,6 +119,16 @@ pub struct StoreOwners {
     store: Arc<dyn OwnershipStore>,
 }
 
+/// A live catalog object by name: `kind` is the store's kind name; `name` is
+/// `None` for a schema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub kind: &'static str,
+    pub database: String,
+    pub schema: String,
+    pub name: Option<String>,
+}
+
 /// The object catalog's live object of a name, by its object ID.
 #[async_trait]
 pub trait LiveObjects: Send + Sync {
@@ -133,6 +143,12 @@ pub trait LiveObjects: Send + Sync {
     /// Whether the live object `id` is a view.
     async fn is_view(&self, _id: &str) -> Result<bool> {
         Ok(false)
+    }
+
+    /// The live object with `id`, by name; `None` when there is none (a
+    /// dropped or unknown object).
+    async fn named(&self, _id: &str) -> Result<Option<Named>> {
+        Ok(None)
     }
 
     fn writable_catalog(&self) -> Option<&ObjectCatalog> {
@@ -158,6 +174,19 @@ impl LiveObjects for ObjectCatalog {
             .by_id(id)
             .await?
             .is_some_and(|object| object.kind == crate::objects::Kind::View))
+    }
+
+    async fn named(&self, id: &str) -> Result<Option<Named>> {
+        Ok(self
+            .by_id(id)
+            .await?
+            .filter(|o| o.dropped_at.is_none())
+            .map(|o| Named {
+                kind: o.kind.as_str(),
+                name: (o.kind != crate::objects::Kind::Schema).then(|| o.name.name.clone()),
+                database: o.name.database,
+                schema: o.name.schema,
+            }))
     }
 
     async fn live(&self, object: &Securable) -> Result<Option<String>> {

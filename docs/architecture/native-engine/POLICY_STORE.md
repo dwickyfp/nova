@@ -390,6 +390,15 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   gateway reads the store again, so the next statement sees it. Grants on
   connections, functions, models by name, users, policies, and `ALL`
   databases or schemas are refused (`LAKESPACE_FEATURE_UNSUPPORTED`).
+- **SHOW GRANTS TO ROLE.** `SHOW GRANTS TO ROLE r` lists the privileges
+  granted to `r` directly, from the same snapshot (fresh, or
+  `LAKESPACE_STORAGE_UNAVAILABLE`): `privilege`, `granted_on` (`account`,
+  `database`, the object's kind, or `all <kind>` / `future <kind>`),
+  `database`, `schema`, `name`, `grant_option` and `grantee`. A grant on one
+  object is listed under the live name of its object ID; a grant on an
+  object that no longer exists is left out until the reconciler retires it.
+  An administrator role, or a role that holds `r`, may list them; any other
+  role is refused (`LAKESPACE_PERMISSION_DENIED`).
 
 ## Open until W5
 

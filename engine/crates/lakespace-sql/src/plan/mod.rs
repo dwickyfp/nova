@@ -1675,6 +1675,13 @@ impl LakeSpaceSession {
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)
             }
+            Statement::ShowGrants(crate::ast::ShowGrants::ToRole(role)) => {
+                let batch = self
+                    .show_grants_to(role)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
             Statement::Revoke(crate::ast::Revoke::Privileges {
                 grant_option_for,
                 privileges,

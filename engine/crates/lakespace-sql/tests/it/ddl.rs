@@ -30,7 +30,7 @@ use lakespace_sql::plan::maintenance::{
     TableMaintenance,
 };
 use lakespace_sql::plan::policy::{
-    Actor, GrantLookup, GrantOn, OwnerLookup, PolicyProvider, Privilege, PrivilegeChange,
+    Actor, GrantLookup, GrantOn, GrantRow, OwnerLookup, PolicyProvider, Privilege, PrivilegeChange,
     Securable, TablePolicy,
 };
 use lakespace_sql::plan::{LakeSpaceSession, Output, engine_error};
@@ -1629,6 +1629,80 @@ impl GrantLookup for ChangeRecorder {
             .push((change.clone(), actor.user.clone(), actor.role.clone()));
         Ok(())
     }
+
+    async fn grants_to(&self, role: &str, actor: &Actor) -> Result<Vec<GrantRow>> {
+        if actor.role == "refused" {
+            return Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                "the active role cannot see these grants",
+            ));
+        }
+        Ok(vec![
+            GrantRow {
+                privilege: "SELECT".into(),
+                granted_on: "table".into(),
+                database: Some("nova".into()),
+                schema: Some("public".into()),
+                name: Some("t".into()),
+                grant_option: true,
+                grantee: role.into(),
+            },
+            GrantRow {
+                privilege: "USAGE".into(),
+                granted_on: "database".into(),
+                database: Some("nova".into()),
+                schema: None,
+                name: None,
+                grant_option: false,
+                grantee: role.into(),
+            },
+        ])
+    }
+}
+
+/// `SHOW GRANTS TO ROLE r` lists the store's rows for the folded role name,
+/// as the signed-in user; the store's refusal is the statement's.
+#[test]
+fn show_grants_to_role_lists_the_policy_store_rows() {
+    let policy: Arc<dyn PolicyProvider> = Arc::new(Recording(Arc::default()));
+    let (role, sql) = (
+        "securityadmin".to_owned(),
+        "show grants to role Reader".to_owned(),
+    );
+    let shown = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let mut s = LakeSpaceSession::new();
+            s.set_policy_provider(policy);
+            s.set_user("ana");
+            s.set_role(&role);
+            rt.block_on(async {
+                let batches = s.execute(&sql).await.unwrap();
+                pretty_format_batches(&batches).unwrap().to_string()
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    let expected = "\
++-----------+------------+----------+--------+------+--------------+---------+
+| privilege | granted_on | database | schema | name | grant_option | grantee |
++-----------+------------+----------+--------+------+--------------+---------+
+| SELECT    | table      | nova     | public | t    | true         | reader  |
+| USAGE     | database   | nova     |        |      | false        | reader  |
++-----------+------------+----------+--------+------+--------------+---------+";
+    assert_eq!(shown, expected);
+    let e = grant_as(
+        Arc::new(Recording(Arc::default())),
+        "refused",
+        "show grants to role reader",
+    )
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e}");
 }
 
 /// Runs `sql` as user `ana` with `role` under `policy`.
