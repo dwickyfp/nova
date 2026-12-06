@@ -103,7 +103,7 @@ def cross_cluster_storage(tmp_path, monkeypatch):
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(settings, "NOVA_CONFIG_PATH", str(config_path))
+    monkeypatch.setattr(settings, "LAKESPACE_CONFIG_PATH", str(config_path))
     load_lakespace_app_config.cache_clear()
     yield config_path, bucket
     load_lakespace_app_config.cache_clear()
@@ -203,7 +203,7 @@ async def test_batch_executes_in_standalone_worker_across_two_clusters(
                 "STARROCKS_ROOT_USER": "root",
                 "STARROCKS_ROOT_PASSWORD": root_password(),
                 "REDIS_URL": redis_url(target_ports['redis']),
-                "NOVA_CONFIG_PATH": str(config_path),
+                "LAKESPACE_CONFIG_PATH": str(config_path),
                 "MINIO_ACCESS_KEY": s3_credentials()[0],
                 "MINIO_SECRET_KEY": s3_credentials()[1],
                 "S3_ENDPOINT": f"http://127.0.0.1:{target_ports['minio']}",
@@ -213,8 +213,8 @@ async def test_batch_executes_in_standalone_worker_across_two_clusters(
                 "WORKER_IMPERSONATION_USER": worker_user,
                 "WORKER_IMPERSONATION_PASSWORD": worker_password,
                 "RANGER_ENABLED": "false",
-                "NOVA_METRICS_HOST": "127.0.0.1",
-                "NOVA_METRICS_INGESTION_WORKER_PORT": str(_free_port()),
+                "LAKESPACE_METRICS_HOST": "127.0.0.1",
+                "LAKESPACE_METRICS_INGESTION_WORKER_PORT": str(_free_port()),
             }
         )
         worker_log_path = config_path.parent / "worker.log"

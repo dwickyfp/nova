@@ -98,7 +98,7 @@ class QueryStatsResponse(BaseModel):
 
 
 class KillQueryRequest(BaseModel):
-    # A StarRocks connection ID, or a Nova query ID under NOVA_ENGINE=nova.
+    # A StarRocks connection ID, or a Nova query ID under LAKESPACE_ENGINE=nova.
     connection_id: int | str
 
 

@@ -1,7 +1,7 @@
 # LakeSpace production deployment (W5 R12), single host.
 #
 # The post-cutover target: governed SQL runs on the LakeSpace engine
-# (NOVA_ENGINE=nova) through lakespace-gateway, with Polaris as the Iceberg
+# (LAKESPACE_ENGINE=nova) through lakespace-gateway, with Polaris as the Iceberg
 # catalog, MinIO as object storage and PostgreSQL 17 for nova_control and the
 # engine database. There is no StarRocks and no Ranger in this file.
 #
@@ -86,10 +86,10 @@ x-app: &app
 x-app-environment: &app-environment
   HOME: /tmp
   LOG_LEVEL: INFO
-  NOVA_ENGINE: nova
+  LAKESPACE_ENGINE: nova
   LAKESPACE_GATEWAY_LOCATION: grpc+tls://lakespace-gateway:32010
   LAKESPACE_GATEWAY_TLS_ROOT_CERTS: /lakespace-engine/tls/ca.crt
-  NOVA_ASSERTION_KEY_ID: &assertion-key-id lakespace-app-1
+  LAKESPACE_ASSERTION_KEY_ID: &assertion-key-id lakespace-app-1
   # Files, notebooks and models: the app's own bucket and storage user.
   S3_ENDPOINT: http://lakespace-lake:9000
   S3_BUCKET: lakespace-files
@@ -106,20 +106,20 @@ x-app-environment: &app-environment
   NOTEBOOK_PROXY_PORT: "4406"
   WORKER_IMPERSONATION_USER: __REQUIRED__
   WORKER_IMPERSONATION_ROLE: __REQUIRED__
-  NOVA_METRICS_HOST: 0.0.0.0
+  LAKESPACE_METRICS_HOST: 0.0.0.0
   # nova_control: verified TLS, one workload login per role, at the schema
   # revision and epoch this release serves.
-  NOVA_METADATA_HOST: lakespace-metadata-db
-  NOVA_METADATA_PORT: "5432"
-  NOVA_METADATA_SSLROOTCERT: /run/secrets/metadata_tls_ca
-  NOVA_METADATA_SCHEMA_VERSION: &schema-version __REQUIRED__
-  NOVA_METADATA_EPOCH: __REQUIRED__
+  LAKESPACE_METADATA_HOST: lakespace-metadata-db
+  LAKESPACE_METADATA_PORT: "5432"
+  LAKESPACE_METADATA_SSLROOTCERT: /run/secrets/metadata_tls_ca
+  LAKESPACE_METADATA_SCHEMA_VERSION: &schema-version __REQUIRED__
+  LAKESPACE_METADATA_EPOCH: __REQUIRED__
 
 # Secrets every application role reads, as environment variables.
 x-app-secrets: &app-secrets >-
   SECRET_KEY=app_secret_key
   FERNET_KEY=app_fernet_key
-  NOVA_ASSERTION_SIGNING_KEY=assertion_signing_key
+  LAKESPACE_ASSERTION_SIGNING_KEY=assertion_signing_key
   REDIS_URL=app_redis_url
   S3_SECRET_KEY=app_s3_secret_key
   OPENSANDBOX_API_KEY=opensandbox_api_key
@@ -238,8 +238,8 @@ services:
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       <<: *app-environment
-      NOVA_PROCESS_ROLE: web
-      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_web
+      LAKESPACE_PROCESS_ROLE: web
+      LAKESPACE_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_web
       LAKESPACE_SECRETS: *app-secrets
       LAKESPACE_SECRET_FILES: metadata_login_web
     secrets: [metadata_login_web, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
@@ -253,8 +253,8 @@ services:
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       <<: *app-environment
-      NOVA_PROCESS_ROLE: query
-      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_query
+      LAKESPACE_PROCESS_ROLE: query
+      LAKESPACE_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_query
       LAKESPACE_SECRETS: *app-secrets
       LAKESPACE_SECRET_FILES: metadata_login_query
     secrets: [metadata_login_query, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
@@ -271,7 +271,7 @@ services:
       PROXY_ENABLED: "true"
       PROXY_TLS_CERT_FILE: /lakespace-engine/tls/proxy.crt
       PROXY_TLS_KEY_FILE: /lakespace-engine/tls/proxy.key
-      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_proxy
+      LAKESPACE_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_proxy
       LAKESPACE_SECRETS: *app-secrets
       LAKESPACE_SECRET_FILES: metadata_login_proxy
     secrets: [metadata_login_proxy, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
@@ -290,7 +290,7 @@ services:
     command: ["python", "-m", "app.scheduler"]
     environment:
       <<: *app-environment
-      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_scheduler
+      LAKESPACE_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_scheduler
       LAKESPACE_SECRETS: *app-secrets
       LAKESPACE_SECRET_FILES: metadata_login_scheduler
     secrets: [metadata_login_scheduler, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
@@ -308,7 +308,7 @@ services:
     command: ["python", "-m", "app.worker", "--role", "task"]
     environment:
       <<: *app-environment
-      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_task
+      LAKESPACE_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_task
       LAKESPACE_SECRETS: *app-secrets
       LAKESPACE_SECRET_FILES: metadata_login_task
     secrets: [metadata_login_task, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
@@ -324,7 +324,7 @@ services:
     command: ["python", "-m", "app.worker", "--role", "ingestion"]
     environment:
       <<: *app-environment
-      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_ingestion
+      LAKESPACE_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_ingestion
       LAKESPACE_SECRETS: *app-secrets
       LAKESPACE_SECRET_FILES: metadata_login_ingestion
     secrets: [metadata_login_ingestion, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
@@ -340,7 +340,7 @@ services:
     command: ["python", "-m", "app.worker", "--role", "ml"]
     environment:
       <<: *app-environment
-      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_ml
+      LAKESPACE_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_ml
       LAKESPACE_SECRETS: *app-secrets
       LAKESPACE_SECRET_FILES: metadata_login_ml
     secrets: [metadata_login_ml, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
@@ -360,7 +360,7 @@ services:
     command: ["python", "-m", "app.worker", "--role", "notebook"]
     environment:
       <<: *app-environment
-      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_notebook
+      LAKESPACE_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_notebook
       LAKESPACE_SECRETS: *app-secrets
       LAKESPACE_SECRET_FILES: metadata_login_notebook
     secrets: [metadata_login_notebook, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
@@ -379,7 +379,7 @@ services:
     command: ["python", "-m", "app.worker", "--role", "automation"]
     environment:
       <<: *app-environment
-      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_automation
+      LAKESPACE_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_automation
       LAKESPACE_SECRETS: *app-secrets
       LAKESPACE_SECRET_FILES: metadata_login_automation
     secrets: [metadata_login_automation, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
@@ -396,7 +396,7 @@ services:
     command: ["python", "-m", "app.worker", "--role", "autopilot"]
     environment:
       <<: *app-environment
-      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_automation
+      LAKESPACE_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_automation
       LAKESPACE_SECRETS: *app-secrets
       LAKESPACE_SECRET_FILES: metadata_login_automation
     secrets: [metadata_login_automation, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
@@ -414,7 +414,7 @@ services:
     command: ["python", "-m", "app.worker", "--role", "maintenance"]
     environment:
       <<: *app-environment
-      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_maintenance
+      LAKESPACE_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_maintenance
       LAKESPACE_SECRETS: *app-secrets
       LAKESPACE_SECRET_FILES: metadata_login_maintenance
     secrets: [metadata_login_maintenance, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
@@ -433,14 +433,14 @@ services:
     command: ["python", "-m", "app.worker", "--role", "outbox"]
     environment:
       HOME: /tmp
-      NOVA_METRICS_HOST: 0.0.0.0
-      NOVA_METADATA_HOST: lakespace-metadata-db
-      NOVA_METADATA_PORT: "5432"
-      NOVA_METADATA_SSLROOTCERT: /run/secrets/metadata_tls_ca
-      NOVA_METADATA_SCHEMA_VERSION: *schema-version
-      NOVA_METADATA_EPOCH: __REQUIRED__
-      NOVA_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_outbox
-      NOVA_METADATA_POOL_MAX_SIZE: "2"
+      LAKESPACE_METRICS_HOST: 0.0.0.0
+      LAKESPACE_METADATA_HOST: lakespace-metadata-db
+      LAKESPACE_METADATA_PORT: "5432"
+      LAKESPACE_METADATA_SSLROOTCERT: /run/secrets/metadata_tls_ca
+      LAKESPACE_METADATA_SCHEMA_VERSION: *schema-version
+      LAKESPACE_METADATA_EPOCH: __REQUIRED__
+      LAKESPACE_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_outbox
+      LAKESPACE_METADATA_POOL_MAX_SIZE: "2"
       LAKESPACE_SECRETS: REDIS_URL=app_redis_url
       LAKESPACE_SECRET_FILES: metadata_login_outbox metadata_tls_ca
     secrets: [metadata_login_outbox, app_redis_url, metadata_tls_ca]
@@ -532,10 +532,10 @@ services:
     volumes: [*config]
     environment:
       HOME: /tmp
-      NOVA_METADATA_BOOTSTRAP_DEPLOYMENT_ID: __REQUIRED__
+      LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID: __REQUIRED__
       LAKESPACE_SECRETS: >-
-        NOVA_METADATA_BOOTSTRAP_DSN=metadata_bootstrap_dsn
-        NOVA_METADATA_BOOTSTRAP_ROLE_PASSWORDS=metadata_role_passwords
+        LAKESPACE_METADATA_BOOTSTRAP_DSN=metadata_bootstrap_dsn
+        LAKESPACE_METADATA_BOOTSTRAP_ROLE_PASSWORDS=metadata_role_passwords
       LAKESPACE_SECRET_FILES: metadata_tls_ca
     secrets: [metadata_bootstrap_dsn, metadata_role_passwords, metadata_tls_ca]
     depends_on:
@@ -558,7 +558,7 @@ services:
       HOME: /tmp
       # The release (commit) this deployment runs; recorded with the schema.
       LAKESPACE_RELEASE: __REQUIRED__
-      LAKESPACE_SECRETS: NOVA_METADATA_MIGRATOR_DSN=metadata_migrator_dsn
+      LAKESPACE_SECRETS: LAKESPACE_METADATA_MIGRATOR_DSN=metadata_migrator_dsn
       LAKESPACE_SECRET_FILES: metadata_tls_ca
     secrets: [metadata_migrator_dsn, metadata_tls_ca]
     depends_on:
@@ -811,24 +811,24 @@ services:
       HOME: /tmp
       LAKESPACE_ENGINE_STATE: /lakespace-engine
       LAKESPACE_ENGINE_DB_HOST: lakespace-catalog-db
-      NOVA_POLARIS_URI: http://lakespace-polaris:8181/api/catalog
-      NOVA_POLARIS_MANAGEMENT_URI: http://lakespace-polaris:8181
-      NOVA_POLARIS_HEALTH_URI: http://lakespace-polaris:8182
-      NOVA_LAKE_ENDPOINT: http://lakespace-lake:9000
+      LAKESPACE_POLARIS_URI: http://lakespace-polaris:8181/api/catalog
+      LAKESPACE_POLARIS_MANAGEMENT_URI: http://lakespace-polaris:8181
+      LAKESPACE_POLARIS_HEALTH_URI: http://lakespace-polaris:8182
+      LAKESPACE_LAKE_ENDPOINT: http://lakespace-lake:9000
       LAKE_BUCKET: lakespace-lake
       LAKESPACE_APP_UID: "10001"
       LAKESPACE_STAGE_VENDOR_ACCESS_KEY: lakespace-stage-vendor
       LAKESPACE_STAGE_VENDOR_SECRET_FILE: /run/secrets/stage_vendor_secret_key
       # The name MySQL clients use for port 4406, on the proxy's certificate.
       LAKESPACE_PROXY_TLS_NAMES: *public-host
-      NOVA_ASSERTION_KEY_ID: *assertion-key-id
+      LAKESPACE_ASSERTION_KEY_ID: *assertion-key-id
       LAKESPACE_ENGINE_POLICY: /lakespace/engine-policy.json
       LAKESPACE_SECRETS: >-
         CATALOG_DB_ADMIN_PASSWORD=catalog_db_admin_password
         LAKESPACE_ENGINE_DB_OWNER_PASSWORD=engine_db_owner_password
         LAKESPACE_ENGINE_DB_APP_PASSWORD=engine_db_app_password
         POLARIS_ROOT_SECRET=polaris_root_secret
-        NOVA_ASSERTION_SIGNING_KEY=assertion_signing_key
+        LAKESPACE_ASSERTION_SIGNING_KEY=assertion_signing_key
       LAKESPACE_SECRET_FILES: stage_vendor_secret_key
     secrets: [catalog_db_admin_password, engine_db_owner_password, engine_db_app_password, polaris_root_secret, assertion_signing_key, stage_vendor_secret_key]
     volumes:

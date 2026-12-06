@@ -588,7 +588,7 @@ class FeatureStoreService:
             row = rows[0]
             observed = row[0]
             if isinstance(observed, datetime) and observed.tzinfo is None:
-                observed = observed.replace(tzinfo=ZoneInfo(settings.NOVA_TIMEZONE))
+                observed = observed.replace(tzinfo=ZoneInfo(settings.LAKESPACE_TIMEZONE))
             times.append(observed)
             values.update({
                 column: _feature_value(value)

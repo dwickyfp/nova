@@ -404,8 +404,8 @@ def test_the_signing_key_loads_from_its_settings(monkeypatch) -> None:
     from app.sql_frontend.engine.assertion import configured_assertion_key
 
     private = Ed25519PrivateKey.generate()
-    monkeypatch.setattr(settings, "NOVA_ASSERTION_SIGNING_KEY", SecretStr(_encoded(private)))
-    monkeypatch.setattr(settings, "NOVA_ASSERTION_KEY_ID", "nova-2026-12")
+    monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_SIGNING_KEY", SecretStr(_encoded(private)))
+    monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_KEY_ID", "nova-2026-12")
     key = configured_assertion_key()
     assert key.kid == "nova-2026-12"
     raw = Encoding.Raw, PublicFormat.Raw
@@ -418,13 +418,13 @@ def test_the_signing_key_loads_from_its_settings(monkeypatch) -> None:
 @pytest.mark.parametrize(
     "encoded, kid, setting",
     [
-        ("", "k1", "NOVA_ASSERTION_SIGNING_KEY"),
-        ("not base64!", "k1", "NOVA_ASSERTION_SIGNING_KEY"),
-        (base64.b64encode(b"x" * 31).decode(), "k1", "NOVA_ASSERTION_SIGNING_KEY"),
-        (base64.b64encode(b"x" * 64).decode(), "k1", "NOVA_ASSERTION_SIGNING_KEY"),
-        (base64.b64encode(b"x" * 32).decode(), "", "NOVA_ASSERTION_KEY_ID"),
-        (base64.b64encode(b"x" * 32).decode(), "k 1", "NOVA_ASSERTION_KEY_ID"),
-        (base64.b64encode(b"x" * 32).decode(), "k" * 65, "NOVA_ASSERTION_KEY_ID"),
+        ("", "k1", "LAKESPACE_ASSERTION_SIGNING_KEY"),
+        ("not base64!", "k1", "LAKESPACE_ASSERTION_SIGNING_KEY"),
+        (base64.b64encode(b"x" * 31).decode(), "k1", "LAKESPACE_ASSERTION_SIGNING_KEY"),
+        (base64.b64encode(b"x" * 64).decode(), "k1", "LAKESPACE_ASSERTION_SIGNING_KEY"),
+        (base64.b64encode(b"x" * 32).decode(), "", "LAKESPACE_ASSERTION_KEY_ID"),
+        (base64.b64encode(b"x" * 32).decode(), "k 1", "LAKESPACE_ASSERTION_KEY_ID"),
+        (base64.b64encode(b"x" * 32).decode(), "k" * 65, "LAKESPACE_ASSERTION_KEY_ID"),
     ],
 )
 def test_a_missing_or_malformed_signing_key_fails_closed(encoded, kid, setting) -> None:

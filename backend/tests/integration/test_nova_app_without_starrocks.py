@@ -1,7 +1,7 @@
 """The application starts and serves a query on the Nova engine with no StarRocks.
 
 After the W5 cutover StarRocks is gone, so the API process selected with
-``NOVA_ENGINE=nova`` must start, report ready and answer a query from the
+``LAKESPACE_ENGINE=nova`` must start, report ready and answer a query from the
 gateway and the PostgreSQL 17 metadata store alone. The process runs its real
 lifespan here: metadata admitted with its own workload login, the session store,
 the parser warm-up, the control-plane bootstrap and the gateway readiness.
@@ -77,7 +77,7 @@ def process(monkeypatch, store):  # noqa: F811
     from app.modules.workspaces import storage_bootstrap
 
     monkeypatch.setattr(settings, "SECRET_KEY", secrets.token_urlsafe(32))  # this run only
-    monkeypatch.setattr(settings, "NOVA_PROCESS_ROLE", "all")
+    monkeypatch.setattr(settings, "LAKESPACE_PROCESS_ROLE", "all")
     monkeypatch.setattr(settings, "PROXY_ENABLED", False)
     monkeypatch.setattr(
         redis_module.aioredis, "from_url", lambda *_a, **_k: FakeRedis(decode_responses=True)

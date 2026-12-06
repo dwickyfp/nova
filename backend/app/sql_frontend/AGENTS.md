@@ -55,7 +55,7 @@ adapters; do not replace them with another storage or secret system.
 (`docs/architecture/native-engine/ADR-001-engine-strategy.md`, step S4). It
 opens sessions with the caller's own login and exposes execution, catalog
 metadata, output schemas, capabilities and the transaction runner.
-`current_engine()` (`selection.py`) returns the engine `NOVA_ENGINE` names:
+`current_engine()` (`selection.py`) returns the engine `LAKESPACE_ENGINE` names:
 StarRocks by default, or Nova over the Rust gateway, which fails closed on an
 incomplete gateway configuration. The port holds no parser, binder or planner logic;
 it receives SQL the frontend has already validated and authorized. New user-data

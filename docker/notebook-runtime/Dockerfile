@@ -11,7 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1 \
     MPLBACKEND=module://matplotlib_inline.backend_inline \
-    NOVA_DUCKDB_EXTENSION_DIR=/opt/nova/duckdb-extensions \
+    LAKESPACE_DUCKDB_EXTENSION_DIR=/opt/nova/duckdb-extensions \
     PYTHONPATH=/opt/nova/lib \
     JUPYTER_PORT=8888 \
     JUPYTER_HOST=http://127.0.0.1:8888
@@ -29,7 +29,7 @@ RUN python -m pip freeze --all > /opt/nova/runtime-constraints.txt
 # official repository; the kernel never auto-installs or loads others.
 RUN python - <<'PY'
 import duckdb, os
-d = os.environ["NOVA_DUCKDB_EXTENSION_DIR"]
+d = os.environ["LAKESPACE_DUCKDB_EXTENSION_DIR"]
 os.makedirs(d, exist_ok=True)
 con = duckdb.connect(config={"extension_directory": d})
 for ext in ("mysql", "parquet", "json"):

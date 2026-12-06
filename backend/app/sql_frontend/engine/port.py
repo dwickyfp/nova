@@ -18,7 +18,7 @@ Identity rules from the root contract hold at this boundary:
 
 StarRocks (``app.sql_frontend.engine.starrocks``) is the default
 implementation and Nova (``app.sql_frontend.engine.nova``) the other;
-``NOVA_ENGINE`` selects one per deployment (``selection.py``).
+``LAKESPACE_ENGINE`` selects one per deployment (``selection.py``).
 """
 
 from __future__ import annotations

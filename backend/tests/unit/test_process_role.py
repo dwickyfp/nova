@@ -1,4 +1,4 @@
-"""``NOVA_PROCESS_ROLE`` decides which startup duties a process takes on.
+"""``LAKESPACE_PROCESS_ROLE`` decides which startup duties a process takes on.
 
 Web owns schema bootstrap and UDF registration; query owns request execution.
 Maintenance loops run in their dedicated worker. Neither HTTP role may bind the
@@ -99,7 +99,7 @@ async def _run_lifespan(ran: list[str]) -> set[str]:
     ],
 )
 async def test_each_role_runs_only_its_own_duties(monkeypatch, duties, role, expected, absent):
-    monkeypatch.setattr(settings, "NOVA_PROCESS_ROLE", role)
+    monkeypatch.setattr(settings, "LAKESPACE_PROCESS_ROLE", role)
     monkeypatch.setattr(settings, "PROXY_ENABLED", True)
 
     ran = await _run_lifespan(duties)
@@ -111,7 +111,7 @@ async def test_each_role_runs_only_its_own_duties(monkeypatch, duties, role, exp
 
 
 async def test_single_process_role_honours_a_disabled_proxy(monkeypatch, duties):
-    monkeypatch.setattr(settings, "NOVA_PROCESS_ROLE", "all")
+    monkeypatch.setattr(settings, "LAKESPACE_PROCESS_ROLE", "all")
     monkeypatch.setattr(settings, "PROXY_ENABLED", False)
 
     assert "proxy" not in await _run_lifespan(duties)
@@ -124,7 +124,7 @@ async def test_single_process_role_honours_a_disabled_proxy(monkeypatch, duties)
 async def test_proxy_expected_metric_follows_the_embedded_proxy(
     monkeypatch, duties, role, enabled, expected
 ):
-    monkeypatch.setattr(settings, "NOVA_PROCESS_ROLE", role)
+    monkeypatch.setattr(settings, "LAKESPACE_PROCESS_ROLE", role)
     monkeypatch.setattr(settings, "PROXY_ENABLED", enabled)
 
     await _run_lifespan(duties)
@@ -141,15 +141,15 @@ def test_query_tier_reports_its_own_service_label(role, label):
 
 def test_unknown_role_is_rejected():
     with pytest.raises(ValidationError):
-        Settings(NOVA_PROCESS_ROLE="worker")
+        Settings(LAKESPACE_PROCESS_ROLE="worker")
 
 
 def test_default_role_is_the_single_process_deployment():
-    assert Settings.model_fields["NOVA_PROCESS_ROLE"].default == "all"
+    assert Settings.model_fields["LAKESPACE_PROCESS_ROLE"].default == "all"
 
 
 def test_health_reports_the_role(monkeypatch):
-    monkeypatch.setattr(settings, "NOVA_PROCESS_ROLE", "query")
+    monkeypatch.setattr(settings, "LAKESPACE_PROCESS_ROLE", "query")
     # No context manager: the lifespan must not run for a health probe test.
     response = TestClient(main.app).get("/health")
 
@@ -199,7 +199,7 @@ def probe(monkeypatch):
 
 
 def test_ready_once_started_and_dependencies_answer(monkeypatch, probe):
-    monkeypatch.setattr(settings, "NOVA_PROCESS_ROLE", "query")
+    monkeypatch.setattr(settings, "LAKESPACE_PROCESS_ROLE", "query")
 
     response = TestClient(main.app).get("/ready")
 
@@ -208,7 +208,7 @@ def test_ready_once_started_and_dependencies_answer(monkeypatch, probe):
 
 
 def test_ready_reports_frozen_metadata_as_read_only(monkeypatch, probe):
-    monkeypatch.setattr(settings, "NOVA_PROCESS_ROLE", "web")
+    monkeypatch.setattr(settings, "LAKESPACE_PROCESS_ROLE", "web")
     probe["paused"] = True
 
     response = TestClient(main.app).get("/ready")
@@ -257,7 +257,7 @@ def test_health_stays_up_while_a_dependency_is_down(probe):
 
 
 async def test_lifespan_marks_the_process_started_only_while_it_serves(monkeypatch, duties):
-    monkeypatch.setattr(settings, "NOVA_PROCESS_ROLE", "query")
+    monkeypatch.setattr(settings, "LAKESPACE_PROCESS_ROLE", "query")
     monkeypatch.setattr(main.app.state, "started", False, raising=False)
 
     async with main.lifespan(main.app):
@@ -371,6 +371,6 @@ async def test_http_startup_does_not_register_ai_functions(monkeypatch, duties, 
 
     register = AsyncMock(side_effect=AssertionError("HTTP process registered a function"))
     monkeypatch.setattr(llm_function_service, "register_all_udfs", register)
-    monkeypatch.setattr(settings, "NOVA_PROCESS_ROLE", role)
+    monkeypatch.setattr(settings, "LAKESPACE_PROCESS_ROLE", role)
     await _run_lifespan(duties)
     register.assert_not_awaited()

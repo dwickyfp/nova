@@ -18,7 +18,7 @@ merges with its checks.
   the cutover itself (Compose, images, CI jobs), after every product path
   runs on the gateway. *Unassigned* needs a coordinator decision.
 - **Before cutover:** whether it can be removed or bypassed behind the
-  engine setting (`NOVA_ENGINE=nova`, Lane C, #470) while `starrocks` stays
+  engine setting (`LAKESPACE_ENGINE=nova`, Lane C, #470) while `starrocks` stays
   the default and keeps working. "No" means it is needed by the StarRocks
   path until W5.
 
@@ -43,9 +43,9 @@ Source: `docker/docker-compose-engine.yml` (development topology),
 
 | Dependency | Where | Owner | Before cutover |
 |---|---|---|---|
-| Users sign in as StarRocks users; `SHOW GRANTS` role discovery | `modules/auth`, `modules/users`, `access_control/role_activation.py`, proxy `StarRocksLogin` | Lane C (PG user store, ADR-003 D3; cutover audit) | Behind `NOVA_ENGINE=nova`, path by path (Lane C) |
+| Users sign in as StarRocks users; `SHOW GRANTS` role discovery | `modules/auth`, `modules/users`, `access_control/role_activation.py`, proxy `StarRocksLogin` | Lane C (PG user store, ADR-003 D3; cutover audit) | Behind `LAKESPACE_ENGINE=nova`, path by path (Lane C) |
 | Ranger decides filters, masks and privileges; Ranger REST client and policy sync | `backend/app/integrations/ranger/`, `modules/access_control/service.py` | Lane C (policy store roles and privileges, D1.1) | No until the policy store governs; equivalence (D1.7) must pass first |
-| ML training needs no model privilege: any role that can read the training data trains a model | `modules/ml_engine/service.py` on the StarRocks path | Lane C: on the gateway, `CREATE MODEL` on the schema, checked by the policy engine ([CREATE MODEL grants](#create-model-grants-at-cutover)) | Yes, behind `NOVA_ENGINE=nova` |
+| ML training needs no model privilege: any role that can read the training data trains a model | `modules/ml_engine/service.py` on the StarRocks path | Lane C: on the gateway, `CREATE MODEL` on the schema, checked by the policy engine ([CREATE MODEL grants](#create-model-grants-at-cutover)) | Yes, behind `LAKESPACE_ENGINE=nova` |
 | Ranger policy equivalence oracle | `engine/fixtures/ranger-java/`, `engine/fixtures/ranger-oracle.sh`, CI "Policy equivalence" step | W5 | No: it is the D1.7 cutover evidence |
 | `NOVA_SYSTEM` control metadata | 163 tables in [METADATA_OWNERSHIP.csv](../production-refactor/METADATA_OWNERSHIP.csv): 146 `PG_AUTHORITY_ACTIVE`; 17 retained, reserved or absent (agents 5, ml_engine 3, viz 2, monitoring 2, catalog, assistant, query, pipes, stages 1 each) | Production refactor (metadata owners) | Each domain at its verified PG cutover; `admin("system_metadata")` reads stay until then |
 | Existing analytical tables and other objects only in `default_catalog` | StarRocks storage ([by kind](#objects-only-in-starrocks-default_catalog)) | Lane A (`lakespace-migrate`, [TABLE_MIGRATION.md](TABLE_MIGRATION.md)): plan, load, verify | Tooling ready for tables; data moves in the migration window |
@@ -77,7 +77,7 @@ for the owner of each schema.
 
 | Dependency | Where | Owner | Before cutover |
 |---|---|---|---|
-| Engine calls of the app (sign-in, sessions, worksheet, Studio, Dataviz, Explorer, tasks, streams, proxy, Autopilot, objects, ML reads) | [Engine Port cutover audit](../production-refactor/ENGINE_PORT_CUTOVER_AUDIT.md) | Lane C (named paths); others per that audit | Yes, behind `NOVA_ENGINE=nova`, one path per PR (Lane C) |
+| Engine calls of the app (sign-in, sessions, worksheet, Studio, Dataviz, Explorer, tasks, streams, proxy, Autopilot, objects, ML reads) | [Engine Port cutover audit](../production-refactor/ENGINE_PORT_CUTOVER_AUDIT.md) | Lane C (named paths); others per that audit | Yes, behind `LAKESPACE_ENGINE=nova`, one path per PR (Lane C) |
 | StarRocks ANTLR grammar and StarRocks binding/capabilities in the Python SQL frontend | `backend/app/sql_dialect/grammar/` (`StarRocks.g4`, generated parser), `sql_frontend/binding/starrocks.py`, `sql_frontend/capabilities/starrocks.py` | Unassigned: depends on whether the app keeps parsing before the gateway (ADR-002) | No: every statement still parses through it |
 | Native StarRocks ingestion: routine load, pipes, stages (`FILES()`) | `modules/routine_load/`, `modules/pipes/`, `modules/stages/`, `sql_frontend/routine_load.py`, `pipes.py`, `stage_parser.py` | Unassigned (M4/M5 ingestion) | No LakeSpace equivalent yet |
 | Stream journal committed with StarRocks data | `modules/streams/`, `sql_frontend/streams.py` | Lane B (transactions and streams) | No: the journal must commit in the same engine transaction |
@@ -89,7 +89,7 @@ for the owner of each schema.
 
 Objects created in StarRocks' internal catalog live in StarRocks storage and
 metadata, not in the gateway's Iceberg catalog. On the gateway engine
-(`NOVA_ENGINE=nova`) Explorer and Studio list the caller's gateway catalog
+(`LAKESPACE_ENGINE=nova`) Explorer and Studio list the caller's gateway catalog
 (#489), so these objects are not shown there. That is not a gateway gap:
 they move to Iceberg v3 with `lakespace-migrate` in the W5 migration window
 (Lane A, [TABLE_MIGRATION.md](TABLE_MIGRATION.md)) and appear once they are
@@ -145,15 +145,15 @@ offline.
 ## What can go before cutover
 
 Removal before W5 is possible only where the process already knows it runs
-on the gateway (`NOVA_ENGINE=nova`) and the default path is left as it is:
+on the gateway (`LAKESPACE_ENGINE=nova`) and the default path is left as it is:
 
 1. **App engine paths** (Lane C): one PR per path in the cutover audit,
    each with a gateway test.
 2. **Engine lifecycle** (cutover audit, "Other callers"): under
-   `NOVA_ENGINE=nova` a process still waits for the FE and checks its time
+   `LAKESPACE_ENGINE=nova` a process still waits for the FE and checks its time
    zone. It could check gateway readiness instead.
 3. **FE monitoring** (cutover audit, "Other callers"): under
-   `NOVA_ENGINE=nova`, **Running now** lists the caller's `SHOW QUERIES`
+   `LAKESPACE_ENGINE=nova`, **Running now** lists the caller's `SHOW QUERIES`
    (running statements only, never their text), **Kill** runs
    `CANCEL QUERY '<query id>'`, and the frontend health summary reads the
    gateway's `Metrics` Flight action, all in the caller's own gateway

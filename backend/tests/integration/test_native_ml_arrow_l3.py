@@ -123,7 +123,7 @@ async def test_real_worker_fetches_arrow_without_api_table(
     from app.core.config import load_lakespace_app_config
 
     storage_settings = {
-        "NOVA_CONFIG_PATH": str(tmp_path / "missing-config.yaml"),
+        "LAKESPACE_CONFIG_PATH": str(tmp_path / "missing-config.yaml"),
         "S3_ENDPOINT": f"http://127.0.0.1:{ports['minio']}",
         "S3_BUCKET": "test-stage",
         "S3_ACCESS_KEY": s3_credentials()[0],

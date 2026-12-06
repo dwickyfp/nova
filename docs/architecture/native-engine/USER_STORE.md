@@ -1,6 +1,6 @@
 # LakeSpace user store (ADR-003 D3.1, D3.2)
 
-Status: active on the LakeSpace engine. With `NOVA_ENGINE=nova`, HTTP sign-in,
+Status: active on the LakeSpace engine. With `LAKESPACE_ENGINE=nova`, HTTP sign-in,
 role switch and password change go through this store and the gateway
 confirms each identity by assertion (see [Product sign-in](#product-sign-in)).
 StarRocks, the default engine until the W5 cutover, still authenticates users

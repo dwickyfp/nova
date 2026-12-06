@@ -3,7 +3,7 @@
 Status: **pre-cutover.** This profile runs the Rust engine next to the
 default stack. StarRocks and Ranger stay in the Compose file and stay the
 default engine; nothing here changes what the app uses unless a deployment
-sets `NOVA_ENGINE=nova`. Switching the production default is the W5 cutover
+sets `LAKESPACE_ENGINE=nova`. Switching the production default is the W5 cutover
 decision ([ADR-003](../../docs/architecture/native-engine/ADR-003-access-protocol-platform.md)).
 Which app paths serve the Nova engine is tracked in the
 [Engine Port cutover audit](../../docs/architecture/production-refactor/ENGINE_PORT_CUTOVER_AUDIT.md).
@@ -32,11 +32,11 @@ when one is missing, and nothing prints a secret.
 
 | Variable | For |
 |---|---|
-| `NOVA_CATALOG_DB_ADMIN_PASSWORD`, `NOVA_POLARIS_OWNER_PASSWORD`, `NOVA_POLARIS_APP_PASSWORD` | The catalog database's admin, the Polaris schema owner and the Polaris server login |
+| `LAKESPACE_CATALOG_DB_ADMIN_PASSWORD`, `LAKESPACE_POLARIS_OWNER_PASSWORD`, `LAKESPACE_POLARIS_APP_PASSWORD` | The catalog database's admin, the Polaris schema owner and the Polaris server login |
 | `LAKESPACE_ENGINE_DB_OWNER_PASSWORD`, `LAKESPACE_ENGINE_DB_APP_PASSWORD` | The engine database's migration owner and the gateway's login |
-| `NOVA_POLARIS_ROOT_SECRET`, `NOVA_POLARIS_TOKEN_KEY` | The Polaris realm's root principal (bootstrap only) and token signing |
-| `NOVA_LAKE_ROOT_PASSWORD`, `NOVA_POLARIS_S3_ACCESS_KEY`, `NOVA_POLARIS_S3_SECRET_KEY` | MinIO's root login and Polaris's storage user |
-| `NOVA_ASSERTION_SIGNING_KEY`, `NOVA_ASSERTION_KEY_ID` | The app's identity assertion key; the bootstrap gives the gateway its public half only |
+| `LAKESPACE_POLARIS_ROOT_SECRET`, `LAKESPACE_POLARIS_TOKEN_KEY` | The Polaris realm's root principal (bootstrap only) and token signing |
+| `LAKESPACE_LAKE_ROOT_PASSWORD`, `LAKESPACE_POLARIS_S3_ACCESS_KEY`, `LAKESPACE_POLARIS_S3_SECRET_KEY` | MinIO's root login and Polaris's storage user |
+| `LAKESPACE_ASSERTION_SIGNING_KEY`, `LAKESPACE_ASSERTION_KEY_ID` | The app's identity assertion key; the bootstrap gives the gateway its public half only |
 
 Optional bootstrap settings, used by the production Compose
 ([deploy/production](../../deploy/production/README.md)):
@@ -75,7 +75,7 @@ docker compose -f docker/docker-compose-engine.yml --profile nova-engine \
   up -d --build --wait nova-gateway
 ```
 
-To point the app at it, a deployment sets `NOVA_ENGINE=nova`,
+To point the app at it, a deployment sets `LAKESPACE_ENGINE=nova`,
 `LAKESPACE_GATEWAY_LOCATION=grpc+tls://nova-gateway:32010` and
 `LAKESPACE_GATEWAY_TLS_ROOT_CERTS` to the CA file from the state volume
 (`/nova-engine/tls/ca.crt` when the volume is mounted read-only at

@@ -80,9 +80,9 @@ services:
       RANGER_USERNAME: admin
       RANGER_PASSWORD: ${RANGER_ADMIN_PASSWORD:?set RANGER_ADMIN_PASSWORD in docker/.env}
       RANGER_TLS_VERIFY: "false"
-      SECRET_KEY: ${NOVA_SECRET_KEY:?set NOVA_SECRET_KEY in docker/.env}
-      FERNET_KEY: ${NOVA_FERNET_KEY:?set NOVA_FERNET_KEY in docker/.env}
-      NOVA_CONFIG_PATH: /opt/nova/config/nova.yaml
+      SECRET_KEY: ${LAKESPACE_SECRET_KEY:?set LAKESPACE_SECRET_KEY in docker/.env}
+      FERNET_KEY: ${LAKESPACE_FERNET_KEY:?set LAKESPACE_FERNET_KEY in docker/.env}
+      LAKESPACE_CONFIG_PATH: /opt/nova/config/nova.yaml
       PROXY_ENABLED: "true"
       # Where the engine's backends reach the AI_* gateway.
       LLM_GATEWAY_URL: ${LLM_GATEWAY_URL:-http://nova-backend:8000}
@@ -94,8 +94,8 @@ services:
       WORKER_IMPERSONATION_PASSWORD: ${WORKER_IMPERSONATION_PASSWORD:-}
       WORKER_IMPERSONATION_ROLE: ${WORKER_IMPERSONATION_ROLE:-}
     ports:
-      - "127.0.0.1:${NOVA_API_PORT:-8000}:8000"
-      - "${NOVA_MYSQL_PORT:-4406}:4406"
+      - "127.0.0.1:${LAKESPACE_API_PORT:-8000}:8000"
+      - "${LAKESPACE_MYSQL_PORT:-4406}:4406"
     volumes:
       - ./nova.yaml:/opt/nova/config/nova.yaml:ro
     networks:
@@ -140,9 +140,9 @@ services:
       RANGER_USERNAME: admin
       RANGER_PASSWORD: ${RANGER_ADMIN_PASSWORD:?set RANGER_ADMIN_PASSWORD in docker/.env}
       RANGER_TLS_VERIFY: "false"
-      SECRET_KEY: ${NOVA_SECRET_KEY:?set NOVA_SECRET_KEY in docker/.env}
-      FERNET_KEY: ${NOVA_FERNET_KEY:?set NOVA_FERNET_KEY in docker/.env}
-      NOVA_CONFIG_PATH: /opt/nova/config/nova.yaml
+      SECRET_KEY: ${LAKESPACE_SECRET_KEY:?set LAKESPACE_SECRET_KEY in docker/.env}
+      FERNET_KEY: ${LAKESPACE_FERNET_KEY:?set LAKESPACE_FERNET_KEY in docker/.env}
+      LAKESPACE_CONFIG_PATH: /opt/nova/config/nova.yaml
       WORKER_IMPERSONATION_USER: ${WORKER_IMPERSONATION_USER:-}
       WORKER_IMPERSONATION_PASSWORD: ${WORKER_IMPERSONATION_PASSWORD:-}
       WORKER_IMPERSONATION_ROLE: ${WORKER_IMPERSONATION_ROLE:-}
@@ -222,16 +222,16 @@ services:
     command: ["python", "-m", "app.worker", "--role", "outbox"]
     environment:
       REDIS_URL: redis://:${REDIS_PASSWORD:-novaredis}@redis:6379/0
-      NOVA_METADATA_HOST: ${NOVA_METADATA_HOST:-nova-metadata-db}
-      NOVA_METADATA_PORT: ${NOVA_METADATA_PORT:-5432}
-      NOVA_METADATA_SSLROOTCERT: /opt/nova/metadata-tls/ca.crt
-      NOVA_METADATA_SCHEMA_VERSION: ${NOVA_METADATA_SCHEMA_VERSION:-0}
-      NOVA_METADATA_EPOCH: ${NOVA_METADATA_EPOCH:-}
-      NOVA_METADATA_PASSWORDS: ${NOVA_METADATA_OUTBOX_PASSWORDS:-}
-      NOVA_METADATA_POOL_MAX_SIZE: 2
-      NOVA_METRICS_HOST: 0.0.0.0
+      LAKESPACE_METADATA_HOST: ${LAKESPACE_METADATA_HOST:-nova-metadata-db}
+      LAKESPACE_METADATA_PORT: ${LAKESPACE_METADATA_PORT:-5432}
+      LAKESPACE_METADATA_SSLROOTCERT: /opt/nova/metadata-tls/ca.crt
+      LAKESPACE_METADATA_SCHEMA_VERSION: ${LAKESPACE_METADATA_SCHEMA_VERSION:-0}
+      LAKESPACE_METADATA_EPOCH: ${LAKESPACE_METADATA_EPOCH:-}
+      LAKESPACE_METADATA_PASSWORDS: ${LAKESPACE_METADATA_OUTBOX_PASSWORDS:-}
+      LAKESPACE_METADATA_POOL_MAX_SIZE: 2
+      LAKESPACE_METRICS_HOST: 0.0.0.0
     volumes:
-      - ${NOVA_METADATA_CERT_DIR:-./metadata-tls}:/opt/nova/metadata-tls:ro
+      - ${LAKESPACE_METADATA_CERT_DIR:-./metadata-tls}:/opt/nova/metadata-tls:ro
     depends_on:
       redis:
         condition: service_healthy
@@ -429,7 +429,7 @@ services:
     container_name: nova-opensandbox-server
     environment:
       SANDBOX_CONFIG_PATH: /etc/opensandbox/config.toml
-      OPENSANDBOX_SERVER_API_KEY: ${NOVA_OPENSANDBOX_API_KEY:?set NOVA_OPENSANDBOX_API_KEY in docker/.env}
+      OPENSANDBOX_SERVER_API_KEY: ${LAKESPACE_OPENSANDBOX_API_KEY:?set LAKESPACE_OPENSANDBOX_API_KEY in docker/.env}
       TZ: ${TZ:-Asia/Jakarta}
     ports:
       - "127.0.0.1:${OPENSANDBOX_PORT:-8090}:8090"
@@ -743,9 +743,9 @@ services:
     environment:
       POSTGRES_DB: polaris
       POSTGRES_USER: catalog_admin
-      POSTGRES_PASSWORD: ${NOVA_CATALOG_DB_ADMIN_PASSWORD:-}
-      POLARIS_OWNER_PASSWORD: ${NOVA_POLARIS_OWNER_PASSWORD:-}
-      POLARIS_APP_PASSWORD: ${NOVA_POLARIS_APP_PASSWORD:-}
+      POSTGRES_PASSWORD: ${LAKESPACE_CATALOG_DB_ADMIN_PASSWORD:-}
+      POLARIS_OWNER_PASSWORD: ${LAKESPACE_POLARIS_OWNER_PASSWORD:-}
+      POLARIS_APP_PASSWORD: ${LAKESPACE_POLARIS_APP_PASSWORD:-}
     volumes:
       - nova_catalog_db:/var/lib/postgresql/data
       - ../engine/catalog-stack/db-init.sh:/docker-entrypoint-initdb.d/10-polaris.sh:ro
@@ -766,8 +766,8 @@ services:
     image: ghcr.io/teableio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e
     command: ["server", "/data"]
     environment:
-      MINIO_ROOT_USER: ${NOVA_LAKE_ROOT_USER:-nova-lake-root}
-      MINIO_ROOT_PASSWORD: ${NOVA_LAKE_ROOT_PASSWORD:-}
+      MINIO_ROOT_USER: ${LAKESPACE_LAKE_ROOT_USER:-nova-lake-root}
+      MINIO_ROOT_PASSWORD: ${LAKESPACE_LAKE_ROOT_PASSWORD:-}
     volumes:
       - nova_lake:/data
     healthcheck:
@@ -789,11 +789,11 @@ services:
     depends_on:
       nova-lake: { condition: service_healthy }
     environment:
-      MINIO_ROOT_USER: ${NOVA_LAKE_ROOT_USER:-nova-lake-root}
-      MINIO_ROOT_PASSWORD: ${NOVA_LAKE_ROOT_PASSWORD:-}
-      LAKE_BUCKET: ${NOVA_LAKE_BUCKET:-nova-lake}
-      POLARIS_S3_ACCESS_KEY: ${NOVA_POLARIS_S3_ACCESS_KEY:-}
-      POLARIS_S3_SECRET_KEY: ${NOVA_POLARIS_S3_SECRET_KEY:-}
+      MINIO_ROOT_USER: ${LAKESPACE_LAKE_ROOT_USER:-nova-lake-root}
+      MINIO_ROOT_PASSWORD: ${LAKESPACE_LAKE_ROOT_PASSWORD:-}
+      LAKE_BUCKET: ${LAKESPACE_LAKE_BUCKET:-nova-lake}
+      POLARIS_S3_ACCESS_KEY: ${LAKESPACE_POLARIS_S3_ACCESS_KEY:-}
+      POLARIS_S3_SECRET_KEY: ${LAKESPACE_POLARIS_S3_SECRET_KEY:-}
     volumes:
       # The template script talks to `minio`; here the lake is `nova-lake`.
       - ../engine/catalog-stack/minio-init.sh:/minio-init.sh:ro
@@ -813,8 +813,8 @@ services:
       POLARIS_PERSISTENCE_TYPE: relational-jdbc
       QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://nova-catalog-db:5432/polaris?currentSchema=polaris_schema
       QUARKUS_DATASOURCE_USERNAME: polaris_owner
-      QUARKUS_DATASOURCE_PASSWORD: ${NOVA_POLARIS_OWNER_PASSWORD:-}
-      POLARIS_ROOT_SECRET: ${NOVA_POLARIS_ROOT_SECRET:-}
+      QUARKUS_DATASOURCE_PASSWORD: ${LAKESPACE_POLARIS_OWNER_PASSWORD:-}
+      POLARIS_ROOT_SECRET: ${LAKESPACE_POLARIS_ROOT_SECRET:-}
     entrypoint: ["/bin/sh", "-c"]
     command:
       - exec java -jar /deployments/polaris-admin-tool.jar bootstrap -r nova -c "nova,root,$${POLARIS_ROOT_SECRET}"
@@ -832,13 +832,13 @@ services:
       POLARIS_PERSISTENCE_TYPE: relational-jdbc
       QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://nova-catalog-db:5432/polaris?currentSchema=polaris_schema
       QUARKUS_DATASOURCE_USERNAME: polaris_app
-      QUARKUS_DATASOURCE_PASSWORD: ${NOVA_POLARIS_APP_PASSWORD:-}
+      QUARKUS_DATASOURCE_PASSWORD: ${LAKESPACE_POLARIS_APP_PASSWORD:-}
       POLARIS_REALM_CONTEXT_REALMS: nova
       POLARIS_AUTHENTICATION_TOKEN_BROKER_TYPE: symmetric-key
-      POLARIS_AUTHENTICATION_TOKEN_BROKER_SYMMETRIC_KEY_SECRET: ${NOVA_POLARIS_TOKEN_KEY:-}
+      POLARIS_AUTHENTICATION_TOKEN_BROKER_SYMMETRIC_KEY_SECRET: ${LAKESPACE_POLARIS_TOKEN_KEY:-}
       POLARIS_AUTHENTICATION_TOKEN_BROKER_MAX_TOKEN_GENERATION: PT1H
-      POLARIS_STORAGE_AWS_ACCESS_KEY: ${NOVA_POLARIS_S3_ACCESS_KEY:-}
-      POLARIS_STORAGE_AWS_SECRET_KEY: ${NOVA_POLARIS_S3_SECRET_KEY:-}
+      POLARIS_STORAGE_AWS_ACCESS_KEY: ${LAKESPACE_POLARIS_S3_ACCESS_KEY:-}
+      POLARIS_STORAGE_AWS_SECRET_KEY: ${LAKESPACE_POLARIS_S3_SECRET_KEY:-}
       AWS_REGION: us-east-1
       QUARKUS_OTEL_SDK_DISABLED: "true"
       JAVA_OPTS_APPEND: "-Xmx512m"
@@ -867,13 +867,13 @@ services:
       nova-polaris: { condition: service_healthy }
     entrypoint: ["python", "-I", "/opt/nova-engine/bootstrap.py"]
     environment:
-      CATALOG_DB_ADMIN_PASSWORD: ${NOVA_CATALOG_DB_ADMIN_PASSWORD:-}
+      CATALOG_DB_ADMIN_PASSWORD: ${LAKESPACE_CATALOG_DB_ADMIN_PASSWORD:-}
       LAKESPACE_ENGINE_DB_OWNER_PASSWORD: ${LAKESPACE_ENGINE_DB_OWNER_PASSWORD:-}
       LAKESPACE_ENGINE_DB_APP_PASSWORD: ${LAKESPACE_ENGINE_DB_APP_PASSWORD:-}
-      POLARIS_ROOT_SECRET: ${NOVA_POLARIS_ROOT_SECRET:-}
-      LAKE_BUCKET: ${NOVA_LAKE_BUCKET:-nova-lake}
-      NOVA_ASSERTION_SIGNING_KEY: ${NOVA_ASSERTION_SIGNING_KEY:-}
-      NOVA_ASSERTION_KEY_ID: ${NOVA_ASSERTION_KEY_ID:-}
+      POLARIS_ROOT_SECRET: ${LAKESPACE_POLARIS_ROOT_SECRET:-}
+      LAKE_BUCKET: ${LAKESPACE_LAKE_BUCKET:-nova-lake}
+      LAKESPACE_ASSERTION_SIGNING_KEY: ${LAKESPACE_ASSERTION_SIGNING_KEY:-}
+      LAKESPACE_ASSERTION_KEY_ID: ${LAKESPACE_ASSERTION_KEY_ID:-}
       LAKESPACE_ENGINE_POLICY: /opt/nova-engine/policy.json
     volumes:
       - ./nova-engine/bootstrap.py:/opt/nova-engine/bootstrap.py:ro

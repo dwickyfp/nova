@@ -58,7 +58,7 @@ def monitor_request(**configuration):
 async def test_monitor_creation_resolves_omitted_timezone_at_request_time(
     monitor_api, monkeypatch, zone,
 ):
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", f" {zone} ")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", f" {zone} ")
     request = monitor_request()
     before = request.model_dump(mode="json")
     saved = await engine_router.create_monitor(request, USER)
@@ -75,7 +75,7 @@ async def test_monitor_creation_resolves_omitted_timezone_at_request_time(
 
 @pytest.mark.parametrize("zone", ZONES)
 async def test_monitor_creation_preserves_explicit_timezone(monitor_api, monkeypatch, zone):
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "UTC" if zone != "UTC" else "Europe/Berlin")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "UTC" if zone != "UTC" else "Europe/Berlin")
     saved = await engine_router.create_monitor(monitor_request(timezone=zone), USER)
     assert saved.timezone == zone
 
@@ -84,9 +84,9 @@ async def test_monitor_creation_preserves_explicit_timezone(monitor_api, monkeyp
 async def test_monitor_omitted_timezone_retry_survives_configuration_change(
     monitor_api, monkeypatch, zone,
 ):
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", zone)
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", zone)
     saved = await engine_router.create_monitor(monitor_request(), USER)
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "Europe/Berlin")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "Europe/Berlin")
     replay = await engine_router.create_monitor(monitor_request(), USER)
     assert replay == saved and replay.revision == 1
     assert len(monitor_api.repo.rows) == 1
@@ -94,7 +94,7 @@ async def test_monitor_omitted_timezone_retry_survives_configuration_change(
 
 @pytest.mark.parametrize("change", ({"timezone": "Europe/Berlin"}, {"name": "Other"}))
 async def test_monitor_retry_still_rejects_operation_collision(monitor_api, monkeypatch, change):
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "UTC")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "UTC")
     saved = await engine_router.create_monitor(monitor_request(), USER)
     with pytest.raises(HTTPException) as error:
         await engine_router.create_monitor(monitor_request(**change), USER)
@@ -107,7 +107,7 @@ async def test_monitor_retry_still_rejects_operation_collision(monitor_api, monk
 async def test_monitor_update_preserves_historical_timezone_unless_explicit(
     monitor_api, monkeypatch, override,
 ):
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "UTC")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "UTC")
     stored = Monitor(id="legacy-monitor", scope=Scope.from_user(USER), **MONITOR_INPUT)
     monitor_api.repo.rows[("monitors", stored.id)] = stored
     config = {**MONITOR_INPUT, "name": "Updated revenue"}
@@ -152,7 +152,7 @@ async def test_action_creation_resolves_omitted_timezone_before_digest(
     service, *_ = action_program
     request = action_request(action_program, adapter)
     before = request.model_dump(mode="json")
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", f" {zone} ")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", f" {zone} ")
     spy = AsyncMock(wraps=service.adapters[adapter].preview)
     monkeypatch.setattr(service.adapters[adapter], "preview", spy)
     saved = await service.preview(request, USER)
@@ -172,7 +172,7 @@ async def test_action_creation_preserves_explicit_timezone(
     action_program, monkeypatch, adapter, zone,
 ):
     service, *_ = action_program
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "UTC" if zone != "UTC" else "Europe/Berlin")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "UTC" if zone != "UTC" else "Europe/Berlin")
     request = action_request(action_program, adapter, timezone=zone)
     saved = await service.preview(request, USER)
     assert saved.configuration.timezone == zone
@@ -184,9 +184,9 @@ async def test_action_omitted_timezone_retry_survives_configuration_change(
     action_program, monkeypatch, adapter,
 ):
     service, *_ = action_program
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "UTC")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "UTC")
     saved = await service.preview(action_request(action_program, adapter), USER)
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "Europe/Berlin")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "Europe/Berlin")
     replay = await service.preview(action_request(action_program, adapter), USER)
     assert replay == saved and replay.configuration.timezone == "UTC"
 
@@ -201,7 +201,7 @@ async def test_action_omitted_timezone_retry_matches_historical_jakarta_digest(
     saved = await service.preview(action_request(action_program, adapter, timezone="Asia/Jakarta"),
                                   USER)
     assert saved.request_digest == legacy_digest
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "UTC")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "UTC")
     assert await service.preview(omitted, USER) == saved
 
 
@@ -211,7 +211,7 @@ async def test_action_omitted_timezone_retry_keeps_collision_checks(
     action_program, monkeypatch, adapter, change,
 ):
     service, *_ = action_program
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "UTC")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "UTC")
     saved = await service.preview(action_request(action_program, adapter), USER)
     patch = {"timezone": "Europe/Berlin"} if change == "timezone" else {
         "name" if adapter == "monitor-v1" else "title": "Other",
@@ -241,7 +241,7 @@ async def test_action_publication_fence_restores_competing_record_timezone_only_
     action_program, monkeypatch, adapter, collision,
 ):
     service, existing, _, _, lease, _, repo, _ = action_program
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "UTC")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "UTC")
     request = action_request(action_program, adapter, **({"timezone": "UTC"}
                                                        if collision == "explicit" else {}))
     payload = request.model_dump(mode="json")
@@ -288,7 +288,7 @@ async def test_action_publication_fence_restores_competing_record_timezone_only_
 def test_historical_configuration_and_preview_digests_are_configuration_independent(
     monkeypatch, zone, adapter, model, payload, configuration_digest, preview_digest,
 ):
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", zone)
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", zone)
     configuration = model.model_validate(payload)
     assert configuration.timezone == "Asia/Jakarta"
     assert fingerprint(configuration.model_dump(mode="json")) == configuration_digest

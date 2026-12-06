@@ -272,7 +272,7 @@ rows.
 
 `backend/app/core/config.py`, section "LakeSpace Notebook runtimes". The required
 deployment values are `OPENSANDBOX_API_KEY` (same as the server's
-`NOVA_OPENSANDBOX_API_KEY`) and `NOTEBOOK_PROXY_ADDRESS` (how a sandbox reaches
+`LAKESPACE_OPENSANDBOX_API_KEY`) and `NOTEBOOK_PROXY_ADDRESS` (how a sandbox reaches
 the proxy, as an IP). The rest are limits with bounded defaults: 3 runtimes,
 2 per user, 1 CPU / 1 GiB each, 20 min idle stop, 4 h lifetime, 5 min per
 cell. Without `OPENSANDBOX_API_KEY` notebooks open and edit, and starting a

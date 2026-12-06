@@ -189,9 +189,9 @@ gateway session is bound to the `scv` it was opened with:
   has passed.
 - The key pair is per deployment and lives in the deployment file outside Git
   (root AGENTS.md, runtime and deployment).
-- The app reads the key from two settings: `NOVA_ASSERTION_SIGNING_KEY`, the
+- The app reads the key from two settings: `LAKESPACE_ASSERTION_SIGNING_KEY`, the
   standard base64 of the raw 32-byte Ed25519 private key, and
-  `NOVA_ASSERTION_KEY_ID`, its `kid` (letters, digits, `.`, `_` or `-`, at
+  `LAKESPACE_ASSERTION_KEY_ID`, its `kid` (letters, digits, `.`, `_` or `-`, at
   most 64 characters). The gateway's `assertion_keys` holds the public key in
   the same encoding. `configured_assertion_key()` in `assertion.py` loads them
   and fails closed, naming the setting but never its value, when either is
