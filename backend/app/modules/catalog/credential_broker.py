@@ -68,6 +68,7 @@ def verify(token: str, keys: dict[str, str], tenant: str) -> Vend:
             leeway=5, options={"strict_aud": True},
         ))
         if (claims.op != OPERATION or claims.tenant != tenant or claims.exp <= time.time()
+                or claims.database.casefold() == "nova_control"
                 or not 0 < claims.exp - claims.iat <= 60):
             raise VendRefused
         UUID(claims.jti)

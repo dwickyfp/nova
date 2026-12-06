@@ -118,6 +118,7 @@ impl Broker {
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
             || database.is_empty()
+            || database.eq_ignore_ascii_case("nova_control")
             || !database
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'-' | b'.'))

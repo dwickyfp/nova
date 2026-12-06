@@ -122,12 +122,21 @@ async def test_linked_postgres_read_and_credential_refusals(catalogs, tmp_path, 
             await repo.put_credentials(name, login, password, binding=binding)
         select = f"SELECT label FROM {table} WHERE id >= 2"
         assert await run(select) == [{"label": "two"}]
+        async def vends():
+            return await catalogs.admin(
+                "SELECT status FROM nova_meta.audit_log WHERE action='VEND_POSTGRES_READER' "
+                "AND object_name=%s ORDER BY event_time", (str(binding.connection_id),))
+        previous = await vends()
+        assert previous and all(r["status"] == "SUCCESS" for r in previous)
         with pytest.raises(GatewayPipeError):
             await _gateway(SecurityContext("bo", "READER", session_id="missing-usage"))(select)
+        assert await vends() == previous
         with pytest.raises(GatewayPipeError, match="read-only"):
             await run(f"DELETE FROM {table}")
         await run(f"ALTER CONNECTION {name} SET ENDPOINT = 'localhost:{port}/changed'")
         await run(f"ALTER CONNECTION {name} SET ENDPOINT = '{endpoint}'")
         with pytest.raises(GatewayPipeError):
             await run(select)
+        refused = (await vends())[len(previous):]
+        assert refused and all(r["status"] == "DENIED" for r in refused)
         assert password not in (tmp_path / "audit.log").read_text()

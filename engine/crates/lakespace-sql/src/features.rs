@@ -52,7 +52,7 @@ features! {
     "ddl.clone", P2, "CLONE", Some("use CREATE TABLE ... AS SELECT");
     "ddl.swap_with", P2, "SWAP WITH", None;
     "ddl.secure_view", P2, "SECURE VIEW", None;
-    "ddl.linked_database", V1x, "CREATE DATABASE ... FROM CONNECTION", None;
+    "ddl.linked_database", V1, "CREATE DATABASE ... FROM CONNECTION", None;
     "ddl.database_refresh", V1x, "ALTER DATABASE ... REFRESH", None;
     "ddl.connection", V1, "CONNECTION", None;
     "ddl.model", V1x, "MODEL", None;
