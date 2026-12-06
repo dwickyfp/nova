@@ -527,6 +527,35 @@ async def test_a_request_session_is_the_callers_own_gateway_session(nova) -> Non
         async for _ in get_starrocks_user_connection(alice):
             pass
     assert unsupported.value.status_code == 501
+
+
+async def test_the_worksheet_database_list_comes_from_the_callers_gateway_session(
+    nova,
+) -> None:
+    from app.core.exceptions import InsufficientRoleError, LakeSpaceException
+    from app.modules.objects.repository import object_repo
+    from app.modules.objects.service import object_service
+
+    alice = _studio_user()
+    assert await object_service.browse_tree(
+        username="alice", encrypted_password="", user=alice
+    ) == [{"name": "nova", "table_count": 1, "view_count": 0, "mv_count": 0,
+           "total_objects": 1}]
+    bob = _studio_user("bob", "reader")  # no grant: no database to pick
+    assert await object_service.browse_tree(
+        username="bob", encrypted_password="", user=bob
+    ) == []
+    assert nova.opened == [("alice", "analyst", 3), ("bob", "reader", 3)]
+    with pytest.raises(InsufficientRoleError):
+        await object_service.browse_tree(
+            username="alice", encrypted_password="", role="reader", user=alice
+        )
+    # StarRocks metadata statements are refused before any session opens.
+    with pytest.raises(LakeSpaceException) as refused:
+        await object_repo.get_table_detail(
+            "public", "emp", username="alice", encrypted_password=""
+        )
+    assert refused.value.status_code == 501
     assert len(nova.opened) == 2
 
 
