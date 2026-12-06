@@ -15,7 +15,7 @@ role and different row scopes. It uses only synthetic data.
 Passwords are generated into the gitignored `workspace/rbac_city_demo/.env` with
 mode `0600`. Do not add that file to version control or copy its values into
 documentation. The stable backend encryption keys live in the gitignored
-`docker/.env` through `NOVA_SECRET_KEY` and `NOVA_FERNET_KEY`; both are required
+`docker/.env` through `LAKESPACE_SECRET_KEY` and `LAKESPACE_FERNET_KEY`; both are required
 to preserve saved provider credentials across backend restarts.
 
 ## Reproduce locally
@@ -56,7 +56,7 @@ npm run dev
 node scripts/verify-city-rbac-ui.mjs
 ```
 
-Set `NOVA_UI_URL` if Vite chooses a port other than 5173. The verifier tests
+Set `LAKESPACE_UI_URL` if Vite chooses a port other than 5173. The verifier tests
 both users in Workspace and Studio, then asks the Jakarta agent for Bandung and
 requires an empty result. The Python verifier also attempts to switch the
 MySQL proxy session to `ACCOUNTADMIN` and requires a denial.

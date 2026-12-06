@@ -392,7 +392,7 @@ async def test_one_shot_entrypoint_installs_without_publishing_epoch(migration_e
     env = migration_environment
     process = await asyncio.create_subprocess_exec(
         sys.executable, "-m", "app.core.metadata_migrations", "--app-version", APP_VERSION,
-        env={**os.environ, "NOVA_METADATA_MIGRATOR_DSN": env.migrator.dsn},
+        env={**os.environ, "LAKESPACE_METADATA_MIGRATOR_DSN": env.migrator.dsn},
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=15)

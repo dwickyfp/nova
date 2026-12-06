@@ -72,7 +72,7 @@ def predict_app(monkeypatch):
         del scope
         return {**PREDICTION, "model_alias": model_alias}
 
-    monkeypatch.setattr(settings, "NOVA_INTERNAL_TOKEN", SECRET)
+    monkeypatch.setattr(settings, "LAKESPACE_INTERNAL_TOKEN", SECRET)
     monkeypatch.setattr(service_module.ml_engine_service, "predict", fake_predict)
 
     app = FastAPI()
@@ -132,7 +132,7 @@ class TestUnconfiguredSecretFailsClosed:
     def test_unset_token_rejects_loopback(self, predict_app, monkeypatch):
         from app.core.config import settings
 
-        monkeypatch.setattr(settings, "NOVA_INTERNAL_TOKEN", "")
+        monkeypatch.setattr(settings, "LAKESPACE_INTERNAL_TOKEN", "")
         with _client(predict_app, peer="127.0.0.1") as client:
             resp = client.post(
                 INTERNAL_PREDICT,
@@ -187,7 +187,7 @@ class TestTrustedCallerIsAccepted:
         """
         from app.core.config import settings
 
-        monkeypatch.setattr(settings, "NOVA_INTERNAL_TRUSTED_PROXY", "203.0.113.9")
+        monkeypatch.setattr(settings, "LAKESPACE_INTERNAL_TRUSTED_PROXY", "203.0.113.9")
         with _client(predict_app, peer="203.0.113.9") as client:
             resp = client.post(
                 INTERNAL_PREDICT,

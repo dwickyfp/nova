@@ -497,7 +497,7 @@ async def test_lineage_maintenance_projection_and_legacy_watermark(catalogs, mon
     from app.modules.catalog.lineage import LineageRepository, harvest_lineage
     from app.modules.catalog.metadata_repository import CATALOG_REFRESHER
 
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "Asia/Jakarta")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "Asia/Jakarta")
     now = datetime.now(UTC)
     for event_type, status, statement in (
         ("query", "SUCCESS", "INSERT INTO archive SELECT * FROM orders"),

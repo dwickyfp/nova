@@ -1,7 +1,7 @@
 """Build the redacted workload corpus from Nova query history (C1 S2).
 
 Run from ``backend/`` with the deployment's normal metadata settings in the
-environment (the same ``NOVA_METADATA_*`` values the web process uses)::
+environment (the same ``LAKESPACE_METADATA_*`` values the web process uses)::
 
     uv run python -m tests.benchmark.engine.extract_corpus \\
         --principal <administrator user> --out <directory>

@@ -56,11 +56,11 @@ no LakeSpace session, so it is gated by two independent checks
 (`ml_engine/internal_auth.py`):
 
 1. The TCP peer must be loopback (`127.0.0.0/8`, `::1`) or a proxy named in
-   `NOVA_INTERNAL_TRUSTED_PROXY`; anything else is rejected with `403`.
-2. The request must carry `X-Nova-Internal-Token` equal to `NOVA_INTERNAL_TOKEN`;
+   `LAKESPACE_INTERNAL_TRUSTED_PROXY`; anything else is rejected with `403`.
+2. The request must carry `X-Nova-Internal-Token` equal to `LAKESPACE_INTERNAL_TOKEN`;
    a missing or wrong token is rejected with `401`.
 
-If `NOVA_INTERNAL_TOKEN` is unset the endpoint fails closed (`503`). The
+If `LAKESPACE_INTERNAL_TOKEN` is unset the endpoint fails closed (`503`). The
 previously-declared unauthenticated duplicate at `/api/v1/ml/internal/predict`
 was removed (NOVA-90).
 

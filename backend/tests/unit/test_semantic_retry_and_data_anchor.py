@@ -41,7 +41,7 @@ def _data(first: str, last: str, answers: dict[str, list]):
 
 @pytest.fixture(autouse=True)
 def _utc(monkeypatch):
-    monkeypatch.setattr("app.core.config.settings.NOVA_TIMEZONE", "UTC")
+    monkeypatch.setattr("app.core.config.settings.LAKESPACE_TIMEZONE", "UTC")
 
 
 async def test_a_failed_turn_plan_is_planned_again_from_the_rewrite(monkeypatch):

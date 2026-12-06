@@ -1,4 +1,4 @@
-"""Monitoring on the Nova gateway (``NOVA_ENGINE=nova``).
+"""Monitoring on the Nova gateway (``LAKESPACE_ENGINE=nova``).
 
 Running statements come from ``SHOW QUERIES`` and stopping one is ``CANCEL
 QUERY``, both in the caller's own gateway session: the gateway decides whose

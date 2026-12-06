@@ -401,7 +401,7 @@ def bootstrap(config_json: str) -> Payload:
         ":memory:",
         config={
             "extension_directory": os.environ.get(
-                "NOVA_DUCKDB_EXTENSION_DIR", "/opt/nova/duckdb-extensions"
+                "LAKESPACE_DUCKDB_EXTENSION_DIR", "/opt/nova/duckdb-extensions"
             ),
             "autoinstall_known_extensions": False,
             "autoload_known_extensions": False,

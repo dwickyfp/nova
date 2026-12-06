@@ -1,6 +1,6 @@
 """Timezone pinning in the StarRocks connection factory.
 
-Nova pins every session's ``time_zone`` to ``NOVA_TIMEZONE`` so ``NOW()`` and
+Nova pins every session's ``time_zone`` to ``LAKESPACE_TIMEZONE`` so ``NOW()`` and
 naive DATETIME round-trips agree regardless of the engine's global. These tests
 cover the pure helpers and the ``init_command`` those sessions are opened with;
 the driver is never contacted.
@@ -16,12 +16,12 @@ from app.core.config import settings
 
 
 def test_configured_timezone_defaults_to_asia_jakarta(monkeypatch):
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "   ")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "   ")
     assert database.configured_timezone() == "Asia/Jakarta"
 
 
 def test_configured_timezone_trims_the_value(monkeypatch):
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "  Europe/Berlin  ")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "  Europe/Berlin  ")
     assert database.configured_timezone() == "Europe/Berlin"
 
 
@@ -38,7 +38,7 @@ async def test_system_pool_pins_the_session_timezone(monkeypatch):
         captured.update(kwargs)
         return object()
 
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "Asia/Jakarta")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "Asia/Jakarta")
     monkeypatch.setattr(asyncmy, "create_pool", _create_pool)
 
     factory = database.StarRocksConnectionFactory()
@@ -58,7 +58,7 @@ async def test_user_connection_pins_the_session_timezone(monkeypatch):
         captured.update(kwargs)
         return _FakeConn()
 
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "Europe/Berlin")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "Europe/Berlin")
     monkeypatch.setattr(asyncmy, "connect", _connect)
 
     factory = database.StarRocksConnectionFactory()
@@ -77,7 +77,7 @@ async def test_apply_global_time_zone_is_best_effort(monkeypatch):
         calls.append(sql)
         return {}
 
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "Europe/Berlin")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "Europe/Berlin")
     factory = database.StarRocksConnectionFactory()
     monkeypatch.setattr(factory, "execute_system", _execute_system)
 
@@ -91,7 +91,7 @@ async def test_apply_global_time_zone_swallows_failure(monkeypatch):
     async def _boom(sql: str, params=None):
         raise RuntimeError("Access denied")
 
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "Europe/Berlin")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "Europe/Berlin")
     factory = database.StarRocksConnectionFactory()
     monkeypatch.setattr(factory, "execute_system", _boom)
 

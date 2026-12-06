@@ -382,7 +382,7 @@ def inspect_stack(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--mode", choices=("host", "container"), default=os.environ.get("NOVA_METRICS_MODE", "host")
+        "--mode", choices=("host", "container"), default=os.environ.get("LAKESPACE_METRICS_MODE", "host")
     )
     parser.add_argument(
         "--topology",

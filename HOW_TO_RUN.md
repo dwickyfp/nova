@@ -234,6 +234,21 @@ memakai nilai contoh.
 > Konfigurasi di atas hanya contoh untuk development lokal. Jangan gunakan
 > secret development di production.
 
+Setting runtime yang dulu berprefiks `NOVA_` sekarang memakai `LAKESPACE_`,
+misalnya `LAKESPACE_PROCESS_ROLE`, `LAKESPACE_METADATA_HOST` dan
+`LAKESPACE_ENGINE`. Nama lama tidak dibaca lagi. Proses menolak start bila
+environment atau `.env` masih memuatnya, dan pesannya menyebut setiap key lama
+beserta penggantinya. Ganti nama key di file env dan di deployment file tanpa
+mengubah nilainya:
+
+```bash
+scripts/rebrand/r5a-runtime-env.sh --env-file docker/.env
+scripts/rebrand/r5a-runtime-env.sh --deployment-file <deployment file>
+```
+
+Skrip hanya mengganti nama key dan referensi `${...}`. Nilai, termasuk secret,
+tidak dicetak dan tidak diubah, dan permission file tetap.
+
 ### Jalankan seluruh proses development
 
 Setelah infrastruktur, kredensial workload PG, schema dan epoch siap, jalankan
@@ -253,8 +268,8 @@ yang sama.
 
 | Proses | Entrypoint | Peran |
 | --- | --- | --- |
-| Web | `NOVA_PROCESS_ROLE=web PROXY_ENABLED=false uvicorn app.main:app --port 8000` | API aplikasi, assistant dan Agent interaktif; memakai login metadata web. |
-| Query | `NOVA_PROCESS_ROLE=query PROXY_ENABLED=false uvicorn app.main:app --port 8001` | SQL dan route ML; training memakai worker sesuai kontrak eksekusinya. |
+| Web | `LAKESPACE_PROCESS_ROLE=web PROXY_ENABLED=false uvicorn app.main:app --port 8000` | API aplikasi, assistant dan Agent interaktif; memakai login metadata web. |
+| Query | `LAKESPACE_PROCESS_ROLE=query PROXY_ENABLED=false uvicorn app.main:app --port 8001` | SQL dan route ML; training memakai worker sesuai kontrak eksekusinya. |
 | Proxy MySQL | `python -m app.proxy` | SQL Nova di port 4406. |
 | Scheduler | `python -m app.scheduler` | Reservasi jadwal dan pemeliharaan Streams. |
 | Worker launcher | `python -m app.worker` | Task, ingestion, ML, notebook, automation, Autopilot, maintenance dan outbox. |
@@ -278,19 +293,19 @@ bukan Compose produksi satu file yang ditargetkan refactor. `python -m
 app.worker.health ROLE` memeriksa proses lokal dan freshness heartbeat Redis;
 health ini belum membuktikan recovery job atau readiness semua dependency domain.
 Port metrics: task 9102, ingestion 9105, ML 9106, notebook 9107, automation 9108,
-autopilot 9109, maintenance 9110, outbox 9111. Override port memakai `NOVA_METRICS_<SERVICE>_PORT`, misalnya
-`NOVA_METRICS_ML_WORKER_PORT`. Jangan menjalankan supervisor lokal bersamaan
+autopilot 9109, maintenance 9110, outbox 9111. Override port memakai `LAKESPACE_METRICS_<SERVICE>_PORT`, misalnya
+`LAKESPACE_METRICS_ML_WORKER_PORT`. Jangan menjalankan supervisor lokal bersamaan
 dengan container worker pada stack yang sama.
 
 Outbox hanya memerlukan PG dan Redis. Untuk service container development,
-`NOVA_METADATA_OUTBOX_PASSWORDS` berisi JSON dengan satu login `nova_meta_outbox`;
-`NOVA_METADATA_CERT_DIR` menyediakan `ca.crt`. Host, port, schema version dan
+`LAKESPACE_METADATA_OUTBOX_PASSWORDS` berisi JSON dengan satu login `nova_meta_outbox`;
+`LAKESPACE_METADATA_CERT_DIR` menyediakan `ca.crt`. Host, port, schema version dan
 epoch memakai pengaturan metadata deployment yang sudah tervalidasi. Tanpa
 schema/epoch tersebut startup menolak berjalan. Service ini tidak mendapat
 kredensial StarRocks, Ranger, storage, session, atau kunci enkripsi aplikasi.
 Ini wiring development; acceptance Compose produksi satu file tetap terpisah.
 
-`NOVA_PROCESS_ROLE` bernilai `all` (default), `web`, atau `query`. Setiap peran
+`LAKESPACE_PROCESS_ROLE` bernilai `all` (default), `web`, atau `query`. Setiap peran
 tetap memasang semua route; yang menentukan tujuan request adalah gateway
 (`docker/gateway/routes.conf`):
 
@@ -329,8 +344,8 @@ docker compose -f docker/docker-compose-engine.yml \
 
 HTTPS di gateway bersifat opsional: salin `docker/gateway/tls.conf.example` ke
 `docker/gateway/tls/tls.conf`, taruh `tls.crt` dan `tls.key` di
-`NOVA_TLS_CERT_DIR` (default `docker/gateway/tls`, tidak ikut git), lalu restart
-`lakespace-edge`. Listener tersedia di `NOVA_API_TLS_PORT` (default 8443).
+`LAKESPACE_TLS_CERT_DIR` (default `docker/gateway/tls`, tidak ikut git), lalu restart
+`lakespace-edge`. Listener tersedia di `LAKESPACE_API_TLS_PORT` (default 8443).
 
 Pengaturan beban, semuanya per proses:
 
@@ -465,7 +480,7 @@ Sekali saja:
 
 ```bash
 cd docker
-# docker/.env: NOVA_OPENSANDBOX_API_KEY=   (openssl rand -hex 32)
+# docker/.env: LAKESPACE_OPENSANDBOX_API_KEY=   (openssl rand -hex 32)
 docker build -t nova-notebook-runtime:dev notebook-runtime
 docker compose -p docker -f docker-compose-engine.yml up -d --no-deps opensandbox-server
 ```
@@ -473,7 +488,7 @@ docker compose -p docker -f docker-compose-engine.yml up -d --no-deps opensandbo
 Lalu di `backend/.env` (lihat `backend/.env.example`):
 
 ```bash
-OPENSANDBOX_API_KEY=            # sama dengan NOVA_OPENSANDBOX_API_KEY
+OPENSANDBOX_API_KEY=            # sama dengan LAKESPACE_OPENSANDBOX_API_KEY
 NOTEBOOK_PROXY_ADDRESS=         # IP host dilihat dari container, OrbStack: 0.250.250.254
 NOTEBOOK_SANDBOX_NETWORKS=      # OrbStack: 127.0.0.1/32,0.250.250.0/24
 ```
@@ -854,9 +869,9 @@ UV_NO_SYNC=1 ./dev.sh
   dari checkout ini; listener milik checkout lain harus dihentikan oleh pemiliknya.
 
 Setelah cutover tervalidasi, konfigurasi runtime host juga memerlukan
-`NOVA_METADATA_HOST`, `NOVA_METADATA_PORT`, `NOVA_METADATA_SSLROOTCERT`,
-`NOVA_METADATA_SCHEMA_VERSION`, dan `NOVA_METADATA_EPOCH`. Gunakan tepat satu
-`NOVA_METADATA_PASSWORDS` atau `NOVA_METADATA_PASSWORDS_FILE`; isinya JSON
+`LAKESPACE_METADATA_HOST`, `LAKESPACE_METADATA_PORT`, `LAKESPACE_METADATA_SSLROOTCERT`,
+`LAKESPACE_METADATA_SCHEMA_VERSION`, dan `LAKESPACE_METADATA_EPOCH`. Gunakan tepat satu
+`LAKESPACE_METADATA_PASSWORDS` atau `LAKESPACE_METADATA_PASSWORDS_FILE`; isinya JSON
 login workload ke password. File harus milik user proses dengan izin `600`,
 bukan symlink. Field runtime PG yang dikenal boleh berada di `backend/.env`
 bersama konfigurasi aplikasi; masing-masing dibaca dan divalidasi oleh pemiliknya.
@@ -897,7 +912,7 @@ Penambahan replika harus mengikuti gate claim/fencing dan recovery workload. API
 per database lewat `GET /api/v1/migration/jobs/{id}`. Pemindahan skema dan data
 berjalan di worker. Jika worker tidak hidup, job tetap menunggu. Pastikan
 backend dan worker memakai nilai
-`FERNET_KEY`, `REDIS_URL`, dan `NOVA_CONFIG_PATH` yang sama. Eksekusi migrasi
+`FERNET_KEY`, `REDIS_URL`, dan `LAKESPACE_CONFIG_PATH` yang sama. Eksekusi migrasi
 selalu aktif; setiap job tetap meminta konfirmasi nama target dan pengakuan atas
 objek yang tidak dapat dimigrasikan.
 Jika koneksi sumber memakai `secret_ref`, worker juga harus memiliki konfigurasi

@@ -2,7 +2,7 @@
 
 [`compose.yaml`](compose.yaml) is the single-host production deployment for
 after the W5 cutover. Governed SQL runs on the LakeSpace engine
-(`NOVA_ENGINE=nova`) through `lakespace-gateway`. Polaris is the Iceberg
+(`LAKESPACE_ENGINE=nova`) through `lakespace-gateway`. Polaris is the Iceberg
 catalog, MinIO is the object storage, and PostgreSQL 17 holds `nova_control`
 and the engine database. The file has no StarRocks and no Ranger.
 
@@ -66,8 +66,8 @@ environment still holds one exits with code 78 and names the variable.
 | `NOTEBOOK_RUNTIME_IMAGE` | `x-app-environment` | The notebook runtime image and tag (`docker/notebook-runtime`) |
 | `PROXY_PUBLIC_HOST` | `x-app-environment` | The host name users connect to for the app and for MySQL clients. It also goes on the MySQL proxy's certificate |
 | `WORKER_IMPERSONATION_USER`, `WORKER_IMPERSONATION_ROLE` | `x-app-environment` | The dedicated account and role that scheduled work runs through, impersonating each owner. Never an administrator |
-| `NOVA_METADATA_SCHEMA_VERSION`, `NOVA_METADATA_EPOCH` (twice: the app and the outbox worker) | `x-app-environment`, `lakespace-outbox-worker` | The `nova_control` schema revision and the epoch this release serves. See [First start](#first-start) |
-| `NOVA_METADATA_BOOTSTRAP_DEPLOYMENT_ID` | `lakespace-metadata-bootstrap` | A random UUID, generated once and kept for the life of the deployment |
+| `LAKESPACE_METADATA_SCHEMA_VERSION`, `LAKESPACE_METADATA_EPOCH` (twice: the app and the outbox worker) | `x-app-environment`, `lakespace-outbox-worker` | The `nova_control` schema revision and the epoch this release serves. See [First start](#first-start) |
+| `LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID` | `lakespace-metadata-bootstrap` | A random UUID, generated once and kept for the life of the deployment |
 | `LAKESPACE_RELEASE` | `lakespace-metadata-migrate` | The release commit, recorded with the schema |
 
 Capacity (`mem_limit`, `cpus`, `pids_limit`, `tmpfs` sizes) and the
@@ -128,7 +128,7 @@ exits with code 78 and names the secret.
 4. Publish the epoch through the cutover procedure
    ([`metadata_cutover`](../../backend/app/core/metadata_cutover.py),
    [W5 runbook](../../docs/architecture/native-engine/W5_CUTOVER_PLAN.md)),
-   then set `NOVA_METADATA_SCHEMA_VERSION` and `NOVA_METADATA_EPOCH`.
+   then set `LAKESPACE_METADATA_SCHEMA_VERSION` and `LAKESPACE_METADATA_EPOCH`.
    Application roles refuse to become ready without a published epoch that
    matches.
 5. Start everything: `docker compose up -d --wait`.

@@ -334,7 +334,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   pool is full.
 - The Flight action `Metrics` answers the same exposition as `/metrics` to
   a session whose active role is `accountadmin`, and `PermissionDenied` to
-  any other; `metrics_listen` stays on loopback. With `NOVA_ENGINE=nova`,
+  any other; `metrics_listen` stays on loopback. With `LAKESPACE_ENGINE=nova`,
   LakeSpace's monitoring reads it, `SHOW QUERIES` and `CANCEL QUERY` in the
   caller's own session.
 - `GET /ready` on `metrics_listen` answers `200 ready` once the gateway
@@ -346,10 +346,10 @@ in one JSON file, kept outside Git with the deployment's other files:
   the reason while not ready. Given a time zone name as its body, it
   answers the canonical name a session takes with
   `ALTER SESSION SET TIMEZONE`, or `InvalidArgument` for an unknown zone.
-  With `NOVA_ENGINE=nova`, LakeSpace's API, proxy, worker and scheduler wait up
+  With `LAKESPACE_ENGINE=nova`, LakeSpace's API, proxy, worker and scheduler wait up
   to 60 seconds at start for it and do not start while the gateway is not
-  ready or refuses `NOVA_TIMEZONE`; the API's readiness probe asks it too.
-  Each LakeSpace session then takes `NOVA_TIMEZONE` when it opens, in place of
+  ready or refuses `LAKESPACE_TIMEZONE`; the API's readiness probe asks it too.
+  Each LakeSpace session then takes `LAKESPACE_TIMEZONE` when it opens, in place of
   the StarRocks frontend's global `time_zone`.
 - This static policy and principal list stand in for the LakeSpace policy store
   and user store (W3).

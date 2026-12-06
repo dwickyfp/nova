@@ -550,7 +550,7 @@ class TestConfigParsing:
                 }
             )
         )
-        monkeypatch.setattr(config_module.settings, "NOVA_CONFIG_PATH", str(nova))
+        monkeypatch.setattr(config_module.settings, "LAKESPACE_CONFIG_PATH", str(nova))
         config_module.load_lakespace_app_config.cache_clear()
         try:
             loaded = config_module.load_lakespace_app_config()
