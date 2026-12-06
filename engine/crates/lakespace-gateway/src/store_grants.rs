@@ -18,10 +18,13 @@
 //! policy engine's own ([`Governance::may_ddl`]): `USAGE` on the database and
 //! schema as well as the privilege, through the role and what it inherits.
 //!
+//! `SELECT` on a table is asked the same way for reads the governance script
+//! does not grant: the planner then applies the table's row access and
+//! masking policies, which still come from the script.
+//!
 //! Not read from the store yet (POLICY_STORE.md, open until W5): `ALL` and
-//! `FUTURE` grants on kinds other than tables or on a whole database, grants
-//! on connections, and `SELECT` for reads, which the governance script's
-//! row access and masking policies still decide.
+//! `FUTURE` grants on kinds other than tables or on a whole database, and
+//! grants on connections.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
@@ -385,6 +388,46 @@ mod tests {
         // A role outside the hierarchy, and a role the store does not have.
         assert!(!p.may("outsider", Privilege::Insert, &table(), &live));
         assert!(!p.may("nobody", Privilege::Insert, &table(), &live));
+    }
+
+    /// `SELECT` on a table (reads, W5 R2): granted on the table's object ID
+    /// or on all tables of its schema, with `USAGE` on both.
+    #[test]
+    fn select_on_a_table_is_read_from_the_store() {
+        let mut read = StoredPrivileges {
+            revision: 1,
+            roles: vec![("reader".into(), vec![]), ("auditor".into(), vec![])],
+            grants: vec![
+                by_name("database", None, (Some("lake"), None), "USAGE", "reader"),
+                by_name("database", None, (Some("lake"), None), "USAGE", "auditor"),
+                on_object(SCHEMA_ID, "schema", "USAGE", "reader"),
+                on_object(SCHEMA_ID, "schema", "USAGE", "auditor"),
+                on_object(TABLE_ID, "table", "SELECT", "reader"),
+            ],
+            users: vec![],
+        };
+        let live = [
+            (schema(), SCHEMA_ID.to_owned()),
+            (table(), TABLE_ID.to_owned()),
+        ];
+        let p = StorePolicy::new(read.clone());
+        assert!(p.may("reader", Privilege::Select, &table(), &live));
+        assert!(!p.may("auditor", Privilege::Select, &table(), &live));
+        // A table that took the name of a dropped one keeps none of its grants.
+        let replaced = [
+            (schema(), SCHEMA_ID.to_owned()),
+            (table(), "00000000-0000-7000-8000-000000000009".to_owned()),
+        ];
+        assert!(!p.may("reader", Privilege::Select, &table(), &replaced));
+        read.grants.push(by_name(
+            "all",
+            Some("table"),
+            (Some("lake"), Some("sales")),
+            "SELECT",
+            "auditor",
+        ));
+        let p = StorePolicy::new(read);
+        assert!(p.may("auditor", Privilege::Select, &table(), &replaced));
     }
 
     #[test]

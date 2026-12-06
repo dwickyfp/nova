@@ -360,6 +360,14 @@ impl PolicyProvider for WithOwners {
         self.inner.owner_table_policy(table, role)
     }
 
+    fn granted_table_policy(
+        &self,
+        table: &datafusion::common::TableReference,
+        role: &str,
+    ) -> Result<TablePolicy> {
+        self.inner.granted_table_policy(table, role)
+    }
+
     /// The policy's answer, or the user store's grants as last read (W5 R2).
     /// When the policy refuses and the store's grants are too old to
     /// answer, the activation fails rather than refuse or allow.
