@@ -94,7 +94,9 @@ def make_client(
     register_exception_handlers(app)
     app.include_router(indexes_router.router, prefix="/api/v1/indexes")
     app.dependency_overrides[indexes_router.get_current_user] = lambda: USER
-    app.dependency_overrides[indexes_router.get_user_connection] = lambda: FakeConnection(cursor)
+    app.dependency_overrides[indexes_router.get_starrocks_user_connection] = lambda: (
+        FakeConnection(cursor)
+    )
     return TestClient(app, raise_server_exceptions=False), cursor, audit
 
 

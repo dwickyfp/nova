@@ -5,7 +5,7 @@ returned every task to every signed-in user even though the engine filters
 ``information_schema.tasks`` by caller privilege. This test drives the real
 dependency chain —
 
-    HTTP → get_current_user → get_user_connection → TaskService
+    HTTP → get_current_user → get_starrocks_user_connection → TaskService
 
 — against a real engine, so it proves the filter is applied end to end, not just
 that a connection was passed.
@@ -271,7 +271,7 @@ class TestGetTasksIsFilteredByCallerPrivilege:
         current_user_dep = Depends(get_current_user)
         app = rbac_client._transport.app
         opened: list[str] = []
-        original = deps_module.get_user_connection
+        original = deps_module.get_starrocks_user_connection
 
         async def spy(user: dict = current_user_dep):
             opened.append(user["username"])
@@ -284,6 +284,6 @@ class TestGetTasksIsFilteredByCallerPrivilege:
             _priv_user, _low_user, _task, _db, _role = rbac_users
             resp = await rbac_client.get("/api/v1/tasks", headers=_auth(priv_token))
             assert resp.status_code == 200
-            assert opened, "get_user_connection was never called for GET /tasks"
+            assert opened, "get_starrocks_user_connection was never called for GET /tasks"
         finally:
             app.dependency_overrides.clear()

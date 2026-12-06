@@ -7,10 +7,11 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.console_query_session import console_identity
-from app.core.exceptions import InsufficientRoleError, SessionExpiredError
+from app.core.exceptions import InsufficientRoleError, LakeSpaceException, SessionExpiredError
 from app.core.metadata_actor import bind_request_actor
 from app.core.redis import session_store
 from app.core.security import decode_token, session_password
+from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.sql_frontend.engine import current_engine
 
 bearer_scheme = HTTPBearer()
@@ -100,6 +101,38 @@ async def get_user_connection(user: Annotated[dict, Depends(get_current_user)]):
             async with session.cursor() as cur:
                 await cur.execute("SHOW TABLES")
     """
+    engine = current_engine()
+    if engine.signs_in_by_identity:
+        # The gateway signs the caller in by identity under the session's one
+        # active role; nothing falls back to a password or another identity.
+        try:
+            identity = SecurityContext.from_session(user)
+        except SecurityContextError:
+            raise InsufficientRoleError("An active role is required") from None
+        async with engine.connect_as_caller(
+            user["username"], "", identity=identity
+        ) as session:
+            yield session
+        return
     password = session_password(user["encrypted_password"])
-    async with current_engine().connect_as_caller(user["username"], password) as session:
+    async with engine.connect_as_caller(user["username"], password) as session:
+        yield session
+
+
+async def get_starrocks_user_connection(user: Annotated[dict, Depends(get_current_user)]):
+    """The caller's own session for routes whose SQL is StarRocks syntax.
+
+    Backticked names, ``DISTRIBUTED BY``, ``SET ROLE``, StarRocks indexes,
+    Java UDFs and ``SUBMIT TASK`` have no LakeSpace form, so on the gateway
+    engine these routes answer 501 before any session opens instead of
+    sending StarRocks SQL to it.
+    """
+    engine = current_engine()
+    if engine.signs_in_by_identity:
+        raise LakeSpaceException(
+            "This operation is not available on LakeSpace; run the SQL in a worksheet",
+            status_code=501,
+        )
+    password = session_password(user["encrypted_password"])
+    async with engine.connect_as_caller(user["username"], password) as session:
         yield session
