@@ -4,9 +4,11 @@ Orchestrates metadata queries for the Snowsight-style sidebar:
   Catalog → Database → Schema → Tables/Views/MVs
 """
 
+from app.core.exceptions import InsufficientRoleError, StarRocksError
 from app.core.metadata_actor import actor_for
 from app.core.metadata_db import MetadataPermissionDenied
 from app.core.security import session_password
+from app.modules.explorer.repository import caller_metadata, on_gateway
 from app.modules.objects.repository import ObjectRepository
 from app.modules.stages.access import StageAccessDenied, check_stage_access
 from app.modules.stages.service import caller_actor, discover_stages
@@ -28,6 +30,41 @@ async def _stage_schemas(database: str, username: str, role: str | None) -> list
     rows = await _stage_identities(database, username, role)
     return sorted({row["schema_name"] for row in rows if row["schema_name"]})
 
+async def _gateway_tree(user: dict | None, role: str | None) -> list[dict]:
+    """Gateway databases the caller's session lists, with their relation counts.
+
+    The gateway fixes a session's role at sign-in, so a role other than the
+    session's active role is refused, never switched to. One ``GetTables``
+    listing on the caller's own session answers it, as in the Explorer.
+    """
+    if user is None or not user.get("active_role"):
+        raise InsufficientRoleError("An active role is required")
+    if role and role != user["active_role"]:
+        raise InsufficientRoleError(
+            "The object browser lists what the active role may read; switch roles first"
+        )
+    async with caller_metadata(user) as caller:
+        tables = await caller.tables()
+        if caller.unreachable:
+            raise StarRocksError("The catalog could not be listed; try again", status_code=503)
+    counts: dict[str, dict[str, int]] = {}
+    for table in tables:
+        if not table.database:
+            continue
+        kinds = counts.setdefault(table.database, {"tables": 0, "views": 0})
+        kinds["views" if table.table_type == "VIEW" else "tables"] += 1
+    return [
+        {
+            "name": name,
+            "table_count": kinds["tables"],
+            "view_count": kinds["views"],
+            "mv_count": 0,
+            "total_objects": kinds["tables"] + kinds["views"],
+        }
+        for name, kinds in sorted(counts.items())
+    ]
+
+
 class ObjectService:
     """High-level object browsing operations."""
 
@@ -40,11 +77,15 @@ class ObjectService:
         username: str,
         encrypted_password: str,
         role: str | None = None,
+        user: dict | None = None,
     ) -> list[dict]:
         """Full tree: all databases with their table/view counts.
 
-        Used for the sidebar root expansion.
+        Used for the sidebar root expansion. On the gateway engine the tree
+        comes from the caller's gateway session (``user`` is required there).
         """
+        if on_gateway():
+            return await _gateway_tree(user, role)
         databases = await self._repo.list_databases(
             username=username,
             encrypted_password=encrypted_password,

@@ -75,6 +75,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-SHOW-006 | v1 | `DESC TABLE t` is `LAKESPACE_SYNONYM_NOT_ALLOWED` with hint `DESCRIBE` |
 | NSQL-SHOW-007 | v1 | `DESCRIBE SESSION` shows exactly one active role and the policy revision |
 | NSQL-SHOW-008 | v1 | `DESCRIBE QUERY` `function_calls` maps each user function (SQL function `database.schema.function`, AI function `database.function`) to the rows it evaluated; built-ins are not counted; `{}` when none ran |
+| NSQL-SHOW-009 | v1 | `SHOW QUERIES` and `DESCRIBE QUERY` carry `cpu_time_ms`, the milliseconds a statement's operators spent computing |
 | NSQL-SESS-001 | v1 | `USE ROLE` switches the active role; a role not granted fails closed |
 | NSQL-SESS-002 | v1 | `USE SECONDARY ROLES` is rejected |
 | NSQL-SESS-003 | v1 | `ALTER SESSION SET TIMEZONE` changes display and `CURRENT_DATE`, not stored instants |
@@ -245,6 +246,7 @@ configured without write credentials.
 | NSQL-TASK-007 | v1.x | `OVERLAP = SKIP` skips a run while one is active |
 | NSQL-TASK-008 | v1.x | A block body stops at the first error; `BEGIN` inside a block is rejected |
 | NSQL-TASK-009 | v1.x | A string duration (`SCHEDULE = '5 MINUTES'`) is a syntax error with a hint |
+| NSQL-TASK-010 | v1.x | `SHOW TASK RUNS` and `information_schema.task_runs` list the runs of the tasks and pipes the role may monitor, newest first |
 
 ## DT: dynamic tables
 

@@ -819,10 +819,16 @@ impl LakeSpaceSession {
     /// The rows of `SHOW TASKS` (or `SHOW PIPES`), before `LIMIT` and the
     /// server limit; also `information_schema.tasks`.
     pub(crate) async fn list_tasks(&self, show: &Show, kind: TaskKind) -> Result<RecordBatch> {
+        status_batch(&self.list_task_status(show, kind).await?)
+    }
+
+    /// The tasks (or pipes) `SHOW` lists: in its scope, matching its
+    /// `LIKE`, that the active role may monitor or operate.
+    async fn list_task_status(&self, show: &Show, kind: TaskKind) -> Result<Vec<TaskStatus>> {
         let (database, schema) = self.current();
         let within = super::discovery::object_scope(show, (&database, &schema))?;
         let Some(hook) = self.table_ddl.clone() else {
-            return status_batch(&[]);
+            return Ok(vec![]);
         };
         let databases: Vec<String> = match &within {
             Within::Account => {
@@ -864,7 +870,7 @@ impl LakeSpaceSession {
                 keep
             });
         }
-        status_batch(&rows)
+        Ok(rows)
     }
 
     /// `DESCRIBE TASK | PIPE t`: the properties of its `SHOW` row.
@@ -989,4 +995,146 @@ fn status_batch(rows: &[TaskStatus]) -> Result<RecordBatch> {
         time(&|r| r.last_scheduled_at),
     ];
     RecordBatch::try_new(status_schema(), columns).map_err(|e| engine_error(e.into()))
+}
+
+/// One recorded run of a task, or one load of a pipe, for `SHOW TASK RUNS`
+/// and `information_schema.task_runs`. Never a value the run read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRun {
+    pub run_id: String,
+    /// The task's (or pipe's) current name.
+    pub name: TableReference,
+    pub kind: TaskKind,
+    /// `schedule` or `execute`.
+    pub trigger: String,
+    /// `pending`, `running`, `succeeded`, `failed`, `skipped`, `cancelled`,
+    /// `timed_out` or `interrupted`.
+    pub state: String,
+    /// The user and role the run runs as.
+    pub run_as_user: String,
+    pub run_as_role: String,
+    /// The user who asked, for `EXECUTE TASK` and `ALTER PIPE ... REFRESH`.
+    pub requested_by: Option<String>,
+    pub scheduled_at: SystemTime,
+    pub started_at: Option<SystemTime>,
+    pub finished_at: Option<SystemTime>,
+    pub attempt: u32,
+    /// The position of the failed statement in a `BEGIN ... END` body.
+    pub failed_statement: Option<u32>,
+    pub error_code: Option<String>,
+    pub reason: Option<String>,
+}
+
+impl LakeSpaceSession {
+    /// `SHOW TASK RUNS [LIKE '...'] [IN ACCOUNT | DATABASE d | SCHEMA s] [LIMIT n]`.
+    pub(crate) async fn show_task_runs(&self, show: &Show) -> Result<RecordBatch> {
+        let cap = self.show_limit.saturating_add(1);
+        let listed = self.list_task_runs(show, cap).await?;
+        super::discovery::limited(listed, show.limit, self.show_limit)
+    }
+
+    /// The runs of the tasks and pipes the active role may monitor or
+    /// operate, newest first, at most `cap` of them; also
+    /// `information_schema.task_runs`. The tasks are decided first, so a
+    /// run the role may not see never takes a visible run's place.
+    pub(crate) async fn list_task_runs(&self, show: &Show, cap: usize) -> Result<RecordBatch> {
+        let Some(hook) = self.table_ddl.clone() else {
+            return run_batch(&[]);
+        };
+        let mut runs = vec![];
+        for kind in [TaskKind::Task, TaskKind::Pipe] {
+            let mut by_database: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for task in self.list_task_status(show, kind).await? {
+                if let Some(database) = task.name.catalog() {
+                    by_database
+                        .entry(database.to_owned())
+                        .or_default()
+                        .push(task.id);
+                }
+            }
+            for (database, ids) in by_database {
+                runs.extend(hook.task_runs(&database, &ids, kind, cap).await?);
+            }
+        }
+        runs.sort_by(|a, b| {
+            b.scheduled_at
+                .cmp(&a.scheduled_at)
+                .then_with(|| b.run_id.cmp(&a.run_id))
+        });
+        runs.truncate(cap);
+        run_batch(&runs)
+    }
+}
+
+/// `SHOW TASK RUNS` columns.
+fn run_schema() -> Arc<Schema> {
+    let text = |n: &str, nullable: bool| Field::new(n, DataType::Utf8, nullable);
+    let time = |n: &str, nullable: bool| {
+        Field::new(
+            n,
+            DataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
+            nullable,
+        )
+    };
+    Arc::new(Schema::new(vec![
+        text("run_id", false),
+        text("name", false),
+        text("database_name", false),
+        text("schema_name", false),
+        text("kind", false),
+        text("trigger", false),
+        text("state", false),
+        text("run_as_user", false),
+        text("run_as_role", false),
+        text("requested_by", true),
+        time("scheduled_at", false),
+        time("started_at", true),
+        time("finished_at", true),
+        Field::new("attempt", DataType::Int64, false),
+        Field::new("failed_statement", DataType::Int64, true),
+        text("error_code", true),
+        text("reason", true),
+    ]))
+}
+
+fn run_batch(rows: &[TaskRun]) -> Result<RecordBatch> {
+    let text = |f: &dyn Fn(&TaskRun) -> Option<String>| -> ArrayRef {
+        Arc::new(StringArray::from(rows.iter().map(f).collect::<Vec<_>>()))
+    };
+    let int = |f: &dyn Fn(&TaskRun) -> Option<i64>| -> ArrayRef {
+        Arc::new(Int64Array::from(rows.iter().map(f).collect::<Vec<_>>()))
+    };
+    let time = |f: &dyn Fn(&TaskRun) -> Option<SystemTime>| -> ArrayRef {
+        Arc::new(
+            TimestampMicrosecondArray::from(
+                rows.iter()
+                    .map(|r| {
+                        f(r).and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                            .map(|d| d.as_micros() as i64)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .with_timezone("UTC"),
+        )
+    };
+    let columns: Vec<ArrayRef> = vec![
+        text(&|r| Some(r.run_id.clone())),
+        text(&|r| Some(r.name.table().to_owned())),
+        text(&|r| r.name.catalog().map(str::to_owned)),
+        text(&|r| r.name.schema().map(str::to_owned)),
+        text(&|r| Some(r.kind.noun().to_owned())),
+        text(&|r| Some(r.trigger.clone())),
+        text(&|r| Some(r.state.clone())),
+        text(&|r| Some(r.run_as_user.clone())),
+        text(&|r| Some(r.run_as_role.clone())),
+        text(&|r| r.requested_by.clone()),
+        time(&|r| Some(r.scheduled_at)),
+        time(&|r| r.started_at),
+        time(&|r| r.finished_at),
+        int(&|r| Some(i64::from(r.attempt))),
+        int(&|r| r.failed_statement.map(i64::from)),
+        text(&|r| r.error_code.clone()),
+        text(&|r| r.reason.clone()),
+    ];
+    RecordBatch::try_new(run_schema(), columns).map_err(|e| engine_error(e.into()))
 }

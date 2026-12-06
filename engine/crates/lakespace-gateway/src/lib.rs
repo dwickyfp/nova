@@ -58,6 +58,7 @@ pub mod spark;
 pub mod stage_vending;
 pub mod static_policy;
 pub mod status;
+pub mod store_grants;
 pub mod tasks;
 
 /// The engine database migrations of this crate, by the name
@@ -85,6 +86,7 @@ pub const MIGRATIONS: &[&str] = &[
     "lakespace-gateway/0031_manual_task_runs.sql",
     "lakespace-gateway/0032_linked_databases.sql",
     "lakespace-gateway/0033_query_lineage.sql",
+    "lakespace-gateway/0034_query_cpu_time.sql",
 ];
 
 pub use auth::{Authenticator, Principal};

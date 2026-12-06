@@ -37,6 +37,11 @@ pub struct Progress {
     pub estimated_rows: Option<u64>,
     /// The most memory the query held at once.
     pub peak_memory_bytes: u64,
+    /// Time the plan's operators spent computing, summed over every
+    /// operator and partition (DataFusion's `elapsed_compute`): the query's
+    /// CPU time, in nanoseconds. Waiting for input, for storage or in a
+    /// queue is not counted.
+    pub cpu_time_ns: u64,
 }
 
 /// Receives each query's plan as it starts running.
@@ -103,6 +108,9 @@ fn visit(plan: &Arc<dyn ExecutionPlan>, progress: &mut Progress) {
         progress.bytes_read += metrics
             .sum_by_name(BYTES_SCANNED)
             .map_or(0, |v| v.as_usize()) as u64;
+        progress.cpu_time_ns = progress
+            .cpu_time_ns
+            .saturating_add(metrics.elapsed_compute().unwrap_or(0) as u64);
     }
     let children = plan.children();
     if children.is_empty() {

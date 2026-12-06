@@ -373,9 +373,9 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   a table in it, as `SHOW` lists it. Kinds without objects yet are
   `LAKESPACE_FEATURE_UNSUPPORTED`.
 - Implemented now (NSQL-SHOW-001): `SHOW DATABASES | SCHEMAS | TABLES |
-  VIEWS | COLUMNS | STREAMS | TASKS | DYNAMIC TABLES` and the
+  VIEWS | COLUMNS | STREAMS | TASKS | TASK RUNS | DYNAMIC TABLES` and the
   `information_schema` views `databases`, `schemata`, `tables`, `views`,
-  `columns`, `streams`, `tasks` and `dynamic_tables`, with the same rows
+  `columns`, `streams`, `tasks`, `task_runs` and `dynamic_tables`, with the same rows
   and columns. `SHOW QUERIES` and `SHOW TABLE HEALTH` are inspectors
   without a view. The other kinds are `LAKESPACE_FEATURE_UNSUPPORTED` until
   their objects exist.
@@ -388,8 +388,11 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   `cancelled`, `interrupted`), `error_code`, `reason`, `started_at`,
   `finished_at`, and the counts `rows_scanned` (rows the scans produced),
   `bytes_read`, `estimated_rows` (what the scans are expected to produce in
-  all, from table metadata, `NULL` when unknown) and `peak_memory_bytes`
-  (the most memory the query held at once); never a statement's text. The
+  all, from table metadata, `NULL` when unknown), `peak_memory_bytes`
+  (the most memory the query held at once) and `cpu_time_ms` (the
+  milliseconds its operators spent computing, summed over operators and
+  partitions; `NULL` for a record written before it was counted,
+  NSQL-SHOW-009); never a statement's text. The
   counts are final once a query ended and so far while it runs on the
   gateway instance asked (its progress, for example "2 of about 5 rows
   scanned"); they are `NULL` for a statement without rows and for a
