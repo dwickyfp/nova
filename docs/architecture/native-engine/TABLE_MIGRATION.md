@@ -171,6 +171,33 @@ for tests: one process at a time.
 The run is `LOADED` (exit 0) when every target is `loaded`, `NOT_VERIFIED`
 (exit 2) otherwise. `snapshot_id` in a targets file is ignored by `load`.
 
+### Files a pipe already loaded
+
+A table that an app pipe fills gets a gateway pipe at W5 (W5_CUTOVER_PLAN.md,
+Migrated pipes). Its `COPY INTO` must not load again the files the app's pipe
+already loaded. The pipe migration step lists those files in the table's
+entry of the targets file, each as checked in object storage:
+
+```json
+{ "source": "sales.orders", "table": "sales.orders",
+  "loaded_files": [
+    { "stage": "<gateway stage object ID>", "path": "orders/2026-12-01.csv",
+      "size": 5120, "etag": "\"9b2cf535f27731c974343645a3985328\"" } ] }
+```
+
+`path` is below the stage's location, and `etag` is the object store's ETag
+exactly as `LIST @stage` gives it. `load` writes each file's key (the key
+`COPY INTO` computes from stage, path, size and ETag) into the import
+snapshot as `lakespace.copy.loaded-files`, in the same commit as the rows,
+with info `loaded_files`. An export without rows then still commits one
+snapshot, without data files, to hold the keys. A file without its stage,
+path or ETag refuses the run. A rerun is `already_loaded` only when the
+committed load holds every listed key; a key cannot be added to a committed
+load, so a list that grew after the load is `loaded_files_not_recorded`
+(drop and recreate the table, then load again). `verify` reports
+`loaded_files_missing` when a listed key is not in the history of the
+verified snapshot.
+
 ## Runbook (M6-007 data migration)
 
 Per migration window, for each StarRocks database to move. The export and
@@ -230,7 +257,9 @@ decision accepted. A second run moves a table with a `JSON` column and an
 an export with a number a double does not keep, or with a repeated key, is
 `inexact_value` at `load` and `verify`.
 `tests/it/load.rs` covers the refusals: a target that holds rows or another
-export.
+export. It also covers loaded files: their keys in the import commit as
+`COPY INTO` computes them, `verify` of a missing key or another ETag, a
+rerun, an export without rows, and the refusal of an incomplete entry.
 
 ## Not covered yet
 

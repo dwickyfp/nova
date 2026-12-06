@@ -189,7 +189,7 @@ fn options(properties: &[Property]) -> Result<Options> {
 }
 
 /// Refuses the format options the reader does not serve.
-fn readable(f: &FileFormat) -> Result<()> {
+pub(super) fn readable(f: &FileFormat) -> Result<()> {
     match f.format_type {
         FormatType::Avro | FormatType::Orc => {
             return Err(unsupported(&format!(
@@ -432,7 +432,7 @@ impl LakeSpaceSession {
                         store.root, f.path
                     ))
                 );
-                let df = self.read_file(&location, &format).await?;
+                let df = self.read_files(vec![location], &format).await?;
                 let df = null_if(df, &format)?;
                 let (plan, file_slots) =
                     self.file_columns(df, &target.columns, &slots, o.match_by_name, &f.path)?;
@@ -497,8 +497,12 @@ impl LakeSpaceSession {
         result(&outcomes)
     }
 
-    /// One staged file as a plan: CSV columns read as text.
-    async fn read_file(&self, location: &str, format: &FileFormat) -> Result<DataFrame> {
+    /// Staged files as one plan: CSV columns read as text.
+    pub(super) async fn read_files(
+        &self,
+        locations: Vec<String>,
+        format: &FileFormat,
+    ) -> Result<DataFrame> {
         let ctx = &self.ctx;
         match format.format_type {
             FormatType::Csv => {
@@ -510,7 +514,10 @@ impl LakeSpaceSession {
                         .quote(byte(&format.quote, b'"'))
                         .file_extension("")
                 };
-                let inferred = ctx.read_csv(location, csv()).await.map_err(engine_error)?;
+                let inferred = ctx
+                    .read_csv(locations.clone(), csv())
+                    .await
+                    .map_err(engine_error)?;
                 let text = Schema::new(
                     inferred
                         .schema()
@@ -519,16 +526,16 @@ impl LakeSpaceSession {
                         .map(|f| Field::new(f.name(), DataType::Utf8, true))
                         .collect::<Vec<_>>(),
                 );
-                ctx.read_csv(location, csv().schema(&text))
+                ctx.read_csv(locations, csv().schema(&text))
                     .await
                     .map_err(engine_error)
             }
             FormatType::Parquet => ctx
-                .read_parquet(location, ParquetReadOptions::default().file_extension(""))
+                .read_parquet(locations, ParquetReadOptions::default().file_extension(""))
                 .await
                 .map_err(engine_error),
             FormatType::Json => ctx
-                .read_json(location, JsonReadOptions::default().file_extension(""))
+                .read_json(locations, JsonReadOptions::default().file_extension(""))
                 .await
                 .map_err(engine_error),
             FormatType::Avro | FormatType::Orc => Err(unsupported("this format")),
@@ -638,7 +645,7 @@ fn listed(
 }
 
 /// CSV text in `NULL_IF` reads as `NULL`.
-fn null_if(df: DataFrame, format: &FileFormat) -> Result<DataFrame> {
+pub(super) fn null_if(df: DataFrame, format: &FileFormat) -> Result<DataFrame> {
     let Some(values) = format.null_if.as_ref().filter(|v| !v.is_empty()) else {
         return Ok(df);
     };

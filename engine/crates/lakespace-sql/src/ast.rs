@@ -33,6 +33,9 @@ pub struct ParsedStatement {
     /// Complex types written inside casts, referenced from the upstream AST
     /// as `lakespace$type$<n>` (see [`crate::parser`]).
     pub type_refs: Vec<LakeSpaceType>,
+    /// Stages read as tables (`FROM @stage/path`), referenced from the
+    /// upstream AST as the table `lakespace$stage$<n>` (see [`crate::parser`]).
+    pub stage_reads: Vec<StageRead>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -842,6 +845,24 @@ pub enum Revoke {
 pub struct StageRef {
     pub stage: ObjectName,
     pub path: Option<String>,
+}
+
+/// `@stage[/path] [(FORMAT => (...))]` read as a table in a query.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StageRead {
+    pub stage: StageRef,
+    /// The `FORMAT` given in the query, else the stage's applies.
+    pub format: Option<Vec<Property>>,
+}
+
+impl fmt::Display for StageRead {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.stage)?;
+        if let Some(format) = &self.format {
+            write!(f, " (FORMAT => ({}))", space(format))?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

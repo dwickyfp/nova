@@ -40,6 +40,7 @@ from app.modules.assistant.tools.query_execute import (
     _render_result,
     _table_from_results,
 )
+from app.sql_frontend.engine import current_engine
 
 logger = logging.getLogger(__name__)
 
@@ -226,18 +227,50 @@ class CustomToolRunner:
         return f"custom tool `{self.tool.get('name')}`({names})"
 
     def classification_for(self, invocation: ToolInvocation) -> ToolClassification:
+        sql = self._invocation_sql(invocation)
+        if sql is None:
+            return "denied"
+        return self._classify_sql(sql)
+
+    async def classify(self, invocation: ToolInvocation, context: Any) -> ToolClassification:
+        """Consent from the engine's own analysis where the engine has one (W5 R11).
+
+        The call's SQL is analysed on the caller's session, in the tool's
+        database. A write asks first; a statement the engine refuses, or a
+        check it cannot answer, is denied. Elsewhere the grammar decides.
+        """
+        sql = self._invocation_sql(invocation)
+        if sql is None:
+            return "denied"
+        engine = current_engine()
+        if not engine.analyzes_statements:
+            return self._classify_sql(sql)
+        from app.modules.assistant.tools import policy
+
+        analysis = await policy.analyze_as_caller(
+            sql,
+            user=getattr(context, "user", None) or {},
+            database=self.tool.get("database_name") or getattr(context, "database", None),
+            engine=engine,
+        )
+        if analysis is None or analysis.error is not None or not analysis.statements:
+            return "denied"
+        if any(statement.error is not None for statement in analysis.statements):
+            return "denied"
+        classification, _ = policy.classify_analysis(sql, analysis)
+        return "read_only" if classification == "read_only" else "destructive"
+
+    def _invocation_sql(self, invocation: ToolInvocation) -> str | None:
         kind = self.tool.get("kind")
         if kind == "function":
             sql = self._function_sql(invocation)
         elif kind == "procedure":
             sql = self._procedure_sql(invocation)
         else:
-            return "denied"
-        if isinstance(sql, ToolOutcome):
-            return "denied"
-        if len(sql) > _MAX_SQL_CHARS:
-            return "denied"
-        return self._classify_sql(sql)
+            return None
+        if isinstance(sql, ToolOutcome) or len(sql) > _MAX_SQL_CHARS:
+            return None
+        return sql
 
     async def run(self, invocation: ToolInvocation, context: Any) -> ToolOutcome:
         user = getattr(context, "user", None) or {}
@@ -416,8 +449,12 @@ class CustomToolRunner:
 
     @staticmethod
     def _classify_sql(sql: str) -> ToolClassification:
+        """The grammar's answer. Where the engine analyses statements, only the
+        caller's session can (``classify``), so this never claims read-only."""
         from app.modules.assistant.tools import policy
 
+        if current_engine().analyzes_statements:
+            return "destructive"
         statements = split_sql_statements(sql)
         if not statements:
             return "denied"

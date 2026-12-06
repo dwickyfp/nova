@@ -41,6 +41,9 @@ remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
   `PATH` names folders below the stage; `.`, `..`, empty folders and storage
   addresses are `LAKESPACE_INVALID_PROPERTY`, and so is a format option of
   another `TYPE`. `SHOW` and `DESCRIBE` never return a storage location.
+  Both return the stage's `object_id`, which `OR REPLACE` changes: a
+  `COPY INTO` names the files it loaded by it, with their path, size and
+  ETag, so the W5 pipe migration records loaded files by it.
 - Stage files (gateway): `LIST @stage[/path] [LIKE ...]` needs `READ` (or
   ownership) and returns each file's path below the stage, size, last
   modification and ETag, never a storage location. `REMOVE @stage[/path]
@@ -89,6 +92,24 @@ SELECT $1, $2 FROM @landing/orders.csv (FORMAT => (TYPE = CSV HEADER = TRUE));
 ```
 
 `$n` addresses columns by position for formats without a schema.
+
+- Implemented (NSQL-STG-001): `@stage[/path] [(FORMAT => (...))] [alias]`
+  after `FROM` or `JOIN` in a query, and in the statements that run one
+  (DML, `CREATE TABLE ... AS`, `COPY INTO @stage FROM (query)`, `EXPLAIN`).
+  It needs `READ` on the stage (or its ownership), checked when the
+  statement is planned; the files are the stage's, so no table grant, row
+  filter or mask applies to them. The path names one file or a folder (every
+  file below it); without one, the stage's `PATH` or the whole stage. At
+  most 1000 files are read (`LAKESPACE_RESOURCE_EXHAUSTED` otherwise), and a
+  path without files is `LAKESPACE_OBJECT_NOT_FOUND`. The read's `FORMAT`
+  applies, else the stage's (`LAKESPACE_INVALID_PROPERTY` without either),
+  with the options `COPY INTO` reads (§2). CSV columns are text named `$1`,
+  `$2`, ... by position (the header line is skipped with `HEADER = TRUE`);
+  Parquet and JSON columns keep their names. In a statement that reads a
+  stage, `$n` is a column, never a parameter, and the statement analysis
+  reports the stage as read. A view, task or dynamic table that reads a
+  stage is `LAKESPACE_FEATURE_UNSUPPORTED`. On the gateway the files are
+  read with a `READ` key issued for that one stage.
 
 ## 2. COPY INTO `[v1.x]`
 

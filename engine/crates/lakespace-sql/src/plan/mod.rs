@@ -52,6 +52,7 @@ pub mod schedule;
 pub mod schemas;
 mod semantics;
 pub mod sql_functions;
+mod stage_reads;
 pub mod stages;
 pub mod streams;
 pub mod tasks;
@@ -624,6 +625,23 @@ impl LakeSpaceSession {
             .at(stmt.position));
         };
         let mut query = query.as_ref().clone();
+        // Before parameters bind: `$n` of a query over a stage is a column.
+        if let Err(e) = self.lower_stage_reads(&mut query, &stmt.stage_reads).await {
+            stage_reads::clear(&self.ctx);
+            return Err(e.at_if_unset(Some(stmt.position)));
+        }
+        let planned = self.plan_staged(stmt, query, params).await;
+        stage_reads::clear(&self.ctx);
+        planned
+    }
+
+    /// [`Self::plan_reading`] once the stages it reads are registered.
+    async fn plan_staged(
+        &self,
+        stmt: &ParsedStatement,
+        mut query: Query,
+        params: &Parameters,
+    ) -> Result<(LogicalPlan, Vec<streams::ConsumedStream>)> {
         params::bind_text(&mut query, params).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         self.expand_views(&mut query)
             .await
@@ -1306,6 +1324,19 @@ impl LakeSpaceSession {
 
     /// Runs a validated statement.
     async fn run_parsed(&mut self, stmt: &ParsedStatement, params: &Parameters) -> Result<Output> {
+        if !stmt.stage_reads.is_empty()
+            && !stage_reads::served_in(&stmt.statement)
+            && stage_reads::reads_stage(&stmt.statement)
+        {
+            return Err(LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                format!(
+                    "reading a stage in {} is not served yet",
+                    stmt.statement.kind_name()
+                ),
+            )
+            .at(stmt.position));
+        }
         match &stmt.statement {
             Statement::Use(Use::Database(name)) => {
                 let parts = parts(name);

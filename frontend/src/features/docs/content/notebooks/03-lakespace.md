@@ -1,11 +1,11 @@
 ---
-title: Query and change Nova data with novaduck
+title: Query and change Nova data with lakespace
 description: Connect the notebook's DuckDB to Nova with one call, then use ordinary DuckDB SQL and Python.
 ---
 
 ## What it is
 
-A notebook runs DuckDB 2.0. `novaduck.connect()` returns that DuckDB
+A notebook runs DuckDB 2.0. `lakespace.connect()` returns that DuckDB
 connection, already signed in to Nova as you, under your active role. It is the
 only Nova-specific call: everything after it is ordinary DuckDB SQL and the
 DuckDB Python API, as described in the [DuckDB 2.0 documentation](https://duckdb.org/docs/2.0/).
@@ -15,8 +15,8 @@ DuckDB Python API, as described in the [DuckDB 2.0 documentation](https://duckdb
 Start a notebook runtime, then run this Python cell:
 
 ```python
-import novaduck
-con = novaduck.connect()
+import lakespace
+con = lakespace.connect()
 con.sql('SELECT 42').fetchall()
 ```
 
@@ -129,4 +129,4 @@ con.sql("CREATE TABLE nova.notebook_examples.big_orders AS SELECT * FROM nova.no
   the table before repeating it; repeating an `INSERT` into a table without a
   primary key can duplicate rows.
 - Restarting the kernel clears local tables and variables. Run the import and
-  `novaduck.connect()` again.
+  `lakespace.connect()` again.

@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Notebook output</title>
+  </head>
+  <body>
+    <!--
+      Interactive notebook output runs here, in a sandboxed frame with an
+      opaque origin. The server sends this page with the output policy
+      (no network, inline scripts allowed); the app's own policy does not
+      apply. The app posts the output page once this frame is ready, and
+      the frame replaces itself with it.
+    -->
+    <script>
+      (function () {
+        function receive(event) {
+          if (event.source !== window.parent) return;
+          var page = event.data && event.data.lakespaceFramePage;
+          if (typeof page !== "string") return;
+          window.removeEventListener("message", receive);
+          document.open();
+          document.write(page);
+          document.close();
+        }
+        window.addEventListener("message", receive);
+        window.parent.postMessage({ lakespaceFrameReady: true }, "*");
+      })();
+    </script>
+  </body>
+</html>
