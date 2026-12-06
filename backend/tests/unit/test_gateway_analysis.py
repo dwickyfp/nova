@@ -322,6 +322,19 @@ def test_user_ddl_and_task_definitions_read_from_the_detail() -> None:
         action="set", name="etl.public.score",
         properties={"SCHEDULE": {"every": "5 MINUTES"}},
     )
+    from app.sql_frontend.engine.analysis import ModelDefinition
+
+    (model,) = parse_analysis(_with_detail({"model": {
+        "name": "churn", "or_replace": True, "if_not_exists": False,
+        "properties": {"TYPE": "CLASSIFICATION", "TARGET": "churned",
+                       "OPTIONS": {"ALGORITHM": "random_forest"}},
+        "query": "SELECT * FROM customers",
+    }})).statements
+    assert model.model == ModelDefinition(
+        name="churn", or_replace=True, query="SELECT * FROM customers",
+        properties={"TYPE": "CLASSIFICATION", "TARGET": "churned",
+                    "OPTIONS": {"ALGORITHM": "random_forest"}},
+    )
 
 
 @pytest.mark.parametrize(
@@ -331,6 +344,7 @@ def test_user_ddl_and_task_definitions_read_from_the_detail() -> None:
         {"task": {"name": "t", "language": "java", "body": [], "after": [], "properties": {},
                   "or_replace": False, "if_not_exists": False}},
         {"model": {}},
+        {"model": {"name": "m", "properties": {}, "query": 5}},
         {"task_alter": {"action": "set", "name": "t", "properties": [], "if_exists": False}},
         "user",
     ],

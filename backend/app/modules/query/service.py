@@ -578,7 +578,7 @@ class QueryService:
                         session_id=session_id, file_id=file_id,
                         confirm_destructive=confirm_destructive,
                         allow_stage_export=allow_stage_export, row_sink=row_sink,
-                        parameters=parameters, transaction_active=client_transaction,
+                        parameters=parameters, transaction_active=client_transaction, tenant=tenant,
                     )
             return await app_pipeline()
 

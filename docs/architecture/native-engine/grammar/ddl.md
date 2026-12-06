@@ -307,12 +307,12 @@ Implemented now (NSQL-DDL-021):
   privileges. A linked database is read-only. Drop the link before dropping
   its connection. Ownership transfer with `GRANT OWNERSHIP` remains open.
 
-## 6. Model `[v1.x]` and semantic view `[P2]`
+## 6. Model `[v1]` and semantic view `[P2]`
 
 ```ebnf
 create_model ::= CREATE [ OR REPLACE ] MODEL [ IF NOT EXISTS ] object_name
                  property+ AS query
--- properties: TYPE = FORECAST | CLASSIFICATION | REGRESSION | ANOMALY
+-- properties: TYPE = FORECAST | CLASSIFICATION | REGRESSION | ANOMALY | CLUSTERING
 --             TARGET = column_name, TIMESTAMP_COLUMN = column_name,
 --             SERIES = ( list(column_name) ), OPTIONS = ( property+ ), COMMENT
 
@@ -326,6 +326,16 @@ sv_table        ::= identifier AS object_name [ PRIMARY KEY '(' list(column_name
 sv_relationship ::= identifier '(' list(column_name) ')' REFERENCES identifier
 sv_item         ::= identifier '.' identifier AS expr [ COMMENT '=' string_literal ]
 ```
+
+The LakeSpace app trains a model: its statement path reads the statement
+analysis's `model` detail, asks `AuthorizeCreateModel` (`CREATE MODEL` on the
+current schema) and runs the query as the caller. The model name has one
+part, `SERIES` names one column, and `OPTIONS` takes `ALGORITHM`, `FEATURES`,
+`HYPERPARAMETERS`, `TEST_SIZE`, `HORIZON`, `FREQUENCY` and `MODE`; the app
+refuses anything else, `COMMENT` included. A plain `CREATE MODEL` refuses an
+existing model, `OR REPLACE` trains a new version and `IF NOT EXISTS` keeps
+it. A Flight SQL or ADBC client is refused with a hint to a worksheet or the
+MySQL connection.
 
 Models are queried with `TABLE(FORECAST(MODEL => m, HORIZON => 14))` and
 semantic views with `SEMANTIC_VIEW(...)` ([query.md](query.md)).
