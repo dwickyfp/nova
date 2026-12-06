@@ -14,6 +14,7 @@ use datafusion::common::TableReference;
 use lakespace_sql::ErrorCode;
 use lakespace_sql::error::{LakeSpaceError, Result};
 use lakespace_sql::plan::ddl::{Created, NewTable, TableChange, TableDdl};
+use lakespace_sql::plan::loads::{LoadFile, LoadRecord, LoadRun, LoadScope};
 use lakespace_sql::plan::policy::{
     Actor, OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy,
 };
@@ -109,6 +110,9 @@ struct Store {
     /// Recorded runs, by task ID, and the task IDs each `task_runs` asked for.
     runs: Mutex<Vec<(String, TaskRun)>>,
     asked: Mutex<Vec<Vec<String>>>,
+    /// Recorded loads, and the scope each `loads` was asked with.
+    loads: Mutex<Vec<LoadRecord>>,
+    load_scopes: Mutex<Vec<String>>,
 }
 
 impl Store {
@@ -208,6 +212,32 @@ impl TableDdl for Store {
                 }
             })
             .collect())
+    }
+
+    async fn loads(
+        &self,
+        database: &str,
+        scope: LoadScope<'_>,
+        limit: usize,
+    ) -> Result<Vec<LoadRecord>> {
+        self.load_scopes.lock().unwrap().push(format!("{scope:?}"));
+        let mut loads: Vec<LoadRecord> = self
+            .loads
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.table.catalog() == Some(database))
+            .filter(|l| match scope {
+                LoadScope::Everyone => true,
+                LoadScope::Visible { user, pipes } => {
+                    l.user == user || l.run.as_ref().is_some_and(|r| pipes.contains(&r.task_id))
+                }
+            })
+            .cloned()
+            .collect();
+        loads.sort_by(|a, b| b.finished_at.cmp(&a.finished_at));
+        loads.truncate(limit);
+        Ok(loads)
     }
 
     async fn task_runs(
@@ -1029,4 +1059,108 @@ async fn nsql_task_010_task_runs_list_what_the_role_may_monitor_newest_first() {
     let out = s.execute("show task runs in database sales").await.unwrap();
     assert!(column(&out, "run_id").is_empty());
     assert!(store.asked.lock().unwrap().iter().all(Vec::is_empty));
+}
+
+fn recorded_load(
+    store: &Store,
+    id: &str,
+    user: &str,
+    table: &str,
+    minute: u64,
+    pipe: Option<&str>,
+) {
+    let run = pipe.map(|p| LoadRun {
+        task_id: store.pipe(&format!("sales.public.{p}")).0,
+        run_id: format!("run-{id}"),
+    });
+    let at = std::time::UNIX_EPOCH + Duration::from_secs(minute * 60);
+    store.loads.lock().unwrap().push(LoadRecord {
+        load_id: id.into(),
+        table: TableReference::full("sales", "public", table),
+        stage: TableReference::full("sales", "public", "landing"),
+        user: user.into(),
+        role: "loader".into(),
+        run,
+        pipe: pipe.map(str::to_owned),
+        state: "loaded".into(),
+        error_code: None,
+        rows_loaded: 2,
+        rows_rejected: 0,
+        first_rejected: None,
+        files: vec![LoadFile {
+            file: "daily/a.csv".into(),
+            status: "LOADED".into(),
+            rows_loaded: 2,
+            rows_rejected: 0,
+            note: None,
+        }],
+        started_at: at,
+        finished_at: at,
+    });
+}
+
+/// NSQL-STG-009 (listing): `SHOW LOADS` and `information_schema.loads`
+/// list, newest first, the loads of the signed-in user, every load under
+/// `accountadmin`, and a pipe's loads for a role that may monitor or
+/// operate the pipe. A role that only reads the table sees none of them.
+#[tokio::test]
+async fn nsql_stg_009_loads_are_listed_to_who_may_see_them() {
+    let store = Arc::new(Store::default());
+    run("loader", &store, PIPE).await.unwrap();
+    recorded_load(&store, "l1", "alice", "t", 1, None);
+    recorded_load(&store, "l2", "bob", "t", 2, Some("p"));
+    recorded_load(&store, "l3", "carol", "u", 3, None);
+
+    let shown = |role: &str, user: &str, sql: &str| {
+        let store = store.clone();
+        let (role, user, sql) = (role.to_owned(), user.to_owned(), sql.to_owned());
+        async move {
+            let mut s = session(&role, &store);
+            s.set_user(user);
+            let out = s.execute(&sql).await.unwrap();
+            column(&out, "load_id")
+        }
+    };
+    let all = "show loads in database sales";
+    // Everything under accountadmin.
+    assert_eq!(shown("accountadmin", "root", all).await, ["l3", "l2", "l1"]);
+    // alice's own load, and the pipe's load for a role that monitors it.
+    assert_eq!(shown("watcher", "alice", all).await, ["l2", "l1"]);
+    assert_eq!(shown("loader", "alice", all).await, ["l2", "l1"]);
+    // A role that cannot see the pipe: only alice's own.
+    assert_eq!(shown("operator", "alice", all).await, ["l1"]);
+    // dave reads the table but neither loaded nor monitors: nothing.
+    assert!(shown("reader", "dave", all).await.is_empty());
+    let scopes = store.load_scopes.lock().unwrap().clone();
+    assert!(
+        scopes.iter().any(|s| s.starts_with("Everyone")),
+        "{scopes:?}"
+    );
+    assert!(
+        scopes
+            .iter()
+            .any(|s| s.contains("user: \"dave\", pipes: []")),
+        "{scopes:?}"
+    );
+
+    // LIKE names the table; the view holds what SHOW lists.
+    assert_eq!(
+        shown(
+            "accountadmin",
+            "root",
+            "show loads like 'U' in database sales"
+        )
+        .await,
+        ["l3"]
+    );
+    let mut s = session("watcher", &store);
+    let shown = s.execute(all).await.unwrap();
+    let viewed = s
+        .execute("select * from sales.information_schema.loads")
+        .await
+        .unwrap();
+    assert_eq!(column(&viewed, "load_id"), column(&shown, "load_id"));
+    assert_eq!(viewed[0].schema().fields(), shown[0].schema().fields());
+    // A null pipe name reads as empty here: alice's load was not a pipe's.
+    assert_eq!(column(&shown, "pipe_name"), ["p", ""]);
 }

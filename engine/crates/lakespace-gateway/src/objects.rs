@@ -25,6 +25,7 @@ use tokio_postgres::{Client, IsolationLevel, Row, Transaction};
 pub mod dynamic;
 pub mod functions;
 mod graphs;
+pub mod loads;
 pub mod stages;
 pub mod tasks;
 
