@@ -312,7 +312,10 @@ async def test_a_notebook_sandbox_reads_through_the_gateway_with_its_token(
         code, output = await proxy.sandbox("alice", issued.token, QUERY)
         assert code == 0, output
         assert output.splitlines() == EXPECTED
-        assert [opened[:2] for opened in nova.opened] == [("alice", "analyst")]
+        # DuckDB opens a connection to attach and another to query; each is
+        # the token's session.
+        opened = {tuple(item[:2]) for item in nova.opened}
+        assert nova.opened and opened == {("alice", "analyst")}
 
         await redis.delete(f"{data_tokens.NOTEBOOK.subject_key_prefix}rt-2")
         code, output = await proxy.sandbox("alice", issued.token, QUERY)
