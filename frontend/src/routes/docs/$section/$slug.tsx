@@ -1,8 +1,11 @@
 import { createFileRoute, notFound } from '@tanstack/react-router'
-import { DocsNotFound, DocsPageView, findPage } from '@/features/docs'
+import { DocsNotFound, DocsPageView } from '@/features/docs'
 
 export const Route = createFileRoute('/docs/$section/$slug')({
-  loader: ({ params }) => {
+  // The loader stays in the app's first chunk, so it loads the docs text on
+  // demand: a static import would ship every page with the first load.
+  loader: async ({ params }) => {
+    const { findPage } = await import('@/features/docs/content')
     const page = findPage(params.section, params.slug)
     if (!page) throw notFound()
     return page
