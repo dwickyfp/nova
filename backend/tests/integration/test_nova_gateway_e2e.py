@@ -309,14 +309,22 @@ async def test_dataviz_holds_a_session_without_a_stored_password(nova, audited) 
 
 
 async def test_a_role_without_a_grant_is_refused_and_audited(nova, audited) -> None:
-    with pytest.raises(StarRocksError) as refused:
-        await _run(_studio_user("bob", "reader"), "SELECT name FROM nova.public.emp")
-    assert "LAKESPACE_PERMISSION_DENIED" in str(refused.value)
-    assert "SQLSTATE 42501" in str(refused.value)
+    # The gateway's bound analysis refuses before anything runs (W5 R11), with
+    # the wording of a missing table so the refusal does not reveal the table
+    # exists (NSQL-VAL-008).
+    refused = await _run(_studio_user("bob", "reader"), "SELECT name FROM nova.public.emp")
+    assert refused.error_code == "lakespace_object_not_found"
+    assert "the active role may not use it" in (refused.error or "")
+    assert (refused.columns, refused.rows) == ([], [])
     actor, event, success = audited[-1]
     assert (actor.principal, actor.active_role, success, event.status) == (
         "bob", "reader", False, "ERROR"
     )
+    assert event.error_message == refused.error
+    missing = await _run(_studio_user("bob", "reader"), "SELECT name FROM nova.public.ghost")
+    assert (missing.error, missing.error_code) == (refused.error, refused.error_code)
+    # The table exists and alice's role reads it.
+    assert (await _run(_studio_user(), "SELECT count(*) AS n FROM nova.public.emp")).rows == [[2]]
 
 
 async def test_a_role_the_principal_lacks_never_opens_a_session(

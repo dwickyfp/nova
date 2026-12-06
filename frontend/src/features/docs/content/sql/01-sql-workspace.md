@@ -392,6 +392,7 @@ and permissions.
 | --- | --- |
 | `Access denied; you need (at least one of) the SELECT privilege(s) ...` | Your active role may not read that table or column. Switch role or ask for access. |
 | `Unknown table 'DB.name'` | The table does not exist in the selected database, or the name is misspelled. |
+| `an object the statement names does not exist or the active role may not use it` | On the LakeSpace engine: a table or other object in the statement is missing, misspelled, or your active role may not use it. LakeSpace gives the same message for each, so it never reveals an object your role cannot see. Nothing ran. Check the name, or switch role or ask for access. |
 | `Invalid SQL: 1:13 Unexpected or missing SQL token ...` | A syntax error. The numbers are the line and column. In a script, nothing runs until every statement is valid. |
 | `The run ended with a transaction still open, so Nova rolled it back ...` | Add `COMMIT` (or `ROLLBACK`) at the end of the same run. |
 | `The remembered setting <name> could not be applied again and was cleared.` | A setting kept from an earlier run is no longer accepted by the engine. Set it again if you still need it. |
