@@ -1,0 +1,5 @@
+// Runtime settings of this deployment, written from the container's
+// environment when it starts (docker/frontend/30-lakespace-config.sh).
+window.__LAKESPACE_CONFIG__ = Object.freeze({
+  studioMapcnEnabled: "${LAKESPACE_STUDIO_MAPCN_ENABLED}",
+});
