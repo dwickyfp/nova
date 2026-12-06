@@ -167,7 +167,7 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
 """
 
 #: One row per tool exposed by a registry source. ``source`` is ``builtin`` for
-#: Nova's own tools, or ``mcp:<server_id>`` for a tool discovered from an MCP
+#: LakeSpace's own tools, or ``mcp:<server_id>`` for a tool discovered from an MCP
 #: server. ``input_schema`` is the JSON Schema the model is given.
 TOOLS_DDL = """
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_TOOLS (
@@ -204,9 +204,9 @@ DISTRIBUTED BY HASH(agent_id) BUCKETS 1
 PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
 """
 
-#: Custom tools defined in Nova. Two kinds:
+#: Custom tools defined in LakeSpace. Two kinds:
 #:   * ``function`` — a StarRocks FUNCTION/UDF, called as ``SELECT fn(args)``.
-#:   * ``procedure`` — a Nova-side SQL procedure: an ordered list of statements
+#:   * ``procedure`` — a LakeSpace-side SQL procedure: an ordered list of statements
 #:     with named parameters, since StarRocks has no callable stored procedure.
 #: ``definition`` holds the kind-specific body (SQL text, parameter list).
 CUSTOM_TOOLS_DDL = """

@@ -135,3 +135,96 @@ scope = "Runtime settings (scripts/rebrand/r5a-runtime-env.sh): NOVA_* settings 
 names = [
   '\bNOVA_(?=(?:METADATA|METRICS|POLARIS|LAKE|ASSERTION)_|(?:SECRET_KEY|FERNET_KEY|CONFIG_PATH|PROCESS_ROLE|ENGINE|TIMEZONE|INTERNAL_TOKEN|INTERNAL_TRUSTED_PROXY|OPENSANDBOX_API_KEY|API_PORT|API_TLS_PORT|WEB_PORT|MYSQL_PORT|TLS_CERT_DIR|CATALOG_DB_ADMIN_PASSWORD|DUCKDB_EXTENSION_DIR|SEMANTIC_EMBEDDING_ALIAS|MEMORY_EMBEDDING_ALIAS|SEMANTIC_CATALOG_TOKENS|WORKER_PARENT_PID|WEB_API_URL|QUERY_API_URL|UI_URL|SQL_MYSQL_CLI_HOST|MAP_BENCHMARK_OUTPUT)\b)',
 ]
+
+[[phases]]
+id = "R1a"
+done = false
+scope = "Remaining client-facing proxy and gateway contract wording."
+paths = ["backend/app/proxy/**"]
+names = ['Nova MySQL']
+
+[[phases]]
+id = "R2a"
+done = false
+scope = "Remaining engine source, fixtures and test vocabulary outside the physical W5 identifiers."
+paths = ["engine/**"]
+names = ['\bNova\b']
+
+[[phases]]
+id = "R3a"
+done = false
+scope = "SQL backend, proxy types, grammar rules, generated contexts and drift markers. Coordinate with Lane B."
+names = ['\b(?:Nova(?:Engine|Session|ActionPlan|Proxy)|NOVA-(?:BEGIN|END)|Nova\w+Context)\b']
+
+[[phases]]
+id = "R3f"
+done = false
+scope = "Remaining Python domains, their test suites and scripts. Review persisted values before renaming."
+paths = ["backend/**"]
+names = ['\bNova\b']
+
+[[phases]]
+id = "R4"
+done = false
+scope = "Astro persona, model-facing libraries, backend agent identifiers and memory migration. Coordinate activation with the redesigned UI."
+paths = ["backend/**"]
+names = ['(?i)neva']
+
+[[phases]]
+id = "R5e"
+done = false
+scope = "Remaining deployment and CI configuration, project identities and network names. Preserve physical volume bindings."
+paths = ["docker/**", "deploy/**", ".github/workflows/**", "engine/*-stack/**"]
+names = ['nova-(?:engine-catalog|metadata-ci|metadata-pg)']
+
+[[phases]]
+id = "R6a"
+done = false
+scope = "Redesign branch owns product labels, assets, and user documentation."
+paths = ["frontend/**"]
+names = ['\b(?:Nova|Neva)\b']
+
+[[phases]]
+id = "R6b"
+done = false
+scope = "Redesign branch owns the page restyles including Dataviz."
+paths = ["frontend/**"]
+names = ['nova-(?:rail|layout)-']
+
+[[phases]]
+id = "R6c"
+done = false
+scope = "Redesign branch owns responsive layouts and their browser acceptance."
+paths = ["frontend/**"]
+names = ['nova-layout-']
+
+[[phases]]
+id = "R6d"
+done = false
+scope = "Redesign branch owns component identifiers, CSS, package, and browser storage migration."
+paths = ["frontend/**"]
+names = ['(?i)nova[.-]|neva[-_]']
+
+[[phases]]
+id = "R6g"
+done = false
+scope = "Remaining engineering prose, repository guides and design skill references outside the frontend."
+names = ['\bnova-page-layout\b']
+
+[[phases]]
+id = "R7"
+done = false
+scope = "W5 data cutover for physical PostgreSQL identifiers, Polaris, buckets, stored object names and StarRocks retirement."
+names = ['\bnova_(?:meta|control|engine|planner)\b']
+
+[[phases]]
+id = "R8"
+done = false
+scope = "Final blocking guard after R1 through R6, retaining documented W5 and permanent exceptions."
+names = ['(?i)nova|neva']
+
+[[phases]]
+id = "R9"
+done = false
+scope = "Owner-controlled repository rename and new workspace paths, after the blocking guard."
+names = ['dwickyfp/nova\b']

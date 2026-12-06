@@ -46,10 +46,10 @@ const UP: &str = concat!(
     include_str!("../../migrations/0026_query_statistics.sql"),
     "\n",
     include_str!("../../migrations/0028_query_function_calls.sql"),
-    include_str!("../../migrations/0031_query_lineage.sql")
+    include_str!("../../migrations/0032_query_lineage.sql")
 );
 const DOWN: &str = concat!(
-    include_str!("../../migrations/down/0031_query_lineage.sql"),
+    include_str!("../../migrations/down/0032_query_lineage.sql"),
     include_str!("../../migrations/down/0028_query_function_calls.sql"),
     "\n",
     include_str!("../../migrations/down/0026_query_statistics.sql"),

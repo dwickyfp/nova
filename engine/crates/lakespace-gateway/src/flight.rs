@@ -1579,6 +1579,9 @@ fn ready(coordinator: &Coordinator, body: &[u8]) -> Result<Vec<u8>, Status> {
 /// Only native catalog bindings can attest to an object's identity. Never trust
 /// these reserved metadata keys in a source file. Recorded views use their catalog IDs.
 pub(crate) fn listing_schema(
+=======
+fn listing_schema(
+>>>>>>> origin/main
     provider: Option<&dyn TableProvider>,
     view: Option<&lakespace_sql::plan::views::ViewDefinition>,
     columns: &SchemaRef,
@@ -1596,6 +1599,7 @@ pub(crate) fn listing_schema(
         && view.invalid_reason.is_none()
         && !columns.fields().is_empty()
     {
+<<<<<<< HEAD
         metadata.insert(
             "lakespace.lineage_endpoint",
             serde_json::json!(crate::lineage::Endpoint::engine(&view.id)).to_string(),

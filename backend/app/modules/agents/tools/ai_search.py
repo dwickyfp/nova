@@ -19,11 +19,11 @@ logger = logging.getLogger(__name__)
 
 class AISearchTool:
     name = "ai_search"
-    description = "Search a governed Nova AI Search index as the current user."
+    description = "Search a governed LakeSpace AI Search index as the current user."
     parameters = {
         "type": "object",
         "properties": {
-            "index": {"type": "string", "description": "The Nova AI Search index name."},
+            "index": {"type": "string", "description": "The LakeSpace AI Search index name."},
             "query": {"type": "string", "description": "Text to search for."},
             "mode": {"type": "string", "enum": ["LEXICAL", "SEMANTIC", "HYBRID"]},
             "top_k": {"type": "integer", "minimum": 1, "maximum": 10},

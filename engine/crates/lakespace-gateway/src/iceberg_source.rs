@@ -2995,12 +2995,12 @@ impl TableDdl for IcebergDdl {
         &self,
         task: &TableReference,
         id: &str,
-        actor: &str,
+        request: &lakespace_sql::plan::tasks::ManualRun,
     ) -> LakeSpaceResult<String> {
         let (writer, _) = self.writer(task)?;
         writer
             .objects
-            .execute_task(&self.bound_task(task, id).await?, actor)
+            .execute_task(&self.bound_task(task, id).await?, request)
             .await
     }
 

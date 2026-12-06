@@ -291,14 +291,25 @@ impl Runner {
             let admission = session.pool.admit().await?;
             let mut nova = session.nova.lock().await;
             let (name, kind) = current_object(store, &run.task_id).await?;
-            nova.authorize_task_run(
-                name,
-                match kind {
-                    ObjectKind::Pipe => TaskKind::Pipe,
-                    _ => TaskKind::Task,
-                },
-            )
-            .await?;
+            match &run.manual_root {
+                // EXECUTE TASK: the requester under the active role, which
+                // still needs OPERATE of the graph root; each statement
+                // runs with the requester's own privileges.
+                Some(root) => {
+                    let (root, _) = current_object(store, root).await?;
+                    nova.authorize_manual_run(root).await?;
+                }
+                None => {
+                    nova.authorize_task_run(
+                        name,
+                        match kind {
+                            ObjectKind::Pipe => TaskKind::Pipe,
+                            _ => TaskKind::Task,
+                        },
+                    )
+                    .await?
+                }
+            }
             let statements = async {
                 let mut disjunction = false;
                 let mut conjunction = true;
