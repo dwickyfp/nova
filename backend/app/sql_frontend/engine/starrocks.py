@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from app.sql_frontend.context import ExecutionContext
     from app.sql_frontend.engine.admin import StarRocksAdmin
     from app.sql_frontend.engine.analysis import StatementAnalysis
+    from app.sql_frontend.engine.expressions import AnalyzedExpressions
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
@@ -171,6 +172,9 @@ class StarRocksSession:
         self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
     ) -> StatementAnalysis:
         raise AnalysisUnavailable("Statement analysis runs on the LakeSpace engine only")
+
+    async def analyze_expressions(self, expressions: Sequence[str]) -> AnalyzedExpressions:
+        raise AnalysisUnavailable("Expression analysis runs on the LakeSpace engine only")
 
     @contextmanager
     def wire_values(self, enabled: bool) -> Iterator[bool]:

@@ -205,65 +205,23 @@ def metric_components(expression: str) -> tuple[str | None, list[str]]:
     ``SUM(b)``, because a sum distributes over addition and subtraction; no other
     aggregate is decomposed that way.
     """
-    from app.modules.agents.semantic.expressions import parse_expression, walk
-    from app.sql_dialect.grammar import StarRocksParser
+    from app.modules.agents.semantic.expressions import parse_expression
+    from app.modules.agents.semantic.planning import SemanticPlanError
 
     try:
-        tree = parse_expression(expression)
-    except Exception:  # noqa: BLE001 - an unparsable expression simply proves nothing
+        structure = parse_expression(expression)
+    except SemanticPlanError:  # an unparsable expression simply proves nothing
         return None, []
-    aggregates = []
-    for node in walk(tree):
-        if not isinstance(node, StarRocksParser.AggregationFunctionContext):
-            continue
-        parent = node.parentCtx
-        nested = False
-        while parent is not None:
-            if isinstance(parent, StarRocksParser.AggregationFunctionContext):
-                nested = True
-                break
-            parent = parent.parentCtx
-        if not nested:
-            aggregates.append(node)
+    aggregates = structure.aggregates
     if not aggregates:
         return None, []
     if len(aggregates) > 1:
-        return None, [_canonical(node.getText()) for node in aggregates]
+        return None, [_canonical(item.text) for item in aggregates]
     only = aggregates[0]
-    whole = _canonical(tree.getText()) == _canonical(only.getText())
-    own = _canonical(only.getText()) if whole else None
-    name = only.getText().split("(", 1)[0].strip().upper()
-    if name != "SUM" or "DISTINCT" in only.getText().upper()[:16]:
+    own = _canonical(only.text) if structure.whole else None
+    if only.function != "SUM" or only.distinct or len(only.terms) < 2:
         return own, []
-    argument = next(
-        (child for child in only.children or []
-         if isinstance(child, StarRocksParser.ExpressionContext)),
-        None,
-    )
-    terms = _additive_terms(argument) if argument is not None else []
-    if len(terms) < 2:
-        return own, []
-    return own, [f"sum({_canonical(term.getText())})" for term in terms]
-
-
-def _additive_terms(expression) -> list:
-    """The top-level ``+``/``-`` operands of an expression, left to right."""
-    from app.sql_dialect.grammar import StarRocksParser
-
-    node = expression
-    # Unwrap the single-child wrappers the grammar puts around a value expression.
-    while (
-        not isinstance(node, StarRocksParser.ArithmeticBinaryContext)
-        and len(getattr(node, "children", None) or []) == 1
-    ):
-        node = node.children[0]
-    if not isinstance(node, StarRocksParser.ArithmeticBinaryContext):
-        return []
-    operator = getattr(getattr(node, "operator", None), "text", "")
-    if operator not in {"+", "-"}:
-        return []
-    left, right = node.left, node.right
-    return [*(_additive_terms(left) or [left]), right]
+    return own, [f"sum({_canonical(term)})" for term in only.terms]
 
 
 # --- compile one view ------------------------------------------------------------

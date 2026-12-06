@@ -34,7 +34,6 @@ Severity = Literal["error", "warning"]
 
 #: A column that takes something back out of a measure.
 ADJUSTMENT = re.compile(r"return|retur|refund|cancel|batal|void", re.IGNORECASE)
-_QUALIFIED = re.compile(r"`([^`]+)`\.`([^`]+)`")
 MAX_FINDINGS = 500
 BINDABLE = {ConceptKind.METRIC, ConceptKind.MEASURE}
 
@@ -54,31 +53,21 @@ def aggregate_columns(expression: str, dataset: str, model) -> list[set[tuple[st
     from app.modules.agents.semantic.expressions import (
         parse_expression,
         qualify_expression,
-        walk,
     )
-    from app.sql_dialect.grammar import StarRocksParser
+    from app.modules.agents.semantic.planning import SemanticPlanError
 
     try:
-        qualified = qualify_expression(expression, dataset, model)
-        tree = parse_expression(qualified)
-    except Exception:  # noqa: BLE001 - an expression we cannot read proves nothing
+        structure = parse_expression(qualify_expression(expression, dataset, model))
+    except SemanticPlanError:  # an expression we cannot read proves nothing
         return []
-    groups = []
-    for node in walk(tree):
-        if not isinstance(node, StarRocksParser.AggregationFunctionContext):
-            continue
-        parent, nested = node.parentCtx, False
-        while parent is not None:
-            if isinstance(parent, StarRocksParser.AggregationFunctionContext):
-                nested = True
-                break
-            parent = parent.parentCtx
-        if not nested:
-            groups.append({
-                (left.casefold(), right.casefold())
-                for left, right in _QUALIFIED.findall(node.getText())
-            })
-    return groups
+    return [
+        {
+            (column.parts[0].casefold(), column.parts[1].casefold())
+            for index in aggregate.columns
+            if len((column := structure.columns[index]).parts) == 2
+        }
+        for aggregate in structure.aggregates
+    ]
 
 
 def _mentions(text: str, index: dict[str, set[str]]) -> set[str]:
