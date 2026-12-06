@@ -1,4 +1,4 @@
-"""``SHOW TASKS`` and ``DESCRIBE TASK``: Nova tasks as the caller's role sees them.
+"""``SHOW TASKS`` and ``DESCRIBE TASK``: LakeSpace tasks as the caller's role sees them.
 
 Visibility is the task API's rule: the caller's active role owns the task
 (admins see every task). Bodies are shown redacted, as in the Tasks page.

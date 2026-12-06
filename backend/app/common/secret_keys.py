@@ -1,6 +1,6 @@
 """Fail-closed validation for the keys that protect persisted secrets (NOVA-108).
 
-Two process-wide secrets back Nova's credential storage:
+Two process-wide secrets back LakeSpace's credential storage:
 
 * ``SECRET_KEY`` — signs JWT session tokens (``app.core.security``).
 * ``FERNET_KEY`` — encrypts StarRocks passwords and stored API keys

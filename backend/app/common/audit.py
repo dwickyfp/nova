@@ -1,4 +1,4 @@
-"""Audit helpers for Nova user actions.
+"""Audit helpers for LakeSpace user actions.
 
 Events go to the PostgreSQL audit log through
 :class:`app.common.metadata_audit.AuditRepository`. A successful governed

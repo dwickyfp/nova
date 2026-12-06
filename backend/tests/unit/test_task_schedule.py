@@ -1,4 +1,4 @@
-"""Unit tests for Nova's pure cron/interval next-fire computation (NOVA-35).
+"""Unit tests for LakeSpace's pure cron/interval next-fire computation (NOVA-35).
 
 Acceptance criteria 2 (cron parse + invalid), 3 (IANA timezone shifts next-fire),
 and 4 (interval) are proven here without a database. Everything in
@@ -206,7 +206,7 @@ class TestManualSchedule:
 
 class TestIsDue:
     def test_no_recorded_fire_is_not_due(self):
-        """A brand-new task must not fire just because Nova has no history."""
+        """A brand-new task must not fire just because LakeSpace has no history."""
         now = datetime(2026, 1, 1, 3, 0, tzinfo=UTC)
         assert is_due("cron", "0 2 * * *", "UTC", None, now) is False
 

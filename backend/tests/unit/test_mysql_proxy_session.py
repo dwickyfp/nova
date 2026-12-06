@@ -300,7 +300,7 @@ class TestUserVariableSubstitution:
     """The read half of ``SET @x = …`` — NOVA-25.
 
     The write path alone was not a feature: ``SET @x`` was accepted and stored,
-    but ``SELECT @x`` went to the engine untouched, where Nova's ``@stage``
+    but ``SELECT @x`` went to the engine untouched, where LakeSpace's ``@stage``
     pattern claimed it as a stage named ``x`` and failed every read with
     ``Stage 'x' not found``. These tests pin the substitution that closes it, and
     the tokenizer rules that keep it from touching text that merely looks like a

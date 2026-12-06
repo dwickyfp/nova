@@ -603,11 +603,11 @@ async def test_vertical_terminator_is_removed_and_marked(service, engine):
     assert [r.vertical for r in results] == [True, False, True]
 
 
-# --- An engine whose sessions fix their role (Nova) ----------------------------
+# --- An engine whose sessions fix their role (LakeSpace) ----------------------------
 
 
 class FixedRoleSession:
-    """A Nova-shaped session: one fixed role, statements run by the engine."""
+    """A LakeSpace-shaped session: one fixed role, statements run by the engine."""
 
     is_engine_session = True
 

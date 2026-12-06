@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 
 class LakeSpaceException(Exception):
-    """Base exception for Nova backend."""
+    """Base exception for LakeSpace backend."""
 
     def __init__(self, message: str, status_code: int = 500):
         self.message = message
@@ -104,8 +104,8 @@ class StorageUnavailableError(StorageError):
     """Storage backend unreachable or misconfigured (endpoint down, bad creds).
 
     503 rather than 500: the failure is on the storage dependency, not in
-    Nova's own logic, and the client can retry once an operator restores it.
-    The message is always a Nova-authored summary — never the raw client
+    LakeSpace's own logic, and the client can retry once an operator restores it.
+    The message is always a LakeSpace-authored summary — never the raw client
     error, which echoes the endpoint and access key.
     """
 

@@ -8,7 +8,7 @@ execution user, not necessarily the definition's creator.
 
 The engine has **no completion hook** and cannot trigger another statement, so
 after submitting, the worker can only learn the outcome by polling
-``information_schema.task_runs`` (design §1). That polling is unavoidable Nova
+``information_schema.task_runs`` (design §1). That polling is unavoidable LakeSpace
 code — see :func:`poll_task_run`.
 
 The worker account secret is loaded from its environment. Test and legacy
@@ -135,13 +135,13 @@ def build_submit_task(spec: TaskSpec) -> str:
 
     Only the four forms ``SUBMIT TASK`` actually accepts are produced — a bare
     ``AS body``. ``SCHEDULE``/``PROPERTIES`` are deliberately absent: the DAG is
-    Nova-owned, so every node is submitted as a **one-shot** and Nova fires the
+    LakeSpace-owned, so every node is submitted as a **one-shot** and LakeSpace fires the
     next node itself after polling. Sending a ``SCHEDULE`` here would make the
     engine re-run the body on its own clock, outside the graph.
 
     The body is passed through verbatim; the engine's grammar validates it
     (CTAS / INSERT / CACHE SELECT) before anything runs, so "the body must be
-    delegatable" is enforced by the parser, not by Nova (design §1).
+    delegatable" is enforced by the parser, not by LakeSpace (design §1).
     """
     identifier = _quote_identifier(spec.database, spec.native_name or spec.name)
     return f"SUBMIT TASK {identifier} AS {spec.body}"
@@ -261,7 +261,7 @@ class DelegateExecutor:
         **The owner's connection exists to submit, nothing else.** Its entire
         purpose is that StarRocks checks the body's privileges against the
         owner, so a forbidden table is refused by the engine (5203) at
-        ``SUBMIT TASK``. Perception of the run's outcome is Nova's own
+        ``SUBMIT TASK``. Perception of the run's outcome is LakeSpace's own
         bookkeeping and must not be gated by the owner's grants: on some FEs the
         ``information_schema.task_runs`` read is backed by an internal archive
         table the owner cannot see, and polling as the owner turned the
@@ -409,7 +409,7 @@ class DelegateExecutor:
 
         ``role`` is the role the work records and ``work`` its typed
         reference (``task:<id>``). The task worker passes both to the engine;
-        on Nova a caller that names neither is refused (W5 R7).
+        on LakeSpace a caller that names neither is refused (W5 R7).
         """
         if session_id:
             session = await session_store.get(session_id)

@@ -136,7 +136,7 @@ class TestHandshakePacket:
 
         assert payload[0] == 0x0A
         version_end = payload.index(b"\x00", 1)
-        assert payload[1:version_end] == b"8.0.33-Nova"
+        assert payload[1:version_end] == b"8.0.33-LakeSpace"
         assert struct.unpack("<I", payload[version_end + 1 : version_end + 5])[0] == 7
         assert payload[version_end + 5 : version_end + 13] == scramble[:8]
         # Second half sits after the reserved bytes, before the plugin name.

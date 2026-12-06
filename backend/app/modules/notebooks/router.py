@@ -1,4 +1,4 @@
-"""Nova Notebook HTTP API.
+"""LakeSpace Notebook HTTP API.
 
 Routers validate HTTP I/O only; documents, runtimes and executions are owned
 by their services. Every route acts for the signed-in user on their own

@@ -46,7 +46,7 @@ from functools import partial
 
 from app.core.exceptions import ForbiddenSQLError
 
-# Nova built-in UDFs — these cannot be dropped by users
+# LakeSpace built-in UDFs — these cannot be dropped by users
 BUILTIN_UDFS = [
     "AI_COMPLETE",
     "AI_SENTIMENT",
@@ -102,18 +102,18 @@ BLOCKED_PATTERNS: list[tuple[str, str]] = [
         rf"\bDROP{_GAP}USER\b[^;]*?\broot\b",
         "root user cannot be dropped",
     ),
-    # Guard: prevent dropping Nova built-in UDFs (any signature)
+    # Guard: prevent dropping LakeSpace built-in UDFs (any signature)
     (
         rf"\bDROP{_GAP}GLOBAL{_GAP}FUNCTION{_GAP}(?:IF{_GAP}EXISTS{_GAP})?"
         rf"({_BUILTIN_UDF_ALTERNATION}){_GAP_OPT}\(",
-        "Cannot drop Nova built-in function. These are managed by the system and "
+        "Cannot drop LakeSpace built-in function. These are managed by the system and "
         "auto-registered on startup.",
     ),
     # Also guard DROP without signature
     (
         rf"\bDROP{_GAP}GLOBAL{_GAP}FUNCTION{_GAP}(?:IF{_GAP}EXISTS{_GAP})?"
         rf"({_BUILTIN_UDF_ALTERNATION}){_GAP_OPT};",
-        "Cannot drop Nova built-in function. These are managed by the system and "
+        "Cannot drop LakeSpace built-in function. These are managed by the system and "
         "auto-registered on startup.",
     ),
 ]
@@ -123,7 +123,7 @@ BLOCKED_PATTERNS: list[tuple[str, str]] = [
 #: ``outfile : INTO OUTFILE file=string …``, so a ``SELECT`` can carry a clause
 #: that writes the result set to object storage. The lead keyword is read-only,
 #: the statement is not; the guard is the last line before a statement reaches
-#: the engine. ``INTO FILES(...)`` and the Nova ``INTO @stage`` spelling are the
+#: the engine. ``INTO FILES(...)`` and the LakeSpace ``INTO @stage`` spelling are the
 #: same class of engine-side write.
 #:
 #: These are matched separately from ``BLOCKED_PATTERNS`` because a *string
@@ -770,10 +770,10 @@ def split_sql_statements(sql: str) -> list[str]:
     Getting that wrong in the other direction would let a comment swallow a
     statement boundary the engine honours.
 
-    Two Nova bodies also hold semicolons that are not boundaries: a ``$$``
+    Two LakeSpace bodies also hold semicolons that are not boundaries: a ``$$``
     quoted body (``CREATE FUNCTION ... AS $$...$$``, a script or Python task)
     is one token to the engine's lexer, and the ``BEGIN ... END`` block of a
-    ``CREATE TASK`` is one statement to Nova's grammar. Inside such a block a
+    ``CREATE TASK`` is one statement to LakeSpace's grammar. Inside such a block a
     ``CASE`` opens an ``END`` of its own.
 
     Empty statements are filtered out.

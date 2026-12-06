@@ -356,7 +356,7 @@ class TestStageVersusVariable:
 
         It is reported as REGULAR so the statement travels the ordinary path
         untouched and the engine answers with its own syntax error naming
-        ``LIST`` — visible, not silent. Nova has no ``LIST`` implementation and
+        ``LIST`` — visible, not silent. LakeSpace has no ``LIST`` implementation and
         StarRocks has no ``LIST`` statement (measured: every form is a syntax
         error at the engine), which is stated in ``app/proxy/README.md``.
         """
@@ -587,7 +587,7 @@ class TestBareAndDirectoryStagesReachTranslation:
     def test_translation_of_a_list_statement_reaches_the_engine(self):
         """``LIST @stage1`` is translated even though the engine cannot run it.
 
-        Nova has no ``LIST`` implementation and StarRocks has no ``LIST``
+        LakeSpace has no ``LIST`` implementation and StarRocks has no ``LIST``
         statement, so this statement fails at the engine either way. What
         matters for the regression is *where* it fails: previously the reference
         was not recognised, so the user's ``LIST @stage1`` text went to the

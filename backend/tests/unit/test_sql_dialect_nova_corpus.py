@@ -8,10 +8,10 @@ The runs at that time were against an unpatched compile, so `@stage` and
 `'CREATE ML_MODEL'`.
 
 This module is the **109-A** entry point for that corpus: the same cases, run
-against the vendored grammar with the Nova `@stage` and `CREATE ML_MODEL` rules
+against the vendored grammar with the LakeSpace `@stage` and `CREATE ML_MODEL` rules
 in `StarRocks.g4`, plus the assertions the issue fixes:
 
-* the Nova surfaces now parse (no production caller switches in this slice),
+* the LakeSpace surfaces now parse (no production caller switches in this slice),
 * the engine surfaces that parsed before still parse,
 * the malformed cases still fail, and every failure carries a real ``line:col``
   rather than a bare "parse failed",
@@ -86,7 +86,7 @@ ENGINE_CASES: tuple[str, ...] = (
     "SELECT * FROM FILES('path'='s3://b/f.csv','format'='csv')",
 )
 
-#: The three Nova dialect cases the audit recorded as ``OK`` before any patch:
+#: The three LakeSpace dialect cases the audit recorded as ``OK`` before any patch:
 #: `X(...)` is already a function-call expression, so these need no grammar work.
 LAKESPACE_AI_CASES: tuple[str, ...] = (
     "SELECT AI_COMPLETE('hi') FROM t",
@@ -94,7 +94,7 @@ LAKESPACE_AI_CASES: tuple[str, ...] = (
     "SELECT ML_PREDICT('m') FROM t",
 )
 
-#: The two Nova surfaces this slice adds: `@stage` and `CREATE ML_MODEL`. The
+#: The two LakeSpace surfaces this slice adds: `@stage` and `CREATE ML_MODEL`. The
 #: audit recorded these as ``ERR`` with positions `1:14` and `1:7`; 109-A makes
 #: them parse.
 LAKESPACE_GRAMMAR_CASES: tuple[str, ...] = (

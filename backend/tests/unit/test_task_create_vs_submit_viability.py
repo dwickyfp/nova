@@ -54,7 +54,7 @@ def _row_from_create_task(sql: str, *, task_id: str) -> dict:
 
 
 def _row_from_submit_task(name: str, body: str, *, task_id: str) -> dict:
-    """The legacy `SUBMIT TASK` task row: same columns, no Nova clauses."""
+    """The legacy `SUBMIT TASK` task row: same columns, no LakeSpace clauses."""
     return {
         "id": task_id,
         "name": name,

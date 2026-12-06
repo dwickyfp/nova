@@ -1,6 +1,6 @@
 """Query execution against StarRocks — user-scoped and system-scoped.
 
-``executed_sql`` is the one field that carries the statement Nova actually ran —
+``executed_sql`` is the one field that carries the statement LakeSpace actually ran —
 post ``@stage`` → ``FILES()`` translation, with real storage credentials
 injected because the engine needs them. Every such statement leaves the process
 twice (API JSON body, ``NOVA_SYSTEM.AUDIT_LOG``) and both destinations are on
@@ -181,7 +181,7 @@ class QueryResult:
       object reaches the caller;
     - ``execute_statements`` — the statement that raised becomes
       ``error=str(exc)``;
-    - ``translate_stage_query`` — the statement Nova refused to run becomes
+    - ``translate_stage_query`` — the statement LakeSpace refused to run becomes
       ``error=str(exc)``.
 
     ``warnings`` stays an informational channel for *non-fatal* notices and

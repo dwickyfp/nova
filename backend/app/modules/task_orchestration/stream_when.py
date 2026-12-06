@@ -2,7 +2,7 @@
 
 ``WHEN SYSTEM$STREAM_HAS_DATA('db.s')`` is not engine SQL: the engine has no
 streams. A ``WHEN`` that calls the function is compiled at ``CREATE TASK`` into
-a tree of ``and`` / ``or`` / ``not`` over ``has_data(stream)`` leaves, and Nova
+a tree of ``and`` / ``or`` / ``not`` over ``has_data(stream)`` leaves, and LakeSpace
 evaluates it (``evaluate``) instead of sending ``SELECT (<when>)`` to the
 engine. Only that boolean subset is accepted with stream calls; mixing them
 with other SQL (``… AND x > 1``) is refused at ``CREATE TASK``, not at run time.
@@ -33,7 +33,7 @@ _WRAPPERS = frozenset({
 
 
 class WhenError(ValueError):
-    """A stream ``WHEN`` that Nova cannot evaluate; the message is user-facing."""
+    """A stream ``WHEN`` that LakeSpace cannot evaluate; the message is user-facing."""
 
 
 def mentions_streams(expression: Any) -> bool:
