@@ -1,5 +1,9 @@
 import { lazy, Suspense } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { MessageSquare } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { useAssistant } from '@/features/assistant/assistant-provider'
+import type { QueryTab } from './tabs'
 import {
   LakePage,
   PAGE_TABS_LIST,
@@ -8,6 +12,7 @@ import {
 } from '../components/lake-kit'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '@/lib/api-client'
+import { autopilot } from '../autopilot/api'
 
 const MonitoringActiveQueries = lazy(() =>
   import('../active-queries').then((m) => ({ default: m.MonitoringActiveQueries })),
@@ -22,8 +27,7 @@ const QueryAutopilot = lazy(() =>
   import('../autopilot').then((m) => ({ default: m.QueryAutopilot })),
 )
 
-export const QUERY_TABS = ['running', 'history', 'cost', 'autopilot'] as const
-export type QueryTab = (typeof QUERY_TABS)[number]
+export { QUERY_TABS, type QueryTab } from './tabs'
 
 const TABS: { value: QueryTab; label: string }[] = [
   { value: 'running', label: 'Running now' },
@@ -48,13 +52,25 @@ export function MonitoringQueries({
   onTabChange: (tab: QueryTab) => void
   onTableClear?: () => void
 }) {
-  // Shares the Running now view's cache, so the count fetches only while that tab is open.
+  // The tab counts (frame 51): queries running now and proposed improvements.
+  // Running shares the Running now view's cache.
   const running = useQuery({
     queryKey: ['monitoring', 'active-queries'],
     queryFn: () => api.get<unknown[]>('/monitoring/queries/active'),
-    enabled: tab === 'running',
+    staleTime: 30_000,
   })
-  const runningCount = Array.isArray(running.data) ? running.data.length : null
+  const advice = useQuery({
+    queryKey: ['monitoring', 'queries-tab', 'autopilot-overview'],
+    queryFn: ({ signal }) => autopilot.overview(signal),
+    staleTime: 30_000,
+    retry: false,
+  })
+  // The open tab registers its own Astro context, so the header opens Astro on it.
+  const { setOpen } = useAssistant()
+  const counts: Partial<Record<QueryTab, number>> = {
+    running: Array.isArray(running.data) ? running.data.length : undefined,
+    autopilot: advice.data?.counts.opportunities,
+  }
   return (
     <Tabs
       value={tab}
@@ -64,13 +80,19 @@ export function MonitoringQueries({
       <LakePage
         title='Queries'
         description='Running queries, history, cost and Autopilot advice.'
+        actions={
+          <Button variant='outline' size='sm' onClick={() => setOpen(true)}>
+            <MessageSquare />
+            Ask Astro
+          </Button>
+        }
         tabs={
           <TabsList className={PAGE_TABS_LIST}>
             {TABS.map((item) => (
               <TabsTrigger key={item.value} value={item.value}>
                 {item.label}
-                {item.value === 'running' && runningCount !== null ? (
-                  <TabCount>{runningCount}</TabCount>
+                {typeof counts[item.value] === 'number' ? (
+                  <TabCount>{counts[item.value]}</TabCount>
                 ) : null}
               </TabsTrigger>
             ))}

@@ -27,10 +27,13 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
+import { PhoneLargeTitle, phoneTapIconClass, useOwnPhoneHeader } from "@/components/layout/phone-header";
+import { Search } from "@/components/search";
 import { useAssistant } from "@/features/assistant/assistant-provider";
 import { useDashboards } from "@/features/native-dataviz/dashboard/hooks";
 import {
   RECENT_WORK_LIMIT,
+  buildRecentAgentItems,
   buildRecentWorkItems,
   greeting,
   type QueryHistoryResponse,
@@ -46,29 +49,45 @@ import { PinnedCard } from "./home-pins";
 import { AstroSuggestionsCard } from "./home-suggestions";
 import { usePinnables } from "./home-pinnables";
 import { QueryVolumeCard } from "./query-volume";
-import { QueryRunsTable, RecentWorkTable } from "./recent-work";
+import { QueryRunsTable, RecentWorkList, RecentWorkTable } from "./recent-work";
+import { useIsMobile, useMediaQuery } from "@/hooks/use-mobile";
+import { TasksTodayCard } from "./home-tasks-today";
+import { agentsApi } from "@/features/agents/api";
 
-type RecentTab = "all" | "query" | "notebook" | "dashboard";
+type RecentTab = "all" | "query" | "notebook" | "dashboard" | "agent";
 const recentTabs: { value: RecentTab; label: string }[] = [
   { value: "all", label: "All" },
   { value: "query", label: "Queries" },
   { value: "notebook", label: "Notebooks" },
   { value: "dashboard", label: "Dashboards" },
 ];
+/** P1b: the phone strip scrolls on to a fifth tab, the agents you can open. */
+const phoneRecentTabs: { value: RecentTab; label: string }[] = [...recentTabs, { value: "agent", label: "Agents" }];
+/** P1b: the phone card shows the latest four; View all opens the rest. */
+const PHONE_RECENT_ROWS = 4;
 
 const emptyText: Record<RecentTab, string> = {
   all: "Files you open, queries you save and dashboards show here.",
   query: "You have not run a query yet.",
   notebook: "You have no notebooks yet.",
   dashboard: "No dashboards for your role yet.",
+  agent: "No agents you can open yet.",
 };
 
 /** Sections in the wide left column; the rest sit in the 360 px right column. */
 const MAIN_SECTIONS: SectionId[] = ["query_volume", "recent_work"];
 
+/** RULES §5b Medium: the tablet Home (frame T1) adds Tasks today. */
+const MEDIUM_QUERY = "(min-width: 640px) and (max-width: 1023px)";
+
 export function Dashboard() {
   const navigate = useNavigate();
   const username = useAuthStore((state) => state.auth.user?.username);
+  const activeRole = useAuthStore((state) => state.auth.user?.activeRole);
+  // P1: the phone draws the large "Home" title in place of the shell top bar.
+  useOwnPhoneHeader();
+  const phone = useIsMobile();
+  const tablet = useMediaQuery(MEDIUM_QUERY);
   // One clock per visit, so every figure on the page uses the same windows.
   const [now] = useState(() => new Date());
   const [tab, setTab] = useState<RecentTab>("all");
@@ -95,6 +114,13 @@ export function Dashboard() {
   });
 
   const dashboards = useDashboards();
+  // Studio's own agent list, so the tab shows exactly the agents Studio opens.
+  const agentsQuery = useQuery({
+    queryKey: ["studio", "agents", "list"],
+    queryFn: () => agentsApi.listStudio(),
+    enabled: phone && tab === "agent",
+  });
+  const recentAgents = useMemo(() => buildRecentAgentItems(agentsQuery.data?.agents ?? []), [agentsQuery.data]);
   const pinnables = usePinnables(workspaceQuery.data);
 
   const recentWork = useMemo(
@@ -113,6 +139,10 @@ export function Dashboard() {
   );
 
   const openRecentWork = (item: RecentWorkItem) => {
+    if (item.agent) {
+      void navigate({ to: "/studio", search: { agent: item.agent } });
+      return;
+    }
     if (item.dashboard) {
       void navigate({
         to: "/studio",
@@ -140,17 +170,62 @@ export function Dashboard() {
   const side = layout.order.filter((id) => id !== "metrics" && !MAIN_SECTIONS.includes(id) && shown(id));
   const rows = Array.from({ length: Math.max(main.length, side.length) }, (_, index) => [main[index], side[index]]);
 
-  const recentWorkSection = (
+  const recentWorkSection = phone ? (
+    // P1b: a card with a link to every file and a touch list of recent work.
     <section
       ref={recentRef}
       aria-labelledby="recent-work-title"
-      className="flex min-w-0 flex-1 scroll-mt-4 flex-col gap-2.5"
+      className="flex min-w-0 flex-1 scroll-mt-14 flex-col rounded-xl border border-border bg-surface px-3.5 pb-3.5"
+    >
+      <div className="flex min-h-11 items-center gap-2">
+        <h2 id="recent-work-title" className="me-auto type-body-medium text-foreground">
+          Recent work
+        </h2>
+        <Link to="/workspaces" className="type-caption-medium text-lake hover:underline">
+          View all
+        </Link>
+      </div>
+      <Tabs value={tab} onValueChange={(value) => setTab(value as RecentTab)} className="mt-1.75">
+        <TabsList aria-label="Recent work type" className="h-11 w-full justify-start gap-px overflow-x-auto border-b border-divider no-scrollbar [&>[data-slot=tabs-indicator]]:bg-lake">
+          {phoneRecentTabs.map((item) => (
+            <TabsTrigger key={item.value} value={item.value} className="px-3 group-data-[variant=underline]/tabs:h-11">
+              {item.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+      {tab === "query" ? (
+        <QueryRunsTable runs={runsQuery.data?.items ?? []} loading={runsQuery.isLoading} hasError={runsQuery.isError} onSelect={openRun} />
+      ) : tab === "agent" ? (
+        <RecentWorkList
+          items={recentAgents.slice(0, PHONE_RECENT_ROWS)}
+          loading={agentsQuery.isLoading}
+          hasError={agentsQuery.isError}
+          emptyText={emptyText.agent}
+          onSelect={openRecentWork}
+        />
+      ) : (
+        <RecentWorkList
+          items={recentWork.filter((item) => tab === "all" || item.type === tab).slice(0, PHONE_RECENT_ROWS)}
+          loading={workspaceQuery.isLoading || queryHistoryQuery.isLoading || (tab === "dashboard" && dashboards.pending)}
+          hasError={workspaceQuery.isError || queryHistoryQuery.isError || (tab === "dashboard" && dashboards.error)}
+          emptyText={emptyText[tab]}
+          onSelect={openRecentWork}
+        />
+      )}
+    </section>
+  ) : (
+    <section
+      ref={recentRef}
+      aria-labelledby="recent-work-title"
+      // T1: on a tablet, Recent work is a card of the latest four, without type tabs.
+      className="flex min-w-0 flex-1 scroll-mt-4 flex-col gap-2.5 sm:max-lg:gap-1 sm:max-lg:rounded-xl sm:max-lg:border sm:max-lg:border-border sm:max-lg:bg-surface sm:max-lg:px-4 sm:max-lg:pt-3.5 sm:max-lg:pb-2 sm:max-lg:[&>div:last-child]:rounded-none sm:max-lg:[&>div:last-child]:border-0"
     >
       <div className="flex min-h-7 flex-wrap items-center gap-2">
         <h2 id="recent-work-title" className="me-auto type-title-section text-foreground">
           Recent work
         </h2>
-        <Tabs value={tab} onValueChange={(value) => setTab(value as RecentTab)}>
+        <Tabs value={tab} onValueChange={(value) => setTab(value as RecentTab)} className="sm:max-lg:hidden">
           <TabsList indicatorVariant="pill" aria-label="Recent work type">
             {recentTabs.map((item) => (
               <TabsTrigger key={item.value} value={item.value}>
@@ -164,7 +239,7 @@ export function Dashboard() {
         <QueryRunsTable runs={runsQuery.data?.items ?? []} loading={runsQuery.isLoading} hasError={runsQuery.isError} onSelect={openRun} />
       ) : (
         <RecentWorkTable
-          items={recentWork.filter((item) => tab === "all" || item.type === tab)}
+          items={recentWork.filter((item) => tab === "all" || item.type === tab).slice(0, tablet ? 4 : undefined)}
           loading={workspaceQuery.isLoading || queryHistoryQuery.isLoading || (tab === "dashboard" && dashboards.pending)}
           hasError={workspaceQuery.isError || queryHistoryQuery.isError || (tab === "dashboard" && dashboards.error)}
           emptyText={emptyText[tab]}
@@ -193,9 +268,11 @@ export function Dashboard() {
 
   const name = username ? username.charAt(0).toUpperCase() + username.slice(1) : "";
 
+  const phoneGreeting = [name ? `${greeting(now)}, ${name}` : greeting(now), activeRole].filter(Boolean).join(" · ");
+
   return (
     <>
-      <Header>
+      <Header className="max-sm:hidden">
         <PageHeader
           className="flex-1"
           title={name ? `${greeting(now)}, ${name}` : greeting(now)}
@@ -210,7 +287,16 @@ export function Dashboard() {
         />
       </Header>
 
-      <Main fluid className="flex flex-col gap-4">
+      <Main fluid className="flex flex-col gap-4 max-sm:pt-3! max-sm:type-compact">
+        <PhoneLargeTitle
+          title="Home"
+          subtitle={phoneGreeting}
+          actions={
+            <>
+              <Search aria-label="Search" className={`${phoneTapIconClass} h-11 w-11 gap-0 rounded-[10px] border-transparent bg-transparent ps-0 pe-0 [&>kbd]:hidden [&>span]:sr-only [&_svg]:text-ink-secondary`} />
+            </>
+          }
+        />
         {shown("metrics") ? (
           <HomeMetrics
             period={layout.period}
@@ -228,6 +314,15 @@ export function Dashboard() {
             {render(right)}
           </div>
         ))}
+
+        {tablet ? (
+          // T1: Tasks today sits under the left column. The frame's Freshness
+          // card beside it is not built: no expected write cadence per table.
+          <div className="flex items-start gap-3">
+            <TasksTodayCard now={now} />
+            <div aria-hidden="true" className="w-[296px] shrink-0" />
+          </div>
+        ) : null}
       </Main>
     </>
   );
@@ -258,7 +353,8 @@ function NewMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button>
+        {/* T1: 44 px touch buttons on a tablet. */}
+        <Button className="sm:max-lg:h-11 sm:max-lg:rounded-[10px] sm:max-lg:px-4 sm:max-lg:text-[14px] sm:max-lg:[&_svg]:size-[18px]">
           <Plus />
           New query
         </Button>

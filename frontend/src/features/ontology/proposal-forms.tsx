@@ -145,6 +145,11 @@ function ConceptForm({ concept, onOpenChange, onProposed }: ConceptDialogProps) 
     time_semantics: concept?.time_semantics ?? null,
     exclusions: concept?.exclusions ?? [],
     classification: concept?.classification ?? 'INTERNAL',
+    // Fields this form does not show are kept as they are.
+    stands_for: concept?.stands_for ?? null,
+    headline_label: concept?.headline_label ?? null,
+    icon: concept?.icon ?? null,
+    summary: concept?.summary ?? null,
   }))
   const [aliases, setAliases] = useState((concept?.aliases ?? []).join(', '))
   const [exclusions, setExclusions] = useState((concept?.exclusions ?? []).join('\n'))
@@ -175,6 +180,7 @@ function ConceptForm({ concept, onOpenChange, onProposed }: ConceptDialogProps) 
       unit: body.unit?.trim() || null,
       grain: body.grain?.trim() || null,
       time_semantics: body.time_semantics?.trim() || null,
+      summary: body.summary?.trim() || null,
     }
     const changes: Change[] = concept
       ? [
@@ -290,6 +296,16 @@ function ConceptForm({ concept, onOpenChange, onProposed }: ConceptDialogProps) 
               rows={4}
               value={body.definition}
               onChange={(event) => set('definition', event.target.value)}
+            />
+          </Field>
+        </div>
+        <div className='sm:col-span-2'>
+          <Field id='concept-summary' label='Card line' hint='Optional. A shorter line the graph shows on the card; the definition stays in full.'>
+            <Input
+              id='concept-summary'
+              maxLength={120}
+              value={body.summary ?? ''}
+              onChange={(event) => set('summary', event.target.value)}
             />
           </Field>
         </div>

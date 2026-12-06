@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { MonitoringQueries, QUERY_TABS } from '@/features/monitoring/queries'
+import { MonitoringQueries } from '@/features/monitoring/queries'
+import { QUERY_TABS } from '@/features/monitoring/queries/tabs'
 
 const searchSchema = z.object({
   tab: z.enum(QUERY_TABS).optional(),

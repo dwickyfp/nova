@@ -25,6 +25,7 @@ import {
 } from "@/features/workspaces/neva-feedback";
 import type { NevaEventInput } from "./app-context";
 import type { TurnContext } from "./stream-client";
+import { AstroResultGrid } from "./astro-result-grid";
 
 export type CodeCardStatus = "idle" | "running" | "success" | "error";
 let codeCardSequence = 0;
@@ -183,7 +184,7 @@ export function CodeCard({
         setDetail(
           results.length > 1
             ? `${results.length} statements completed. ${summarize(results[results.length - 1])}`
-            : summarize(first),
+            : summarize(first, true),
         );
         setTable(results.find((result) => result.columns?.length > 0) ?? null);
       } catch (error) {
@@ -233,7 +234,7 @@ export function CodeCard({
     // the run status, Copy and Run; numbered code; then the result or error.
     <div
       data-slot="code-card"
-      className="my-2 min-w-0 overflow-hidden rounded-lg border border-border bg-surface"
+      className="my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-surface first:mt-0 last:mb-0"
     >
       <div className="flex h-8 items-center gap-1.5 border-b border-border bg-subtle ps-2.5 pe-1.5">
         <span className="truncate type-caption-medium text-ink-secondary">
@@ -284,7 +285,7 @@ export function CodeCard({
       <div className="flex overflow-x-auto py-2">
         <div
           aria-hidden="true"
-          className="sticky start-0 w-[37px] shrink-0 bg-surface text-end font-mono text-[11px] leading-[18px] text-muted-foreground tabular-nums select-none"
+          className="sticky start-0 w-9 shrink-0 bg-surface text-end font-mono text-[11px] leading-[18px] text-disabled tabular-nums select-none"
         >
           {lines.map((_, index) => (
             <div key={index}>{index + 1}</div>
@@ -328,52 +329,24 @@ export function CodeCard({
       ) : detail ? (
         <p
           role="status"
-          className="flex h-[26px] items-center border-t border-border px-2.5 type-caption text-muted-foreground"
+          className="flex h-[27px] items-center border-t border-border px-2.5 type-caption text-muted-foreground"
         >
           {detail}
         </p>
       ) : null}
       {table ? (
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-start type-body tabular-nums">
-            <thead>
-              <tr>
-                {table.columns.slice(0, 12).map((column, index) => (
-                  <th
-                    key={index}
-                    className="h-[26px] border-b border-border bg-subtle px-2.5 text-start type-caption font-normal whitespace-nowrap text-muted-foreground"
-                  >
-                    {column}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {table.rows.slice(0, 20).map((row, index) => (
-                <tr key={index}>
-                  {row.slice(0, 12).map((value, column) => (
-                    <td
-                      key={column}
-                      className="h-[26px] border-b border-divider px-2.5 whitespace-nowrap text-foreground last:border-b-0"
-                    >
-                      {value === null ? "NULL" : String(value)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {table.rows.length > 20 || table.columns.length > 12 ? (
-            <p className="border-t border-border px-2.5 py-1.5 type-caption text-muted-foreground">
-              Preview limited to 20 rows and 12 columns.
-            </p>
-          ) : null}
-        </div>
+        // A4: the first rows inline (26 px), the rest stay in the editor's results.
+        <AstroResultGrid
+          columns={table.columns.slice(0, 12)}
+          rows={table.rows.slice(0, INLINE_ROWS).map((row) => row.slice(0, 12))}
+          rowHeight={26}
+          label="Result"
+        />
       ) : null}
       {/* A5b: a rose tile, the statement in a code box, who it runs as, and
           Cancel (Ghost) before the Danger action. */}
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent className="sm:max-w-[480px]">
+        <DialogContent className="sm:top-[max(1rem,calc(50vh-230px))] sm:translate-y-0 sm:max-w-[480px]">
           <DialogHeader className="flex-row items-center gap-2.5">
             <span
               aria-hidden="true"
@@ -408,7 +381,7 @@ export function CodeCard({
             <div className="flex max-h-48 overflow-auto rounded-xl border border-border bg-subtle py-2">
               <div
                 aria-hidden="true"
-                className="sticky start-0 w-[37px] shrink-0 bg-subtle text-end font-mono text-[11px] leading-[18px] text-muted-foreground tabular-nums select-none"
+                className="sticky start-0 w-9 shrink-0 bg-subtle text-end font-mono text-[11px] leading-[18px] text-disabled tabular-nums select-none"
               >
                 {lines.map((_, index) => (
                   <div key={index}>{index + 1}</div>
@@ -430,7 +403,9 @@ export function CodeCard({
               <p className="flex items-center gap-1.5 type-caption text-ink-secondary">
                 <UserCog aria-hidden="true" className="size-[13px] text-muted-foreground" />
                 Runs as {runContext?.role ?? "your active role"}
-                {runContext?.database ? ` on ${runContext.database}` : ""}
+                {runContext?.database
+                  ? ` on ${[runContext.database, runContext.schema].filter(Boolean).join(".")}`
+                  : ""}
               </p>
             ) : null}
             {needsPassword ? (
@@ -481,11 +456,15 @@ function StatusText({ status }: { status: CodeCardStatus }) {
   );
 }
 
-function summarize(result: QueryResponse): string {
+/** A4 shows two rows inline; "first 2 shown" says the rest are in the editor's results. */
+const INLINE_ROWS = 2;
+
+function summarize(result: QueryResponse, inline = false): string {
   const parts: string[] = [];
   if (result.row_count)
     parts.push(`${result.row_count} row${result.row_count === 1 ? "" : "s"}`);
   if (result.affected_rows) parts.push(`${result.affected_rows} affected`);
   parts.push(`${Math.round(result.elapsed_ms)} ms`);
+  if (inline && (result.rows?.length ?? 0) > INLINE_ROWS) parts.push(`first ${INLINE_ROWS} shown`);
   return parts.join(" · ");
 }

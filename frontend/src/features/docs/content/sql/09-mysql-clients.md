@@ -17,14 +17,14 @@ LakeSpace's own statements all work the same.
 ## Before you start
 
 - A LakeSpace username and password.
-- The host and port. Open your account menu (bottom left), click
-  **Information**, and open the **Connection** tab. It shows **Host**,
+- The host and port. Press ⌘K (Ctrl K on Windows and Linux), choose
+  **Connection details**, and open the **Connection** tab. It shows **Host**,
   **Port**, and **Username**, and whether **SQL connection** is **Enabled**.
   The **SQL commands** tab has a ready-made command to copy.
 
 ## Steps
 
-1. Open **Information** > **SQL commands** and copy the
+1. Open **Connection details** > **SQL commands** and copy the
    **Connect from your terminal** command. It looks like this:
 
    ```text

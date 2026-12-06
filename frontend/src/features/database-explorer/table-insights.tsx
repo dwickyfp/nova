@@ -99,7 +99,7 @@ function clock(value: string): string {
 }
 
 /** The newest of several timestamps, ignoring missing ones. */
-function latest(values: readonly (string | null | undefined)[]): string | undefined {
+export function latest(values: readonly (string | null | undefined)[]): string | undefined {
   let best: string | undefined
   for (const value of values) {
     if (value && (!best || new Date(value).getTime() > new Date(best).getTime())) best = value
@@ -115,7 +115,7 @@ export function InsightCard({
   children,
 }: {
   title: string
-  link?: { label: string; onClick?: () => void; to?: string; search?: Record<string, string> }
+  link?: { label: string; onClick?: () => void; to?: string; search?: Record<string, string>; params?: Record<string, string> }
   className?: string
   children: React.ReactNode
 }) {
@@ -130,7 +130,7 @@ export function InsightCard({
       <div className='flex min-h-5 items-center gap-1.5'>
         <h3 className='me-auto type-title-section text-foreground'>{title}</h3>
         {link?.to ? (
-          <Link to={link.to} search={link.search} className={linkClass}>
+          <Link to={link.to} search={link.search} params={link.params} className={linkClass}>
             {link.label}
             {chevron}
           </Link>
@@ -388,20 +388,20 @@ export function Figure({ label, value, note, tone }: { label: string; value: str
 
 const lineageIcons: Record<string, LucideIcon> = { PIPE: HardDrive, SEMANTIC_VIEW: Layers, MATERIALIZED_VIEW: Table2, VIEW: Eye }
 
-function LineageIcon({ node }: { node: LineageNode }) {
+export function LineageIcon({ node }: { node: LineageNode }) {
   const Icon = lineageIcons[node.statement_kind] ?? Table
   return <Icon aria-hidden='true' className='size-[13px] shrink-0 text-muted-foreground' />
 }
 
 /** Three neighbours for the card: the first source, then what it feeds, topped up from either side. */
-function lineageSample(upstream: LineageNode[], downstream: LineageNode[]): LineageNode[] {
+export function lineageSample(upstream: LineageNode[], downstream: LineageNode[]): LineageNode[] {
   const picked = [...upstream.slice(0, 1), ...downstream.slice(0, 2)]
   const rest = [...upstream.slice(1), ...downstream.slice(2)]
   return [...picked, ...rest].slice(0, 3)
 }
 
 /** How a lineage neighbour is linked, in sentence case: "Insert", "Materialized view". */
-function statementLabel(node: LineageNode): string {
+export function statementLabel(node: LineageNode): string {
   if (node.status === 'dropped') return 'Dropped'
   const words = (node.statement_kind || 'query').replace(/_/g, ' ').toLowerCase()
   return words.charAt(0).toUpperCase() + words.slice(1)
@@ -546,15 +546,28 @@ function PrivilegeChip({ children }: { children: React.ReactNode }) {
 }
 
 /** Frame 04d: role grants and Data Access rules that touch this table. */
-export function AccessTab({ detail }: { detail: RelationRef }) {
-  const access = useTableAccess(detail.database, detail.name)
+export function AccessTab({
+  detail,
+  access: given,
+  noun = 'table',
+  rules: showRules = true,
+}: {
+  detail: RelationRef
+  /** Another object's access (a function's); the table's own when absent. */
+  access?: { data?: TableAccessResponse; isLoading: boolean; isError?: boolean }
+  noun?: string
+  /** Masks and row filters apply to relations only; a catalog shows its grants. */
+  rules?: boolean
+}) {
+  const own = useTableAccess(detail.database, detail.name, !given)
+  const access = given ?? own
   const data = access.data
 
   return (
     <ObjectBody tab>
       <div className='flex flex-wrap items-center gap-2'>
         <div className='me-auto flex flex-col gap-0.5'>
-          <h2 className='type-title-section text-foreground'>Who can use this table</h2>
+          <h2 className='type-title-section text-foreground'>{`Who can use this ${noun}`}</h2>
           <p className='type-caption text-muted-foreground'>
             {data?.scope === 'own'
               ? 'What applies to your active role. Security admins see every role.'
@@ -613,13 +626,15 @@ export function AccessTab({ detail }: { detail: RelationRef }) {
                 ) : (
                   <TableRow className='hover:bg-transparent'>
                     <TableCell colSpan={5} className='h-[34px] text-muted-foreground'>
-                      No role you can see has a grant on this table.
+                      {`No role you can see has a grant on this ${noun}.`}
                     </TableCell>
                   </TableRow>
                 )}
               </TableBody>
             </DataTable>
           </div>
+          {showRules ? (
+          <>
           <div className='flex items-center gap-2'>
             <h2 className='type-title-section text-foreground'>Rules on this table</h2>
             <span className='inline-flex h-[18px] items-center rounded-sm bg-muted px-1.5 type-caption text-ink-secondary tabular-nums'>
@@ -672,6 +687,8 @@ export function AccessTab({ detail }: { detail: RelationRef }) {
               </TableBody>
             </DataTable>
           </div>
+          </>
+          ) : null}
         </>
       )}
     </ObjectBody>

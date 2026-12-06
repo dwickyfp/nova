@@ -21,6 +21,7 @@ import { Segmented } from "@/features/native-dataviz/lake-kit";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuthStore } from "@/stores/auth-store";
+import { PhonePushedBar, openPhoneMore, tapIconClass } from "../studio-phone-shell";
 import { artifactKeys, studioArtifactsApi, type ArtifactListItem } from "./api";
 import { ARTIFACT_KINDS, type ArtifactContent, type ArtifactKind } from "./editor-contract";
 import { artifactEditor } from "./editor-registry";
@@ -169,6 +170,9 @@ const ACCENT: Record<Tone, string> = {
   rose: "bg-tile-rose",
 };
 
+/** The phone frames (M17) draw sheets green and docs lake, as `KindTile` does under lg. */
+const PHONE_ACCENT: Partial<Record<ArtifactKind, string>> = { sheet: "bg-tile-green", doc: "bg-tile-lake" };
+
 /** M17: on a phone an artifact is a card with a small line preview and one row of text. */
 function PhoneArtifactCard({ item, onOpen }: { item: ArtifactListItem; onOpen: () => void }) {
   const look = KIND_LOOK[item.kind];
@@ -179,7 +183,7 @@ function PhoneArtifactCard({ item, onOpen }: { item: ArtifactListItem; onOpen: (
         <span className="w-[220px] max-w-full bg-border" />
         <span className="w-[300px] max-w-full bg-border" />
         <span className="w-[180px] max-w-full bg-border" />
-        <span className={cn("w-20", ACCENT[look.tone])} />
+        <span className={cn("w-20", PHONE_ACCENT[item.kind] ?? ACCENT[look.tone])} />
       </div>
       <div className="pointer-events-none flex items-center gap-2.5 py-1.5 ps-3 pe-1">
         <KindTile kind={item.kind} size={28} />
@@ -226,22 +230,19 @@ export function ArtifactsHome({ onOpen }: { onOpen: (artifactId: string) => void
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       {/* M17: the phone app bar. */}
+      {/* M17: a page pushed from More, so its bar leads with the way back. */}
       {phone ? (
-      <div className="flex h-[52px] shrink-0 items-center gap-1 border-b border-divider ps-4 pe-2">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <h1 className="truncate text-base leading-[22px] font-medium">Artifacts</h1>
-          <p className="truncate text-xs leading-4 text-muted-foreground tabular-nums">{all.length === 1 ? "1 artifact" : `${all.length} artifacts`}</p>
-        </div>
-        <button
-          type="button"
-          aria-label="Search artifacts"
-          aria-pressed={searching}
-          onClick={() => setSearching((value) => !value)}
-          className="inline-flex size-11 items-center justify-center rounded-[10px] text-ink-secondary outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-5"
-        >
-          <Search aria-hidden="true" />
-        </button>
-      </div>
+        <PhonePushedBar
+          title="Artifacts"
+          subtitle={all.length === 1 ? "1 artifact" : `${all.length} artifacts`}
+          onBack={openPhoneMore}
+          backLabel="More"
+          actions={
+            <button type="button" aria-label="Search artifacts" aria-pressed={searching} onClick={() => setSearching((value) => !value)} className={tapIconClass}>
+              <Search aria-hidden="true" />
+            </button>
+          }
+        />
       ) : null}
     <div className="flex flex-col gap-3.5 px-6 pt-[18px] pb-6 max-sm:gap-3 max-sm:px-4 max-sm:pt-3 max-sm:pb-4">
       {phone ? null : (
@@ -353,7 +354,7 @@ export function ArtifactsHome({ onOpen }: { onOpen: (artifactId: string) => void
             ))}
           </div>
         ) : (
-          <div className="flex flex-wrap gap-3.5" role="list" aria-label="Artifacts">
+          <div className="flex flex-wrap gap-x-3.5 gap-y-2.5" role="list" aria-label="Artifacts">
             {shown.map((item) => (
               <div role="listitem" key={item.artifact_id}>
                 <ArtifactCard item={item} me={me} onOpen={() => onOpen(item.artifact_id)} />

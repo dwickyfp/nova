@@ -9,6 +9,7 @@ import { Composer } from "./studio-composer";
 import { capabilitiesApi } from "./capabilities-api";
 import { myFilesApi, type MyFile } from "./files/api";
 import { mentionQuery, slashQuery } from "./composer-menus";
+import { AttachmentRefused, checkAttachment, readingMeta, type FileInProgress } from "./studio-attachments";
 import { matchCommands, researchQuestion, type StudioCommand } from "./studio-commands";
 
 const skill = (name: string, source: "mine" | "shared" | "builtin", enabled = true) => ({
@@ -44,7 +45,13 @@ function Harness({
   onKeyDown = () => {},
   onAttachMyFiles,
   onOpenMemory,
+  filesInProgress,
+  onRetryFile,
+  onDismissFile,
 }: {
+  filesInProgress?: FileInProgress[];
+  onRetryFile?: (id: string) => void;
+  onDismissFile?: (id: string) => void;
   onKeyDown?: (e: React.KeyboardEvent) => void;
   onAttachMyFiles?: (files: MyFile[]) => void;
   onOpenMemory?: () => void;
@@ -69,6 +76,9 @@ function Harness({
         onAddFiles={() => {}}
         onAttachMyFiles={onAttachMyFiles}
         onRemoveAttachment={() => {}}
+        filesInProgress={filesInProgress}
+        onRetryFile={onRetryFile}
+        onDismissFile={onDismissFile}
         onOpenMemory={onOpenMemory}
         streaming={false}
         disabled={false}
@@ -237,6 +247,8 @@ describe("the / skills menu", () => {
 describe("the @ mention menu", () => {
   it("offers semantic views and files, never tables, and attaches a picked file", async () => {
     const onAttachMyFiles = vi.fn();
+    // The desktop menu (L2); phones open the Mention sheet (M4).
+    await page.viewport(1280, 900);
     await mount({ onAttachMyFiles });
     await userEvent.fill(box(), "Break this down using @");
     const listbox = page.getByRole("listbox", { name: "Semantic views and files" });
@@ -265,10 +277,47 @@ describe("the @ mention menu", () => {
   });
 });
 
+describe("on a phone", () => {
+  it("opens the Mention sheet from @ and keeps its search in step with the message (M4)", async () => {
+    const onAttachMyFiles = vi.fn();
+    await page.viewport(390, 764);
+    await mount({ onAttachMyFiles });
+    await userEvent.fill(box(), "Break this down using @fin");
+    const sheet = page.getByRole("dialog", { name: "Mention" });
+    await expect.element(sheet).toBeVisible();
+    const search = sheet.getByRole("searchbox", { name: "Search mentions" });
+    await expect.element(search).toHaveValue("fin");
+    await expect.element(sheet.getByRole("button", { name: /^finance_semantic\.margin_by_category/ })).toHaveTextContent("Metric");
+    await userEvent.fill(search, "fina");
+    // The message sits behind the modal sheet, so it is read directly.
+    const message = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Astro"]')?.value;
+    await expect.poll(message).toBe("Break this down using @fina");
+    await sheet.getByRole("button", { name: /^finance_semantic Semantic view/ }).click();
+    await expect.element(box()).toHaveValue("Break this down using @finance_semantic ");
+    await expect.element(sheet).not.toBeInTheDocument();
+  });
+
+  it("opens Add to this chat from Attach (M3)", async () => {
+    const onAttachMyFiles = vi.fn();
+    await page.viewport(390, 764);
+    await mount({ onAttachMyFiles });
+    await page.getByRole("button", { name: "Attach" }).click();
+    const sheet = page.getByRole("dialog", { name: "Add to this chat" });
+    await expect.element(sheet.getByRole("button", { name: /^Upload from device/ })).toBeVisible();
+    await expect.element(sheet.getByRole("button", { name: /^Take a photo/ })).toBeVisible();
+    await expect.element(sheet.getByText("Files stay in this chat. They are not added to your data.")).toBeVisible();
+    await sheet.getByRole("button", { name: /^From My files/ }).click();
+    await expect.element(sheet).not.toBeInTheDocument();
+    await expect.element(page.getByRole("dialog", { name: /My files/ })).toBeVisible();
+  });
+});
+
 describe("the toolbar", () => {
   it("opens Attach with My files and shows the memory count", async () => {
     const onOpenMemory = vi.fn();
     const onAttachMyFiles = vi.fn();
+    // The memory count is a desktop control; phones and tablets leave it out (M1, M6).
+    await page.viewport(1280, 900);
     await mount({ onOpenMemory, onAttachMyFiles });
     const memory = page.getByRole("button", { name: "Astro remembers 12 things about you" });
     await expect.element(memory).toHaveTextContent("12");
@@ -292,5 +341,40 @@ describe("the toolbar", () => {
     ]);
     await expect.element(dialog).not.toBeInTheDocument();
     expect(page.getByRole("button", { name: /Deep research/ }).query()).toBeNull();
+  });
+});
+
+describe("files being read and files not added (L3b)", () => {
+  it("names the size limit and keeps a reading card with its progress", async () => {
+    const big = new File([new Uint8Array(2_200_000)], "Audit 2025 full.pdf");
+    expect(() => checkAttachment(big)).toThrow(AttachmentRefused);
+    try {
+      checkAttachment(big);
+    } catch (error) {
+      expect((error as AttachmentRefused).meta).toBe("Over 2 MB · not added");
+    }
+    expect(readingMeta(640_000, 1_992_294)).toBe("Reading · 0.6 of 1.9 MB");
+    expect(readingMeta(12_288, 30_720)).toBe("Reading · 12 of 30 KB");
+  });
+
+  it("shows a reading card and a red card that can be dismissed or tried again", async () => {
+    const dismiss = vi.fn();
+    const retry = vi.fn();
+    const screen = await mount({
+      filesInProgress: [
+        { id: "r1", name: "Kontrak Sinar Pangan.pdf", state: "reading", loaded: 640_000, total: 1_992_294 },
+        { id: "x1", name: "Audit 2025 full.pdf", state: "refused", meta: "Over 2 MB · not added", message: "Audit 2025 full.pdf: file must be 2 MB or smaller." },
+        { id: "x2", name: "broken.png", state: "refused", meta: "Could not be read · not added", message: "broken.png: file could not be read.", file: new File(["x"], "broken.png") },
+      ],
+      onDismissFile: dismiss,
+      onRetryFile: retry,
+    });
+    await expect.element(screen.getByText("Reading · 0.6 of 1.9 MB")).toBeVisible();
+    await expect.element(screen.getByText("Over 2 MB · not added")).toBeVisible();
+    await expect.element(screen.getByRole("status").filter({ hasText: "file must be 2 MB" })).toBeInTheDocument();
+    await screen.getByRole("button", { name: "Remove Audit 2025 full.pdf" }).click();
+    expect(dismiss).toHaveBeenCalledWith("x1");
+    await screen.getByRole("button", { name: "Try broken.png again" }).click();
+    expect(retry).toHaveBeenCalledWith("x2");
   });
 });

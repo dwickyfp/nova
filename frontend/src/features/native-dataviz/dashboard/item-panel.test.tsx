@@ -88,6 +88,8 @@ describe('Format and layers panel', () => {
     await browser.getByRole('option', { name: 'Brand' }).click()
     await expect.poll(() => last()?.message).toBe('Border changed')
     expect(last().changes![0]).toMatchObject({ updates: [{ set: { style: { stroke: { token: 'brand', width: 1 } } } }] })
+    // Radix restores the select trigger's focus after its exit animation.
+    await expect.element(screen.getByLabelText('Border', { exact: true })).toHaveFocus()
     await screen.getByLabelText('Border width').fill('2')
     await userEvent.keyboard('{Enter}')
     await expect.poll(() => last()?.message).toBe('Border width set to 2 px')

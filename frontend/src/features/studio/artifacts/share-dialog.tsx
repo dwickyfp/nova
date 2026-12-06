@@ -15,6 +15,8 @@ import { artifactKeys, studioArtifactsApi, type ArtifactDetail, type Grant, type
 import { PersonAvatar, ToneTile, editedWhen, toneOf } from "./kit";
 
 type Level = "view" | "edit";
+/** A 40 px row; on a phone (M21) a 58 px touch row with a hairline under it. */
+const PHONE_ROW = "flex h-10 items-center gap-2.5 max-sm:h-[58px] max-sm:gap-3 max-sm:border-b max-sm:border-divider max-sm:last:border-b-0";
 const LEVEL: Record<Level, string> = { view: "Can view", edit: "Can edit" };
 
 function AccessPicker({
@@ -36,11 +38,12 @@ function AccessPicker({
         aria-label={label}
         className={cn(
           "inline-flex h-[26px] shrink-0 items-center gap-1 rounded-md ps-2 pe-1.5 type-caption text-ink-secondary outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring",
+          "max-sm:h-9 max-sm:gap-1.5 max-sm:rounded-full max-sm:border max-sm:border-border max-sm:ps-3.5 max-sm:pe-3 max-sm:text-[14px] max-sm:leading-5 max-sm:text-foreground",
           boxed && "border border-border",
         )}
       >
         {LEVEL[value]}
-        <ChevronDown aria-hidden="true" className="size-[11px] text-muted-foreground" />
+        <ChevronDown aria-hidden="true" className="size-[11px] text-muted-foreground max-sm:size-4" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-36">
         {(["view", "edit"] as const).map((level) => (
@@ -101,54 +104,62 @@ export function ShareDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-3 sm:top-[110px] sm:max-w-[540px] max-sm:top-auto max-sm:bottom-0 max-sm:max-h-[calc(100dvh-44px)] max-sm:max-w-full max-sm:translate-y-0 max-sm:overflow-y-auto max-sm:rounded-b-none max-sm:rounded-t-[20px] max-sm:pb-[max(18px,env(safe-area-inset-bottom))]" data-testid="share-dialog">
-        <div className="-mx-5 flex items-start gap-2.5 pt-4 pr-10 pb-0.5 pl-5">
-          <ToneTile tone="lake">
-            <Share2 />
-          </ToneTile>
+      <DialogContent className="gap-3 sm:top-[110px] sm:max-w-[540px] max-sm:top-auto max-sm:bottom-0 max-sm:max-h-[calc(100dvh-44px)] max-sm:max-w-full max-sm:translate-y-0 max-sm:overflow-y-auto max-sm:rounded-b-none max-sm:flex max-sm:min-h-[626px] max-sm:flex-col max-sm:rounded-t-[20px] max-sm:border-0 max-sm:px-3 max-sm:pb-[max(18px,env(safe-area-inset-bottom))]" data-testid="share-dialog">
+        {/* M21: on a phone the sheet keeps a grabber and a 56 px title row. */}
+        <div aria-hidden="true" className="-mb-3 flex h-5 shrink-0 items-center justify-center sm:hidden">
+          <span className="h-[5px] w-9 rounded-full bg-[var(--border-strong)]" />
+        </div>
+        <div className="-mx-5 flex items-start gap-2.5 pt-4 pr-10 pb-0.5 pl-5 max-sm:-mx-3 max-sm:items-center max-sm:pt-1 max-sm:pl-5">
+          <span className="contents max-sm:hidden">
+            <ToneTile tone="lake">
+              <Share2 />
+            </ToneTile>
+          </span>
           <div className="flex min-w-0 flex-col gap-0.5">
-            <DialogTitle>Share “{artifact.title}”</DialogTitle>
-            <DialogDescription>People open it with their own role. They only see the rows that role can read.</DialogDescription>
+            <DialogTitle className="max-sm:truncate max-sm:text-[18px] max-sm:leading-6">Share “{artifact.title}”</DialogTitle>
+            <DialogDescription className="max-sm:sr-only">People open it with their own role. They only see the rows that role can read.</DialogDescription>
           </div>
         </div>
         <form
-          className="flex items-center gap-1.5"
+          className="flex items-center gap-1.5 max-sm:gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             invite();
           }}
         >
-          <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-[7px] border-[1.5px] border-lake ps-2.5 pe-1">
-            <UserPlus aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-[7px] border-[1.5px] border-lake ps-2.5 pe-1 max-sm:h-12 max-sm:rounded-xl max-sm:border max-sm:border-input max-sm:ps-3">
+            <UserPlus aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground max-sm:hidden" />
             <input
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               aria-label="Add people or roles"
               placeholder="Add people or roles"
-              className="min-w-0 flex-1 bg-transparent type-body outline-none placeholder:text-disabled"
+              className="min-w-0 flex-1 bg-transparent type-body outline-none placeholder:text-disabled max-sm:text-[16px] max-sm:leading-[22px] max-sm:placeholder:text-muted-foreground"
             />
-            <AccessPicker value={level} onChange={setLevel} label="Access for new people" />
+            <span className="contents max-sm:hidden">
+              <AccessPicker value={level} onChange={setLevel} label="Access for new people" />
+            </span>
           </div>
-          <Button type="submit" size="sm" disabled={!draft.trim() || save.isPending}>
+          <Button type="submit" size="sm" disabled={!draft.trim() || save.isPending} className="max-sm:h-12 max-sm:rounded-xl max-sm:px-4 max-sm:text-[16px]">
             Invite
           </Button>
         </form>
         <div className="type-caption-medium text-ink-secondary">Who has access</div>
-        <ul className="flex flex-col gap-1.5" aria-label="Who has access">
-          <li className="flex h-10 items-center gap-2.5">
+        <ul className="flex flex-col gap-1.5 max-sm:gap-0" aria-label="Who has access">
+          <li className={PHONE_ROW}>
             <PersonAvatar person={artifact.owner} tone={toneOf(0)} size={32} />
             <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate type-body-medium">{artifact.owner.display_name} (you)</span>
-              <span className="truncate type-caption text-muted-foreground">Owner of this artifact</span>
+              <span className="truncate type-body-medium max-sm:text-[14px] max-sm:leading-5">{artifact.owner.display_name} (you)</span>
+              <span className="truncate type-caption text-muted-foreground max-sm:text-[12px] max-sm:leading-4">Owner of this artifact</span>
             </div>
             <span className="type-caption text-muted-foreground">Owner</span>
           </li>
           {people.map((grant, index) => (
-            <li key={`p-${grant.name}`} className="flex h-10 items-center gap-2.5">
+            <li key={`p-${grant.name}`} className={PHONE_ROW}>
               <PersonAvatar person={{ initials: grant.name.slice(0, 2).toUpperCase(), display_name: grant.name }} tone={toneOf(index + 1)} size={32} />
               <div className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate type-body-medium">{grant.name}</span>
-                <span className="truncate type-caption text-muted-foreground">Opens with their own role</span>
+                <span className="truncate type-body-medium max-sm:text-[14px] max-sm:leading-5">{grant.name}</span>
+                <span className="truncate type-caption text-muted-foreground max-sm:text-[12px] max-sm:leading-4">Opens with their own role</span>
               </div>
               <AccessPicker
                 label={`Access for ${grant.name}`}
@@ -159,15 +170,15 @@ export function ShareDialog({
             </li>
           ))}
           {roles.map((grant) => (
-            <li key={`r-${grant.name}`} className="flex h-10 items-center gap-2.5">
+            <li key={`r-${grant.name}`} className={PHONE_ROW}>
               <span className="flex size-8 items-center justify-center">
                 <ToneTile tone="slate">
                   <Users />
                 </ToneTile>
               </span>
               <div className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate type-body-medium">{grant.name} role</span>
-                <span className="truncate type-caption text-muted-foreground">Everyone using this role</span>
+                <span className="truncate type-body-medium max-sm:text-[14px] max-sm:leading-5">{grant.name} role</span>
+                <span className="truncate type-caption text-muted-foreground max-sm:text-[12px] max-sm:leading-4">Everyone using this role</span>
               </div>
               <AccessPicker
                 label={`Access for ${grant.name} role`}
@@ -178,11 +189,11 @@ export function ShareDialog({
             </li>
           ))}
           {requests.map((request, index) => (
-            <li key={`q-${request.principal}`} className="flex h-10 items-center gap-2.5">
+            <li key={`q-${request.principal}`} className={PHONE_ROW}>
               <PersonAvatar person={request} tone={toneOf(people.length + index + 1)} size={32} />
               <div className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate type-body-medium">{request.display_name}</span>
-                <span className="truncate type-caption text-muted-foreground">
+                <span className="truncate type-body-medium max-sm:text-[14px] max-sm:leading-5">{request.display_name}</span>
+                <span className="truncate type-caption text-muted-foreground max-sm:text-[12px] max-sm:leading-4">
                   Asked for edit access · {editedWhen(request.requested_at)}
                 </span>
               </div>
@@ -211,17 +222,17 @@ export function ShareDialog({
             </li>
           ))}
         </ul>
-        <div className="h-px bg-border" />
+        <div className="h-px bg-border max-sm:hidden" />
         <div className="type-caption-medium text-ink-secondary">General access</div>
-        <div className="flex h-11 items-center gap-2.5">
+        <div className="flex h-11 items-center gap-2.5 max-sm:h-[58px] max-sm:gap-3">
           <ToneTile tone="lake">
             <Building />
           </ToneTile>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <DropdownMenu>
-              <DropdownMenuTrigger className="inline-flex w-fit items-center gap-1 rounded-xs type-body-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                {sharing.general === "organization" ? "Anyone in your organization with the link" : "Restricted"}
-                <ChevronDown aria-hidden="true" className="size-3 text-muted-foreground" />
+              <DropdownMenuTrigger className="inline-flex w-fit max-w-full items-center gap-1 rounded-xs type-body-medium outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:text-[14px] max-sm:leading-5">
+                <span className="truncate">{sharing.general === "organization" ? "Anyone in your organization with the link" : "Restricted"}</span>
+                <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 <DropdownMenuItem onSelect={() => update(sharing.grants, { general: "restricted" })}>Restricted</DropdownMenuItem>
@@ -230,7 +241,7 @@ export function ShareDialog({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <span className="truncate type-caption text-muted-foreground">
+            <span className="truncate type-caption text-muted-foreground max-sm:text-[12px] max-sm:leading-4">
               {sharing.general === "organization"
                 ? "Each viewer still sees only the rows their role can read."
                 : "Only the people and roles above can open it."}
@@ -245,11 +256,12 @@ export function ShareDialog({
             />
           ) : null}
         </div>
-        <DialogFooter className="sm:justify-between">
+        <DialogFooter className="sm:justify-between max-sm:mt-auto max-sm:flex-row max-sm:gap-2 max-sm:pt-2">
           <Button
             type="button"
             variant="secondary"
             size="sm"
+            className="max-sm:h-11 max-sm:flex-1 max-sm:rounded-[10px] max-sm:text-[16px]"
             onClick={() => {
               void navigator.clipboard?.writeText(link).then(
                 () => toast.success("Link copied"),
@@ -260,7 +272,7 @@ export function ShareDialog({
             <Link aria-hidden="true" />
             Copy link
           </Button>
-          <Button type="button" size="sm" onClick={() => onOpenChange(false)}>
+          <Button type="button" size="sm" className="max-sm:h-11 max-sm:flex-1 max-sm:rounded-[10px] max-sm:text-[16px]" onClick={() => onOpenChange(false)}>
             Done
           </Button>
         </DialogFooter>

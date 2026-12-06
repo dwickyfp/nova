@@ -360,7 +360,10 @@ export function SlidesEditor(props: Props) {
       const o = root.current!.getBoundingClientRect();
       region.mark({
         anchor: { type: "area", container: slide.slide_id, x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.w), height: Math.round(r.h), element_ids: ids },
-        label: `Slide ${index + 1} · area`, detail: ids.length ? `${ids.length} items` : null, icon: "square-dashed-mouse-pointer",
+        // One item is named by its kind ("chart"), as the region chip describes it; more are counted.
+        label: `Slide ${index + 1} · area`,
+        detail: ids.length === 1 ? slide.elements.find((e) => e.element_id === ids[0])!.type : ids.length ? `${ids.length} items` : null,
+        icon: "square-dashed-mouse-pointer",
         rect: { x: box.left - o.left + slideX + r.x * s, y: box.top - o.top + slideY + r.y * s, width: r.w * s, height: r.h * s },
       }, { final });
     };

@@ -24,6 +24,17 @@ export type TaskNodeData = {
 
 export type TaskFlowNode = Node<TaskNodeData, "task">;
 
+/** The schedule that starts the task, drawn above its first step. */
+export type TriggerNodeData = {
+  title: string;
+  caption: string;
+  [key: string]: unknown;
+};
+
+export type TriggerFlowNode = Node<TriggerNodeData, "trigger">;
+
+export const TRIGGER_ID = "__trigger__";
+
 export const NODE_WIDTH = 280;
 export const NODE_HEIGHT = 52;
 /** The connector between two ranks (frame 09: a 22 px link). */
@@ -75,25 +86,33 @@ function rankNodes(
   }
   for (const node of byName.keys()) rank(node);
 
-  // A finalizer is not a dependency of its target, but it should sit to the
-  // right of it rather than floating at rank 0.
-  for (const edge of edges) {
-    if (edge.edge_kind !== "finalize") continue;
-    if (!names.has(edge.parent_task) || !names.has(edge.child_task)) continue;
-    const targetRank = ranks.get(edge.parent_task) ?? 0;
-    ranks.set(
-      edge.child_task,
-      Math.max(ranks.get(edge.child_task) ?? 0, targetRank + 1),
-    );
+  // A finalizer runs after the whole graph completes, so it sits below the
+  // last step (frame 09: Notify at the end of the chain).
+  const finalizers = new Set(
+    edges
+      .filter(
+        (edge) =>
+          edge.edge_kind === "finalize" &&
+          names.has(edge.parent_task) &&
+          names.has(edge.child_task),
+      )
+      .map((edge) => edge.child_task),
+  );
+  let last = -1;
+  for (const [name, value] of ranks) {
+    if (!finalizers.has(name)) last = Math.max(last, value);
   }
+  for (const name of finalizers) ranks.set(name, last + 1);
   return ranks;
 }
 
 export function buildTaskFlow(
   nodes: GraphNode[],
   edges: GraphEdge[],
-): { nodes: TaskFlowNode[]; edges: Edge[] } {
+  trigger?: { title: string; caption: string },
+): { nodes: (TaskFlowNode | TriggerFlowNode)[]; edges: Edge[] } {
   const ranks = rankNodes(nodes, edges);
+  if (trigger) for (const [name, value] of ranks) ranks.set(name, value + 1);
   const columns = new Map<number, string[]>();
   for (const node of nodes) {
     const rank = ranks.get(node.name) ?? 0;
@@ -113,7 +132,7 @@ export function buildTaskFlow(
     });
   }
 
-  const flowNodes: TaskFlowNode[] = nodes.map((node) => ({
+  const flowNodes: (TaskFlowNode | TriggerFlowNode)[] = nodes.map((node) => ({
     id: node.name,
     type: "task" as const,
     position: positionOf.get(node.name) ?? DEFAULT_POSITION,
@@ -136,26 +155,59 @@ export function buildTaskFlow(
   }));
 
   const flowEdges: Edge[] = [];
+  if (trigger) {
+    flowNodes.unshift({
+      id: TRIGGER_ID,
+      type: "trigger",
+      position: { x: 0, y: 0 },
+      selectable: false,
+      data: { title: trigger.title, caption: trigger.caption },
+    });
+    const roots = nodes.filter(
+      (node) => !node.is_finalizer && (ranks.get(node.name) ?? 0) === 1,
+    );
+    for (const root of roots) {
+      flowEdges.push({
+        id: `${TRIGGER_ID}->${root.name}`,
+        source: TRIGGER_ID,
+        target: root.name,
+        type: "smoothstep",
+        pathOptions: { offset: 6, borderRadius: 6 },
+      } as BuiltInEdge);
+    }
+  }
+  // A finalizer runs once the graph has finished, so its link starts at the
+  // last steps rather than at the root it is attached to.
+  const finalRank = Math.max(
+    -1,
+    ...nodes
+      .filter((node) => !node.is_finalizer)
+      .map((node) => ranks.get(node.name) ?? 0),
+  );
+  const lastSteps = nodes.filter(
+    (node) => !node.is_finalizer && ranks.get(node.name) === finalRank,
+  );
   for (const edge of edges) {
     const known =
       positionOf.has(edge.parent_task) && positionOf.has(edge.child_task);
     if (!known) continue;
     const isFinalizer = edge.edge_kind === "finalize";
-    const flowEdge: BuiltInEdge = {
-      id: `${edge.parent_task}->${edge.child_task}:${edge.edge_kind}`,
-      source: edge.parent_task,
-      target: edge.child_task,
-      type: "smoothstep",
-      // The rows sit 22 px apart, so the bend must fit inside that gap.
-      pathOptions: { offset: 6, borderRadius: 6 },
-      animated: false,
-      style: isFinalizer ? { strokeDasharray: "4 3" } : undefined,
-      label: isFinalizer ? "Finalize" : undefined,
-      labelStyle: { fontSize: 11 },
-      labelBgStyle: { fill: "var(--bg-subtle, transparent)" },
-      labelBgPadding: [4, 2] as [number, number],
-    };
-    flowEdges.push(flowEdge);
+    const sources = isFinalizer
+      ? lastSteps.map((node) => node.name)
+      : [edge.parent_task];
+    for (const source of sources) {
+      const flowEdge: BuiltInEdge = {
+        id: `${source}->${edge.child_task}:${edge.edge_kind}`,
+        source,
+        target: edge.child_task,
+        type: "smoothstep",
+        // The rows sit 22 px apart, so the bend must fit inside that gap.
+        pathOptions: { offset: 6, borderRadius: 6 },
+        animated: false,
+        style: isFinalizer ? { strokeDasharray: "4 3" } : undefined,
+      };
+      flowEdges.push(flowEdge);
+    }
   }
 
   return { nodes: flowNodes, edges: flowEdges };
@@ -177,21 +229,32 @@ function taskNodeTone(node: GraphNode): ToneName {
   }
 }
 
-/** Fit to the visible canvas; the full-bleed background stays behind the drawer. */
+/**
+ * Where the first card sits when the graph fits at 100% (frame 09): 18 px of
+ * canvas padding, the 24 px note, then one 22 px link.
+ */
+export const FLOW_TOP = 18 + 24 + V_GAP;
+
+/**
+ * A graph that fits at 100% hangs from the top of the canvas under the note,
+ * centred across (frame 09). A larger one zooms out to fit the space above
+ * the drawer.
+ */
 export function taskFlowViewport(
   bounds: Rect,
   width: number,
   height: number,
   bottomInset: number,
 ): { x: number; y: number; zoom: number } {
-  return getViewportForBounds(
-    bounds,
-    width,
-    Math.max(1, height - Math.max(0, bottomInset)),
-    0.01,
-    1,
-    0.2,
-  );
+  const visible = Math.max(1, height - Math.max(0, bottomInset));
+  if (bounds.width <= width - 32 && bounds.height + FLOW_TOP + 18 <= visible) {
+    return {
+      x: Math.round((width - bounds.width) / 2 - bounds.x),
+      y: FLOW_TOP - bounds.y,
+      zoom: 1,
+    };
+  }
+  return getViewportForBounds(bounds, width, visible, 0.01, 1, 0.2);
 }
 
 /** What a node runs, when it is more than one SQL statement. */

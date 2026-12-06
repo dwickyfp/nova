@@ -394,3 +394,122 @@ export function cellPatches(body: SheetBody, sheetId: string, cells: Record<stri
     ? { op: "set" as const, path: pointer("sheets", index, "cells", name), value: cell }
     : { op: "remove" as const, path: pointer("sheets", index, "cells", name) });
 }
+
+// ---------------------------------------------------------------------------
+// Inserting and deleting rows or columns
+
+export type Shift = { axis: "row" | "col"; at: number; count: number };
+
+/**
+ * One reference after a shift: rows or columns at and after `at` move by
+ * `count` (negative deletes `-count` of them from `at`). A reference into a
+ * deleted band becomes null.
+ */
+function shiftIndex(index: number, { at, count }: Shift): number | null {
+  if (index < at) return index;
+  if (count < 0 && index < at - count) return null;
+  return index + count;
+}
+
+function shiftRef(ref: string, shift: Shift): string | null {
+  const m = /^(\$?)([A-Za-z]{1,3})(\$?)(\d{1,6})$/.exec(ref);
+  if (!m) return ref;
+  const col = columnIndex(m[2]), row = Number(m[4]) - 1;
+  const moved = shiftIndex(shift.axis === "row" ? row : col, shift);
+  if (moved === null) return null;
+  return shift.axis === "row" ? `${m[1]}${m[2]}${m[3]}${moved + 1}` : `${m[1]}${columnLetter(moved)}${m[3]}${m[4]}`;
+}
+
+/** A range after a shift; a deleted band shrinks it, and null when nothing is left. */
+function shiftBox(box: CellBox, shift: Shift): CellBox | null {
+  const [lo, hi] = shift.axis === "row" ? [box.r0, box.r1] : [box.c0, box.c1];
+  let a: number, b: number;
+  if (shift.count >= 0) {
+    a = lo >= shift.at ? lo + shift.count : lo;
+    b = hi >= shift.at ? hi + shift.count : hi;
+  } else {
+    const end = shift.at - shift.count;
+    const keep = (i: number) => (i < shift.at ? i : i >= end ? i + shift.count : null);
+    const first = keep(lo) ?? (hi >= end ? shift.at : null);
+    const last = keep(hi) ?? (lo < shift.at ? shift.at - 1 : null);
+    if (first === null || last === null || last < first) return null;
+    a = first; b = last;
+  }
+  return shift.axis === "row" ? { ...box, r0: a, r1: b } : { ...box, c0: a, c1: b };
+}
+
+function shiftFormula(formula: string, shift: Shift): string {
+  return formulaParts(formula).map((part) => {
+    if (part.kind !== "ref") return part.text;
+    const [a, b] = part.text.split(":");
+    if (!b) return shiftRef(a, shift) ?? "#REF!";
+    const box = parseRange(part.text);
+    const moved = box && shiftBox(box, shift);
+    return moved ? rangeName(moved) : "#REF!";
+  }).join("");
+}
+
+/**
+ * Why a shift is refused, or null. A block filled from governed data keeps
+ * its shape, so rows or columns cannot be inserted into or deleted from it;
+ * moving the whole block is allowed.
+ */
+export function shiftBlocked(tab: SheetTab, shift: Shift): string | null {
+  for (const range of tab.ranges) {
+    const box = parseRange(range.range);
+    if (!box) continue;
+    const [lo, hi] = shift.axis === "row" ? [box.r0, box.r1] : [box.c0, box.c1];
+    const inside = shift.count >= 0 ? shift.at > lo && shift.at <= hi : shift.at <= hi && shift.at - shift.count > lo;
+    if (inside) return `${range.range} comes from data`;
+  }
+  return null;
+}
+
+/** The tab with rows or columns inserted or deleted: cells, formulas, bands, ranges, rules and comments move with them. */
+export function shiftTab(tab: SheetTab, shift: Shift): SheetTab {
+  const cells: Record<string, SheetCell> = {};
+  for (const [name, cell] of Object.entries(tab.cells)) {
+    const moved = shiftRef(name, shift);
+    if (moved === null) continue;
+    cells[moved.replace(/\$/g, "").toUpperCase()] = cell.formula ? { ...cell, formula: shiftFormula(cell.formula, shift) } : cell;
+  }
+  const rows = (list: number[]) => shift.axis === "col" ? list
+    : list.map((r) => shiftIndex(r - 1, shift)).filter((r): r is number => r !== null).map((r) => r + 1);
+  const range = (text: string) => { const box = parseRange(text); const moved = box && shiftBox(box, shift); return moved ? rangeName(moved) : null; };
+  const width = tab.columns[Math.min(Math.max(shift.at - 1, 0), tab.columns.length - 1)] ?? 92;
+  return {
+    ...tab,
+    cells,
+    row_count: shift.axis === "row" ? Math.max(1, tab.row_count + shift.count) : tab.row_count,
+    columns: shift.axis === "row" ? tab.columns
+      : shift.count >= 0 ? [...tab.columns.slice(0, shift.at), ...Array(shift.count).fill(width), ...tab.columns.slice(shift.at)]
+        : [...tab.columns.slice(0, shift.at), ...tab.columns.slice(shift.at - shift.count)],
+    header_rows: rows(tab.header_rows),
+    total_rows: rows(tab.total_rows),
+    ranges: tab.ranges.flatMap((r) => { const moved = range(r.range); return moved ? [{ ...r, range: moved }] : []; }),
+    rules: tab.rules.flatMap((r) => { const moved = range(r.range); return moved ? [{ ...r, range: moved }] : []; }),
+    comments: tab.comments.flatMap((c) => { const moved = shiftRef(c.cell, shift); return moved ? [{ ...c, cell: moved }] : []; }),
+  };
+}
+
+/** Tab-separated text of a block, the way spreadsheets put it on the clipboard. */
+export function toTsv(box: CellBox, text: (col: number, row: number) => string): string {
+  const lines: string[] = [];
+  for (let r = box.r0; r <= box.r1; r++) {
+    const row: string[] = [];
+    for (let c = box.c0; c <= box.c1; c++) row.push(text(c, r).replace(/[\t\n]/g, " "));
+    lines.push(row.join("\t"));
+  }
+  return lines.join("\n");
+}
+
+/** Cells for pasted tab-separated text, starting at a corner: formulas stay formulas, numbers become numbers. */
+export function fromTsv(text: string, at: CellRef): Record<string, SheetCell> {
+  const cells: Record<string, SheetCell> = {};
+  text.replace(/\r/g, "").replace(/\n$/, "").split("\n").forEach((line, r) => line.split("\t").forEach((raw, c) => {
+    const value = raw.trim();
+    const number = value !== "" && Number.isFinite(Number(value.replace(/,/g, ""))) ? Number(value.replace(/,/g, "")) : null;
+    cells[cellName(at.col + c, at.row + r)] = value.startsWith("=") ? { formula: value } : { value: number ?? (value || null) };
+  }));
+  return cells;
+}

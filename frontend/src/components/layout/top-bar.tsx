@@ -1,6 +1,6 @@
-import { Fragment } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { useLocation } from '@tanstack/react-router'
-import { ChevronDown, ChevronRight, LayoutGrid, Sparkle } from 'lucide-react'
+import { ChevronDown, ChevronRight, LayoutGrid, Sparkle, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAssistant } from '@/features/assistant/assistant-provider'
@@ -13,7 +13,10 @@ import {
 import { activeNavLink } from './data/sidebar-data'
 import { usePageBreadcrumbTrail } from './page-breadcrumb'
 import { RoleMenuItems } from './role-menu'
+import { isRoleShortcut } from './role-shortcut'
 import { setTopBarActionsTarget } from './top-bar-actions'
+import { usePhoneHeaderOwned } from './phone-header'
+import { NotificationsBell } from './notifications-bell'
 
 const focusRing =
   'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none'
@@ -67,8 +70,20 @@ function Breadcrumb() {
 /** SPEC "Role switcher": white pill, green dot, role name, chevron. */
 function RoleSwitcher() {
   const role = useAuthStore((state) => state.auth.user?.activeRole) ?? 'No role'
+  const [open, setOpen] = useState(false)
+  // ⌥⌘R (Ctrl+Alt+R off a Mac) opens the switcher; ⌘R stays the browser's reload (frame 82).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (isRoleShortcut(event)) {
+        event.preventDefault()
+        setOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger
         aria-label={`Active role ${role}. Switch role`}
         className={cn(
@@ -87,7 +102,11 @@ function RoleSwitcher() {
   )
 }
 
-/** SPEC "Ask Astro": a ghost control; white with a lake icon while the panel is open. */
+/**
+ * SPEC "Ask Astro": a ghost control; white with a lake icon while the panel is
+ * open. The 1 px border is always there (transparent when closed), so the
+ * padding is 5 and 7 to keep the frame's 6 and 8 to the content (S1).
+ */
 function AskAstro() {
   const { open, toggle } = useAssistant()
   return (
@@ -98,14 +117,16 @@ function AskAstro() {
       aria-controls='assistant-panel'
       onClick={toggle}
       className={cn(
-        'flex h-[26px] shrink-0 items-center gap-[5px] rounded-(--radius-nav) border ps-1.5 pe-2 transition-colors sm:max-lg:size-11 sm:max-lg:justify-center sm:max-lg:rounded-[10px] sm:max-lg:p-0 sm:max-lg:[&>span]:sr-only sm:max-lg:[&>svg]:size-5',
+        'flex h-[26px] shrink-0 items-center gap-[5px] rounded-(--radius-nav) border ps-[5px] pe-[7px] transition-colors sm:max-lg:size-11 sm:max-lg:justify-center sm:max-lg:rounded-[10px] sm:max-lg:p-0 sm:max-lg:[&>span]:sr-only sm:max-lg:[&>svg]:size-5',
         open
           ? 'border-shell bg-surface text-foreground [&>svg]:text-lake'
           : 'border-transparent text-ink-secondary hover:bg-emphasis [&>svg]:text-ink-secondary',
         focusRing
       )}
     >
-      <Sparkle aria-hidden='true' className='size-[13px]' />
+      <Sparkle aria-hidden='true' className='size-[13px] sm:max-lg:hidden' />
+      {/* Medium (mkit `tablet`): a 44 px target with the 20 px sparkles icon. */}
+      <Sparkles aria-hidden='true' className='hidden size-[13px] sm:max-lg:block' />
       <span className='type-caption'>Astro</span>
     </button>
   )
@@ -116,10 +137,13 @@ function AskAstro() {
  * (RULES §5b) Menu and Astro live in the bottom tab bar, and Search and the
  * role pill take 44 px targets. On Medium (frame T3) it is 52 high: the trail
  * over the page title, the page's own actions, then 44 px Search and Astro.
+ * A page that draws its own phone header (P1 large title, P2 app bar) hides it
+ * on Compact.
  */
 export function TopBar() {
+  const phoneOwned = usePhoneHeaderOwned()
   return (
-    <header className='flex h-11 shrink-0 items-center gap-1.5 ps-1.5 pe-0.5 max-sm:gap-2 max-sm:px-3 sm:max-lg:h-[52px] sm:max-lg:gap-2 sm:max-lg:ps-2 sm:max-lg:pe-1'>
+    <header className={cn('flex h-11 shrink-0 items-center gap-1.5 ps-1.5 pe-0.5 max-sm:gap-2 max-sm:px-3 sm:max-lg:h-[52px] sm:max-lg:gap-2 sm:max-lg:ps-2 sm:max-lg:pe-1', phoneOwned && 'max-sm:hidden')}>
       <Breadcrumb />
       <span className='flex-1' />
       <div ref={setTopBarActionsTarget} className='contents' />
@@ -130,6 +154,7 @@ export function TopBar() {
       <div className='contents max-sm:hidden'>
         <AskAstro />
       </div>
+      <NotificationsBell className='max-lg:hidden' />
     </header>
   )
 }

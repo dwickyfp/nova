@@ -261,7 +261,8 @@ export type ArtifactEditorProps<K extends ArtifactKind = ArtifactKind> = {
    */
   readOnly: boolean;
   /** Width class: `panel` beside the chat, `page` at full width, `phone`. */
-  layout: "panel" | "page" | "phone";
+  /** `tablet`: the panel beside a chat on a tablet, read as a table (frame M6). */
+  layout: "panel" | "page" | "phone" | "tablet";
   /** The signed-in person, for content an editor attributes (a comment reply, a sticky note's author). */
   viewer: Person;
   region: RegionApi;

@@ -26,6 +26,19 @@ the first layout; **Save** keeps your changes.
 **Dashboard**, **Task**, **Upload to a stage** and **Ask Astro**. **Dashboard**
 opens the dashboards in Studio.
 
+On a phone, Home shows a large **Home** title with your greeting and active
+role. When you scroll, the title shrinks into a bar at the top of the screen.
+**Recent work** is a list of your four latest items with **View all**, which
+opens Workspaces. Swipe the type tabs to reach **Agents**, the agents you can
+open in Studio, most recently changed first; tap one to open it. For roles
+that see everyone's activity, **Activity** has **View audit**, which opens the
+audit log.
+
+On a tablet-width window, **Recent work** shows your four latest items without
+the type tabs, and **Tasks today** appears under it: the tasks your role can
+see that ran today, with their schedule, last run time and result, and a count
+of today's runs and failures. Click a task to open it in **Tasks**.
+
 ## The sidebar
 
 The sidebar on the left lists every area of LakeSpace:
@@ -38,6 +51,21 @@ The sidebar on the left lists every area of LakeSpace:
   and the section that holds the page you are on opens by itself.
 - At the bottom, **Docs** opens this documentation in a new browser tab.
 
+Your role decides which sections you see. **Governance** and **Admin** show
+only while your active role is an administration role, such as
+`ACCOUNTADMIN`, `SECURITYADMIN` or `OPS_ADMIN`; with any other role they are not drawn at
+all. Switching role updates the sidebar.
+
+To hide more for yourself, right-click the sidebar and choose **Customize
+sidebar**, or search for **Customize sidebar** in the search menu (see
+[Search](#search)). Switch a section off, or click a page to hide it (the eye closes),
+and drag a section by its handle (or use the arrow keys on the handle) to
+change the order. **Cluster Monitor** and **Production Health** cannot be
+hidden, so they are not listed. Sections your role cannot use are listed last as **Not
+available to** your role. **Reset to default** shows everything your role can
+use again; **Save** keeps your changes. Hiding a page only tidies your sidebar:
+it does not change what you can open.
+
 Click the panel button at the top (**Collapse sidebar**) to shrink the sidebar
 to a narrow strip of icons, one per section; click a section icon to pick one
 of its pages. **Expand sidebar** brings the names back.
@@ -47,12 +75,80 @@ On a tablet-width window the sidebar is a strip of eight labelled items:
 **Govern**, and **Admin**. **Home** and **Workspaces** open their page; the
 others open a menu of their pages. **Explorer** holds **Database Explorer**,
 **Tasks**, and **Connections**; **Agents** holds **Studio** and the AI pages;
-**Semantics** also holds the machine learning pages. **Docs** is in your
-account menu.
+**Semantics** also holds the machine learning pages. **Govern** and **Admin**
+appear only for an administration role, and an item whose pages you all hid
+is left out. **Docs** is in your account menu.
+
+On a phone, tabs along the bottom of the screen take you to **Home**,
+**Data**, **Monitor**, **Astro** and **Menu**. **Menu** opens a page with your
+name, when you signed in, and your active role. Tap the role to open **Switch
+role**: your first six roles are listed with the description an administrator
+gave each, and you can search for the others. Below that are the pages of your
+first sidebar section, then **More sections** (tap one to see its pages),
+**Docs** and **Sign out**. Sections you hid or your role cannot use are left
+out here too.
 
 See [Welcome to LakeSpace](/docs/getting-started/welcome#map-of-the-app) for
 what each page is for, and how to reach **Stages** and **Functions**, which
 have no sidebar item of their own.
+
+## Astro, the assistant
+
+**Astro** in the top bar (on a phone, the **Astro** tab) opens the assistant
+beside the page. It answers as your active role and sees the page or file you
+have open.
+
+Astro asks before it runs a query. Each new chat starts at **Need approval**:
+a query card waits for **Allow** or **Deny**. To let read-only queries run
+without asking in one chat, choose **Always allow read-only** from the shield
+next to the model picker. Changes to data, your role or a file always ask. See
+[When Astro asks for approval](/docs/sql/sql-workspace#when-astro-asks-for-approval).
+
+## Notifications
+
+Click the bell at the top of the page (on a phone, at the top of the screen) to
+see what happened to your work:
+
+- a task graph run that failed in the last 7 days, when it ran as one of your
+  roles. **View run** opens the task; **Retry** starts it again.
+- a workspace someone shared with you, or a change to your access, in the
+  last 30 days, and an agent someone gave you.
+- a monitor alert you own, raised in the last 7 days and still open, for your
+  active role.
+- one of your roles granted to you or removed from you by an administrator in
+  the last 30 days.
+- a Studio chat you started that failed or was stopped in the last 7 days, or
+  that finished after running for a minute or longer.
+- a dashboard comment by someone else in the last 30 days that mentions you as
+  **@** followed by your username, on a dashboard you can view in your active
+  role.
+
+Unread items carry a dot. Click an item to mark it read, or click **Mark all as
+read**. Choose **All**, **Unread** or **Mentions** to filter the list; items
+from today are listed under **Today**, older ones under **Earlier**. **View all
+notifications** shows the whole list, and the settings button opens your
+settings. You see only events about yourself, your roles and what you can
+open; another person's alerts, chats, role changes and mentions never appear.
+
+## Search
+
+Click **Search** at the top of the page, or press ⌘K (Ctrl K on Windows and
+Linux), and type at least two letters. The results are:
+
+- **Tables**: tables, views and materialized views whose name matches, from
+  the databases your active role can see in Database Explorer. Choose one to
+  open it in **Database Explorer**.
+- **Files**: your own workspace files whose name matches. Choose one to open it.
+- the pages and settings that match, including **Customize sidebar** and
+  **Connection details**.
+- **Actions**: **Ask Astro about** what you typed starts a new Astro chat about
+  the first table found, and **New query on** what you typed creates a SQL file
+  that reads that table and opens it. Hold ⌥ (Alt) and press **N** or **Q** to
+  run them from the keyboard.
+
+Use the arrow keys to move and Enter to open. ⌘Enter (Ctrl+Enter) opens a
+table, file or page in a new browser tab. Tables and files you cannot open
+never appear.
 
 ## Your account menu
 
@@ -61,16 +157,16 @@ and your active role, and has these items:
 
 | Item | What it does |
 | --- | --- |
-| **Switch role** | Work under another of your roles. See [Sign in and choose your role](/docs/getting-started/sign-in-and-roles). |
+| **Switch role** | Work under another of your roles. See [Sign in and choose your role](/docs/getting-started/sign-in-and-roles). ⌥⌘R (Ctrl+Alt+R on Windows and Linux) opens the role list in the top bar from any page. |
 | **Appearance** | Choose **Light**, **Dark**, or **System** (follow your computer's setting). |
 | **Docs** | Opens this documentation in a new browser tab. |
 | **Settings** | Opens your profile. See [Your settings](/docs/administration/your-settings). |
-| **Information** | Opens **Account details**. See below. |
 | **Sign out** | Ends your session after you confirm. |
 
 ### Account details
 
-**Information** opens a window with three tabs:
+Search for **Connection details** in the search menu (see [Search](#search))
+to open **Account details**, a window with three tabs:
 
 - **Account**: your **Login name**, **Active role**, **Available roles**, the
   **Console URL**, and the SQL engine and client protocol LakeSpace uses.

@@ -56,3 +56,12 @@ can include several calls to the provider.
 - Activities whose provider did not report token counts are listed but left
   out of the totals. **Token coverage** tells you how complete the totals are.
 - Dates are UTC.
+
+## Export token counts
+
+Choose **Export**, select a period and choose hourly or daily rows. Select the
+breakdowns you need and choose **CSV**, **JSON** or **Parquet**. **Person and role**
+includes user names and the role recorded for each activity. Records without a
+reported role leave that column empty. The download contains usage counts.
+If a source is unavailable or the period exceeds the record limit, choose a
+shorter period or retry when the source recovers.

@@ -1,4 +1,4 @@
-import { FileCode, FileSpreadsheet, Inbox, LayoutDashboard, NotebookPen, type LucideIcon } from "lucide-react";
+import { Bot, FileCode, FileSpreadsheet, Inbox, LayoutDashboard, NotebookPen, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   Table,
@@ -23,6 +23,7 @@ const typeMeta: Record<RecentType, { label: string; icon: LucideIcon }> = {
   notebook: { label: "Notebook", icon: NotebookPen },
   file: { label: "Data file", icon: FileSpreadsheet },
   dashboard: { label: "Dashboard", icon: LayoutDashboard },
+  agent: { label: "Agent", icon: Bot },
 };
 
 const frame = "overflow-hidden rounded-xl border border-border bg-surface";
@@ -76,23 +77,73 @@ export function RecentWorkTable({
                 onClick={() => onSelect(item)}
                 onKeyDown={(event) => activate(event, () => onSelect(item))}
               >
-                <TableCell className="h-10 max-w-0">
+                {/* T1: 44 px rows without the type icon on a tablet. */}
+                <TableCell className="h-10 max-w-0 sm:max-lg:h-11">
                   <div className="flex min-w-0 items-center gap-2">
-                    <meta.icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                    <meta.icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground sm:max-lg:hidden" />
                     <span className="truncate type-body-medium">{item.title}</span>
                   </div>
                 </TableCell>
-                <TableCell className="h-10">{meta.label}</TableCell>
+                <TableCell className="h-10 sm:max-lg:h-11">{meta.label}</TableCell>
                 <TableCell className="hidden h-10 max-w-[200px] truncate type-mono text-ink-secondary lg:table-cell">
                   {item.location}
                 </TableCell>
-                <TableCell className="h-10">{item.edited}</TableCell>
+                <TableCell className="h-10 sm:max-lg:h-11">{item.edited}</TableCell>
               </TableRow>
             );
           })}
         </TableBody>
       </Table>
     </div>
+  );
+}
+
+/**
+ * P1b: on a phone, recent work is a touch list. Each row names the file, its
+ * type and folder, and when it was last edited. Rows sit on a 64 px pitch
+ * (63 px plus the divider).
+ */
+export function RecentWorkList({
+  items,
+  loading,
+  hasError,
+  emptyText,
+  onSelect,
+}: {
+  items: RecentWorkItem[];
+  loading: boolean;
+  hasError: boolean;
+  emptyText: string;
+  onSelect: (item: RecentWorkItem) => void;
+}) {
+  if (loading && items.length === 0) return <p className="py-3 type-caption text-muted-foreground">Loading your recent work…</p>;
+  if (items.length === 0)
+    return <p className="py-3 type-caption text-muted-foreground">{hasError ? "Your recent work could not be loaded." : emptyText}</p>;
+  return (
+    <ul className="flex flex-col">
+      {items.map((item) => {
+        const meta = typeMeta[item.type];
+        const where = item.location.split("/").filter(Boolean).join(" / ");
+        return (
+          <li key={item.id} className="border-b border-divider last:border-b-0">
+            <button
+              type="button"
+              onClick={() => onSelect(item)}
+              className="flex min-h-15.75 w-full items-center gap-3 px-1 text-start focus-visible:bg-subtle focus-visible:outline-none"
+            >
+              <meta.icon aria-hidden="true" className="size-5 shrink-0 text-ink-secondary" />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate type-body-medium text-foreground">{item.title}</span>
+                <span className="truncate type-caption text-muted-foreground">
+                  {where ? `${meta.label} · ${where}` : meta.label}
+                </span>
+              </span>
+              <span className="shrink-0 type-caption text-ink-secondary tabular-nums">{item.edited}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

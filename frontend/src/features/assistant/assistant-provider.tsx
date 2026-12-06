@@ -13,7 +13,7 @@ import { api } from "@/lib/api-client";
 import { getCookie, setCookie } from "@/lib/cookies";
 import { useAuthStore } from "@/stores/auth-store";
 import type { WorkspaceTreeResponse } from "@/features/workspaces/types";
-import { createThread, listThreads } from "./thread-client";
+import { createThread, listThreads, type ThreadListResponse } from "./thread-client";
 import type { TurnContext } from "./stream-client";
 import type { NevaAppContext, NevaEventInput } from "./app-context";
 import { NevaSurfaceContext } from "./neva-surface-hook";
@@ -140,6 +140,9 @@ type AssistantContextType = {
 
 const AssistantContext = createContext<AssistantContextType | null>(null);
 
+/** Window event that asks Astro a question in a new chat (detail: the prompt). */
+export const ASK_ASTRO_EVENT = "lakespace:ask-astro";
+
 const EMPTY_CONTEXT: TurnContext = { database: null, schema: null, role: null };
 
 /**
@@ -258,6 +261,25 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
     [activeBinding, queryClient],
   );
 
+  // A2: the summary title arrives while Astro works; the header and the
+  // recent list show it at once, then the lists reload from the server.
+  const onThreadTitle = useCallback(
+    (threadId: string, title: string) => {
+      queryClient.setQueryData<ThreadListResponse>(["assistant-threads", "recent"], (data) =>
+        data
+          ? {
+              ...data,
+              threads: data.threads.map((thread) =>
+                thread.thread_id === threadId ? { ...thread, title } : thread,
+              ),
+            }
+          : data,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["assistant-threads"] });
+    },
+    [queryClient],
+  );
+
   // The selected model is layered onto the binding's own context so the turn
   // driver reads one context object; it does not participate in the binding
   // identity, so changing the model must not start a new conversation.
@@ -284,6 +306,7 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
     onProposedRewrite: activeBinding.onProposedRewrite,
     canApproveUiAction: activeBinding.canApproveUiAction,
     onUiActionCompleted,
+    onThreadTitle,
   });
 
   /**
@@ -385,6 +408,17 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
 
   const setOpen = useCallback((next: boolean) => setOpenState(next), []);
   const toggle = useCallback(() => setOpenState((prev) => !prev), []);
+
+  // The command menu sits outside this provider; its "Ask Astro about …"
+  // action starts a new chat here (frame 80).
+  useEffect(() => {
+    const onAsk = (event: Event) => {
+      const prompt = (event as CustomEvent<string>).detail;
+      if (typeof prompt === "string" && prompt.trim()) newChatAndSend(prompt);
+    };
+    window.addEventListener(ASK_ASTRO_EVENT, onAsk);
+    return () => window.removeEventListener(ASK_ASTRO_EVENT, onAsk);
+  }, [newChatAndSend]);
 
   const setWidth = useCallback((next: number) => {
     const clamped = clampAssistantWidth(next);
@@ -520,7 +554,17 @@ export function useAssistantPanelProps(): AssistantPanelProps {
   } = useAssistant();
   // The greeting addresses the signed-in user by name; until `/auth/me` lands
   // the store is empty and the empty state falls back to a neutral salutation.
-  const userName = useAuthStore((state) => state.auth.user?.username ?? null);
+  const username = useAuthStore((state) => state.auth.user?.username ?? null);
+  // "Good afternoon, Dwicky": the profile's first name, else the login name.
+  // Same cache entry as the account card and the Profile page.
+  const profileQuery = useQuery({
+    queryKey: ["account-profile", username],
+    queryFn: () => api.get<{ first_name?: string | null }>("/auth/profile"),
+    enabled: Boolean(username),
+    staleTime: 300_000,
+    retry: false,
+  });
+  const userName = profileQuery.data?.first_name?.trim() || username;
   const activeRole = useAuthStore((state) => state.auth.user?.activeRole ?? null);
   // Keep the recent-list cache separate from the popover's infinite-query pages.
   const threadsQuery = useQuery({
@@ -537,8 +581,9 @@ export function useAssistantPanelProps(): AssistantPanelProps {
       open,
       onOpenChange: setOpen,
       title: headerTitle,
-      // A workspace file binding names its file: the panel reviews that file.
-      fileReview: headerTitle ? { change: fileChange } : undefined,
+      // 02b: the panel turns into the file review only while Astro proposes a
+      // change to the bound file; otherwise it is the full panel (A1–A7).
+      fileReview: headerTitle && fileChange ? { change: fileChange } : undefined,
       userName,
       activeRole,
       recentThreads,

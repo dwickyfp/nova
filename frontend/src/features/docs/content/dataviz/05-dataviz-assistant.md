@@ -5,7 +5,7 @@ description: Use Astro beside a Dataviz dashboard to ask about its data and have
 
 ## What it is
 
-**Astro** is the panel on the right of the Dataviz tab. It
+**Astro** is the panel on the right of Dataviz. It
 answers questions about the dashboard you have open: what it shows, where its
 data comes from, and what the numbers say. It can also build and change the
 dashboard for you.
@@ -25,9 +25,10 @@ charts. Like every chart, it queries with your sign-in and active role.
    and edit this dashboard". A new chat greets you, asks how it can help with
    the dashboard by name, and lists starting points under **Ask Astro**: click
    one to send it. **Recent chats** reopens your latest Astro conversations.
-2. If the panel is closed, click **Astro** at the top right, or **Ask
-   Astro** in the dashboard header. On a phone the panel starts closed so
-   the dashboard has the whole screen.
+2. If the panel is closed, click **Ask Astro** in the dashboard header. On a
+   tablet or phone it is in **More actions**. From the list of dashboards,
+   click **Astro** at the top right. On a phone the panel starts closed so the
+   dashboard has the whole screen.
 3. Type in **Ask a question about your data**, for example:
 
    ```text
@@ -71,7 +72,8 @@ Astro says the dashboard changed, or was published, only after that
 change was saved. If it did not save one in its reply, it says so, for example:
 "No change was saved to the dashboard in this reply, so I won't say it
 changed." Each saved change is listed under **Version history** (the clock
-icon), with who saved it and when; see
+icon), with who saved it and when. Choose **By Astro** there to see only
+the changes Astro made; see
 [Build a native dashboard](/docs/dataviz/native-dashboards).
 
 ## Panel buttons

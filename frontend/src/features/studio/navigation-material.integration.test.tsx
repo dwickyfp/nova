@@ -239,32 +239,22 @@ describe("Studio navigation material integration", () => {
       [320, 600].map((width) => ({ theme, width })),
     ),
   )(
-    "keeps the mobile drawer readable and closes on history, Escape, and scrim in $theme at $width px",
+    "opens the Chats page from Chat history, opens a chat from it and comes back from the thread in $theme at $width px (M5)",
     async ({ theme, width }) => {
       await page.viewport(width, 800);
       setCookie("vite-ui-theme", theme);
       const { screen, router } = await renderStudio();
       await screen
-        .getByRole("button", { name: "Expand sidebar", exact: true })
+        .getByRole("button", { name: "Chat history", exact: true })
         .click();
+      const list = screen.getByRole("heading", { name: "Chats", exact: true });
+      await expect.element(list).toBeVisible();
       await expect
-        .element(
-          screen.getByRole("button", { name: "Close navigation", exact: true }),
-        )
+        .element(screen.getByRole("searchbox", { name: "Search chats" }))
         .toBeVisible();
-      expectMaterialBoundary();
-      const shell = document.querySelector("aside")!;
-      expect(getComputedStyle(shell.parentElement!).backgroundColor).toBe(
-        "rgba(0, 0, 0, 0)",
-      );
+      // The list is a page of the Chat tab: the tab bar stays.
       await expect
-        .element(
-          screen
-            .getByRole("region", { name: "Recent chats" })
-            .getByText("Revenue by category over the last twelve months", {
-              exact: true,
-            }),
-        )
+        .element(screen.getByRole("button", { name: "Chat", exact: true }))
         .toBeVisible();
       await page.screenshot({
         path: `../../../coverage/navigation/studio-mobile-${theme}-${width}.png`,
@@ -278,35 +268,15 @@ describe("Studio navigation material integration", () => {
           agent: "navigation-agent",
           thread: "navigation-thread",
         });
+      await expect.element(list).not.toBeInTheDocument();
+      // Inside a thread the tab bar hides (M2); Back opens the list again.
       await expect
-        .element(
-          screen.getByRole("button", { name: "Close navigation", exact: true }),
-        )
+        .element(screen.getByRole("button", { name: "Chat", exact: true }))
         .not.toBeInTheDocument();
       await screen
-        .getByRole("button", { name: "Expand sidebar", exact: true })
+        .getByRole("button", { name: "Chat history", exact: true })
         .click();
-      screen
-        .getByRole("button", { name: "Collapse sidebar", exact: true })
-        .element()
-        .focus();
-      await userEvent.keyboard("{Escape}");
-      await expect
-        .element(
-          screen.getByRole("button", { name: "Close navigation", exact: true }),
-        )
-        .not.toBeInTheDocument();
-      await screen
-        .getByRole("button", { name: "Expand sidebar", exact: true })
-        .click();
-      await screen
-        .getByRole("button", { name: "Close navigation", exact: true })
-        .click({ position: { x: width - 1, y: 10 } });
-      await expect
-        .element(
-          screen.getByRole("button", { name: "Close navigation", exact: true }),
-        )
-        .not.toBeInTheDocument();
+      await expect.element(list).toBeVisible();
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
     },
   );

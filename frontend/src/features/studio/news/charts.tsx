@@ -143,6 +143,8 @@ const LEFT = 34;
  * comparison line, four grid lines and three date labels. Pointing at a day
  * draws the reading line and a tooltip with both values for that day.
  */
+export type ChartMark = { date: string; title: string; detail: string };
+
 export function HeroChart({
   series,
   comparison,
@@ -151,6 +153,7 @@ export function HeroChart({
   unit,
   height = 196,
   initialHover,
+  marks = [],
 }: {
   series: SeriesPoint[];
   comparison?: SeriesPoint[] | null;
@@ -160,6 +163,8 @@ export function HeroChart({
   height?: number;
   /** A day to read on first paint (the visual check starts from one). */
   initialHover?: number;
+  /** Business events marked on their day: a dashed line and a two-line note. */
+  marks?: ChartMark[];
 }) {
   const [ref, total] = useWidth<HTMLDivElement>(778);
   const [hover, setHover] = useState<number | null>(initialHover ?? null);
@@ -186,6 +191,11 @@ export function HeroChart({
     setHover(Math.max(0, Math.min(series.length - 1, index)));
   };
   const at = hover != null && main[hover] ? hover : null;
+  const dayIndex = new Map(series.map((point, index) => [point.date, index]));
+  const placed = marks.flatMap((mark) => {
+    const index = dayIndex.get(mark.date);
+    return index == null || !main[index] ? [] : [{ ...mark, x: main[index][0] }];
+  });
   const tipLeft = at != null ? (main[at][0] - 208 >= LEFT ? main[at][0] - 208 : main[at][0] + 12) : 0;
   return (
     <div ref={ref} data-slot="hero-chart" className="relative w-full" style={{ height: height + 22 }}>
@@ -205,6 +215,19 @@ export function HeroChart({
           );
         })}
         {area ? <path d={area} className="fill-lake/8" /> : null}
+        {placed.map((mark) => (
+          <line
+            key={mark.date}
+            data-slot="event-line"
+            x1={mark.x + 0.5}
+            x2={mark.x + 0.5}
+            y1={0}
+            y2={height}
+            strokeWidth={1}
+            strokeDasharray="3 3"
+            className="stroke-disabled"
+          />
+        ))}
         {second ? <path d={path(second)} fill="none" strokeWidth={1.5} className="stroke-disabled" /> : null}
         <path d={path(main)} fill="none" strokeWidth={2} className="stroke-lake" />
         {at != null ? (
@@ -225,6 +248,21 @@ export function HeroChart({
           {tickLabel(tick * step, unit)}
         </span>
       ))}
+      {placed.map((mark) => {
+        // The note sits to the left of its line, or to the right near the axis.
+        const before = mark.x - 196 >= LEFT;
+        return (
+          <div
+            key={mark.date}
+            data-slot="event-note"
+            className={cn("absolute flex w-[188px] flex-col", before ? "items-end text-right" : "items-start")}
+            style={{ left: before ? mark.x - 196 : mark.x + 8, top: 4 }}
+          >
+            <span className="type-caption-medium text-foreground">{mark.title}</span>
+            <span className="type-caption text-muted-foreground">{mark.detail}</span>
+          </div>
+        );
+      })}
       {series.length ? (
         <>
           <span aria-hidden="true" className="absolute type-caption text-muted-foreground" style={{ left: LEFT, top: height + 6 }}>

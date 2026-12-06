@@ -26,6 +26,8 @@ export function GroupSplitter({
   const row = direction === "row";
   const min = minGroupSize(direction);
   const [drag, setDrag] = useState<number | null>(null);
+  // 02s: the hint sits beside the pointer along the splitter, not at its centre.
+  const [pointerAt, setPointerAt] = useState<number | null>(null);
   const startRef = useRef<{ pointer: number; ratio: number } | null>(null);
   const space = Math.max(0, total - SPLITTER_SIZE);
   const at = drag ?? ratio;
@@ -40,6 +42,8 @@ export function GroupSplitter({
     setDrag(ratio);
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    setPointerAt(row ? event.clientY - rect.top : event.clientX - rect.left);
     const start = startRef.current;
     if (!start || !space) return;
     const delta = (row ? event.clientX : event.clientY) - start.pointer;
@@ -68,6 +72,7 @@ export function GroupSplitter({
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={finish}
+            onPointerLeave={() => setPointerAt(null)}
             onPointerCancel={finish}
             onDoubleClick={() => onRatio(0.5)}
             onKeyDown={(event) => {
@@ -98,7 +103,13 @@ export function GroupSplitter({
             />
           </div>
         </TooltipTrigger>
-        <TooltipContent side={row ? "right" : "bottom"} sideOffset={8}>
+        <TooltipContent
+          side={row ? "right" : "bottom"}
+          sideOffset={8}
+          align={pointerAt === null ? "center" : "start"}
+          // Centre the 24 px tall (or about 260 px wide) hint on the pointer.
+          alignOffset={pointerAt === null ? 0 : Math.max(0, pointerAt - (row ? 12 : 130))}
+        >
           Drag to resize · Double-click to make equal
         </TooltipContent>
       </Tooltip>

@@ -24,11 +24,12 @@ LakeSpace checks your access to the stage's database before it opens a file.
 1. Open **Database Explorer** and expand the database that should own the
    stage.
 2. Right-click the **Stages** group under it (it is there even when the
-   database has no stages yet) and choose **Create Stage**.
-3. In **Stage Name**, type a name such as `docs_qa_sql_files`.
-4. Click **Create Stage**.
+   database has no stages yet) and choose **Create stage**.
+3. In **Name**, type a name such as `docs_qa_sql_files` after the `@`.
+4. Click **Create stage**.
 
-Each new stage starts with its own empty folder. Creating another stage with
+Files of a stage created here are **Managed by LakeSpace**: each new stage
+starts with its own empty folder. Creating another stage with
 the same name after deletion does not reconnect the old files. Existing stages
 keep their files and locations.
 
@@ -36,10 +37,17 @@ keep their files and locations.
 
 1. In **Database Explorer**, click the stage.
 2. Click **Upload**.
-3. Drag files onto the box, or click **Drop files here or click to browse**.
-4. Optional: type a **Folder** such as `incoming` to put the files in a
-   subfolder.
-5. Click **Upload**.
+3. Optional: choose another **Folder**. The list offers the folder you are
+   viewing and the folders inside it.
+4. Drag files onto the box, or click **Drop files here or browse**. Each file
+   starts uploading at once.
+5. Click **Done** when you are finished. Files still uploading keep going, and
+   the file list updates as each one finishes.
+
+Each file shows its progress and the time left. Click **×** to stop one
+upload, or **Cancel uploads** to stop them all. A file whose upload stopped,
+for example because the connection dropped, shows **Stopped** in red, with its
+bar showing how far it got, and a retry button.
 
 The stage's file list shows each file's name, size, and date. Click a folder
 to open it. Click the delete button next to a file and confirm **Delete
@@ -78,8 +86,9 @@ schema), **Storage connection**, and **Created** date, 25 to a page.
   **Query files** opens that query in a new worksheet; **Download** saves the
   file. A file's **...** menu also has **Copy query reference** (for example
   `@docs_qa_sql_files.new_orders.csv`) and **Delete file...**.
-- **Upload** saves files in the folder you are viewing, or in the **Folder**
-  you type. Return to the stage root first if you want to upload there.
+- **Upload** saves files in the folder you are viewing, or in the folder
+  inside it you choose under **Folder**. Return to the stage root first if
+  you want to upload there.
 - **Delete stage...** in the stage's **...** menu removes it after you confirm.
 
 > **Warning:** Deleting a stage removes only its registration. Files already

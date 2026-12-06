@@ -265,6 +265,23 @@ export function parseAssistantEvent(
           ...(typeof record.page_id === "string" ? { page_id: record.page_id } : {}),
         };
       }
+      case "tool_retry": {
+        const failed = record.failed_tool_call_id;
+        const id = record.tool_call_id;
+        if (typeof failed !== "string" || typeof id !== "string") return null;
+        return {
+          type: "tool_retry",
+          failed_tool_call_id: failed,
+          tool_call_id: id,
+          ...(typeof record.purpose === "string" && record.purpose.trim() ? { purpose: record.purpose } : {}),
+        };
+      }
+      case "thread_title": {
+        const id = record.thread_id;
+        const title = record.title;
+        if (typeof id !== "string" || typeof title !== "string" || !title.trim()) return null;
+        return { type: "thread_title", thread_id: id, title };
+      }
       case "tool_detail": {
         const id = record.tool_call_id;
         const text = record.text;
@@ -371,6 +388,7 @@ function eventMetadata(record: Record<string, unknown>): {
 }
 
 const STATUSES: ToolCallStatus[] = [
+  "queued",
   "pending",
   "approved",
   "denied",
@@ -468,6 +486,7 @@ function parseToolCall(record: Record<string, unknown>): AssistantEvent | null {
   const resultSummary =
     typeof record.result_summary === "string" ? record.result_summary : null;
   const error = typeof record.error === "string" ? record.error : null;
+  const purpose = typeof record.purpose === "string" ? record.purpose : null;
   return {
     type: "tool_call",
     payload: {
@@ -478,6 +497,10 @@ function parseToolCall(record: Record<string, unknown>): AssistantEvent | null {
       status,
       result_summary: resultSummary,
       error,
+      purpose,
+      ...(Array.isArray(record.chat_sources) && record.chat_sources.every((item) => typeof item === "string")
+        ? { chat_sources: record.chat_sources as string[] }
+        : {}),
     },
   };
 }

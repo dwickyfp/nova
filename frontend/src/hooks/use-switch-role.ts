@@ -1,32 +1,34 @@
 import { useCallback } from 'react'
 import { api } from '@/lib/api-client'
-import { useAuthStore } from '@/stores/auth-store'
+import { useAuthStore, type AuthUser } from '@/stores/auth-store'
 
-/**
- * Switch the session's active role. The page reloads afterwards so every cache
- * and in-flight result scoped to the previous role is discarded.
- */
+export async function switchSessionRole(role: string): Promise<AuthUser> {
+  const { auth, securityEpoch } = useAuthStore.getState()
+  if (!auth.user?.roles.includes(role)) throw new Error('This role is no longer assigned to you.')
+  if (auth.user.activeRole === role) return auth.user
+  const result = await api.request<{
+    username: string
+    roles: string[]
+    active_role: string
+    security_context_version: number
+  }>('/auth/switch-role', { method: 'POST', body: JSON.stringify({ role }), securityEpoch })
+  if (result.username !== auth.user.username || result.active_role !== role) {
+    throw new Error('The requested role was not activated.')
+  }
+  const user = {
+    username: result.username,
+    roles: result.roles,
+    activeRole: result.active_role,
+    securityContextVersion: result.security_context_version,
+  }
+  auth.setUser(user)
+  return user
+}
+
 export function useSwitchRole() {
-  const user = useAuthStore((state) => state.auth.user)
-  const setUser = useAuthStore((state) => state.auth.setUser)
-  return useCallback(
-    async (role: string) => {
-      if (!user || role === user.activeRole) return
-      const result = await api.post<{
-        username: string
-        roles: string[]
-        active_role: string
-        security_context_version: number
-        session_id: string
-      }>('/auth/switch-role', { role })
-      setUser({
-        username: result.username,
-        roles: result.roles,
-        activeRole: result.active_role,
-        securityContextVersion: result.security_context_version,
-      })
-      window.location.reload()
-    },
-    [setUser, user]
-  )
+  return useCallback(async (role: string) => {
+    if (useAuthStore.getState().auth.user?.activeRole === role) return
+    await switchSessionRole(role)
+    window.location.reload()
+  }, [])
 }

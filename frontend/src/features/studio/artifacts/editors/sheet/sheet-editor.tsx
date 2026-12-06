@@ -15,12 +15,14 @@ import type { ArtifactEditorProps, ArtifactCursor, ArtifactRegion } from "../../
 import { AstroMark, DashedBox, LiveCursor, isAstro, toneOf, type Point } from "../shared/collab";
 import { cellOf, useGovernedRows } from "../shared/governed";
 import { EditorToolbar, ToolButton, ToolDivider, ToolSelect } from "../shared/toolbar";
-import { CommentThread } from "./comment-thread";
+import { CommentThread, NewComment } from "./comment-thread";
+import { bindSheetMenu, type SheetMenuAction } from "./context-menu";
+import { SheetTableView } from "./sheet-table-view";
 import { pointer } from "../shared/patch";
 import { useEdits } from "../shared/use-edits";
 import {
   cellName, columnLetter, evaluateFormula, formatValue, formulaParts, FormulaError, inBox, parseCell, parseRange,
-  cellPatches, pendingCells, rangeName, sheetBody, type CellBox, type CellFormat, type SheetCell, type SheetRange,
+  cellPatches, fromTsv, pendingCells, rangeName, sheetBody, shiftBlocked, shiftTab, toTsv, type CellBox, type CellFormat, type SheetCell, type SheetRange,
   type SheetTab, type Value,
 } from "./model";
 
@@ -56,7 +58,7 @@ function useRangeValues(range: SheetRange | undefined, binding: Props["revision"
 }
 
 /** Every governed range of the sheet; ranges are few, so one hook call per range slot. */
-function useSheetData(sheet: SheetTab | undefined, bindings: Props["revision"]["content"]["bindings"]) {
+export function useSheetData(sheet: SheetTab | undefined, bindings: Props["revision"]["content"]["bindings"]) {
   const ranges = sheet?.ranges ?? [];
   const find = (range?: SheetRange) => bindings.find((b) => b.binding_id === range?.binding_id);
   const a = useRangeValues(ranges[0], find(ranges[0]));
@@ -288,6 +290,57 @@ export function SheetEditor(props: Props) {
     void edits.edit(cellPatches(body, sheet.sheet_id, cells), `${cellName(selection.c0, row)}:${cellName(selection.c1, row)}`, "Added totals");
   };
 
+  // ---- right-click menu (AR9c) --------------------------------------------
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [composing, setComposing] = useState<{ cell: string; range: string } | null>(null);
+  const [menuError, setMenuError] = useState<string | null>(null);
+  const textOf = (c: number, r: number) => {
+    const name = cellName(c, r);
+    return formatValue(valueOf(c, r), contentOf(name).cell?.format ?? data.formats.get(name), body.decimals);
+  };
+  const clearBox = (box: CellBox, summaryText: string) => {
+    if (!sheet) return;
+    const cells: Record<string, SheetCell | null> = {};
+    for (let r = box.r0; r <= box.r1; r++) for (let c = box.c0; c <= box.c1; c++) if (sheet.cells[cellName(c, r)]) cells[cellName(c, r)] = null;
+    if (Object.keys(cells).length) void edits.edit(cellPatches(body, sheet.sheet_id, cells), rangeName(box), summaryText);
+  };
+  const shiftRows = (shift: Parameters<typeof shiftTab>[1], anchor: string, summaryText: string) => {
+    if (!sheet || shiftBlocked(sheet, shift)) return;
+    void edits.edit([{ op: "set", path: pointer("sheets", tabIndex), value: shiftTab(sheet, shift) }], anchor, summaryText);
+  };
+  const runMenu = (action: SheetMenuAction, box: CellBox) => {
+    setMenuError(null);
+    const name = rangeName(box);
+    const copy = () => navigator.clipboard.writeText(toTsv(box, textOf)).catch(() => { setMenuError("The cells could not be copied. Allow clipboard access and try again."); throw new Error("clipboard"); });
+    const rows = box.r1 - box.r0 + 1, cols = box.c1 - box.c0 + 1;
+    switch (action) {
+      case "copy": void copy().catch(() => undefined); break;
+      case "cut": void copy().then(() => clearBox(box, `Cut ${name}`), () => undefined); break;
+      case "paste":
+        void navigator.clipboard.readText().then((text) => {
+          if (!sheet || !text) return;
+          const cells = fromTsv(text, { col: box.c0, row: box.r0 });
+          const refs = Object.keys(cells).map((n) => parseCell(n)!);
+          const end = { c0: box.c0, r0: box.r0, c1: Math.max(...refs.map((r) => r.col)), r1: Math.max(...refs.map((r) => r.row)) };
+          void edits.edit(cellPatches(body, sheet.sheet_id, cells), rangeName(end), `Pasted into ${rangeName(end)}`);
+        }, () => setMenuError("Nothing could be pasted. Allow clipboard access and try again."));
+        break;
+      case "insert-rows": shiftRows({ axis: "row", at: box.r0, count: rows }, name, `Inserted ${rows === 1 ? "a row" : `${rows} rows`} above row ${box.r0 + 1}`); break;
+      case "insert-columns": shiftRows({ axis: "col", at: box.c0, count: cols }, name, `Inserted ${cols === 1 ? "a column" : `${cols} columns`} left of ${columnLetter(box.c0)}`); break;
+      case "delete-rows": shiftRows({ axis: "row", at: box.r0, count: -rows }, name, rows === 1 ? `Deleted row ${box.r0 + 1}` : `Deleted rows ${box.r0 + 1}–${box.r1 + 1}`); break;
+      case "clear": clearBox(box, `Cleared ${name}`); break;
+      case "comment": setComposing({ cell: cellName(box.c0, box.r0), range: name }); break;
+      case "format": rootRef.current?.querySelector<HTMLElement>('[aria-label="Format as percent"]')?.focus(); break;
+      case "chart": region.ask(regionFor(box)); break;
+    }
+  };
+  const menuRef = useRef(runMenu);
+  menuRef.current = runMenu;
+  useEffect(() => {
+    if (!sheet) return;
+    return bindSheetMenu({ sheetId: sheet.sheet_id, readOnly, blocked: (shift) => shiftBlocked(sheet, shift), run: (action, box) => menuRef.current(action, box) });
+  }, [sheet, readOnly]);
+
   // ---- Astro and people -----------------------------------------------------
   const trails = useRef(new Map<string, Point[]>());
   const last = useRef(new Map<string, Point>());
@@ -402,7 +455,7 @@ export function SheetEditor(props: Props) {
   const tooltipFor = hoverCell?.cell?.formula && hoverRef ? { name: hover!, formula: hoverCell.cell.formula, ref: hoverRef } : null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-artifact-editor="sheet">
+    <div ref={rootRef} className="flex min-h-0 flex-1 flex-col" data-artifact-editor="sheet">
       {!readOnly && (
         <EditorToolbar right={layout === "page" ? <span className="type-caption text-muted-foreground">Saved</span> : undefined}>
           <ToolButton icon={Undo2} label="Undo" onClick={() => void edits.undo()} />
@@ -557,6 +610,21 @@ export function SheetEditor(props: Props) {
                 onReply={async (text) => (await edits.edit([{ op: "insert", path: pointer("sheets", tabIndex, "comments", sheet.comments.indexOf(openThread), "replies", "-"), value: { author: viewer, created_at: new Date().toISOString(), body: text } }], openThread.cell, `Replied on ${openThread.cell}`))!} />
             );
           })()}
+          {composing && (() => {
+            const ref = parseCell(composing.cell)!;
+            return (
+              <NewComment range={composing.range} style={{ left: Math.max(8, (width || gridW) - 242), top: Math.max(8, rowY(ref.row) - RH) }}
+                onCancel={() => setComposing(null)}
+                onSubmit={async (text) => {
+                  const note = { comment_id: crypto.randomUUID(), cell: composing.cell, author: viewer, created_at: new Date().toISOString(), body: text, replies: [], resolved: false };
+                  const result = (await edits.edit([sheet.comments.length
+                    ? { op: "insert", path: pointer("sheets", tabIndex, "comments", "-"), value: note }
+                    : { op: "set", path: pointer("sheets", tabIndex, "comments"), value: [note] }], composing.range, `Commented on ${composing.range}`))!;
+                  if (result.status === "applied") setComposing(null);
+                  return result;
+                }} />
+            );
+          })()}
           {editing && active && (() => {
             const r = boxRect({ c0: active.col, r0: active.row, c1: active.col, r1: active.row });
             return <input autoFocus aria-label={`Edit ${editing.name}`} value={editing.text}
@@ -567,6 +635,9 @@ export function SheetEditor(props: Props) {
               onBlur={() => editing && void commit(editing.name, editing.text)} />;
           })()}
         </div>
+        {menuError && (
+          <p role="alert" className="absolute right-3 bottom-3 rounded-md bg-status-danger-bg px-2.5 py-1.5 type-caption text-status-danger">{menuError}</p>
+        )}
         {data.state === "error" && (
           <p role="alert" className="absolute right-3 bottom-3 rounded-md bg-status-danger-bg px-2.5 py-1.5 type-caption text-status-danger">
             Some values could not be read with your role. Cells that come from data stay empty.
@@ -626,3 +697,8 @@ function FormulaTip({ formula, x, y }: { formula: string; x: number; y: number }
 }
 
 export type { ArtifactCursor };
+
+/** The sheet's editor, or its table view on a tablet beside a chat (frame M6) and on a phone (M18). */
+export function SheetArtifact(props: Props) {
+  return props.layout === "tablet" || props.layout === "phone" ? <SheetTableView {...props} /> : <SheetEditor {...props} />;
+}

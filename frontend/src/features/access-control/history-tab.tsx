@@ -2,10 +2,11 @@
  * History tab (frame 44b): every access change LakeSpace made through Ranger,
  * read from the Audit trail's security admin events.
  */
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { AlertCircle, History } from "lucide-react";
-import { Link } from "@tanstack/react-router";
+import { AuditEventSheet, type AuditItem } from "@/features/monitoring/audit-trail";
+import { DateRangeFilter, presetRange, type PeriodValue } from "@/features/monitoring/components/date-range-filter";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import {
@@ -17,7 +18,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  FilterPopover,
   InitialsAvatar,
+  Segmented,
   LakeEmpty,
   SkeletonRows,
   TableCard,
@@ -28,20 +31,13 @@ import {
 } from "@/features/monitoring/components/lake-kit";
 import { api } from "@/lib/api-client";
 
-type AuditItem = {
-  log_id: string;
-  event_time: string;
-  user_name: string;
-  object_type: string;
-  object_name: string;
-  action: string;
-  status: string;
-};
-
 type ChangeKind = "Created" | "Changed" | "Removed";
 
 /** What each security admin action did, in words, and its change kind. */
 const ACTIONS: Record<string, { kind: ChangeKind; text: string }> = {
+  CREATE_MASK: { kind: "Created", text: "Created a column mask" },
+  CREATE_ROW_CONDITION: { kind: "Created", text: "Created a row filter" },
+  CHANGE_MASK: { kind: "Changed", text: "Changed a column mask" },
   CREATE_ROLE: { kind: "Created", text: "Created the role" },
   DROP_ROLE: { kind: "Removed", text: "Dropped the role" },
   GRANT_ROLE: { kind: "Changed", text: "Granted the role to a person" },
@@ -77,48 +73,46 @@ function when(value: string) {
 
 export function AccessHistoryTab() {
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState(6);
   const [search, setSearch] = useState("");
 
+  const [period, setPeriod] = useState<PeriodValue | null>(() => presetRange("month30"));
+  const [users, setUsers] = useState<string[]>([]);
+  const [kind, setKind] = useState("");
+  const [openEvent, setOpenEvent] = useState<AuditItem | null>(null);
+  const params = new URLSearchParams({event_type: "security_admin", rule_changes_only: "true", limit: String(pageSize),
+    offset: String((page - 1) * pageSize)});
+  if (period) {
+    params.set("date_from", period.from.toISOString());
+    params.set("date_to", period.to.toISOString());
+  }
+  if (kind) params.set("change_kind", kind);
+  if (search.trim()) params.set("change_search", search.trim());
+  users.forEach(user => params.append("users", user));
   const history = useQuery({
-    queryKey: ["access-control", "history", page, pageSize],
-    queryFn: () =>
-      api.get<{ items: AuditItem[]; total: number }>(
-        `/monitoring/audit?${new URLSearchParams({
-          event_type: "security_admin",
-          limit: String(pageSize),
-          offset: String((page - 1) * pageSize),
-        }).toString()}`,
-      ),
+    queryKey: ["access-control", "history", params.toString()],
+    queryFn: () => api.get<{items: AuditItem[]; total: number;
+      people?: {user_name: string; count: number}[]}>(`/monitoring/audit?${params}`),
     placeholderData: keepPreviousData,
   });
-
-  const items = history.data?.items ?? [];
+  const shown = history.data?.items ?? [];
   const total = history.data?.total ?? 0;
-  const shown = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return items;
-    return items.filter((item) =>
-      [item.user_name, item.object_name, item.object_type, describe(item).text]
-        .join(" ")
-        .toLowerCase()
-        .includes(query),
-    );
-  }, [items, search]);
-
   return (
     <>
       <Toolbar>
         <ToolbarSearch
           value={search}
-          onChange={setSearch}
+          onChange={value => {setSearch(value); setPage(1)}}
           placeholder="Search rules or people"
         />
+        <Segmented label="Change" value={kind} onChange={value => {setKind(value); setPage(1)}}
+          items={["", "Created", "Changed", "Removed"].map(value => ({value, label: value || "All"}))} />
+        <DateRangeFilter value={period} onChange={value => {setPeriod(value); setPage(1)}} />
+        <FilterPopover label="Changed by" avatar value={users} onChange={value => {setUsers(value); setPage(1)}}
+          options={(history.data?.people ?? []).map(person => ({value: person.user_name, count: person.count}))} />
         <ToolbarSpacer />
         <span className="type-caption text-muted-foreground">
-          {search.trim()
-            ? `${shown.length} of ${items.length} on this page`
-            : `${total} ${total === 1 ? "change" : "changes"}`}
+          {total} {total === 1 ? "change" : "changes"}
         </span>
       </Toolbar>
       <TableCard>
@@ -152,9 +146,9 @@ export function AccessHistoryTab() {
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="w-[130px] ps-2.5">When</TableHead>
                   <TableHead className="w-[150px]">Changed by</TableHead>
-                  <TableHead>Rule or role</TableHead>
+                  <TableHead>Rule</TableHead>
                   <TableHead className="w-[110px]">Change</TableHead>
-                  <TableHead className="w-[300px]">What changed</TableHead>
+                  <TableHead className="w-[360px]">What changed</TableHead>
                   <TableHead className="w-[64px] pe-2.5">
                     <span className="sr-only">Open in Audit</span>
                   </TableHead>
@@ -190,14 +184,9 @@ export function AccessHistoryTab() {
                           {change.kind}
                         </StatusBadge>
                       </TableCell>
-                      <TableCell className="truncate">{change.text}</TableCell>
+                      <TableCell className="truncate">{item.change_summary || change.text}</TableCell>
                       <TableCell className="pe-2.5">
-                        <Link
-                          to="/monitoring/audit"
-                          className="type-body text-lake hover:underline"
-                        >
-                          View
-                        </Link>
+                        <button className="type-body text-lake hover:underline" onClick={() => setOpenEvent(item)}>View</button>
                       </TableCell>
                     </TableRow>
                   );
@@ -208,7 +197,7 @@ export function AccessHistoryTab() {
               page={page}
               pageSize={pageSize}
               total={total}
-              pageSizes={[10, 25, 50]}
+              pageSizes={[6, 25, 50]}
               onPageChange={setPage}
               onPageSizeChange={(value) => {
                 setPageSize(value);
@@ -218,6 +207,7 @@ export function AccessHistoryTab() {
           </>
         )}
       </TableCard>
+      <AuditEventSheet event={openEvent} onClose={() => setOpenEvent(null)} />
     </>
   );
 }

@@ -41,7 +41,17 @@ export type SyncRun = {
   started_at: string | null
   finished_at: string | null
   counts: Record<string, number>
+  /** Objects this run added or changed that your role lists (dropped ones stay in counts). */
+  changes?: SyncChange[]
   error: string | null
+}
+
+export type SyncChange = {
+  change: 'added' | 'changed' | 'dropped' | string
+  database: string
+  object: string
+  columns_added?: number | null
+  columns_removed?: number | null
 }
 
 export type AlterCatalogInput = {

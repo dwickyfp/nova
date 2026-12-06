@@ -157,9 +157,9 @@ export function ThreadHistory({
                 size="icon-sm"
                 disabled={disabled}
                 aria-label="Chat history"
-                className="aria-expanded:bg-muted aria-expanded:text-foreground [&_svg]:size-3.5"
+                className="aria-expanded:bg-muted aria-expanded:text-foreground [&_svg]:size-3.5 max-sm:size-11 max-sm:rounded-[10px] max-sm:text-ink-secondary max-sm:[&_svg]:!size-5"
               >
-                <History aria-hidden="true" />
+                <History aria-hidden="true" className="size-3.5 max-sm:size-5" />
               </Button>
             </PopoverTrigger>
           </TooltipTrigger>

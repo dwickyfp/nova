@@ -15,6 +15,10 @@ export type Figure = {
   badge?: string;
   currency?: string;
   decimals?: number;
+  /** "points": the delta is a difference of two percentages as a fraction; 0.031 reads as +3.1 pts. */
+  deltaUnit?: "relative" | "points";
+  /** "down" where a fall is good (refunds, costs): a rise then reads red and a fall green. */
+  better?: "up" | "down";
 };
 
 function formatter(figure: Figure): Intl.NumberFormat {
@@ -49,27 +53,39 @@ function compactFigure(figure: Figure): string {
 
 /**
  * Tile columns follow the space the tiles get, not the window: at most three
- * per row and never narrower than 9rem, so tiles in a half-width row wrap
+ * per row and never narrower than 7rem, so tiles in a half-width row wrap
  * instead of cutting their figures short, and a lone tile keeps its size.
+ * In a narrow card (under 28rem, as in the conversation pane of O2) three
+ * tiles still share a row and each switches to the compact figure. A phone
+ * (M2) is not such a pane: two tiles share a row and keep the large figure.
  */
 export const FIGURE_GRID =
-  "grid gap-2.5 grid-cols-[repeat(auto-fill,minmax(max(min(100%,9rem),calc((100%_-_1.25rem)/3)),1fr))]";
+  "@container grid gap-2.5 grid-cols-[repeat(auto-fill,minmax(max(min(100%,7rem),calc((100%_-_1.25rem)/3)),1fr))]";
 
 const change = new Intl.NumberFormat(undefined, {
   style: "percent",
   maximumFractionDigits: 1,
   signDisplay: "exceptZero",
 });
+const points = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, signDisplay: "exceptZero" });
+
+function changeText(delta: number, unit: Figure["deltaUnit"]): string {
+  return unit === "points" ? `${points.format(delta * 100)} pts` : change.format(delta);
+}
 
 export function FigureTile({ figure }: { figure: Figure }) {
   const delta = typeof figure.delta === "number" && Number.isFinite(figure.delta) ? figure.delta : null;
+  const good = delta === null ? 0 : figure.better === "down" ? -delta : delta;
   return (
-    <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-divider bg-card px-3 py-2.5" data-figure>
+    <div
+      className="flex min-w-0 flex-col gap-1 rounded-lg border border-divider bg-card px-3 py-2.5 @max-[28rem]:gap-0.5 @max-[28rem]:px-2.5 @max-[28rem]:py-2 max-sm:gap-1! max-sm:px-3! max-sm:py-2.5!"
+      data-figure
+    >
       <dt className="line-clamp-2 type-caption text-muted-foreground" title={figure.label}>
         {figure.label}
       </dt>
       <dd
-        className="truncate type-figure-large"
+        className="truncate type-figure-large @max-[28rem]:type-figure-small max-sm:type-figure-large!"
         title={figure.value === null ? undefined : exactFigure(figure)}
       >
         {figure.value === null ? (
@@ -84,7 +100,7 @@ export function FigureTile({ figure }: { figure: Figure }) {
             <span
               className={cn(
                 "inline-flex items-center gap-1 tabular-nums",
-                delta > 0 ? "text-success-strong" : delta < 0 ? "text-destructive" : "text-muted-foreground",
+                good > 0 ? "text-success-strong" : good < 0 ? "text-destructive" : "text-muted-foreground",
               )}
             >
               {delta > 0 ? (
@@ -92,7 +108,7 @@ export function FigureTile({ figure }: { figure: Figure }) {
               ) : delta < 0 ? (
                 <ArrowDownRight className="size-3" aria-hidden="true" />
               ) : null}
-              {change.format(delta)}
+              {changeText(delta, figure.deltaUnit)}
             </span>
           ) : null}
           {figure.badge ? (

@@ -1,6 +1,6 @@
 ---
 title: What is Dataviz?
-description: Learn what the Dataviz tab in LakeStudio is, how it relates to BI, and how to open it.
+description: Learn what Dataviz in LakeStudio is, how it relates to BI, and how to open it.
 ---
 
 ## What it is
@@ -32,14 +32,16 @@ Some words used on these pages:
 
 ## Open Dataviz
 
-1. In Studio, click **Dataviz** in the switch at the top of the page.
+1. In Studio, click **Dashboards** in the Studio sidebar. On a phone, tap
+   **Dashboards** in the tab bar at the bottom.
 2. The list of dashboards you can open appears.
 3. The **Astro** panel opens on the right. Click **Close Astro** to
    hide it and give the dashboard the full width; click **Astro** at the
    top right to bring it back.
 
-Click **Agent** in the same switch to go back to the chat. Studio keeps the
-dashboard you had open, so switching back and forth does not lose your place.
+Click **New chat** or a conversation in the Studio sidebar to go back to the
+chat. Studio keeps the dashboard you had open, so going back and forth does
+not lose your place.
 
 ## What you can do
 

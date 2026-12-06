@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/tooltip";
 import type { AgentThread } from "@/features/agents/api";
 import { relativeUpdatedAt } from "./thread-time";
+import { MEDIUM_QUERY, useMedia } from "./use-studio-size";
 
 export type StudioView = "chat" | "artifacts" | "files" | "dashboards" | "capabilities" | "news";
 
@@ -143,6 +144,8 @@ export function StudioSidebar({
 }) {
   const canManageThreads = Boolean(onDeleteThread || onRenameThread);
   const activeView = view;
+  // The tablet rail marks New chat while a chat is open (mkit tablet, M6).
+  const tabletRail = useMedia(MEDIUM_QUERY);
 
   if (!open) {
     return (
@@ -158,7 +161,7 @@ export function StudioSidebar({
         </RailTip>
         <div className="h-2 shrink-0" />
         <RailTip label="New chat">
-          <button type="button" onClick={onNewChat} aria-label="New chat" className={railItemClass}>
+          <button type="button" onClick={onNewChat} aria-label="New chat" data-active={tabletRail && activeView === "chat"} className={railItemClass}>
             <RailItemBody icon={SquarePen} label="New chat" />
           </button>
         </RailTip>
@@ -178,11 +181,12 @@ export function StudioSidebar({
         ))}
         <div className="flex-1" />
         <RailTip label="Back to LakeSpace">
-          <a href="/" aria-label="Back to LakeSpace" className={railItemClass}>
+          {/* The tablet rail (M9, M15) ends on the account; the way back is in the expanded sidebar. */}
+          <a href="/" aria-label="Back to LakeSpace" className={cn(railItemClass, "max-lg:hidden")}>
             <RailItemBody icon={ArrowLeft} label="LakeSpace" />
           </a>
         </RailTip>
-        <div className="h-1.5 shrink-0" />
+        <div className="h-1.5 shrink-0 max-lg:hidden" />
         {footer}
       </aside>
     );

@@ -1,3 +1,4 @@
+import type { AccessRefusal } from "./access-denied-card";
 import { processSummary } from "./process-summary";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { highlightExplorerSql as highlightSql } from "@/features/database-explorer/sql-highlighter";
@@ -56,6 +57,8 @@ export type RailStep = {
   skillName?: string;
   /** A plain label for a tool whose identifier is opaque (an MCP tool). */
   displayName?: string;
+  /** The tool a guard refused to run, so its card keeps the tool's icon. */
+  refusedTool?: string;
   /** The line the user reads. */
   text: string;
   status: ToolCallStatus | "running" | "done";
@@ -73,6 +76,8 @@ export type RailStep = {
   at?: string;
   /** How long a finished tool call ran. */
   durationMs?: number;
+  /** The table the active role could not read, for the access card (L9). */
+  access?: AccessRefusal;
 };
 
 const PHASE_ICON: Record<ThinkingPhase, LucideIcon> = {

@@ -67,7 +67,9 @@ function bestScore(models: ModelInfo[]) {
   const best = same.reduce((a, b) =>
     (lower ? b.metric.value < a.metric.value : b.metric.value > a.metric.value) ? b : a
   )
-  return { label, value: best.metric.value, model: best.model }
+  const prior = best.model.previous_metrics?.[best.metric.key]
+  const delta = typeof prior === 'number' && Number.isFinite(prior) ? best.metric.value - prior : null
+  return { label, value: best.metric.value, model: best.model, delta }
 }
 
 /**
@@ -93,6 +95,8 @@ export function ModelsTab({
   const setTrainOpen = onTrainOpenChange ?? setTrainOpenState
 
   const [openModel, setOpenModel] = useState<ModelInfo | null>(null)
+  const [editing, setEditing] = useState<ModelInfo | null>(null)
+  const [description, setDescription] = useState('')
   const [deleteDialog, setDeleteDialog] = useState<ModelInfo | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
@@ -124,21 +128,25 @@ export function ModelsTab({
   }, [aliases])
 
   const servingCount = models.filter((m) => servedVersions.has(m.model_id)).length
-  const trainingCount = models.filter((m) => isTraining(m.latest_status)).length
-  const readyCount = models.filter((m) => m.latest_status?.toLowerCase() === 'ready').length
-  const failedCount = models.filter((m) => m.latest_status?.toLowerCase() === 'failed').length
-  const databases = new Set(aliases.map((a) => a.database_name ?? '')).size
+  const trainingCount = models.filter((m) => (m.training_version != null || isTraining(m.latest_status))).length
+  const served = models.filter((model) => servedVersions.has(model.model_id))
+  const endpointModels = served.filter((model) => model.endpoint_calls_7d).length
+  const batchModels = served.filter((model) => model.batch_calls_7d).length
+  const predictions = models.reduce((sum, model) => sum + (model.predictions_7d ?? 0), 0)
+  const previous = models.reduce((sum, model) => sum + (model.previous_predictions_7d ?? 0), 0)
+  const growth = previous ? Math.round(100 * (predictions - previous) / previous) : null
   const best = bestScore(models)
 
   const filtered = useMemo(() => {
     let result = models
     if (segment === 'serving') result = result.filter((m) => servedVersions.has(m.model_id))
-    if (segment === 'training') result = result.filter((m) => isTraining(m.latest_status))
+    if (segment === 'training') result = result.filter((m) => (m.training_version != null || isTraining(m.latest_status)))
     const q = search.trim().toLowerCase()
     if (q) {
       result = result.filter((m) =>
         [
           m.model_name,
+          m.description ?? '',
           m.model_type,
           modelTypeLabel(m.model_type),
           m.algorithm ?? '',
@@ -150,6 +158,28 @@ export function ModelsTab({
     }
     return result
   }, [models, search, segment, servedVersions])
+
+  useEffect(() => {
+    if (!trainingCount) return
+    const timer = window.setInterval(() => { if (!document.hidden) void fetchModels() }, 5000)
+    return () => window.clearInterval(timer)
+  }, [fetchModels, trainingCount])
+
+  const saveDescription = async () => {
+    if (!editing?.metadata_revision) return
+    setSubmitting(true)
+    try {
+      await api.patch(`/ml/models/${encodeURIComponent(editing.model_id)}/description`, {
+        description, expected_revision: editing.metadata_revision,
+      })
+      setEditing(null)
+      await fetchModels()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save description')
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
   const handleDelete = async () => {
     if (!deleteDialog) return
@@ -175,23 +205,25 @@ export function ModelsTab({
           tone='primary'
           value={loading ? '—' : servingCount}
           hint={
-            aliases.length
-              ? `${aliases.length} ${aliases.length === 1 ? 'alias' : 'aliases'} · ${databases} ${databases === 1 ? 'database' : 'databases'}`
-              : 'No alias points at a model yet'
+            `${endpointModels} ${endpointModels === 1 ? 'endpoint' : 'endpoints'} · ${batchModels} batch`
           }
         />
         <MetricCard
-          label='Ready'
+          label='Predictions'
           icon={Zap}
           tone='success'
-          value={loading ? '—' : readyCount}
-          hint={`${trainingCount} training · ${failedCount} failed`}
+          value={loading ? '—' : compactNumber(predictions)}
+          trend={growth === null ? undefined : <StatusBadge tone='neutral'>{growth > 0 ? '+' : ''}{growth}%</StatusBadge>}
+          hint='Last 7 days'
         />
         <MetricCard
           label={best ? `Best ${best.label}` : 'Best score'}
           icon={ChartLine}
           className='[&>div:first-child>span]:bg-tile-teal-bg [&>div:first-child>span]:text-tile-teal'
           value={best ? formatMetric(best.value) : '—'}
+          trend={best?.delta != null && <StatusBadge tone='neutral'>
+            {best.delta > 0 ? '+' : ''}{formatMetric(best.delta)}
+          </StatusBadge>}
           hint={best ? `${best.model.model_name} v${best.model.latest_version ?? 1}` : 'No scored model yet'}
         />
       </div>
@@ -255,13 +287,13 @@ export function ModelsTab({
           }
         />
       ) : (
-        <ListRows>
+        <ListRows className='max-h-[226px] overflow-y-auto [&>[data-slot=list-row]]:shrink-0'>
           {filtered.map((model) => {
             const metric = primaryMetric(model.latest_metrics)
             const served = servedVersions.get(model.model_id)
-            const status = modelStatus(model.latest_status, !!served)
-            const training = isTraining(model.latest_status)
-            const version = served?.length ? Math.max(...served) : (model.latest_version ?? 1)
+            const training = model.training_version != null || isTraining(model.latest_status)
+            const status = modelStatus(training ? "TRAINING" : model.latest_status, !!served)
+            const version = model.training_version ?? (served?.length ? Math.max(...served) : (model.latest_version ?? 1))
             return (
               <ListRow
                 key={model.model_id}
@@ -279,20 +311,20 @@ export function ModelsTab({
                 selected={openModel?.model_id === model.model_id}
                 tile={<IconTile icon={Brain} tone={toneFor(model.model_name)} />}
                 name={model.model_name}
-                description={`${modelTypeLabel(model.model_type)}${model.target_column ? ` · predicts ${model.target_column}` : ''}`}
+                description={model.description || `${modelTypeLabel(model.model_type)}${model.target_column ? ` · predicts ${model.target_column}` : ''}`}
                 chip={
                   <ContextChip
                     label='Version'
-                    value={`v${version} · ${training ? 'training' : algorithmLabel(model.algorithm).toLowerCase()}`}
+                    value={`v${version} · ${training ? (model.training_percent == null ? 'training' : `training ${model.training_percent}%`) : algorithmLabel(model.algorithm).toLowerCase()}`}
                   />
                 }
                 stats={[
                   {
-                    label: metric ? metricLabel(metric.key) : 'Score',
+                    label: metric ? metricLabel(metric.key) : model.model_type === 'regression' ? 'R²' : 'Score',
                     value: metric ? formatMetric(metric.value) : '—',
                   },
-                  { label: 'Rows', value: compactNumber(model.training_rows) },
-                  { label: 'Features', value: model.feature_columns?.length ?? '—' },
+                  { label: 'Calls · 7 d', value: model.endpoint_calls_7d ? compactNumber(model.endpoint_calls_7d) : model.batch_calls_7d ? 'Batch' : '—' },
+                  { label: 'Latency', value: model.latency_ms == null ? '—' : `${model.latency_ms} ms` },
                 ]}
                 end={
                   <>
@@ -308,6 +340,10 @@ export function ModelsTab({
                           <Eye />
                           View versions
                         </DropdownMenuItem>
+                        <DropdownMenuItem disabled={!model.metadata_revision} onClick={() => {
+                          setEditing(model)
+                          setDescription(model.description ?? '')
+                        }}>Edit description</DropdownMenuItem>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem variant='destructive' onClick={() => setDeleteDialog(model)}>
                           <Trash2 />
@@ -327,7 +363,8 @@ export function ModelsTab({
         open={trainOpen}
         onOpenChange={setTrainOpen}
         models={models}
-        onTrained={fetchModels}
+        servingVersions={servedVersions}
+        onTrained={async (compare) => { await fetchModels(); if (compare) setOpenModel(compare) }}
       />
 
       <ModelDrawer
@@ -337,6 +374,18 @@ export function ModelsTab({
         onDeployed={fetchModels}
       />
 
+      <Dialog open={!!editing} onOpenChange={open => { if (!open) setEditing(null) }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Edit description</DialogTitle>
+            <DialogDescription>{editing?.model_name}</DialogDescription></DialogHeader>
+          <Input aria-label="Model description" maxLength={512} value={description}
+            onChange={event => setDescription(event.target.value)} />
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+            <Button disabled={submitting} onClick={() => void saveDescription()}>Save description</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={!!deleteDialog} onOpenChange={(open) => !open && setDeleteDialog(null)}>
         <DialogContent>
           <DialogHeader>

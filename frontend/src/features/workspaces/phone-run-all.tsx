@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { failureSentence, statementLabel } from "./run-all-text";
-import { decimalScale, formatNumber } from "./result-format";
+import { displayValue as display } from "./result-format";
 import type { OnFail, RunStep } from "./run-all";
 import type { QueryResponse } from "./types";
 
@@ -29,13 +29,6 @@ function StepIcon({ state, size = 16 }: { state: RunStep["state"]; size?: 16 | 1
   if (state === "running") return <LoaderCircle aria-hidden className={cn(base, "animate-spin text-lake")} />;
   return <CircleDashed aria-hidden className={cn(base, "text-muted-foreground")} />;
 }
-
-const display = (value: unknown, type?: string) =>
-  value === null || value === undefined
-    ? "NULL"
-    : typeof value === "number"
-      ? formatNumber(value, decimalScale(type))
-      : String(value);
 
 /** One record as a touch row: the first column, the middle ones as a caption, the last as the value. */
 function RecordRow({ result, row }: { result: QueryResponse; row: unknown[] }) {
@@ -142,7 +135,11 @@ export function PhoneRunAllResults({
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pt-3 pb-4">
-        <div role="status" aria-label="Run all summary" className="flex shrink-0 items-center gap-2 rounded-[10px] bg-subtle p-3 tabular-nums">
+        <div
+          role="status"
+          aria-label="Run all summary"
+          className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-[10px] bg-subtle p-3 whitespace-nowrap tabular-nums"
+        >
           {running ? (
             <>
               <StepIcon state="running" size={18} />
@@ -168,8 +165,7 @@ export function PhoneRunAllResults({
               ) : null}
             </>
           )}
-          <span className="flex-1" />
-          <span className="text-[12px] leading-4 text-muted-foreground">{rowsLabel(rows)}</span>
+          <span className="ms-auto text-[12px] leading-4 text-muted-foreground">{rowsLabel(rows)}</span>
         </div>
 
         <div role="group" aria-label="Results" className="flex h-11 shrink-0 gap-2 overflow-x-auto [scrollbar-width:none]">

@@ -18,7 +18,10 @@ import {
   type StoryDetail,
 } from "./newspaper-api";
 import { Byline, Chips, CondensedMasthead, Kicker, TONE_CHART, TONE_CLASS, clock, dayTitle, moveText, subject } from "./paper-parts";
+import { CompactStory } from "./news-small";
 import { NewsFailure } from "./story-parts";
+import { PhonePushedBar } from "../studio-phone-shell";
+import { useStudioSize } from "../use-studio-size";
 import { reportNewsPlace } from "./use-newspaper";
 
 const OUTLINE = [
@@ -60,6 +63,7 @@ function marks(story: Story) {
  * reading (N4a); selecting text offers Ask Astro, Add to brief, Share and Copy (N4c).
  */
 export function StoryPage(props: Props) {
+  const compact = useStudioSize() === "compact";
   const story = useQuery({
     queryKey: ["newspaper", props.epoch, "story", props.id],
     queryFn: ({ signal }) => newspaperApi.story(props.id, signal),
@@ -67,14 +71,35 @@ export function StoryPage(props: Props) {
     gcTime: 0,
     retry: false,
   });
-  if (story.isError)
+  if (compact && story.data)
     return (
-      <div className="p-8">
-        <NewsFailure error={story.error} retry={() => void story.refetch()} />
-      </div>
+      <CompactStory
+        story={story.data}
+        paper={props.paper}
+        reaction={props.reaction}
+        epoch={props.epoch}
+        onBack={() => props.onOpen(undefined)}
+        onReact={props.onReact}
+        onAsk={props.onAsk}
+        onInvestigate={props.onInvestigate}
+        investigateAgentId={props.investigateAgentId}
+      />
     );
-  if (!story.data) return <LoadingLines className="m-8" />;
-  return <Reading {...props} story={story.data} />;
+  const waiting = story.isError ? (
+    <div className="p-8 max-sm:p-4">
+      <NewsFailure error={story.error} retry={() => void story.refetch()} />
+    </div>
+  ) : !story.data ? (
+    <LoadingLines className="m-8 max-sm:m-4" />
+  ) : null;
+  if (!waiting) return <Reading {...props} story={story.data!} />;
+  if (!compact) return waiting;
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <PhonePushedBar title={props.paperName} onBack={() => props.onOpen(undefined)} backLabel="Back to the front page" />
+      {waiting}
+    </div>
+  );
 }
 
 function Reading({

@@ -12,6 +12,8 @@ import { ColumnsTab } from './columns-tab'
 import { LoadHistoryTab } from './table-history'
 import { AccessTab, InsightsTab, LineageTab, PopularityBars } from './table-insights'
 import { useTableStanding } from './table-standing'
+import { useExplorerLayout } from './layout-context'
+import { TabletTablePage } from './tablet-table'
 import { useAssistant } from '@/features/assistant/assistant-provider'
 import { formatRelativeTime } from '@/features/dashboard/home-data'
 import type { ExplorerNode, TableDetailResponse } from './types'
@@ -62,6 +64,7 @@ export function TableDetail({
     : null
   const standing = useTableStanding(catalog, tableDetail.database, tableDetail.name, !isSourceRelation)
   const ddl = tableDetail.properties.create_ddl
+  const tablet = useExplorerLayout() === 'tablet'
 
   const facts: Fact[] = [
     { icon: Table, label: model ? `${kind} · ${model}` : kind },
@@ -86,7 +89,7 @@ export function TableDetail({
     }
   }
 
-  return (
+  const page = (
     <div className='flex flex-col'>
       <ObjectHeader
         node={node}
@@ -257,5 +260,31 @@ export function TableDetail({
         ) : null}
       </Tabs>
     </div>
+  )
+  if (!tablet) return page
+  const tabletTabs: Array<[TableTab, string, number?]> = [
+    ...(isSourceRelation ? [] : [['insights', 'Insights'] as [TableTab, string]]),
+    ['columns', 'Columns', tableDetail.columns.length],
+    ['preview', 'Data preview'],
+    ['lineage', 'Lineage'],
+    ...(isSourceRelation ? [] : [['access', 'Access'] as [TableTab, string]]),
+    ...(ddl ? [['ddl', 'DDL'] as [TableTab, string]] : []),
+    isSourceRelation ? (['details', 'Details'] as [TableTab, string]) : (['history', 'Load history'] as [TableTab, string]),
+  ]
+  return (
+    <TabletTablePage
+      catalog={catalog}
+      detail={tableDetail}
+      owner={!isSourceRelation ? (standing.owner ?? null) : null}
+      kind={kind}
+      qualified={qualified}
+      tabs={tabletTabs}
+      tab={tab}
+      onTabChange={onTabChange}
+      onQuery={onQuery}
+    >
+      {/* The desktop tab panel without its header and strip. */}
+      <div className="[&>div>[data-slot=object-header]]:hidden [&_[aria-label='Table views']]:hidden">{page}</div>
+    </TabletTablePage>
   )
 }

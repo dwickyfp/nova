@@ -1,3 +1,4 @@
+import type { AccessRefusal } from "../access-denied-card";
 /**
  * One Studio turn as an ordered list of typed parts.
  *
@@ -71,6 +72,8 @@ export type ToolPart = PartBase & {
   detail?: string;
   /** Why the call failed, short and redacted. */
   reason?: string;
+  /** The table the active role could not read (L9). */
+  access?: AccessRefusal;
   /** How long the call ran, once it finished. */
   durationMs?: number;
   /** The run broke off while the call ran: its result is not confirmed. */
@@ -353,6 +356,7 @@ function reduce(state: TurnRunState, event: StudioEvent): TurnRunState {
               ...(event.progress ? { progress: [...part.progress, event.progress] } : {}),
               ...(event.detail !== undefined ? { detail: event.detail } : {}),
               ...(event.reason ? { reason: event.reason } : {}),
+              ...(event.access ? { access: event.access } : {}),
               ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
             },
       );

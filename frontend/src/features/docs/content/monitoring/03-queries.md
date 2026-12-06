@@ -17,7 +17,7 @@ tabs:
 
 ## Before you start
 
-Use an administrator role, such as `ACCOUNTADMIN`.
+Select `OPS_ADMIN` to inspect activity across users and stop a running query. Audit records the person who requested the stop and their active role.
 
 ## Open the page
 
@@ -40,8 +40,9 @@ open **Connections**. The table lists each connection's **User**, **Database**,
 
 1. In the query's row, click **Stop** (or **Stop query** in its details).
 2. Read the confirmation. It names the user, the database, how long the query
-   has run, and the start of its SQL. Stopping is recorded in Audit as you,
-   with your active role.
+   has run, and the start of its SQL. For a query that only reads data, it
+   says nothing needs to be undone. Stopping is recorded in Audit as you, with
+   your active role.
 3. Confirm with **Stop query**.
 
 LakeSpace shows *Query stopped*. This cannot be undone; the person who ran the
@@ -56,7 +57,9 @@ The table lists each statement's **Started**, **User**, **Database**,
 **Query**, **Status** (**Finished** or **Failed**), **Duration**, and **Rows**.
 
 - Filter with **Search SQL or query ID**, **Status**, **User**, and
-  **Database**.
+  **Database**. **Status** takes **Finished**, **Failed** or both.
+- **Export** downloads the filtered history as a CSV file, newest first, up to
+  500 statements.
 - **View all** under a table's **Top queries** in Database Explorer opens this
   tab with a **Table** filter: only statements that name that table. Remove the
   filter to see every statement.
@@ -67,7 +70,8 @@ The table lists each statement's **Started**, **User**, **Database**,
 - The **...** menu on a row offers **View details**, **Copy SQL**, and **Copy
   query ID**.
 
-**Ask Astro** opens the assistant, for example to explain why a query failed.
+**Ask Astro**, at the top of the page, opens the assistant on the open tab,
+for example to explain why a query failed.
 
 ## Cost
 

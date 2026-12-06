@@ -45,8 +45,9 @@ You will save an `INSERT` statement as a task with `CREATE TASK`, run it with
 5. Open **Tasks** in the sidebar. Find `log_orders` in the list. After a few
    seconds the badge next to its name changes to `success` (or `failed`), and
    **Runs** and **Succeeded** count the run.
-6. Click the row to open the task. The **Run history** panel at the bottom
-   lists the run. Click the run to see each step, its state, who it ran as,
+6. Click the row to open the task. In the step on the right, open **Runs**
+   and click **Open all runs**. The **Run history** panel at the bottom lists
+   the run. Click the run to see each step, its state, who it ran as,
    and how long it took.
 7. Check the table the task wrote to:
 
@@ -96,3 +97,17 @@ shows under the new task with the same name.
 > **Note:** LakeSpace checks the task's text when you create it, but tables are
 > checked when it runs. A task that writes to a table that does not exist is
 > saved, and its run fails with "Table ... is not found".
+
+## Create from Tasks
+
+Choose **New task**, enter the task name, and select **Runs as**. The list
+contains your assigned roles. Enter the SQL under **Steps** and choose the
+schedule. The preview shows the role that will own the task.
+
+If that role differs from your active role, **Create task** asks whether to
+switch. **Cancel** keeps the draft and your current role. **Switch and create**
+activates the selected role and submits the definition under that role.
+
+**When a file arrives** is unavailable until pipes support stream triggers for stage folders.
+
+Choose **Templates** to start with an ordered set of steps. Search or filter by category, choose **Use template**, then enter the SQL for each step before creating the task.

@@ -29,6 +29,53 @@ import { ObjectBody, ObjectHeader, type Fact } from './object-header'
 import type { DatabaseObjectsResponse, DatabaseUsageResponse, ExplorerNode } from './types'
 
 const PAGE_SIZES = ['10', '25', '50'] as const
+export type PageSize = (typeof PAGE_SIZES)[number]
+
+/** The footer of a group table: the shown range, rows per page and paging. */
+export function GroupPager({
+  first,
+  last,
+  total,
+  pageSize,
+  onPageSize,
+  onPrevious,
+  onNext,
+}: {
+  first: number
+  last: number
+  total: number
+  pageSize: PageSize
+  onPageSize: (value: PageSize) => void
+  onPrevious?: () => void
+  onNext?: () => void
+}) {
+  return (
+    <div className='flex items-center gap-2 border-t border-divider px-3 py-2'>
+      <span className='me-auto type-caption text-muted-foreground'>
+        Showing {first}–{last} of {total}
+      </span>
+      <span className='type-caption text-muted-foreground'>Rows per page</span>
+      <Select value={pageSize} onValueChange={(value) => onPageSize(value as PageSize)}>
+        <SelectTrigger size='sm' aria-label='Rows per page' className='h-[26px] w-[64px]'>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {PAGE_SIZES.map((choice) => (
+            <SelectItem key={choice} value={choice}>
+              {choice}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Button variant='outline' size='icon-sm' aria-label='Previous page' disabled={!onPrevious} onClick={onPrevious}>
+        <ChevronLeft />
+      </Button>
+      <Button variant='outline' size='icon-sm' aria-label='Next page' disabled={!onNext} onClick={onNext}>
+        <ChevronRight />
+      </Button>
+    </div>
+  )
+}
 
 type Column = { key: string; label: string; align?: 'right'; mono?: boolean }
 type Row = {
@@ -64,7 +111,7 @@ export function GroupTable({
 }) {
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(0)
-  const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>('50')
+  const [pageSize, setPageSize] = useState<PageSize>('50')
   const [owners, setOwners] = useState<string[]>([])
   const [withPolicy, setWithPolicy] = useState(false)
   const epoch = useAuthStore((state) => state.securityEpoch)
@@ -263,48 +310,18 @@ export function GroupTable({
             </TableBody>
           </DataTable>
           {filtered.length > 0 ? (
-            <div className='flex items-center gap-2 border-t border-divider px-3 py-2'>
-              <span className='me-auto type-caption text-muted-foreground'>
-                Showing {current * size + 1}–{current * size + shown.length} of {filtered.length}
-              </span>
-              <span className='type-caption text-muted-foreground'>Rows per page</span>
-              <Select
-                value={pageSize}
-                onValueChange={(value) => {
-                  setPageSize(value as typeof pageSize)
-                  setPage(0)
-                }}
-              >
-                <SelectTrigger size='sm' aria-label='Rows per page' className='h-[26px] w-[64px]'>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {PAGE_SIZES.map((choice) => (
-                    <SelectItem key={choice} value={choice}>
-                      {choice}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                variant='outline'
-                size='icon-sm'
-                aria-label='Previous page'
-                disabled={current === 0}
-                onClick={() => setPage(current - 1)}
-              >
-                <ChevronLeft />
-              </Button>
-              <Button
-                variant='outline'
-                size='icon-sm'
-                aria-label='Next page'
-                disabled={current >= pages - 1}
-                onClick={() => setPage(current + 1)}
-              >
-                <ChevronRight />
-              </Button>
-            </div>
+            <GroupPager
+              first={current * size + 1}
+              last={current * size + shown.length}
+              total={filtered.length}
+              pageSize={pageSize}
+              onPageSize={(value) => {
+                setPageSize(value)
+                setPage(0)
+              }}
+              onPrevious={current === 0 ? undefined : () => setPage(current - 1)}
+              onNext={current >= pages - 1 ? undefined : () => setPage(current + 1)}
+            />
           ) : null}
         </div>
       </ObjectBody>

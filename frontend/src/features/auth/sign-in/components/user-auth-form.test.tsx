@@ -178,11 +178,11 @@ describe("UserAuthForm", () => {
 
     await userEvent.fill(
       screen.getByLabelText(/^New Password$/i),
-      "NewPass123!",
+      "NewPass1234!",
     );
     await userEvent.fill(
       screen.getByLabelText(/^Confirm Password$/i),
-      "NewPass123!",
+      "NewPass1234!",
     );
     await userEvent.click(
       screen.getByRole("button", { name: /^Change password$/i }),
@@ -266,11 +266,11 @@ describe("UserAuthForm", () => {
     await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
     await userEvent.fill(
       screen.getByLabelText(/^New Password$/i),
-      "NewPass123!",
+      "NewPass1234!",
     );
     await userEvent.fill(
       screen.getByLabelText(/^Confirm Password$/i),
-      "NewPass123!",
+      "NewPass1234!",
     );
     await userEvent.click(
       screen.getByRole("button", { name: /^Set password$/i }),

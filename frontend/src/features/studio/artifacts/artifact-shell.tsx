@@ -40,6 +40,7 @@ import {
 import { ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { MEDIUM_QUERY, useMedia } from "../use-studio-size";
 import { useAuthStore } from "@/stores/auth-store";
 import { artifactKeys, studioArtifactsApi, type ArtifactDetail } from "./api";
 import type {
@@ -55,7 +56,7 @@ import type {
 import { artifactEditor } from "./editor-registry";
 import "./editors";
 import { AstroAvatar, AvatarStack, KIND_LOOK, shortName, KindTile, Presence, VersionChip, actorPerson, editedWhen } from "./kit";
-import { ConfinedArea, MarkedArea, RegionContextMenu, RegionPopover, regionLabel, type AskAstro } from "./region";
+import { ConfinedArea, MarkedArea, PhoneRegionSheet, RegionContextMenu, RegionPopover, regionLabel, type AskAstro } from "./region";
 import { ReviewDrawer, when, type DrawerTab } from "./review-drawer";
 import { ShareDialog } from "./share-dialog";
 import { handOffToChat } from "../studio-handoff";
@@ -297,6 +298,9 @@ export function ArtifactShell(props: ShellProps) {
   const session = useArtifactSession(artifactId);
   // M18: on a phone the artifact takes the screen with its own app bar.
   const phone = useIsMobile();
+  // M6: beside a chat on a tablet the panel reads as a table under a 52 px
+  // header; Full screen opens the page with the editor, sharing and history.
+  const tabletPanel = useMedia(MEDIUM_QUERY) && layout === "panel" && !phone;
   const { query, viewing, setViewing, old, review, restore, propose } = session;
   const [drawer, setDrawer] = useState<DrawerTab | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -521,6 +525,24 @@ export function ArtifactShell(props: ShellProps) {
       ) : null}
       {moreMenu(true)}
     </div>
+  ) : tabletPanel ? (
+    <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border ps-3 pe-1">
+      <KindTile kind={detail.kind} size={24} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <h2 className="truncate type-body-medium">{detail.title}</h2>
+        <span className="truncate type-caption text-muted-foreground">{`${look.label} · v${detail.revision}`}</span>
+      </div>
+      {props.onExpand ? (
+        <PhoneTap label="Full screen" onClick={props.onExpand}>
+          <Maximize2 aria-hidden="true" />
+        </PhoneTap>
+      ) : null}
+      {props.onClose ? (
+        <PhoneTap label="Close artifact" onClick={props.onClose}>
+          <X aria-hidden="true" />
+        </PhoneTap>
+      ) : null}
+    </div>
   ) : layout === "page" ? (
       <div className="flex h-[58px] shrink-0 items-center gap-2.5 border-b border-border ps-4 pe-3 max-sm:h-auto max-sm:flex-wrap max-sm:py-2">
         <KindTile kind={detail.kind} size={32} />
@@ -607,7 +629,7 @@ export function ArtifactShell(props: ShellProps) {
                 artifact={detail}
                 revision={revision}
                 readOnly={readOnly}
-                layout={phone ? "phone" : layout}
+                layout={phone ? "phone" : tabletPanel ? "tablet" : layout}
                 viewer={people[people.length - 1]}
                 onReview={readOnly ? undefined : (decision, ids) => review.mutate({ decision, ids })}
                 region={regionApi}
@@ -627,9 +649,11 @@ export function ArtifactShell(props: ShellProps) {
           ) : (
             <EditorFallback label={look.label} />
           )}
-          {region && !confinedRect && (asking || marking) ? <MarkedArea rect={region.rect} /> : null}
+          {region && !confinedRect && (asking || marking) && !phone ? <MarkedArea rect={region.rect} /> : null}
           {confinedRect ? <ConfinedArea rect={confinedRect} label={`Editing this area · ${region?.detail ?? region?.label ?? ""}`} /> : null}
-          {region && asking ? (
+          {region && asking && phone ? (
+            <PhoneRegionSheet key={regionLabel(region)} region={region} onClose={() => regionApi.clear()} onSend={ask} />
+          ) : region && asking ? (
             <RegionPopover
               key={regionLabel(region)}
               region={region}

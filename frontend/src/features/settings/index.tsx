@@ -1,3 +1,4 @@
+import { NEW_PASSWORD_RULE, validNewPassword } from "@/lib/new-password";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -26,6 +27,8 @@ import {
 import { DialogTitleRow } from "@/features/monitoring/components/lake-overlays";
 import { cn } from "@/lib/utils";
 import { usePageBreadcrumb } from "@/components/layout/page-breadcrumb";
+
+import { SignedInSessions } from "./signed-in-sessions";
 
 type Profile = {
   username: string;
@@ -95,6 +98,7 @@ export function SettingsPage() {
 function SecurityTab() {
   const [open, setOpen] = useState(false);
   return (
+    <div className="flex flex-col gap-3.5">
     <div className="flex w-full max-w-[640px] flex-col gap-3 rounded-xl border border-border bg-surface p-5 sm:flex-row sm:items-center">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <h2 className="type-body-medium text-foreground">Password</h2>
@@ -108,10 +112,12 @@ function SecurityTab() {
       </Button>
       <ChangePasswordDialog open={open} onOpenChange={setOpen} />
     </div>
+    <SignedInSessions />
+    </div>
   );
 }
 
-const MIN_PASSWORD = 8;
+
 
 /**
  * Change password (frame 62a). The database checks the current password;
@@ -132,8 +138,7 @@ function ChangePasswordDialog({
   const [error, setError] = useState("");
 
   const checks = [
-    { label: `At least ${MIN_PASSWORD} characters`, ok: next.length >= MIN_PASSWORD },
-    { label: "Different from your current password", ok: next.length > 0 && next !== current },
+    { label: NEW_PASSWORD_RULE, ok: validNewPassword(next) },
     { label: "Both new passwords match", ok: next.length > 0 && next === confirm },
   ];
   const ready = current.length > 0 && checks.every((check) => check.ok);

@@ -1,5 +1,5 @@
 import { Link, useLocation } from '@tanstack/react-router'
-import { Activity, Database, House, Menu, Sparkle } from 'lucide-react'
+import { Activity, Database, House, Menu, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAssistant } from '@/features/assistant/assistant-provider'
 import { useSidebar } from '@/components/ui/sidebar'
@@ -9,11 +9,11 @@ const focusRing =
   'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none'
 
 /**
- * RULES §5b Compact tab: a 44 px wide target, a 56 x 28 pill behind the 20 px
- * icon when current (lake icon on `bg/selected`), and a 12/16 caption label.
+ * mkit `tabBar` tab: 52 high, a 52 x 26 pill (radius 13) behind the 20 px icon,
+ * lake on `accent/lake-subtle` when current, gap 3, then a 12/16 label.
  */
 const tabClass = cn(
-  'flex min-h-11 min-w-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-muted-foreground',
+  'flex h-[52px] min-w-11 flex-1 flex-col items-center justify-center gap-[3px] rounded-lg text-muted-foreground',
   'data-[active=true]:text-foreground',
   focusRing
 )
@@ -24,13 +24,13 @@ function TabBody({ icon: Icon, label, active }: { icon: React.ElementType; label
       <span
         aria-hidden='true'
         className={cn(
-          'flex h-7 w-14 items-center justify-center rounded-full',
-          active ? 'bg-selected text-lake' : 'text-ink-secondary'
+          'flex h-[26px] w-[52px] items-center justify-center rounded-full',
+          active ? 'bg-lake-subtle text-lake' : 'text-muted-foreground'
         )}
       >
         <Icon className='size-5' />
       </span>
-      <span className={cn('text-xs leading-4', active ? 'font-medium' : 'font-normal')}>{label}</span>
+      <span className={cn('text-[12px] leading-4', active ? 'font-medium' : 'font-normal')}>{label}</span>
     </>
   )
 }
@@ -60,7 +60,9 @@ export function BottomTabBar() {
     <nav
       aria-label='Main tabs'
       data-slot='bottom-tab-bar'
-      className='fixed inset-x-0 bottom-0 z-40 flex border-t border-shell bg-surface px-2 pt-[5px] pb-[calc(4px+env(safe-area-inset-bottom))] sm:hidden'
+      // mkit: 56 px of tabs (padding 4 4 0 4) under a border/default hairline,
+      // over the home-indicator safe area.
+      className='fixed inset-x-0 bottom-0 z-40 flex box-content h-[52px] border-t border-border bg-surface px-1 pt-[3px] pb-[env(safe-area-inset-bottom)] sm:hidden'
     >
       <Link to='/' aria-current={current.home ? 'page' : undefined} data-active={current.home} className={tabClass}>
         <TabBody icon={House} label='Home' active={current.home} />
@@ -93,7 +95,7 @@ export function BottomTabBar() {
         }}
         className={tabClass}
       >
-        <TabBody icon={Sparkle} label='Astro' active={astroOpen} />
+        <TabBody icon={Sparkles} label='Astro' active={astroOpen} />
       </button>
       <button
         type='button'

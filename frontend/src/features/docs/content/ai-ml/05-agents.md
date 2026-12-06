@@ -58,8 +58,52 @@ can read its sources. Assigning a role to an agent does not assign that role
 to you; missing role or source permissions keep the access check from succeeding.
 
 Agent usage groups activity by UTC calendar day, including today. The totals
-and daily chart cover the same selected period. Session traces show your own
-conversations with that agent.
+and daily chart cover the same selected period.
+
+## Observability
+
+**Observability** lists conversations with the agent, newest first. Filter them
+by date, person, role, status or model, and group them by person or show one
+list. Each row shows the role the question was asked under, its turns, tool
+calls, tokens, answer time and status: **Completed**, **Running**,
+**Step failed** or **Guard refused**.
+
+You see your own conversations. A security administrator (active role
+`ACCOUNTADMIN`, `SECURITYADMIN` or `security_admin`) also sees other people's,
+read only. Each time a security administrator opens another person's
+conversation, LakeSpace records it in **Audit** before showing any of it. An
+agent's owner who is not a security administrator sees only their own
+conversations and the agent's usage figures, never other people's messages.
+
+Open a conversation to see its trace:
+
+- **Conversation** shows the chat as LakeStudio shows it, with the selected
+  turn highlighted: **Thought for** and the tool cards, the sources under the
+  answer, and the answer's time, steps and tokens. When you select a step in
+  the trace, a blue label such as **Step 5 · SQL execution** marks the part of
+  the answer it belongs to: the thought for a model call, or the card of the
+  tool it ran or the call a policy refused. Collapse the pane to a column of
+  turn numbers, or click the expand icon to read the whole conversation. Turn
+  on **Show trace** to go back.
+- **Thread details** lists each turn and its steps: planning, routing, skills,
+  attachments, Semantic View context, SQL execution, tool calls, guard
+  decisions, result review and the answer, each with its time and place in the
+  turn.
+- **Trace detail** shows the selected step: the question and files, the
+  instructions the model received (secrets show as **redacted**), the model call,
+  the tools it picked, generated SQL, errors and retries, usage and the raw
+  events. An image attachment appears as a file-type tile. Its details show
+  the filename, size and recorded dimensions. A spreadsheet or CSV shows its
+  row count when available. **Raw JSON** shows the recorded step.
+
+Click the search icon to find steps by name or detail; use the arrows to move
+between matches. A conversation in Observability is read only: nothing in it
+can be answered or run again.
+
+On a phone the conversation opens as its own page with three views: **Chat**,
+**Steps** and **Detail**. **Steps** lists the steps of one turn with their
+time; tap the turn at the top to pick another. Tap a step to open it in
+**Detail**, and tap back to return to the list.
 
 ## Concurrent changes and scheduled reports
 

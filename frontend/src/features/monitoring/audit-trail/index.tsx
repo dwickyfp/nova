@@ -3,20 +3,15 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Link } from '@tanstack/react-router'
 import {
-  Activity,
   AlertCircle,
-  Code,
   Copy,
   Download,
-  FolderOpen,
-  LogIn,
   SearchX,
   Shield,
   ShieldCheck,
 } from 'lucide-react'
 import { api } from '@/lib/api-client'
 import { formatDateTime, formatDuration, formatNumber, truncate } from '@/lib/format'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RefreshBanner } from '@/components/ui/loading-overlay'
 import { StatusBadge } from '@/components/ui/status-badge'
@@ -42,11 +37,11 @@ import {
   MonitoringTableViewport,
   TableMessageRow,
 } from '../components/expandable-row'
-import { DateRangeFilter, type PeriodValue } from '../components/date-range-filter'
+import { DateRangeFilter, presetRange, type PeriodValue } from '../components/date-range-filter'
 import { DrawerTitleRow, PropertyList, SqlBox } from '../components/lake-overlays'
 
-interface AuditItem {
-  log_id: string
+export interface AuditItem {
+  log_id: string | number
   event_type: string
   event_time: string
   user_name: string
@@ -56,27 +51,33 @@ interface AuditItem {
   action: string
   sql_text: string
   status: string
-  error_message: string
   duration_ms: number
   rows_affected: number
   session_id: string
   database_name: string
   schema_name: string
+  active_role?: string
+  result?: string
+  source_label?: string
+  change_summary?: string
+  deny_reason?: string
+  client_label?: string
+  ranger_policy_ids?: string | null
 }
 
 interface AuditResponse {
   items: AuditItem[]
   total: number
+  people?: {user_name: string; principal_type: string; count: number}[]
 }
 
-const EVENT_TYPE_OPTIONS = ['query', 'workspace', 'login', 'security_admin']
-/** Seven data columns. */
-const COLUMN_COUNT = 7
+const COLUMN_COUNT = 6
 
-const EVENT_ICON: Record<string, React.ElementType> = {
-  query: Code,
-  workspace: FolderOpen,
-  login: LogIn,
+function resultBadge(item: AuditItem) {
+  const label = item.result ?? statusLabel(item.status)
+  const tone = label === 'Masked' ? 'warning' : label === 'Refused' ? 'danger' :
+    label === 'Allowed' || label === 'Succeeded' ? 'success' : statusTone(item.status)
+  return <StatusBadge tone={tone}>{label}</StatusBadge>
 }
 
 function buildQueryString(params: Record<string, string | number>) {
@@ -104,34 +105,30 @@ function eventClock(value: string) {
 }
 
 export function MonitoringAuditTrail() {
-  const [eventType, setEventType] = useState('')
   const [status, setStatus] = useState('')
-  const [userName, setUserName] = useState('')
+  const [users, setUsers] = useState<string[]>([])
   const [searchQuery, setSearchQuery] = useState('')
-  const [period, setPeriod] = useState<PeriodValue | null>(null)
+  const [period, setPeriod] = useState<PeriodValue | null>(() => presetRange('day'))
   const [openEvent, setOpenEvent] = useState<AuditItem | null>(null)
   const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(50)
+  const [pageSize, setPageSize] = useState(6)
 
   const offset = (page - 1) * pageSize
 
   const queryString = buildQueryString({
     limit: pageSize,
     offset,
-    event_type: eventType,
-    user_name: userName,
-    status,
+    result: status,
     date_from: period ? period.from.toISOString() : '',
     date_to: period ? period.to.toISOString() : '',
-  })
+  }) + users.map(user => '&users=' + encodeURIComponent(user)).join('')
 
   const auditQuery = useQuery<AuditResponse>({
     queryKey: [
       'monitoring',
       'audit',
-      eventType,
       status,
-      userName,
+      users,
       period?.from.toISOString() ?? '',
       period?.to.toISOString() ?? '',
       page,
@@ -171,18 +168,18 @@ export function MonitoringAuditTrail() {
   }, [queryItems, searchQuery])
 
   const total = auditQuery.data?.total ?? 0
-  const hasFilters = Boolean(searchQuery || eventType || status || userName || period)
+  const hasFilters = Boolean(searchQuery || status || users.length || period)
   // Search runs over the page already loaded, so while it is active the
   // label counts matches on this page instead of the server total.
   const resultLabel = searchQuery.trim()
     ? `${filteredItems.length} of ${queryItems.length} on this page`
     : `${total.toLocaleString('en-US')} ${total === 1 ? 'event' : 'events'}`
 
-  const userOptions = useMemo(() => {
-    return [
-      ...new Set(queryItems.map((item) => item.user_name).filter(Boolean)),
-    ] as string[]
-  }, [queryItems])
+  const userOptions = (auditQuery.data?.people ?? []).map(person => ({
+    value: person.user_name,
+    count: person.count,
+    group: person.principal_type === 'USER' ? 'People' : 'Agents and services',
+  })).sort((a,b) => Number(b.group === 'People') - Number(a.group === 'People') || a.value.localeCompare(b.value))
 
   const handleFilterChange = (
     setter: (value: string) => void,
@@ -197,19 +194,21 @@ export function MonitoringAuditTrail() {
   }
 
   const handleExport = () => {
-    const header = ['time', 'user', 'event', 'action', 'object', 'status', 'duration_ms', 'rows']
+    const header = ['time', 'user', 'role', 'action', 'result', 'rows']
     const lines = filteredItems.map((item) =>
       [
         item.event_time,
         item.user_name,
-        item.event_type,
-        item.action,
-        item.object_name ? `${item.object_type} ${item.object_name}` : item.object_type,
-        item.status,
-        item.duration_ms,
-        item.rows_affected ?? 0,
+        item.active_role,
+        item.sql_text || item.action,
+        item.result || item.status,
+        item.rows_affected,
       ]
-        .map((value) => `"${String(value ?? '').replace(/"/g, '""')}"`)
+        .map((value) => {
+          const text = String(value ?? '')
+          const safe = /^[=+@\-\t\r]/.test(text) ? "'" + text : text
+          return `"${safe.replace(/"/g, '""')}"`
+        })
         .join(',')
     )
     const blob = new Blob([[header.join(','), ...lines].join('\n')], { type: 'text/csv' })
@@ -224,7 +223,7 @@ export function MonitoringAuditTrail() {
   return (
     <LakePage
       title='Audit'
-      description='Every governed action and refusal, with who ran it and when.'
+      description='Every governed action and refusal, with who ran it and as which role.'
       actions={
         <Button
           variant='outline'
@@ -246,20 +245,12 @@ export function MonitoringAuditTrail() {
           label='Result'
           items={[
             { value: '', label: 'All' },
-            { value: 'SUCCESS', label: 'Succeeded' },
-            { value: 'ERROR', label: 'Failed' },
+            { value: 'Allowed', label: 'Allowed' },
+            { value: 'Masked', label: 'Masked' },
+            { value: 'Refused', label: 'Refused' },
           ]}
           value={status}
           onChange={(value) => handleFilterChange(setStatus, value)}
-        />
-        <FilterPopover
-          label='Event'
-          options={EVENT_TYPE_OPTIONS.map((value) => ({ value }))}
-          value={eventType ? [eventType] : []}
-          onChange={(values) =>
-            handleFilterChange(setEventType, values[values.length - 1] ?? '')
-          }
-          searchPlaceholder='Find an event type'
         />
         <DateRangeFilter
           value={period}
@@ -270,14 +261,11 @@ export function MonitoringAuditTrail() {
         />
         <FilterPopover
           label='User'
-          single
           avatar
           width={270}
-          options={userOptions.map((value) => ({ value }))}
-          value={userName ? [userName] : []}
-          onChange={(values) =>
-            handleFilterChange(setUserName, values[values.length - 1] ?? '')
-          }
+          options={userOptions}
+          value={users}
+          onChange={(values) => { setUsers(values); setPage(1) }}
           searchPlaceholder='Search people, agents and services'
         />
         <ToolbarSpacer />
@@ -291,12 +279,11 @@ export function MonitoringAuditTrail() {
 
         <Table>
           <MonitoringTableHeader expandable={false}>
-            <TableHead className='w-[150px] ps-2.5'>Time</TableHead>
+            <TableHead className='w-[130px] ps-2.5'>Time</TableHead>
             <TableHead className='w-[170px]'>User</TableHead>
-            <TableHead className='hidden w-[120px] md:table-cell'>Event</TableHead>
+            <TableHead className='hidden w-[130px] md:table-cell'>Role</TableHead>
             <TableHead>Action</TableHead>
             <TableHead className='w-[110px]'>Result</TableHead>
-            <TableHead className='hidden w-[90px] text-right lg:table-cell'>Duration</TableHead>
             <TableHead className='w-[80px] pe-2.5 text-right'>Rows</TableHead>
           </MonitoringTableHeader>
           <TableBody>
@@ -333,9 +320,8 @@ export function MonitoringAuditTrail() {
                         variant='outline'
                         onClick={() => {
                           setSearchQuery('')
-                          setEventType('')
                           setStatus('')
-                          setUserName('')
+                          setUsers([])
                           setPeriod(null)
                           setPage(1)
                         }}
@@ -348,7 +334,6 @@ export function MonitoringAuditTrail() {
               </TableMessageRow>
             ) : (
               filteredItems.map((item) => {
-                const EventIcon = EVENT_ICON[item.event_type] ?? Activity
                 const object = item.object_name
                   ? `${item.object_type} ${truncate(item.object_name, 40)}`
                   : item.object_type
@@ -375,10 +360,7 @@ export function MonitoringAuditTrail() {
                       </span>
                     </TableCell>
                     <TableCell className='hidden md:table-cell'>
-                      <Badge variant='secondary' className='gap-1'>
-                        <EventIcon aria-hidden='true' className='size-3' />
-                        {item.event_type}
-                      </Badge>
+                      {item.active_role || '—'}
                     </TableCell>
                     <TableCell className='max-w-0'>
                       <button
@@ -391,22 +373,17 @@ export function MonitoringAuditTrail() {
                           setOpenEvent(item)
                         }}
                       >
-                        {item.action}
-                        {object ? (
+                        {item.sql_text || item.action}
+                        {!item.sql_text && object ? (
                           <span className='text-muted-foreground'> · {object}</span>
                         ) : null}
                       </button>
                     </TableCell>
                     <TableCell>
-                      <StatusBadge tone={statusTone(item.status)}>
-                        {statusLabel(item.status)}
-                      </StatusBadge>
-                    </TableCell>
-                    <TableCell className='hidden text-right tabular-nums lg:table-cell'>
-                      {formatDuration(item.duration_ms)}
+                      {resultBadge(item)}
                     </TableCell>
                     <TableCell className='pe-2.5 text-right tabular-nums'>
-                      {item.rows_affected ? formatNumber(item.rows_affected) : '—'}
+                      {item.rows_affected != null ? formatNumber(item.rows_affected) : '—'}
                     </TableCell>
                   </TableRow>
                 )
@@ -418,7 +395,7 @@ export function MonitoringAuditTrail() {
           page={page}
           pageSize={pageSize}
           total={total}
-          pageSizes={[10, 25, 50, 100]}
+          pageSizes={[6, 10, 25, 50, 100]}
           onPageChange={handlePageChange}
           onPageSizeChange={(value) => {
             setPageSize(value)
@@ -431,26 +408,23 @@ export function MonitoringAuditTrail() {
   )
 }
 
-function failed(status: string) {
-  return statusTone(status) === 'danger'
-}
 
 /**
  * Event detail drawer (frame 45a): it does not dim the page, so the list
  * stays readable. The header names the action and its result.
  */
-function AuditEventSheet({
+export function AuditEventSheet({
   event,
   onClose,
 }: {
   event: AuditItem | null
   onClose: () => void
 }) {
-  const refused = event ? failed(event.status) : false
+  const refused = event?.result === 'Refused' || event?.result === 'Failed'
   const copyId = () => {
     if (!event) return
     void navigator.clipboard
-      ?.writeText(event.log_id)
+      ?.writeText(String(event.log_id))
       .then(() => toast.success('Event ID copied'))
       .catch(() => toast.error('Could not copy the event ID'))
   }
@@ -467,12 +441,12 @@ function AuditEventSheet({
                 <IconTile icon={Shield} tone={refused ? 'rose' : 'slate'} />
               }
               eyebrow={`Audit event · ${formatDateTime(event.event_time, { seconds: true })}`}
-              title={`${event.action || event.event_type} ${statusLabel(event.status).toLowerCase()}`}
+              title={`${event.action || event.event_type} ${(event.result ?? statusLabel(event.status)).toLowerCase()}`}
             />
             <div className='flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-[18px] py-4'>
-              {event.error_message ? (
-                <Callout tone='danger'>{event.error_message}</Callout>
-              ) : null}
+              {event.result === 'Refused' && (
+                <Callout tone='danger'>{event.deny_reason || 'Refusal reason: Not recorded'}</Callout>
+              )}
               <PropertyList
                 keyWidth={96}
                 items={[
@@ -485,32 +459,18 @@ function AuditEventSheet({
                       </>
                     ) : null,
                   },
-                  { label: 'Event', value: event.event_type },
-                  {
-                    label: 'Object',
-                    value: event.object_name
-                      ? `${event.object_type} ${event.object_name}`
-                      : event.object_type,
-                  },
-                  { label: 'Database', value: event.database_name },
-                  { label: 'IP address', value: event.ip_address, mono: true },
+                  { label: 'Role', value: event.active_role },
+                  { label: 'Source', value: event.source_label || 'Not recorded' },
+                  { label: 'Client', value: event.client_label || 'Not recorded' },
                   { label: 'Session', value: event.session_id, mono: true },
                   { label: 'Event ID', value: event.log_id, mono: true },
                   {
                     label: 'Result',
-                    value: (
-                      <StatusBadge tone={statusTone(event.status)}>
-                        {statusLabel(event.status)}
-                      </StatusBadge>
-                    ),
+                    value: resultBadge(event),
                   },
                   {
                     label: 'Rows',
-                    value: event.rows_affected ? formatNumber(event.rows_affected) : null,
-                  },
-                  {
-                    label: 'Took',
-                    value: event.duration_ms ? formatDuration(event.duration_ms) : null,
+                    value: event.rows_affected != null ? formatNumber(event.rows_affected) : null,
                   },
                 ]}
               />
@@ -518,8 +478,15 @@ function AuditEventSheet({
                 <div className='flex flex-col gap-1.5'>
                   <h3 className='type-caption text-ink-secondary'>Statement</h3>
                   <SqlBox sql={event.sql_text} />
+                  <p className='type-caption text-muted-foreground'>Literals are hidden here</p>
                 </div>
               ) : null}
+              <h3 className="type-caption text-ink-secondary">Decision</h3>
+              <PropertyList keyWidth={96} items={[
+                {label: 'Result', value: event.result ?? statusLabel(event.status)},
+                {label: 'Policy', value: event.ranger_policy_ids && event.ranger_policy_ids !== '[]' ? event.ranger_policy_ids : 'Not recorded'},
+                {label: 'Took', value: event.duration_ms != null ? formatDuration(event.duration_ms) : null},
+              ]} />
             </div>
             <SheetFooter className='justify-between'>
               <Button variant='ghost' size='sm' onClick={copyId}>

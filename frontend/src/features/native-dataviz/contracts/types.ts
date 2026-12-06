@@ -995,6 +995,7 @@ export type Operation = {
   "operation_id": string;
   "expected_revision": number;
   "changes": Array<LayoutChange | WidgetAdd | WidgetReplace | WidgetRemove | PageAdd | PageRemove | PageRename | PageOrder | Rename | FiltersReplace | ActionsReplace | DatasetsReplace | BookmarksReplace | CalculationsReplace | ParametersReplace | ThemeSet | ElementsAdd | ElementsUpdate | ElementsRemove | ElementsArrange | ElementsReorder | ElementsGroup | ElementsUngroup | PageCanvasSet | PageTabOrderSet | PageMobileSet>;
+  "origin"?: "person" | "astro";
 };
 
 export type OperationReceipt = {
@@ -1243,6 +1244,7 @@ export type RevisionSummary = {
   "schema_version": number;
   "digest": string;
   "author_name": string;
+  "author_kind"?: "person" | "astro";
   "created_at": string;
   "publication_id"?: string | null;
   "published_at"?: string | null;

@@ -1,3 +1,4 @@
+import { NEW_PASSWORD_RULE, validNewPassword } from "@/lib/new-password";
 import { useCallback, useState } from "react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
@@ -32,7 +33,7 @@ const setupSchema = z
     newPassword: z
       .string()
       .min(1, "Please enter a new password.")
-      .min(6, "Password must be at least 6 characters."),
+      .refine(validNewPassword, NEW_PASSWORD_RULE),
     confirmPassword: z.string().min(1, "Please confirm your password."),
   })
   .refine((d) => d.newPassword === d.confirmPassword, {

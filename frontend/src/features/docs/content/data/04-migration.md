@@ -45,13 +45,20 @@ steps listed on its left. Click a finished step to go back to it.
    database, the plan steps, what is lossy, skipped or blocked, and the
    preflight access check (**Preflight passed** or not). Open **View target
    statements** under a database to read the statements it will run. Under
-   **Options**, choose whether to **Include table data**.
+   **Options**, choose whether to **Include table data**. Other writers can
+   still update the source during the copy. Verification compares row counts
+   and, where available, numeric digests. Check the job results for differences.
 6. Read every plan. Tick **I reviewed every plan and any omissions. A
    restorable backup exists for the target cluster.**, type the confirmation
    phrase shown, and click **Queue migration job**.
 7. Follow progress under **Job status**: the job card shows how many databases
    finished, and the table lists each database's status, steps, and rows
-   moved. Click **Refresh job status** to update it.
+   moved. Click **Refresh job status** to update it. **Cancel migration** stops
+   a queued job immediately. A running job finishes and verifies its current
+   database, then skips the rest. Completed changes stay on the target.
+   You can cancel after signing back in under the role that submitted the job.
+   An account administrator can also cancel it. Open `/migration?job=<job ID>`
+   to return to the job.
 
 ## Limits and errors
 

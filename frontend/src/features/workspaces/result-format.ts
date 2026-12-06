@@ -137,3 +137,11 @@ export function formatHistoryTime(iso: string, now = new Date()) {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
 }
 
+
+/** A cell as a phone row shows it: NULL, a number at its column's scale, or the text. */
+export const displayValue = (value: unknown, type?: string): string =>
+  value === null || value === undefined
+    ? "NULL"
+    : typeof value === "number"
+      ? formatNumber(value, decimalScale(type))
+      : String(value);

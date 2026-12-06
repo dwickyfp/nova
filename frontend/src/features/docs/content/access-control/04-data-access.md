@@ -79,7 +79,15 @@ Access denied; you need (at least one of) the SELECT privilege(s) on COLUMN amou
 A row limit shows one person, under one role, only the rows whose column value
 is in their list.
 
-1. On the **Rules** tab, click **Show only some rows**. Choose the **Person**
+To narrow a whole role, open **Show only some rows**, enter a **Rule name**,
+choose the table and role, and enter a column with an integer list in **Rows
+to show**. The named condition applies alongside the existing per-person
+scope. A member needs to satisfy both. Use **Add a role** to select one target per save. The confirmation names the role and shows when Ranger sync is pending. **Preview rows** shows matching rows
+and counts within your current access when you can activate the selected role.
+
+To set a person’s scope values:
+
+1. On the **Rules** tab, click **Show only some rows**. Select **Set per-person scope values**, then choose the **Person**
    and the **Role** they work under.
 2. Choose the **Database** and **Table**.
 3. In **Limit by**, choose what to limit by, for example `city`. **Matching
@@ -87,8 +95,7 @@ is in their list.
    differently.
 4. In **Allowed values**, type the values, separated by commas, for example
    `Jakarta, Bandung`. A row matching any of them is shown.
-5. Click **Review**, then **Limit rows**. LakeSpace shows *Data scope sent to
-   Ranger*.
+5. Click **Review**, then **Limit rows**. The confirmation names the role and shows that Ranger sync is pending.
 
 Saving again for the same person, role, and table replaces their values.
 
@@ -142,8 +149,8 @@ list. Rules are read-only here; change one by writing a new rule or with SQL.
 ## Check what a person really gets
 
 1. Open the **Check access** tab.
-2. Choose the **Person**, the **Role** they work under, the **Database**, and
-   the **Table**.
+2. Choose **Role** to check one of your roles, or **User** to select a person.
+   Choose the role, database and table.
 3. Click **Check**.
 
 The result says whether the role can read the table, with how many row
@@ -156,7 +163,12 @@ its **Kind** and **Effect**. The **What ROLE gets** panel shows:
 | **Rows shown** | `city IN ('Bandung','Jakarta')` |
 | **Hidden columns** | `email (show as xxxx)` |
 
-Checks read the rules Ranger enforces; they do not change any data.
+For a role you can activate, **What ROLE sees** shows up to three rows from
+your own session with current filters and masks applied. Checking another
+person or a role you cannot activate shows the policy effects only.
+
+Open a mask in **Rules** and select **Preview** to compare synthetic examples.
+Both tables use sample values.
 
 ## See what changed
 
@@ -193,3 +205,5 @@ disappears from `SHOW GRANTS FOR ROLE DOCS_QA_ACL_VIEWER;`.
   separates values.
 - Roles that cannot manage security get *The active role is not authorized to
   administer access control*.
+
+For a named column mask, choose **For roles**, **Show values as** and **Except roles** in the rule inspector. Only the active role participates. Exceptions narrow this rule alone. Another matching rule can still mask the same column. Choose **Save changes** to apply the edit.

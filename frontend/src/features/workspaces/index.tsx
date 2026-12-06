@@ -20,7 +20,7 @@ import { useTopBarActionsTarget } from "@/components/layout/top-bar-actions";
 import { createPortal } from "react-dom";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { format as formatSql } from "sql-formatter";
+import { formatSql } from "@/lib/format-sql";
 import Editor, { type Monaco } from "@monaco-editor/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
@@ -70,7 +70,8 @@ import {
   History,
 } from "./icons";
 import { SqlShortcutsDialog } from "./sql-shortcuts-dialog";
-import * as XLSX from "xlsx";
+import { saveBlob } from "@/lib/save-blob";
+import { safeSheetNames, xlsxBlob, type XlsxCell } from "@/lib/xlsx-writer";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
@@ -86,12 +87,14 @@ import {
   applyCurrentRewrite,
   buildRewriteHunks,
   type AttachedQuery,
+  SHOW_ATTACHMENT_EVENT,
   type ProposedRewrite,
 } from "@/features/assistant/query-attach";
 import { ChartVisualization } from "./chart-visualization";
 import { downloadChartImage } from "./chart-image";
 import { VerticalResult } from "./vertical-result";
 import { PhoneRunAllResults } from "./phone-run-all";
+import { PhoneSqlFile, type LineAction, type LineRange } from "./phone-sql-file";
 import { ResultGrid } from "./result-grid";
 import {
   applyView,
@@ -117,6 +120,7 @@ import { isEditableName, isNotebookName, nextNotebookName } from "./notebook/nam
 import { NOVA_TABLE_MIME } from "./notebook/helpers";
 import { NotebookEditor } from "./notebook/notebook-editor";
 import { DatabaseSchemaSelector } from "./database-schema-selector";
+import { EditorContextMenu } from "./editor-context-menu";
 import { InlineRewriteReview } from "./inline-rewrite-review";
 import { reviewLines } from "./rewrite-blocks";
 import { MIN_GROUP_SIZE, type GroupDirection, useEditorGroups, useElementHeights } from "./editor-groups";
@@ -150,7 +154,7 @@ import { SqlCompletionPopover } from "./sql-completion-popover";
 import { functionCompletions } from "./sql-functions";
 import { useTheme } from "@/context/theme-provider";
 import { applyNovaSqlTheme } from "./monaco-theme";
-import { HistoryPanel, loadPastVersion, VersionBar, VersionDiff, type PastVersion } from "./history-panel";
+import { HistoryPanel, loadPastVersion, useLastSave, VersionBar, VersionDiff, type PastVersion } from "./history-panel";
 import { type EditorGroupCommands, type TabDragOut, WorkspaceTabStrip } from "./workspace-tab-strip";
 import { dropTargetAt, TabDropOverlay } from "./tab-drop-overlay";
 import {
@@ -927,6 +931,8 @@ export function WorkspacesPage() {
   // Phones (frame P7) show a Run all as a full screen over the editor.
   const compact = useMediaQuery("(max-width: 639px)");
   const [phoneRunAllOpen, setPhoneRunAllOpen] = useState(false);
+  // P5: a phone opens a SQL file to read and run; Edit (or Back) leaves that file in the editor.
+  const [phoneEditingId, setPhoneEditingId] = useState<string | null>(null);
   const filePanelOverlay =
     medium ||
     (workspaceBodySize.width > 0 &&
@@ -1187,6 +1193,26 @@ export function WorkspacesPage() {
     setFileChange,
     collapsedToPersist,
   } = useAssistant();
+  // A1: "Write a query on sales_db.returns" names a table of the tab's schema
+  // that its SQL does not read yet (same cache as Astro's @ menu).
+  const welcomeTablesQuery = useQuery<{ tables?: { name: string }[] }>({
+    queryKey: ["astro-mention-schema", activeTab?.database ?? null, activeTab?.schema ?? null],
+    queryFn: () =>
+      api.get<{ tables?: { name: string }[] }>(
+        `/objects/databases/${encodeURIComponent(activeTab!.database!)}/schemas/${encodeURIComponent(activeTab!.schema!)}/tree`,
+      ),
+    enabled: Boolean(activeTab?.database && activeTab?.schema),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const welcomeTable = useMemo(() => {
+    const sql = (activeTab?.content ?? "").toLowerCase();
+    const schema = activeTab?.schema;
+    const table = (welcomeTablesQuery.data?.tables ?? []).find(
+      (item) => !new RegExp(`\\b${item.name.toLowerCase().replace(/[^a-z0-9_]/g, "")}\\b`).test(sql),
+    );
+    return schema && table ? `${schema}.${table.name}` : null;
+  }, [welcomeTablesQuery.data, activeTab?.content, activeTab?.schema]);
   const nevaCapabilities = useMemo(
     () => [
       defineNevaCapability({
@@ -1316,6 +1342,15 @@ export function WorkspacesPage() {
           view: {
             activeTab: resultsTab,
             filters: { historyScope: historyFilter, sidebar: sidebarTab },
+            ...(activeTab && activeTab.content === activeTab.savedContent
+              ? {
+                  summary: {
+                    savedAt:
+                      workspaceTreeQuery.data?.entries.find((entry) => entry.id === activeTab.id)
+                        ?.updated_at ?? null,
+                  },
+                }
+              : {}),
           },
           domain: {
             database: activeTab?.database ?? null,
@@ -1330,10 +1365,12 @@ export function WorkspacesPage() {
             {
               label: "Explain this SQL",
               prompt: "Explain the SQL in the current editor.",
+              icon: "file-code" as const,
             },
             {
               label: "Check query performance",
               prompt: "Help me inspect the current query's performance.",
+              icon: "gauge" as const,
             },
             ...(lastExecutionByTab[activeTab.id]?.execution.status === "error"
               ? [
@@ -1341,9 +1378,18 @@ export function WorkspacesPage() {
                     label: "Fix query error",
                     prompt:
                       "Diagnose and fix the last failed query in this workspace.",
+                    icon: "wrench" as const,
                   },
                 ]
-              : []),
+              : welcomeTable
+                ? [
+                    {
+                      label: `Write a query on ${welcomeTable}`,
+                      prompt: `Write a query on ${welcomeTable}.`,
+                      icon: "table" as const,
+                    },
+                  ]
+                : []),
           ]
         : [
             {
@@ -1708,6 +1754,22 @@ export function WorkspacesPage() {
     }
   }, [search.file, search.q, workspaceTreeQuery.data, queryContextQuery.data]);
 
+  // 02xb "Show in editor": Astro's chip preview selects the attached SQL again.
+  const [revealTick, setRevealTick] = useState(0);
+  useEffect(() => {
+    const show = (event: Event) => {
+      const detail = (event as CustomEvent<{ tabId?: string; sql?: string }>).detail;
+      if (!detail?.tabId || !detail.sql) return;
+      pendingRevealRef.current = { tabId: detail.tabId, sql: detail.sql };
+      const tabId = detail.tabId;
+      setOpenTabIds((prev) => (prev.includes(tabId) ? prev : [...prev, tabId]));
+      setActiveTabId(tabId);
+      setRevealTick((tick) => tick + 1);
+    };
+    window.addEventListener(SHOW_ATTACHMENT_EVENT, show);
+    return () => window.removeEventListener(SHOW_ATTACHMENT_EVENT, show);
+  }, []);
+
   useEffect(() => {
     const pending = pendingRevealRef.current;
     if (!pending) return;
@@ -1720,7 +1782,7 @@ export function WorkspacesPage() {
       revealSqlSelection(tab.content, sql);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [activeTabId, tabs]);
+  }, [activeTabId, tabs, revealTick]);
 
   // Pre-load schemas when active tab's database changes
   useEffect(() => {
@@ -1834,16 +1896,45 @@ export function WorkspacesPage() {
     return entries.filter((entry) => matchedPaths.has(entry.path));
   }, [deferredWorkspaceSearch, workspaceTreeQuery.data?.entries]);
 
-  // The top bar shows where the open file lives: Workspaces > folder > file.
-  const breadcrumbTrail = useMemo(() => {
-    if (!activeTab) return null;
-    const entry = (workspaceTreeQuery.data?.entries ?? []).find(
-      (item) => item.id === activeTab.id || item.path === activeTab.id,
-    );
-    const folders = entry ? entry.parent_path.split("/").filter(Boolean) : [];
-    return ["Workspaces", ...folders, entry?.name ?? activeTab.title];
-  }, [activeTab, workspaceTreeQuery.data?.entries]);
+  // The workspace each file was last opened from in the explorer, so the
+  // breadcrumb names it even before every shared tree has loaded.
+  const [openedFrom, setOpenedFrom] = useState<Record<string, WorkspaceSpace>>({});
+  const noteSpaceOf = (id: string, space: WorkspaceSpace) =>
+    setOpenedFrom((current) => (current[id]?.id === space.id ? current : { ...current, [id]: space }));
+  // The top bar shows which workspace the open file lives in: Workspaces >
+  // workspace > file (frames 02c, 02g, 02h, 02k, 02r). The phone file header
+  // names the folder instead.
+  const opened = activeTab ? openedFrom[activeTab.id] : undefined;
+  const activeLocation = activeTab
+    ? opened
+      ? (() => {
+          const entry = entriesIn(opened).find((item) => item.id === activeTab.id);
+          return entry ? { space: opened, entry } : locateEntry(activeTab.id);
+        })()
+      : locateEntry(activeTab.id)
+    : null;
+  const activeEntry =
+    activeLocation?.entry ??
+    (activeTab
+      ? (workspaceTreeQuery.data?.entries ?? []).find((item) => item.id === activeTab.id || item.path === activeTab.id)
+      : undefined);
+  const activeSpaceLabel = activeLocation
+    ? activeLocation.space.kind === "personal"
+      ? "My workspace"
+      : activeLocation.space.name
+    : activeEntry
+      ? "My workspace"
+      : null;
+  const activeFolder = activeEntry?.parent_path.split("/").filter(Boolean).pop() ?? null;
+  const activeFileName = activeEntry?.name ?? activeTab?.title ?? null;
+  const breadcrumbTrail = useMemo(
+    () => (activeFileName ? ["Workspaces", ...(activeSpaceLabel ? [activeSpaceLabel] : []), activeFileName] : null),
+    [activeFileName, activeSpaceLabel],
+  );
   usePageBreadcrumb(breadcrumbTrail);
+  // In a shared workspace the toolbar names who saved the file last when it
+  // was someone else (02g: "Saved by Sara M. · 14:32").
+  const lastSave = useLastSave(activeTab?.id ?? null, activeLocation?.space.kind === "shared");
 
   const filteredDatabases = useMemo(() => {
     const databases = databasesQuery.data?.databases ?? [];
@@ -2655,8 +2746,32 @@ export function WorkspacesPage() {
       startLine,
       endLine,
     });
+    // 02x: the chip in Astro's focused composer is the confirmation.
     if (!assistantOpen) toggleAssistant();
-    toast.success("Query attached to Astro");
+  }
+
+  /** P6: a long-press selection on the phone's code acts through the editor's own actions. */
+  function phoneLineAction(action: LineAction, [start, end]: LineRange) {
+    const text = (editorContentRef.current || activeTab?.content || "").split("\n").slice(start - 1, end).join("\n");
+    if (action === "copy") {
+      void navigator.clipboard?.writeText(text).then(
+        () => toast.success(start === end ? `Copied line ${start}` : `Copied lines ${start}–${end}`),
+        () => toast.error("Could not copy the lines"),
+      );
+      return;
+    }
+    if (action === "run") {
+      void runQuery(false, text);
+      return;
+    }
+    const editor = activeSqlEditorInstance;
+    const model = editor?.getModel();
+    if (!editor || !model) return;
+    editor.setSelection({ startLineNumber: start, startColumn: 1, endLineNumber: end, endColumn: model.getLineMaxColumn(end) });
+    if (action === "ask") attachEditorSelectionToAssistant();
+    else void editor.getAction(action === "comment" ? "editor.action.commentLine" : "editor.action.formatSelection")?.run();
+    // Leave no selection behind, so Run keeps running the statement at the cursor.
+    editor.setPosition({ lineNumber: start, column: 1 });
   }
 
   function askAboutWorkspaceQuery(prompt: string, sourceSql?: string) {
@@ -2822,30 +2937,34 @@ export function WorkspacesPage() {
     await saveFile(tab.id, tab.content, tab.database, tab.schema, sessionRole);
   }
 
-  function exportToExcel() {
+  async function exportToExcel() {
     if (!queryResults?.length) return;
-    const workbook = XLSX.utils.book_new();
     const baseName =
       activeTab?.title?.replace(/\.sql$/i, "") ?? "Query Results";
-    queryResults.forEach((qr, idx) => {
-      if (!qr.columns.length) return;
-      const data = qr.rows.map((row) => {
-        const obj: Record<string, unknown> = {};
-        qr.columns.forEach((col, i) => {
-          obj[col] = row[i];
-        });
-        return obj;
-      });
-      const worksheet = XLSX.utils.json_to_sheet(data);
-      const sheetName =
-        queryResults.length === 1 ? baseName.slice(0, 31) : `Result ${idx + 1}`;
-      XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
-    });
+    const results = queryResults.filter((qr) => qr.columns.length);
+    const names = safeSheetNames(
+      results.map((qr) =>
+        queryResults.length === 1 ? baseName : `Result ${queryResults.indexOf(qr) + 1}`,
+      ),
+    );
+    const blob = await xlsxBlob(
+      results.map((qr, index) => ({
+        name: names[index],
+        rows: [
+          qr.columns,
+          ...qr.rows.map((row) =>
+            row.map((value) =>
+              value !== null && typeof value === "object" ? JSON.stringify(value) : (value as XlsxCell),
+            ),
+          ),
+        ],
+      })),
+    );
     const timestamp = new Date()
       .toISOString()
       .slice(0, 19)
       .replace(/[:T]/g, "-");
-    XLSX.writeFile(workbook, `${baseName}_${timestamp}.xlsx`);
+    saveBlob(blob, `${baseName}_${timestamp}.xlsx`);
   }
 
   function activateTab(nextTabId: string) {
@@ -3548,7 +3667,7 @@ export function WorkspacesPage() {
                 onTogglePin={togglePinnedTab}
                 moveTargets={moveTargetsFor}
                 onMoveToSpace={(id, spaceId) => void moveFileToSpace(id, spaceId)}
-                focused={v.group === group}
+                focused={splitView && v.group === group}
                 onDragOut={medium || compact ? undefined : setTabDrag}
                 onDropOut={dropTab}
                 groupCommands={medium || compact ? undefined : editorGroupCommands}
@@ -3731,9 +3850,13 @@ export function WorkspacesPage() {
                           ? "Unsaved changes"
                           : null}
                     {!activeTab.readOnly && !running && !activeDirty && !reviewingRewrite ? (
-                      <SavedWhen
-                        at={workspaceTreeQuery.data?.entries.find((entry) => entry.id === activeTab.id)?.updated_at}
-                      />
+                      lastSave && lastSave.user !== username ? (
+                        <SavedBy name={lastSave.name} at={lastSave.at} />
+                      ) : (
+                        <SavedWhen
+                          at={workspaceTreeQuery.data?.entries.find((entry) => entry.id === activeTab.id)?.updated_at}
+                        />
+                      )
                     ) : null}
                   </span>
                   <span className="flex-1" />
@@ -4054,7 +4177,7 @@ export function WorkspacesPage() {
                         // A finished Run all (02z): totals and Export, which saves every result.
                         <span className="flex items-center gap-1.5 self-center">
                           <span className="type-caption text-ink-secondary tabular-nums">{runSummary}</span>
-                          <Button size="sm" variant="ghost" onClick={exportToExcel}>
+                          <Button size="sm" variant="ghost" onClick={() => void exportToExcel()}>
                             <Download />
                             Export
                           </Button>
@@ -4259,7 +4382,7 @@ export function WorkspacesPage() {
                               variant="ghost"
                               aria-label="Download results"
                               title="Download as Excel"
-                              onClick={exportToExcel}
+                              onClick={() => void exportToExcel()}
                             >
                               <Download />
                             </Button>
@@ -4535,8 +4658,40 @@ export function WorkspacesPage() {
           }}
           onBack={() => setPhoneRunAllOpen(false)}
           onRunAgain={() => void runAll()}
-          onDownload={activeResult?.columns.length ? exportToExcel : null}
+          onDownload={activeResult?.columns.length ? () => void exportToExcel() : null}
           errorView={failedView}
+        />
+      ) : null}
+      {compact && activeTab && !isNotebookName(activeTab.title) && phoneEditingId !== activeTab.id ? (
+        <PhoneSqlFile
+          title={activeTab.title}
+          subtitle={[
+            activeFolder,
+            sessionRole || null,
+            // The engine database the file reads (frame: "sales_db"), else its catalog.
+            (activeTab.schema && activeTab.schema !== "default" ? activeTab.schema : activeTab.database) || null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          source={activeTab.content}
+          result={runSteps ? null : activeResult}
+          ranAt={lastRunAt}
+          running={running}
+          readOnly={Boolean(activeTab.readOnly)}
+          errorView={failedView}
+          onBack={() => {
+            setPhoneEditingId(activeTab.id);
+            if (!filePanelOpen) toggleFilePanel();
+          }}
+          onEdit={() => setPhoneEditingId(activeTab.id)}
+          onRun={() => void runQuery()}
+          onRunAll={() => void runAll()}
+          onLines={phoneLineAction}
+          more={[
+            { label: "Edit SQL", onSelect: () => setPhoneEditingId(activeTab.id) },
+            { label: "Ask Astro about this file", onSelect: () => attachEditorSelectionToAssistant() },
+            { label: "Download results", onSelect: exportToExcel, disabled: !activeResult?.columns.length },
+          ]}
         />
       ) : null}
       <div
@@ -4599,6 +4754,7 @@ export function WorkspacesPage() {
               onDeleted={closeDeletedTabs}
               onDuplicate={(entry) => void duplicateFile(entry.id)}
               onShowHistory={(entry, space) => {
+                noteSpaceOf(entry.id, space);
                 openEntry(entry);
                 setPastVersion(null);
                 setHistoryPanel({ space, tab: "file" });
@@ -4614,9 +4770,17 @@ export function WorkspacesPage() {
                     : prev,
                 )
               }
-              onOpenToSide={medium || compact ? undefined : (entry) => openEntryToSide(entry)}
+              onOpenToSide={
+                medium || compact
+                  ? undefined
+                  : (entry, space) => {
+                      noteSpaceOf(entry.id, space);
+                      openEntryToSide(entry);
+                    }
+              }
               groupBadges={splitView ? groupBadges : undefined}
-              onOpenFile={(entry) => {
+              onOpenFile={(entry, space) => {
+                noteSpaceOf(entry.id, space);
                 openEntry(entry);
                 // On a tablet the drawer closes once a file opens (T3).
                 if (medium) setOverlayPanelOpen(false);
@@ -5749,6 +5913,8 @@ function MonacoSqlEditor({
   // Flips once `onMount` has handed us the namespace, so the theme effect below
   // also runs on the first paint instead of only on later theme toggles.
   const [monacoReady, setMonacoReady] = useState(false);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const rightClickSelectionRef = useRef<ReturnType<MonacoEditorInstance["getSelection"]>>(null);
 
   useEffect(() => {
     return () => {
@@ -6237,15 +6403,10 @@ function MonacoSqlEditor({
     );
 
     // SQL Formatting — Format Document + Format Selection
-    const formatOpts = {
-      language: "mysql" as const,
-      keywordCase: "upper" as const,
-      tabWidth: 2,
-    };
     monaco.languages.registerDocumentFormattingEditProvider("sql", {
       provideDocumentFormattingEdits(model: any) {
         try {
-          const formatted = formatSql(model.getValue(), formatOpts);
+          const formatted = formatSql(model.getValue());
           return [{ range: model.getFullModelRange(), text: formatted }];
         } catch {
           return [];
@@ -6256,7 +6417,7 @@ function MonacoSqlEditor({
       provideDocumentRangeFormattingEdits(model: any, range: any) {
         try {
           const text = model.getValueInRange(range);
-          const formatted = formatSql(text, formatOpts);
+          const formatted = formatSql(text);
           return [{ range, text: formatted }];
         } catch {
           return [];
@@ -6319,6 +6480,21 @@ function MonacoSqlEditor({
   return (
     <div
       className="nova-sql-editor relative h-full min-h-0"
+      onPointerDownCapture={(event) => {
+        // Monaco moves the caret on a right click once its own menu is off;
+        // keep the selection the person right-clicked inside (02w).
+        if (event.button === 2) rightClickSelectionRef.current = editorRef.current?.getSelection() ?? null;
+      }}
+      onContextMenu={(event) => {
+        // 02w: LakeSpace's menu in place of Monaco's.
+        event.preventDefault();
+        const kept = rightClickSelectionRef.current;
+        const at = editorRef.current?.getTargetAtClientPoint(event.clientX, event.clientY)?.position;
+        if (kept && !kept.isEmpty() && at && kept.containsPosition(at)) editorRef.current?.setSelection(kept);
+        rightClickSelectionRef.current = null;
+        const box = event.currentTarget.getBoundingClientRect();
+        setMenuAt({ x: event.clientX - box.left, y: event.clientY - box.top });
+      }}
       onKeyDown={(event) => {
         // Escape dismisses Neva's suggestion, unless the editor used the key
         // itself (closing its own suggestion list).
@@ -6330,6 +6506,17 @@ function MonacoSqlEditor({
           onDenyRewrite();
       }}
     >
+      {monacoReady && editorRef.current ? (
+        <EditorContextMenu
+          editor={editorRef.current}
+          anchor={menuAt}
+          onClose={() => setMenuAt(null)}
+          onAskAstro={() => onAttachSelectionRef.current()}
+          onRunSelection={() => onRunRef.current()}
+          schema={schema}
+          readOnly={readOnly}
+        />
+      ) : null}
       <Editor
         height="100%"
         language="sql"
@@ -6369,6 +6556,9 @@ function MonacoSqlEditor({
           overviewRulerBorder: false,
           hideCursorInOverviewRuler: true,
           padding: { top: 10, bottom: 12 },
+          contextmenu: false,
+          // The frames draw a selection without whitespace dots (02w).
+          renderWhitespace: "none",
         }}
       />
       {monacoReady && editorRef.current ? <SqlCompletionPopover editor={editorRef.current} role={role} /> : null}
@@ -6471,6 +6661,16 @@ function extractTablesInScope(
 
 function lastWord(text: string) {
   return text.split(/\s+/).pop() ?? "";
+}
+
+/** "Saved by Sara M. · 14:32" today, "Saved by Sara M. · Yesterday" before (02g). */
+function SavedBy({ name, at }: { name: string; at: string }) {
+  const date = new Date(at);
+  const today = date.toDateString() === new Date().toDateString();
+  const when = today
+    ? date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false })
+    : formatHistoryTime(at);
+  return <>{`Saved by ${name} · ${when}`}</>;
 }
 
 /** "Saved 2 min ago", "Saved just now" (frames 02, 02p); kept current each minute. */

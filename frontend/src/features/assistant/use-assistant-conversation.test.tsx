@@ -21,6 +21,7 @@ const streamAssistantTurn = vi.fn();
 const resetGrant = vi.fn();
 
 vi.mock("./thread-client", () => ({
+  setMessageFeedback: vi.fn(),
   createThread: vi.fn(),
   getThread: vi.fn(),
   resetGrant: (...args: unknown[]) => resetGrant(...args),

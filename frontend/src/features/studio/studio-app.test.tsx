@@ -244,7 +244,7 @@ describe("StudioApp thread routing", () => {
     const screen = await renderStudio();
 
     await expect
-      .element(screen.getByText("Revenue Analyst"))
+      .element(screen.getByRole("main").getByText("Revenue Analyst"))
       .toBeInTheDocument();
     await expect.element(screen.getByText("Threads: 1")).toBeInTheDocument();
     expect(mocks.navigate).not.toHaveBeenCalled();
@@ -288,7 +288,7 @@ describe("StudioApp thread routing", () => {
     try {
       const screen = await renderStudio();
 
-      await expect.element(screen.getByText("Field Ops", { exact: true })).toBeVisible();
+      await expect.element(screen.getByRole("main").getByText("Field Ops", { exact: true })).toBeVisible();
       await expect.element(screen.getByText(/not available here yet/)).not.toBeInTheDocument();
       await expect.element(screen.getByRole("button", { name: "Open access settings" })).not.toBeInTheDocument();
       await expect.element(screen.getByText("Sales Agent")).not.toBeInTheDocument();
@@ -350,7 +350,7 @@ describe("StudioApp thread routing", () => {
   it("starts a fresh chat from the header without reopening history", async () => {
     const screen = await renderStudio();
     await expect
-      .element(screen.getByText("Revenue Analyst"))
+      .element(screen.getByRole("main").getByText("Revenue Analyst"))
       .toBeInTheDocument();
     mocks.navigate.mockImplementation((options) => {
       mocks.search = options.search;
@@ -384,7 +384,7 @@ describe("StudioApp thread routing", () => {
   it("starts skill authoring in a fresh chat from capabilities", async () => {
     const screen = await renderStudio();
     await expect
-      .element(screen.getByText("Revenue Analyst"))
+      .element(screen.getByRole("main").getByText("Revenue Analyst"))
       .toBeInTheDocument();
     await userEvent.click(
       screen.getByRole("button", { name: "Open capabilities" }),
@@ -431,7 +431,7 @@ describe("StudioApp thread routing", () => {
     );
 
     await expect
-      .element(screen.getByText("Revenue Analyst"))
+      .element(screen.getByRole("main").getByText("Revenue Analyst"))
       .toBeInTheDocument();
     expect(mocks.navigate).toHaveBeenCalledWith({
       to: "/studio",
@@ -483,7 +483,7 @@ describe("StudioApp thread routing", () => {
       window.localStorage.setItem("nova.studio.lastAgent", "deleted-agent");
       vi.mocked(agentsApi.listThreads).mockResolvedValueOnce(emptyHistory);
       const screen = await renderStudio();
-      await expect.element(screen.getByText("Revenue Analyst")).toBeVisible();
+      await expect.element(screen.getByRole("main").getByText("Revenue Analyst")).toBeVisible();
       await userEvent.click(screen.getByRole("button", { name: "Sidebar new chat" }));
       expect(mocks.navigate).toHaveBeenLastCalledWith({ to: "/studio", search: { agent: "a1" }, replace: true });
     });

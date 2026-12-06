@@ -49,6 +49,10 @@ export function KindTile({ kind, size = 28, className }: { kind: ArtifactKind; s
         "inline-flex shrink-0 items-center justify-center",
         size === 24 ? "size-6 rounded-md [&_svg]:size-3.5" : size === 28 ? "size-7 rounded-lg [&_svg]:size-4" : "size-8 rounded-lg [&_svg]:size-[18px]",
         TILE[look.tone],
+        // The phone and tablet frames (mob_studio M3–M21) draw sheets green; desktop keeps lake.
+        kind === "sheet" && "max-lg:bg-tile-green-bg max-lg:text-tile-green",
+        // M17 draws docs lake on a phone.
+        kind === "doc" && "max-sm:bg-tile-lake-bg max-sm:text-tile-lake",
         className,
       )}
     >

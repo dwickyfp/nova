@@ -77,3 +77,36 @@ export function CommentThread({ thread, readOnly, style, onResolve, onReply }: {
     </section>
   );
 }
+
+/** "Add comment" from the right-click menu: a note on the selected range, saved as a change. */
+export function NewComment({ range, style, onCancel, onSubmit }: {
+  range: string; style: CSSProperties;
+  onCancel: () => void; onSubmit: (text: string) => Promise<ProposeResult>;
+}) {
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return (
+    <section aria-label={`Comment on ${range}`} onPointerDown={(e) => e.stopPropagation()}
+      className="absolute z-20 flex w-[236px] flex-col gap-2 rounded-(--radius-menu) border border-border bg-surface p-3 shadow-(--shadow-popover)" style={style}>
+      <p className="type-caption-medium text-foreground">Comment on {range}</p>
+      <form className="flex flex-col gap-2" onSubmit={async (e) => {
+        e.preventDefault();
+        if (!draft.trim() || busy) return;
+        setBusy(true);
+        setFailed(false);
+        const result = await onSubmit(draft.trim()).finally(() => setBusy(false));
+        if (result.status !== "applied") setFailed(true);
+      }}>
+        <input autoFocus aria-label="Comment" placeholder="Add a comment" value={draft} disabled={busy}
+          onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") onCancel(); }}
+          className="h-7 w-full rounded-[7px] border border-border bg-surface px-2 type-body text-foreground outline-none placeholder:text-disabled focus-visible:border-lake" />
+        {failed && <p role="alert" className="type-caption text-status-danger">The comment was not saved. Try again.</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
+          <Button type="submit" size="sm" disabled={busy || !draft.trim()}>Comment</Button>
+        </div>
+      </form>
+    </section>
+  );
+}

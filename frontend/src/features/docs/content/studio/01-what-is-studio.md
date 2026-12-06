@@ -35,13 +35,7 @@ bottom of the left sidebar.
 ## The parts of the screen
 
 The bar at the top shows where you are (the page, or the open conversation's
-title), a switch with two tabs, and your active role. Click the role to switch
-to another of your roles.
-
-| Tab | What it is for |
-| --- | --- |
-| **Agent** | Chat with one agent at a time. Answers can contain text, tables, charts and maps. |
-| **Dataviz** | Build and view charts and dashboards, with an assistant that answers questions about the dashboard on screen. See [What is Dataviz?](/docs/dataviz/what-is-dataviz). |
+title) and your active role. Click the role to switch to another of your roles.
 
 The left sidebar holds:
 
@@ -49,7 +43,7 @@ The left sidebar holds:
 | --- | --- |
 | **New chat** | An empty conversation. The shortcut is shown on the button (⌘K on a Mac, Ctrl K elsewhere). |
 | **News** | The newsroom of material business changes (when News is switched on for you). See [News and alerts](/docs/studio/news-and-alerts). |
-| **Dashboards** | The dashboards you can open. See [Artifacts](/docs/studio/artifacts#dashboards). |
+| **Dashboards** | The dashboards you can open, with Astro beside them to answer questions about the dashboard on screen. See [What is Dataviz?](/docs/dataviz/what-is-dataviz). |
 | **Artifacts** | The sheets, docs, slides and boards you made with Astro or that people shared with you. See [Artifacts](/docs/studio/artifacts). |
 | **My files** | The files you attached in chats, kept for reuse. See [My files](/docs/studio/my-files). |
 | **Capabilities** | Your skills, connectors and the memory Astro keeps about you. See [Capabilities](/docs/studio/capabilities). |
@@ -58,7 +52,10 @@ The left sidebar holds:
 Click the panel button at the top of the sidebar (**Collapse sidebar** /
 **Expand sidebar**) to hide or show the names. When the sidebar is collapsed
 only the icons stay, which gives charts and editors more room. On a phone, the
-sidebar opens from the menu button at the top left.
+tabs along the bottom of the screen replace the sidebar; in **Chat**, tap
+**Chat history** at the top right for your past conversations and **New chat**
+next to it to start one. An open conversation uses the whole screen; its back
+arrow returns to your chats.
 
 ## Your account menu
 

@@ -1,3 +1,7 @@
+import { OwnershipTransfers, taskAdmins } from "./ownership-transfer";
+import { useAuthStore } from "@/stores/auth-store";
+import { TaskTemplates, type TaskDraft } from "./task-templates";
+import { NewTask } from "./new-task";
 import { useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
@@ -11,11 +15,21 @@ import {
 } from "@tanstack/react-query";
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowDownRight,
+  ArrowUpRight,
   CircleCheck,
+  Copy,
+  Pencil,
+  RotateCcw,
+  Trash2,
   CirclePause,
   CirclePlay,
   CircleX,
   Ellipsis,
+  LayoutGrid,
+  UserCog,
+  Plus,
   History,
   Play,
   CircleSlash,
@@ -50,25 +64,34 @@ import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { SimpleTableViewport } from "@/components/data-table/simple-table-controls";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import {
-  SimpleTablePagination,
-  SimpleTableViewport,
-} from "@/components/data-table/simple-table-controls";
+  FilterPopover,
+  TableFooterBar,
+} from "@/features/monitoring/components/lake-kit";
+import { useTimezoneStore } from "@/stores/timezone-store";
 import {
+  dropGraph,
+  fetchGraph,
   fetchGraphs,
+  fetchTaskSQL,
   runGraph,
   setGraphLifecycle,
   type GraphSummary,
 } from "./api";
 import { RunErrorDialog } from "./run-error-dialog";
 import {
+  describeSchedule,
+  formatAverageTime,
+  formatNextRun,
   formatSchedule,
   formatTimestamp,
   graphRunTone,
   isAccessError,
 } from "./presentation";
 
-const PAGE_SIZE = 10;
+const PAGE_SIZES = [12, 25, 50];
 
 function taskLabel(graph: GraphSummary): string {
   return graph.root_task ?? graph.graph_id;
@@ -87,11 +110,24 @@ function databaseLabel(graph: GraphSummary): string {
  * place — the graph and its run history need the whole viewport.
  */
 export default function TaskList() {
+  const [creating, setCreating] = useState(false);
+  const [transferGraphs, setTransferGraphs] = useState<GraphSummary[]>([]);
+  const canTransfer = useAuthStore((s) =>
+    taskAdmins.includes(s.auth.user?.activeRole ?? ""),
+  );
+  const [templates, setTemplates] = useState(false);
+  const [draft, setDraft] = useState<TaskDraft>();
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(PAGE_SIZES[0]);
   const [owners, setOwners] = useState<string[]>([]);
+  const [schedules, setSchedules] = useState<string[]>([]);
+  const [lastRuns, setLastRuns] = useState<string[]>([]);
+  // null keeps the API order; the Task header sorts A to Z, then Z to A.
+  const [sort, setSort] = useState<"asc" | "desc" | null>(null);
+  const [dropping, setDropping] = useState<GraphSummary[]>([]);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
 
   const graphsQuery = useQuery({
@@ -110,11 +146,21 @@ export default function TaskList() {
 
   const filtered = useMemo(() => {
     const normalized = search.trim().toLowerCase();
-    const byStatus = graphs.filter(
-      (graph) =>
-        matchesStatus(graph, status) &&
-        (owners.length === 0 || owners.includes(graph.owner_role ?? "")),
-    );
+    const byStatus = graphs
+      .filter(
+        (graph) =>
+          matchesStatus(graph, status) &&
+          (owners.length === 0 || owners.includes(graph.owner_role ?? "")) &&
+          (schedules.length === 0 ||
+            schedules.includes(scheduleGroup(graph))) &&
+          (lastRuns.length === 0 || lastRuns.includes(lastRunGroup(graph))),
+      )
+      .sort((a, b) =>
+        sort === null
+          ? 0
+          : taskLabel(a).localeCompare(taskLabel(b)) *
+            (sort === "desc" ? -1 : 1),
+      );
     if (!normalized) return byStatus;
     return byStatus.filter((graph) =>
       [
@@ -124,9 +170,10 @@ export default function TaskList() {
         graph.schema_name ?? "",
         graph.owner_role ?? "",
         formatSchedule(graph.schedule_kind, graph.schedule_expr),
+        describeSchedule(graph.schedule_kind, graph.schedule_expr),
       ].some((value) => value.toLowerCase().includes(normalized)),
     );
-  }, [graphs, search, status, owners]);
+  }, [graphs, search, status, owners, schedules, lastRuns, sort]);
 
   useNevaSurface({
     id: "tasks.list",
@@ -186,12 +233,9 @@ export default function TaskList() {
     ],
   });
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
-  const paged = filtered.slice(
-    (safePage - 1) * PAGE_SIZE,
-    safePage * PAGE_SIZE,
-  );
+  const paged = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const counts = statusCounts(graphs);
   const ownerCounts = useMemo(() => {
@@ -218,13 +262,7 @@ export default function TaskList() {
       else next.delete(id);
       return next;
     });
-  const totals = graphs.reduce(
-    (sum, graph) => ({
-      total: sum.total + graph.run_counts.total,
-      success: sum.success + graph.run_counts.success,
-    }),
-    { total: 0, success: 0 },
-  );
+  const figures = taskFigures(graphs);
 
   return (
     <>
@@ -232,43 +270,92 @@ export default function TaskList() {
         <PageHeader
           className="flex-1"
           title="Tasks"
-          description="Scheduled pipelines. Each task runs as its owner role. Open a task to inspect its flow and history."
+          actions={
+            <>
+              <Button variant="outline" onClick={() => setTemplates(true)}>
+                <LayoutGrid />
+                <span className="max-sm:sr-only">Templates</span>
+              </Button>
+              <Button
+                onClick={() => {
+                  setDraft(undefined);
+                  setCreating(true);
+                }}
+              >
+                <Plus />
+                <span className="max-sm:sr-only">New task</span>
+              </Button>
+            </>
+          }
+          description="Scheduled pipelines. Each task runs as its owner role."
         />
       </Header>
-      <Main scroll fluid className="gap-3">
+      {templates && (
+        <TaskTemplates
+          close={() => setTemplates(false)}
+          choose={(value) => {
+            setDraft(value);
+            setTemplates(false);
+            setCreating(true);
+          }}
+        />
+      )}
+      {creating && <NewTask seed={draft} close={() => setCreating(false)} />}
+      <Main scroll fluid className="relative gap-3">
+        <OwnershipTransfers
+          graphs={transferGraphs}
+          close={() => setTransferGraphs([])}
+        />
         {graphs.length > 0 ? (
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <TaskFigure
               icon={Workflow}
               tone="lake"
               label="Active tasks"
-              value={counts.active}
-              footer={`${counts.paused} paused`}
+              value={counts.active.toLocaleString()}
+              footer={`${counts.paused.toLocaleString()} paused`}
+              show={() => {
+                setStatus("active");
+                setPage(1);
+              }}
+              showLabel="Show active tasks"
             />
             <TaskFigure
               icon={Play}
               tone="green"
-              label="Runs"
-              value={totals.total}
-              footer="All recorded runs"
+              label="Runs today"
+              value={figures.runsDay.toLocaleString()}
+              trend={percentChange(figures.runsDay, figures.runsPrevDay)}
+              footer="Last 24 hours"
+              refresh={() => void graphsQuery.refetch()}
             />
             <TaskFigure
               icon={CircleCheck}
               tone="teal"
               label="Success rate"
               value={
-                totals.total > 0
-                  ? `${((totals.success / totals.total) * 100).toFixed(1)}%`
-                  : "—"
+                figures.rate === null ? "—" : `${figures.rate.toFixed(1)}%`
               }
-              footer="All recorded runs"
+              trend={pointChange(figures.rate, figures.prevRate)}
+              footer="Last 30 days"
+              refresh={() => void graphsQuery.refetch()}
             />
             <TaskFigure
               icon={CircleX}
               tone="rose"
               label="Failed"
-              value={counts.failed}
-              footer="Tasks whose last run failed"
+              value={figures.failedDay.toLocaleString()}
+              trend={countChange(
+                figures.failedDay,
+                figures.failedPrevDay,
+                true,
+              )}
+              footer="Last 24 hours"
+              show={() => {
+                setStatus("failed");
+                setPage(1);
+              }}
+              showLabel="Show tasks whose last run failed"
             />
           </div>
         ) : null}
@@ -320,13 +407,39 @@ export default function TaskList() {
               setPage(1);
             }}
           />
+          <FilterPopover
+            label="Schedule"
+            options={SCHEDULE_GROUPS.map((value) => ({
+              value,
+              count: graphs.filter((graph) => scheduleGroup(graph) === value)
+                .length,
+            }))}
+            value={schedules}
+            onChange={(next) => {
+              setSchedules(next);
+              setPage(1);
+            }}
+          />
+          <FilterPopover
+            label="Last run"
+            options={LAST_RUN_GROUPS.map((value) => ({
+              value,
+              count: graphs.filter((graph) => lastRunGroup(graph) === value)
+                .length,
+            }))}
+            value={lastRuns}
+            onChange={(next) => {
+              setLastRuns(next);
+              setPage(1);
+            }}
+          />
           <span className="ms-auto type-caption text-muted-foreground tabular-nums">
             {filtered.length} {filtered.length === 1 ? "task" : "tasks"}
           </span>
         </div>
 
-        <div className="min-h-[200px] min-w-0 flex-1">
-          <SimpleTableViewport className="max-h-full h-full rounded-xl bg-surface [&>table>tbody]:bg-surface [&>table>thead]:bg-surface">
+        <div className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-surface">
+          <SimpleTableViewport className="max-h-none min-h-0 flex-1 rounded-none border-0">
             <table className="w-full">
               <thead>
                 <tr className="border-b border-border">
@@ -348,21 +461,47 @@ export default function TaskList() {
                       }
                     />
                   </th>
-                  <Th className="text-left">Task</Th>
-                  <Th className="text-left">Schedule</Th>
-                  <Th className="text-left">Owner</Th>
-                  <Th className="text-left whitespace-nowrap">Last run</Th>
-                  <Th className="text-right">Runs</Th>
-                  <Th className="text-right">Succeeded</Th>
-                  <Th className="text-right">Failed</Th>
+                  <Th className="text-left">
+                    <button
+                      type="button"
+                      onClick={() => setSort(sort === "asc" ? "desc" : "asc")}
+                      aria-label={
+                        sort === null
+                          ? "Sort by task"
+                          : `Sorted by task, ${sort === "asc" ? "A to Z" : "Z to A"}`
+                      }
+                      className="flex w-full items-center justify-between gap-1 rounded-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      Task
+                      <ArrowDown
+                        aria-hidden="true"
+                        className={cn(
+                          "size-3 text-ink-secondary",
+                          sort === "desc" && "rotate-180",
+                        )}
+                      />
+                    </button>
+                  </Th>
+                  <Th className="w-[112px] text-left">Schedule</Th>
+                  <Th className="w-[120px] text-left">Owner</Th>
+                  <Th className="w-[104px] text-left whitespace-nowrap">
+                    Last run
+                  </Th>
+                  <Th className="w-[72px] text-right">Success</Th>
+                  <Th className="w-[76px] text-right whitespace-nowrap">
+                    Avg time
+                  </Th>
+                  <Th className="w-[124px] text-left whitespace-nowrap">
+                    Next run
+                  </Th>
                   <Th className="hidden text-left min-[1600px]:table-cell">
                     Database
                   </Th>
                   <Th className="hidden text-left min-[1600px]:table-cell">
                     Created
                   </Th>
-                  <Th className="text-left">On</Th>
-                  <Th className="text-right">
+                  <Th className="w-[52px] text-left">On</Th>
+                  <Th className="w-11 text-right">
                     <span className="sr-only">Actions</span>
                   </Th>
                 </tr>
@@ -439,6 +578,16 @@ export default function TaskList() {
                     <TaskRow
                       key={graph.graph_id}
                       graph={graph}
+                      onTransfer={
+                        canTransfer
+                          ? () => setTransferGraphs([graph])
+                          : undefined
+                      }
+                      onDelete={() => setDropping([graph])}
+                      onDuplicate={(seed) => {
+                        setDraft(seed);
+                        setCreating(true);
+                      }}
                       selected={selected.has(graph.graph_id)}
                       onSelect={(on) => toggle(graph.graph_id, on)}
                       onOpen={() =>
@@ -453,25 +602,43 @@ export default function TaskList() {
               </tbody>
             </table>
           </SimpleTableViewport>
+          <TableFooterBar
+            page={safePage}
+            pageSize={pageSize}
+            total={filtered.length}
+            onPageChange={setPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+            pageSizes={PAGE_SIZES}
+          />
         </div>
-
-        <SimpleTablePagination
-          page={safePage}
-          pageSize={PAGE_SIZE}
-          total={filtered.length}
-          onPageChange={setPage}
-          onPageSizeChange={() => {}}
-        />
         {selectedGraphs.length > 0 ? (
           <BulkBar
+            onTransfer={
+              canTransfer ? () => setTransferGraphs(selectedGraphs) : undefined
+            }
             selected={selectedGraphs}
             total={filtered.length}
             onSelectAll={() =>
               setSelected(new Set(filtered.map((graph) => graph.graph_id)))
             }
             onClear={() => setSelected(new Set())}
+            onDelete={() => setDropping(selectedGraphs)}
           />
         ) : null}
+        <DeleteTasksDialog
+          graphs={dropping}
+          close={() => setDropping([])}
+          deleted={(ids) =>
+            setSelected((current) => {
+              const next = new Set(current);
+              for (const id of ids) next.delete(id);
+              return next;
+            })
+          }
+        />
       </Main>
     </>
   );
@@ -529,23 +696,124 @@ const tileClass = {
   rose: "bg-tile-rose-bg text-tile-rose",
 } as const;
 
-/** A summary figure counted from the listed tasks (SPEC "Metric card", no trend). */
+/** Share of finished runs that succeeded; cancelled runs count in neither. */
+function successRate(counts: GraphSummary["run_counts"]): string {
+  const finished = counts.success + counts.failed;
+  if (finished === 0) return "—";
+  const rate = (counts.success / finished) * 100;
+  return rate === 100 ? "100%" : `${rate.toFixed(1)}%`;
+}
+
+const SCHEDULE_GROUPS = ["On a schedule", "On new data", "Not scheduled"];
+const LAST_RUN_GROUPS = ["Succeeded", "Running", "Failed", "Never run"];
+
+function scheduleGroup(graph: GraphSummary): string {
+  if (graph.schedule_kind === "stream") return "On new data";
+  if (graph.schedule_kind === "cron" || graph.schedule_kind === "interval")
+    return "On a schedule";
+  return "Not scheduled";
+}
+
+function lastRunGroup(graph: GraphSummary): string {
+  const state = graph.last_run?.state;
+  if (!state) return "Never run";
+  if (state === "success") return "Succeeded";
+  if (state === "failed") return "Failed";
+  if (state === "running" || state === "pending") return "Running";
+  return runStateLabel(state);
+}
+
+/** The Tasks figures, summed over the listed graphs' run windows. */
+function taskFigures(graphs: GraphSummary[]) {
+  const sum = (key: keyof GraphSummary["run_counts"]) =>
+    graphs.reduce(
+      (total, graph) => total + Number(graph.run_counts[key] ?? 0),
+      0,
+    );
+  const rate = (success: number, finished: number) =>
+    finished > 0 ? (success / finished) * 100 : null;
+  return {
+    runsDay: sum("runs_day"),
+    runsPrevDay: sum("runs_prev_day"),
+    failedDay: sum("failed_day"),
+    failedPrevDay: sum("failed_prev_day"),
+    rate: rate(sum("success_30d"), sum("finished_30d")),
+    prevRate: rate(sum("success_prev_30d"), sum("finished_prev_30d")),
+  };
+}
+
+type Trend = { label: string; up: boolean; bad: boolean; words: string };
+
+function percentChange(now: number, before: number): Trend | undefined {
+  if (before <= 0 || now === before) return undefined;
+  const change = ((now - before) / before) * 100;
+  return {
+    label: `${change > 0 ? "+" : ""}${change.toFixed(1)}%`,
+    up: change > 0,
+    bad: false,
+    words: "vs the 24 hours before",
+  };
+}
+
+function pointChange(
+  now: number | null,
+  before: number | null,
+): Trend | undefined {
+  if (now === null || before === null) return undefined;
+  const change = now - before;
+  if (Math.abs(change) < 0.05) return undefined;
+  return {
+    label: `${change > 0 ? "+" : ""}${change.toFixed(1)}%`,
+    up: change > 0,
+    bad: change < 0,
+    words: "points vs the 30 days before",
+  };
+}
+
+function countChange(
+  now: number,
+  before: number,
+  upIsBad: boolean,
+): Trend | undefined {
+  if (now === before) return undefined;
+  const change = now - before;
+  return {
+    label: `${change > 0 ? "+" : ""}${change}`,
+    up: change > 0,
+    bad: upIsBad ? change > 0 : change < 0,
+    words: "vs the 24 hours before",
+  };
+}
+
+/** SPEC "Metric card" with a trend pill and a menu, as frame 08 draws it. */
 function TaskFigure({
   icon: Icon,
   tone,
   label,
   value,
   footer,
+  trend,
+  show,
+  showLabel,
+  refresh,
 }: {
   icon: LucideIcon;
   tone: keyof typeof tileClass;
   label: string;
   value: number | string;
   footer: string;
+  trend?: Trend;
+  show?: () => void;
+  showLabel?: string;
+  refresh?: () => void;
 }) {
+  const TrendIcon = trend?.up ? ArrowUpRight : ArrowDownRight;
   return (
-    <section className="flex min-w-0 flex-col gap-[7px] rounded-xl border border-border bg-surface pt-3 pr-3.5 pb-2 pl-3.5">
-      <div className="flex items-center gap-2">
+    <section
+      aria-label={label}
+      className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-surface px-3.5 pt-3 pb-2.5"
+    >
+      <div className="flex min-h-[22px] items-center gap-2">
         <span
           aria-hidden="true"
           className={cn(
@@ -555,12 +823,56 @@ function TaskFigure({
         >
           <Icon />
         </span>
-        <p className="type-body-medium text-foreground">{label}</p>
+        <p className="min-w-0 flex-1 truncate type-body-medium text-foreground">
+          {label}
+        </p>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`${label} options`}
+              className="text-muted-foreground"
+            >
+              <Ellipsis />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {show ? (
+              <DropdownMenuItem onClick={show}>
+                <Search />
+                {showLabel}
+              </DropdownMenuItem>
+            ) : null}
+            {refresh ? (
+              <DropdownMenuItem onClick={refresh}>
+                <RotateCcw />
+                Refresh
+              </DropdownMenuItem>
+            ) : null}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
-      <p className="type-figure-large text-foreground tabular-nums">{value}</p>
-      <p className="border-t border-divider pt-1.5 type-caption text-muted-foreground">
-        {footer}
-      </p>
+      <div className="flex items-center gap-2">
+        <p className="min-w-0 flex-1 truncate type-figure-large text-foreground tabular-nums">
+          {value}
+        </p>
+        {trend ? (
+          <span
+            className={cn(
+              "inline-flex h-5 items-center gap-0.5 rounded-sm px-1.5 type-caption font-medium tabular-nums",
+              trend.bad
+                ? "bg-status-danger-bg text-status-danger"
+                : "bg-status-success-bg text-status-success",
+            )}
+          >
+            <TrendIcon aria-hidden="true" className="size-3" />
+            {trend.label}
+            <span className="sr-only"> {trend.words}</span>
+          </span>
+        ) : null}
+      </div>
+      <p className="mt-auto type-caption text-muted-foreground">{footer}</p>
     </section>
   );
 }
@@ -586,19 +898,45 @@ function Th({
 }
 
 function TaskRow({
+  onTransfer,
+  onDelete,
+  onDuplicate,
   graph,
   selected,
   onSelect,
   onOpen,
 }: {
   graph: GraphSummary;
+  onTransfer?: () => void;
+  onDelete: () => void;
+  onDuplicate: (seed: TaskDraft) => void;
   selected: boolean;
   onSelect: (selected: boolean) => void;
   onOpen: () => void;
 }) {
   const [errorOpen, setErrorOpen] = useState(false);
   const counts = graph.run_counts;
+  const timezone = useTimezoneStore((state) => state.timezone);
   const queryClient = useQueryClient();
+  const duplicate = useMutation({
+    // Duplicate opens New task with each step's SQL, read through the same
+    // owner-checked endpoint the task page uses. Nothing is created until Create.
+    mutationFn: async () => {
+      const detail = await fetchGraph(graph.graph_id);
+      const steps = await Promise.all(
+        detail.nodes
+          .filter((node) => !node.is_finalizer)
+          .map((node) => fetchTaskSQL(graph.graph_id, node.task_id)),
+      );
+      return {
+        name: `${taskLabel(graph)}_copy`,
+        sql: steps.map((step) => step.sql ?? "").filter(Boolean),
+      };
+    },
+    onSuccess: (seed) => onDuplicate(seed),
+    onError: (error: Error) =>
+      toast.error(error.message || "Could not read the task to copy"),
+  });
   const runMutation = useMutation({
     mutationFn: () => runGraph(graph.graph_id),
     onSuccess: () => {
@@ -668,8 +1006,11 @@ function TaskRow({
           ) : null}
         </div>
       </td>
-      <td className="px-3 py-1.5 type-body text-foreground whitespace-nowrap">
-        {formatSchedule(graph.schedule_kind, graph.schedule_expr)}
+      <td
+        className="px-3 py-1.5 type-body text-foreground whitespace-nowrap"
+        title={formatSchedule(graph.schedule_kind, graph.schedule_expr)}
+      >
+        {describeSchedule(graph.schedule_kind, graph.schedule_expr)}
       </td>
       <td className="px-3 py-1.5 type-mono text-ink-secondary">
         {graph.owner_role ?? (
@@ -679,34 +1020,42 @@ function TaskRow({
         )}
       </td>
       <td className="px-3 py-1.5 whitespace-nowrap">
-        <div className="flex items-center gap-2">
-          {graph.last_run ? (
-            <StatusBadge tone={graphRunTone(graph.last_run.state)} dot>
-              {runStateLabel(graph.last_run.state)}
+        {graph.last_run?.state === "failed" ? (
+          // The failed badge opens the run's error, as View error did.
+          <button
+            type="button"
+            aria-label={`View error for ${taskLabel(graph)}`}
+            title={formatTimestamp(graph.last_run.started_at)}
+            onClick={(event) => {
+              event.stopPropagation();
+              setErrorOpen(true);
+            }}
+            className="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <StatusBadge tone="danger" dot>
+              Failed
             </StatusBadge>
-          ) : (
-            <StatusBadge tone="neutral">Never run</StatusBadge>
-          )}
-          {graph.last_run ? (
-            <span className="type-caption text-muted-foreground tabular-nums">
-              {formatTimestamp(graph.last_run.started_at)}
-            </span>
-          ) : null}
-        </div>
-      </td>
-      <td className="px-3 py-1.5 text-right type-body tabular-nums">
-        {counts.total}
-      </td>
-      <td className="px-3 py-1.5 text-right type-body tabular-nums">
-        {counts.success}
-      </td>
-      <td
-        className={cn(
-          "px-3 py-1.5 text-right type-body tabular-nums",
-          counts.failed > 0 ? "text-status-danger" : "text-muted-foreground",
+          </button>
+        ) : graph.last_run ? (
+          <StatusBadge
+            tone={graphRunTone(graph.last_run.state)}
+            dot
+            title={formatTimestamp(graph.last_run.started_at)}
+          >
+            {runStateLabel(graph.last_run.state)}
+          </StatusBadge>
+        ) : (
+          <StatusBadge tone="neutral">Never run</StatusBadge>
         )}
-      >
-        {counts.failed}
+      </td>
+      <td className="px-3 py-1.5 text-right type-body text-foreground tabular-nums">
+        {successRate(counts)}
+      </td>
+      <td className="px-3 py-1.5 text-right type-body text-foreground tabular-nums whitespace-nowrap">
+        {formatAverageTime(counts.avg_duration_ms)}
+      </td>
+      <td className="px-3 py-1.5 type-body text-foreground tabular-nums whitespace-nowrap">
+        {formatNextRun(graph.next_run_at, timezone)}
       </td>
       <td className="hidden px-3 py-1.5 type-body text-ink-secondary whitespace-nowrap min-[1600px]:table-cell">
         {databaseLabel(graph)}
@@ -747,6 +1096,22 @@ function TaskRow({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-[220px]">
+            {graph.last_run?.state === "failed" ? (
+              <DropdownMenuItem
+                disabled={runMutation.isPending || !graph.can_run}
+                title={
+                  graph.can_run
+                    ? undefined
+                    : graph.owner_role
+                      ? `Activate ${graph.owner_role} to run`
+                      : "Assign one owner role to all nodes before running"
+                }
+                onClick={() => runMutation.mutate()}
+              >
+                <RotateCcw />
+                Retry failed run
+              </DropdownMenuItem>
+            ) : null}
             <DropdownMenuItem
               aria-label={`Run ${taskLabel(graph)}`}
               disabled={runMutation.isPending || !graph.can_run}
@@ -766,24 +1131,36 @@ function TaskRow({
               <History />
               View runs
             </DropdownMenuItem>
-            {graph.last_run?.state === "failed" ? (
-              <DropdownMenuItem onClick={() => setErrorOpen(true)}>
-                <AlertCircle />
-                View error
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onOpen}>
+              <Pencil />
+              Edit
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={duplicate.isPending}
+              onClick={() => duplicate.mutate()}
+            >
+              <Copy />
+              Duplicate
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!onTransfer} onClick={onTransfer}>
+              <UserCog />
+              Change owner…
+            </DropdownMenuItem>
+            {triggered ? (
+              <DropdownMenuItem
+                disabled={lifecycleMutation.isPending || !graph.can_run}
+                onClick={() => lifecycleMutation.mutate()}
+              >
+                {suspended ? <CirclePlay /> : <CirclePause />}
+                {suspended ? "Resume" : "Pause"}
               </DropdownMenuItem>
             ) : null}
-            {triggered ? (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  disabled={lifecycleMutation.isPending || !graph.can_run}
-                  onClick={() => lifecycleMutation.mutate()}
-                >
-                  {suspended ? <CirclePlay /> : <CirclePause />}
-                  {suspended ? "Resume" : "Pause"}
-                </DropdownMenuItem>
-              </>
-            ) : null}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onClick={onDelete}>
+              <Trash2 />
+              Delete task…
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         {graph.last_run?.state === "failed" ? (
@@ -938,12 +1315,16 @@ function OwnerFilter({
  * endpoint as the row menu, so ownership checks apply task by task.
  */
 function BulkBar({
+  onTransfer,
+  onDelete,
   selected,
   total,
   onSelectAll,
   onClear,
 }: {
   selected: GraphSummary[];
+  onTransfer?: () => void;
+  onDelete: () => void;
   total: number;
   onSelectAll: () => void;
   onClear: () => void;
@@ -981,12 +1362,12 @@ function BulkBar({
 
   return (
     // A zero-height sticky rail keeps the bar floating over the table foot
-    // without taking layout space (08d).
-    <div className="pointer-events-none sticky bottom-0 z-10 flex h-0 justify-center">
+    // at the foot of the page without taking layout space (08d).
+    <div className="pointer-events-none sticky bottom-0 z-10 mt-auto flex h-0 justify-center">
       <div
         role="toolbar"
         aria-label="Selected tasks"
-        className="pointer-events-auto flex h-10 w-fit max-w-full -translate-y-[calc(100%+12px)] items-center gap-1.5 rounded-lg border border-border bg-surface ps-3 pe-1.5 shadow-md"
+        className="pointer-events-auto flex h-10 w-fit max-w-full -translate-y-[calc(100%-4px)] items-center gap-1.5 rounded-lg border border-border bg-surface ps-3 pe-1.5 shadow-md"
       >
         <Checkbox
           aria-label="Deselect all tasks"
@@ -1036,20 +1417,35 @@ function BulkBar({
           <CirclePause />
           Pause
         </Button>
+        {toResume.length > 0 ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() =>
+              void apply(
+                toResume,
+                (graph) => setGraphLifecycle(graph.graph_id, "STARTED"),
+                "Resumed",
+              )
+            }
+          >
+            <CirclePlay />
+            Resume
+          </Button>
+        ) : null}
         <Button
           variant="ghost"
           size="sm"
-          disabled={busy || toResume.length === 0}
-          onClick={() =>
-            void apply(
-              toResume,
-              (graph) => setGraphLifecycle(graph.graph_id, "STARTED"),
-              "Resumed",
-            )
-          }
+          disabled={busy || !onTransfer}
+          onClick={onTransfer}
         >
-          <CirclePlay />
-          Resume
+          <UserCog />
+          Change owner
+        </Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={onDelete}>
+          <Trash2 />
+          Delete
         </Button>
         <Button
           variant="ghost"
@@ -1061,5 +1457,63 @@ function BulkBar({
         </Button>
       </div>
     </div>
+  );
+}
+
+/**
+ * Delete task (08c, 08d): drops each graph's tasks, children first, as the
+ * active role. The engine and the owner rule decide; a refusal names what
+ * was already dropped.
+ */
+function DeleteTasksDialog({
+  graphs,
+  close,
+  deleted,
+}: {
+  graphs: GraphSummary[];
+  close: () => void;
+  deleted: (graphIds: string[]) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const one = graphs.length === 1 ? graphs[0] : null;
+  const steps = graphs.reduce((total, graph) => total + graph.node_count, 0);
+  const remove = async () => {
+    setBusy(true);
+    const results = await Promise.allSettled(
+      graphs.map((graph) => dropGraph(graph.graph_id)),
+    );
+    setBusy(false);
+    const done = graphs
+      .filter((_, index) => results[index].status === "fulfilled")
+      .map((graph) => graph.graph_id);
+    const refused = results.flatMap((result) =>
+      result.status === "rejected" ? [result.reason as Error] : [],
+    );
+    if (done.length > 0)
+      toast.success(
+        `Deleted ${done.length} ${done.length === 1 ? "task" : "tasks"}`,
+      );
+    for (const error of refused)
+      toast.error(error.message || "Could not delete the task");
+    deleted(done);
+    void queryClient.invalidateQueries({ queryKey: ["task-orchestration"] });
+    close();
+  };
+  return (
+    <ConfirmDialog
+      open={graphs.length > 0}
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+      title={
+        one ? `Delete ${taskLabel(one)}?` : `Delete ${graphs.length} tasks?`
+      }
+      desc={`This drops ${steps === 1 ? "its step" : `all ${steps} steps`} and the schedule. It cannot be undone.`}
+      confirmText={one ? "Delete task" : `Delete ${graphs.length} tasks`}
+      destructive
+      isLoading={busy}
+      handleConfirm={() => void remove()}
+    />
   );
 }

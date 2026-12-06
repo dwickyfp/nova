@@ -1,5 +1,6 @@
 'use client'
 
+import { NEW_PASSWORD_RULE, validNewPassword } from '@/lib/new-password'
 import { z } from 'zod'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -36,9 +37,9 @@ const formSchema = z
     email: z.email({
       error: (iss) => (iss.input === '' ? 'Email is required.' : undefined),
     }),
-    password: z.string().transform((pwd) => pwd.trim()),
+    password: z.string(),
     role: z.string().min(1, 'Role is required.'),
-    confirmPassword: z.string().transform((pwd) => pwd.trim()),
+    confirmPassword: z.string(),
     isEdit: z.boolean(),
   })
   .refine(
@@ -52,34 +53,8 @@ const formSchema = z
     }
   )
   .refine(
-    ({ isEdit, password }) => {
-      if (isEdit && !password) return true
-      return password.length >= 8
-    },
-    {
-      message: 'Password must be at least 8 characters long.',
-      path: ['password'],
-    }
-  )
-  .refine(
-    ({ isEdit, password }) => {
-      if (isEdit && !password) return true
-      return /[a-z]/.test(password)
-    },
-    {
-      message: 'Password must contain at least one lowercase letter.',
-      path: ['password'],
-    }
-  )
-  .refine(
-    ({ isEdit, password }) => {
-      if (isEdit && !password) return true
-      return /\d/.test(password)
-    },
-    {
-      message: 'Password must contain at least one number.',
-      path: ['password'],
-    }
+    ({ isEdit, password }) => (isEdit && !password) || validNewPassword(password),
+    { message: NEW_PASSWORD_RULE, path: ['password'] }
   )
   .refine(
     ({ isEdit, password, confirmPassword }) => {

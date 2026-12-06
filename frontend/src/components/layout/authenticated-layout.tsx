@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Outlet } from "@tanstack/react-router";
 import { getCookie } from "@/lib/cookies";
-import { api } from "@/lib/api-client";
-import { useAuthStore } from "@/stores/auth-store";
+import { useSignedInUser } from "@/hooks/use-signed-in-user";
 import { LayoutProvider } from "@/context/layout-provider";
 import { SearchProvider } from "@/context/search-provider";
 import {
@@ -53,33 +52,7 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
   // person's own choice is kept for when the window is wide again.
   const wide = useMediaQuery(WIDE_QUERY);
   const medium = useMediaQuery(MEDIUM_QUERY);
-  const accessToken = useAuthStore((state) => state.auth.accessToken);
-  const user = useAuthStore((state) => state.auth.user);
-  const setUser = useAuthStore((state) => state.auth.setUser);
-
-  useEffect(() => {
-    if (!accessToken || user) return;
-
-    void api
-      .get<{
-        username: string;
-        roles: string[];
-        active_role?: string | null;
-        security_context_version?: number;
-        must_change_password?: boolean;
-      }>("/auth/me")
-      .then(({ username, roles, active_role, must_change_password, security_context_version }) => {
-        // A required password change gates every authenticated route. A reload
-        // must not let the user skip it: drop the session and send them back to
-        // sign-in, where the change flow runs.
-        if (must_change_password) {
-          useAuthStore.getState().auth.reset();
-          window.location.href = "/sign-in";
-          return;
-        }
-        setUser({ username, roles, activeRole: active_role ?? null, securityContextVersion: security_context_version });
-      });
-  }, [accessToken, setUser, user]);
+  useSignedInUser();
 
   return (
     <SearchProvider>
@@ -102,8 +75,9 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
             {/* SPEC shell: the top bar sits on the canvas and every page
                 renders on one white content surface below it. On Compact
                 (RULES §5b, P1 to P12) the page is full-bleed white above the
-                56 px tab bar. */}
-            <SidebarInset className="@container/content h-svh min-w-0 overflow-hidden p-2 max-sm:bg-surface max-sm:p-0 max-sm:pb-[calc(56px+env(safe-area-inset-bottom))]">
+                56 px tab bar. On Medium (mkit `tablet`) the body pads only
+                right and bottom (0 8 8 0): the rail and the top bar sit flush. */}
+            <SidebarInset className="@container/content h-svh min-w-0 overflow-hidden p-2 max-sm:bg-surface max-sm:p-0 max-sm:pb-[calc(56px+env(safe-area-inset-bottom))] sm:max-lg:ps-0 sm:max-lg:pt-0">
               <TopBar />
               <div
                 data-slot="content-surface"

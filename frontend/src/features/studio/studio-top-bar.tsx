@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Menu, Search } from "lucide-react";
+import { useSearch } from "@/context/search-provider";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -11,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { StudioIdentity } from "@/features/agents/api";
+import { tapIconClass } from "./studio-phone-shell";
 
 const focusRing =
   "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none";
@@ -26,6 +28,9 @@ export function StudioTopBar({
   identity,
   onIdentityChange,
   onOpenMenu,
+  medium = false,
+  heading,
+  actionSlot,
 }: {
   /** The last crumb is the current page or chat. */
   crumbs: string[];
@@ -35,7 +40,33 @@ export function StudioTopBar({
   onIdentityChange: () => void;
   /** Opens the sidebar on a phone; omitted on wider screens. */
   onOpenMenu?: () => void;
+  /**
+   * Medium (640–1023 px, mkit `tablet`): 52 high, padding 0 4 0 8, gap 8. The
+   * trail is a muted caption over the page title in Title/Section; the page's
+   * actions, then a 44 px Search. The role lives in the account menu on the rail.
+   */
+  medium?: boolean;
+  /** A page's own two-line heading for Medium, in place of the trail. */
+  heading?: React.ReactNode;
+  /** Medium only: the id of an empty slot before Search that a page fills with its actions (M15). */
+  actionSlot?: string;
 }) {
+  if (medium) {
+    const trail = crumbs.slice(0, -1);
+    return (
+      <header data-slot="studio-top-bar" className="flex h-[52px] shrink-0 items-center gap-2 ps-2 pe-1">
+        {heading ?? (
+          <div className="flex min-w-0 flex-1 flex-col justify-center">
+            {trail.length ? <p className="truncate type-caption text-muted-foreground">{trail.join(" › ")}</p> : null}
+            <h1 className="truncate type-title-section text-foreground">{crumbs[crumbs.length - 1]}</h1>
+          </div>
+        )}
+        {children}
+        {actionSlot ? <span id={actionSlot} className="contents" /> : null}
+        <StudioSearchButton />
+      </header>
+    );
+  }
   return (
     <header className="flex h-11 shrink-0 items-center gap-1.5 ps-1.5 pe-0.5">
       {onOpenMenu ? (
@@ -146,5 +177,15 @@ function StudioRoleSwitcher({
         </div>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** mkit `tapIcon` Search: opens the LakeSpace command menu. */
+function StudioSearchButton() {
+  const { setOpen } = useSearch();
+  return (
+    <button type="button" aria-label="Search" onClick={() => setOpen(true)} className={tapIconClass}>
+      <Search aria-hidden="true" />
+    </button>
   );
 }

@@ -1,7 +1,13 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { AlertCircle, ChevronLeft, CircleSlash, Play } from "lucide-react";
+import {
+  AlertCircle,
+  ChevronLeft,
+  CircleSlash,
+  Play,
+  RotateCcw,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Header } from "@/components/layout/header";
 import { Button } from "@/components/ui/button";
@@ -16,11 +22,16 @@ import {
   type GraphNode,
   type GraphSummary,
 } from "./api";
-import { formatSchedule, isAccessError } from "./presentation";
+import {
+  describeSchedule,
+  formatSchedule,
+  isAccessError,
+} from "./presentation";
 import { RunHistoryDrawer } from "./run-history-drawer";
 import { usePageBreadcrumb } from "@/components/layout/page-breadcrumb";
 import { TaskFlow } from "./task-flow";
 import { TaskStepInspector } from "./task-step-inspector";
+import { getTimezone } from "@/stores/timezone-store";
 
 /** The status line under the task name: a dot and a plain sentence. */
 function taskStatus(
@@ -37,7 +48,18 @@ function taskStatus(
   }
   const runs = `${summary.run_counts.total} ${summary.run_counts.total === 1 ? "run" : "runs"}`;
   if (summary.last_run?.state === "failed") {
-    return { tone: "bg-status-danger", text: `Last run failed · ${runs}` };
+    const at = summary.last_run.finished_at ?? summary.last_run.started_at;
+    const time = at
+      ? new Intl.DateTimeFormat("en-GB", {
+          hour: "2-digit",
+          minute: "2-digit",
+          timeZone: getTimezone(),
+        }).format(new Date(at))
+      : null;
+    return {
+      tone: "bg-status-danger",
+      text: `Last run failed${time ? ` at ${time}` : ""} · ${runs}`,
+    };
   }
   if (summary.last_run?.state === "running") {
     return { tone: "bg-status-info", text: `Running · ${runs}` };
@@ -64,7 +86,10 @@ export default function TaskDetail({ graphId }: { graphId: string }) {
   // The height the drawer currently occupies, so the flow can centre itself in
   // the space that stays visible rather than behind the drawer.
   const [drawerInset, setDrawerInset] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null);
+  // undefined: nothing chosen yet, so the page opens on a step (frame 09);
+  // null: the reader closed the inspector.
+  const [selected, setSelected] = useState<string | null | undefined>();
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const detailQuery = useQuery({
     queryKey: ["task-orchestration", "graph", graphId],
@@ -106,7 +131,22 @@ export default function TaskDetail({ graphId }: { graphId: string }) {
 
   const detail = detailQuery.data;
   const anchor = detail?.nodes.find((node) => !node.is_finalizer);
-  const selectedNode = detail?.nodes.find((node) => node.name === selected);
+  const failedNode = detail?.nodes.find((node) => node.last_state === "failed");
+  const shown =
+    selected === undefined ? (failedNode ?? anchor)?.name : selected;
+  const selectedNode = detail?.nodes.find((node) => node.name === shown);
+  const trigger = useMemo(
+    () =>
+      anchor?.schedule_kind && anchor.schedule_kind !== "manual"
+        ? {
+            title: describeSchedule(anchor.schedule_kind, anchor.schedule_expr),
+            caption: `${anchor.schedule_kind === "stream" ? "Stream" : "Schedule"}${
+              anchor.timezone ? ` · ${anchor.timezone}` : ""
+            }`,
+          }
+        : undefined,
+    [anchor],
+  );
   const back = () => void navigate({ to: "/tasks" });
   usePageBreadcrumb(["Tasks", graphId]);
 
@@ -154,9 +194,15 @@ export default function TaskDetail({ graphId }: { graphId: string }) {
         anchor.timezone ? ` · ${anchor.timezone}` : ""
       }`
     : undefined;
-  const note = summary?.owner_role
-    ? `Runs as ${summary.owner_role}${schedule ? ` · ${schedule}` : ""}`
-    : schedule;
+  const lastFailed = summary?.last_run?.state === "failed" && failedNode;
+  const skipped = detail?.nodes.some((node) => node.last_state === "skipped");
+  const note = lastFailed
+    ? `The last run stopped at ${failedNode.name}.${skipped ? " Later steps were skipped." : ""}`
+    : summary?.owner_role
+      ? `Runs as ${summary.owner_role}${trigger ? "" : schedule ? ` · ${schedule}` : ""}`
+      : trigger
+        ? undefined
+        : schedule;
 
   return (
     <div data-layout="fixed" className="flex h-full min-h-0">
@@ -203,8 +249,8 @@ export default function TaskDetail({ graphId }: { graphId: string }) {
               disabled={runMutation.isPending}
               onClick={() => runMutation.mutate()}
             >
-              <Play />
-              Run now
+              {lastFailed ? <RotateCcw /> : <Play />}
+              {lastFailed ? "Retry run" : "Run now"}
             </Button>
           ) : null}
         </Header>
@@ -223,19 +269,23 @@ export default function TaskDetail({ graphId }: { graphId: string }) {
               isError={detailQuery.isError}
               onRetry={() => void detailQuery.refetch()}
               bottomInset={drawerInset}
-              selectedName={selectedNode ? selected : null}
+              selectedName={selectedNode ? selectedNode.name : null}
               onSelect={setSelected}
               note={note}
+              noteTone={lastFailed ? "danger" : "neutral"}
+              trigger={trigger}
             />
           </div>
 
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col justify-end">
-            <RunHistoryDrawer
-              graphId={graphId}
-              containerRef={bodyRef}
-              onInsetChange={handleInsetChange}
-            />
-          </div>
+          {historyOpen ? (
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col justify-end">
+              <RunHistoryDrawer
+                graphId={graphId}
+                containerRef={bodyRef}
+                onInsetChange={handleInsetChange}
+              />
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -245,6 +295,7 @@ export default function TaskDetail({ graphId }: { graphId: string }) {
           graphId={graphId}
           node={selectedNode}
           onClose={() => setSelected(null)}
+          onOpenAllRuns={() => setHistoryOpen(true)}
           className="fixed inset-y-0 end-0 z-40 w-full max-w-[360px] border-s border-border shadow-lg lg:static lg:z-auto lg:w-[360px] lg:shadow-none"
         />
       ) : null}

@@ -18,11 +18,15 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { Sidebar, useSidebar } from '@/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useMediaQuery } from '@/hooks/use-mobile'
 import { activeNavLink, sidebarData, tabletRail } from './data/sidebar-data'
 import { NavUser } from './nav-user'
+import { PhoneMenu } from './phone-menu'
+import { openShellDialog } from './shell-dialogs'
+import { useNavSections } from './sidebar-layout'
 import { type NavLink, type NavSection } from './types'
 
 const focusRing =
@@ -110,6 +114,7 @@ function NavSectionGroup({
 function ExpandedSidebar({ activeUrl, activeSection }: { activeUrl: string | null; activeSection: string | null }) {
   const { toggleSidebar, isMobile } = useSidebar()
   const user = useAuthStore((state) => state.auth.user)
+  const sections = useNavSections()
   return (
     <nav aria-label='Main' className='flex h-full min-h-0 flex-col gap-px px-1 pt-2.5 pb-1'>
       <div className='flex h-7 shrink-0 items-center ps-1.5'>
@@ -128,7 +133,7 @@ function ExpandedSidebar({ activeUrl, activeSection }: { activeUrl: string | nul
         {sidebarData.top.map((item) => (
           <NavItem key={String(item.url)} item={item} active={String(item.url) === activeUrl} />
         ))}
-        {sidebarData.sections.map((section) => (
+        {sections.map((section) => (
           <NavSectionGroup
             key={section.key}
             section={section}
@@ -174,6 +179,7 @@ const labelledRailItemClass = cn(
 )
 
 const MEDIUM_QUERY = '(min-width: 640px) and (max-width: 1023px)'
+const sectionPages = new Set(sidebarData.sections.flatMap((section) => section.items.map((item) => String(item.url))))
 const WIDE_QUERY = '(min-width: 1280px)'
 
 function RailBody({ icon: Icon, label, labelled }: { icon: React.ElementType; label: string; labelled: boolean }) {
@@ -263,6 +269,20 @@ function RailSidebar({ activeUrl }: { activeUrl: string | null }) {
   // Medium labels every rail item; below Wide the full sidebar does not open.
   const labelled = useMediaQuery(MEDIUM_QUERY)
   const wide = useMediaQuery(WIDE_QUERY)
+  const sections = useNavSections()
+  // A tablet destination keeps only the pages the person can see in the sidebar.
+  const shown = new Set(sections.flatMap((section) => section.items.map((item) => String(item.url))))
+  const rail = tabletRail
+    .map((entry) =>
+      'link' in entry
+        ? entry
+        : { section: { ...entry.section, items: entry.section.items.filter((item) => item.newTab || shown.has(String(item.url))) } }
+    )
+    .filter((entry) =>
+      'link' in entry
+        ? !sectionPages.has(String(entry.link.url)) || shown.has(String(entry.link.url))
+        : entry.section.items.some((item) => !item.newTab)
+    )
   return (
     <nav
       aria-label='Main'
@@ -283,7 +303,7 @@ function RailSidebar({ activeUrl }: { activeUrl: string | null }) {
       ) : null}
       <div className='h-2 shrink-0' />
       {labelled ? (
-        tabletRail.map((entry) =>
+        rail.map((entry) =>
           'link' in entry ? (
             <RailLink key={entry.link.title} item={entry.link} active={String(entry.link.url) === activeUrl} labelled />
           ) : (
@@ -296,7 +316,7 @@ function RailSidebar({ activeUrl }: { activeUrl: string | null }) {
             <RailLink key={String(item.url)} item={item} active={String(item.url) === activeUrl} labelled={labelled} />
           ))}
           <div aria-hidden='true' className='my-1.5 h-px w-5 shrink-0 bg-input' />
-          {sidebarData.sections.map((section) => (
+          {sections.map((section) => (
             <RailSection key={section.key} section={section} activeUrl={activeUrl} labelled={labelled} />
           ))}
           <div className='flex-1' />
@@ -317,13 +337,28 @@ export function AppSidebar() {
   const href = useLocation({ select: (location) => location.href })
   const active = activeNavLink(href)
   const activeUrl = active ? String(active.link.url) : null
+  // Compact (< 640 px): the Menu tab opens a full page, not a side sheet (P12).
+  if (isMobile) return <PhoneMenu />
   return (
     <Sidebar collapsible='icon' className='py-2 ps-2 sm:max-lg:py-0 sm:max-lg:ps-0'>
-      {state === 'collapsed' && !isMobile ? (
-        <RailSidebar activeUrl={activeUrl} />
-      ) : (
-        <ExpandedSidebar activeUrl={activeUrl} activeSection={active?.section?.key ?? null} />
-      )}
+      {/* Right-click the sidebar for Customize sidebar (S5); the frames draw no button for it. */}
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <div className='contents'>
+            {state === 'collapsed' && !isMobile ? (
+              <RailSidebar activeUrl={activeUrl} />
+            ) : (
+              <ExpandedSidebar activeUrl={activeUrl} activeSection={active?.section?.key ?? null} />
+            )}
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent className='w-48'>
+          <ContextMenuItem onSelect={() => openShellDialog('customize-sidebar')}>
+            <PanelLeft />
+            Customize sidebar
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
     </Sidebar>
   )
 }

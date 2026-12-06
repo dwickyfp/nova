@@ -64,34 +64,46 @@ describe('KPI conditional formatting', () => {
     await expect.element(screen.getByText('Default style')).toBeVisible()
   })
 
-  it('moves, edits, adds and removes rules, saving the chart once per change', async () => {
+  it('saves the new rule order once', async () => {
     const { screen, saved } = await mount(RULES)
     await screen.getByRole('button', { name: 'Rule 2 actions' }).click()
     await browser.getByRole('menuitem', { name: 'Move up' }).click()
     await expect.poll(() => saved.length).toBe(1)
     expect(formatsOf(saved[0]).map(item => item.operator)).toEqual(['between', 'gt'])
-    // Open rule 1 and change its limit: it saves on Enter, not per keystroke.
+  })
+
+  it('saves the limit on Enter and rejects an invalid number', async () => {
+    const { screen, saved } = await mount(RULES)
     await screen.getByRole('listitem', { name: 'Rule 1' }).getByRole('button', { expanded: false }).click()
     await screen.getByLabelText('Limit').fill('0.05')
-    expect(saved).toHaveLength(1)
+    expect(saved).toHaveLength(0)
     await userEvent.keyboard('{Enter}')
-    await expect.poll(() => saved.length).toBe(2)
-    expect(formatsOf(saved[1])[0]).toMatchObject({ operator: 'gt', value: { value: '0.05' }, tone: 'negative' })
+    await expect.poll(() => saved.length).toBe(1)
+    expect(formatsOf(saved[0])[0]).toMatchObject({ operator: 'gt', value: { value: '0.05' }, tone: 'negative' })
     // A limit that is not a number is not saved.
     await screen.getByLabelText('Limit').fill('high')
     await userEvent.keyboard('{Enter}')
-    expect(saved).toHaveLength(2)
+    expect(saved).toHaveLength(1)
+  })
+
+  it('changes the effect and saves the chart once', async () => {
+    const { screen, saved } = await mount(RULES)
+    await screen.getByRole('listitem', { name: 'Rule 1' }).getByRole('button', { expanded: false }).click()
     await screen.getByLabelText('Effect').click()
     await browser.getByRole('option', { name: 'Card fill' }).click()
-    await expect.poll(() => saved.length).toBe(3)
-    expect(formatsOf(saved[2])[0]).toMatchObject({ effect: 'fill' })
+    await expect.poll(() => saved.length).toBe(1)
+    expect(formatsOf(saved[0])[0]).toMatchObject({ effect: 'fill' })
+  })
+
+  it('adds a default rule and removes an existing one', async () => {
+    const { screen, saved } = await mount(RULES)
     await screen.getByRole('button', { name: 'Add rule' }).click()
-    await expect.poll(() => saved.length).toBe(4)
-    expect(formatsOf(saved[3])).toHaveLength(3)
-    expect(formatsOf(saved[3])[2]).toMatchObject({ field_id: 'refund_rate', kind: 'rule', operator: 'gt', tone: 'negative', effect: 'border_and_value' })
+    await expect.poll(() => saved.length).toBe(1)
+    expect(formatsOf(saved[0])).toHaveLength(3)
+    expect(formatsOf(saved[0])[2]).toMatchObject({ field_id: 'refund_rate', kind: 'rule', operator: 'gt', tone: 'negative', effect: 'border_and_value' })
     await screen.getByRole('button', { name: 'Rule 2 actions' }).click()
     await browser.getByRole('menuitem', { name: 'Remove' }).click()
-    await expect.poll(() => saved.length).toBe(5)
-    expect(formatsOf(saved[4])).toHaveLength(1)
+    await expect.poll(() => saved.length).toBe(2)
+    expect(formatsOf(saved[1])).toHaveLength(1)
   })
 })

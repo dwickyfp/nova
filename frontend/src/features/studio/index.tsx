@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useSignedInUser } from "@/hooks/use-signed-in-user";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -9,40 +10,53 @@ import { api } from "@/lib/api-client";
 import { StudioChat, type StudioHandoff } from "./studio-chat";
 import { StudioSidebar, type StudioView } from "./studio-sidebar";
 import { StudioAccountMenu } from "./studio-account-menu";
-import { StudioArtifacts } from "./studio-artifacts";
 import { ArtifactSplit, ArtifactsTopAction, ArtifactsView, useArtifactTitle } from "./artifacts/artifact-views";
 import { StudioMyFiles } from "./files/my-files";
-import { StudioCapabilities } from "./studio-capabilities";
-import { StudioIntelligence } from "./studio-intelligence";
-import { NewspaperPage } from "./news/newspaper-page";
 import { NewsTopControls } from "./news/news-top-controls";
 import { useNewsCrumbs } from "./news/use-newspaper";
 import { CREATE_SKILL_COMMAND, SKILL_AUTHOR_ID } from "./skill-document";
 import { pickDefaultAgent, rememberLastAgent } from "./default-agent";
-import { DatavizWorkspace } from "./dataviz/dataviz-workspace";
-import { StudioTabSwitch, type StudioTab } from "./studio-tabs";
+import { HOST_ACTIONS_SLOT } from "@/features/native-dataviz/dashboard/host-slot";
+
+import type { StudioTab } from "./studio-tabs";
 import { StudioTopBar } from "./studio-top-bar";
 import { ThreadTopActions } from "./thread-actions";
 import { CAPABILITY_LABEL, type CapabilityTab } from "./capability-tabs";
+import { SearchProvider } from "@/context/search-provider";
+import { NewsTabletActions, NewsTabletHeading } from "./news/news-small";
+import { History, SquarePen } from "lucide-react";
+import { PhonePushedBar, PhoneRootBar, StudioTabBar, tapIconClass } from "./studio-phone-shell";
+import { PhoneChatList } from "./studio-phone-chats";
+import { RAIL_QUERY, useMedia, useStudioSize } from "./use-studio-size";
 
-/** RULES §5b: Compact is under 640 px; under 1280 px the sidebar starts as the rail. */
-const COMPACT_QUERY = "(max-width: 639px)";
-const RAIL_QUERY = "(max-width: 1279px)";
-
-function useMedia(query: string) {
-  return useSyncExternalStore(
-    (callback) => {
-      const list = window.matchMedia(query);
-      list.addEventListener("change", callback);
-      return () => list.removeEventListener("change", callback);
-    },
-    () => window.matchMedia(query).matches,
-    () => false,
-  );
-}
+// Views other than the chat load when opened: the Dataviz workspace, the News
+// front page, dashboards, News items and capabilities are most of Studio's code
+// and the chat does not need them (bundle budget).
+const DatavizWorkspace = lazy(() =>
+  import("./dataviz/dataviz-workspace").then((module) => ({ default: module.DatavizWorkspace })),
+);
+const NewspaperPage = lazy(() =>
+  import("./news/newspaper-page").then((module) => ({ default: module.NewspaperPage })),
+);
+const StudioArtifacts = lazy(() =>
+  import("./studio-artifacts").then((module) => ({ default: module.StudioArtifacts })),
+);
+const StudioCapabilities = lazy(() =>
+  import("./studio-capabilities").then((module) => ({ default: module.StudioCapabilities })),
+);
+const StudioIntelligence = lazy(() =>
+  import("./studio-intelligence").then((module) => ({ default: module.StudioIntelligence })),
+);
 
 export function StudioApp() {
-  return <StudioAppContent />;
+  // Studio sits outside the console layout, so it loads the signed-in user itself.
+  useSignedInUser();
+  // The command menu opens from the Search button on a tablet; ⌘K stays New chat.
+  return (
+    <SearchProvider shortcut={false}>
+      <StudioAppContent />
+    </SearchProvider>
+  );
 }
 
 function StudioAppContent() {
@@ -87,8 +101,11 @@ function StudioAppContent() {
     requestedAgentId === SKILL_AUTHOR_ID || agents.some((agent) => agent.agent_id === requestedAgentId)
   ) ? requestedAgentId : defaultAgentId;
   const view: StudioView = search.view ?? "chat";
-  // Agent and Dataviz are top-level workspaces, separate from the sidebar view.
+  // Agent and Dataviz are top-level workspaces. There is no switch for them
+  // (owner decision, frames M1/M6/M9): the Dashboards entry in the rail and the
+  // phone tab bar opens Dataviz, every other entry opens the Agent workspace.
   const tab: StudioTab = search.tab ?? "agent";
+  const navView: StudioView = tab === "dataviz" ? "dashboards" : view;
   // Dataviz mounts on first visit and then stays mounted, so an open dashboard
   // and its viewer state survive a visit to the Agent tab.
   const [datavizMounted, setDatavizMounted] = useState(tab === "dataviz");
@@ -121,9 +138,12 @@ function StudioAppContent() {
   const [sidebarOpen, setSidebarOpen] = useState(
     () => getCookie("sidebar_state") !== "false",
   );
-  const isMobile = useMedia(COMPACT_QUERY);
+  const size = useStudioSize();
+  const isMobile = size === "compact";
   const railFirst = useMedia(RAIL_QUERY);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  // mob_studio M5: on a phone, History opens the chat list as a page of the Chat tab.
+  const [phoneChats, setPhoneChats] = useState(false);
   // Medium and Expanded open on the rail; expanding it there is not remembered.
   const [railExpanded, setRailExpanded] = useState(false);
   const visibleSidebarOpen = isMobile ? mobileSidebarOpen : railFirst ? railExpanded : sidebarOpen;
@@ -325,14 +345,15 @@ function StudioAppContent() {
   const refreshIdentity = () =>
     queryClient.invalidateQueries({ queryKey: ["studio", "settings"] });
   const [dashboardCrumbs, setDashboardCrumbs] = useState<string[] | null>(null);
+  const [datavizCrumbs, setDatavizCrumbs] = useState<string[] | null>(null);
   const activeThread = threads.find((thread) => thread.thread_id === activeThreadId);
   const artifactTitle = useArtifactTitle(view === "artifacts" ? search.artifact : undefined);
   const newsCrumbs = useNewsCrumbs(view === "news" && (search.desk === "alerts" || !!search.item));
   const crumbs =
     tab === "dataviz"
-      ? ["Dataviz"]
+      ? ["Dashboards", ...(datavizCrumbs ?? [])]
       : view === "chat"
-        ? [activeThread?.title || "New chat"]
+        ? size === "medium" && activeThread ? ["Chats", activeThread.title || "Untitled chat"] : [activeThread?.title || "New chat"]
         : view === "news"
           ? newsCrumbs
           : view === "capabilities"
@@ -343,9 +364,22 @@ function StudioAppContent() {
                 ? ["My files"]
                 : ["Dashboards", ...(dashboardCrumbs ?? [])];
 
+  // Compact (mob_studio): News, Artifacts (M17, M18), My files (M22, M23) and
+  // Dashboards (M10, M11) draw their own phone app bars, and a story pins its
+  // own action bar in place of the tabs.
+  const newsFront = tab === "agent" && view === "news" && !search.item && search.desk !== "alerts";
+  const ownPhoneHeader = isMobile && (newsFront || tab === "dataviz" || (tab === "agent" && (view === "artifacts" || view === "files")));
+  const phoneChatTab = isMobile && tab === "agent" && view === "chat";
+  const phoneChatList = phoneChatTab && phoneChats;
+  // mob_studio M2-M4: inside a thread the tab bar hides and the composer sits at the bottom.
+  const phoneInThread = phoneChatTab && !phoneChats && Boolean(activeThreadId);
+  // M18-M21: an open artifact is a pushed page; Edit with AI takes the bottom edge.
+  const phoneArtifactPage = tab === "agent" && view === "artifacts" && Boolean(search.artifact);
+  const showTabBar = isMobile && !(newsFront && search.story) && !phoneInThread && !phoneArtifactPage;
+
   return (
     <div
-      className="relative flex h-dvh w-full gap-2 overflow-hidden bg-background p-2 text-foreground max-sm:gap-0 max-sm:p-0 sm:max-lg:gap-0 sm:max-lg:ps-0"
+      className="relative flex h-dvh w-full gap-2 overflow-hidden bg-background p-2 text-foreground max-sm:flex-col max-sm:gap-0 max-sm:bg-surface max-sm:p-0 sm:max-lg:gap-0 sm:max-lg:ps-0 sm:max-lg:pt-0"
       onKeyDown={(event) => {
         if (event.key === "Escape") setMobileSidebarOpen(false);
       }}
@@ -368,17 +402,19 @@ function StudioAppContent() {
         }
       >
         <StudioSidebar
-          view={view}
+          view={navView}
           onView={async (nextView) => {
 
             setMobileSidebarOpen(false);
             navigate({
               to: "/studio",
-              search: {
-                agent: agentId ?? undefined,
-                thread: activeThreadId ?? undefined,
-                view: nextView,
-              },
+              search: nextView === "dashboards"
+                ? { agent: agentId ?? undefined, tab: "dataviz" }
+                : {
+                    agent: agentId ?? undefined,
+                    thread: activeThreadId ?? undefined,
+                    view: nextView,
+                  },
               replace: true,
             });
           }}
@@ -411,11 +447,76 @@ function StudioAppContent() {
       </div>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {/* The chat list (M5) covers the app bar and content, not the tab bar. */}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {phoneChatList ? (
+          <div className="absolute inset-0 z-20 flex flex-col">
+            <PhoneChatList
+              threads={threads}
+              agents={agents}
+              onOpen={(threadId) => {
+                setPhoneChats(false);
+                void selectThread(threadId);
+              }}
+              onNewChat={() => {
+                setPhoneChats(false);
+                void startNewChat();
+              }}
+            />
+          </div>
+        ) : null}
+        {ownPhoneHeader ? null : size === "medium" && newsFront && !search.story ? (
+          <StudioTopBar
+            medium
+            crumbs={crumbs}
+            identity={identity}
+            onIdentityChange={refreshIdentity}
+            heading={<NewsTabletHeading edition={search.edition} />}
+          >
+            <NewsTabletActions onAlerts={() => navigate({ to: "/studio", search: { view: "news", desk: "alerts" }, replace: true })} />
+          </StudioTopBar>
+        ) : isMobile && tab === "agent" && view === "chat" ? (
+          // mob_studio M1/M2: the chat tab's own app bar; history opens the
+          // conversation list, and roles switch from More.
+          activeThreadId && activeThread ? (
+            <PhonePushedBar
+              title={activeThread.title || "Untitled chat"}
+              subtitle={[agent?.name, identity?.active_role].filter(Boolean).join(" · ")}
+              onBack={() => setPhoneChats(true)}
+              backLabel="Chat history"
+              actions={
+                <ThreadTopActions
+                  threadId={activeThreadId}
+                  title={activeThread.title || "Untitled chat"}
+                  onRename={(title) => renameThread.mutate({ threadId: activeThreadId, title })}
+                  onDelete={() => removeThread.mutate(activeThreadId)}
+                />
+              }
+            />
+          ) : (
+            <PhoneRootBar
+              title="New chat"
+              subtitle={identity?.active_role ?? undefined}
+              actions={
+                <>
+                  <button type="button" aria-label="Chat history" className={tapIconClass} onClick={() => setPhoneChats(true)}>
+                    <History aria-hidden="true" />
+                  </button>
+                  <button type="button" aria-label="New chat" className={tapIconClass} onClick={() => void startNewChat()}>
+                    <SquarePen aria-hidden="true" />
+                  </button>
+                </>
+              }
+            />
+          )
+        ) : (
         <StudioTopBar
           crumbs={crumbs}
           identity={identity}
           onIdentityChange={refreshIdentity}
           onOpenMenu={isMobile ? () => setMobileSidebarOpen(true) : undefined}
+          medium={size === "medium"}
+          actionSlot={tab === "dataviz" ? HOST_ACTIONS_SLOT : undefined}
         >
           {tab === "agent" && view === "chat" && activeThreadId && activeThread ? (
             <ThreadTopActions
@@ -440,12 +541,12 @@ function StudioAppContent() {
               }
             />
           ) : null}
-          <StudioTabSwitch tab={tab} onSelect={selectTab} />
         </StudioTopBar>
+        )}
       <main
         aria-label={tab === "dataviz" ? "LakeStudio Dataviz" : view === "chat" ? "LakeStudio chat" : view}
         data-slot="content-surface"
-        className="@container/studio relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-shell bg-surface shadow-(--shadow-surface) max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0"
+        className="@container/studio relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-shell bg-surface shadow-(--shadow-surface) max-sm:rounded-none max-sm:border-0 max-sm:shadow-none sm:max-lg:rounded-[14px]"
       >
         {needsRole ? (
           <div role="status" className="flex shrink-0 flex-wrap items-center justify-center gap-x-2 gap-y-1 border-b border-divider px-4 py-2 type-caption text-muted-foreground">
@@ -467,6 +568,7 @@ function StudioAppContent() {
         ) : null}
         {datavizMounted ? (
           <div className={tab === "dataviz" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+            <Suspense fallback={null}>
             <DatavizWorkspace
               onContinueInAgent={(prompt) => {
                 setInitialPrompt(prompt);
@@ -484,7 +586,9 @@ function StudioAppContent() {
                 settingsQuery.data?.identity.username
               }
               visible={tab === "dataviz"}
+              onCrumbsChange={setDatavizCrumbs}
             />
+            </Suspense>
           </div>
         ) : null}
         <div className={tab === "agent" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
@@ -527,11 +631,13 @@ function StudioAppContent() {
           />
           </ArtifactSplit>
         ) : view === "news" && !search.item && search.desk !== "alerts" ? (
+          <Suspense fallback={null}>
           <NewspaperPage
             story={search.story}
             edition={search.edition}
             onEdition={(edition) => navigate({ to: "/studio", search: { view: "news", edition }, replace: true })}
             onOpen={(story) => navigate({ to: "/studio", search: { view: "news", story, edition: search.edition }, replace: true })}
+            onAlerts={() => navigate({ to: "/studio", search: { view: "news", desk: "alerts" }, replace: true })}
             onAsk={(prompt) => {
               setInitialPrompt(prompt);
               setFreshChat(true);
@@ -548,30 +654,36 @@ function StudioAppContent() {
                 replace: true,
               });
             }} />
+          </Suspense>
         ) : view === "news" ? (
-          <StudioIntelligence item={search.item}
-            onOpen={(item) => navigate({ to: "/studio", search: { view, item, desk: "alerts" }, replace: true })}
-            onFollowUp={(prompt) => {
-              setInitialPrompt(prompt);
-              setFreshChat(true);
-              setNewChatNonce((value) => value + 1);
+          <Suspense fallback={null}>
+            <StudioIntelligence item={search.item}
+              onOpen={(item) => navigate({ to: "/studio", search: { view, item, desk: "alerts" }, replace: true })}
+              onFollowUp={(prompt) => {
+                setInitialPrompt(prompt);
+                setFreshChat(true);
+                setNewChatNonce((value) => value + 1);
 
-              navigate({ to: "/studio", search: { agent: pickDefaultAgent(agents) ?? undefined }, replace: true });
-            }} />
+                navigate({ to: "/studio", search: { agent: pickDefaultAgent(agents) ?? undefined }, replace: true });
+              }} />
+          </Suspense>
         ) : view === "artifacts" ? (
           <ArtifactsView artifactId={search.artifact} />
         ) : view === "files" ? (
           <StudioMyFiles />
         ) : view === "dashboards" ? (
-          <StudioArtifacts onSelectAgent={selectAgent} onCrumbsChange={setDashboardCrumbs}
-            onAsk={(prompt) => {
-              // D2 Ask Astro: a new chat that starts with the question about this dashboard.
-              setInitialPrompt(prompt);
-              setFreshChat(true);
-              setNewChatNonce((value) => value + 1);
-              navigate({ to: "/studio", search: { agent: pickDefaultAgent(agents) ?? undefined }, replace: true });
-            }} />
+          <Suspense fallback={null}>
+            <StudioArtifacts onSelectAgent={selectAgent} onCrumbsChange={setDashboardCrumbs}
+              onAsk={(prompt) => {
+                // D2 Ask Astro: a new chat that starts with the question about this dashboard.
+                setInitialPrompt(prompt);
+                setFreshChat(true);
+                setNewChatNonce((value) => value + 1);
+                navigate({ to: "/studio", search: { agent: pickDefaultAgent(agents) ?? undefined }, replace: true });
+              }} />
+          </Suspense>
         ) : (
+          <Suspense fallback={null}>
           <StudioCapabilities
             tab={capabilityTab}
             onTabChange={setCapabilityTab}
@@ -582,9 +694,29 @@ function StudioAppContent() {
             }}
             creatingChat={createSkillChat.isPending}
           />
+          </Suspense>
         )}
         </div>
       </main>
+      </div>
+      {showTabBar ? (
+        <StudioTabBar
+          view={navView}
+          onView={(nextView) => {
+            setPhoneChats(false);
+            void navigate({
+              to: "/studio",
+              search: nextView === "dashboards"
+                ? { agent: agentId ?? undefined, tab: "dataviz" }
+                : { agent: agentId ?? undefined, view: nextView },
+              replace: true,
+            });
+          }}
+          identity={identity}
+          onMemory={openMemory}
+          onRoleChanged={refreshIdentity}
+        />
+      ) : null}
       </div>
     </div>
   );

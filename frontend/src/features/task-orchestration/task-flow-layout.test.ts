@@ -6,6 +6,7 @@ import {
   NODE_HEIGHT,
   NODE_WIDTH,
   V_GAP,
+  FLOW_TOP,
   taskFlowViewport,
 } from "./task-flow-layout";
 
@@ -89,21 +90,37 @@ describe("buildTaskFlow", () => {
       (e) => e.source === "a" && e.target === "f",
     )!;
     expect(finalizerEdge.style?.strokeDasharray).toBeTruthy();
-    expect(finalizerEdge.label).toBe("Finalize");
   });
 
-  it("does not rank a downstream task behind a finalizer edge", () => {
-    // a -> b (dependency); a -finalize-> f. The finalizer must not push f's
-    // rank onto anything else, and b must still be at rank 1.
-    const { nodes } = buildTaskFlow(
-      [node("a"), node("b"), node("f", { is_finalizer: true })],
-      [edge("a", "b"), edge("a", "f", "finalize")],
+  it("puts a finalizer after the last step and links it from there", () => {
+    // a -> b -> c; a -finalize-> f. f runs once the graph has finished, so it
+    // sits below c, and b keeps rank 1.
+    const { nodes, edges } = buildTaskFlow(
+      [node("a"), node("b"), node("c"), node("f", { is_finalizer: true })],
+      [edge("a", "b"), edge("b", "c"), edge("a", "f", "finalize")],
     );
 
     const rankOf = (name: string) =>
-      nodes.find((n) => n.id === name)!.position.y;
-    expect(rankOf("b")).toBe(NODE_HEIGHT + V_GAP);
-    expect(rankOf("f")).toBe(NODE_HEIGHT + V_GAP);
+      nodes.find((n) => n.id === name)!.position.y / (NODE_HEIGHT + V_GAP);
+    expect(rankOf("b")).toBe(1);
+    expect(rankOf("f")).toBe(3);
+    expect(edges.find((e) => e.target === "f")?.source).toBe("c");
+  });
+
+  it("draws the schedule above the first step", () => {
+    const { nodes, edges } = buildTaskFlow(
+      [node("a"), node("b")],
+      [edge("a", "b")],
+      { title: "Daily 06:00", caption: "Schedule · Asia/Jakarta" },
+    );
+    const trigger = nodes.find((n) => n.type === "trigger")!;
+    expect(trigger.position.y).toBe(0);
+    expect(nodes.find((n) => n.id === "a")!.position.y).toBe(
+      NODE_HEIGHT + V_GAP,
+    );
+    expect(edges.some((e) => e.source === trigger.id && e.target === "a")).toBe(
+      true,
+    );
   });
 
   it("terminates on a cycle instead of overflowing the stack", () => {
@@ -134,14 +151,16 @@ describe("buildTaskFlow", () => {
 });
 
 describe("taskFlowViewport", () => {
-  it.each([0, 56, 332])("centres a node above a %ipx drawer", (inset) => {
-    const bounds = { x: 0, y: 0, width: 200, height: 74 };
-    const viewport = taskFlowViewport(bounds, 1200, 800, inset);
-    expect(viewport.x + (bounds.width * viewport.zoom) / 2).toBeCloseTo(600);
-    expect(viewport.y + (bounds.height * viewport.zoom) / 2).toBeCloseTo(
-      (800 - inset) / 2,
-    );
-  });
+  it.each([0, 56, 332])(
+    "hangs a graph that fits at 100%% under the note above a %ipx drawer",
+    (inset) => {
+      const bounds = { x: 0, y: 0, width: 200, height: 74 };
+      const viewport = taskFlowViewport(bounds, 1200, 800, inset);
+      expect(viewport.zoom).toBe(1);
+      expect(viewport.x + bounds.width / 2).toBeCloseTo(600);
+      expect(viewport.y).toBe(FLOW_TOP);
+    },
+  );
 
   it("fits a tall graph entirely above the drawer at a narrow width", () => {
     const bounds = { x: 0, y: 0, width: 744, height: 1800 };
@@ -156,7 +175,9 @@ describe("taskFlowViewport", () => {
 describe("bodyLabel", () => {
   it("names what a node runs beyond one SQL statement", () => {
     expect(bodyLabel(node("a"))).toBe("");
-    expect(bodyLabel(node("a", { language: "sql", statement_count: 3 }))).toBe("3 statements");
+    expect(bodyLabel(node("a", { language: "sql", statement_count: 3 }))).toBe(
+      "3 statements",
+    );
     expect(bodyLabel(node("a", { language: "python" }))).toBe("Python");
   });
 

@@ -7,7 +7,13 @@ import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import { playwright } from "@vitest/browser-playwright";
 
+// Browser coverage and uninstrumented tests import different dependency graphs.
+const browserTestCache = process.argv.some((arg) => arg === "--coverage" || arg.startsWith("--coverage."))
+  ? "node_modules/.vite-vitest/coverage"
+  : "node_modules/.vite-vitest/browser";
+
 const THIRD_PARTY = "licenses/third-party.md";
+const DOCS_SECTION_FILE = /\/features\/docs\/content\/([a-z0-9-]+)\/[^/]+\.md/;
 
 /** Append the NOTICE file of every bundled package that ships one (Apache-2.0 section 4d). */
 function thirdPartyNotices(): Plugin {
@@ -37,8 +43,33 @@ function thirdPartyNotices(): Plugin {
 }
 
 // https://vite.dev/config/
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ command, mode }) => ({
+  cacheDir: mode === "test" ? browserTestCache : undefined,
   plugins: [
+    {
+      name: "browser-test-api-boundary",
+      apply: (_, env) => env.mode === "test",
+      configureServer(server) {
+        // Component tests own their HTTP fixtures. A missing mock must never
+        // call a developer's live backend through the development proxy.
+        server.middlewares.use("/api", (_request, response) => {
+          response.writeHead(503, { "Content-Type": "application/json" });
+          response.end(JSON.stringify({ detail: "No browser test fixture for this API request" }));
+        });
+      },
+    },
+    {
+      // Monaco 0.55's language files each import every editor feature as a side
+      // effect. The features the app uses are listed in monaco-setup.ts, so those
+      // bare imports are dropped and the rest of Monaco stays out of the bundle.
+      name: "monaco-language-side-effects",
+      enforce: "pre",
+      transform(code, id) {
+        if (/\/monaco-editor\/esm\/vs\/basic-languages\/.+\.js$/.test(id)) {
+          return { code: code.replace(/^import '[^']+';$/gm, ""), map: null };
+        }
+      },
+    },
     {
       name: "maplibre-class-fields",
       enforce: "pre",
@@ -86,7 +117,19 @@ export default defineConfig(({ command }) => ({
         strictExecutionOrder: true,
         codeSplitting: {
           maxSize: 400_000,
-          groups: [{ name: "vendor", test: /node_modules/, maxSize: 400_000 }],
+          groups: [
+            // One chunk per docs section, so no single docs chunk carries every page.
+            {
+              name: (id: string) => {
+                const section = DOCS_SECTION_FILE.exec(id)?.[1];
+                return section ? `docs-${section}` : null;
+              },
+              test: DOCS_SECTION_FILE,
+            },
+            // The SQL formatter is only used by editors and SQL views, never on first load.
+            { name: "sql-formatter", test: /node_modules\/.*\/sql-formatter\// },
+            { name: "vendor", test: /node_modules/, maxSize: 400_000 },
+          ],
         },
       },
     },
@@ -143,6 +186,7 @@ export default defineConfig(({ command }) => ({
         extends: true,
         test: {
           name: "browser",
+          setupFiles: ["./src/test-utils/browser-isolation.ts"],
           // The design-system rule test loads ESLint, which reaches for Node
           // built-ins the browser runner cannot resolve. It lives in the node
           // project below instead.

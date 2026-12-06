@@ -37,7 +37,7 @@ const PRESETS: Array<{ id: Exclude<PeriodPreset, 'custom'>; label: string }> = [
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
 
 /** The range a preset covers, ending now. */
-function presetRange(
+export function presetRange(
   preset: Exclude<PeriodPreset, 'custom'>,
   now = new Date()
 ): PeriodValue {

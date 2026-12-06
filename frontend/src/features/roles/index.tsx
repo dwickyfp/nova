@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -8,7 +8,6 @@ import {
   MessageSquare,
   MoreHorizontal,
   Plus,
-  RefreshCw,
   SearchX,
   Shield,
   Trash2,
@@ -42,7 +41,6 @@ import {
   ListRow,
   PageTitle,
   Segmented,
-  TableFooterBar,
   Toolbar,
   ToolbarSearch,
   toneFor,
@@ -50,7 +48,6 @@ import {
 import { api } from '@/lib/api-client'
 import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
 import { choiceOf, defineNevaCapability } from '@/features/assistant/surface-registry'
-import { cn } from '@/lib/utils'
 import { CreateRoleDialog } from './role-dialogs'
 
 // ---------------------------------------------------------------------------
@@ -58,6 +55,7 @@ import { CreateRoleDialog } from './role-dialogs'
 // ---------------------------------------------------------------------------
 
 type RoleSummary = {
+  description?: string | null
   name: string
   is_builtin: boolean
   is_protected: boolean
@@ -92,12 +90,12 @@ type RoleDetail = {
 // Constants
 // ---------------------------------------------------------------------------
 
-const PAGE_SIZE = 10
 /** Role type filter values; empty shows every role. */
 const ROLE_TYPE_FILTERS = ['', 'Built-in', 'Custom'] as const
 
 function roleDescription(role: RoleSummary, detail?: RoleDetail) {
   if (role.is_protected) return 'Full control. Cannot be changed or dropped.'
+  if (role.description && role.description !== 'Managed by Nova') return role.description
   const parents = detail?.members.parent_roles ?? []
   if (parents.length) return `Granted to ${parents.join(', ')}`
   return role.is_builtin ? 'Built-in role' : 'Custom role'
@@ -114,8 +112,6 @@ export function RolesPage() {
   // UI state
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(PAGE_SIZE)
   const [createOpen, setCreateOpen] = useState(false)
   const [deletingRole, setDeletingRole] = useState<RoleSummary | null>(null)
   const [deleteSubmitting, setDeleteSubmitting] = useState(false)
@@ -126,6 +122,7 @@ export function RolesPage() {
   const {
     data: rolesData,
     isLoading,
+    isError,
     isFetching,
     refetch,
   } = useQuery<RoleSummary[]>({
@@ -153,7 +150,6 @@ export function RolesPage() {
         execute: ({ filter, value }) => {
           if (filter === 'type') setTypeFilter(choiceOf(value, ROLE_TYPE_FILTERS, 'role filter'))
           else setSearch(value)
-          setPage(1)
         },
       }),
       defineNevaCapability({
@@ -197,12 +193,6 @@ export function RolesPage() {
     return map
   }, [detailQueries])
 
-  const privilegeCounts = useMemo(() => {
-    const map = new Map<string, number>()
-    for (const [name, detail] of detailsMap) map.set(name, detail.privileges.length)
-    return map
-  }, [detailsMap])
-
   // -------------------------------------------------------------------------
   // Filtered + paginated list
   // -------------------------------------------------------------------------
@@ -214,6 +204,7 @@ export function RolesPage() {
       if (!query) return true
       return [
         role.name,
+        role.description ?? '',
         role.is_builtin ? 'built-in' : 'custom',
         role.is_protected ? 'protected' : '',
       ]
@@ -222,18 +213,6 @@ export function RolesPage() {
         .includes(query)
     })
   }, [search, roles, typeFilter])
-
-  const pageCount = Math.ceil(filteredRoles.length / pageSize)
-
-  // Keep page in range when filters change
-  useEffect(() => {
-    setPage((current) => Math.min(Math.max(current, 1), Math.max(pageCount, 1)))
-  }, [pageCount])
-
-  const visibleRoles = useMemo(() => {
-    const start = (page - 1) * pageSize
-    return filteredRoles.slice(start, start + pageSize)
-  }, [filteredRoles, page, pageSize])
 
   // -------------------------------------------------------------------------
   // Delete role
@@ -266,15 +245,6 @@ export function RolesPage() {
           actions={
             <>
               <Button
-                variant='ghost'
-                size='icon'
-                aria-label='Refresh roles'
-                onClick={() => void refetch()}
-                disabled={isFetching}
-              >
-                <RefreshCw className={cn(isFetching && 'animate-spin')} />
-              </Button>
-              <Button
                 variant='outline'
                 onClick={() =>
                   void askNeva('Help me find the right role for a user.')
@@ -300,7 +270,6 @@ export function RolesPage() {
             value={search}
             onChange={(value) => {
               setSearch(value)
-              setPage(1)
             }}
             placeholder='Search roles'
           />
@@ -309,7 +278,6 @@ export function RolesPage() {
             value={typeFilter || 'All'}
             onChange={(value) => {
               setTypeFilter(value === 'All' ? '' : value)
-              setPage(1)
             }}
             items={[
               { value: 'All', label: 'All', count: roles.length },
@@ -342,7 +310,10 @@ export function RolesPage() {
               </div>
             ))}
           </div>
-        ) : visibleRoles.length === 0 ? (
+        ) : isError ? (
+          <LakeEmpty icon={Shield} title="Could not load roles" description="Retry to load the role directory."
+            action={<Button variant="outline" onClick={() => void refetch()}>Retry</Button>} />
+        ) : filteredRoles.length === 0 ? (
           <div className='rounded-xl border border-border'>
             <LakeEmpty
               icon={search || typeFilter ? SearchX : Shield}
@@ -355,13 +326,13 @@ export function RolesPage() {
             />
           </div>
         ) : (
-          <div className='relative flex flex-col gap-1.5'>
+          <div className='relative flex max-h-[284px] flex-col gap-1.5 overflow-y-auto'>
             {isFetching ? (
               <span role='status' className='sr-only'>
                 Refreshing roles
               </span>
             ) : null}
-            {visibleRoles.map((role) => {
+            {filteredRoles.map((role) => {
               const detail = detailsMap.get(role.name)
               const members = detail
                 ? detail.members.users.length
@@ -461,27 +432,12 @@ export function RolesPage() {
           </div>
         )}
 
-        {!isLoading && filteredRoles.length > pageSize ? (
-          <div className='overflow-hidden rounded-xl border border-border [&>div]:border-t-0'>
-            <TableFooterBar
-              page={page}
-              pageSize={pageSize}
-              total={filteredRoles.length}
-              onPageChange={setPage}
-              onPageSizeChange={(value) => {
-                setPageSize(value)
-                setPage(1)
-              }}
-            />
-          </div>
-        ) : null}
       </Main>
 
       <CreateRoleDialog
+        roles={roles.filter(role => !role.is_protected).map(role => role.name)}
         open={createOpen}
         onOpenChange={setCreateOpen}
-        roles={roles.map((role) => role.name)}
-        privilegeCounts={privilegeCounts}
         onCreated={async () => {
           await queryClient.invalidateQueries({ queryKey: ['roles'] })
         }}

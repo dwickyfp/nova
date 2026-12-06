@@ -38,7 +38,7 @@ import { readToken } from '@/lib/read-token'
 import { FilterBar, FilterBuilder } from './filters'
 import { describeFilterValue } from './filter-describe'
 import { viewFilters } from './view-filters'
-import { chartContext, defaultValue, type CrossFilter, type FilterDefinition, type FilterValue } from './filter-model'
+import { chartContext, defaultValue, shownOn, type CrossFilter, type FilterDefinition, type FilterValue } from './filter-model'
 import { activeDrop, DROP_TYPE, gridWidgets, sizeFor, slotOnPage, type DropItem, type Element as CanvasElement, type Widget } from './layout'
 import { NATIVE_DASHBOARD_ACTIVITY, NATIVE_DASHBOARD_CHANGED, NATIVE_DASHBOARD_OPEN, type LinkedSelection, type NativeDashboardActivity, type NativeDashboardChanged, type NativeDashboardOpen } from './events'
 import { nevaWords, type NevaActivity } from './neva-pointer'
@@ -49,7 +49,7 @@ import * as commands from './commands'
 import * as insert from './insert'
 import { ImageDialog, INSERT_ITEM, InsertItem, ShapesPicker, ToolLabel } from './insert-menu'
 import { ThemeItem } from './theme-popover'
-import { PhoneFilterSheet } from './phone-filter-sheet'
+import { PhoneFilterChips, PhoneFilterSheet } from './phone-filter-sheet'
 import { PhoneLayoutEditor } from './phone-layout-editor'
 import { useMediaQuery } from '@/hooks/use-mobile'
 import { StagePictureDialog } from './stage-picture-dialog'
@@ -79,6 +79,10 @@ import { AS_OF, useDataAsOf, ZoomControl } from './view-chrome'
 import { bookmarkView, captureBookmark, hiddenOn, withHidden } from './bookmarks'
 import { BookmarksPane, withoutBookmark } from './bookmarks-pane'
 import { ButtonPanel } from './button-panel'
+
+/** The id of the host top bar's action slot (LakeStudio on a tablet, M15). */
+import { HOST_ACTIONS_SLOT } from './host-slot'
+export { HOST_ACTIONS_SLOT }
 
 export type NativeDashboardContext = {
   dashboard_id: string
@@ -266,6 +270,9 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
   const dataAsOf = useDataAsOf()
   // The viewer's zoom (null fits the page) and the scale that fits it, for the page tabs.
   const [zoom, setZoom] = useState<number | null>(null)
+  // D3: editing opens the page at 100 % and scrolls; Fit the page stays one click away. Viewing fits.
+  const [zoomFor, setZoomFor] = useState(editing)
+  if (zoomFor !== editing) { setZoomFor(editing); setZoom(editing ? 1 : null) }
   const [fitScale, setFitScale] = useState(1)
   const openComments = (useComments(dashboardId).data ?? []).filter(item => !item.resolved_at).length
 
@@ -476,6 +483,10 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
   // M13: below 640 px the Filters pane opens as a bottom sheet.
   const phoneWidth = useMediaQuery('(max-width: 639px)')
   const mediumScreen = useMediaQuery(MEDIUM_QUERY)
+  // M15: on a tablet the host's top bar (LakeStudio) offers a slot for the
+  // reading actions, so the dashboard needs no header row of its own.
+  const [hostSlot, setHostSlot] = useState<HTMLElement | null>(null)
+  useEffect(() => { setHostSlot(mediumScreen ? document.getElementById(HOST_ACTIONS_SLOT) : null) }, [mediumScreen])
   // M16: while editing, Web is the page itself and Phone is its phone layout.
   const [layout, setLayout] = useState<'web' | 'phone'>('web')
   const phoneLayout = editing && layout === 'phone'
@@ -841,12 +852,13 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
   }
   const state = !publicationId ? 'Draft' : publishedRevision === revision ? 'Published' : 'Unpublished changes'
   // D10: what the draft changes against the published version, named as on the canvas.
-  const publishList = publishOpen ? publishChanges(publicationId ? published.data?.definition as DashboardDefinition | undefined : undefined, definition, element => {
+  const elementTitle: NonNullable<Parameters<typeof publishChanges>[2]> = element => {
     if (element.name) return element.name
     if ('title' in element && typeof element.title === 'string' && element.title) return element.title
     if ('chart_ref' in element) return client.getQueryData<ChartDefinition>(chartDocumentQuery(epoch, element.chart_ref.chart_id, element.chart_ref.revision, true).queryKey)?.title
     return undefined
-  }) : []
+  }
+  const publishList = publishOpen || historyOpen ? publishChanges(publicationId ? published.data?.definition as DashboardDefinition | undefined : undefined, definition, elementTitle) : []
   const compact = density === 'panel'
 
   const sideInspector = bodyWidth >= 960 && !compact
@@ -900,17 +912,47 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
   ].filter(Boolean).join(' · ') || saveText
   const label = '@max-3xl/editor:sr-only'
   // D17: beside a right pane, Ask Astro and Share keep only their icon so Publish is never cut off.
-  const shortLabel = editing && (inspector || paneItem || panelOpen || selectedOne?.kind === 'button') ? 'sr-only' : label
+  // D3: the Layers and Format panes count as well.
+  const shortLabel = editing && (paneOpen || inspector || paneItem || panelOpen || selectedOne?.kind === 'button') ? 'sr-only' : label
   const docked = !inspector && !(editing && (paneItem || panelOpen)) && page ? dock : null
   const chartOf = (element: { chart_ref: { chart_id: string; revision: number } }) =>
     client.getQueryData<ChartDefinition>(chartDocumentQuery(epoch, element.chart_ref.chart_id, element.chart_ref.revision, editing).queryKey)
   const calcDataset = calcFor && sources.find(item => item.dataset_id === calcFor.id)
+  const hosted = Boolean(hostSlot) && !editing && !compact
+  const readingMenu = (
+          <DropdownMenuContent align='end' className='min-w-52'>
+            {onAskNeva && <DropdownMenuItem onSelect={() => onAskNeva(`Help me improve the dashboard “${definition.title}”.`)}><Sparkles />Ask Astro</DropdownMenuItem>}
+            {hosted && <DropdownMenuItem onSelect={onBack}><ArrowLeft />Back to dashboards</DropdownMenuItem>}
+            {tab === 'canvas' && (definition.filters ?? []).length > 0 && <DropdownMenuItem onSelect={() => setDock(dock === 'filters' ? null : 'filters')}><Funnel />Filters</DropdownMenuItem>}
+            <DropdownMenuItem onSelect={() => void client.invalidateQueries({ queryKey: ['native-dataviz', 'chart-data'] })}><RefreshCw />Refresh data</DropdownMenuItem>
+            {canExport && tab === 'canvas' && <DropdownMenuItem onSelect={() => void downloadWorkbook()}><FileSpreadsheet />Data of this page (Excel)</DropdownMenuItem>}
+            <DropdownMenuItem onSelect={() => setCommentsOpen(true)}><MessageSquare />{openComments ? `Comments (${openComments})` : 'Comments'}</DropdownMenuItem>
+            {(canEdit || Boolean(definition.bookmarks?.length)) && <DropdownMenuItem onSelect={() => setBookmarksOpen(!bookmarksOpen)}><BookmarkIcon />Selection and bookmarks</DropdownMenuItem>}
+            <DropdownMenuItem onSelect={() => favorites.toggle(dashboardId, !favorites.has(dashboardId))}>
+              <Star />{favorites.has(dashboardId) ? 'Remove from favorites' : 'Add to favorites'}
+            </DropdownMenuItem>
+            {canEdit && <DropdownMenuItem onSelect={() => setHistoryOpen(true)}><History />Version history</DropdownMenuItem>}
+            {canEdit && <><DropdownMenuSeparator /><DropdownMenuItem onSelect={() => { setEditing(true); clearSelection(); setInspector(null) }}><Pencil />Edit</DropdownMenuItem></>}
+            {canPublish && state !== 'Published' && <DropdownMenuItem disabled={status === 'saving'} onSelect={() => setPublishOpen(true)}><Upload />Publish</DropdownMenuItem>}
+          </DropdownMenuContent>
+  )
+  const tapIcon = 'size-11 rounded-[10px] text-ink-secondary [&_svg]:size-5'
   return <CalculationScopeProvider dashboardId={dashboardId} revision={revision} draft={editing} definition={definition}>
   <div ref={bodyRef} className='flex min-h-0 min-w-0 flex-1 bg-background'>
   <div className='@container/editor flex min-h-0 min-w-0 flex-1 flex-col'>
     <p role='status' className='sr-only'>{announcement}</p>
     <p role='status' aria-label='Assistant' data-testid='neva-status' className='sr-only'>{nevaText?.sentence ?? ''}</p>
-    <header className={cn('flex h-[52px] shrink-0 items-center gap-1.5 border-b border-border', compact ? 'px-3' : 'pr-3 pl-3.5')}>
+    {hosted && hostSlot && createPortal(<>
+      {tab === 'canvas' && (definition.filters ?? []).length > 0 && <Button variant='ghost' size='icon' className={tapIcon} aria-label='Filters'
+        aria-pressed={dock === 'filters'} onClick={() => setDock(dock === 'filters' ? null : 'filters')}><Funnel className='size-5' /></Button>}
+      <FavoriteStar title={definition.title} size='tap' on={favorites.has(dashboardId)} onChange={next => favorites.toggle(dashboardId, next)} />
+      {canManage && <Button variant='ghost' size='icon' className={tapIcon} aria-label='Share' onClick={() => setShareOpen(true)}><Share2 className='size-5' /></Button>}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild><Button variant='ghost' size='icon' className={tapIcon} aria-label='More actions'><Ellipsis className='size-5' /></Button></DropdownMenuTrigger>
+        {readingMenu}
+      </DropdownMenu>
+    </>, hostSlot)}
+    <header className={cn('flex h-[52px] shrink-0 items-center gap-1.5 border-b border-border', compact ? 'px-3' : 'pr-3 pl-3.5', hosted && 'hidden')}>
       {/* D2: the dashboard's 28 px tile leads the header; it also goes back to the list. */}
       {/* M11: a phone leads with a 44 px back button instead of the tile. */}
       {!compact && <Button variant='ghost' size='icon' className='hidden size-11 shrink-0 @max-md/editor:inline-flex' aria-label='Back to dashboards' onClick={onBack}><ChevronLeft className='size-5' /></Button>}
@@ -993,20 +1035,7 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
           <DropdownMenuTrigger asChild>
             <Button variant='ghost' size='icon' className='hidden size-11 @max-md/editor:inline-flex' aria-label='More actions'><Ellipsis className='size-5' /></Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align='end' className='min-w-52'>
-            {onAskNeva && <DropdownMenuItem onSelect={() => onAskNeva(`Help me improve the dashboard “${definition.title}”.`)}><Sparkles />Ask Astro</DropdownMenuItem>}
-            {tab === 'canvas' && (definition.filters ?? []).length > 0 && <DropdownMenuItem onSelect={() => setDock(dock === 'filters' ? null : 'filters')}><Funnel />Filters</DropdownMenuItem>}
-            <DropdownMenuItem onSelect={() => void client.invalidateQueries({ queryKey: ['native-dataviz', 'chart-data'] })}><RefreshCw />Refresh data</DropdownMenuItem>
-            {canExport && tab === 'canvas' && <DropdownMenuItem onSelect={() => void downloadWorkbook()}><FileSpreadsheet />Data of this page (Excel)</DropdownMenuItem>}
-            <DropdownMenuItem onSelect={() => setCommentsOpen(true)}><MessageSquare />{openComments ? `Comments (${openComments})` : 'Comments'}</DropdownMenuItem>
-            {(canEdit || Boolean(definition.bookmarks?.length)) && <DropdownMenuItem onSelect={() => setBookmarksOpen(!bookmarksOpen)}><BookmarkIcon />Selection and bookmarks</DropdownMenuItem>}
-            <DropdownMenuItem onSelect={() => favorites.toggle(dashboardId, !favorites.has(dashboardId))}>
-              <Star />{favorites.has(dashboardId) ? 'Remove from favorites' : 'Add to favorites'}
-            </DropdownMenuItem>
-            {canEdit && <DropdownMenuItem onSelect={() => setHistoryOpen(true)}><History />Version history</DropdownMenuItem>}
-            {canEdit && <><DropdownMenuSeparator /><DropdownMenuItem onSelect={() => { setEditing(true); clearSelection(); setInspector(null) }}><Pencil />Edit</DropdownMenuItem></>}
-            {canPublish && state !== 'Published' && <DropdownMenuItem disabled={status === 'saving'} onSelect={() => setPublishOpen(true)}><Upload />Publish</DropdownMenuItem>}
-          </DropdownMenuContent>
+          {readingMenu}
         </DropdownMenu>}
       </div>
     </header>
@@ -1122,14 +1151,17 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
         <div className='flex min-h-0 min-w-0 flex-1 flex-col'>
           {phoneLayout ? <PhoneLayoutEditor definition={definition} page={page} chartOf={chartOf} contextFor={contextFor} saving={status === 'saving'}
             apply={(changes, message) => void apply(changes as Change[], { label: message })} /> : <>
-          <FilterBar definition={definition} pageId={page.page_id} values={filterValues} draft={editing} canAuthor={canEdit}
+          {/* M15: on a tablet the filters open from the top bar; the bar stays for cross-filters. */}
+          {phoneWidth && !editing ? <PhoneFilterChips definition={definition} pageId={page.page_id} values={filterValues} crossFilters={crossFilters}
+            onOpen={() => setDock('filters')} onClearCross={index => setCrossFilters(crossFilters.filter((_, i) => i !== index))} />
+          : !(hosted && crossFilters.length === 0) && <FilterBar definition={definition} pageId={page.page_id} values={filterValues} draft={editing} canAuthor={canEdit}
             onChange={(id, value) => setFilterValues(current => {
               const next = { ...current }
               if (value) next[id] = value; else delete next[id]
               return next
             })}
             crossFilters={crossFilters} onClearCross={index => setCrossFilters(index === null ? [] : crossFilters.filter((_, i) => i !== index))}
-            editing={editing} onEdit={openFilters} readOnly={!canInteract && !editing} />
+            editing={editing} onEdit={openFilters} readOnly={!canInteract && !editing} />}
           <DashboardCanvas definition={definition} page={shownPage ?? page} draft={editing} editing={editing}
             collaborators={presence.others} onPointer={presence.point}
             selection={selection} onSelect={setSelection} onArrange={onArrange}
@@ -1165,6 +1197,13 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
             }}
             highlighted={nevaChanged} neva={nevaShown} onDownload={canExport ? (chart, context, format, root) => void downloadChart(chart, context, format, root) : undefined}
             zoom={zoom} onFitScale={setFitScale} activeBookmark={activeBookmark} onApplyBookmark={applyBookmark}
+            // D9: the chart's funnel lists the filters on its dataset and the selections made on other charts.
+            visualFilters={(widget, chart) => [
+              ...(definition.filters ?? []).filter(item => shownOn(item, page.page_id) && item.field?.dataset_id === chart.dataset_id)
+                .map(item => `${item.title} · ${describeFilterValue(filterValues[item.filter_id])}`),
+              ...crossFilters.filter(cross => cross.source_widget_id !== widget.widget_id && cross.field.dataset_id === chart.dataset_id)
+                .map(cross => `Selected · ${cross.label}`),
+            ]}
             filterSummary={(definition.filters ?? []).filter(item => filterValues[item.filter_id]).map(item => `${item.title} ${describeFilterValue(filterValues[item.filter_id])}`).join(' · ')} />
           </>}
           {/* M11: on a phone the pages are 44 px underlined tabs above the filters. */}
@@ -1287,6 +1326,7 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
       existing={linksFor(linking.widget)[0]} onSave={link => void saveLink(link)} />}
     <VersionHistory open={historyOpen} onOpenChange={setHistoryOpen} dashboardId={dashboardId} epoch={epoch}
       current={revision} published={publicationId ? publishedRevision : undefined} title={definition.title} canRestore={canEdit}
+      draftChanges={publishList.map(change => change.text)} titleOf={elementTitle}
       onRestore={async item => {
         if (!item.publication_id) return
         try {

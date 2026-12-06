@@ -6,6 +6,7 @@ import { AddToDatavizButton } from "./dataviz/add-to-dataviz";
 import type { DatavizLocator } from "./dataviz/api";
 import { ResultTable } from "./result-table";
 import { cellOf, specChart } from "./runtime/components/spec-chart";
+import { BarList, isBarList } from "./runtime/components/bar-list";
 
 const SpecChartView = lazy(() => import("./runtime/components/spec-chart-view"));
 
@@ -122,7 +123,9 @@ function StoredChart({ spec, dataviz }: { spec: string; dataviz?: DatavizLocator
     );
   return (
     <div className="nova-chat-item min-w-0">
-      {plan.kind === "chart" ? (
+      {plan.kind === "chart" && isBarList(plan) ? (
+        <BarList plan={plan} action={action} />
+      ) : plan.kind === "chart" ? (
         <Suspense fallback={<div role="status" aria-label="Loading chart" className="h-60 rounded-xl bg-muted" />}>
           <SpecChartView plan={plan} action={action} />
         </Suspense>

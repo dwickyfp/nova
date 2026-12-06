@@ -38,7 +38,7 @@ export type WorkspaceTreeResponse = {
   }[];
 };
 
-export type RecentType = "query" | "notebook" | "file" | "dashboard";
+export type RecentType = "query" | "notebook" | "file" | "dashboard" | "agent";
 
 export type RecentWorkItem = {
   id: string;
@@ -51,7 +51,29 @@ export type RecentWorkItem = {
   sql: string | null;
   /** A dashboard opens in Studio's Dataviz tab. */
   dashboard?: { id: string; space: string };
+  /** An agent opens in Studio. */
+  agent?: string;
 };
+
+/** P1b: the agents the caller can open in Studio, most recently changed first. */
+export function buildRecentAgentItems(
+  agents: { agent_id: string; name: string; updated_at: string }[],
+  now = Date.now(),
+): RecentWorkItem[] {
+  return agents
+    .map((agent) => ({
+      id: `agent:${agent.agent_id}`,
+      title: agent.name,
+      type: "agent" as const,
+      location: "Studio",
+      edited: formatRelativeTime(agent.updated_at, now),
+      sortTime: toTime(agent.updated_at),
+      fileId: null,
+      sql: null,
+      agent: agent.agent_id,
+    }))
+    .sort((a, b) => b.sortTime - a.sortTime);
+}
 
 /** A dashboard the caller's role can open, from the Dataviz document list. */
 export type RecentDashboard = { id: string; title: string; updatedAt: string; space: { id: string; name: string } };

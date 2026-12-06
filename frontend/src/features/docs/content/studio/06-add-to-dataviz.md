@@ -27,8 +27,9 @@ their own role allows.
    To start a new dashboard instead, choose **New dashboard** and type its
    **Dashboard name**.
 4. Click **Add chart** (or **Create and add** for a new dashboard).
-5. A message confirms the chart was added. Click **Open in Dataviz**, or open
-   the **Dataviz** tab yourself: it now shows the dashboard the chart went to.
+5. A message confirms the chart was added. Click **Open in Dataviz**, or click
+   **Dashboards** in the Studio sidebar: it now shows the dashboard the chart
+   went to.
 
 LakeSpace saves the query as a dataset of that dashboard, adds the chart in the
 first free space, and keeps both in the dashboard's history. The chart gets a

@@ -36,9 +36,10 @@ When a node is down, the page title shows how many.
 
 Click a node to open it beside the list. A backend shows its **Disk**,
 **CPU**, and **Memory** use and its number of **Tablets**; every node shows its
-**State**, **Role**, when it has been **Up since**, its last **Heartbeat**, its
-**Storage** and **Version**, then **Everything the engine reported** for it.
-**Copy host** copies its address.
+**State**, when it has been **Up since**, its last **Heartbeat**, its
+**Storage** and **Version**. Expand **Everything the engine reported** to see
+every field the engine returned for it. **Copy host** copies its address, and
+**Open alert rules** opens Production Health.
 
 You can see the same node lists in a worksheet:
 

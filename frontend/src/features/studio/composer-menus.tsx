@@ -10,6 +10,7 @@ import { fileKeys, myFilesApi, type MyFile } from "./files/api";
 import { fileWhen } from "./files/my-files";
 import { fileKind } from "./composer-parts";
 import { STUDIO_COMMANDS, matchCommands } from "./studio-commands";
+import { PhoneSheet, PhoneTouchRow } from "./phone-sheet";
 
 /**
  * The composer's two typed menus: "/" picks a skill (frame L2b) and "@" picks
@@ -27,6 +28,8 @@ export type MenuItem = {
   pick: { kind: "text"; text: string } | { kind: "file"; file: MyFile };
   /** Skill preview (L2b). */
   preview?: { title: string; description: string; detail: string };
+  /** The phone sheet's caption (M4): "Semantic view · 14 metrics", "My files · Nov 28". */
+  phoneMeta?: string;
 };
 
 const ICON = "size-3.5 shrink-0 text-muted-foreground";
@@ -133,6 +136,9 @@ export function useMentionItems(query: string | null, threadId: string | null): 
         label: view.name,
         icon: <Layers aria-hidden="true" className={ICON} />,
         meta: "Semantic view",
+        phoneMeta: view.metric_names?.length
+          ? `Semantic view · ${view.metric_names.length} ${view.metric_names.length === 1 ? "metric" : "metrics"}`
+          : "Semantic view",
         pick: { kind: "text", text: `@${view.name} ` },
       }));
     const metricItems: MenuItem[] = all
@@ -158,6 +164,9 @@ export function useMentionItems(query: string | null, threadId: string | null): 
         meta: threadId && file.used_in.some((use) => use.thread_id === threadId)
           ? "In this chat"
           : `Uploaded ${fileWhen(file.uploaded_at, false)}`,
+        phoneMeta: threadId && file.used_in.some((use) => use.thread_id === threadId)
+          ? "In this chat"
+          : `My files · ${fileWhen(file.uploaded_at, false)}`,
         pick: { kind: "file", file },
       }));
     return [...viewItems, ...metricItems, ...fileItems];
@@ -317,5 +326,74 @@ export function ComposerMenu({
         </div>
       ) : null}
     </PopoverContent>
+  );
+}
+
+/**
+ * Frame M4: on a phone, "@" opens the Mention sheet. Its search field edits
+ * the word after "@" in the message; views and metrics sit under "Semantic
+ * views" with lake tiles, files under "Files" with their type tile.
+ */
+export function PhoneMentionSheet({
+  open,
+  query,
+  items,
+  onQuery,
+  onChoose,
+  onClose,
+}: {
+  open: boolean;
+  query: string;
+  items: MenuItem[];
+  onQuery: (query: string) => void;
+  onChoose: (item: MenuItem) => void;
+  onClose: () => void;
+}) {
+  const search = useRef<HTMLInputElement>(null);
+  const sections = ["Semantic views", "Files"]
+    .map((section) => ({ section, rows: items.filter((item) => item.section === section) }))
+    .filter((group) => group.rows.length > 0);
+  return (
+    <PhoneSheet open={open} onOpenChange={(next) => !next && onClose()} title="Mention" description="Choose a semantic view, a metric or a file to mention." className="h-[calc(526px+env(safe-area-inset-bottom))]" initialFocus={search}>
+      <label className="mb-1 flex h-11 shrink-0 items-center gap-2 rounded-xl bg-muted px-3">
+        <Search aria-hidden="true" className="size-[18px] shrink-0 text-muted-foreground" />
+        <input
+          ref={search}
+          type="search"
+          value={query}
+          onChange={(event) => onQuery(event.target.value.replace(/\s/g, ""))}
+          placeholder="Search views, metrics and files"
+          aria-label="Search mentions"
+          className="min-w-0 flex-1 bg-transparent text-[16px] leading-[22px] text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:appearance-none"
+        />
+      </label>
+      {sections.length === 0 ? (
+        <p role="status" className="py-4 text-center text-[14px] leading-5 text-muted-foreground">Nothing matches “{query}”.</p>
+      ) : (
+        sections.map(({ section, rows }) => (
+          <section key={section} aria-label={section} className="flex flex-col">
+            <h3 className="pt-2 pb-0.5 type-caption-medium text-muted-foreground">{section}</h3>
+            {rows.map((item, index) => {
+              const file = item.pick.kind === "file" ? fileKind(item.label, "") : null;
+              return (
+                <PhoneTouchRow
+                  key={item.id}
+                  icon={file ? file.icon : <Layers aria-hidden="true" />}
+                  tone={file ? file.tone : "lake"}
+                  title={item.label}
+                  sub={item.phoneMeta ?? item.meta}
+                  chevron={false}
+                  last={index === rows.length - 1}
+                  onSelect={() => onChoose(item)}
+                />
+              );
+            })}
+          </section>
+        ))
+      )}
+      <p className="pt-1 text-[12px] leading-4 text-muted-foreground">
+        Agents answer from semantic views and the business ontology, so tables are not listed.
+      </p>
+    </PhoneSheet>
   );
 }

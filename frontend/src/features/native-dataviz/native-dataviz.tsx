@@ -34,8 +34,10 @@ function writeOpen(value: Open | null) {
 }
 
 /** Native Dataviz: the dashboard list and the shared Canvas/Data editor. */
-export function NativeDataviz({ onContextChange, onAskNeva, refreshToken, density }: {
+export function NativeDataviz({ onContextChange, onAskNeva, onCrumbsChange, refreshToken, density }: {
   onContextChange?: (context: NativeDashboardContext | null) => void
+  /** The open dashboard's title (and "Edit"), for the host's top bar. */
+  onCrumbsChange?: (crumbs: string[] | null) => void
   onAskNeva?: (prompt: string) => void
   refreshToken?: number
   density?: 'full' | 'panel'
@@ -58,5 +60,5 @@ export function NativeDataviz({ onContextChange, onAskNeva, refreshToken, densit
   const selections = linked?.dashboardId === open.dashboardId ? linked.selections : undefined
   return <DashboardEditor key={`${open.dashboardId}:${selections ? JSON.stringify(selections) : ''}`}
     dashboardId={open.dashboardId} workspaceId={open.workspaceId} initialSelections={selections}
-    onBack={() => select(null)} onContextChange={onContextChange} onAskNeva={onAskNeva} refreshToken={refreshToken} density={density} />
+    onBack={() => select(null)} onContextChange={onContextChange} onAskNeva={onAskNeva} onCrumbsChange={onCrumbsChange} refreshToken={refreshToken} density={density} />
 }

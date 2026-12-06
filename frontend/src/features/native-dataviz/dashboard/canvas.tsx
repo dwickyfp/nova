@@ -1,9 +1,10 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import {
-  ArrowDown, ArrowLeft, ArrowRight, BringToFront, ChevronsDown, Copy, Download, ExternalLink, FileSpreadsheet, FileText, Filter, ImageIcon, Layers, LayoutDashboard, Link2, Lock, MessageSquareText, MoreHorizontal, Pencil, Rows3, Shapes, Sparkles, Table, Trash2,
+  ArrowDown, ArrowLeft, ArrowRight, BringToFront, ChevronsDown, Copy, Download, ExternalLink, FileSpreadsheet, FileText, Filter, Funnel, ImageIcon, Layers, LayoutDashboard, Link2, Lock, Maximize2, MessageSquareText, Minimize2, MoreHorizontal, Pencil, Rows3, Shapes, Sparkles, Table, Trash2,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub,
@@ -99,6 +100,8 @@ type CanvasProps = {
   draw?: { kind: ShapeKind; aspect: number; onDraw: (box: Box | null, at: { x: number; y: number }) => void; onCancel: () => void } | null
   /** Present only with Export access: download one chart as a file. */
   onDownload?: (chart: ChartDefinition, context: FilterTree | undefined, format: ChartFileFormat, root: HTMLElement) => void
+  /** D9: what filters this chart now, one line each ("Region · All Java", "Selected · Surabaya"). */
+  visualFilters?: (widget: Widget, chart: ChartDefinition) => string[]
   /** D16: the dashboard filters in words, for the drill-to-detail caption. */
   filterSummary?: string
   /** D17: the bookmark applied last, so a toggle button marks its segment. */
@@ -124,6 +127,9 @@ type Placed = PageElement | SpacerItem
 type Frame = {
   scale: number; phone: boolean; reflow: boolean; page: Page; widgets: Map<string, Widget>
   selection: ReadonlySet<string>; scope: string | null; select: (id: string, additive: boolean) => void
+  /** D9 focus mode: the item shown over the whole canvas while reading, and where it is drawn. */
+  focused: string | null; focus: (id: string | null) => void
+  focusBox: { left: number; top: number; width: number; height: number } | null
 }
 
 /** RULES §5b states: Compact is under 640 px, Medium 640–1023 px. */
@@ -312,13 +318,31 @@ function WidgetFrame({ element, widget, title, name = title, subtitle, props, ch
 }) {
   const root = useRef<HTMLDivElement>(null)
   const [legendSlot, setLegendSlot] = useState<HTMLDivElement | null>(null)
+  const { focused, focus, phone } = useFrame()
+  const inFocus = focused === element.element_id
+  // D9: while reading, a chart lists what filters it and opens in focus mode.
+  const reading = !props.editing && !phone && widget.kind === 'chart' && Boolean(chart)
+  const filtersHere = reading && chart ? props.visualFilters?.(widget, chart) ?? [] : []
   const highlighted = props.highlighted?.includes(widget.widget_id) ?? false
   const header = Boolean(title || drill)
   const explore = Boolean(menu?.drillDown || menu?.drillThrough.length || menu?.table || download)
-  const hasActions = Boolean(props.onAskNeva || explore || props.editing)
+  const hasActions = Boolean(props.onAskNeva || explore || props.editing || reading)
   const actions = (className: string) => <div className={className}>
     {props.onAskNeva && <Button variant='ghost' size='icon-sm' aria-label={`Ask Astro about ${name || 'this widget'}`}
       onClick={event => { event.stopPropagation(); props.onAskNeva?.(widget, chart) }}><Sparkles className='size-3.5' /></Button>}
+    {reading && <Popover>
+      <PopoverTrigger asChild><Button variant='ghost' size='icon-sm' aria-label={`Filters on ${name || 'this chart'}`}
+        onClick={event => event.stopPropagation()}><Funnel className='size-3.5' /></Button></PopoverTrigger>
+      <PopoverContent align='end' className='flex w-64 flex-col gap-2 p-3' onClick={event => event.stopPropagation()}>
+        <p className='type-body-medium text-foreground'>Filters on this visual</p>
+        {filtersHere.length
+          ? <ul className='flex flex-col gap-1'>{filtersHere.map(line => <li key={line} className='type-caption text-ink-secondary'>{line}</li>)}</ul>
+          : <p className='type-caption text-muted-foreground'>No filter changes this visual. It shows every row your role can see.</p>}
+      </PopoverContent>
+    </Popover>}
+    {reading && <Button variant='ghost' size='icon-sm' aria-label={inFocus ? 'Back to the report' : `Focus on ${name || 'this chart'}`} aria-pressed={inFocus}
+      onClick={event => { event.stopPropagation(); focus(inFocus ? null : element.element_id) }}>
+      {inFocus ? <Minimize2 className='size-3.5' /> : <Maximize2 className='size-3.5' />}</Button>}
     {/* D9: one ⋯ menu in view and edit mode; each item shows only where it can act. */}
     {(explore || props.editing || props.onAskNeva) && <DropdownMenu>
       <DropdownMenuTrigger asChild><Button variant='ghost' size='icon-sm' aria-label={`${name || 'Widget'} actions`}
@@ -390,7 +414,7 @@ function WidgetFrame({ element, widget, title, name = title, subtitle, props, ch
       <div ref={setLegendSlot} data-legend-slot='' className='flex min-w-0 shrink items-center pt-0.5 empty:hidden' />
     </div>}
     {hasActions && actions(cn('absolute top-[7px] right-[7px] z-10 flex h-[26px] items-center gap-0.5 rounded-md border border-border bg-surface px-0.5',
-      'opacity-0 focus-within:opacity-100 group-hover/widget:opacity-100 group-data-selected/widget:opacity-100 motion-safe:transition-opacity'))}
+      inFocus ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 group-hover/widget:opacity-100 group-data-selected/widget:opacity-100 motion-safe:transition-opacity'))}
     <LegendSlot.Provider value={legendSlot}>
     <div className='flex min-h-0 flex-1 flex-col'>{children}</div>
     </LegendSlot.Provider>
@@ -684,9 +708,12 @@ const useDragView = () => {
   return useSyncExternalStore(store.subscribe, store.get)
 }
 
+/** Above every layer band (BAND_Z tops out at 600 plus the items in it). */
+const FOCUS_Z = 5000
+
 const FrameContext = createContext<Frame>({
   scale: 1, phone: false, reflow: false, page: { page_id: '', title: '' } as Page, widgets: new Map(),
-  selection: new Set(), scope: null, select: () => undefined,
+  selection: new Set(), scope: null, select: () => undefined, focused: null, focus: () => undefined, focusBox: null,
 })
 const useFrame = () => useContext(FrameContext)
 
@@ -771,7 +798,7 @@ const ElementView = memo(function ElementView({ element, origin, props, gesture,
 }) {
   const frame = useFrame()
   const shapeLive = useContext(ShapeLiveContext)
-  const { scale, phone, reflow, page, widgets, selection, scope, select } = frame
+  const { scale, phone, reflow, page, widgets, selection, scope, select, focused, focusBox } = frame
   const widget = widgets.get(element.element_id)
   const chart = useVisualChart(element, props.draft)
   const chartLabel = chart?.title
@@ -794,6 +821,8 @@ const ElementView = memo(function ElementView({ element, origin, props, gesture,
       gridColumn: reflow ? `span ${reflowSpan(element, pageSize(page).width)}` : `span ${half ? 1 : 2}` }
     : { left: box.x * scale, top: box.y * scale, width: box.w * scale, height: box.h * scale, zIndex: z,
       transform: rotation ? `rotate(${rotation}deg)` : undefined }
+  // D9 focus mode: the chart fills the canvas area, over a scrim, until Esc or Back to the report.
+  if (focused === element.element_id && focusBox) Object.assign(position, { position: 'fixed', ...focusBox, zIndex: FOCUS_Z + 1, transform: undefined })
   const shapeSize = element.kind === 'shape' ? `${box.w}x${box.h}` : ''
   const body = useMemo(() => {
     switch (element.kind) {
@@ -1131,7 +1160,29 @@ function CanvasBody(props: CanvasProps) {
     const current = selectionRef.current
     onSelectRef.current(additive ? current.includes(id) ? current.filter(item => item !== id) : [...current, id] : [id])
   }, [])
-  const frame = useMemo<Frame>(() => ({ scale, phone, reflow, page, widgets, selection, scope, select }), [scale, phone, reflow, page, widgets, selection, scope, select])
+  // D9 focus mode, while reading only; it ends with Esc, on another page or in Edit.
+  const [focusRequest, setFocusRequest] = useState<string | null>(null)
+  const focused = !props.editing && !phone && focusRequest && (page.elements ?? []).some(item => item.element_id === focusRequest) ? focusRequest : null
+  const [focusBox, setFocusBox] = useState<Frame['focusBox']>(null)
+  useLayoutEffect(() => {
+    const node = scroller.current
+    if (!focused || !node) { setFocusBox(null); return }
+    const rect = node.getBoundingClientRect()
+    setFocusBox({ left: rect.left + 16, top: rect.top + 16, width: rect.width - 32, height: rect.height - 32 })
+  }, [focused, available])
+  useEffect(() => {
+    if (!focused) return
+    // Esc inside an open menu, popover or dialog closes that first.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if ((event.target as HTMLElement | null)?.closest('[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]')) return
+      setFocusRequest(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [focused])
+  const frame = useMemo<Frame>(() => ({ scale, phone, reflow, page, widgets, selection, scope, select, focused, focus: setFocusRequest, focusBox }),
+    [scale, phone, reflow, page, widgets, selection, scope, select, focused, focusBox])
 
   const liveElements = useMemo(() => live ? withGeometry(elements, live) : elements, [elements, live])
   const boxes = useMemo(() => absoluteBoxes(liveElements), [liveElements])
@@ -1471,6 +1522,9 @@ function CanvasBody(props: CanvasProps) {
           </div>}
           <div ref={host} role='group' aria-label={`${page.title} canvas`} data-mode={props.editing ? 'edit' : 'view'} data-layout='frame'
             className='nova-dataviz-canvas absolute inset-0 isolate'>
+            {focused && focusBox && <div aria-hidden data-testid='focus-scrim' className='fixed rounded-lg bg-muted'
+              style={{ left: focusBox.left - 16, top: focusBox.top - 16, width: focusBox.width + 32, height: focusBox.height + 32, zIndex: FOCUS_Z }}
+              onClick={event => { event.stopPropagation(); setFocusRequest(null) }} />}
             <ElementsLayer elements={elements} origin={ORIGIN} boxes={boxes} props={props} gesture={gesture} parent={null} live={live} />
             {spacers.map((item, index) => <ElementView key={item.element_id} element={item} origin={ORIGIN} override={live?.get(item.element_id)}
               props={props} gesture={gesture} parent={null} z={BAND_Z.visuals + elements.length + index + 1} live={null} boxes={null} />)}

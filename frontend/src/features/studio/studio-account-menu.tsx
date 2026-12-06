@@ -96,7 +96,8 @@ export function StudioAccountMenu({
               aria-label={`${name}, role ${activeRole}`}
               className={cn("flex size-8 items-center justify-center rounded-(--radius-nav)", focusRing)}
             >
-              <UserAvatar name={name} />
+              {/* The tablet rail ends on a 32 px avatar (M9, M15). */}
+              <UserAvatar name={name} className="max-lg:size-8" />
             </button>
           ) : (
             <button

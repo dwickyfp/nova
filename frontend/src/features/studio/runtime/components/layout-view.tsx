@@ -18,7 +18,7 @@ import {
   useStateField,
 } from "@openuidev/react-lang";
 import type { ParseResult } from "@openuidev/react-lang";
-import { ImageOff, LayoutGrid } from "lucide-react";
+import { CircleCheck, ImageOff, LayoutGrid } from "lucide-react";
 import { Markdown } from "@/features/assistant/markdown";
 import { cn } from "@/lib/utils";
 import type { DatavizLocator } from "../../dataviz/api";
@@ -48,19 +48,37 @@ const number = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 
 
+/** A Header with a title only: the page names itself in the card's head (O2). */
+function headTitle(node: unknown): string | null {
+  const element = node as { type?: unknown; typeName?: unknown; props?: Props } | null;
+  if (element?.type !== "element" || element.typeName !== "Header") return null;
+  return text(element.props?.title) && !text(element.props?.subtitle) ? text(element.props?.title) : null;
+}
+
 function Page({ props, renderNode }: { props: Props; renderNode: (value: unknown) => ReactNode }) {
   const streaming = useIsStreaming();
+  const { ready } = useContext(PageRuntime);
+  const children = list(props.children);
+  const title = headTitle(children[0]);
   return (
     <article
       className="nova-layout flex min-w-0 flex-col gap-3 rounded-xl border bg-card px-3.5 py-3"
       data-component="Page"
       aria-busy={streaming}
+      aria-label={title ?? undefined}
     >
-      <p className="flex items-center gap-1.5 type-caption-medium text-ink-secondary">
-        <LayoutGrid aria-hidden="true" className="size-3.25 text-muted-foreground" />
-        Interactive answer
-      </p>
-      {renderNode(props.children)}
+      <div className="flex min-w-0 items-center gap-1.5">
+        <LayoutGrid aria-hidden="true" className="size-3.25 shrink-0 text-muted-foreground" />
+        <h2 className="min-w-0 flex-1 truncate type-caption-medium text-ink-secondary">{title ?? "Interactive answer"}</h2>
+        {ready && !streaming ? (
+          // The page is part of the stored turn, so a reload draws it again.
+          <span className="flex shrink-0 items-center gap-1 type-caption text-muted-foreground">
+            <CircleCheck aria-hidden="true" className="size-3 text-status-success" />
+            Saved
+          </span>
+        ) : null}
+      </div>
+      {renderNode(title ? children.slice(1) : props.children)}
       {streaming ? (
         <div
           role="status"
@@ -105,6 +123,9 @@ function Section({ props, renderNode }: { props: Props; renderNode: (value: unkn
   );
 }
 
+/** Blocks side by side: a map there is compact (L5). */
+const InRow = createContext(false);
+
 function Row({ props, renderNode }: { props: Props; renderNode: (value: unknown) => ReactNode }) {
   const count = list(props.children).filter(Boolean).length;
   return (
@@ -115,7 +136,7 @@ function Row({ props, renderNode }: { props: Props; renderNode: (value: unknown)
       )}
       data-component="Row"
     >
-      {renderNode(props.children)}
+      <InRow.Provider value>{renderNode(props.children)}</InRow.Provider>
     </div>
   );
 }
@@ -144,6 +165,8 @@ function Metric({ props }: { props: Props }) {
     badge: text(props.badge) || undefined,
     currency: text(props.currency) || undefined,
     decimals: number(props.decimals) ?? undefined,
+    deltaUnit: text(props.delta_unit) === "points" ? "points" : undefined,
+    better: text(props.better) === "down" ? "down" : undefined,
   };
   return <FigureTile figure={figure} />;
 }
@@ -164,6 +187,7 @@ function Chart({ props }: { props: Props }) {
       }}
       ready={ready}
       dataviz={locator}
+      inline
     />
   );
 }
@@ -179,6 +203,10 @@ function Table({ props }: { props: Props }) {
           rows: list(props.rows).map((row) => list(row).map(cellOf)),
         }}
         note={null}
+        // A short table reads at a glance; filtering starts to help past ten rows (L5).
+        filterable={list(props.rows).length > 10}
+        badges
+        titleBar={false}
       />
     </div>
   );
@@ -189,7 +217,9 @@ const PlaceMapView = lazy(() => import("../../intelligent-ui/place-map"));
 /** A map of verified rows: the shared GeoMap, its rows read by the server. */
 function GeoMap({ props }: { props: Props }) {
   const map = props.map as GeoMapProps | undefined;
-  return map ? <RegistryGeoMap props={map} /> : null;
+  // Inside a Row (beside a table, L5) the map is compact.
+  const inRow = useContext(InRow);
+  return map ? <RegistryGeoMap props={map} compact={inRow} /> : null;
 }
 
 /** Public places and road routes, fetched and checked when the page was written. */
@@ -250,21 +280,24 @@ function Text({ props }: { props: Props }) {
 function Controls({ props, renderNode }: { props: Props; renderNode: (value: unknown) => ReactNode }) {
   const id = useId();
   return (
+    // L5: on a wide answer the title and its controls sit in one row; narrower, they stack.
     <section
-      className="min-w-0 rounded-lg bg-subtle px-3 py-2.5"
+      className="@container/controls min-w-0 rounded-lg bg-subtle px-3 py-2.5"
       aria-labelledby={id}
       data-component="Controls"
     >
-      <h3 id={id} className="type-body-medium">
-        {text(props.title)}
-      </h3>
-      <div
-        className={cn(
-          "mt-2.5 grid min-w-0 grid-cols-1 gap-x-6 gap-y-3",
-          list(props.children).filter(Boolean).length > 1 && "sm:grid-cols-2",
-        )}
-      >
-        {renderNode(props.children)}
+      <div className="flex min-w-0 flex-col gap-2.5 @xl/controls:flex-row @xl/controls:items-center @xl/controls:gap-3">
+        <h3 id={id} className="shrink-0 type-body-medium">
+          {text(props.title)}
+        </h3>
+        <div
+          className={cn(
+            "grid min-w-0 grid-cols-1 gap-x-6 gap-y-3 @xl/controls:flex @xl/controls:flex-1 @xl/controls:flex-wrap @xl/controls:items-center @xl/controls:justify-between @xl/controls:gap-x-4 @xl/controls:gap-y-2",
+            list(props.children).filter(Boolean).length > 1 && "sm:grid-cols-2",
+          )}
+        >
+          {renderNode(props.children)}
+        </div>
       </div>
       {text(props.note) ? (
         <p className="mt-2.5 type-caption text-muted-foreground">{text(props.note)}</p>
@@ -288,12 +321,12 @@ function Slider({ props }: { props: Props }) {
   const value = number(field.value) ?? min;
   const format = text(props.format);
   return (
-    <div className="min-w-0" data-component="Slider">
-      <div className="flex items-baseline justify-between gap-3">
+    <div className="min-w-0 @xl/controls:flex @xl/controls:items-center @xl/controls:gap-2" data-component="Slider">
+      <div className="flex items-baseline justify-between gap-3 @xl/controls:contents">
         <label htmlFor={id} className="type-caption text-ink-secondary">
           {text(props.label)}
         </label>
-        <output htmlFor={id} className="type-caption-medium tabular-nums">
+        <output htmlFor={id} className="type-caption-medium tabular-nums @xl/controls:order-3">
           {sliderText(value, format)}
         </output>
       </div>
@@ -307,9 +340,9 @@ function Slider({ props }: { props: Props }) {
         disabled={streaming}
         aria-valuetext={sliderText(value, format)}
         onChange={(event) => field.setValue(Number(event.target.value))}
-        className="mt-1 h-4 w-full cursor-pointer accent-primary disabled:cursor-default pointer-coarse:h-11"
+        className="mt-1 h-4 w-full cursor-pointer accent-primary disabled:cursor-default pointer-coarse:h-11 @xl/controls:order-2 @xl/controls:mt-0 @xl/controls:w-[120px]"
       />
-      <div className="flex justify-between type-caption text-muted-foreground tabular-nums" aria-hidden="true">
+      <div className="flex justify-between type-caption text-muted-foreground tabular-nums @xl/controls:hidden" aria-hidden="true">
         <span>{sliderText(min, format)}</span>
         <span>{sliderText(max, format)}</span>
       </div>
@@ -338,13 +371,13 @@ function Segmented({ props }: { props: Props }) {
   const choices = options(props.options);
   return (
     <div className="min-w-0" data-component="Segmented">
-      <p id={id} className="type-caption text-ink-secondary">
+      <p id={id} className="type-caption text-ink-secondary @xl/controls:sr-only">
         {text(props.label)}
       </p>
       <div
         role="radiogroup"
         aria-labelledby={id}
-        className="mt-1.5 inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-(--radius-nav) bg-muted p-0.5"
+        className="mt-1.5 @xl/controls:mt-0 inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-(--radius-nav) bg-muted p-0.5"
       >
         {choices.map((choice) => {
           const selected = field.value === choice.value;

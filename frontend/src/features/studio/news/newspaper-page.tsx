@@ -7,7 +7,7 @@ import { LoadingLines } from "@/components/ui/loading-overlay";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
 import { HeroChart, tickLabel } from "./charts";
-import { humanize, longDate } from "./format";
+import { eventMark, humanize, longDate, othersName } from "./format";
 import { newspaperApi, type InvestigationHandoff, type Newspaper, type Reaction, type Story } from "./newspaper-api";
 import { shiftDay } from "./news-top-controls";
 import {
@@ -26,9 +26,11 @@ import {
   paperFacts,
   since,
 } from "./paper-parts";
+import { CompactFront, NewsPhoneBar, TabletFront } from "./news-small";
 import { StoryPage } from "./story-page";
+import { useStudioSize, type StudioSize } from "../use-studio-size";
 import { NewsFailure } from "./story-parts";
-import { allStories, editionNumber, newspaperKey, reportNewsPlace, useNewspaper } from "./use-newspaper";
+import { allStories, editionNumber, newspaperKey, paperName, reportNewsPlace, useNewspaper } from "./use-newspaper";
 import { YourDesks } from "./your-desks";
 
 type Props = {
@@ -43,17 +45,19 @@ type Props = {
   investigateAgentId?: string | null;
   /** Start a Studio chat with a question about the paper. */
   onAsk?: (prompt: string) => void;
+  /** Open Monitor alerts from the phone app bar's bell. */
+  onAlerts?: () => void;
 };
 
-/** The masthead's name until the deployment can name its paper. */
-export const PAPER_NAME = "News";
+export { paperName };
 
 type Range = "7 d" | "30 d" | "90 d";
 const RANGES = ["7 d", "30 d", "90 d"] as const;
 
-function value(amount: number, unit: string | null) {
-  const text = tickLabel(amount, unit);
-  return unit && unit !== "%" ? `${text} ${unit}` : text;
+/** A figure with its unit; a pair of percentages shares one precision ("6.0%" beside "6.1%"). */
+function value(amount: number, unit: string | null, digits = 0) {
+  if (unit !== "%") return tickLabel(amount, unit);
+  return `${new Intl.NumberFormat("en", { minimumFractionDigits: digits, maximumFractionDigits: 1 }).format(amount)}%`;
 }
 
 /** What changed between the numbers on screen and a newer pressing. */
@@ -69,7 +73,8 @@ function changes(shown: Newspaper, next: Newspaper) {
       moved.add(condition.metric);
       if (!line) {
         const way = condition.value > old.value ? "up" : "down";
-        line = `${condition.metric_label} is now ${value(condition.value, condition.unit)}, ${way} from ${value(old.value, old.unit)} at ${clock(paperFacts(shown).pressed, zone)}.`;
+        const digits = [condition.value, old.value].some((item) => !Number.isInteger(item)) ? 1 : 0;
+        line = `${condition.metric_label} is now ${value(condition.value, condition.unit, digits)}, ${way} from ${value(old.value, old.unit, digits)} at ${clock(paperFacts(shown).pressed, zone)}.`;
       }
     }
   }
@@ -94,8 +99,9 @@ export function NewspaperPage(props: Props) {
 }
 
 function NewspaperReader(props: Props) {
-  const { story, edition, onEdition, onOpen, onInvestigate, investigateAgentId, onAsk } = props;
+  const { story, edition, onEdition, onOpen, onInvestigate, investigateAgentId, onAsk, onAlerts } = props;
   const client = useQueryClient();
+  const size = useStudioSize();
   const paper = useNewspaper(edition);
   const key = newspaperKey(paper.epoch, edition);
   // The numbers on screen. A newer pressing of the same edition waits behind
@@ -149,7 +155,7 @@ function NewspaperReader(props: Props) {
         key={`${paper.epoch}:${story}`}
         id={story}
         paper={data}
-        paperName={PAPER_NAME}
+        paperName={paperName(data)}
         epoch={paper.epoch}
         reaction={stories.find((item) => item.id === story)?.reaction}
         onOpen={onOpen}
@@ -162,7 +168,7 @@ function NewspaperReader(props: Props) {
     );
   }
   const pressed = data ? paperFacts(data) : null;
-  return (
+  const body = (
     <div className="relative flex min-h-0 min-w-0 flex-1">
       {react.isError ? (
         <p role="alert" className="absolute inset-x-0 top-0 z-30 bg-status-danger-bg px-8 py-1 type-caption text-status-danger">
@@ -195,6 +201,7 @@ function NewspaperReader(props: Props) {
         </div>
       ) : (
         <Paper
+          size={size}
           paper={data}
           stories={stories}
           updated={updated}
@@ -212,7 +219,7 @@ function NewspaperReader(props: Props) {
           <div className="flex items-center gap-2">
             <span aria-hidden="true" className="size-[7px] shrink-0 rounded-full bg-lake" />
             <p className="min-w-0 flex-1 type-caption-medium text-foreground">
-              Updated {clock(new Date(pending.at).toISOString(), pressed?.zone)}
+              Updated {since(paperFacts(pending.paper).pressed ?? new Date(pending.at).toISOString(), pressed?.zone)}
             </p>
             <button
               type="button"
@@ -248,6 +255,14 @@ function NewspaperReader(props: Props) {
       ) : null}
     </div>
   );
+  // Compact (M7): the News tab draws its own phone app bar above the paper.
+  if (size !== "compact") return body;
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <NewsPhoneBar paper={data} onAlerts={onAlerts} />
+      {body}
+    </div>
+  );
 }
 
 /** The reader's front-page threshold; a hidden desk still raises critical stories. */
@@ -267,6 +282,7 @@ function deskAt(paper: Newspaper, node: HTMLElement): string | null {
 }
 
 function Paper({
+  size,
   paper,
   stories,
   updated,
@@ -274,6 +290,7 @@ function Paper({
   onPrevious,
   onSaved,
 }: {
+  size: StudioSize;
   paper: Newspaper;
   stories: Story[];
   updated: Set<string>;
@@ -327,15 +344,19 @@ function Paper({
   const days = range === "7 d" ? 7 : range === "30 d" ? 30 : 90;
   const overall = lead?.slice ? conditions.find((condition) => condition.metric === lead.metric) : undefined;
   const leadName = lead ? (lead.slice?.value ?? lead.metric_label) : "";
+  // The slice's peers when the reader can read them all; else the whole view.
+  const compare = lead?.slice && lead.comparison?.length
+    ? { name: othersName(lead.slice.dimension), series: lead.comparison }
+    : overall ? { name: "Overall", series: overall.series } : null;
   const toTop = () => scroller.current?.scrollTo({ top: 0, behavior: "smooth" });
 
   return (
     <>
       <div ref={scroller} data-slot="newspaper" className="relative min-h-0 min-w-0 flex-1 overflow-y-auto">
-        {place.condensed ? (
+        {place.condensed && size === "wide" ? (
           <div className="sticky top-0 z-20 h-0">
             <CondensedMasthead
-              name={PAPER_NAME}
+              name={paperName(paper)}
               date={paper.edition_date}
               desks={sections.map((section) => ({ id: section.view_id, name: humanize(section.name) }))}
               active={place.desk}
@@ -347,17 +368,22 @@ function Paper({
             />
           </div>
         ) : null}
+        {size === "compact" ? (
+          <CompactFront paper={paper} lead={lead} brief={brief} onOpen={onOpen} />
+        ) : size === "medium" ? (
+          <TabletFront paper={paper} lead={lead} brief={brief} onOpen={onOpen} />
+        ) : (
         <div data-slot="front-page" className="flex min-h-full w-full flex-col">
           <div ref={masthead}>
-            <Masthead paper={paper} name={PAPER_NAME} number={editionNumber(paper)} />
+            <Masthead paper={paper} name={paperName(paper)} number={editionNumber(paper)} />
           </div>
           <Conditions conditions={conditions} updated={updated} />
           <DeskBar sections={paper.sections} stories={stories} active={active} onDesk={setOnly} />
-          <div className="flex flex-1 gap-6 px-4 pt-4 pb-6 sm:px-8 max-lg:flex-col">
+          <div className="flex flex-1 gap-6 px-4 pt-4 pb-6 sm:px-8 max-md:flex-col">
             {lead ? (
               <article data-slot="lead-story" aria-label="Lead story" className="flex min-w-0 flex-1 flex-col gap-[9px]">
                 <Kicker story={lead} desk={`${humanize(lead.view_name ?? "")} desk`} when={when(lead)} />
-                <h2 className="type-display text-foreground">
+                <h2 className="type-display text-foreground max-sm:type-display-small">
                   <button
                     type="button"
                     onClick={() => onOpen(lead.id)}
@@ -379,10 +405,10 @@ function Paper({
                         <span aria-hidden="true" className="h-0.5 w-3 rounded-[1px] bg-lake" />
                         <span className="type-caption text-ink-secondary">{leadName}</span>
                       </span>
-                      {overall ? (
+                      {compare ? (
                         <span className="flex items-center gap-1.5">
                           <span aria-hidden="true" className="h-0.5 w-3 rounded-[1px] bg-disabled" />
-                          <span className="type-caption text-ink-secondary">Overall</span>
+                          <span className="type-caption text-ink-secondary">{compare.name}</span>
                         </span>
                       ) : null}
                     </span>
@@ -397,10 +423,11 @@ function Paper({
                   </div>
                   <HeroChart
                     series={lead.series.slice(-days)}
-                    comparison={overall?.series.slice(-days)}
+                    comparison={compare?.series.slice(-days)}
                     name={leadName}
-                    comparisonName="Overall"
+                    comparisonName={compare?.name}
                     unit={lead.unit}
+                    marks={(lead.events ?? []).map((event) => eventMark(lead, event))}
                   />
                 </div>
                 <div className="flex gap-6 pt-1 max-sm:flex-col">
@@ -419,8 +446,8 @@ function Paper({
             )}
             {brief.length ? (
               <>
-                <span aria-hidden="true" className="w-px shrink-0 self-stretch bg-border max-lg:hidden" />
-                <div className="w-[300px] shrink-0 max-lg:w-full">
+                <span aria-hidden="true" className="w-px shrink-0 self-stretch bg-border max-md:hidden" />
+                <div className="w-[300px] shrink-0 max-lg:w-[250px] max-md:w-full">
                   <InBrief stories={brief.slice(0, 5)} total={brief.length} paper={paper} onOpen={onOpen} />
                 </div>
               </>
@@ -428,6 +455,7 @@ function Paper({
           </div>
           <Ticker stories={visible} onOpen={onOpen} />
         </div>
+        )}
         <div data-slot="desks" className="flex w-full flex-col gap-4 px-4 pt-[18px] pb-10 sm:px-8">
           {sections.map((section, index) => (
             <div key={section.view_id} className={cn(index > 0 && "pt-1.5")}>

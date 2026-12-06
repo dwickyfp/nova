@@ -236,12 +236,14 @@ export function RowMenu({
 export function OptionCard({
   value,
   selected,
+  disabled = false,
   title,
   description,
   children,
 }: {
   value: string
   selected: boolean
+  disabled?: boolean
   title: string
   description: string
   children?: ReactNode
@@ -250,13 +252,14 @@ export function OptionCard({
     <div className='flex flex-col gap-1.5'>
       <label
         className={cn(
-          'flex cursor-pointer gap-2.5 rounded-lg border px-3 py-2.5',
+          'flex gap-2.5 rounded-lg border px-3 py-2.5',
+          disabled ? 'cursor-not-allowed' : 'cursor-pointer',
           selected
             ? 'border-lake bg-selected outline outline-[0.5px] outline-lake'
             : 'border-border'
         )}
       >
-        <RadioGroupItem value={value} className='mt-0.5' />
+        <RadioGroupItem disabled={disabled} value={value} className='mt-0.5' />
         <span className='flex min-w-0 flex-col'>
           <span className='type-body-medium text-foreground'>{title}</span>
           <span className='type-caption text-muted-foreground'>

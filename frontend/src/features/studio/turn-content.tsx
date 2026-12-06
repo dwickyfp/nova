@@ -100,7 +100,7 @@ export function TurnContent({
         selected={selectedContentId === "answer"}
         onSelect={onSelectContent ? () => onSelectContent(null) : undefined}
       >
-        <div className="nova-chat-item min-w-0 max-w-3xl type-body-prose">
+        <div className="nova-chat-item min-w-0 max-w-3xl type-body-prose max-lg:text-[15px] max-lg:leading-[22px]">
           <Markdown offline runContext={runContext}>
             {turn.answer}
           </Markdown>
@@ -143,7 +143,7 @@ export function TurnContent({
           }
         >
           {item.type === "text" ? (
-            <div className="nova-chat-item min-w-0 max-w-3xl type-body-prose">
+            <div className="nova-chat-item min-w-0 max-w-3xl type-body-prose max-lg:text-[15px] max-lg:leading-[22px]">
               <StreamingMarkdown
                 text={item.text}
                 animate={running}

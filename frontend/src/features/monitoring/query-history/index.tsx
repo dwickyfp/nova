@@ -5,8 +5,9 @@ import { toast } from 'sonner'
 import {
   AlertCircle,
   Copy,
-  Hash,
   MessageSquare,
+  Download,
+  Hash,
   PanelRight,
   SearchX,
 } from 'lucide-react'
@@ -14,7 +15,7 @@ import { api } from '@/lib/api-client'
 import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
 import { choiceOf, defineNevaCapability } from '@/features/assistant/surface-registry'
 import { safeNevaSql } from '@/features/workspaces/neva-feedback'
-import { formatDateTime, formatDuration, formatNumber, truncate } from '@/lib/format'
+import { formatDateTime, formatNumber, truncate } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -45,7 +46,11 @@ import {
 } from '../components/lake-kit'
 import { RowMenu } from '../components/lake-overlays'
 import { QueryDetailSheet } from '../components/query-detail-sheet'
-import { formatStarted, queryStatusLabel } from '../components/query-format'
+import {
+  formatQueryDuration,
+  formatStarted,
+  queryStatusLabel,
+} from '../components/query-format'
 
 type QueryHistoryItem = {
   log_id: string
@@ -73,6 +78,42 @@ type QueryHistoryResponse = {
 /** Seven data columns plus the row menu. */
 const COLUMN_COUNT = 8
 const SEARCH_DEBOUNCE_MS = 300
+const EXPORT_LIMIT = 500
+
+/** One CSV cell; a leading formula character is neutralised for spreadsheets. */
+const csvCell = (value: unknown) => {
+  const text = String(value ?? '')
+  const safe = /^[=+@\-\t\r]/.test(text) ? `'${text}` : text
+  return `"${safe.replace(/"/g, '""')}"`
+}
+
+function historyCsv(items: QueryHistoryItem[]): string {
+  const header = ['started', 'user', 'database', 'query', 'status', 'duration_ms', 'rows', 'query_id']
+  const lines = items.map((item) =>
+    [
+      item.event_time,
+      item.user_name,
+      item.database_name,
+      item.sql_text,
+      queryStatusLabel(item.status),
+      item.duration_ms,
+      item.rows_affected,
+      item.query_id,
+    ]
+      .map(csvCell)
+      .join(',')
+  )
+  return [header.join(','), ...lines].join('\n')
+}
+
+function downloadCsv(name: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  URL.revokeObjectURL(url)
+}
 /** Status values Neva may set; FAILED is shown as the page's ERROR status. */
 const QUERY_STATUS_FILTERS = ['', 'SUCCESS', 'ERROR', 'FAILED'] as const
 
@@ -92,7 +133,10 @@ export function MonitoringQueryHistory({
 } = {}) {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
-  const [statusFilter, setStatusFilter] = useState<string>('')
+  // Finished and Failed can both be picked; the API filters on one status,
+  // so both together means no status filter.
+  const [statuses, setStatuses] = useState<string[]>([])
+  const statusFilter = statuses.length === 1 ? statuses[0] : ''
   const [userFilter, setUserFilter] = useState<string>('')
   const [databaseFilter, setDatabaseFilter] = useState<string>('')
   const [searchQuery, setSearchQuery] = useState('')
@@ -109,6 +153,16 @@ export function MonitoringQueryHistory({
     return () => clearTimeout(timer)
   }, [searchQuery])
 
+  const historyParams = (limit: number, offset: number) => {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+    if (statusFilter) params.set('status', statusFilter)
+    if (userFilter) params.set('user_name', userFilter)
+    if (databaseFilter) params.set('database_name', databaseFilter)
+    if (debouncedSearch) params.set('search', debouncedSearch)
+    if (table) params.set('table', table)
+    return params.toString()
+  }
+
   // Fetch history
   const historyQuery = useQuery<QueryHistoryResponse>({
     queryKey: [
@@ -121,20 +175,10 @@ export function MonitoringQueryHistory({
       debouncedSearch,
       table,
     ],
-    queryFn: () => {
-      const params = new URLSearchParams({
-        limit: String(pageSize),
-        offset: String((page - 1) * pageSize),
-      })
-      if (statusFilter) params.set('status', statusFilter)
-      if (userFilter) params.set('user_name', userFilter)
-      if (databaseFilter) params.set('database_name', databaseFilter)
-      if (debouncedSearch) params.set('search', debouncedSearch)
-      if (table) params.set('table', table)
-      return api.get<QueryHistoryResponse>(
-        `/monitoring/queries/history?${params.toString()}`
-      )
-    },
+    queryFn: () =>
+      api.get<QueryHistoryResponse>(
+        `/monitoring/queries/history?${historyParams(pageSize, (page - 1) * pageSize)}`
+      ),
     placeholderData: keepPreviousData,
   })
 
@@ -177,7 +221,7 @@ export function MonitoringQueryHistory({
         execute: ({ filter, value }) => {
           if (filter === 'status') {
             const status = choiceOf(value, QUERY_STATUS_FILTERS, 'query status')
-            setStatusFilter(status === 'FAILED' ? 'ERROR' : status)
+            setStatuses(status ? [status === 'FAILED' ? 'ERROR' : status] : [])
           } else if (filter === 'user') setUserFilter(value)
           else if (filter === 'database') setDatabaseFilter(value)
           else setSearchQuery(value)
@@ -241,15 +285,35 @@ export function MonitoringQueryHistory({
   }
 
   const hasFilters = Boolean(
-    statusFilter || userFilter || databaseFilter || searchQuery
+    statuses.length || userFilter || databaseFilter || searchQuery
   )
   const clearFilters = () => {
-    setStatusFilter('')
+    setStatuses([])
     setUserFilter('')
     setDatabaseFilter('')
     setSearchQuery('')
     setDebouncedSearch('')
     setPage(1)
+  }
+  const [exporting, setExporting] = useState(false)
+  /** The filtered history, newest first, up to the 500 rows one request returns. */
+  const exportHistory = async () => {
+    setExporting(true)
+    try {
+      const data = await api.get<QueryHistoryResponse>(
+        `/monitoring/queries/history?${historyParams(EXPORT_LIMIT, 0)}`
+      )
+      downloadCsv('query-history.csv', historyCsv(data.items))
+      if (data.total > data.items.length) {
+        toast.info(`Exported the newest ${data.items.length.toLocaleString()} of ${data.total.toLocaleString()} queries`)
+      }
+    } catch (caught) {
+      toast.error('Could not export the history', {
+        description: caught instanceof Error ? caught.message : undefined,
+      })
+    } finally {
+      setExporting(false)
+    }
   }
   const copy = (text: string, what: string) => {
     void navigator.clipboard
@@ -278,13 +342,16 @@ export function MonitoringQueryHistory({
         />
         <FilterPopover
           label='Status'
-          single
           options={[
             { value: 'SUCCESS', label: 'Finished' },
             { value: 'ERROR', label: 'Failed' },
           ]}
-          value={statusFilter ? [statusFilter] : []}
-          onChange={(value) => handleFilterChange(setStatusFilter, value[0] ?? '')}
+          value={statuses}
+          onChange={(value) => {
+            setStatuses(value)
+            setPage(1)
+            setExpandedRow(null)
+          }}
         />
         <FilterPopover
           label='User'
@@ -310,19 +377,30 @@ export function MonitoringQueryHistory({
             ? 'Loading…'
             : `${total.toLocaleString()} ${total === 1 ? 'query' : 'queries'}`}
         </span>
+        {embedded ? null : (
+          <Button
+            variant='outline'
+            size='sm'
+            onClick={() =>
+              void askNeva(
+                selectedQuery
+                  ? 'Explain why this query failed or took so long.'
+                  : 'Show only failed queries here.'
+              )
+            }
+          >
+            <MessageSquare />
+            Ask Astro
+          </Button>
+        )}
         <Button
           variant='outline'
           size='sm'
-          onClick={() =>
-            void askNeva(
-              selectedQuery
-                ? 'Explain why this query failed or took so long.'
-                : 'Show only failed queries here.'
-            )
-          }
+          disabled={total === 0 || exporting}
+          onClick={() => void exportHistory()}
         >
-          <MessageSquare />
-          Ask Astro
+          <Download />
+          Export
         </Button>
       </Toolbar>
 
@@ -431,7 +509,7 @@ export function MonitoringQueryHistory({
                     </StatusBadge>
                   </TableCell>
                   <TableCell className='text-right tabular-nums'>
-                    {formatDuration(item.duration_ms)}
+                    {formatQueryDuration(item.duration_ms)}
                   </TableCell>
                   <TableCell className='text-right tabular-nums'>
                     {formatNumber(item.rows_affected ?? 0, { compact: true })}
@@ -479,7 +557,7 @@ export function MonitoringQueryHistory({
           open
           onOpenChange={(open) => (open ? null : setExpandedRow(null))}
           queryId={selectedQuery.query_id || selectedQuery.log_id}
-          eyebrow={`${queryStatusLabel(selectedQuery.status)} · ${formatDuration(selectedQuery.duration_ms)}`}
+          eyebrow={`${queryStatusLabel(selectedQuery.status)} · ${formatQueryDuration(selectedQuery.duration_ms)}`}
           tone={statusTone(selectedQuery.status) === 'danger' ? 'rose' : 'slate'}
           sql={selectedQuery.sql_text}
           error={selectedQuery.error_message}

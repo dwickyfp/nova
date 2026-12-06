@@ -39,6 +39,8 @@ export type NewsPreferences = {
   hidden: string[];
   front_page: "critical" | "material";
   learn: boolean;
+  /** Stored wish to get critical stories by email; delivery is not built yet. */
+  email_critical?: boolean;
 };
 export type EditionDay = {
   date: string;
@@ -97,7 +99,16 @@ export type Story = {
   /** How many governed queries the reader reproduced for this story. */
   verified_queries?: number;
   verification?: VerificationCheck[];
+  /** A slice story's other values of its dimension, for a reader who can read them all. */
+  peers?: StoryDriver[];
+  /** The other values' average per day ("Other cities"). */
+  comparison?: SeriesPoint[];
+  /** Business events on the story's days: the day its slice moved to a new value. */
+  events?: StoryEvent[];
+  /** Map centres [lat, lon] for the city values the story names; empty without two known cities. */
+  places?: Record<string, [number, number]>;
 };
+export type StoryEvent = { date: string; dimension: string; value: string; previous?: string | null };
 export type Reaction = "like" | "dislike";
 
 export type IncidentStatus =
@@ -178,6 +189,8 @@ export type NewspaperSection = {
   checks?: number;
   timezone?: string | null;
   next_edition_at?: string | null;
+  /** The masthead name from this desk's News settings; null shows "News". */
+  paper_name?: string | null;
   /** The reader hid this desk; its critical stories still reach the front page. */
   hidden?: boolean;
   conditions?: Condition[];

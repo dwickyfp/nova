@@ -1,7 +1,8 @@
-import { ArrowRight, FileCode, MessageSquare, MessageSquareText } from "lucide-react";
+import { ArrowRight, FileCode, Gauge, MessageSquare, MessageSquareText, Table2, Wrench, type LucideIcon } from "lucide-react";
 import { GREETING } from "@/features/studio/greeting";
 import { useClientDaypart } from "@/features/studio/use-client-daypart";
 import { cn } from "@/lib/utils";
+import { useApprovalMode } from "./approval-mode";
 import { AstroMark } from "./astro-mark";
 import { formatWhen } from "./relative-time";
 import type { ThreadView } from "./thread-client";
@@ -31,6 +32,11 @@ export type AssistantEmptyStateProps = {
   /** Database and schema of that page, shown under its name. */
   surfaceDetail?: string | null;
   suggestedActions?: readonly NevaSuggestedAction[];
+  /**
+   * A6b, A6c, A7: while a question is drafted or a composer menu is open, the
+   * welcome stops after the context card so the menu and draft stand alone.
+   */
+  short?: boolean;
 };
 
 export const ASSISTANT_TOUR_PROMPT = "What can you help me do here?";
@@ -45,6 +51,13 @@ function displayTitle(title: string): string {
   if (characters.length <= MAX_RECENT_TITLE_LENGTH) return value;
   return `${characters.slice(0, MAX_RECENT_TITLE_LENGTH).join("").trimEnd()}…`;
 }
+
+const ACTION_ICON: Record<NonNullable<NevaSuggestedAction["icon"]>, LucideIcon> = {
+  "file-code": FileCode,
+  gauge: Gauge,
+  table: Table2,
+  wrench: Wrench,
+};
 
 const rowFocus =
   "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset";
@@ -65,6 +78,7 @@ export function AssistantEmptyState({
   surfaceTitle,
   surfaceDetail,
   suggestedActions,
+  short = false,
 }: AssistantEmptyStateProps) {
   const recent = (recentThreads ?? []).slice(0, MAX_RECENT);
   const name = userName?.trim();
@@ -75,6 +89,8 @@ export function AssistantEmptyState({
     ? pageActions
     : [{ label: ASSISTANT_TOUR_PROMPT, prompt: ASSISTANT_TOUR_PROMPT }];
   const role = activeRole?.trim();
+  // The promise follows this chat's approval mode (A6c).
+  const askAll = useApprovalMode(activeThreadId ?? null) === "need_approval";
 
   return (
     <div className="flex w-full min-w-0 flex-1 flex-col gap-3">
@@ -86,8 +102,8 @@ export function AssistantEmptyState({
       </h2>
       <p className="type-body text-ink-secondary">
         I'm Astro. I can explain, write and fix SQL, and look up the data
-        {role ? ` ${role}` : " your role"} can see. I ask before changing
-        anything.
+        {role ? ` ${role}` : " your role"} can see.{" "}
+        {askAll ? "I ask before running anything." : "I ask before changing anything."}
       </p>
 
       {surfaceTitle ? (
@@ -106,7 +122,7 @@ export function AssistantEmptyState({
         </div>
       ) : null}
 
-      {canStart ? (
+      {canStart && !short ? (
         <div className="flex w-full min-w-0 flex-col">
           <p className="type-caption text-muted-foreground">Try asking</p>
           {actions.map((action) => (
@@ -119,7 +135,10 @@ export function AssistantEmptyState({
                 rowFocus,
               )}
             >
-              <MessageSquareText aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+              {(() => {
+                const Icon = action.icon ? ACTION_ICON[action.icon] : MessageSquareText;
+                return <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />;
+              })()}
               <span className="min-w-0 flex-1 truncate type-body text-foreground">
                 {action.label}
               </span>
@@ -131,7 +150,7 @@ export function AssistantEmptyState({
 
       <div className="min-h-4 flex-1" aria-hidden="true" />
 
-      {recent.length > 0 ? (
+      {recent.length > 0 && !short ? (
         <div className="flex w-full min-w-0 flex-col gap-0.5">
           <div className="flex items-center">
             <p className="flex-1 type-caption text-muted-foreground">Recent chats</p>

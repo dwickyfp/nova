@@ -124,6 +124,9 @@ describe("StudioSidebar", () => {
     const row = titleElement.closest("li")!;
     const sidebar = row.closest("aside")!;
 
+    // The actions show on hover (L1 rows use the full width at rest), so the
+    // title must clear them while they are visible.
+    await userEvent.hover(screen.getByText(title));
     expect(titleElement.scrollWidth).toBeGreaterThan(titleElement.clientWidth);
     expect(getComputedStyle(titleElement).textOverflow).toBe("ellipsis");
     expect(titleElement.getBoundingClientRect().right).toBeLessThanOrEqual(
@@ -135,7 +138,6 @@ describe("StudioSidebar", () => {
     expect(actions.element().getBoundingClientRect().right).toBeLessThanOrEqual(
       row.getBoundingClientRect().right,
     );
-    await userEvent.hover(screen.getByText(title));
     await expect
       .element(screen.getByRole("tooltip"))
       .toHaveTextContent(title);

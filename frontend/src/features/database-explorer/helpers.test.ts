@@ -192,3 +192,31 @@ describe('buildDatabaseChildren', () => {
     ])
   })
 })
+
+describe('function helpers (frames 04p and 07)', () => {
+  it('prints usage counts compact from 10,000', async () => {
+    const { usageCount } = await import('./helpers')
+    expect([6410, 21000, 182000, 1_240_000].map(usageCount)).toEqual(['6,410', '21K', '182K', '1.24M'])
+  })
+
+  it('reads the language from the function properties', async () => {
+    const { functionLanguage } = await import('./helpers')
+    expect(functionLanguage({ properties: '{"type":"Python","file":"x.py"}' })).toBe('Python')
+    expect(functionLanguage({ properties: '{"file":"udf.jar"}' })).toBe('Java')
+    expect(functionLanguage({ properties: null })).toBe('SQL')
+  })
+
+  it('reads parameter names from CREATE FUNCTION, nested types included', async () => {
+    const { parameterNames } = await import('./helpers')
+    expect(parameterNames('CREATE FUNCTION db.f(amount DECIMAL(18, 2), d DATE)\nRETURNS DECIMAL')).toEqual(['amount', 'd'])
+    expect(parameterNames(null)).toEqual([])
+  })
+})
+
+describe('semanticViewIdOf (frame 04q)', () => {
+  it('reads the Semantic View ID after the group marker', async () => {
+    const { semanticViewIdOf } = await import('./helpers')
+    const node = { id: 'db-default_catalog-sales_db-semantic_views-sv-1', label: 'sales_analytics', type: 'semantic_view', path: [], metadata: [] } as const
+    expect(semanticViewIdOf({ ...node, metadata: [], path: [] })).toBe('sv-1')
+  })
+})

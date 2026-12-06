@@ -30,6 +30,11 @@ export function useNewspaper(edition?: string) {
   return { ...query, epoch };
 }
 
+/** The masthead name a desk's News settings give; the first named desk wins, else "News". */
+export function paperName(paper?: Newspaper | null): string {
+  return paper?.sections.find((section) => section.paper_name)?.paper_name ?? "News";
+}
+
 /** Every story the reader can read, in the server's order for them. */
 export function allStories(paper: Newspaper | undefined): Story[] {
   return (paper?.sections ?? []).flatMap((section) => section.stories).sort(byPriority);

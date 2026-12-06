@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { GripVertical, X } from "lucide-react";
+import { Clock, GripVertical, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -8,7 +8,7 @@ import { humanize } from "./format";
 import { newspaperApi, type Newspaper, type NewsPreferences } from "./newspaper-api";
 import { Segmented } from "./paper-parts";
 
-const DEFAULTS: NewsPreferences = { version: 1, order: [], hidden: [], front_page: "material", learn: true };
+const DEFAULTS: NewsPreferences = { version: 1, order: [], hidden: [], front_page: "material", learn: true, email_critical: false };
 
 /**
  * SPEC News N6b "Your desks": the reader's own order of desks, which desks are
@@ -29,6 +29,8 @@ export function YourDesks({
   const [hidden, setHidden] = useState(() => new Set(start.hidden));
   const [front, setFront] = useState(start.front_page);
   const [learn, setLearn] = useState(start.learn);
+  const [email, setEmail] = useState(start.email_critical ?? false);
+  const times = editionTimes(paper);
   const [dragging, setDragging] = useState<string | null>(null);
   const save = useMutation({
     mutationFn: () =>
@@ -38,6 +40,7 @@ export function YourDesks({
         hidden: order.filter((id) => hidden.has(id)),
         front_page: front,
         learn,
+        email_critical: email,
       }),
     onSuccess: (saved) => onSaved(saved),
   });
@@ -124,6 +127,26 @@ export function YourDesks({
             onChange={setFront}
           />
         </div>
+        {times.length ? (
+          <div className="flex flex-col gap-1.5">
+            <p id="edition-time" className="type-caption-medium text-ink-secondary">Edition time</p>
+            <p
+              aria-labelledby="edition-time"
+              title="Each desk's News settings set when its edition is pressed"
+              className="flex h-7 items-center gap-2 rounded-(--radius-control) border border-input px-2.5 type-body text-foreground"
+            >
+              <Clock aria-hidden="true" className="size-[13px] shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate tabular-nums">{times.join(", ")}</span>
+            </p>
+          </div>
+        ) : null}
+        <div className="flex items-center gap-3">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <p className="type-body text-foreground">Email me critical stories</p>
+            <p className="type-caption text-muted-foreground">As soon as Astro verifies them</p>
+          </div>
+          <Switch checked={email} aria-label="Email me critical stories" onCheckedChange={setEmail} />
+        </div>
         <div className="flex items-center gap-3">
           <div className="flex min-w-0 flex-1 flex-col">
             <p className="type-body text-foreground">Learn from More like this</p>
@@ -145,4 +168,20 @@ export function YourDesks({
       </div>
     </aside>
   );
+}
+
+/** "06:00 · Asia/Jakarta" for each distinct time the reader's desks press their next edition. */
+function editionTimes(paper: Newspaper): string[] {
+  const times = paper.sections.flatMap((section) => {
+    if (!section.next_edition_at || !section.timezone) return [];
+    const at = new Date(section.next_edition_at);
+    if (Number.isNaN(at.getTime())) return [];
+    try {
+      const clock = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: section.timezone });
+      return [`${clock} · ${section.timezone}`];
+    } catch {
+      return [];
+    }
+  });
+  return [...new Set(times)];
 }

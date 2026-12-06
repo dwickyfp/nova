@@ -12,8 +12,8 @@ import { statusTone } from '@/components/ui/status-tone'
 import { resolveSecurable } from './catalog-metadata-api'
 import { formatBytes, getNodeIcon, OBJECT_GROUP_DEFS } from './helpers'
 import { ObjectBody, ObjectHeader } from './object-header'
-import { InsightCard, Quiet, RankedBars, shortDate } from './table-insights'
-import type { DatabaseObjectsResponse, DatabaseUsageResponse, ExplorerNode } from './types'
+import { AccessTab, InsightCard, Quiet, RankedBars, shortDate } from './table-insights'
+import type { DatabaseObjectsResponse, DatabaseUsageResponse, ExplorerNode, TableAccessResponse } from './types'
 
 const USAGE_DAYS = 30
 
@@ -300,5 +300,53 @@ export function SchemaHeader({
         </>
       }
     />
+  )
+}
+
+/** Frame 04h Access: the grants that reach this schema, from Data Access rules. */
+export function SchemaAccessTab({ catalog, database }: { catalog: string; database: string }) {
+  const epoch = useAuthStore((state) => state.securityEpoch)
+  const access = useQuery({
+    queryKey: ['explorer', 'database-access', epoch, catalog, database],
+    queryFn: () =>
+      api.get<TableAccessResponse>(
+        `/explorer/databases/${encodeURIComponent(database)}/access?catalog=${encodeURIComponent(catalog)}`,
+      ),
+    staleTime: 60_000,
+    retry: false,
+  })
+  return <AccessTab detail={{ database: catalog, name: database }} access={access} noun='schema' rules={false} />
+}
+
+/** Frame 04h Changes: objects created, changed or dropped in this schema. */
+export function SchemaChangesTab({ database }: { database: string }) {
+  const usage = useDatabaseUsage(database)
+  const changes = usage.data?.changes ?? []
+  return (
+    <ObjectBody tab>
+      <div className='flex flex-col gap-0.5'>
+        <h2 className='type-title-section text-foreground'>Changes</h2>
+        <p className='type-caption text-muted-foreground'>{`Objects created, changed or dropped in the last ${USAGE_DAYS} days.`}</p>
+      </div>
+      {usage.isLoading ? (
+        <Quiet>Loading changes…</Quiet>
+      ) : changes.length ? (
+        <ul aria-label='Changes' className='flex flex-col rounded-xl border border-border bg-surface px-4 py-1'>
+          {changes.map((change) => {
+            const Icon = changeIcon(change.text)
+            return (
+              <li key={`${change.event_time}:${change.text}`} className='flex min-h-[34px] items-center gap-2 border-b border-divider last:border-b-0'>
+                <Icon aria-hidden='true' className='size-[13px] shrink-0 text-muted-foreground' />
+                <span className='min-w-0 flex-1 truncate type-body text-foreground'>{change.text}</span>
+                <span className='type-caption text-ink-secondary'>{change.user_name}</span>
+                <span className='w-12 text-right type-caption text-muted-foreground'>{shortDate(change.event_time)}</span>
+              </li>
+            )
+          })}
+        </ul>
+      ) : (
+        <Quiet>{`No objects created, changed or dropped in the last ${USAGE_DAYS} days.`}</Quiet>
+      )}
+    </ObjectBody>
   )
 }

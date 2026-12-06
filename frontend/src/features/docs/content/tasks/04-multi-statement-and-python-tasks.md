@@ -76,8 +76,8 @@ $$;
 - `novaduck.connect()` connects to every catalog your role can see. LakeSpace
   tables are named `nova.<database>.<table>`. The examples on this page use a
   database called `DOCS_QA_TASK`; use your own database name.
-- What the script prints is kept with the run. Open the task, click the run in
-  **Run history**, and read it under **Output**. The run above printed:
+- What the script prints is kept with the run. Open the task, open the step's
+  **Runs** tab, click the run, and read it under **Output**. The run above printed:
 
   ```text
   status  n  total

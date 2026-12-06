@@ -2,7 +2,6 @@ import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
-  ArrowLeftRight,
   ChevronLeft,
   ChevronRight,
   CircleCheck,
@@ -18,6 +17,19 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { UsageExportDialog } from "./export-dialog";
+import { Download } from "lucide-react";
+import {
+  phoneTapIconClass,
+  useOwnPhoneHeader,
+} from "@/components/layout/phone-header";
+import { useIsMobile } from "@/hooks/use-mobile";
+import {
+  PhoneCallout,
+  PhoneCard,
+  PhoneKpiGrid,
+  PhoneMonitorHeader,
+} from "../components/phone-monitor";
 import { ApiError } from "@/lib/api-client";
 import { readModeToken } from "@/lib/read-token";
 import { useAuthStore } from "@/stores/auth-store";
@@ -134,10 +146,7 @@ function Filter({
         </SelectTrigger>
         <SelectContent>
           {options.map((option) => (
-            <SelectItem
-              key={option.value}
-              value={option.value}
-            >
+            <SelectItem key={option.value} value={option.value}>
               {option.label}
             </SelectItem>
           ))}
@@ -148,7 +157,10 @@ function Filter({
 }
 
 const compactNumber = (value: number) =>
-  Intl.NumberFormat("en-US", { notation: "compact" }).format(value);
+  Intl.NumberFormat("en-US", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value);
 
 function TokenTrend({ data }: { data: AIUsage }) {
   const { resolvedTheme } = useTheme();
@@ -161,17 +173,22 @@ function TokenTrend({ data }: { data: AIUsage }) {
   return (
     <Panel
       className="flex-1"
-      title="Daily token usage"
-      description="Reported input and output tokens by UTC date. Today is still in progress."
+      title="Daily tokens"
       right={
         data.summary.reported_activities === 0 ? undefined : (
           <div className="flex items-center gap-3 type-caption text-ink-secondary">
             <span className="inline-flex items-center gap-1.5">
-              <span className="size-2 rounded-xs" style={{ background: colors.input }} />
+              <span
+                className="size-2 rounded-xs"
+                style={{ background: colors.input }}
+              />
               Input
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="size-2 rounded-xs" style={{ background: colors.output }} />
+              <span
+                className="size-2 rounded-xs"
+                style={{ background: colors.output }}
+              />
               Output
             </span>
           </div>
@@ -185,7 +202,7 @@ function TokenTrend({ data }: { data: AIUsage }) {
         />
       ) : (
         <div
-          className="h-[200px] min-w-0"
+          className="h-[170px] min-w-0 max-w-[600px]"
           role="img"
           aria-label="Daily reported input and output tokens. Exact values are available in the daily breakdown below."
         >
@@ -209,18 +226,16 @@ function TokenTrend({ data }: { data: AIUsage }) {
                 tick={{ fill: colors.text, fontSize: 11 }}
                 tickLine={false}
                 axisLine={false}
+                interval={Math.max(0, Math.ceil(data.daily.length / 4) - 1)}
                 minTickGap={24}
               />
-              <YAxis
-                width={40}
-                tick={{ fill: colors.text, fontSize: 11 }}
-                tickLine={false}
-                axisLine={false}
-                tickFormatter={compactNumber}
-              />
+              <YAxis hide />
               <Tooltip
                 labelFormatter={(label) => dayLabel(String(label))}
-                formatter={(value, name) => [number(Number(value)), String(name)]}
+                formatter={(value, name) => [
+                  number(Number(value)),
+                  String(name),
+                ]}
                 contentStyle={{
                   background: "var(--popover)",
                   color: "var(--popover-foreground)",
@@ -250,51 +265,59 @@ function TokenTrend({ data }: { data: AIUsage }) {
           </ResponsiveContainer>
         </div>
       )}
-      <details className="group mt-2">
-        <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm py-1 type-caption-medium text-ink-secondary outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-          <ChevronRight aria-hidden="true" className="size-3 transition-transform group-open:rotate-90" />
-          Daily breakdown
-        </summary>
-        <Table aria-label="Daily token breakdown" className="mt-2">
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead>Date (UTC)</TableHead>
-              <TableHead className="text-right">Input</TableHead>
-              <TableHead className="text-right">Output</TableHead>
-              <TableHead className="text-right">Total</TableHead>
-              <TableHead className="text-right">Activities</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {data.daily.map((day) => (
-              <TableRow key={day.date}>
-                <TableCell>{dayLabel(day.date)}</TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {day.reported_activities
-                    ? number(day.input_tokens)
-                    : day.activities
-                      ? "Unavailable"
-                      : "0"}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {day.reported_activities
-                    ? number(day.output_tokens)
-                    : day.activities
-                      ? "Unavailable"
-                      : "0"}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {reportedTokens(day)}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {number(day.activities)}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </details>
     </Panel>
+  );
+}
+
+function DailyBreakdown({ data }: { data: AIUsage }) {
+  return (
+    <details className="group mt-2">
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm py-1 type-caption-medium text-ink-secondary outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          aria-hidden="true"
+          className="size-3 transition-transform group-open:rotate-90"
+        />
+        Daily breakdown
+      </summary>
+      <Table aria-label="Daily token breakdown" className="mt-2">
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead>Date (UTC)</TableHead>
+            <TableHead className="text-right">Input</TableHead>
+            <TableHead className="text-right">Output</TableHead>
+            <TableHead className="text-right">Total</TableHead>
+            <TableHead className="text-right">Activities</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {data.daily.map((day) => (
+            <TableRow key={day.date}>
+              <TableCell>{dayLabel(day.date)}</TableCell>
+              <TableCell className="text-right tabular-nums">
+                {day.reported_activities
+                  ? number(day.input_tokens)
+                  : day.activities
+                    ? "Unavailable"
+                    : "0"}
+              </TableCell>
+              <TableCell className="text-right tabular-nums">
+                {day.reported_activities
+                  ? number(day.output_tokens)
+                  : day.activities
+                    ? "Unavailable"
+                    : "0"}
+              </TableCell>
+              <TableCell className="text-right tabular-nums">
+                {reportedTokens(day)}
+              </TableCell>
+              <TableCell className="text-right tabular-nums">
+                {number(day.activities)}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </details>
   );
 }
 
@@ -317,11 +340,7 @@ function Ranking({
     .slice(0, 5);
   const max = ranked[0]?.total_tokens || 1;
   return (
-    <Panel
-      className={className}
-      title={title}
-      description="Top 5 by reported tokens. Select a name to filter."
-    >
+    <Panel className={className} title={title}>
       {ranked.length === 0 ? (
         <EmptyState
           title="No attributed token usage"
@@ -335,7 +354,7 @@ function Ranking({
                 type="button"
                 aria-label={`Filter by ${label} ${row.name}`}
                 onClick={() => onSelect(row.name!)}
-                className="flex w-full flex-col gap-1 rounded-md px-1 py-1.5 text-start outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex w-full flex-col gap-1 rounded-md py-1.5 text-start outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span className="flex w-full min-w-0 items-center gap-2">
                   <span
@@ -353,11 +372,10 @@ function Ranking({
                 <span className="h-1.5 w-full overflow-hidden rounded-[3px] bg-muted">
                   <span
                     className="block h-full rounded-[3px] bg-chart-1"
-                    style={{ width: `${Math.max(2, (row.total_tokens / max) * 100)}%` }}
+                    style={{
+                      width: `${Math.max(2, (row.total_tokens / max) * 100)}%`,
+                    }}
                   />
-                </span>
-                <span className="type-caption text-muted-foreground">
-                  {number(row.activities)} activities
                 </span>
               </button>
             </li>
@@ -382,50 +400,46 @@ export function AIUsageDashboard({
     <>
       {data.partial && (
         <Callout tone="warning" title="Incomplete history">
-          Totals cover the available records only. Period comparison is
-          disabled. A source may be unavailable or exceed{" "}
-          {number(data.source_limit)} records; see data coverage below.
+          <span>No comparable previous token total</span>. Totals cover the
+          available records only. Period comparison is disabled. A source may be
+          unavailable or exceed {number(data.source_limit)} records; see data
+          coverage below.
         </Callout>
       )}
       <section
         aria-label="Usage totals"
-        className="grid min-w-0 gap-3 sm:grid-cols-2 @4xl/ai:grid-cols-4"
+        className="grid min-w-0 gap-3 sm:grid-cols-3"
       >
         <MetricCard
           className="min-w-0 break-words"
           icon={Cpu}
           tone="primary"
-          label="Reported tokens"
-          value={reportedTokens(summary)}
-          hint={
-            measured && change !== null
-              ? `${change > 0 ? "+" : ""}${change}% vs previous ${data.days} days`
-              : "No comparable previous token total"
-          }
-        />
-        <MetricCard
-          className="min-w-0"
-          icon={ArrowLeftRight}
-          tone="info"
-          label="Input / output"
+          label="Tokens"
           value={
             measured
-              ? `${compactNumber(summary.input_tokens)} / ${compactNumber(summary.output_tokens)}`
-              : summary.activities
-                ? "Unavailable"
-                : "0 / 0"
+              ? compactNumber(summary.total_tokens)
+              : reportedTokens(summary)
+          }
+          trend={
+            change !== null && measured ? (
+              <span className="type-caption text-status-success">
+                {change > 0 ? "+" : ""}
+                {change}%
+                <span className="sr-only"> vs previous {data.days} days</span>
+              </span>
+            ) : undefined
           }
           hint={
             measured
-              ? `${number(summary.input_tokens)} in · ${number(summary.output_tokens)} out`
-              : "Available token components"
+              ? `Input ${compactNumber(summary.input_tokens)} · output ${compactNumber(summary.output_tokens)}`
+              : "No comparable previous token total"
           }
         />
         <MetricCard
           className="min-w-0"
           icon={Activity}
           tone="success"
-          label="Observed activities"
+          label="Activities"
           value={number(summary.activities)}
           hint={`${number(summary.users)} ${summary.users === 1 ? "user" : "users"} · ${number(summary.models)} named ${summary.models === 1 ? "model" : "models"}`}
         />
@@ -453,10 +467,7 @@ export function AIUsageDashboard({
         />
       </div>
       <section className="flex min-w-0 flex-col gap-2.5">
-        <SectionHeading
-          title="By action"
-          description="An activity is a saved assistant turn or an AI SQL statement. It can contain several provider calls."
-        />
+        <SectionHeading title="By action" />
         {data.actions.length === 0 ? (
           <EmptyState
             title="No actions in this selection"
@@ -464,43 +475,41 @@ export function AIUsageDashboard({
           />
         ) : (
           <TableCard className="overflow-x-auto">
-          <Table aria-label="Token usage by action" className="min-w-[640px]">
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="ps-2.5">Action</TableHead>
-                <TableHead className="text-right">Activities</TableHead>
-                <TableHead className="text-right">Reported tokens</TableHead>
-                <TableHead className="text-right">Avg. tokens</TableHead>
-                <TableHead className="text-right">Missing totals</TableHead>
-                <TableHead className="text-right">Failed</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.actions.map((row) => (
-                <TableRow key={row.name}>
-                  <TableCell className="ps-2.5 type-body-medium">{row.name}</TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {number(row.activities)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {reportedTokens(row)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {number(row.avg_tokens)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {number(row.unreported_activities)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {row.name?.includes("Assistant") ||
-                    row.name === "Workspace assistant"
-                      ? "Not recorded"
-                      : number(row.failed_activities)}
-                  </TableCell>
+            <Table aria-label="Token usage by action" className="min-w-[640px]">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="ps-2.5">Action</TableHead>
+                  <TableHead className="text-right">Activities</TableHead>
+                  <TableHead className="w-[120px] text-right">Input</TableHead>
+                  <TableHead className="w-[120px] text-right">Output</TableHead>
+                  <TableHead className="w-[120px] text-right">Total</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {data.actions.map((row) => (
+                  <TableRow key={row.name}>
+                    <TableCell className="ps-2.5 type-body-medium">
+                      {row.name}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {number(row.activities)}
+                    </TableCell>
+                    {(
+                      ["input_tokens", "output_tokens", "total_tokens"] as const
+                    ).map((field) => (
+                      <TableCell
+                        key={field}
+                        className="text-right tabular-nums"
+                      >
+                        {row.activities && !row.reported_activities
+                          ? "Unavailable"
+                          : compactNumber(row[field])}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </TableCard>
         )}
       </section>
@@ -509,6 +518,7 @@ export function AIUsageDashboard({
           title="Usage summary"
           description="Calculated from the selected history."
         >
+          <DailyBreakdown data={data} />
           <ul className="flex flex-col gap-2 type-body text-foreground">
             {usageInsights(data).map((text) => (
               <li key={text} className="break-words">
@@ -569,7 +579,9 @@ export function AIUsageDashboard({
                     <TableCell
                       className={cn(
                         "truncate",
-                        row.model ? "type-mono text-ink-secondary" : "text-muted-foreground",
+                        row.model
+                          ? "type-mono text-ink-secondary"
+                          : "text-muted-foreground",
                       )}
                     >
                       {row.model || "Unattributed"}
@@ -656,7 +668,10 @@ export function AIUsageDashboard({
         </div>
         <details className="group mt-3">
           <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm py-1 type-caption-medium text-ink-secondary outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-            <ChevronRight aria-hidden="true" className="size-3 transition-transform group-open:rotate-90" />
+            <ChevronRight
+              aria-hidden="true"
+              className="size-3 transition-transform group-open:rotate-90"
+            />
             Source availability
           </summary>
           <Table aria-label="AI usage source availability" className="mt-2">
@@ -672,7 +687,11 @@ export function AIUsageDashboard({
               {data.coverage.map((row) => (
                 <TableRow key={`${row.source}-${row.period}`}>
                   <TableCell>{sourceLabels[row.source]}</TableCell>
-                  <TableCell>{row.period === "current" ? "This period" : "Previous period"}</TableCell>
+                  <TableCell>
+                    {row.period === "current"
+                      ? "This period"
+                      : "Previous period"}
+                  </TableCell>
                   <TableCell>
                     <StateBadge status={row.status} />
                   </TableCell>
@@ -695,7 +714,215 @@ export function AIUsageDashboard({
   );
 }
 
+function signedPercent(value: number) {
+  const rounded = Math.round(value * 10) / 10;
+  return `${rounded > 0 ? "+" : ""}${rounded}%`;
+}
+
+/** P10b: the AI usage section of the compact Monitor tab. */
+function PhoneAIUsage({
+  data,
+  role,
+  problem,
+}: {
+  data: AIUsage | undefined;
+  role: string;
+  problem: string | null;
+}) {
+  const { resolvedTheme } = useTheme();
+  const colors = {
+    input: readModeToken("--chart-1", resolvedTheme, "currentColor"),
+    output: readModeToken("--chart-2", resolvedTheme, "currentColor"),
+    border: readModeToken("--border-subtle", resolvedTheme, "currentColor"),
+  };
+  const period = data
+    ? data.days === 1
+      ? "today"
+      : `last ${data.days} days`
+    : null;
+  const summary = data?.summary;
+  const previous = data?.previous_summary;
+  const measured = (summary?.reported_activities ?? 0) > 0;
+  const topAction = data?.actions[0];
+  const models = (data?.models ?? []).filter((model) => model.name).slice(0, 3);
+  const largest = Math.max(1, ...models.map((model) => model.total_tokens));
+  const ticks = data
+    ? [0, Math.floor((data.daily.length - 1) / 2), data.daily.length - 1]
+    : [];
+  return (
+    <div className="flex flex-col gap-3">
+      <PhoneMonitorHeader
+        active="AI usage"
+        subtitle={[role, period].filter(Boolean).join(" · ")}
+        actions={
+          data ? (
+            <UsageExportDialog
+              data={data}
+              trigger={
+                <button
+                  type="button"
+                  aria-label="Export token use"
+                  className={phoneTapIconClass}
+                >
+                  <Download aria-hidden="true" />
+                </button>
+              }
+            />
+          ) : null
+        }
+      />
+      {problem ? <PhoneCallout tone="danger">{problem}</PhoneCallout> : null}
+      {summary && data ? (
+        <>
+          <PhoneKpiGrid
+            label="Usage totals"
+            items={[
+              {
+                label: "Tokens",
+                value: measured ? compactNumber(summary.total_tokens) : "—",
+                delta:
+                  data.token_change_percent !== null && measured
+                    ? signedPercent(data.token_change_percent)
+                    : undefined,
+                note: measured
+                  ? `in ${compactNumber(summary.input_tokens)} · out ${compactNumber(summary.output_tokens)}`
+                  : "no reported tokens",
+              },
+              {
+                label: "Activities",
+                value: number(summary.activities),
+                delta: previous?.activities
+                  ? signedPercent(
+                      ((summary.activities - previous.activities) /
+                        previous.activities) *
+                        100,
+                    )
+                  : undefined,
+                note: `${number(summary.users)} ${summary.users === 1 ? "user" : "users"}`,
+              },
+              {
+                label: "Token coverage",
+                value:
+                  summary.coverage_percent === null
+                    ? "—"
+                    : `${summary.coverage_percent}%`,
+                delta:
+                  summary.coverage_percent !== null &&
+                  previous?.coverage_percent != null
+                    ? signedPercent(
+                        summary.coverage_percent - previous.coverage_percent,
+                      )
+                    : undefined,
+                note: "of activities",
+              },
+              {
+                label: "Top action",
+                value: topAction?.name ?? "—",
+                note: topAction
+                  ? `${compactNumber(topAction.total_tokens)} tokens`
+                  : "no activity",
+              },
+            ]}
+          />
+          <PhoneCard title="Daily tokens" sub="Input and output">
+            <div className="flex items-center gap-3 text-[12px] leading-4 text-ink-secondary">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="size-2 rounded-[2px]"
+                  style={{ background: colors.input }}
+                />
+                Input
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="size-2 rounded-[2px]"
+                  style={{ background: colors.output }}
+                />
+                Output
+              </span>
+            </div>
+            <div
+              role="img"
+              aria-label="Daily reported input and output tokens"
+              className="flex flex-col gap-[3px]"
+            >
+              <div className="h-24 min-w-0">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                  <LineChart
+                    data={data.daily}
+                    margin={{ left: 0, right: 0, top: 0, bottom: 0 }}
+                  >
+                    <CartesianGrid
+                      vertical={false}
+                      stroke={colors.border}
+                      horizontalCoordinatesGenerator={() => [0.5, 32, 64, 95.5]}
+                    />
+                    <XAxis dataKey="date" hide />
+                    <YAxis hide domain={[0, (top: number) => top * 1.1]} />
+                    <Line
+                      dataKey="input_tokens"
+                      stroke={colors.input}
+                      strokeWidth={1.5}
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                    <Line
+                      dataKey="output_tokens"
+                      stroke={colors.output}
+                      strokeWidth={1.5}
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+              <div
+                aria-hidden="true"
+                className="flex justify-between text-[11px] leading-4 text-muted-foreground"
+              >
+                {ticks.map((index) => (
+                  <span key={index}>
+                    {dayLabel(data.daily[index]?.date ?? "")}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </PhoneCard>
+          {models.length ? (
+            <PhoneCard title="By model">
+              <ul className="flex flex-col gap-3">
+                {models.map((model) => (
+                  <li key={model.name} className="flex flex-col gap-1">
+                    <span className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate type-mono text-foreground">
+                        {model.name}
+                      </span>
+                      <span className="text-[14px] leading-5 font-medium text-foreground tabular-nums">
+                        {compactNumber(model.total_tokens)}
+                      </span>
+                    </span>
+                    <span className="h-1.5 overflow-hidden rounded-full bg-muted">
+                      <span
+                        className="block h-full rounded-full bg-chart-1"
+                        style={{
+                          width: `${(model.total_tokens / largest) * 100}%`,
+                        }}
+                      />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </PhoneCard>
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 export function MonitoringAI() {
+  useOwnPhoneHeader();
+  const compact = useIsMobile();
   const [filters, setFilters] = useState<UsageFilters>(initialFilters);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const user = useAuthStore((state) => state.auth.user);
@@ -731,27 +958,12 @@ export function MonitoringAI() {
   );
   return (
     <LakePage
+      headerClassName="max-sm:hidden"
+      bodyClassName="max-sm:gap-3 max-sm:pt-3!"
       title="AI Monitoring"
-      description="Token use by model, action and person across Studio, Astro and SQL AI functions."
+      description="Token use by model, action and person."
       actions={
-        <Button
-          variant="outline"
-          disabled={query.isFetching}
-          onClick={() => void query.refetch()}
-        >
-          <RefreshCw
-            aria-hidden="true"
-            className={cn(query.isFetching && "animate-spin")}
-          />
-          {query.isFetching ? "Refreshing" : "Refresh"}
-        </Button>
-      }
-    >
-      <div
-        className="@container/ai flex min-w-0 flex-col gap-4"
-        aria-busy={query.isFetching}
-      >
-        <Toolbar>
+        <>
           <Filter
             className="w-full sm:w-[140px]"
             label="Period"
@@ -764,126 +976,161 @@ export function MonitoringAI() {
               { value: "30", label: "Last 30 days" },
             ]}
           />
-          <Filter
-            className="w-[calc(50%-4px)] sm:w-[150px]"
-            label="Source"
-            value={filters.source}
-            onChange={(value) => setFilter("source", value)}
-            options={[
-              { value: "__all__", label: "All sources" },
-              ...Object.entries(sourceLabels).map(([value, label]) => ({
-                value,
-                label,
-              })),
-            ]}
-          />
-          <Filter
-            className="w-[calc(50%-4px)] sm:w-[160px]"
-            label="Model"
-            value={filters.model}
-            onChange={(value) => setFilter("model", value)}
-            options={[
-              { value: "__all__", label: "All models" },
-              ...Array.from(
-                new Set([
-                  ...(data?.filters.models ?? []),
-                  ...(filters.model ? [filters.model] : []),
-                ]),
-              ).map((value) => ({ value, label: value })),
-            ]}
-          />
-          <Filter
-            className="w-[calc(50%-4px)] sm:w-[140px]"
-            label="User"
-            value={filters.user_name}
-            onChange={(value) => setFilter("user_name", value)}
-            options={[
-              { value: "__all__", label: "All users" },
-              ...Array.from(
-                new Set([
-                  ...(data?.filters.users ?? []),
-                  ...(filters.user_name ? [filters.user_name] : []),
-                ]),
-              ).map((value) => ({ value, label: value })),
-            ]}
-          />
-          {filtered && (
+          {data && <UsageExportDialog data={data} />}
+        </>
+      }
+    >
+      {compact ? (
+        <PhoneAIUsage
+          data={restricted ? undefined : data}
+          role={user?.activeRole ?? ""}
+          problem={
+            restricted
+              ? "Switch to an administrator role to view usage across users."
+              : query.isError
+                ? "Could not load AI usage. Try again later."
+                : null
+          }
+        />
+      ) : (
+        <div
+          className="@container/ai flex min-w-0 flex-col gap-4"
+          aria-busy={query.isFetching}
+        >
+          {query.isPending && (
+            <SkeletonRows rows={6} label="Loading AI usage history" />
+          )}
+          {query.isError && (
+            <EmptyState
+              variant="error"
+              title={
+                restricted
+                  ? "Administrator access required"
+                  : "Could not load AI usage"
+              }
+              description={
+                restricted
+                  ? "Switch to an administrator role to view usage across users."
+                  : data
+                    ? "The last refresh failed. The dashboard below shows the previous snapshot."
+                    : "Usage history is temporarily unavailable. Retry to load the dashboard."
+              }
+              action={
+                !restricted && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void query.refetch()}
+                  >
+                    Retry
+                  </Button>
+                )
+              }
+            />
+          )}
+          {data && !restricted && (
+            <>
+              {data.total === 0 && (
+                <EmptyState
+                  title={
+                    data.partial
+                      ? "No activity in the available records"
+                      : "No AI activity in this selection"
+                  }
+                  description={
+                    filtered
+                      ? "Clear the filters or choose a longer period."
+                      : "Saved assistant turns and audited AI SQL will appear here as you use LakeSpace."
+                  }
+                />
+              )}
+              <AIUsageDashboard data={data} setFilter={setFilter} />
+            </>
+          )}
+          <Toolbar>
+            <Filter
+              className="w-[calc(50%-4px)] sm:w-[150px]"
+              label="Source"
+              value={filters.source}
+              onChange={(value) => setFilter("source", value)}
+              options={[
+                { value: "__all__", label: "All sources" },
+                ...Object.entries(sourceLabels).map(([value, label]) => ({
+                  value,
+                  label,
+                })),
+              ]}
+            />
+            <Filter
+              className="w-[calc(50%-4px)] sm:w-[160px]"
+              label="Model"
+              value={filters.model}
+              onChange={(value) => setFilter("model", value)}
+              options={[
+                { value: "__all__", label: "All models" },
+                ...Array.from(
+                  new Set([
+                    ...(data?.filters.models ?? []),
+                    ...(filters.model ? [filters.model] : []),
+                  ]),
+                ).map((value) => ({ value, label: value })),
+              ]}
+            />
+            <Filter
+              className="w-[calc(50%-4px)] sm:w-[140px]"
+              label="User"
+              value={filters.user_name}
+              onChange={(value) => setFilter("user_name", value)}
+              options={[
+                { value: "__all__", label: "All users" },
+                ...Array.from(
+                  new Set([
+                    ...(data?.filters.users ?? []),
+                    ...(filters.user_name ? [filters.user_name] : []),
+                  ]),
+                ).map((value) => ({ value, label: value })),
+              ]}
+            />
+            {filtered && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  setFilters({ ...initialFilters, days: filters.days })
+                }
+              >
+                Clear filters
+              </Button>
+            )}
+            <ToolbarSpacer />
+            <Button
+              variant="outline"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              <RefreshCw
+                aria-hidden="true"
+                className={cn(query.isFetching && "animate-spin")}
+              />
+              {query.isFetching ? "Refreshing" : "Refresh"}
+            </Button>
+
+            <p className="type-caption text-muted-foreground">
+              {data
+                ? `${dayLabel(data.start)} to ${dayLabel(data.end)} · UTC · Updated ${new Date(data.end).toISOString().slice(11, 19)}`
+                : "Dates and times use UTC"}
+            </p>
             <Button
               variant="ghost"
               size="sm"
-              onClick={() =>
-                setFilters({ ...initialFilters, days: filters.days })
-              }
+              aria-pressed={autoRefresh}
+              onClick={() => setAutoRefresh((value) => !value)}
             >
-              Clear filters
+              Auto-refresh: {autoRefresh ? "on (60s)" : "off"}
             </Button>
-          )}
-          <ToolbarSpacer />
-          <p className="type-caption text-muted-foreground">
-            {data
-              ? `${dayLabel(data.start)} to ${dayLabel(data.end)} · UTC · Updated ${new Date(data.end).toISOString().slice(11, 19)}`
-              : "Dates and times use UTC"}
-          </p>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-pressed={autoRefresh}
-            onClick={() => setAutoRefresh((value) => !value)}
-          >
-            Auto-refresh: {autoRefresh ? "on (60s)" : "off"}
-          </Button>
-        </Toolbar>
-        {query.isPending && (
-          <SkeletonRows rows={6} label="Loading AI usage history" />
-        )}
-        {query.isError && (
-          <EmptyState
-            variant="error"
-            title={
-              restricted
-                ? "Administrator access required"
-                : "Could not load AI usage"
-            }
-            description={
-              restricted
-                ? "Switch to an administrator role to view usage across users."
-                : data
-                  ? "The last refresh failed. The dashboard below shows the previous snapshot."
-                  : "Usage history is temporarily unavailable. Retry to load the dashboard."
-            }
-            action={
-              !restricted && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void query.refetch()}
-                >
-                  Retry
-                </Button>
-              )
-            }
-          />
-        )}
-        {data && !restricted && (
-          <>
-            {data.total === 0 && (
-              <EmptyState
-                title={
-                  data.partial
-                    ? "No activity in the available records"
-                    : "No AI activity in this selection"
-                }
-                description={
-                  filtered
-                    ? "Clear the filters or choose a longer period."
-                    : "Saved assistant turns and audited AI SQL will appear here as you use LakeSpace."
-                }
-              />
-            )}
-            <AIUsageDashboard data={data} setFilter={setFilter} />
-          </>
-        )}
-      </div>
+          </Toolbar>
+        </div>
+      )}
     </LakePage>
   );
 }

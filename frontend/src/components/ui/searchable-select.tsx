@@ -8,6 +8,7 @@ import {
 import { cn } from '@/lib/utils'
 
 export type SearchableSelectProps = {
+  optionLabels?: Record<string, string>
   options: string[]
   value: string
   onChange: (value: string) => void
@@ -22,6 +23,7 @@ export type SearchableSelectProps = {
 
 export function SearchableSelect({
   options,
+  optionLabels,
   value,
   onChange,
   label,
@@ -39,8 +41,8 @@ export function SearchableSelect({
   const filtered = useMemo(() => {
     if (!search) return options
     const q = search.toLowerCase()
-    return options.filter((o) => o.toLowerCase().includes(q))
-  }, [options, search])
+    return options.filter((o) => (optionLabels?.[o] ?? o).toLowerCase().includes(q))
+  }, [options, optionLabels, search])
 
   return (
     <Popover
@@ -64,7 +66,7 @@ export function SearchableSelect({
             <span className='text-muted-foreground'>{icon}</span>
           )}
           <span className='truncate'>
-            {value || emptyLabel || `All ${label}`}
+            {optionLabels?.[value] || value || emptyLabel || `All ${label}`}
           </span>
           <ChevronDown className='ml-auto size-3.5 shrink-0 text-muted-foreground' />
         </button>
@@ -131,7 +133,7 @@ export function SearchableSelect({
                   isActive ? 'bg-accent text-accent-foreground' : 'text-foreground',
                 )}
               >
-                <span className='truncate'>{option}</span>
+                <span className='truncate'>{optionLabels?.[option] ?? option}</span>
                 {isActive && (
                   <Check className='ml-auto size-3.5 shrink-0' />
                 )}

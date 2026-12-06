@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, GitCompare, MessageSquare, Plus, ShieldCheck, SquarePen, X } from "lucide-react";
+import { Check, GitCompare, MessageSquare, Plus, ShieldCheck, Sparkles, SquarePen, X } from "lucide-react";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -26,6 +27,7 @@ import type { AttachedQuery } from "./query-attach";
 import type { SentFile } from "./stream-client";
 import { useIsNarrowForAssistant } from "./use-assistant-panel";
 import { AstroMark } from "./astro-mark";
+import { surfaceDetailOf } from "./surface-detail";
 
 export type AssistantPanelProps = {
   open: boolean;
@@ -121,6 +123,7 @@ function AssistantBody({
 }: AssistantPanelProps & { onViewAllChats?: () => void }) {
   const hasTranscript = Boolean(children) || Boolean(messages?.length);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [composing, setComposing] = useState(false);
   const prependScrollRef = useRef<{ height: number; top: number } | null>(null);
   const lastMessage = messages?.[messages.length - 1];
   // Signature of the transcript's visible state, so auto-scroll follows both a
@@ -148,6 +151,32 @@ function AssistantBody({
   useEffect(() => {
     if (!loadingOlderMessages) prependScrollRef.current = null;
   }, [loadingOlderMessages]);
+  // A4: a card that grows after it lands (a code card's Run adds its rows)
+  // keeps the end in view while the reader is at the bottom.
+  useEffect(() => {
+    const viewport = scrollRef.current?.querySelector<HTMLElement>(
+      "[data-slot=scroll-area-viewport]",
+    );
+    const content = viewport?.firstElementChild;
+    if (!viewport || !content || typeof ResizeObserver === "undefined") return;
+    let pinned = true;
+    let lastHeight = content.getBoundingClientRect().height;
+    const onScroll = () => {
+      pinned = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 24;
+    };
+    const observer = new ResizeObserver(() => {
+      const height = content.getBoundingClientRect().height;
+      if (height > lastHeight && pinned && !prependScrollRef.current)
+        viewport.scrollTop = viewport.scrollHeight;
+      lastHeight = height;
+    });
+    viewport.addEventListener("scroll", onScroll, { passive: true });
+    observer.observe(content);
+    return () => {
+      viewport.removeEventListener("scroll", onScroll);
+      observer.disconnect();
+    };
+  }, [loadingThread]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -158,12 +187,12 @@ function AssistantBody({
         ref={scrollRef}
         // The viewport's content box fills the height, so the welcome can
         // pin Recent chats to the bottom (A1).
-        className="h-0 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!flex [&_[data-slot=scroll-area-viewport]>div]:min-h-full [&_[data-slot=scroll-area-viewport]>div]:flex-col"
+        className="h-0 min-h-0 flex-1 [container-type:size] [&_[data-slot=scroll-area-viewport]>div]:!flex [&_[data-slot=scroll-area-viewport]>div]:min-h-full [&_[data-slot=scroll-area-viewport]>div]:flex-col"
       >
         <div
           data-file-review={fileReview ? "" : undefined}
           className={cn(
-            "flex w-0 min-w-full flex-1 flex-col px-3.5 pt-3.5 pb-2",
+            "flex w-0 min-w-full flex-1 flex-col px-3.5 pt-3.5 pb-[3px] max-sm:px-4 max-sm:pt-3",
             fileReview &&
               "gap-3 [&_[data-slot=user-bubble]]:max-w-[200px] [&_[data-slot=user-bubble]]:rounded-(--radius-card) [&_[data-slot=user-bubble]]:bg-lake [&_[data-slot=user-bubble]]:px-2.5 [&_[data-slot=user-bubble]]:py-[7px] [&_[data-slot=user-bubble]]:text-[var(--text-inverse)]",
           )}
@@ -193,6 +222,9 @@ function AssistantBody({
                 activeContext={activeContext}
                 onExecutionEvent={onExecutionEvent}
                 onFixWithNeva={onFixWithNeva}
+                streaming={streaming}
+                onStop={onStop}
+                threadId={activeThreadId}
               />
             ) : (
               <AssistantEmptyState
@@ -204,12 +236,9 @@ function AssistantBody({
                 activeThreadId={activeThreadId}
                 recentThreads={recentThreads}
                 surfaceTitle={title ?? activeContext?.appContext?.surface.title}
-                surfaceDetail={
-                  [activeContext?.database, activeContext?.schema]
-                    .filter(Boolean)
-                    .join(" · ") || null
-                }
+                surfaceDetail={surfaceDetailOf(activeContext)}
                 suggestedActions={suggestedActions}
+                short={composing}
               />
             )))
           )}
@@ -219,6 +248,7 @@ function AssistantBody({
         </div>
       </ScrollArea>
       <AssistantComposer
+        onComposingChange={setComposing}
         compact={Boolean(fileReview)}
         onSendMessage={onSendMessage}
         streaming={streaming}
@@ -228,6 +258,8 @@ function AssistantBody({
         onSelectModel={onSelectModel}
         attachments={attachments}
         onRemoveAttachment={onRemoveAttachment}
+        astroThreadId={activeThreadId ?? null}
+        mentionScope={{ database: activeContext?.database, schema: activeContext?.schema }}
         placeholder={
           fileReview
             ? "Ask about this file"
@@ -297,7 +329,7 @@ function HeaderButton({
           variant="ghost"
           size="icon-sm"
           aria-label={label}
-          className={cn("[&_svg]:size-3.5", className)}
+          className={cn("[&_svg]:size-3.5 max-sm:size-11 max-sm:rounded-[10px] max-sm:text-ink-secondary max-sm:[&_svg]:!size-5", className)}
           {...props}
         />
       </TooltipTrigger>
@@ -321,6 +353,7 @@ function AssistantHeader({
   lookingAt,
   historyOpen,
   onHistoryOpenChange,
+  role,
 }: {
   onClose: () => void;
   onNewChat?: () => void;
@@ -331,7 +364,57 @@ function AssistantHeader({
   lookingAt?: string | null;
   historyOpen: boolean;
   onHistoryOpenChange: (open: boolean) => void;
+  role?: string | null;
 }) {
+  const phone = useIsMobile();
+  const actions = (
+    <>
+      {onOpenThread ? (
+        <ThreadHistory
+          activeThreadId={activeThreadId ?? null}
+          onOpenThread={onOpenThread}
+          onNewChat={onNewChat}
+          open={historyOpen}
+          onOpenChange={onHistoryOpenChange}
+          // The open conversation was deleted: start a fresh one.
+          onDeletedThread={(threadId) => {
+            if (threadId === activeThreadId) onNewChat?.();
+          }}
+          disabled={busy}
+        />
+      ) : null}
+      {onNewChat ? (
+        <HeaderButton label="New chat" onClick={onNewChat} disabled={busy}>
+          <SquarePen aria-hidden="true" className="size-3.5 max-sm:size-5" />
+        </HeaderButton>
+      ) : null}
+    </>
+  );
+  if (phone) {
+    // P8: on a phone Astro is its own screen. The header names Astro and what
+    // it is looking at, as which role; History and New chat sit at the end.
+    return (
+      <div data-slot="assistant-header" className="flex shrink-0 items-center gap-1 px-4 pt-3 pb-1">
+        <button
+          type="button"
+          aria-label="Close assistant"
+          onClick={onClose}
+          className="relative grid size-8 shrink-0 place-items-center rounded-[10px] bg-lake-subtle text-lake before:absolute before:-inset-1.5 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Sparkles aria-hidden="true" className="size-[18px]" />
+        </button>
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* The sheet is already named "Astro" for screen readers. */}
+          <p aria-hidden="true" className="type-title-page text-foreground">Astro</p>
+          <p className="truncate type-caption text-muted-foreground">
+            {lookingAt ? `Looking at ${lookingAt}` : title}
+            {role ? ` · ${role}` : ""}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">{actions}</div>
+      </div>
+    );
+  }
   return (
     <div
       data-slot="assistant-header"
@@ -369,25 +452,7 @@ function AssistantHeader({
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        {onOpenThread ? (
-          <ThreadHistory
-            activeThreadId={activeThreadId ?? null}
-            onOpenThread={onOpenThread}
-            onNewChat={onNewChat}
-            open={historyOpen}
-            onOpenChange={onHistoryOpenChange}
-            // The open conversation was deleted: start a fresh one.
-            onDeletedThread={(threadId) => {
-              if (threadId === activeThreadId) onNewChat?.();
-            }}
-            disabled={busy}
-          />
-        ) : null}
-        {onNewChat ? (
-          <HeaderButton label="New chat" onClick={onNewChat} disabled={busy}>
-            <SquarePen aria-hidden="true" />
-          </HeaderButton>
-        ) : null}
+        {actions}
         <HeaderButton label="Close assistant" onClick={onClose}>
           <X aria-hidden="true" />
         </HeaderButton>
@@ -471,6 +536,7 @@ export function AssistantPanel(props: AssistantPanelProps) {
       lookingAt={props.title ?? props.activeContext?.appContext?.surface.title}
       historyOpen={historyOpen}
       onHistoryOpenChange={setHistoryOpen}
+      role={props.activeContext?.role ?? props.activeRole}
     />
   );
 
@@ -481,7 +547,18 @@ export function AssistantPanel(props: AssistantPanelProps) {
           side="right"
           // The header has its own Close; the sheet's built-in one is hidden.
           // Compact (RULES §5b, P8): Astro is full screen; Medium: 360 px panel.
-          className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-[360px] max-sm:inset-0 max-sm:h-full max-sm:w-full max-sm:rounded-none max-sm:border-0"
+          // T4: on a tablet the 360 px card sits over the editor below the
+          // page header, 8 px from the edges, without dimming the page.
+          className="flex flex-col gap-0 overflow-hidden p-0 sm:top-20 sm:h-[calc(100%-88px)] sm:max-w-[360px] max-sm:inset-0 max-sm:h-full max-sm:w-full max-sm:rounded-none max-sm:border-0 max-sm:type-compact"
+          overlayClassName="sm:bg-transparent"
+          // Opening lands in the composer, not on the header's first control
+          // (which would raise the data-protection tooltip).
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            (event.currentTarget as HTMLElement | null)
+              ?.querySelector<HTMLTextAreaElement>('textarea[name="assistant-message"]')
+              ?.focus({ preventScroll: true });
+          }}
           showCloseButton={false}
         >
           <SheetTitle className="sr-only">Astro</SheetTitle>

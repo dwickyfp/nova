@@ -95,6 +95,8 @@ function Coverage({
     relative_threshold: defaults.relative_threshold ?? 0.1,
     cadence_minutes: defaults.cadence_minutes ?? 60,
     narrative: defaults.narrative ?? "model",
+    paper_name: defaults.paper_name ?? null,
+    event_dimension: defaults.event_dimension ?? null,
   });
   const set = (patch: Partial<NewsConfig>) =>
     setConfig((current) => ({ ...current, ...patch }));
@@ -108,9 +110,25 @@ function Coverage({
       className="mt-4 grid gap-4 md:grid-cols-2"
       onSubmit={(event) => {
         event.preventDefault();
-        onSave({ ...config, execution_role: config.execution_role.trim() });
+        onSave({
+          ...config,
+          execution_role: config.execution_role.trim(),
+          paper_name: config.paper_name?.trim() || null,
+        });
       }}
     >
+      <label className="space-y-1 text-sm md:col-span-2">
+        Paper name
+        <Input
+          value={config.paper_name ?? ""}
+          maxLength={80}
+          placeholder="News"
+          onChange={(event) => set({ paper_name: event.target.value })}
+        />
+        <span className="block text-xs text-muted-foreground">
+          The name on the masthead. Readers see News when it is empty.
+        </span>
+      </label>
       <div className="md:col-span-2">
         <Choices
           legend="Metrics to watch"
@@ -128,9 +146,36 @@ function Coverage({
           options={defaults.available.dimensions}
           chosen={config.slice_dimensions}
           limit={3}
-          onChange={(slice_dimensions) => set({ slice_dimensions })}
+          onChange={(slice_dimensions) =>
+            set({
+              slice_dimensions,
+              event_dimension: slice_dimensions.includes(config.event_dimension ?? "")
+                ? null
+                : config.event_dimension,
+            })
+          }
         />
       </div>
+      <label className="space-y-1 text-sm md:col-span-2">
+        Mark business events from
+        <select
+          className={select}
+          value={config.event_dimension ?? ""}
+          onChange={(event) => set({ event_dimension: event.target.value || null })}
+        >
+          <option value="">No event marks</option>
+          {defaults.available.dimensions
+            .filter((name) => !config.slice_dimensions.includes(name))
+            .map((name) => (
+              <option key={name} value={name}>
+                {humanize(name)}
+              </option>
+            ))}
+        </select>
+        <span className="block text-xs text-muted-foreground">
+          A day when the leading value changes within a breakdown value, such as a new courier in one city, is marked on that story's chart.
+        </span>
+      </label>
       <label className="space-y-1 text-sm">
         Record count metric
         <select

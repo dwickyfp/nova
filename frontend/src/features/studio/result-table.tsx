@@ -1,5 +1,7 @@
 import { memo, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Download, Search } from "lucide-react";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { statusTone } from "@/components/ui/status-tone";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -24,6 +26,14 @@ import { columnLabel, formatResultValue } from "./result-format";
  * the CSV keep the values the engine returned.
  */
 
+/** How a result's own status words read as a badge (L5: Above, Watch, Normal); other words use the shared lifecycle tones. */
+const RESULT_TONES: Record<string, "success" | "warning" | "danger"> = {
+  normal: "success", "on track": "success", within: "success", good: "success",
+  watch: "warning", "at risk": "warning", near: "warning", warning: "warning",
+  above: "danger", "over limit": "danger", breach: "danger", critical: "danger", late: "danger",
+};
+const resultTone = (value: string) => RESULT_TONES[value.trim().toLowerCase()] ?? statusTone(value);
+
 const ENGINE_CAP_NOTE =
   "Capped at the engine's row limit for this query. Run the SQL above to see the full result.";
 
@@ -34,6 +44,8 @@ export const ResultTable = memo(function ResultTable({
   emptyText = "The query returned no rows.",
   heading = true,
   filterable = true,
+  badges = false,
+  titleBar = true,
 }: {
   block: TableBlock;
   /** A header action, such as Add to Dataviz when the server allows it. */
@@ -45,6 +57,10 @@ export const ResultTable = memo(function ResultTable({
   heading?: boolean;
   /** False where the page filters the rows itself. */
   filterable?: boolean;
+  /** Draw a column named Status as status badges (an interactive answer's table). */
+  badges?: boolean;
+  /** False inside a chat answer's page (L5): no title, download or filter bar; the title stays the table's name. */
+  titleBar?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{
@@ -123,7 +139,7 @@ export const ResultTable = memo(function ResultTable({
 
   return (
     <div className="nova-chat-item overflow-hidden rounded-xl border bg-card">
-      <div className="flex min-h-10 flex-wrap items-center gap-2 border-b px-3 py-1.5">
+      <div className={cn("flex min-h-10 flex-wrap items-center gap-2 border-b px-3 py-1.5", !titleBar && "hidden")}>
         {heading ? (
           <h3 className="min-w-0 flex-1 truncate type-body-medium">{title}</h3>
         ) : (
@@ -165,7 +181,7 @@ export const ResultTable = memo(function ResultTable({
       </div>
 
       <div className="max-h-96 overflow-auto">
-        <table className="w-full border-separate border-spacing-0 type-body">
+        <table className="w-full border-separate border-spacing-0 type-body" aria-label={titleBar ? undefined : title}>
           <thead className="sticky top-0 z-10 bg-card">
             <tr>
               {block.columns.map((column, i) => (
@@ -227,6 +243,8 @@ export const ResultTable = memo(function ResultTable({
                   >
                     {cell === null ? (
                       <span className="text-muted-foreground">null</span>
+                    ) : badges && typeof cell === "string" && cell.length <= 24 && /^status$/i.test(block.columns[cellIndex].trim()) ? (
+                      <StatusBadge tone={resultTone(cell)}>{cell}</StatusBadge>
                     ) : (
                       formatResultValue(cell, block.columns[cellIndex])
                     )}

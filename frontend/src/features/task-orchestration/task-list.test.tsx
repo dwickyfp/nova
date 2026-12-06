@@ -43,6 +43,8 @@ let runStatus = 202;
 const runRequests: string[] = [];
 let errorNodes: Partial<NodeRunResponse>[] = [];
 let detailStatus = 200;
+let dropStatus = 200;
+const dropRequests: string[] = [];
 
 function mockApi() {
   return vi
@@ -69,6 +71,20 @@ function mockApi() {
           },
         );
       }
+      if (init?.method === "POST" && url.endsWith("/drop")) {
+        dropRequests.push(url);
+        return new Response(
+          JSON.stringify(
+            dropStatus === 200
+              ? { graph_id: "db1.default.g1", dropped: ["nightly_load"] }
+              : { detail: "Could not drop nightly_load: Access denied" },
+          ),
+          {
+            status: dropStatus,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
       if (init?.method === "POST") {
         runRequests.push(url);
         return new Response(
@@ -81,6 +97,30 @@ function mockApi() {
             status: runStatus,
             headers: { "Content-Type": "application/json" },
           },
+        );
+      }
+      if (/\/nodes\/[^/]+\/sql/.test(url)) {
+        return new Response(
+          JSON.stringify({
+            task_id: "t1",
+            name: "nightly_load",
+            sql: "INSERT INTO t SELECT 1",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (/\/task-orchestration\/graphs\/[^/?]+$/.test(url)) {
+        return new Response(
+          JSON.stringify({
+            graph_id: "db1.default.g1",
+            nodes: [
+              { name: "nightly_load", task_id: "t1", is_finalizer: false },
+              { name: "notify", task_id: "t2", is_finalizer: true },
+            ],
+            edges: [],
+            node_count: 2,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       if (url.includes("/task-orchestration/graphs")) {
@@ -170,8 +210,9 @@ describe("TaskList", () => {
         },
       ];
       const screen = await renderList();
-      const menu = await openActions(screen);
-      await userEvent.click(menu.getByRole("menuitem", { name: "View error" }));
+      await userEvent.click(
+        screen.getByRole("button", { name: "View error for nightly_load" }),
+      );
       const dialog = page.getByRole("dialog", { name: "Run error" });
       await expect.element(dialog.getByText(/Table not found/)).toBeVisible();
       expect(navigate).not.toHaveBeenCalled();
@@ -204,8 +245,9 @@ describe("TaskList", () => {
       }),
     ];
     const screen = await renderList();
-    const menu = await openActions(screen);
-    await userEvent.click(menu.getByRole("menuitem", { name: "View error" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "View error for nightly_load" }),
+    );
     await expect
       .element(page.getByText("Could not load the error"))
       .toBeVisible();
@@ -264,11 +306,13 @@ describe("TaskList", () => {
     await expect
       .element(screen.getByRole("columnheader", { name: "Last run" }))
       .toBeInTheDocument();
+    // The badge reads the state; its tooltip gives the start time (frame 08).
     await expect
-      .element(
-        screen.getByText(formatTimestamp(graphs[0].last_run!.started_at)),
-      )
-      .toBeInTheDocument();
+      .element(screen.getByText("Succeeded"))
+      .toHaveAttribute(
+        "title",
+        formatTimestamp(graphs[0].last_run!.started_at),
+      );
   });
 
   it.each(["click", "Enter", "Space"])(
@@ -324,26 +368,103 @@ describe("TaskList", () => {
     await userEvent.keyboard("{Escape}");
     runStatus = 202;
   });
-  it("shows the run tallies for a task", async () => {
-    graphs = [graph()];
+  it("reads the schedule, success, average time and next run (frame 08)", async () => {
+    graphs = [
+      graph({
+        run_counts: { total: 7, success: 5, failed: 2, avg_duration_ms: 63000 },
+        next_run_at: "2099-01-01T02:00:00Z",
+      }),
+    ];
     const screen = await renderList();
 
     await expect.element(screen.getByText("nightly_load")).toBeInTheDocument();
     await expect
-      .element(screen.getByText("Cron · 0 2 * * *"))
-      .toBeInTheDocument();
+      .element(screen.getByRole("cell", { name: "Daily 02:00" }))
+      .toHaveAttribute("title", "Cron · 0 2 * * *");
     await expect.element(screen.getByText("db1.default")).toBeInTheDocument();
-    // The three tallies: total 7, success 5, failed 2, read off the cells so a
-    // digit inside the schedule expression cannot satisfy the assertion.
+    // 5 of 7 finished runs succeeded; cancelled runs count in neither.
     await expect
-      .element(screen.getByRole("cell", { name: "7", exact: true }))
+      .element(screen.getByRole("cell", { name: "71.4%", exact: true }))
       .toBeInTheDocument();
     await expect
-      .element(screen.getByRole("cell", { name: "5", exact: true }))
+      .element(screen.getByRole("cell", { name: "1m 03s", exact: true }))
       .toBeInTheDocument();
     await expect
-      .element(screen.getByRole("cell", { name: "2", exact: true }))
+      .element(screen.getByRole("cell", { name: "Jan 1, 09:00" }))
       .toBeInTheDocument();
+  });
+
+  it("sums the figures from the run windows with their change", async () => {
+    graphs = [
+      graph({
+        run_counts: {
+          total: 9,
+          success: 8,
+          failed: 1,
+          runs_day: 104,
+          runs_prev_day: 100,
+          failed_day: 2,
+          failed_prev_day: 1,
+          success_30d: 98,
+          finished_30d: 100,
+          success_prev_30d: 97,
+          finished_prev_30d: 100,
+        },
+      }),
+      graph({
+        graph_id: "db1.default.g2",
+        root_task: "other",
+        run_counts: { total: 0, success: 0, failed: 0 },
+      }),
+    ];
+    const screen = await renderList();
+    const runs = screen.getByRole("region", { name: "Runs today" });
+    await expect.element(runs.getByText("104")).toBeVisible();
+    await expect.element(runs.getByText("+4.0%")).toBeVisible();
+    const rate = screen.getByRole("region", { name: "Success rate" });
+    await expect.element(rate.getByText("98.0%")).toBeVisible();
+    await expect.element(rate.getByText("+1.0%")).toBeVisible();
+    const failed = screen.getByRole("region", { name: "Failed" });
+    await expect.element(failed.getByText("+1")).toBeVisible();
+  });
+
+  it("deletes a task after confirmation and reports a refusal", async () => {
+    graphs = [graph()];
+    dropRequests.length = 0;
+    dropStatus = 403;
+    vi.mocked(toast.error).mockClear();
+    const screen = await renderList();
+    const menu = await openActions(screen);
+    await userEvent.click(menu.getByRole("menuitem", { name: "Delete task…" }));
+    const confirm = page.getByRole("alertdialog", {
+      name: "Delete nightly_load?",
+    });
+    await expect.element(confirm).toBeVisible();
+    expect(dropRequests).toEqual([]);
+    await userEvent.click(confirm.getByRole("button", { name: "Delete task" }));
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Could not drop nightly_load: Access denied",
+      ),
+    );
+    expect(dropRequests).toEqual([
+      expect.stringContaining("/task-orchestration/graphs/db1.default.g1/drop"),
+    ]);
+    dropStatus = 200;
+  });
+
+  it("duplicates a task into New task with its steps' SQL", async () => {
+    graphs = [graph()];
+    const screen = await renderList();
+    const menu = await openActions(screen);
+    await userEvent.click(menu.getByRole("menuitem", { name: "Duplicate" }));
+    await expect
+      .element(page.getByRole("dialog", { name: /New task/ }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("textbox", { name: "Task name" }))
+      .toHaveValue("nightly_load_copy");
+    await userEvent.keyboard("{Escape}");
   });
 
   it("navigates to the detail page when a row is clicked", async () => {

@@ -47,6 +47,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  cancelMigrationJob,
   createSource,
   dryRun,
   enqueueMigration,
@@ -80,6 +81,7 @@ const FINISHED_STATUSES = new Set([
   "partial",
   "failed",
   "interrupted",
+  "cancelled",
 ]);
 const LAST_JOB_ID_KEY = "nova.migration.lastJobId";
 const MAX_DATABASES = 50;
@@ -161,10 +163,11 @@ export function MigrationPage() {
 
   const [job, setJob] = useState<VisibleJob | null>(null);
   const [step, setStep] = useState(0);
+  const [cancelling, setCancelling] = useState(false);
   const [jobError, setJobError] = useState("");
   const [savedJobId, setSavedJobId] = useState(() => {
     try {
-      return window.sessionStorage.getItem(LAST_JOB_ID_KEY) ?? "";
+      return new URLSearchParams(window.location.search).get("job") || window.sessionStorage.getItem(LAST_JOB_ID_KEY) || "";
     } catch {
       return "";
     }
@@ -520,6 +523,19 @@ export function MigrationPage() {
       setJobError("");
     } catch (error) {
       setJobError(errorMessage(error, "Could not refresh job status."));
+    }
+  };
+
+  const requestCancellation = async () => {
+    if (!jobId || cancelling) return;
+    setCancelling(true);
+    try {
+      setJob(await cancelMigrationJob(jobId));
+      setJobError("");
+    } catch (error) {
+      setJobError(errorMessage(error, "Could not cancel this migration."));
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -1091,6 +1107,17 @@ export function MigrationPage() {
                     disabled={busy}
                   />
                 </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <Label htmlFor="migration-source-writable" className="type-body text-foreground">
+                      Keep the source writable during the copy
+                    </Label>
+                    <span id="source-writes-note" className="type-caption text-muted-foreground">
+                      Other writers stay active. Rows written during the copy may be missed. Verification reports differences it finds.
+                    </span>
+                  </div>
+                  <Switch id="migration-source-writable" checked disabled aria-describedby="source-writes-note" />
+                </div>
               </LakeCard>
               {reviews.length === selectedDatabases.length && reviews.length > 0 && (
                 <LakeCard title="Confirm">
@@ -1172,6 +1199,12 @@ export function MigrationPage() {
                       ) : null}
                     </p>
                   </div>
+                  {activeJob && (
+                    <Button variant="outline" size="sm" onClick={() => void requestCancellation()}
+                      disabled={cancelling || ("cancel_requested" in job && job.cancel_requested)}>
+                      {"cancel_requested" in job && job.cancel_requested ? "Cancellation requested" : "Cancel migration"}
+                    </Button>
+                  )}
                   <Button variant="outline" size="sm" onClick={() => void refreshJob()}>
                     <RefreshCw />
                     Refresh job status
@@ -1198,8 +1231,12 @@ export function MigrationPage() {
                   {totalSteps ? ` · ${totalSteps} steps run` : ""}
                 </p>
               </div>
+              {jobError && <Callout tone="danger">{jobError}</Callout>}
+              {"cancel_requested" in job && job.cancel_requested && activeJob && (
+                <Callout tone="info">The current database will finish and verify. Remaining databases will be skipped.</Callout>
+              )}
               {"results" in job &&
-                (job.error_code ||
+                ((job.error_code && job.error_code !== "cancelled") ||
                   ((job.status === "failed" || job.status === "interrupted") &&
                     job.results.length === 0)) && (
                   <Callout tone="danger">{jobFailureMessage(job.error_code)}</Callout>
@@ -1228,8 +1265,8 @@ export function MigrationPage() {
                           <TableCell className="ps-2.5 type-mono text-foreground">{database}</TableCell>
                           <TableCell>
                             {result ? (
-                              <StatusBadge tone={result.status === "failed" ? "danger" : "success"}>
-                                {result.status === "failed" ? "Failed" : "Done"}
+                              <StatusBadge tone={result.status === "skipped" ? "neutral" : result.status === "failed" ? "danger" : "success"}>
+                                {result.status === "skipped" ? "Skipped" : result.status === "failed" ? "Failed" : "Done"}
                               </StatusBadge>
                             ) : (
                               <StatusBadge tone={stopped ? "neutral" : "info"}>

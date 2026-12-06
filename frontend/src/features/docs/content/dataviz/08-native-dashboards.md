@@ -45,6 +45,12 @@ On a phone, the header keeps **Share** and puts the other actions, such as
 **Filters**, **Refresh data**, **Comments**, **Selection and bookmarks** and
 **Add to favorites**, in the **…** menu. The pages are tabs above the filters.
 
+On a tablet, an open dashboard has no header row of its own. The bar at the
+top of the screen names it and holds **Filters**, the favourite star,
+**Share** and **More actions**. **More actions** has **Edit**, **Ask Astro**,
+**Back to dashboards** and the other reading actions. Filters open in a pane
+beside the dashboard. While you edit, the dashboard header comes back.
+
 1. Click **New dashboard**.
 2. Type a **Name**, choose a **Workspace**, and click **Create dashboard**.
    Personal dashboards stay private; dashboards in a shared workspace can be
@@ -379,7 +385,8 @@ grows downwards; it scrolls as before.
 - The page names sit under the canvas. Click **Add page** after the last page
   name to add a page. To the right, **Zoom out**, **Zoom in** and the
   percentage change how large the page is drawn, and **Fit the page** returns
-  to the size that fits your window. Zoom only changes your view. A page holds up to 150
+  to the size that fits your window. While you edit, the page opens at 100%
+  and you scroll to see the rest; when you view it, it fits your window. Zoom only changes your view. A page holds up to 150
   items; when it is full, the add buttons are turned off and a note says
   so. Add another page for more.
 - Click **Done** to return to the view.
@@ -663,7 +670,11 @@ selections in other charts. Each value appears as its own **Selected:** chip.
 When a chart has a legend, for example bars split by channel or a pie, clicking
 a legend entry selects that group in the same way.
 
-On a phone, **Filters** in the **…** menu opens a sheet from the bottom. Each
+On a phone, the filters show as one row of buttons under the page tabs:
+**Filters** with the number of filters on the page, then each filter's value. The row
+scrolls sideways. Tap any of them, or **Filters** in the **…** menu, to open a
+sheet from the bottom. A value you selected on a chart keeps its own button
+with an **×** to clear it. Each
 filter is a row with its current value, such as **All Java** or **Last 30
 days**; tap a row to change it, and tap the back arrow to return to the list.
 Nothing changes on the page until you tap **Show results**. **Reset** returns
@@ -795,7 +806,9 @@ bookmarks yet, **Button** opens the bookmarks pane so you can save one first.
    number. Viewers now see this version, including the chart and dataset
    versions it uses. The change list is kept with the version. The badge shows
    **Published** until you change the draft; **Publish** reappears once there
-   is something new to publish.
+   is something new to publish. **Notify people with access** and **Preview as
+   role** are shown but not available yet: publishing doesn't send a note, and
+   you can't view the dashboard as another role from this dialog.
 2. Click **Share** to decide which roles can open the dashboard. Dashboards
    are shared with roles, not with individual people. Type a role name in
    **Add roles** (press Enter to add several), pick the access next to it and
@@ -816,8 +829,15 @@ bookmarks yet, **Button** opens the bookmarks pane so you can save one first.
    **Share with roles…** on the workspace in **Workspaces**.
 3. Click **Version history** (the clock icon) to see every saved version, who
    saved it and when. **Current draft** marks the version you are editing and
-   **Published** each version viewers were shown, with its list of changes.
-   Choose **All** or **Published** to filter the list. Select a published
+   lists the first changes it has not published yet. Every other saved version
+   is named by what it changed, such as "Overview: new chart “Orders”", with
+   "And 2 more changes" when it changed more. **Published** marks each
+   version viewers were shown, with its list of changes. The panel opens beside
+   the dashboard without dimming it.
+   Choose **All**, **Published** or **By Astro** to filter the list. **By
+   Astro** shows the versions that saved a change Astro made for you; each
+   one says "Drafted by Astro, saved by" and your name, because Astro saves
+   as you. Select a published
    version and click **Restore this version** to copy it into your draft;
    viewers keep seeing the current published version until you publish again.
 
@@ -909,6 +929,15 @@ you can do with that chart:
 - **Export data** downloads the chart (see below).
 - In **Edit**: **Edit chart**, **Duplicate**, **Bring to front**,
   **Link to a dashboard…** and **Remove**.
+
+Beside **⋯**, while you read the dashboard:
+
+- The funnel lists **Filters on this visual**: each dashboard filter on the
+  chart's data with its current value, and any value you selected in another
+  chart.
+- The expand button opens the chart in focus mode, over the whole canvas.
+  Press Esc, click outside it or click the button again to return to the
+  report. Focus mode isn't available in **Edit** or on a phone.
 
 ## Download charts and data
 
@@ -1042,3 +1071,5 @@ an administrator, can remove a schedule.
 - "The chart is still updating" means a download was asked for while a chart
   was loading new results for more than 10 seconds. Download it again once it
   has finished.
+
+Opening a published dashboard records a view in Audit. The user’s recent activity can show the dashboard title when the activity viewer has access to it.

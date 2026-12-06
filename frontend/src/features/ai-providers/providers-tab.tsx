@@ -1,3 +1,4 @@
+import { StageEmbeddingRoles } from './stage-embedding-roles'
 import {
   type Ref,
   useCallback,
@@ -8,6 +9,7 @@ import {
 } from 'react'
 import {
   CheckCircle2,
+  ChevronLeft,
   Cpu,
   KeyRound,
   Loader2,
@@ -21,6 +23,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { DialogTitleRow } from '@/features/monitoring/components/lake-overlays'
+import { useQuery } from '@tanstack/react-query'
+import { ProviderDrawer } from './provider-drawer'
 import { Badge } from '@/components/ui/badge'
 import { StatusBadge } from '@/components/ui/status-badge'
 import {
@@ -60,7 +64,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
+import { DialogSteps } from '@/features/intelligence/new-semantic-view-dialog'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -88,6 +94,8 @@ type AIProvider = {
   api_key_masked: string | null
   default_params: Record<string, unknown> | null
   is_active: boolean
+  agents_enabled?: boolean
+  sql_functions_enabled?: boolean
   created_at: string | null
   created_by: string | null
 }
@@ -123,6 +131,23 @@ const PROVIDER_TYPES: { value: ProviderType; label: string }[] = [
   { value: 'openai_compatible', label: 'OpenAI compatible' },
 ]
 
+/** What each provider type is, and where it answers unless told otherwise. */
+const PROVIDER_INFO: Record<ProviderType, { caption: string; endpoint: string }> = {
+  anthropic: {
+    caption: 'Claude models through the Anthropic API',
+    endpoint: 'https://api.anthropic.com/v1',
+  },
+  openai: {
+    caption: 'GPT models through the OpenAI API',
+    endpoint: 'https://api.openai.com/v1',
+  },
+  openai_compatible: {
+    caption: 'Any server that speaks the OpenAI API, such as vLLM or Ollama',
+    endpoint: '',
+  },
+}
+const WIZARD_STEPS = ['Provider', 'Connection', 'Models'] as const
+
 const MODEL_TYPES: { value: ModelType; label: string }[] = [
   { value: 'llm', label: 'LLM' },
   { value: 'embedding', label: 'Embedding' },
@@ -130,8 +155,8 @@ const MODEL_TYPES: { value: ModelType; label: string }[] = [
 
 const emptyProviderForm = {
   name: '',
-  type: 'openai' as ProviderType,
-  endpoint: '',
+  type: 'anthropic' as ProviderType,
+  endpoint: PROVIDER_INFO.anthropic.endpoint,
   api_key: '',
   default_params: '',
 }
@@ -154,8 +179,11 @@ export type ProvidersTabHandle = { openCreate: () => void }
 
 export function ProvidersTab({
   handle,
+  onCount,
 }: {
   handle?: Ref<ProvidersTabHandle>
+  /** Reports how many providers exist, for the page's tab count. */
+  onCount?: (count: number) => void
 } = {}) {
   const [providers, setProviders] = useState<ProviderWithModels[]>([])
   const [loading, setLoading] = useState(true)
@@ -164,6 +192,12 @@ export function ProvidersTab({
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [expandedProvider, setExpandedProvider] = useState<string | null>(null)
+  const [drawerProviderId, setDrawerProviderId] = useState<string | null>(null)
+  const defaultModel = useQuery({
+    queryKey: ['ai-default-model'],
+    queryFn: () => api.get<{ model_id: string | null }>('/ai/default-model'),
+    retry: false,
+  })
 
   // Dialog state
   const [providerDialogOpen, setProviderDialogOpen] = useState(false)
@@ -198,8 +232,14 @@ export function ProvidersTab({
   const [modelForm, setModelForm] = useState({ ...emptyModelForm })
   const [submitting, setSubmitting] = useState(false)
 
+  // Add provider wizard: 0 Provider, 1 Connection, 2 Models.
+  const [providerStep, setProviderStep] = useState(0)
+  const [customEndpoint, setCustomEndpoint] = useState(false)
+  const [pickedModels, setPickedModels] = useState<Set<string>>(new Set())
+
   // Test connection state
   const [testing, setTesting] = useState(false)
+  const [testMs, setTestMs] = useState<number | null>(null)
   const [testResult, setTestResult] = useState<{
     success: boolean
     message: string
@@ -276,6 +316,9 @@ export function ProvidersTab({
   const openCreateProviderDialog = () => {
     setProviderForm({ ...emptyProviderForm })
     setTestResult(null)
+    setProviderStep(0)
+    setCustomEndpoint(false)
+    setPickedModels(new Set())
     setProviderEditMode('create')
     setEditingProviderId(null)
     setReplacingKey(false)
@@ -323,8 +366,28 @@ export function ProvidersTab({
         await api.put(`/ai/providers/${editingProviderId}`, body)
         toast.success(`Provider '${providerForm.name}' updated`)
       } else {
-        await api.post('/ai/providers', body)
-        toast.success(`Provider '${providerForm.name}' created`)
+        const created = await api.post<{ id: string }>('/ai/providers', body)
+        // Models picked from the connection test are registered as LLMs;
+        // their type and limits can be changed on the provider afterwards.
+        const failed: string[] = []
+        for (const name of pickedModels) {
+          try {
+            await api.post(`/ai/providers/${created.id}/models`, {
+              provider_id: created.id,
+              name,
+              type: 'llm',
+            })
+          } catch {
+            failed.push(name)
+          }
+        }
+        if (failed.length > 0) {
+          toast.error(
+            `Provider '${providerForm.name}' created, but ${failed.join(', ')} could not be added`
+          )
+        } else {
+          toast.success(`Provider '${providerForm.name}' created`)
+        }
       }
 
       setProviderDialogOpen(false)
@@ -438,6 +501,8 @@ export function ProvidersTab({
     }
     setTesting(true)
     setTestResult(null)
+    setTestMs(null)
+    const started = performance.now()
     try {
       const result = await api.post<{
         success: boolean
@@ -449,6 +514,8 @@ export function ProvidersTab({
         api_key: providerForm.api_key.trim() || null,
       })
       setTestResult(result)
+      setTestMs(Math.round(performance.now() - started))
+      if (result.success) setPickedModels(new Set(result.models))
       if (result.success) {
         toast.success(result.message)
       } else {
@@ -491,11 +558,387 @@ export function ProvidersTab({
   const typeOptions = useMemo(() => PROVIDER_TYPES.map((t) => t.label), [])
 
   useImperativeHandle(handle, () => ({ openCreate: openCreateProviderDialog }))
+  useEffect(() => {
+    if (!loading) onCount?.(providers.length)
+  }, [loading, providers.length, onCount])
 
   const selectedProvider =
     filtered.find((provider) => provider.id === expandedProvider) ??
     paginated[0] ??
     null
+  const defaultProviderId =
+    providers.find((provider) =>
+      provider.models.some((model) => model.id === defaultModel.data?.model_id)
+    )?.id ?? null
+  const drawerSource = providers.find((provider) => provider.id === drawerProviderId)
+  const drawerProvider = drawerSource
+    ? {
+        ...drawerSource,
+        typeLabel:
+          PROVIDER_TYPES.find((item) => item.value === drawerSource.type)?.label ?? drawerSource.type,
+      }
+    : null
+
+  const testBlock = (
+            <div className='flex flex-col gap-2'>
+              <div className='flex flex-wrap items-center gap-2.5'>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  onClick={handleTestConnection}
+                  disabled={testing || !providerForm.endpoint.trim()}
+                >
+                  {testing ? <Loader2 className='animate-spin' /> : <Plug />}
+                  {testing ? 'Testing…' : 'Test connection'}
+                </Button>
+                {testResult ? (
+                  <span
+                    role='status'
+                    className={cn(
+                      'flex min-w-0 items-center gap-1.5 type-caption',
+                      testResult.success ? 'text-ink-secondary' : 'text-status-danger'
+                    )}
+                  >
+                    {testResult.success ? (
+                      <CheckCircle2 aria-hidden='true' className='size-3.5 shrink-0 text-status-success' />
+                    ) : (
+                      <XCircle aria-hidden='true' className='size-3.5 shrink-0' />
+                    )}
+                    <span className='min-w-0'>
+                      {testResult.success
+                        ? `Connected${testMs === null ? '' : ` in ${testMs} ms`} · ${testResult.models.length} ${testResult.models.length === 1 ? 'model' : 'models'} available`
+                        : testResult.message}
+                    </span>
+                  </span>
+                ) : null}
+              </div>
+              {providerEditMode === 'edit' && testResult?.success && testResult.models.length > 0 ? (
+                <div className='flex flex-wrap gap-1'>
+                  {testResult.models.slice(0, 15).map((m) => (
+                    <Badge key={m} variant='secondary' className='type-mono'>
+                      {m}
+                    </Badge>
+                  ))}
+                  {testResult.models.length > 15 && (
+                    <span className='type-caption text-muted-foreground'>
+                      +{testResult.models.length - 15} more
+                    </span>
+                  )}
+                </div>
+              ) : null}
+            </div>
+  )
+
+  const typeLabel = (type: ProviderType) =>
+    PROVIDER_TYPES.find((item) => item.value === type)?.label ?? type
+  const chooseType = (type: ProviderType) => {
+    setTestResult(null)
+    setPickedModels(new Set())
+    const custom = !PROVIDER_INFO[type].endpoint
+    setCustomEndpoint(custom)
+    setProviderForm((f) => ({
+      ...f,
+      type,
+      endpoint: custom ? '' : PROVIDER_INFO[type].endpoint,
+    }))
+  }
+  const connectionReady =
+    providerForm.name.trim() !== '' && providerForm.endpoint.trim() !== ''
+
+  const wizardFields = (
+    <div className='flex flex-col gap-3.5'>
+      <DialogSteps step={providerStep} labels={WIZARD_STEPS} className='-mt-2 flex-wrap gap-y-1' />
+      {providerStep === 0 ? (
+        <div role='radiogroup' aria-label='Provider' className='flex flex-col gap-2'>
+          {PROVIDER_TYPES.map((t) => {
+            const checked = providerForm.type === t.value
+            return (
+              <button
+                key={t.value}
+                type='button'
+                role='radio'
+                aria-checked={checked}
+                onClick={() => chooseType(t.value)}
+                className={cn(
+                  'flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  checked ? 'border-lake bg-lake-subtle' : 'border-border hover:bg-subtle'
+                )}
+              >
+                <IconTile icon={Cpu} tone={checked ? 'lake' : 'slate'} size={24} />
+                <span className='flex min-w-0 flex-1 flex-col'>
+                  <span className='type-body-medium text-foreground'>{t.label}</span>
+                  <span className='type-caption text-muted-foreground'>{PROVIDER_INFO[t.value].caption}</span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+      {providerStep === 1 ? (
+        <>
+          <div className='flex items-center gap-2.5 rounded-lg border border-divider bg-subtle px-3 py-2.5'>
+            <IconTile icon={Cpu} tone='lake' size={24} />
+            <div className='flex min-w-0 flex-1 flex-col'>
+              <span className='type-body-medium text-foreground'>{typeLabel(providerForm.type)}</span>
+              <span className='type-caption text-muted-foreground'>{PROVIDER_INFO[providerForm.type].caption}</span>
+            </div>
+            <Button variant='ghost' size='sm' onClick={() => setProviderStep(0)}>
+              Change
+            </Button>
+          </div>
+          <div className='flex flex-col gap-1.5'>
+            <Label htmlFor='provider-name'>Name</Label>
+            <Input
+              id='provider-name'
+              placeholder='e.g. anthropic_main'
+              value={providerForm.name}
+              onChange={(e) => setProviderForm((f) => ({ ...f, name: e.target.value }))}
+            />
+          </div>
+          <div className='flex flex-col gap-1.5'>
+            <Label htmlFor='provider-apikey'>API key</Label>
+            <div className='relative'>
+              <Input
+                id='provider-apikey'
+                type='password'
+                autoComplete='off'
+                placeholder={providerForm.type === 'openai_compatible' ? 'Optional' : 'sk-...'}
+                className='pe-8 type-mono'
+                value={providerForm.api_key}
+                onChange={(e) => {
+                  setTestResult(null)
+                  setProviderForm((f) => ({ ...f, api_key: e.target.value }))
+                }}
+              />
+              <Lock
+                aria-hidden='true'
+                className='pointer-events-none absolute end-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground'
+              />
+            </div>
+            <p className='type-caption text-muted-foreground'>
+              Stored encrypted when you save. Nobody can read it back, including you.
+            </p>
+          </div>
+          <div className='flex flex-col gap-1.5'>
+            <Label htmlFor='provider-endpoint-choice'>Endpoint</Label>
+            {PROVIDER_INFO[providerForm.type].endpoint ? (
+              <Select
+                value={customEndpoint ? 'custom' : 'default'}
+                onValueChange={(v) => {
+                  setTestResult(null)
+                  const custom = v === 'custom'
+                  setCustomEndpoint(custom)
+                  setProviderForm((f) => ({
+                    ...f,
+                    endpoint: custom ? '' : PROVIDER_INFO[f.type].endpoint,
+                  }))
+                }}
+              >
+                <SelectTrigger id='provider-endpoint-choice' className='w-full'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value='default'>{typeLabel(providerForm.type)} default</SelectItem>
+                  <SelectItem value='custom'>Custom endpoint</SelectItem>
+                </SelectContent>
+              </Select>
+            ) : null}
+            {customEndpoint ? (
+              <Input
+                id={PROVIDER_INFO[providerForm.type].endpoint ? 'provider-endpoint' : 'provider-endpoint-choice'}
+                aria-label={PROVIDER_INFO[providerForm.type].endpoint ? 'Endpoint URL' : undefined}
+                placeholder='https://models.example.com/v1'
+                value={providerForm.endpoint}
+                onChange={(e) => {
+                  setTestResult(null)
+                  setProviderForm((f) => ({ ...f, endpoint: e.target.value }))
+                }}
+              />
+            ) : null}
+          </div>
+          {testBlock}
+        </>
+      ) : null}
+      {providerStep === 2 ? (
+        <>
+          <div className='flex flex-col gap-1.5'>
+            <span className='type-body-medium text-foreground'>Models to add</span>
+            {testResult?.success && testResult.models.length > 0 ? (
+              <ul aria-label='Models to add' className='flex max-h-56 flex-col overflow-y-auto rounded-lg border border-border'>
+                {testResult.models.map((model) => (
+                  <li key={model} className='border-b border-divider last:border-b-0'>
+                    <label className='flex h-8 items-center gap-2.5 px-3'>
+                      <Checkbox
+                        checked={pickedModels.has(model)}
+                        onCheckedChange={(on) =>
+                          setPickedModels((current) => {
+                            const next = new Set(current)
+                            if (on === true) next.add(model)
+                            else next.delete(model)
+                            return next
+                          })
+                        }
+                      />
+                      <span className='min-w-0 truncate type-mono text-foreground'>{model}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className='type-caption text-muted-foreground'>
+                Test the connection to pick models from the provider, or add them later from the provider's menu.
+              </p>
+            )}
+            <p className='type-caption text-muted-foreground'>
+              Models are added as text models. Change a model's type or limits from the provider afterwards.
+            </p>
+          </div>
+          <div className='flex flex-col gap-1.5'>
+            <Label htmlFor='provider-params'>Default parameters</Label>
+            <Input
+              id='provider-params'
+              className='type-mono'
+              placeholder='{"temperature": 0.7}'
+              value={providerForm.default_params}
+              onChange={(e) => setProviderForm((f) => ({ ...f, default_params: e.target.value }))}
+            />
+            <p className='type-caption text-muted-foreground'>Optional, as JSON.</p>
+          </div>
+        </>
+      ) : null}
+    </div>
+  )
+
+  const providerFields = (
+<div className='flex flex-col gap-3.5'>
+            <div className='flex flex-col gap-1.5'>
+              <Label htmlFor='provider-name'>Name</Label>
+              <Input
+                id='provider-name'
+                placeholder='e.g. anthropic_main'
+                value={providerForm.name}
+                onChange={(e) =>
+                  setProviderForm((f) => ({ ...f, name: e.target.value }))
+                }
+              />
+            </div>
+            <div className='flex flex-col gap-1.5'>
+              <Label htmlFor='provider-type'>Type</Label>
+              <Select
+                value={providerForm.type}
+                onValueChange={(v) => {
+                  setTestResult(null)
+                  setProviderForm((f) => ({
+                    ...f,
+                    type: v as ProviderType,
+                  }))
+                }}
+              >
+                <SelectTrigger id='provider-type' className='w-full'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PROVIDER_TYPES.map((t) => (
+                    <SelectItem key={t.value} value={t.value}>
+                      {t.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {editingProvider?.has_api_key && !replacingKey ? (
+              <div className='flex flex-col gap-2 rounded-lg border border-border p-3.5'>
+                <div className='flex items-center justify-between gap-2'>
+                  <span className='type-body-medium text-foreground'>API key</span>
+                  <StatusBadge tone='success'>Stored</StatusBadge>
+                </div>
+                <div className='flex h-8 items-center gap-2 rounded-md bg-subtle px-2.5 text-muted-foreground'>
+                  <Lock aria-hidden='true' className='size-3.5 shrink-0' />
+                  <span className='truncate type-mono'>
+                    ••••••••••••••••
+                  </span>
+                </div>
+                <p className='type-caption text-muted-foreground'>
+                  The key is encrypted and cannot be shown or copied.
+                </p>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  className='self-start'
+                  onClick={() => setReplacingKey(true)}
+                >
+                  <KeyRound />
+                  Replace key
+                </Button>
+              </div>
+            ) : (
+              <div className='flex flex-col gap-1.5'>
+                <Label htmlFor='provider-apikey'>
+                  {editingProvider?.has_api_key ? 'New API key' : 'API key'}
+                </Label>
+                <div className='relative'>
+                  <Input
+                    id='provider-apikey'
+                    type='password'
+                    autoComplete='off'
+                    placeholder='sk-...'
+                    className='pe-8'
+                    value={providerForm.api_key}
+                    onChange={(e) =>
+                      setProviderForm((f) => ({
+                        ...f,
+                        api_key: e.target.value,
+                      }))
+                    }
+                  />
+                  <Lock
+                    aria-hidden='true'
+                    className='pointer-events-none absolute end-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground'
+                  />
+                </div>
+                <p className='type-caption text-muted-foreground'>
+                  {editingProvider?.has_api_key
+                    ? 'Replaces the stored key when you save. Leave it empty to keep the stored key.'
+                    : 'Stored encrypted when you save. Nobody can read it back, including you.'}
+                </p>
+              </div>
+            )}
+            <div className='flex flex-col gap-1.5'>
+              <Label htmlFor='provider-endpoint'>Endpoint</Label>
+              <Input
+                id='provider-endpoint'
+                placeholder='https://api.openai.com/v1'
+                value={providerForm.endpoint}
+                onChange={(e) =>
+                  setProviderForm((f) => ({
+                    ...f,
+                    endpoint: e.target.value,
+                  }))
+                }
+              />
+            </div>
+            <div className='flex flex-col gap-1.5'>
+              <Label htmlFor='provider-params'>Default parameters</Label>
+              <Input
+                id='provider-params'
+                className='type-mono'
+                placeholder='{"temperature": 0.7}'
+                value={providerForm.default_params}
+                onChange={(e) =>
+                  setProviderForm((f) => ({
+                    ...f,
+                    default_params: e.target.value,
+                  }))
+                }
+              />
+              <p className='type-caption text-muted-foreground'>Optional, as JSON.</p>
+            </div>
+
+            {providerEditMode === 'edit' && editingProviderId && <StageEmbeddingRoles key={editingProviderId} providerId={editingProviderId} />}
+
+            {testBlock}
+          </div>
+  )
 
   return (
     <div className='flex flex-col gap-4'>
@@ -564,7 +1007,7 @@ export function ProvidersTab({
                 <li key={provider.id}>
                   <ListRow
                     selected={selectedProvider?.id === provider.id}
-                    onOpen={() => setExpandedProvider(provider.id)}
+                    onOpen={() => { setExpandedProvider(provider.id); setDrawerProviderId(provider.id) }}
                     tile={
                       <IconTile
                         icon={Cpu}
@@ -765,8 +1208,19 @@ export function ProvidersTab({
         </section>
       ) : null}
 
-      {/* Provider Dialog (Create + Edit), frames 60a and 60d */}
-      <Dialog open={providerDialogOpen} onOpenChange={setProviderDialogOpen}>
+      {drawerProvider ? (
+        <ProviderDrawer
+          provider={drawerProvider}
+          open={drawerProviderId !== null}
+          onOpenChange={(next) => { if (!next) setDrawerProviderId(null) }}
+          isDefaultProvider={defaultProviderId === drawerProvider.id}
+          onSaved={fetchAllModels}
+          onEditAll={() => { const target = providers.find((item) => item.id === drawerProvider.id); setDrawerProviderId(null); if (target) openEditProviderDialog(target) }}
+          onDelete={() => { const target = providers.find((item) => item.id === drawerProvider.id); setDrawerProviderId(null); if (target) setDeleteDialog({ kind: 'provider', provider: target }) }}
+        />
+      ) : null}
+      {(
+        <Dialog open={providerDialogOpen} onOpenChange={setProviderDialogOpen}>
         <DialogContent placement='top' className='top-[90px] sm:max-w-[540px]'>
           <DialogTitleRow
             title={providerEditMode === 'edit' ? 'Edit provider' : 'Add provider'}
@@ -776,194 +1230,41 @@ export function ProvidersTab({
                 : 'Connect a model provider for Astro, agents and SQL AI functions.'
             }
           />
-          <div className='flex flex-col gap-3.5'>
-            <div className='flex flex-col gap-1.5'>
-              <Label htmlFor='provider-name'>Name</Label>
-              <Input
-                id='provider-name'
-                placeholder='e.g. anthropic_main'
-                value={providerForm.name}
-                onChange={(e) =>
-                  setProviderForm((f) => ({ ...f, name: e.target.value }))
-                }
-              />
-            </div>
-            <div className='flex flex-col gap-1.5'>
-              <Label htmlFor='provider-type'>Type</Label>
-              <Select
-                value={providerForm.type}
-                onValueChange={(v) => {
-                  setTestResult(null)
-                  setProviderForm((f) => ({
-                    ...f,
-                    type: v as ProviderType,
-                  }))
-                }}
+          {providerEditMode === 'edit' ? providerFields : wizardFields}
+          <DialogFooter className='sm:items-center'>
+            {providerEditMode === 'create' && providerStep > 0 ? (
+              <Button
+                variant='ghost'
+                className='sm:me-auto'
+                onClick={() => setProviderStep((step) => step - 1)}
               >
-                <SelectTrigger id='provider-type' className='w-full'>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {PROVIDER_TYPES.map((t) => (
-                    <SelectItem key={t.value} value={t.value}>
-                      {t.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            {editingProvider?.has_api_key && !replacingKey ? (
-              <div className='flex flex-col gap-2 rounded-lg border border-border p-3.5'>
-                <div className='flex items-center justify-between gap-2'>
-                  <span className='type-body-medium text-foreground'>API key</span>
-                  <StatusBadge tone='success'>Stored</StatusBadge>
-                </div>
-                <div className='flex h-8 items-center gap-2 rounded-md bg-subtle px-2.5 text-muted-foreground'>
-                  <Lock aria-hidden='true' className='size-3.5 shrink-0' />
-                  <span className='truncate type-mono'>
-                    {editingProvider.api_key_masked ?? '••••••••••••••••'}
-                  </span>
-                </div>
-                <p className='type-caption text-muted-foreground'>
-                  The key is encrypted and cannot be shown or copied.
-                </p>
-                <Button
-                  variant='outline'
-                  size='sm'
-                  className='self-start'
-                  onClick={() => setReplacingKey(true)}
-                >
-                  <KeyRound />
-                  Replace key
-                </Button>
-              </div>
-            ) : (
-              <div className='flex flex-col gap-1.5'>
-                <Label htmlFor='provider-apikey'>
-                  {editingProvider?.has_api_key ? 'New API key' : 'API key'}
-                </Label>
-                <div className='relative'>
-                  <Input
-                    id='provider-apikey'
-                    type='password'
-                    autoComplete='off'
-                    placeholder='sk-...'
-                    className='pe-8'
-                    value={providerForm.api_key}
-                    onChange={(e) =>
-                      setProviderForm((f) => ({
-                        ...f,
-                        api_key: e.target.value,
-                      }))
-                    }
-                  />
-                  <Lock
-                    aria-hidden='true'
-                    className='pointer-events-none absolute end-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground'
-                  />
-                </div>
-                <p className='type-caption text-muted-foreground'>
-                  {editingProvider?.has_api_key
-                    ? 'Replaces the stored key when you save. Leave it empty to keep the stored key.'
-                    : 'Stored encrypted when you save. Nobody can read it back, including you.'}
-                </p>
-              </div>
-            )}
-            <div className='flex flex-col gap-1.5'>
-              <Label htmlFor='provider-endpoint'>Endpoint</Label>
-              <Input
-                id='provider-endpoint'
-                placeholder='https://api.openai.com/v1'
-                value={providerForm.endpoint}
-                onChange={(e) =>
-                  setProviderForm((f) => ({
-                    ...f,
-                    endpoint: e.target.value,
-                  }))
-                }
-              />
-            </div>
-            <div className='flex flex-col gap-1.5'>
-              <Label htmlFor='provider-params'>Default parameters</Label>
-              <Input
-                id='provider-params'
-                className='type-mono'
-                placeholder='{"temperature": 0.7}'
-                value={providerForm.default_params}
-                onChange={(e) =>
-                  setProviderForm((f) => ({
-                    ...f,
-                    default_params: e.target.value,
-                  }))
-                }
-              />
-              <p className='type-caption text-muted-foreground'>Optional, as JSON.</p>
-            </div>
-
-            <div className='flex flex-col gap-2'>
-              <div className='flex flex-wrap items-center gap-2.5'>
-                <Button
-                  variant='outline'
-                  size='sm'
-                  onClick={handleTestConnection}
-                  disabled={testing || !providerForm.endpoint.trim()}
-                >
-                  {testing ? <Loader2 className='animate-spin' /> : <Plug />}
-                  {testing ? 'Testing…' : 'Test connection'}
-                </Button>
-                {testResult ? (
-                  <span
-                    role='status'
-                    className={cn(
-                      'flex min-w-0 items-center gap-1.5 type-caption',
-                      testResult.success ? 'text-ink-secondary' : 'text-status-danger'
-                    )}
-                  >
-                    {testResult.success ? (
-                      <CheckCircle2 aria-hidden='true' className='size-3.5 shrink-0 text-status-success' />
-                    ) : (
-                      <XCircle aria-hidden='true' className='size-3.5 shrink-0' />
-                    )}
-                    <span className='min-w-0'>
-                      {testResult.message}
-                      {testResult.success && testResult.models.length > 0
-                        ? ` · ${testResult.models.length} ${testResult.models.length === 1 ? 'model' : 'models'} available`
-                        : ''}
-                    </span>
-                  </span>
-                ) : null}
-              </div>
-              {testResult?.success && testResult.models.length > 0 ? (
-                <div className='flex flex-wrap gap-1'>
-                  {testResult.models.slice(0, 15).map((m) => (
-                    <Badge key={m} variant='secondary' className='type-mono'>
-                      {m}
-                    </Badge>
-                  ))}
-                  {testResult.models.length > 15 && (
-                    <span className='type-caption text-muted-foreground'>
-                      +{testResult.models.length - 15} more
-                    </span>
-                  )}
-                </div>
-              ) : null}
-            </div>
-          </div>
-
-          <DialogFooter>
+                <ChevronLeft />
+                Back
+              </Button>
+            ) : null}
             <Button
               variant='ghost'
               onClick={() => setProviderDialogOpen(false)}
             >
               Cancel
             </Button>
-            <Button onClick={handleSaveProvider} disabled={submitting}>
-              {submitting && <Loader2 className='animate-spin' />}
-              {providerEditMode === 'edit' ? 'Save changes' : 'Create provider'}
-            </Button>
+            {providerEditMode === 'create' && providerStep < 2 ? (
+              <Button
+                disabled={providerStep === 1 && !connectionReady}
+                onClick={() => setProviderStep((step) => step + 1)}
+              >
+                Continue
+              </Button>
+            ) : (
+              <Button onClick={handleSaveProvider} disabled={submitting}>
+                {submitting && <Loader2 className='animate-spin' />}
+                {providerEditMode === 'edit' ? 'Save changes' : 'Create provider'}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      )}
 
       {/* Model Dialog (Create + Edit) */}
       <Dialog open={modelDialogOpen} onOpenChange={setModelDialogOpen}>

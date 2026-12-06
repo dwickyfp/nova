@@ -1,3 +1,5 @@
+import { LOCK_CUTOVER_NOTE, useAccountLock, type LockableUser } from "./account-lock";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { type ReactNode, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -5,8 +7,9 @@ import {
   AlertCircle,
   ChevronLeft,
   KeyRound,
+  Lock,
+  Trash2,
   Plus,
-  RefreshCw,
   UserCog,
   UserMinus,
 } from "lucide-react";
@@ -25,7 +28,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api } from "@/lib/api-client";
-import { cn } from "@/lib/utils";
 import {
   LakeEmpty,
   LakePage,
@@ -47,7 +49,11 @@ import {
 
 type DefaultRoleMode = "explicit" | "all" | "none";
 
-type UserDetailResponse = {
+type UserDetailResponse = LockableUser & {
+  membership_grants?: AccessDialogUser["membershipGrants"];
+  display_name?: string | null;
+  created_at?: string | null;
+  recent_activity?: {event_time: string; label: string}[];
   username: string;
   host: string;
   identity: string;
@@ -67,13 +73,11 @@ function formatLastLogin(value: string | null) {
   if (!value) return "Never";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  if (date.toDateString() === new Date().toDateString()) {
+    return `today at ${date.toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit"})}`;
+  }
+  return date.toLocaleDateString("en-US", {month:"short", day:"numeric", year:"numeric"});
+
 }
 
 function DetailField({ label, value }: { label: string; value: ReactNode }) {
@@ -104,6 +108,13 @@ export function UserDetailPage({ username }: { username: string }) {
   });
 
   const detail = detailQuery.data;
+  const accountLock = useAccountLock(() => void detailQuery.refetch());
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => api.delete(`/users/${encodeURIComponent(username)}?host=${encodeURIComponent(detail?.host ?? "%")}`),
+    onSuccess: () => { toast.success("User deleted"); void navigate({to: "/users"}); },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "User deletion failed"),
+  });
   const rolesQuery = useQuery<{ roles: { name: string }[] }>({
     queryKey: ["user-admin-roles"],
     queryFn: () => api.get<{ roles: { name: string }[] }>("/users/roles"),
@@ -112,8 +123,7 @@ export function UserDetailPage({ username }: { username: string }) {
   const roleOptions = useMemo(
     () =>
       (rolesQuery.data?.roles ?? [])
-        .map((role) => role.name)
-        .filter((name) => name.toLowerCase() !== "root"),
+        .filter(({name}) => name.toLowerCase() !== "root"),
     [rolesQuery.data],
   );
   const accessUser: AccessDialogUser | null = detail
@@ -123,6 +133,8 @@ export function UserDetailPage({ username }: { username: string }) {
         identity: detail.identity,
         roles: detail.roles,
         defaultRoles: detail.default_roles,
+        membershipGrants: detail.membership_grants,
+        lock_revision: detail.lock_revision,
       }
     : null;
   const news = useMutation({
@@ -174,27 +186,18 @@ export function UserDetailPage({ username }: { username: string }) {
       title={detail?.username ?? username}
       badge={
         detail ? (
-          <StatusBadge tone={detail.is_protected ? "neutral" : "success"}>
-            {detail.is_protected ? "Protected" : "Active"}
+          <StatusBadge tone={detail.is_protected ? "neutral" : detail.locked ? "warning" : "success"}>
+            {detail.is_protected ? "Protected" : detail.locked ? "Locked" : "Active"}
           </StatusBadge>
         ) : null
       }
       description={
         detail
-          ? (detail.last_login ? `Last signed in ${formatLastLogin(detail.last_login)}` : "Never signed in")
+          ? [detail.display_name, detail.last_login ? `signed in ${formatLastLogin(detail.last_login)}` : "Never signed in"].filter(Boolean).join(" · ")
           : "User detail and granted roles."
       }
       actions={
         <>
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Refresh"
-            disabled={detailQuery.isFetching}
-            onClick={() => void detailQuery.refetch()}
-          >
-            <RefreshCw className={cn(detailQuery.isFetching && "animate-spin")} />
-          </Button>
           {detail && !detail.is_protected ? (
             <>
               <Button variant="outline" onClick={() => setResetOpen(true)}>
@@ -242,7 +245,7 @@ export function UserDetailPage({ username }: { username: string }) {
         </div>
       ) : detail ? (
         <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <section
+          <div className="flex flex-col gap-4"><section
             aria-labelledby="user-profile-heading"
             className="flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5"
           >
@@ -251,7 +254,7 @@ export function UserDetailPage({ username }: { username: string }) {
             </h2>
             <dl className="flex flex-col">
               <DetailField label="Login name" value={detail.username} />
-              <DetailField label="Host" value={<span className="type-mono">{detail.host}</span>} />
+              <DetailField label="Display name" value={detail.display_name || "—"} />
               <DetailField
                 label="Default role"
                 value={
@@ -262,8 +265,8 @@ export function UserDetailPage({ username }: { username: string }) {
                       : "None"
                 }
               />
-              <DetailField label="Sign-in" value={detail.auth_mode || detail.auth_plugin || "—"} />
-              <DetailField label="Last sign-in" value={formatLastLogin(detail.last_login)} />
+              <DetailField label="Created" value={detail.created_at ? new Date(detail.created_at)
+                .toLocaleDateString("en-US", {month:"short", day:"2-digit", year:"numeric"}) : "Not recorded"} />
               <div className="flex min-h-7 items-center gap-3">
                 <dt className="w-[110px] shrink-0 type-body text-muted-foreground">
                   Studio News
@@ -287,6 +290,15 @@ export function UserDetailPage({ username }: { username: string }) {
             </p>
           </section>
 
+          <section className="space-y-2 rounded-xl border border-border bg-surface px-4 py-3.5">
+            <h2 className="type-title-section">Danger zone</h2>
+            <p className="type-caption text-muted-foreground">{detail.lock_revision == null ? LOCK_CUTOVER_NOTE : "Locking stops new sign-ins."}</p>
+            <div className="flex gap-2"><Button size="sm" variant="outline"
+              disabled={detail.is_protected || detail.lock_revision == null || accountLock.isPending}
+              onClick={() => accountLock.mutate(detail)}><Lock />{detail.locked ? "Unlock user" : "Lock user"}</Button>
+              <Button size="sm" variant="destructive" disabled={detail.is_protected} onClick={() => setDeleteOpen(true)}><Trash2 />Delete user</Button>
+            </div>
+          </section></div>
           <section aria-labelledby="user-roles-heading" className="flex min-w-0 flex-col gap-3">
             <SectionHeading
               title={<span id="user-roles-heading">Roles</span>}
@@ -335,7 +347,9 @@ export function UserDetailPage({ username }: { username: string }) {
                     <TableHeader>
                       <TableRow>
                         <TableHead className="ps-2.5">Role</TableHead>
-                        <TableHead className="w-[140px]">Default</TableHead>
+                        <TableHead className="w-[140px]">Granted</TableHead>
+                        <TableHead className="w-[140px]">By</TableHead>
+                        <TableHead className="w-[100px]">Default</TableHead>
                         <TableHead className="w-10 pe-2.5">
                           <span className="sr-only">Actions</span>
                         </TableHead>
@@ -350,6 +364,9 @@ export function UserDetailPage({ username }: { username: string }) {
                               <span className="truncate">{role}</span>
                             </span>
                           </TableCell>
+                          <TableCell>{detail.membership_grants?.[role] ? new Date(detail.membership_grants[role].granted_at)
+                            .toLocaleDateString("en-US", {month:"short",day:"2-digit",year:"numeric"}) : role.toUpperCase() === "PUBLIC" ? "Inherited" : "—"}</TableCell>
+                          <TableCell>{detail.membership_grants?.[role]?.granted_by ?? "—"}</TableCell>
                           <TableCell>
                             {detail.default_roles.includes(role) ? (
                               <StatusBadge tone="info">Default</StatusBadge>
@@ -391,9 +408,23 @@ export function UserDetailPage({ username }: { username: string }) {
                 </>
               )}
             </TableCard>
+            <SectionHeading title="Recent activity" />
+            {detail.recent_activity?.length ? <ul className="space-y-2">
+              {detail.recent_activity.map(item => <li key={item.event_time + item.label}
+                className="flex items-center gap-2.5 type-body">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-border" />
+                <span className="flex-1">{item.label}</span>
+                <time className="type-caption text-muted-foreground" dateTime={item.event_time}>
+                  {formatLastLogin(item.event_time).replace("today at ", "Today ")}
+                </time>
+              </li>)}
+            </ul> : <p className="type-caption text-muted-foreground">No recorded activity</p>}
           </section>
         </div>
       ) : null}
+      <ConfirmDialog open={deleteOpen} onOpenChange={setDeleteOpen} title="Delete user"
+        desc={`Permanently delete ${username}?`} destructive confirmText="Delete user"
+        isLoading={remove.isPending} handleConfirm={() => remove.mutate()} />
       <ResetPasswordDialog
         user={resetOpen ? accessUser : null}
         onClose={() => setResetOpen(false)}

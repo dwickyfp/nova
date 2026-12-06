@@ -3,16 +3,24 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import {
   Check,
+  CircleCheck,
+  CirclePause,
+  CirclePlay,
+  Copy,
   Ellipsis,
   ExternalLink,
   Layers,
-  Link2,
+  LayoutGrid,
+  Link as LinkIcon,
   ListFilter,
   MessageSquare,
   Pencil,
+  Play,
   Plus,
   Search,
+  Timer,
   Trash2,
+  UserCog,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
@@ -27,13 +35,17 @@ import {
   SectionHeading,
   SegmentedFilter,
   SkeletonListRows,
-  toneFor,
+  storedTone,
 } from '@/features/intelligence/lake-kit'
 import { useAuthStore } from '@/stores/auth-store'
+import { cn } from '@/lib/utils'
+import { FigureCard, type FigureTrend } from '@/components/ui/figure-card'
+import { Switch } from '@/components/ui/switch'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Button } from '@/components/ui/button'
+import { LoadErrorCard } from '@/components/ui/load-error-card'
 import {
   Dialog,
   DialogContent,
@@ -63,27 +75,186 @@ import {
 } from '@/components/ui/select'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { Textarea } from '@/components/ui/textarea'
-import { agentsApi, type Agent } from './api'
+import { agentsApi, type Agent, type AgentUsage } from './api'
+import { AgentTemplatesDialog, type AgentTemplate } from './agent-templates'
 
-type Visibility = 'all' | 'shared' | 'private'
-type SortKey = 'edited' | 'name'
+type Lifecycle = 'active' | 'paused' | 'draft'
+type Show = 'all' | Lifecycle
+type SortKey = 'used' | 'helpful' | 'fastest' | 'edited' | 'name'
 
 const SORT_LABEL: Record<SortKey, string> = {
+  used: 'Most used',
+  helpful: 'Most helpful',
+  fastest: 'Fastest answers',
   edited: 'Recently edited',
   name: 'Name A–Z',
 }
 
+const LIFECYCLE_BADGE: Record<Lifecycle, { tone: 'success' | 'warning' | 'neutral'; label: string }> = {
+  active: { tone: 'success', label: 'Active' },
+  paused: { tone: 'warning', label: 'Paused' },
+  draft: { tone: 'neutral', label: 'Draft' },
+}
+
+const lifecycleOf = (agent: Agent): Lifecycle => agent.lifecycle ?? (agent.paused ? 'paused' : 'active')
+
+const helpfulShare = (usage?: AgentUsage | null) =>
+  usage && usage.rated > 0 ? usage.helpful / usage.rated : null
+
+const formatSeconds = (seconds: number) => `${seconds.toFixed(1)} s`
+
+/** "+1", "+14%", "+2.3%" or "+0.8 s"; the tone says whether the change is good news. */
+function trend(change: number | null, label: string, goodWhenUp = true): FigureTrend | undefined {
+  if (change === null || !Number.isFinite(change)) return undefined
+  if (Math.abs(change) < 1e-9)
+    return { label, direction: 'flat', tone: 'neutral', good: true, words: 'no change' }
+  const up = change > 0
+  const good = goodWhenUp ? up : !up
+  return { label, direction: up ? 'up' : 'down', tone: good ? 'success' : 'danger', good, words: label }
+}
+
+const signed = (value: number, digits = 0, unit = '') =>
+  `${value >= 0 ? '+' : '−'}${Math.abs(value).toFixed(digits)}${unit}`
+
+/** Frame 10: active agents, questions, helpful answers and answer time. */
+function AgentFigures({ agents, total }: { agents: Agent[]; total?: AgentUsage | null }) {
+  const active = agents.filter((agent) => lifecycleOf(agent) === 'active')
+  const paused = agents.filter((agent) => lifecycleOf(agent) === 'paused').length
+  const drafts = agents.filter((agent) => lifecycleOf(agent) === 'draft').length
+  const monthAgo = Date.now() - 30 * 86_400_000
+  const newlyActive = active.filter((agent) => new Date(agent.created_at).getTime() >= monthAgo).length
+  const helpful = helpfulShare(total)
+  const helpfulBefore =
+    total && total.rated_prior > 0 ? total.helpful_prior / total.rated_prior : null
+  const questionsChange =
+    total && total.questions_prior > 0
+      ? (total.questions - total.questions_prior) / total.questions_prior
+      : null
+  const timeChange =
+    total?.p50_seconds != null && total.p50_seconds_prior != null
+      ? total.p50_seconds - total.p50_seconds_prior
+      : null
+  const cards = [
+    {
+      title: 'Active agents',
+      icon: MessageSquare,
+      tone: 'lake' as const,
+      value: String(active.length),
+      trend: trend(newlyActive, signed(newlyActive)),
+      footer: [paused && `${paused} paused`, drafts && `${drafts} draft${drafts === 1 ? '' : 's'}`]
+        .filter(Boolean)
+        .join(' · ') || 'None paused',
+    },
+    {
+      title: 'Questions',
+      icon: MessageSquare,
+      tone: 'green' as const,
+      value: total ? total.questions.toLocaleString('en-US') : undefined,
+      trend: questionsChange === null ? undefined : trend(questionsChange, signed(questionsChange * 100, 0, '%')),
+      footer: 'Last 30 days',
+    },
+    {
+      title: 'Helpful answers',
+      icon: CircleCheck,
+      tone: 'teal' as const,
+      value: helpful === null ? undefined : `${Math.round(helpful * 100)}%`,
+      trend:
+        helpful === null || helpfulBefore === null
+          ? undefined
+          : trend(helpful - helpfulBefore, signed((helpful - helpfulBefore) * 100, 1, '%')),
+      footer: 'Rated by users',
+    },
+    {
+      title: 'Avg answer time',
+      icon: Timer,
+      tone: 'amber' as const,
+      value: total?.p50_seconds == null ? undefined : formatSeconds(total.p50_seconds),
+      trend: timeChange === null ? undefined : trend(timeChange, signed(timeChange, 1, ' s'), false),
+      footer: 'p50 last 7 days',
+    },
+  ]
+  return (
+    <section aria-label='Agent figures' className='grid grid-cols-2 gap-3 xl:grid-cols-4'>
+      {cards.map((card) => (
+        <FigureCard
+          key={card.title}
+          title={card.title}
+          icon={card.icon}
+          tone={card.tone}
+          value={card.value}
+          trend={card.trend}
+          footer={card.footer}
+          loading={false}
+          failed={false}
+          menu={
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant='ghost' size='icon-sm' aria-label={`Actions for ${card.title}`}>
+                  <Ellipsis />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align='end'>
+                <DropdownMenuItem
+                  disabled={card.value === undefined}
+                  onSelect={() =>
+                    void navigator.clipboard
+                      .writeText(`${card.title}: ${card.value} (${card.footer})`)
+                      .then(() => toast.success('Figure copied'))
+                      .catch(() => toast.error('Could not copy the figure'))
+                  }
+                >
+                  <Copy />
+                  Copy figure
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          }
+        />
+      ))}
+    </section>
+  )
+}
+
 const NO_SOURCE = '__none__'
 
-/** "2 days ago" for the row stat; the full date stays in the tooltip. */
-function editedAgo(value: string, now = Date.now()): string {
-  const then = new Date(value).getTime()
-  if (Number.isNaN(then)) return '—'
-  const days = Math.floor((now - then) / 86_400_000)
-  if (days <= 0) return 'Today'
-  if (days === 1) return 'Yesterday'
-  if (days < 30) return `${days} days ago`
-  return new Date(value).toLocaleDateString(undefined, { month: 'short', day: '2-digit' })
+/** Frame 10a: who the agent answers as. Agents answer as the person asking. */
+function AnswersAsChoice({
+  selected,
+  disabled,
+  title,
+  description,
+}: {
+  selected: boolean
+  disabled?: boolean
+  title: string
+  description: string
+}) {
+  return (
+    <div
+      role='radio'
+      aria-checked={selected}
+      aria-disabled={disabled || undefined}
+      title={disabled ? description : undefined}
+      className={cn(
+        'flex gap-2.5 rounded-[10px] border px-3 py-2.5',
+        selected ? 'border-[1.5px] border-lake bg-selected' : 'border-border'
+      )}
+    >
+      <span
+        aria-hidden='true'
+        className={cn(
+          'mt-px flex size-4 shrink-0 items-center justify-center rounded-full border',
+          selected ? 'border-lake bg-lake' : 'border-input bg-surface'
+        )}
+      >
+        {selected ? <span className='size-1.5 rounded-full bg-surface' /> : null}
+      </span>
+      <span className='flex min-w-0 flex-col gap-0.5'>
+        <span className='type-body-medium text-foreground'>{title}</span>
+        <span className='type-caption text-muted-foreground'>{description}</span>
+      </span>
+    </div>
+  )
 }
 
 export function AgentsPage() {
@@ -91,11 +262,15 @@ export function AgentsPage() {
   const navigate = useNavigate()
   const username = useAuthStore((state) => state.auth.user?.username ?? '')
   const [search, setSearch] = useState('')
-  const [visibility, setVisibility] = useState<Visibility>('all')
-  const [sort, setSort] = useState<SortKey>('edited')
+  const [show, setShow] = useState<Show>('all')
+  const [sort, setSort] = useState<SortKey>('used')
   const [onlyMine, setOnlyMine] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [template, setTemplate] = useState<AgentTemplate | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Agent | null>(null)
+  const [transferring, setTransferring] = useState<Agent | null>(null)
+  const [recipient, setRecipient] = useState('')
   const [draft, setDraft] = useState({ name: '', description: '', source: NO_SOURCE })
 
   const agentsQuery = useQuery({
@@ -122,12 +297,19 @@ export function AgentsPage() {
         description: draft.description.trim(),
         default_tools: ['semantic_query', 'data_to_chart'],
         policy: 'auto_read_only',
+        ...(template
+          ? {
+              instructions_response: template.instructions,
+              sample_questions: template.questions,
+            }
+          : {}),
         ...(draft.source !== NO_SOURCE ? { semantic_view_ids: [draft.source] } : {}),
       }),
     onSuccess: (agent) => {
       toast.success(`Agent "${agent.name}" created`)
       setCreateOpen(false)
       setDraft({ name: '', description: '', source: NO_SOURCE })
+      setTemplate(null)
       queryClient.invalidateQueries({ queryKey: ['agents', 'list'] })
       navigate({ to: '/agents/$agentId', params: { agentId: agent.agent_id } })
     },
@@ -144,12 +326,56 @@ export function AgentsPage() {
     onError: (error: Error) => toast.error(error.message),
   })
 
+  const setPaused = useMutation({
+    mutationFn: ({ agent, paused }: { agent: Agent; paused: boolean }) =>
+      agentsApi.update(agent.agent_id, { paused }),
+    onSuccess: (agent) => {
+      toast.success(agent.paused ? `${agent.name} paused` : `${agent.name} resumed`)
+      queryClient.invalidateQueries({ queryKey: ['agents', 'list'] })
+    },
+    onError: (error: Error) => toast.error(error.message),
+  })
+
+  const duplicate = useMutation({
+    mutationFn: (agent: Agent) =>
+      agentsApi.create({
+        name: `${agent.name} copy`.slice(0, 128),
+        description: agent.description,
+        instructions_response: agent.instructions_response,
+        instructions_orchestration: agent.instructions_orchestration,
+        sample_questions: agent.sample_questions,
+        default_tools: agent.default_tools,
+        default_skills: agent.default_skills,
+        model_provider_id: agent.model_provider_id,
+        model_name: agent.model_name,
+        policy: 'auto_read_only',
+        semantic_view_ids: agent.semantic_view_ids ?? [],
+      }),
+    onSuccess: (agent) => {
+      toast.success(`Created "${agent.name}"`)
+      queryClient.invalidateQueries({ queryKey: ['agents', 'list'] })
+    },
+    onError: (error: Error) => toast.error(error.message),
+  })
+
+  const transfer = useMutation({
+    mutationFn: ({ agent, to }: { agent: Agent; to: string }) => agentsApi.transfer(agent.agent_id, to),
+    onSuccess: (result, { agent }) => {
+      toast.success(`${agent.name} now belongs to ${result.owner_name}`)
+      setTransferring(null)
+      setRecipient('')
+      queryClient.invalidateQueries({ queryKey: ['agents', 'list'] })
+    },
+    onError: (error: Error) => toast.error(error.message),
+  })
+
   const all = useMemo(() => agentsQuery.data?.agents ?? [], [agentsQuery.data])
   const counts = useMemo(
     () => ({
       all: all.length,
-      shared: all.filter((a) => a.visibility === 'shared').length,
-      private: all.filter((a) => a.visibility !== 'shared').length,
+      active: all.filter((a) => lifecycleOf(a) === 'active').length,
+      paused: all.filter((a) => lifecycleOf(a) === 'paused').length,
+      draft: all.filter((a) => lifecycleOf(a) === 'draft').length,
     }),
     [all]
   )
@@ -157,18 +383,30 @@ export function AgentsPage() {
   const agents = useMemo(() => {
     const term = search.trim().toLowerCase()
     const shown = all.filter((a) => {
-      if (visibility === 'shared' && a.visibility !== 'shared') return false
-      if (visibility === 'private' && a.visibility === 'shared') return false
+      if (show !== 'all' && lifecycleOf(a) !== show) return false
       if (onlyMine && a.owner_name !== username) return false
       if (!term) return true
       return a.name.toLowerCase().includes(term) || a.description.toLowerCase().includes(term)
     })
-    return [...shown].sort((a, b) =>
-      sort === 'name'
-        ? a.name.localeCompare(b.name)
-        : new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
-    )
-  }, [all, search, visibility, onlyMine, username, sort])
+    const edited = (a: Agent) => new Date(a.updated_at).getTime()
+    // Agents without figures sort last, then by name.
+    // Most used: the questions you asked it, then everyone's.
+    const figure = (a: Agent): number | null =>
+      sort === 'used'
+        ? (a.question_count ?? 0) * 1e9 + (a.usage?.questions ?? 0) || null
+        : sort === 'helpful'
+          ? helpfulShare(a.usage)
+          : sort === 'fastest' && a.usage?.p50_seconds != null
+            ? -a.usage.p50_seconds
+            : null
+    return [...shown].sort((a, b) => {
+      if (sort === 'name') return a.name.localeCompare(b.name)
+      if (sort === 'edited') return edited(b) - edited(a)
+      const [x, y] = [figure(a), figure(b)]
+      if (x !== y) return y === null ? -1 : x === null ? 1 : y - x
+      return a.name.localeCompare(b.name)
+    })
+  }, [all, search, show, onlyMine, username, sort])
 
   useNevaSurface({
     id: 'agents.list',
@@ -228,9 +466,9 @@ export function AgentsPage() {
           description='Assistants that answer questions with your governed data.'
           actions={
             <>
-              <Button variant='outline' onClick={() => navigate({ to: '/semantic-views' })}>
-                <Layers />
-                Semantic Views
+              <Button variant='outline' onClick={() => setTemplatesOpen(true)}>
+                <LayoutGrid />
+                Templates
               </Button>
               <Button onClick={() => setCreateOpen(true)}>
                 <Plus />
@@ -240,33 +478,22 @@ export function AgentsPage() {
           }
         />
 
+        <AgentFigures agents={all} total={agentsQuery.data?.usage_total} />
+
         <SectionHeading
-          className='mt-2'
           title='Your agents'
           description='Each agent answers as the role you use it with.'
           right={
             <>
-              <div className='relative'>
-                <Search
-                  aria-hidden='true'
-                  className='pointer-events-none absolute start-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground'
-                />
-                <Input
-                  aria-label='Search agents'
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder='Search agents'
-                  className='h-[26px] w-[200px] ps-7'
-                />
-              </div>
               <SegmentedFilter
                 label='Show agents'
-                value={visibility}
-                onChange={setVisibility}
+                value={show}
+                onChange={setShow}
                 items={[
                   { value: 'all', label: 'All', count: counts.all },
-                  { value: 'shared', label: 'Shared', count: counts.shared },
-                  { value: 'private', label: 'Private', count: counts.private },
+                  { value: 'active', label: 'Active', count: counts.active },
+                  { value: 'paused', label: 'Paused', count: counts.paused },
+                  { value: 'draft', label: 'Drafts', count: counts.draft },
                 ]}
               />
               <DropdownMenu>
@@ -276,17 +503,17 @@ export function AgentsPage() {
                     Sort: {SORT_LABEL[sort]}
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align='end' className='w-[200px]'>
+                <DropdownMenuContent align='end' sideOffset={6} className='w-[200px]'>
                   <DropdownMenuLabel>Sort by</DropdownMenuLabel>
                   {(Object.keys(SORT_LABEL) as SortKey[]).map((key) => (
-                    <DropdownMenuItem key={key} onSelect={() => setSort(key)}>
+                    <DropdownMenuItem inset key={key} onSelect={() => setSort(key)}>
                       <span className='flex-1'>{SORT_LABEL[key]}</span>
                       {sort === key ? <Check className='text-lake' /> : null}
                     </DropdownMenuItem>
                   ))}
                   <DropdownMenuSeparator />
                   <DropdownMenuLabel>Show</DropdownMenuLabel>
-                  <DropdownMenuItem onSelect={() => setOnlyMine((v) => !v)}>
+                  <DropdownMenuItem inset onSelect={() => setOnlyMine((v) => !v)}>
                     <span className='flex-1'>Only agents I own</span>
                     {onlyMine ? <Check className='text-lake' /> : null}
                   </DropdownMenuItem>
@@ -300,27 +527,23 @@ export function AgentsPage() {
           {agentsQuery.isLoading ? (
             <SkeletonListRows count={5} />
           ) : agentsQuery.isError ? (
-            <EmptyState
-              variant='error'
-              icon={MessageSquare}
-              title='Could not load agents'
-              description='Check your connection, then try again.'
-              action={
-                <Button variant='outline' onClick={() => agentsQuery.refetch()}>
-                  Try again
-                </Button>
-              }
-            />
+            // Frame 83 "Error": the lake-kit card, with Try again and Production Health.
+            <LoadErrorCard
+              title='Agents could not load'
+              onRetry={() => void agentsQuery.refetch()}
+              retrying={agentsQuery.isFetching}
+            >
+              The service did not answer. Your agents are safe. Try again, or check Production Health.
+            </LoadErrorCard>
           ) : agents.length === 0 ? (
             all.length === 0 ? (
               <EmptyState
                 icon={MessageSquare}
                 title='No agents yet'
-                description='Create your first agent to answer business questions from published Semantic Views.'
+                description='Create one to answer questions with your data.'
                 action={
                   <Button variant='outline' onClick={() => setCreateOpen(true)}>
-                    <Plus />
-                    New agent
+                    Create agent
                   </Button>
                 }
               />
@@ -335,6 +558,9 @@ export function AgentsPage() {
             <ListRows aria-label='Agents' role='list'>
               {agents.map((agent) => {
                 const sources = agent.semantic_view_ids ?? []
+                const lifecycle = lifecycleOf(agent)
+                const helpful = helpfulShare(agent.usage)
+                const owned = agent.owner_name === username
                 const sourceName = sources.length
                   ? (viewNames.get(sources[0]) ?? `${sources.length} view${sources.length === 1 ? '' : 's'}`)
                   : 'Not set'
@@ -343,7 +569,12 @@ export function AgentsPage() {
                     key={agent.agent_id}
                     role='listitem'
                     onClick={() => openAgent(agent)}
-                    tile={<IconTile icon={MessageSquare} tone={toneFor(agent.agent_id)} />}
+                    tile={
+                      <IconTile
+                        icon={MessageSquare}
+                        tone={lifecycle === 'draft' ? 'slate' : storedTone(agent.color, agent.agent_id)}
+                      />
+                    }
                     name={
                       <Link
                         to='/agents/$agentId'
@@ -364,23 +595,37 @@ export function AgentsPage() {
                       />
                     }
                     stats={[
-                      { label: 'Owner', value: agent.owner_name },
-                      { label: 'Views', value: sources.length || '—' },
                       {
-                        label: 'Edited',
-                        value: (
-                          <span title={new Date(agent.updated_at).toLocaleString()}>
-                            {editedAgo(agent.updated_at)}
-                          </span>
-                        ),
+                        label: 'Questions',
+                        value: agent.usage?.questions ? agent.usage.questions.toLocaleString('en-US') : '—',
+                      },
+                      {
+                        label: 'Helpful',
+                        value: helpful === null ? '—' : `${Math.round(helpful * 100)}%`,
+                      },
+                      {
+                        label: 'Avg time',
+                        value: agent.usage?.p50_seconds == null ? '—' : formatSeconds(agent.usage.p50_seconds),
                       },
                     ]}
-                    statWidth={88}
                     end={
                       <>
-                        <StatusBadge tone={agent.visibility === 'shared' ? 'success' : 'neutral'}>
-                          {agent.visibility === 'shared' ? 'Shared' : 'Private'}
+                        <StatusBadge tone={LIFECYCLE_BADGE[lifecycle].tone}>
+                          {LIFECYCLE_BADGE[lifecycle].label}
                         </StatusBadge>
+                        <Switch
+                          aria-label={lifecycle === 'paused' ? `Resume ${agent.name}` : `Pause ${agent.name}`}
+                          checked={lifecycle === 'active'}
+                          disabled={!owned || lifecycle === 'draft' || setPaused.isPending}
+                          title={
+                            !owned
+                              ? 'Only the owner can pause this agent'
+                              : lifecycle === 'draft'
+                                ? 'Choose a data source before the agent can answer'
+                                : undefined
+                          }
+                          onCheckedChange={(on) => setPaused.mutate({ agent, paused: !on })}
+                        />
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button
@@ -391,10 +636,23 @@ export function AgentsPage() {
                               <Ellipsis />
                             </Button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align='end' className='w-[212px]'>
+                          <DropdownMenuContent align='end' sideOffset={6} className='w-[212px]'>
                             <DropdownMenuItem onSelect={() => openAgent(agent)}>
                               <Pencil />
                               Open
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              disabled={lifecycle !== 'active'}
+                              onSelect={() =>
+                                navigate({
+                                  to: '/agents/$agentId',
+                                  params: { agentId: agent.agent_id },
+                                  search: { test: true },
+                                })
+                              }
+                            >
+                              <Play />
+                              Test agent
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onSelect={() =>
@@ -408,10 +666,32 @@ export function AgentsPage() {
                               <ExternalLink />
                               Open in Studio
                             </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => duplicate.mutate(agent)}>
+                              <Copy />
+                              Duplicate
+                            </DropdownMenuItem>
                             <DropdownMenuItem onSelect={() => void copyLink(agent)}>
-                              <Link2 />
+                              <LinkIcon />
                               Copy link
                             </DropdownMenuItem>
+                            {owned ? (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  disabled={lifecycle === 'draft'}
+                                  onSelect={() =>
+                                    setPaused.mutate({ agent, paused: lifecycle !== 'paused' })
+                                  }
+                                >
+                                  {lifecycle === 'paused' ? <CirclePlay /> : <CirclePause />}
+                                  {lifecycle === 'paused' ? 'Resume' : 'Pause'}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => setTransferring(agent)}>
+                                  <UserCog />
+                                  Transfer ownership
+                                </DropdownMenuItem>
+                              </>
+                            ) : null}
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
                               variant='destructive'
@@ -443,8 +723,71 @@ export function AgentsPage() {
         handleConfirm={() => pendingDelete && removeAgent.mutate(pendingDelete)}
       />
 
+      <Dialog
+        open={transferring !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setTransferring(null)
+            setRecipient('')
+          }
+        }}
+      >
+        <DialogContent className='sm:max-w-[440px]'>
+          <DialogHeader>
+            <DialogTitle>Transfer {transferring?.name ?? 'agent'}</DialogTitle>
+            <DialogDescription>
+              The new owner's roles must already reach every source and tool this agent uses.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            id='transfer-agent'
+            className='flex flex-col gap-1.5'
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (transferring && recipient.trim() && !transfer.isPending)
+                transfer.mutate({ agent: transferring, to: recipient.trim() })
+            }}
+          >
+            <Label htmlFor='transfer-recipient'>New owner</Label>
+            <Input
+              id='transfer-recipient'
+              value={recipient}
+              onChange={(e) => setRecipient(e.target.value)}
+              placeholder='User name'
+              autoComplete='off'
+            />
+            <p className='type-caption text-muted-foreground'>
+              They are told in their notifications. You keep your own conversations with it.
+            </p>
+          </form>
+          <DialogFooter>
+            <Button type='button' variant='ghost' onClick={() => setTransferring(null)}>
+              Cancel
+            </Button>
+            <Button
+              type='submit'
+              form='transfer-agent'
+              disabled={!recipient.trim() || transfer.isPending}
+            >
+              Transfer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AgentTemplatesDialog
+        open={templatesOpen}
+        onOpenChange={setTemplatesOpen}
+        onUse={(chosen) => {
+          setTemplate(chosen)
+          setDraft((d) => ({ ...d, name: chosen.name, description: chosen.description }))
+          setTemplatesOpen(false)
+          setCreateOpen(true)
+        }}
+      />
+
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent placement='top' className='top-24 sm:max-w-[520px]'>
+        <DialogContent className='sm:top-24 sm:max-w-[520px]'>
           <DialogHeader className='flex-row items-center gap-2.5'>
             <IconTile icon={MessageSquare} tone='lake' />
             <div className='flex flex-col gap-0.5'>
@@ -455,7 +798,7 @@ export function AgentsPage() {
           {/* A form, so Enter in the name field creates the agent. */}
           <form
             id='create-agent'
-            className='flex flex-col gap-3.5'
+            className='flex flex-col gap-3.5 pt-1'
             onSubmit={(event) => {
               event.preventDefault()
               if (draft.name.trim() && !createAgent.isPending) createAgent.mutate()
@@ -477,6 +820,7 @@ export function AgentsPage() {
                 value={draft.description}
                 onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
                 placeholder='Answers sales and revenue questions'
+                className='h-16 min-h-16'
               />
             </div>
             <div className='flex flex-col gap-1.5'>
@@ -501,8 +845,34 @@ export function AgentsPage() {
                 Agents use semantic views first and write SQL only when a metric is missing.
               </p>
             </div>
+            <div role='radiogroup' aria-label='Answers as' className='flex flex-col gap-1.5'>
+              <span className='type-caption text-ink-secondary'>Answers as</span>
+              <AnswersAsChoice
+                selected
+                title='The person asking'
+                description='Uses their active role. Two people can get different answers.'
+              />
+              <AnswersAsChoice
+                selected={false}
+                disabled
+                title='A service role'
+                description='Answers run as the person asking, using their active role.'
+              />
+            </div>
           </form>
           <DialogFooter>
+            <Button
+              type='button'
+              variant='ghost'
+              className='sm:me-auto'
+              onClick={() => {
+                setCreateOpen(false)
+                setTemplatesOpen(true)
+              }}
+            >
+              <LayoutGrid />
+              Start from a template
+            </Button>
             <Button type='button' variant='ghost' onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>

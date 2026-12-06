@@ -1084,6 +1084,12 @@ describe('QA multiple tabs', { timeout: 40_000 }, () => {
     await expect.poll(() => document.querySelectorAll('[data-testid="kpi-value"]').length).toBe(2)
     await A.getByRole('button', { name: 'Edit' }).click()
     await B.getByRole('button', { name: 'Edit' }).click()
+    // Hold event delivery at the revision B loaded while A commits.
+    // A slow click must not turn this case into the convergence scenario above.
+    const staleEvents = { events: [], through: revision, next_sequence: revision }
+    const requests = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((url: string, options?: RequestInit) =>
+      url.includes('/events') ? Promise.resolve(json(staleEvents)) : requests(url, options))
     await A.getByRole('button', { name: 'Widget actions' }).click()
     await page.getByRole('menuitem', { name: 'Remove' }).click()
     await expect.poll(() => operations.length).toBe(1)

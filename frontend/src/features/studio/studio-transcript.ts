@@ -268,7 +268,9 @@ export function stepsFromParts(parts: TurnPart[]): RailStep[] {
           skillName: part.skillName,
           displayName: part.displayName,
           text: toolText(part),
-          status: part.status,
+          // A refused table shows as Denied with the access card, not as a failure.
+          status: part.access ? "denied" : part.status,
+          ...(part.access ? { access: part.access } : {}),
           preview: part.toolName === "load_skill" ? undefined : part.preview,
           detail: showsToolDetail(part.toolName) ? part.detail : undefined,
           ...(part.reason ? { reason: part.reason } : {}),
@@ -693,7 +695,16 @@ export function replayThread(messages: AgentMessage[]): TranscriptTurn[] {
               step.name === "load_skill"
                 ? describeStatus(step.name, step.status, step.arguments?.name)
                 : step.status_text || describeTool(step.name),
-            status: step.status === "failed" ? "failed" : "done",
+            status: step.access_denied ? "denied" : step.status === "failed" ? "failed" : "done",
+            ...(step.access_denied?.object
+              ? {
+                  access: {
+                    object: step.access_denied.object,
+                    role: step.access_denied.role,
+                    roles: step.access_denied.roles_with_access ?? [],
+                  },
+                }
+              : {}),
             preview:
               step.name === "load_skill"
                 ? undefined
@@ -702,6 +713,8 @@ export function replayThread(messages: AgentMessage[]): TranscriptTurn[] {
               ? step.detail || undefined
               : undefined,
             ...(typeof step.duration_ms === "number" ? { durationMs: step.duration_ms } : {}),
+            // A stored failure keeps its recorded error, so the card says why it failed.
+            ...(step.status === "failed" && step.error ? { reason: step.error } : {}),
           });
           break;
         }
@@ -910,6 +923,10 @@ function guardStep(steps: RailStep[], decision: GuardDecision): RailStep {
     label: "guard",
     text: GUARD_VERB[decision.action] ?? "Guard decision",
     status: decision.action === "blocked" ? "denied" : "done",
+    // A refused call keeps the tool's plain name, so the run shows it as a refused card.
+    ...(decision.action === "blocked" && decision.tool_name
+      ? { displayName: describeTool(decision.tool_name), refusedTool: decision.tool_name, reason: decision.message }
+      : {}),
     body: [decision.message, where ? `Where: ${where}` : "", `Rule: ${decision.rule_id}`]
       .filter(Boolean)
       .join("\n"),

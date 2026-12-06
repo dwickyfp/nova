@@ -3,6 +3,9 @@ import { threadTitle } from "./thread-title";
 import { relativeUpdatedAt } from "./thread-time";
 import { GREETING } from "./greeting";
 import { DatavizGreeting } from "./dataviz/dataviz-greeting";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { useMedia } from "./use-studio-size";
+import { PhoneSuggestedQuestions, suggestionIcon, suggestionSource, useSuggestedQuestions, type SuggestedQuestion } from "./studio-suggestions";
 import {
   memo,
   useCallback,
@@ -12,8 +15,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import type { SelectedModel } from "@/features/assistant/assistant-provider";
 import type { MyFile } from "./files/api";
@@ -31,6 +34,8 @@ import {
   Play,
   X,
   FileUp,
+  Info,
+  ArrowDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -67,6 +72,8 @@ import {
   MAX_TEXT_TOTAL_BYTES,
   myFileContents,
   readAttachment,
+  AttachmentRefused,
+  type FileInProgress,
   type PendingAttachment,
 } from "./studio-attachments";
 import { Composer } from "./studio-composer";
@@ -99,8 +106,8 @@ import { parseStudioRecord } from "./runtime/protocol";
 import type { ArtifactEventRecord } from "./runtime/artifacts/api";
 import { ArtifactProvider, ArtifactSidePanel, SaveSuggestion } from "./runtime/artifacts/artifact-views";
 import { ArtifactChatCard, artifactCardMeta } from "./artifacts/artifact-card";
-import { KIND_LOOK } from "./artifacts/kit";
-import { artifactKeys } from "./artifacts/api";
+import { KIND_LOOK, KindTile } from "./artifacts/kit";
+import { artifactKeys, studioArtifactsApi, type ArtifactListItem } from "./artifacts/api";
 import { artifactPlaceholder, artifactTurnInput, artifactWorkDetail, regionIcon, useArtifactChatLink } from "./artifact-chat-link";
 import { artifactScope } from "./runtime/artifacts/scope";
 import { STUDIO_HANDOFF_EVENT, takeChatHandoffs } from "./studio-handoff";
@@ -382,6 +389,7 @@ export function StudioChat({
     if (!preserveDraft.current) {
       setInput("");
       setAttachments([]);
+      setFileStates([]);
     }
     preserveDraft.current = false;
     setDeepenTarget(null);
@@ -424,6 +432,7 @@ export function StudioChat({
         setOlderCursor(detail.next_cursor ?? null);
         setTurns(restored);
         setAttachments([]);
+        setFileStates([]);
         setDeepenTarget(null);
         if (active?.run_id && unfinished && !unfinished.messageId) {
           const controller = new AbortController();
@@ -482,6 +491,7 @@ export function StudioChat({
     setLoadingOlder(false);
     setInput("");
     setAttachments([]);
+    setFileStates([]);
     setDeepenTarget(null);
   }, [discardQueuedEvents, newChatNonce]);
 
@@ -508,9 +518,19 @@ export function StudioChat({
       const el = event.currentTarget;
       followOutputRef.current =
         el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+      setBehind(!followOutputRef.current);
     },
     [],
   );
+  /** The reader is away from the end of the conversation (M2 "Jump to latest"). */
+  const [behind, setBehind] = useState(false);
+  const jumpToLatest = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    followOutputRef.current = true;
+    setBehind(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, []);
   // Pin to the newest content before the browser paints, so an opened thread
   // shows its end on the first frame instead of its top and then a jump.
   useLayoutEffect(() => {
@@ -583,14 +603,12 @@ export function StudioChat({
 
   /** L3: files dragged over the chat (how many), or 0. */
   const [dragging, setDragging] = useState(0);
+  /** L3b: files still being read, and files that were not added. */
+  const [fileStates, setFileStates] = useState<FileInProgress[]>([]);
   const addFiles = useCallback(async (files: FileList | File[], fromMyFiles?: (file: File) => string | undefined) => {
     setReadingFiles(true);
-    try {
-      const added = await Promise.all(Array.from(files, async (file) => {
-        const item = await readAttachment(file);
-        const held = fromMyFiles?.(file);
-        return held === undefined ? item : { ...item, fromMyFiles: held };
-      }));
+    // Each file joins as soon as it is read, so a slow file does not hold the others (L3b).
+    const accept = (added: PendingAttachment[]) => {
       setAttachments((current) => {
         const next = [...current, ...added];
         if (next.length > MAX_FILES) {
@@ -612,6 +630,30 @@ export function StudioChat({
         }
         return next;
       });
+    };
+    try {
+      await Promise.all(Array.from(files, async (file) => {
+        const id = crypto.randomUUID();
+        const update = (next: FileInProgress | null) =>
+          setFileStates((current) => (next ? [...current.filter((item) => item.id !== id), next] : current.filter((item) => item.id !== id)));
+        update({ id, name: file.name, state: "reading", loaded: 0, total: file.size });
+        try {
+          const item = await readAttachment(file, (loaded) =>
+            setFileStates((current) => current.map((entry) => (entry.id === id && entry.state === "reading" ? { ...entry, loaded } : entry))));
+          update(null);
+          const held = fromMyFiles?.(file);
+          accept([held === undefined ? item : { ...item, fromMyFiles: held }]);
+        } catch (error) {
+          // A refused file stays in the composer as a red card that says why.
+          const refused = error instanceof AttachmentRefused;
+          update({
+            id, name: file.name, state: "refused",
+            meta: refused ? error.meta : "Could not be read · not added",
+            message: (error as Error).message,
+            ...(refused ? {} : { file }),
+          });
+        }
+      }));
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
@@ -670,11 +712,13 @@ export function StudioChat({
       if (!retry) {
         setInput("");
         setAttachments([]);
+        setFileStates([]);
       }
       setStreaming(true);
       stopRequestedRef.current = false;
       setDeepenTarget(null);
       if (variant !== "panel") rememberLastAgent(agent.agent_id);
+      if (variant !== "panel") rememberRole(currentRole);
 
       let accepted = false;
       let submittedThread: string | null = null;
@@ -987,8 +1031,18 @@ export function StudioChat({
       (turn) => turn.question.trim().split(/\s+/)[0] === CREATE_SKILL_COMMAND,
     );
 
+  const isMobile = useIsMobile();
+  // Frame M1 pins the composer above the tab bar even on the welcome page.
+  const phoneWelcome = isMobile && variant === "full";
+  // Phones and tablets draw the mob_studio composer (frames M1, M6).
+  const compactComposer = useMedia("(max-width: 1023px)") && variant === "full";
+  // Only a brand-new chat shows suggestions, so only it asks for them.
+  const suggestions = useSuggestedQuestions(
+    variant === "full" && welcome && !activeThreadId ? agent?.agent_id ?? null : null,
+    agent?.sample_questions ?? [],
+  );
   const inlineComposer =
-    variant === "full" && Boolean(agent) && !loadingThread && turns.length === 0 && !creatingSkill;
+    variant === "full" && !isMobile && Boolean(agent) && !loadingThread && turns.length === 0 && !creatingSkill;
   // Sending the first message moves the composer from the welcome page to the
   // bottom; keep the caret in it.
   const wasInline = useRef(inlineComposer);
@@ -1031,6 +1085,13 @@ export function StudioChat({
           threadId={activeThreadId}
           role={currentRole}
           onRemoveAttachment={(id) => setAttachments((current) => current.filter((item) => item.id !== id))}
+          filesInProgress={fileStates}
+          onDismissFile={(id) => setFileStates((current) => current.filter((item) => item.id !== id))}
+          onRetryFile={(id) => {
+            const entry = fileStates.find((item) => item.id === id);
+            setFileStates((current) => current.filter((item) => item.id !== id));
+            if (entry?.state === "refused" && entry.file) void addFiles([entry.file]);
+          }}
             streaming={streaming}
             awaitingAnswer={awaitingAnswer}
             disabled={!agent}
@@ -1040,7 +1101,7 @@ export function StudioChat({
             onSelectAgent={(id) => void selectComposerAgent(id)}
             agentPicker={variant !== "panel"}
             note={inlineComposer ? null : artifactLink ? "Edits you ask for here appear in the open artifact." : undefined}
-            placeholder={artifactPlaceholder(artifactLink) ?? undefined}
+            placeholder={compactComposer ? "Ask Astro about your data" : artifactPlaceholder(artifactLink) ?? undefined}
             context={
               artifactLink?.region
                 ? {
@@ -1102,7 +1163,7 @@ export function StudioChat({
               variant === "panel" ? "px-3 sm:px-4" : "max-w-[752px] px-4",
               variant === "panel"
                 ? welcome ? "shrink-0 pt-6 pb-6" : "py-6"
-                : welcome ? "pt-10 pb-5 sm:pt-[72px]" : "pt-6 pb-3",
+                : welcome ? phoneWelcome ? "pt-3 pb-4" : "pt-10 pb-5 sm:pt-[72px]" : "pt-6 pb-3 max-lg:pt-4 max-sm:pt-3",
             )}
           >
             {agent && loadingThread && empty ? (
@@ -1130,19 +1191,32 @@ export function StudioChat({
                 recentChats={recentChats}
                 onOpenThread={onOpenThread}
               />
+            ) : phoneWelcome && (empty || !agent) ? (
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-1 pt-4 pb-1">
+                  <h1 className="text-[24px] leading-[29px] font-medium tracking-[-0.5px] text-foreground">
+                    <GreetingText displayName={displayName} />
+                  </h1>
+                  <p className="type-body text-muted-foreground">What would you like to work on?</p>
+                </div>
+                {!creatingSkill && agent && suggestions.length > 0 ? (
+                  <PhoneSuggestedQuestions questions={suggestions} onPick={(text) => void send(text)} />
+                ) : null}
+              </div>
             ) : empty || !agent ? (
               <div className="flex flex-col items-center gap-[18px]">
+                {agent && !creatingSkill ? <RoleSwitchNotice role={currentRole} /> : null}
                 <Greeting displayName={displayName} />
                 {inlineComposer ? <div data-testid="studio-composer" className="w-full">{composer}</div> : null}
-                {!creatingSkill && agent && agent.sample_questions.length > 0 ? (
-                  <SuggestedQuestions questions={agent.sample_questions} onPick={(text) => void send(text)} />
+                {!creatingSkill && agent && suggestions.length > 0 ? (
+                  <SuggestedQuestions questions={suggestions} onPick={(text) => void send(text)} />
                 ) : null}
-                {!creatingSkill && agent && recentChats.length > 0 && onOpenThread ? (
+                {!creatingSkill && agent && onOpenThread ? (
                   <ContinueWhereYouLeftOff threads={recentChats} onOpen={onOpenThread} />
                 ) : null}
               </div>
             ) : (
-              <div className="flex flex-col gap-[18px]">
+              <div className="flex flex-col gap-[18px] max-lg:gap-2.5">
                 {olderCursor ? (
                   <Button type="button" variant="ghost" size="sm" className="h-auto min-h-11 self-center py-3 sm:min-h-0 sm:py-2"
                     disabled={loadingOlder || streaming || loadingThread} onClick={() => void loadOlderMessages()}>
@@ -1180,11 +1254,25 @@ export function StudioChat({
               </div>
             )}
           </div>
+          {behind && !empty ? (
+            // M2: the reader scrolled away from the end; one tap goes back to it.
+            <div className="pointer-events-none sticky bottom-3 flex shrink-0 justify-center">
+              <button
+                type="button"
+                aria-label="Jump to latest"
+                title="Jump to latest"
+                onClick={jumpToLatest}
+                className="pointer-events-auto flex size-10 items-center justify-center rounded-full border border-[var(--border-strong)] bg-surface text-foreground hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <ArrowDown aria-hidden="true" className="size-[18px]" />
+              </button>
+            </div>
+          ) : null}
         </div>
 
         <ArtifactSidePanel part={artifactPart} scope={panelScope} onClose={() => setArtifactOpen(null)} />
         {inlineComposer ? null : (
-          <div data-testid="studio-composer" className="w-full shrink-0 px-4 pb-3">
+          <div data-testid="studio-composer" className="w-full shrink-0 px-4 pb-3 max-lg:pb-4">
             {composer}
           </div>
         )}
@@ -1324,7 +1412,7 @@ const TurnView = memo(function TurnView({
   );
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3 max-lg:gap-2.5">
       {turn.origin === "reconsider" ? (
         <div className="nova-chat-item flex items-center gap-2 type-body text-muted-foreground">
           <RefreshCcw aria-hidden="true" className="size-3.5" />
@@ -1332,7 +1420,7 @@ const TurnView = memo(function TurnView({
         </div>
       ) : (
         <div className="nova-chat-item group/user relative flex flex-col items-end gap-1">
-          <div className="max-w-[520px] rounded-[14px] bg-muted px-3.5 py-[9px] type-body text-foreground max-sm:max-w-[85%]">
+          <div className="max-w-[520px] rounded-[14px] bg-muted px-3.5 py-[9px] type-body text-foreground max-lg:max-w-[268px] max-lg:rounded-[18px] max-lg:py-2.5 max-lg:text-[15px] max-lg:leading-[21px] max-sm:max-w-[85%]">
             {turn.attachments?.length ? (
               <div className="mb-2 flex flex-wrap gap-1.5" aria-label="Attached files">
                 {turn.attachments.map((item, index) => (
@@ -1487,9 +1575,25 @@ const TurnView = memo(function TurnView({
 
 
 /** The client's daypart, re-read each minute so an open tab crosses noon or 18:00 on time. */
+/** A greeting uses the first word of the preferred name: "Dwicky F." is greeted as "Dwicky". */
+function greetingName(displayName?: string | null): string {
+  return displayName?.trim().split(/\s+/)[0] ?? "";
+}
+
+function GreetingText({ displayName }: { displayName?: string | null }) {
+  const daypart = useClientDaypart();
+  const name = greetingName(displayName);
+  return (
+    <>
+      {GREETING[daypart]}
+      {name ? `, ${name}` : ""}
+    </>
+  );
+}
+
 function Greeting({ displayName }: { displayName?: string | null }) {
   const daypart = useClientDaypart();
-  const name = displayName?.trim();
+  const name = greetingName(displayName);
   return (
     <div className="flex flex-col items-center gap-1 pt-6 pb-1 text-center">
       <h1 className="type-title-document text-balance text-foreground">
@@ -1521,7 +1625,7 @@ function SuggestedQuestions({
   questions,
   onPick,
 }: {
-  questions: string[];
+  questions: SuggestedQuestion[];
   onPick: (text: string) => void;
 }) {
   const [allOpen, setAllOpen] = useState(false);
@@ -1545,19 +1649,26 @@ function SuggestedQuestions({
             </button>
           ) : null}
         </div>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {questions.slice(0, 4).map((question) => (
-            <button
-              key={question}
-              type="button"
-              title={question}
-              onClick={() => pick(question)}
-              className="flex min-h-16 items-start gap-2.5 rounded-lg border border-border bg-surface p-3 text-start transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              <MessageSquare aria-hidden="true" className="mt-px size-[15px] shrink-0 text-muted-foreground" />
-              <span className="line-clamp-2 type-body text-foreground">{question}</span>
-            </button>
-          ))}
+        <div className="grid grid-cols-1 gap-x-2 gap-y-2.5 sm:grid-cols-2">
+          {questions.slice(0, 4).map((item) => {
+            const Icon = suggestionIcon(item);
+            const source = suggestionSource(item);
+            return (
+              <button
+                key={item.question}
+                type="button"
+                title={item.question}
+                onClick={() => pick(item.question)}
+                className="flex min-h-16 items-start gap-2.5 rounded-lg border border-border bg-surface p-3 text-start transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <Icon aria-hidden="true" className="mt-px size-[15px] shrink-0 text-muted-foreground" />
+                <span className="flex min-w-0 flex-col gap-[3px]">
+                  <span className="line-clamp-2 type-body text-foreground">{item.question}</span>
+                  {source ? <span className="truncate type-caption text-muted-foreground">{source}</span> : null}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </section>
       {questions.length > 4 ? (
@@ -1568,14 +1679,14 @@ function SuggestedQuestions({
               <DialogDescription>Choose a question to start a chat.</DialogDescription>
             </DialogHeader>
             <div className="grid gap-2 sm:grid-cols-2">
-              {questions.map((question) => (
+              {questions.map((item) => (
                 <button
-                  key={question}
+                  key={item.question}
                   type="button"
-                  onClick={() => pick(question)}
+                  onClick={() => pick(item.question)}
                   className="rounded-lg border border-border bg-surface p-3 text-start type-body text-foreground transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
-                  {question}
+                  {item.question}
                 </button>
               ))}
             </div>
@@ -1586,7 +1697,31 @@ function SuggestedQuestions({
   );
 }
 
-/** The newest conversations as compact cards on the welcome page (frame L1). */
+/** "edited 1 h ago", "edited yesterday", "edited Dec 4": when an artifact last changed (frame L1). */
+function editedAgo(iso: string): string {
+  const updated = new Date(iso);
+  if (Number.isNaN(updated.getTime())) return "";
+  const now = new Date();
+  const elapsed = now.getTime() - updated.getTime();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (elapsed < 60_000) return "edited just now";
+  if (elapsed < 3_600_000) return `edited ${Math.floor(elapsed / 60_000)} min ago`;
+  if (updated.getTime() >= startOfToday) return `edited ${Math.floor(elapsed / 3_600_000)} h ago`;
+  if (updated.getTime() >= startOfToday - 86_400_000) return "edited yesterday";
+  return `edited ${updated.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+}
+
+type ContinueItem =
+  | { kind: "chat"; id: string; title: string; meta: string; at: number; thread: AgentThread }
+  | { kind: "artifact"; id: string; title: string; meta: string; at: number; artifact: ArtifactListItem };
+
+const CONTINUE_CARD =
+  "flex h-[52px] min-w-0 items-center gap-2.5 rounded-lg border border-border bg-surface px-3 text-start transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+
+/**
+ * The three newest chats and artifacts as compact cards on the welcome page
+ * (frame L1), newest first. An artifact opens on its own page.
+ */
 function ContinueWhereYouLeftOff({
   threads,
   onOpen,
@@ -1594,29 +1729,128 @@ function ContinueWhereYouLeftOff({
   threads: AgentThread[];
   onOpen: (threadId: string) => void;
 }) {
+  const navigate = useNavigate();
+  const artifacts = useQuery({
+    queryKey: artifactKeys.list,
+    queryFn: async ({ signal }) => (await studioArtifactsApi.list(signal)) ?? { artifacts: [] },
+    retry: false,
+  });
+  const items: ContinueItem[] = [
+    ...threads.map((thread): ContinueItem => ({
+      kind: "chat",
+      id: thread.thread_id,
+      title: thread.title || "Untitled",
+      meta: `Chat · ${relativeUpdatedAt(thread.updated_at)}`,
+      at: Date.parse(thread.updated_at) || 0,
+      thread,
+    })),
+    ...(artifacts.data?.artifacts ?? []).map((artifact): ContinueItem => ({
+      kind: "artifact",
+      id: artifact.artifact_id,
+      title: artifact.title || "Untitled",
+      meta: `${KIND_LOOK[artifact.kind].label} · ${editedAgo(artifact.updated_at)}`,
+      at: Date.parse(artifact.updated_at) || 0,
+      artifact,
+    })),
+  ]
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 3);
+  if (items.length === 0) return null;
+
   return (
     <section aria-labelledby="continue-chats" className="flex w-full flex-col gap-2">
       <h2 id="continue-chats" className="type-caption text-muted-foreground">Continue where you left off</h2>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        {threads.slice(0, 3).map((thread) => (
+        {items.map((item) => (
           <button
-            key={thread.thread_id}
+            key={`${item.kind}-${item.id}`}
             type="button"
-            title={thread.title || "Untitled"}
-            onClick={() => onOpen(thread.thread_id)}
-            className="flex h-[52px] min-w-0 items-center gap-2.5 rounded-lg border border-border bg-surface px-3 text-start transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            title={item.title}
+            onClick={() =>
+              item.kind === "chat"
+                ? onOpen(item.id)
+                : void navigate({ to: "/studio", search: { view: "artifacts", artifact: item.id } })
+            }
+            className={CONTINUE_CARD}
           >
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-tile-lake-bg text-tile-lake">
-              <MessageSquare aria-hidden="true" className="size-4" />
-            </span>
+            {item.kind === "chat" ? (
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-tile-lake-bg text-tile-lake">
+                <MessageSquare aria-hidden="true" className="size-4" />
+              </span>
+            ) : (
+              <KindTile kind={item.artifact.kind} />
+            )}
             <span className="flex min-w-0 flex-col">
-              <span className="truncate type-body-medium text-foreground">{thread.title || "Untitled"}</span>
-              <span className="truncate type-caption text-muted-foreground">Chat · {relativeUpdatedAt(thread.updated_at)}</span>
+              <span className="truncate type-body-medium text-foreground">{item.title}</span>
+              <span className="truncate type-caption text-muted-foreground">{item.meta}</span>
             </span>
           </button>
         ))}
       </div>
     </section>
+  );
+}
+
+const LAST_ROLE_KEY = "lakespace.studio.last-role";
+
+function storedRole(): string | null {
+  try {
+    return window.localStorage.getItem(LAST_ROLE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** The role the person last acknowledged in Studio: by dismissing the notice or by asking in it. */
+function rememberRole(role: string | null) {
+  if (!role) return;
+  try {
+    window.localStorage.setItem(LAST_ROLE_KEY, role);
+  } catch {
+    // Storage is unavailable in this browser; the notice then follows live switches only.
+  }
+}
+
+/**
+ * L1: after a role switch, the welcome page says that answers and suggestions
+ * now follow the new role's data, until the person dismisses it or asks a
+ * question in the new role. The acknowledged role is a per-browser convenience.
+ */
+function RoleSwitchNotice({ role }: { role: string | null }) {
+  const [switchedTo, setSwitchedTo] = useState<string | null>(() => {
+    const previous = storedRole();
+    return role && previous && previous !== role ? role : null;
+  });
+  const [seenRole, setSeenRole] = useState(role);
+  if (role !== seenRole) {
+    setSeenRole(role);
+    // The role can arrive after the first render; compare it with the
+    // acknowledged role, or with the one shown before a live switch.
+    const previous = seenRole ?? storedRole();
+    if (role && previous && previous !== role) setSwitchedTo(role);
+  }
+  useEffect(() => {
+    // The first role seen in this browser needs no notice.
+    if (role && storedRole() === null) rememberRole(role);
+  }, [role]);
+  if (!switchedTo || switchedTo !== role) return null;
+  return (
+    <div role="status" className="flex min-h-8 w-full items-center gap-2 rounded-[9px] bg-status-info-bg px-3 py-1.5">
+      <Info aria-hidden="true" className="size-3.5 shrink-0 text-status-info" />
+      <p className="flex-1 type-caption text-ink-secondary">
+        You switched to {role}. Answers and suggestions now use the data {role} can see.
+      </p>
+      <button
+        type="button"
+        onClick={() => {
+          rememberRole(role);
+          setSwitchedTo(null);
+        }}
+        className="rounded-xs type-caption-medium text-ink-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        Dismiss
+      </button>
+    </div>
   );
 }
 

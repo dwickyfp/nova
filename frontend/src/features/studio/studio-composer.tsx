@@ -6,9 +6,10 @@ import { cn } from "@/lib/utils";
 import type { Agent } from "@/features/agents/api";
 import type { SelectedModel } from "@/features/assistant/assistant-provider";
 import { SKILL_AUTHOR_ID } from "./skill-document";
-import { ACCEPTED_EXTENSIONS, MAX_FILES, type PendingAttachment } from "./studio-attachments";
-import { AttachMenu, FileCard, MemoryIndicator, ModelPicker, PILL } from "./composer-parts";
-import { ComposerMenu, mentionQuery, menuOptionId, slashQuery, useMentionItems, useSkillItems, type MenuItem } from "./composer-menus";
+import { ACCEPTED_EXTENSIONS, MAX_FILES, readingMeta, type FileInProgress, type PendingAttachment } from "./studio-attachments";
+import { AttachMenu, FileCard, MemoryIndicator, ModelPicker, PHONE_PILL, PILL } from "./composer-parts";
+import { ComposerMenu, mentionQuery, menuOptionId, PhoneMentionSheet, slashQuery, useMentionItems, useSkillItems, type MenuItem } from "./composer-menus";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { MyFilesPicker } from "./composer-file-picker";
 import { fileSize, myFilesApi, fileKeys, type MyFile } from "./files/api";
 import { useQuery } from "@tanstack/react-query";
@@ -35,7 +36,7 @@ function AgentPicker({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" disabled={disabled} aria-label={`Agent: ${agent?.name ?? "none"}`} className={PILL}>
+        <button type="button" disabled={disabled} aria-label={`Agent: ${agent?.name ?? "none"}`} className={cn(PILL, PHONE_PILL)}>
           <BrainCircuit aria-hidden="true" className="size-[13px] shrink-0 text-lake" />
           <span className="truncate">{agent?.name ?? "Select an agent"}</span>
           <ChevronDown aria-hidden="true" className="size-[11px] shrink-0 text-muted-foreground" />
@@ -85,6 +86,9 @@ export const Composer = ({
   onSend,
   onStop,
   readingFiles,
+  filesInProgress = [],
+  onDismissFile,
+  onRetryFile,
   attachments,
   onAddFiles,
   onAttachMyFiles,
@@ -125,6 +129,10 @@ export const Composer = ({
   onSend: () => void;
   onStop: () => void;
   readingFiles: boolean;
+  /** L3b: files still being read, and files that were not added. */
+  filesInProgress?: FileInProgress[];
+  onDismissFile?: (id: string) => void;
+  onRetryFile?: (id: string) => void;
   attachments: PendingAttachment[];
   onAddFiles: (files: FileList | File[]) => void;
   /** Attach files kept in My files; absent where My files is not offered. */
@@ -152,6 +160,7 @@ export const Composer = ({
   role?: string | null;
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const listId = useId();
   const [focused, setFocused] = useState(false);
@@ -163,9 +172,12 @@ export const Composer = ({
   const mention = slash === null ? mentionQuery(value, caret) : null;
   const kind = slash !== null ? "skills" : mention ? "mention" : null;
   const skillItems = useSkillItems(focused ? slash : null);
-  const mentionItems = useMentionItems(focused && mention ? mention.query : null, threadId);
+  const phone = useIsMobile();
+  // M4: on a phone the mention list is a sheet, which keeps open while its search field has focus.
+  const phoneMention = phone && kind === "mention" && !disabled && dismissedAt !== value;
+  const mentionItems = useMentionItems((focused || phoneMention) && mention ? mention.query : null, threadId);
   const items: MenuItem[] = kind === "skills" ? skillItems : kind === "mention" ? mentionItems : [];
-  const menuOpen = focused && !disabled && kind !== null && dismissedAt !== value;
+  const menuOpen = focused && !disabled && kind !== null && dismissedAt !== value && !phoneMention;
   const key = `${kind}:${slash ?? mention?.query ?? ""}`;
   const active = activeState.key === key ? Math.min(activeState.index, Math.max(items.length - 1, 0)) : 0;
   const setActive = (index: number) => setActiveState({ key, index });
@@ -176,7 +188,6 @@ export const Composer = ({
     enabled: Boolean(onAttachMyFiles),
     staleTime: 30_000,
   });
-  const busy = disabled || streaming || readingFiles;
   const stoppable = streaming && !awaitingAnswer;
   // While a question waits, files and the model can be readied for the next message.
   const preparing = disabled || stoppable || readingFiles;
@@ -223,12 +234,12 @@ export const Composer = ({
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-[720px] flex-col items-center gap-1.5">
+    <div className="mx-auto flex w-full max-w-[720px] flex-col items-center gap-1.5 max-lg:gap-3">
       <Popover open={menuOpen} onOpenChange={(open) => !open && setDismissedAt(value)}>
       <PopoverAnchor asChild>
       {/* SPEC composer: radius 14, padding 12 10 10 14, a text area at least
           three rows high over the toolbar. */}
-      <div ref={boxRef} className="flex w-full flex-col gap-2 overflow-hidden rounded-3xl border border-input bg-surface pt-3 pe-2.5 pb-2.5 ps-3.5 shadow-(--shadow-surface) transition-colors focus-within:border-lake">
+      <div ref={boxRef} className="flex w-full flex-col gap-2 overflow-hidden rounded-3xl border border-input bg-surface pt-3 pe-2.5 pb-2.5 ps-3.5 shadow-(--shadow-surface) transition-colors focus-within:border-lake max-lg:gap-0.5 max-lg:rounded-[20px] max-lg:pt-2 max-lg:pe-1.5 max-lg:pb-1.5 max-lg:ps-3 max-lg:shadow-none">
         <input
           ref={fileInputRef}
           type="file"
@@ -237,6 +248,19 @@ export const Composer = ({
           tabIndex={-1}
           accept={ACCEPTED_EXTENSIONS.join(",")}
           multiple
+          onChange={(event) => {
+            if (event.currentTarget.files?.length) onAddFiles(event.currentTarget.files);
+            event.currentTarget.value = "";
+          }}
+        />
+        <input
+          ref={photoInputRef}
+          type="file"
+          aria-label="Take a photo"
+          className="sr-only"
+          tabIndex={-1}
+          accept="image/*"
+          capture="environment"
           onChange={(event) => {
             if (event.currentTarget.files?.length) onAddFiles(event.currentTarget.files);
             event.currentTarget.value = "";
@@ -269,7 +293,7 @@ export const Composer = ({
             </span>
           </div>
         ) : null}
-        {attachments.length ? (
+        {attachments.length || filesInProgress.length ? (
           <div className="flex flex-wrap gap-2" aria-label="Files ready to send">
             {attachments.map((item) => (
               <FileCard
@@ -280,8 +304,30 @@ export const Composer = ({
                 onRemove={() => onRemoveAttachment(item.id)}
               />
             ))}
+            {filesInProgress.map((item) =>
+              item.state === "reading" ? (
+                <FileCard
+                  key={item.id}
+                  name={item.name}
+                  meta={readingMeta(item.loaded, item.total)}
+                  progress={item.total ? item.loaded / item.total : 0}
+                />
+              ) : (
+                <FileCard
+                  key={item.id}
+                  name={item.name}
+                  meta={item.meta}
+                  error
+                  onRetry={item.file && onRetryFile ? () => onRetryFile(item.id) : undefined}
+                  onRemove={onDismissFile ? () => onDismissFile(item.id) : undefined}
+                />
+              ),
+            )}
           </div>
         ) : null}
+        <span role="status" className="sr-only">
+          {filesInProgress.filter((item) => item.state === "refused").map((item) => item.state === "refused" ? item.message : "").join(" ")}
+        </span>
         <textarea
           ref={ref}
           value={value}
@@ -301,13 +347,14 @@ export const Composer = ({
           placeholder={placeholder}
           rows={1}
           disabled={disabled}
-          className="min-h-12 max-h-36 w-full shrink-0 resize-none bg-transparent pt-0.5 pe-1 type-body text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
+          className="min-h-12 max-h-36 w-full shrink-0 resize-none bg-transparent pt-0.5 pe-1 type-body text-foreground max-lg:min-h-[34px] max-lg:py-1.5 max-lg:pe-1.5 max-lg:text-[16px] max-lg:leading-[22px] outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
         />
-        <div className="flex h-7 min-w-0 items-center gap-1.5 max-sm:h-11">
+        <div className="flex h-7 min-w-0 items-center gap-1.5 max-lg:h-11 max-lg:gap-0.5">
           <AttachMenu
             disabled={preparing || room <= 0}
             myFilesCount={onAttachMyFiles ? (myFiles.data?.files?.length ?? null) : null}
             onUpload={() => fileInputRef.current?.click()}
+            onPhoto={() => photoInputRef.current?.click()}
             onMyFiles={onAttachMyFiles ? () => setPicking(true) : undefined}
           />
 
@@ -326,7 +373,7 @@ export const Composer = ({
             disabled={disabled || sendDisabled || readingFiles || awaitingAnswer || (!stoppable && !value.trim() && !attachments.length)}
             aria-label={stoppable ? "Stop" : "Send"}
             className={cn(
-              "flex size-7 shrink-0 items-center justify-center rounded-md transition-colors max-sm:size-11 max-sm:rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none",
+              "flex size-7 shrink-0 items-center justify-center rounded-md transition-colors max-lg:size-11 max-lg:rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none",
               stoppable
                 ? "bg-ink text-background"
                 : "bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground",
@@ -356,13 +403,28 @@ export const Composer = ({
         />
       ) : null}
       </Popover>
+      {phone && mention ? (
+        <PhoneMentionSheet
+          open={phoneMention}
+          query={mention.query}
+          items={mentionItems}
+          onQuery={(query) => {
+            const end = mention.start + 1 + mention.query.length;
+            onChange(value.slice(0, mention.start + 1) + query + value.slice(end));
+            setCaret(mention.start + 1 + query.length);
+          }}
+          onChoose={choose}
+          onClose={() => setDismissedAt(value)}
+        />
+      ) : null}
       <p className="sr-only" aria-live="polite">
         {menuOpen
           ? `${items.length} ${items.length === 1 ? "choice" : "choices"} available. Use the up and down arrows to choose, Enter to insert.`
           : ""}
       </p>
       {note ? (
-        <p className="type-caption text-muted-foreground">
+        // Phones draw no note under the composer (M1–M6); the screen is too short for it.
+        <p className="type-caption text-muted-foreground max-sm:hidden">
           {stoppable ? "Stop keeps what is done so far. Running queries are cancelled." : note}
         </p>
       ) : null}

@@ -29,19 +29,28 @@ out of the features.
    new version to an existing model of that name or starts a new model.
 5. Under **What to predict**, choose **Yes or no** for classification or
    **A number** for regression, then choose **Algorithm**.
-6. Set **Held out for testing**, the share of rows kept aside to score the
-   model. The default is 20%. **Hyperparameters** is optional JSON. Click
-   **Next**.
+6. Choose **Optimise for**. Classification and regression target a 70% training,
+   15% validation and 15% test split. Set **Group rows by** in the Data step to
+   keep every row for a customer or other entity in one set. Group sizes can
+   change the exact shares. For **Over time**, specify the timestamp column
+   and forecast horizon. **Advanced settings** accepts estimator hyperparameters.
+   The time estimate uses the latest completed training run for this model.
+   A first run shows **No estimate yet**.
 7. Check **Review** and click **Train model**. The model appears in the list
-   with its status, headline metric, training rows and feature count.
+   with its status, headline metric, endpoint calls and mean endpoint latency.
 
-The cards above the list count the models an alias serves, the models that
-are ready, and the best score among models that report the same metric. Use
-**All**, **Serving** and **Training** or the search box to narrow the list.
+The training chip shows the version being trained. Its percentage weights loading, splitting the data, fitting, evaluation and registration by their duration in the model’s previous measured run. During loading it compares rows read with the previous input size. A first run shows **Training** without a percentage. Models trained before stage timing was recorded also show this label for their first measured run. To describe a model, open its row menu and choose **Edit description**.
+
+**Predictions** counts rows scored over the last seven days, including batch runs.
+For tree models that record feature importance, **Versions → Top features** shows the four highest weights for the selected version.
+
+The prediction percentage compares that count with the previous seven days. **Serving**
+counts models with an alias. The endpoint and batch counts show which serving
+models handled each kind of prediction during the period.
 
 ## Versions and deploying
 
-Click a model to open its versions. **Versions** lists each version with its
+Click a model to open its versions. Select a row and use **Compare** to choose another version with recorded metrics. **Versions** lists each version with its
 status and metrics. Select a version to compare it with the version its alias
 serves. **Metrics**, **Serving** and **Lineage** show the latest scores, the
 aliases that point at the model, and the query, features and settings it was
@@ -90,3 +99,5 @@ examples before using it to make decisions.
 - Prediction inputs must include the features used in training.
 - Deleting a model or alias can break workflows that use it. Remove only
   resources you no longer need.
+
+The Best score card compares the model’s score with its preceding completed version when both report the same metric. In the version drawer, models trained from a Feature Group show the source view versions you can still access and the latest label date recorded when the training set was created.

@@ -99,7 +99,8 @@ export function ColumnsTab({
         ) : null}
       </Toolbar>
       <div className='overflow-x-auto rounded-xl border border-border bg-surface'>
-        <Table aria-label='Columns'>
+        {/* Frame 04a draws 35 px rows (34 px cell plus the border). */}
+        <Table aria-label='Columns' className='[&_td]:h-[34px]'>
           <TableHeader>
             <TableRow className='hover:bg-transparent'>
               <TableHead className='w-11 text-right'>#</TableHead>

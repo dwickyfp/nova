@@ -73,7 +73,7 @@ describe("Access Control", () => {
   it("lists rules by kind and opens a new rule from its card", async () => {
     const screen = await mount();
     // Rules is the first tab: each rule shows its kind as a dot and label.
-    await expect.element(screen.getByText("nova_sales_orders")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "nova_sales_orders" })).toBeVisible();
     await expect.element(screen.getByText("Allow", { exact: true }).first()).toBeVisible();
     await expect.element(screen.getByText("Mask", { exact: true }).first()).toBeVisible();
 
@@ -150,6 +150,7 @@ describe("Access Control", () => {
       await expect.element(choice).not.toBeInTheDocument();
       await expect.element(field).toHaveTextContent(option);
     };
+    await screen.getByRole("radio", { name: "User", exact: true }).click();
     await pick("Person", "ana");
     await pick("Role", "SALES_JAKARTA");
     mocks.get.mockImplementation(async (path: string) =>

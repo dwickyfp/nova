@@ -93,7 +93,7 @@ export function CustomizeHome({ layout }: { layout: HomeLayout }) {
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="outline">
+        <Button variant="outline" className="sm:max-lg:h-11 sm:max-lg:rounded-[10px] sm:max-lg:px-4 sm:max-lg:text-[14px] sm:max-lg:[&_svg]:size-[18px]">
           <SlidersHorizontal />
           Customize
         </Button>

@@ -4,6 +4,7 @@ import { page, userEvent } from "vitest/browser";
 import "@/styles/index.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  buildRecentAgentItems,
   buildRecentWorkItems,
   formatDuration,
   formatPercent,
@@ -16,7 +17,7 @@ import {
 } from "./home-data";
 import { HomeMetrics } from "./home-metrics";
 import { activitySentence } from "./home-api";
-import { QueryRunsTable } from "./recent-work";
+import { QueryRunsTable, RecentWorkList } from "./recent-work";
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, to, search: _search, ...props }: React.ComponentProps<"a"> & { to: string; search?: unknown }) => (
@@ -215,5 +216,49 @@ describe("QueryRunsTable", () => {
     await expect.element(page.getByText("ANALYST")).toBeVisible();
     await userEvent.click(page.getByText("SELECT 1"));
     expect(onSelect).toHaveBeenCalled();
+  });
+});
+
+describe("RecentWorkList", () => {
+  it("lists recent work as phone rows with type, folder and time (frame P1b)", async () => {
+    await page.viewport(390, 844);
+    const onSelect = vi.fn();
+    const item = { id: "1", title: "orders_by_region.sql", type: "query" as const, location: "Shared/Sales", edited: "2 h ago", sortTime: 1, fileId: "f1", sql: null };
+    const next = { ...item, id: "2", title: "margin_by_plan.sql", fileId: "f2" };
+    const screen = await render(<RecentWorkList items={[item, next]} loading={false} hasError={false} emptyText="Nothing yet" onSelect={onSelect} />);
+    const row = screen.getByRole("button", { name: /orders_by_region\.sql/ });
+    await expect.element(row).toHaveTextContent("orders_by_region.sqlSQL · Shared / Sales2 h ago");
+    // P1b: rows sit on a 64 px pitch, the divider included.
+    const second = screen.getByRole("button", { name: /margin_by_plan\.sql/ });
+    const pitch = second.element().getBoundingClientRect().top - row.element().getBoundingClientRect().top;
+    expect(pitch).toBe(64);
+    await row.click();
+    expect(onSelect).toHaveBeenCalledWith(item);
+  });
+
+  it("lists the agents you can open, newest first, as Studio rows (frame P1b)", async () => {
+    await page.viewport(390, 844);
+    const now = NOW.getTime();
+    const items = buildRecentAgentItems(
+      [
+        { agent_id: "a1", name: "Revenue Analyst", updated_at: new Date(now - 3 * 3600e3).toISOString() },
+        { agent_id: "a2", name: "Churn Coach", updated_at: new Date(now - 10 * 60e3).toISOString() },
+      ],
+      now,
+    );
+    expect(items.map((item) => [item.title, item.agent, item.edited])).toEqual([
+      ["Churn Coach", "a2", "10 min ago"],
+      ["Revenue Analyst", "a1", "3 h ago"],
+    ]);
+    const onSelect = vi.fn();
+    const screen = await render(<RecentWorkList items={items} loading={false} hasError={false} emptyText="Nothing yet" onSelect={onSelect} />);
+    await expect.element(screen.getByRole("button", { name: /Churn Coach/ })).toHaveTextContent("Churn CoachAgent · Studio10 min ago");
+    await screen.getByRole("button", { name: /Revenue Analyst/ }).click();
+    expect(onSelect).toHaveBeenCalledWith(items[1]);
+  });
+
+  it("says so when there is nothing or it could not load", async () => {
+    const screen = await render(<RecentWorkList items={[]} loading={false} hasError emptyText="Nothing yet" onSelect={vi.fn()} />);
+    await expect.element(screen.getByText("Your recent work could not be loaded.")).toBeVisible();
   });
 });

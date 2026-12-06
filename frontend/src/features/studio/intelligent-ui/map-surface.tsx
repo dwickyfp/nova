@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Box, Compass, Rotate3d, Scan } from "lucide-react";
 import type { StyleSpecification } from "maplibre-gl";
@@ -217,8 +218,11 @@ export function MapSurface({
   onError,
   onReady,
   basemap = "configured",
+  frameClassName = "h-80",
 }: {
   children: ReactNode;
+  /** The map frame's height; an interactive answer's map beside a table is 142 px (L5). */
+  frameClassName?: string;
   /** A panel beside the map frame, sharing the frame's height. */
   aside?: ReactNode;
   bounds: Bounds | null;
@@ -262,7 +266,7 @@ export function MapSurface({
             : "contents"
         }
       >
-        <div className="h-80 w-full min-w-0 overflow-hidden rounded-lg border border-border">
+        <div className={cn("w-full min-w-0 overflow-hidden rounded-lg border border-border", frameClassName)}>
           <Map
             ref={mapRef}
             styles={styles}

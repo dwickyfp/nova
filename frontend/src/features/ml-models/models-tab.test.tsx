@@ -4,6 +4,7 @@ import { ModelsTab } from './models-tab'
 
 const models = [
   { model_id: 'a', model_name: 'Customer groups', model_type: 'clustering',
+    predictions_7d: 1200000, previous_predictions_7d: 1100000, endpoint_calls_7d: 410000, latency_ms: 18,
     latest_status: 'READY', latest_version: 1, latest_metrics: { silhouette: 0.41 } },
   { model_id: 'b', model_name: 'Unusual orders', model_type: 'anomaly_detection',
     latest_status: 'FAILED', latest_version: 1 },
@@ -25,11 +26,12 @@ vi.mock('@/lib/api-client', () => ({
   },
 }))
 
-it('counts engine READY statuses and keeps model types from SQL training', async () => {
+it('shows measured prediction usage and keeps model types from SQL training', async () => {
   const screen = await render(<ModelsTab />)
-  const ready = screen.getByText('Ready', { exact: true }).first()
-  await expect.element(ready).toBeVisible()
-  await expect.element(screen.getByText('1 training · 1 failed')).toBeVisible()
+  await expect.element(screen.getByText('1.2M', { exact: true })).toBeVisible()
+  await expect.element(screen.getByText('+9%', { exact: true })).toBeVisible()
+  await expect.element(screen.getByText('410K', { exact: true })).toBeVisible()
+  await expect.element(screen.getByText('18 ms', { exact: true })).toBeVisible()
   await expect.element(screen.getByText('Anomaly detection', { exact: true })).toBeVisible()
   await expect.element(screen.getByText('Forecasting', { exact: true })).toBeVisible()
   await expect.element(screen.getByText('Classification · predicts churned')).toBeVisible()

@@ -18,7 +18,9 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import {
+  Callout,
   LakeEmpty,
+  SectionHeading,
   Segmented,
   SkeletonRows,
   TableCard,
@@ -27,6 +29,8 @@ import {
   ToolbarSpacer,
 } from '@/features/monitoring/components/lake-kit'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
+import { useQuery } from '@tanstack/react-query'
 import { StatusBadge } from '@/components/ui/status-badge'
 import {
   Dialog,
@@ -121,6 +125,21 @@ const FUNCTION_TYPES: { value: FunctionType; label: string; udfName: string }[] 
     { value: 'embed', label: 'Embed', udfName: 'AI_EMBED' },
   ]
 
+export const SQL_FUNCTION_COUNT = FUNCTION_TYPES.length
+/** Functions with a model come first; then the order SQL users meet them in. */
+const DISPLAY_ORDER: FunctionType[] = ['complete', 'classify', 'extract', 'summarize', 'sentiment', 'translate', 'embed', 'filter']
+
+/** What each function does, in the words the Functions table uses. */
+const FUNCTION_PURPOSE: Record<FunctionType, string> = {
+  complete: 'Answers a prompt with text',
+  sentiment: 'Rates how positive text sounds',
+  classify: 'Picks one label from a list',
+  summarize: 'Shortens text to a summary',
+  extract: 'Pulls named fields out of text',
+  translate: 'Translates text',
+  filter: 'Says whether text matches a condition',
+  embed: 'Turns text into a vector',
+}
 
 const emptyAliasForm = {
   alias_name: '',
@@ -156,6 +175,15 @@ export function FunctionsTab() {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
+  const [stateFilter, setStateFilter] = useState<'all' | 'on' | 'off'>('all')
+  const [functionSearch, setFunctionSearch] = useState('')
+  const [toggling, setToggling] = useState<string | null>(null)
+  const usage = useQuery({
+    queryKey: ['ai', 'function-usage', 7],
+    queryFn: () => api.get<{ days: number; calls: Record<string, number> }>('/ai/aliases/usage?days=7'),
+    retry: false,
+    staleTime: 60_000,
+  })
 
   // Provider/model options for the form
   const [providerOptions, setProviderOptions] = useState<ProviderOption[]>([])
@@ -176,7 +204,6 @@ export function FunctionsTab() {
 
   // Register UDFs state
   const [registering, setRegistering] = useState(false)
-  const [showUdfStatus, setShowUdfStatus] = useState(false)
 
   // ── Data fetching ─────────────────────────────────────────────
 
@@ -285,6 +312,60 @@ export function FunctionsTab() {
     }
     return result
   }, [aliases, search, typeFilter])
+
+  // ── One row per SQL function (frame 60b) ─────────────────────
+
+  const functionRows = useMemo(
+    () =>
+      [...FUNCTION_TYPES]
+        .sort((a, b) => DISPLAY_ORDER.indexOf(a.value) - DISPLAY_ORDER.indexOf(b.value))
+        .map((ft) => {
+        const alias =
+          aliases.find((a) => a.function_type === ft.value && a.is_default) ?? null
+        return {
+          ...ft,
+          sqlName: ft.udfName.toLowerCase(),
+          alias,
+          on: Boolean(alias?.is_active),
+          status: udfStatusMap.get(ft.value) ?? null,
+          calls: usage.data ? (usage.data.calls[ft.udfName] ?? 0) : null,
+        }
+      })
+        .sort((a, b) => Number(!a.alias) - Number(!b.alias)),
+    [aliases, udfStatusMap, usage.data]
+  )
+  const onCount = functionRows.filter((row) => row.on).length
+  const shownFunctions = functionRows.filter(
+    (row) =>
+      (stateFilter === 'all' || (stateFilter === 'on') === row.on) &&
+      (!functionSearch.trim() ||
+        `${row.sqlName} ${FUNCTION_PURPOSE[row.value]} ${row.alias?.model_name ?? ''} ${row.alias?.provider_name ?? ''}`
+          .toLowerCase()
+          .includes(functionSearch.trim().toLowerCase()))
+  )
+
+  const setAliasActive = async (alias: Alias, active: boolean) => {
+    setToggling(alias.id)
+    try {
+      await api.put(`/ai/aliases/${alias.id}`, { is_active: active })
+      toast.success(
+        `${getUDFName(alias.function_type).toLowerCase()} turned ${active ? 'on' : 'off'}`
+      )
+      await fetchAliases()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to change the function')
+    } finally {
+      setToggling(null)
+    }
+  }
+
+  const openAliasFor = (functionType: FunctionType) => {
+    setAliasForm({ ...emptyAliasForm, function_type: functionType })
+    setAliasEditMode('create')
+    setEditingAliasId(null)
+    setModelOptions([])
+    setAliasDialogOpen(true)
+  }
 
   // ── Alias Dialog ──────────────────────────────────────────────
 
@@ -406,7 +487,6 @@ export function FunctionsTab() {
 
   // ── Summary stats ─────────────────────────────────────────────
 
-  const registeredCount = udfStatuses.filter((s) => s.registered).length
   const totalUDFCount = udfStatuses.length
   const failedCount = udfStatuses.filter((s) => !s.registered).length
 
@@ -415,68 +495,140 @@ export function FunctionsTab() {
 
   return (
     <div className='flex flex-col gap-4'>
-      <div className='flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface px-4 py-3'>
-        <div className='flex min-w-0 flex-col'>
-          <span className='type-body-medium text-foreground'>SQL function registration</span>
-          <span className='type-caption text-muted-foreground'>
-            {registeredCount} of {totalUDFCount} registered
-            {failedCount > 0 ? ` · ${failedCount} failed` : ''}
-          </span>
-        </div>
-        {failedCount > 0 ? <StatusBadge tone='danger'>{failedCount} failed</StatusBadge> : null}
-        <div className='ms-auto flex items-center gap-2'>
-          <Button variant='ghost' onClick={() => setShowUdfStatus(!showUdfStatus)}>
-            {showUdfStatus ? 'Hide details' : 'Show details'}
-          </Button>
-          <Button variant='outline' onClick={handleRegisterUDFs} disabled={registering}>
-            {registering ? <Loader2 className='animate-spin' /> : <RefreshCw />}
-            Register all
-          </Button>
-        </div>
-      </div>
+      <Callout
+        tone={failedCount > 0 ? 'warning' : 'info'}
+        action={
+          failedCount > 0 ? (
+            <Button variant='outline' size='sm' onClick={handleRegisterUDFs} disabled={registering}>
+              {registering ? <Loader2 className='animate-spin' /> : <RefreshCw />}
+              Register all
+            </Button>
+          ) : undefined
+        }
+      >
+        Call these inside SQL, for example{' '}
+        SELECT ai_classify(review, 'refund,delivery') FROM reviews.
+        They run as the caller's role, and each call counts in AI Monitoring.
+        {failedCount > 0
+          ? ` ${failedCount} of ${totalUDFCount} functions could not be registered.`
+          : ''}
+      </Callout>
 
-      {showUdfStatus && udfStatuses.length > 0 && (
-        <TableCard>
+      <Toolbar>
+        <ToolbarSearch value={functionSearch} onChange={setFunctionSearch} placeholder='Search functions' />
+        <Segmented
+          label='Function state'
+          items={[
+            { value: 'all' as const, label: 'All', count: functionRows.length },
+            { value: 'on' as const, label: 'On', count: onCount },
+            { value: 'off' as const, label: 'Off', count: functionRows.length - onCount },
+          ]}
+          value={stateFilter}
+          onChange={setStateFilter}
+        />
+      </Toolbar>
+
+      <TableCard>
+        {loading ? (
+          <SkeletonRows rows={8} label='Loading SQL AI functions' />
+        ) : (
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead className='ps-2.5'>Function</TableHead>
-                <TableHead className='w-[140px]'>Type</TableHead>
-                <TableHead className='hidden md:table-cell'>Provider and model</TableHead>
-                <TableHead className='w-[120px] pe-2.5'>State</TableHead>
+                <TableHead className='hidden md:table-cell'>What it does</TableHead>
+                <TableHead className='w-[220px]'>Model</TableHead>
+                <TableHead className='hidden w-[100px] text-right sm:table-cell'>Calls · 7 d</TableHead>
+                <TableHead className='w-[80px]'>Enabled</TableHead>
+                <TableHead className='w-[44px] pe-2.5'>
+                  <span className='sr-only'>Actions</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {udfStatuses.map((status) => (
-                <TableRow key={status.function_name}>
+              {shownFunctions.map((row) => (
+                <TableRow key={row.value} className='h-10'>
                   <TableCell className='ps-2.5'>
-                    <span className='type-mono'>{status.function_name}</span>
-                  </TableCell>
-                  <TableCell>{getFunctionTypeLabel(status.function_type)}</TableCell>
-                  <TableCell className='hidden max-w-0 md:table-cell'>
-                    <span className='block truncate text-ink-secondary'>
-                      {status.provider_name
-                        ? `${status.provider_name}${status.model_name ? ` · ${status.model_name}` : ''}`
-                        : '—'}
+                    <span className='flex items-center gap-2'>
+                      <span className='type-mono text-foreground'>{row.sqlName}</span>
+                      {row.status && !row.status.registered ? (
+                        <StatusBadge tone='danger' title={row.status.error ?? undefined}>
+                          Not registered
+                        </StatusBadge>
+                      ) : null}
                     </span>
                   </TableCell>
-                  <TableCell className='pe-2.5'>
-                    <StatusBadge
-                      tone={status.registered ? 'success' : 'danger'}
-                      title={!status.registered ? (status.error ?? undefined) : undefined}
-                    >
-                      {status.registered ? 'Registered' : 'Failed'}
-                    </StatusBadge>
+                  <TableCell className='hidden text-ink-secondary md:table-cell'>
+                    {FUNCTION_PURPOSE[row.value]}
+                  </TableCell>
+                  <TableCell className='max-w-0'>
+                    {row.alias ? (
+                      <span className='flex min-w-0 flex-col'>
+                        <span className='truncate text-foreground'>
+                          {row.alias.model_name ?? 'Provider default'}
+                        </span>
+                        <span className='truncate type-caption text-muted-foreground'>
+                          {row.alias.provider_name ?? '—'}
+                        </span>
+                      </span>
+                    ) : (
+                      <span className='text-muted-foreground'>Not set</span>
+                    )}
+                  </TableCell>
+                  <TableCell className='hidden text-right tabular-nums sm:table-cell'>
+                    {row.calls ? row.calls.toLocaleString('en-US') : '—'}
+                  </TableCell>
+                  <TableCell>
+                    <Switch
+                      aria-label={`${row.sqlName} enabled`}
+                      checked={row.on}
+                      disabled={!row.alias || toggling === row.alias.id}
+                      onCheckedChange={(on) => row.alias && setAliasActive(row.alias, on)}
+                    />
+                  </TableCell>
+                  <TableCell className='pe-2.5 text-right'>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant='ghost' size='icon-sm' aria-label={`Actions for ${row.sqlName}`}>
+                          <MoreHorizontal />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align='end' className='rounded-lg'>
+                        {row.alias ? (
+                          <DropdownMenuItem onClick={() => row.alias && openEditAliasDialog(row.alias)}>
+                            <Pencil />
+                            Change model
+                          </DropdownMenuItem>
+                        ) : null}
+                        <DropdownMenuItem onClick={() => openAliasFor(row.value)}>
+                          <Plus />
+                          {row.alias ? 'Add another alias' : 'Choose a model'}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
-        </TableCard>
-      )}
+        )}
+      </TableCard>
+
+      <SectionHeading
+        title='Function aliases'
+        count={aliases.length}
+        description='Each alias maps a function to a provider and model. SQL uses the default alias unless a query names another.'
+        className='mt-2'
+        right={
+          <Button variant='ghost' onClick={handleRegisterUDFs} disabled={registering}>
+            {registering ? <Loader2 className='animate-spin' /> : <RefreshCw />}
+            Register all
+          </Button>
+        }
+      />
 
       <Toolbar>
-        <ToolbarSearch value={search} onChange={setSearch} placeholder='Search functions' />
+        <ToolbarSearch value={search} onChange={setSearch} placeholder='Search aliases' />
         <Segmented
           label='Function type'
           items={[

@@ -22,10 +22,24 @@ a masked hint of a key, never the key itself.
 ## Open the page
 
 In the sidebar, under **Admin**, click **AI Providers**. The page has
-two tabs: **Providers** and **SQL AI functions**. **Add provider** sits at the
-top right while the **Providers** tab is open.
+two tabs: **Providers** and **SQL AI functions**, each with its count.
+**Add provider** sits at the top right on both tabs.
 
 ## The Providers tab
+
+Select a provider name to open its drawer. **Models** lists its registered models. **Usage** links to AI Monitoring for model activity. The **Settings** tab shows:
+
+- **Name** and the stored **API key**, masked. **Replace key** lets you type a new one.
+- **Endpoint**: the provider's default address, or **Custom endpoint** with an address you type.
+- **Agents can use this provider**: when off, agents that people build cannot call this provider, even through the default assistant model. Astro can still use the default provider while it is active.
+- **SQL AI functions can use this provider**: when off, AI SQL functions mapped to this provider fail with *This AI provider is turned off for SQL AI functions*.
+- **Calls · 7 d**, **Errors** and **p50 latency**: how often this provider's models were used in the past seven days, the share that failed and the median response time. Counts are matched by model name.
+
+Click **Save** to apply the name, endpoint, key and both switches. **Turn off**
+stops every use of the provider, Astro included, and **Turn on** restores it.
+You cannot turn off the provider that serves the default assistant model.
+Choose another **Default assistant model** first. Each refusal is recorded in Audit.
+The drawer's **...** menu opens **Edit type and parameters** and **Delete provider**.
 
 At the top of the tab are two settings that apply to all of LakeSpace:
 
@@ -45,17 +59,31 @@ providers, use **Search providers or models** and the type filter to find one.
 
 ### Add a provider
 
+**Add provider** has three steps: **Provider**, **Connection** and **Models**.
+
 1. Click **Add provider**.
-2. Type a **Name**, for example `My vLLM`.
-3. Choose the **Type**: **OpenAI**, **Anthropic**, or **OpenAI compatible**
-   (for any server that speaks the OpenAI API).
+2. Choose **Anthropic**, **OpenAI** or **OpenAI compatible** (any server that
+   speaks the OpenAI API, such as vLLM or Ollama), then click **Continue**.
+3. Type a **Name**, for example `anthropic_backup`. **Change** goes back to
+   the provider choice.
 4. Type the **API key**. It is stored encrypted when you save; nobody can
-   read it back, including you.
-5. Type the **Endpoint**, for example `https://api.openai.com/v1`.
-6. Click **Test connection**. LakeSpace tries to reach the endpoint and, if it
-   succeeds, lists the models it found. If it fails, it says why, for example
-   *Cannot connect to ... check endpoint URL and network*.
-7. Click **Create provider**.
+   read it back, including you. A compatible server may not need one.
+5. Leave **Endpoint** on the provider's default, for example **Anthropic
+   default**, or choose **Custom endpoint** and type the address. An OpenAI
+   compatible provider always needs an address.
+6. Click **Test connection**. On success it says how long the provider took
+   to answer and how many models it offers, for example *Connected in 412 ms ·
+   3 models available*. On failure it says why, for example *Cannot connect to
+   ... check endpoint URL and network*.
+7. Click **Continue**. **Models to add** lists the models the test found, all
+   ticked. Untick the ones you do not want. They are added as text models
+   (LLM); change a model's type or limits from the provider afterwards.
+   Without a test, add models later from the provider's menu.
+8. Optionally type **Default parameters** as JSON, then click **Create
+   provider**.
+
+**Back** returns to the previous step. If a picked model cannot be added, the
+provider is still created and a message names the model.
 
 ### Add a model to a provider
 
@@ -69,24 +97,43 @@ providers, use **Search providers or models** and the type filter to find one.
    alias**, **Revision**, **Dimensions**, and **Distance metric**.
 5. Click **Create model**.
 
-Use **Edit provider**, **Edit model** (then **Save changes**), **Delete provider**, and **Delete model**
+Use **Edit provider** (for the type, default parameters and **Test connection**), **Edit model** (then **Save changes**), **Delete provider**, and **Delete model**
 in the **...** menus to change or remove them. When a provider has a stored
 key, **Edit provider** shows it as **Stored**, masked. Click **Replace key** to
 type a new one; leave it empty to keep the stored key.
 
 ## The Functions tab
 
-The tab is labelled **SQL AI functions**.
+The tab is labelled **SQL AI functions**. It lists the eight AI SQL functions:
+`AI_COMPLETE`, `AI_CLASSIFY`, `AI_EXTRACT`, `AI_SUMMARIZE`, `AI_SENTIMENT`,
+`AI_TRANSLATE`, `AI_EMBED` and `AI_FILTER`. The note at the top shows how to call one,
+for example `SELECT ai_classify(review, 'refund,delivery') FROM reviews`.
+Functions run as the caller's role, and each call counts in AI Monitoring.
 
-AI SQL functions such as `AI_COMPLETE`, `AI_SENTIMENT`, `AI_CLASSIFY`,
-`AI_SUMMARIZE`, `AI_EXTRACT`, `AI_TRANSLATE`, `AI_FILTER`, and `AI_EMBED` need
-to know which model to call. A **function alias** maps a function type to a
-provider and model.
+Each row shows:
+
+| Column | Meaning |
+| --- | --- |
+| **Function** | The SQL name. **Not registered** means the function is missing from SQL; point at it for the reason. |
+| **What it does** | A short description. |
+| **Model** | The model and provider of the function's default alias, or **Not set** when it has none. |
+| **Calls · 7 d** | Calls the function answered in the past seven days, counted by LakeSpace as they pass through. |
+| **Enabled** | Turns the function's default alias on or off. Off when the function has no model. |
+
+Use **Search functions** and **All**, **On** and **Off** to narrow the list.
+The **...** menu offers **Change model** (edits the default alias), and
+**Choose a model** or **Add another alias**.
+
+### Function aliases
+
+A **function alias** maps a function to a provider and model. SQL uses the
+function's default alias unless a query names another. **Function aliases**,
+below the functions, lists every alias.
 
 Creating, changing or deleting an alias requires an active administrator role.
 The same requirement applies when registering the AI functions again.
 
-1. Click **Add function alias**.
+1. Click **Add function alias**, or **Choose a model** in a function's menu.
 2. Choose the function **Type** and type an **Alias name**, for example
    `default_complete`.
 3. Choose the **Provider** and, optionally, the **Model**. **None (use provider
@@ -97,10 +144,10 @@ The same requirement applies when registering the AI functions again.
 6. Click **Create alias**.
 
 Saving an alias queues its SQL function update. The update may take a moment
-to appear. **SQL function registration** counts the AI functions that are present;
-**Show details** lists each one as **Registered** or **Failed**, and
-**Register all** registers them again. Test the function after changing its configuration;
-the presence of a function alone does not confirm that the latest update succeeded.
+to appear. **Register all** registers every function again; it also appears in
+the note at the top when some functions could not be registered. Test the
+function after changing its configuration; the presence of a function alone
+does not confirm that the latest update succeeded.
 
 ## Limits
 
@@ -111,3 +158,8 @@ the presence of a function alone does not confirm that the latest update succeed
   relies on it. Test a new provider with **Test connection** first.
 - Removing the **Web search key** turns off web search for every agent that
   uses it.
+
+
+## Allow a role to send stage files for embedding
+
+Edit the provider and find **Stage file embedding access**. Enter a role name and choose **Allow role**. Choose **Revoke** beside a role to remove the allowance. Each change takes effect immediately. The allowance covers sending text for indexing. The role also needs access to the source stage.

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  describeSchedule,
+  formatAverageTime,
+  formatNextRun,
   formatDuration,
   formatSchedule,
   formatTimestamp,
@@ -107,5 +110,42 @@ describe("isAccessError", () => {
 
   it("handles a non-Error rejection without throwing", () => {
     expect(isAccessError("404 not found")).toBe(true);
+  });
+});
+
+describe("Tasks list wording (frame 08)", () => {
+  it("reads common schedules in words and keeps other cron patterns", () => {
+    expect(describeSchedule("cron", "0 6 * * *")).toBe("Daily 06:00");
+    expect(describeSchedule("cron", "*/15 * * * *")).toBe("Every 15 min");
+    expect(describeSchedule("cron", "0 * * * *")).toBe("Hourly");
+    expect(describeSchedule("cron", "0 2 * * 1")).toBe("Mondays 02:00");
+    expect(describeSchedule("cron", "0 18 * * 5")).toBe("Fridays 18:00");
+    expect(describeSchedule("cron", "30 4 * * 1-5")).toBe("Weekdays 04:30");
+    expect(describeSchedule("cron", "0 6 1 * *")).toBe("Cron · 0 6 1 * *");
+    expect(describeSchedule("interval", "15 MINUTE")).toBe("Every 15 min");
+    expect(describeSchedule("interval", "1 HOUR")).toBe("Hourly");
+    expect(describeSchedule("manual", null)).toBe("Not scheduled");
+    expect(describeSchedule("stream", "s")).toBe("On new data");
+  });
+
+  it("formats average time like the frame", () => {
+    expect(formatAverageTime(42_000)).toBe("42 s");
+    expect(formatAverageTime(63_000)).toBe("1m 03s");
+    expect(formatAverageTime(542_000)).toBe("9m 02s");
+    expect(formatAverageTime(null)).toBe("—");
+  });
+
+  it("says when the next run is in the deployment zone", () => {
+    const now = new Date("2026-12-05T01:12:00Z"); // 08:12 in Jakarta
+    const zone = "Asia/Jakarta";
+    expect(formatNextRun("2026-12-05T07:45:00Z", zone, now)).toBe("14:45");
+    expect(formatNextRun("2026-12-05T23:00:00Z", zone, now)).toBe(
+      "Tomorrow 06:00",
+    );
+    expect(formatNextRun("2026-12-11T11:00:00Z", zone, now)).toBe("Fri 18:00");
+    expect(formatNextRun("2026-12-20T23:00:00Z", zone, now)).toBe(
+      "Dec 21, 06:00",
+    );
+    expect(formatNextRun(null, zone, now)).toBe("—");
   });
 });

@@ -43,7 +43,7 @@ LakeSpace asks for a new password in two cases:
   Fill in **New password** and **Confirm password** and click
   **Set password**. After this, the factory password no longer works.
 
-New passwords must be at least 8 characters, and both fields must match.
+Use 12 to 1024 characters, including a number. Both fields must match.
 
 ## Switch your role
 

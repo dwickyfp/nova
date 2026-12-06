@@ -24,7 +24,7 @@ import {
   type Outcome,
 } from "@/features/intelligence/lifecycle-api";
 import { DecisionShares } from "@/features/intelligence/decision-governance";
-import { incidentStatus } from "./news/incident-section";
+import { formatValue, INCIDENT_STATUS, isCurrency } from "./news/format";
 import { newspaperApi, type Incident, type IncidentStatus } from "./news/newspaper-api";
 import { MonitorPanel } from "@/features/intelligence/monitor-panel";
 import { ContextInspector } from "@/features/intelligence/context-inspector";
@@ -116,11 +116,26 @@ type Filter = "open" | "resolved" | "dismissed";
 const filterOf = (news: News): Filter =>
   news.status === "resolved" ? "resolved" : news.status === "dismissed" ? "dismissed" : "open";
 
-const STATUS_TONE: Record<string, StatusTone> = {
-  open: "warning",
-  investigating: "info",
-  resolved: "success",
-  dismissed: "neutral",
+/** The alert's own lifecycle, matching the incident track's labels and tones. */
+const NEWS_STATUS: Record<string, { label: string; tone: StatusTone }> = {
+  open: { label: "Open", tone: "warning" },
+  triaged: INCIDENT_STATUS.TRIAGED,
+  investigating: INCIDENT_STATUS.INVESTIGATING,
+  decision_pending: INCIDENT_STATUS.DECISION_PENDING,
+  acting: INCIDENT_STATUS.ACTION_IN_PROGRESS,
+  observing: INCIDENT_STATUS.OBSERVING,
+  resolved: INCIDENT_STATUS.RESOLVED,
+  dismissed: { label: "Dismissed", tone: "neutral" },
+};
+/** Where each alert status sits on the six-step track; open waits at triage. */
+const NEWS_STEP: Record<string, number> = {
+  open: 0,
+  triaged: 0,
+  investigating: 1,
+  decision_pending: 2,
+  acting: 3,
+  observing: 4,
+  resolved: 5,
 };
 
 const statusName = (status: string) => {
@@ -128,12 +143,20 @@ const statusName = (status: string) => {
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
-/** The change as the alert reads it: points for a rate, a percentage otherwise. */
-function changeText(news: News) {
-  const relative = news.before ? news.change / Math.abs(news.before) : null;
-  const sign = news.change > 0 ? "+" : "";
-  if (relative == null || !Number.isFinite(relative)) return `${sign}${number(news.change)}`;
-  return `${sign}${new Intl.NumberFormat("en", { maximumFractionDigits: 0 }).format(relative * 100)}%`;
+type Measured = { before: number; after: number; change: number; unit?: string | null };
+
+/** A measured figure with its unit: "11.8%", "Rp 28.9 M", "452". */
+const figure = (value: number, unit?: string | null) => formatValue(value, unit ?? null, true);
+
+/** The change as the alert reads it: points for a rate, an amount for money, a percentage otherwise. */
+function changeText(item: Measured) {
+  const sign = item.change > 0 ? "+" : item.change < 0 ? "−" : "";
+  if (item.unit === "%") {
+    return `${sign}${new Intl.NumberFormat("en", { maximumFractionDigits: 1 }).format(Math.abs(item.change))} pts`;
+  }
+  const relative = item.before ? item.change / Math.abs(item.before) : null;
+  if (isCurrency(item.unit) || relative == null || !Number.isFinite(relative)) return `${sign}${figure(Math.abs(item.change), item.unit)}`;
+  return `${sign}${new Intl.NumberFormat("en", { maximumFractionDigits: 0 }).format(Math.abs(relative) * 100)}%`;
 }
 
 const when = (value: string) =>
@@ -247,7 +270,7 @@ function IntelligenceView({ item, onOpen, onFollowUp, epoch }: Props & { epoch: 
             <ul aria-label="Alerts">
               {shown.map((row) => {
                 const incident = row.status === "dismissed" ? undefined : incidentOf(row.id);
-                const state = incident && incident.status !== "OPEN" ? incidentStatus(incident.status) : null;
+                const state = incident && incident.status !== "OPEN" ? INCIDENT_STATUS[incident.status] : null;
                 return (
                 <li key={row.id}>
                   <button
@@ -264,15 +287,17 @@ function IntelligenceView({ item, onOpen, onFollowUp, epoch }: Props & { epoch: 
                       {state ? (
                         <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
                       ) : (
-                        <StatusBadge tone={STATUS_TONE[row.status] ?? "neutral"}>{statusName(row.status)}</StatusBadge>
+                        <StatusBadge tone={NEWS_STATUS[row.status]?.tone ?? "neutral"}>
+                          {NEWS_STATUS[row.status]?.label ?? statusName(row.status)}
+                        </StatusBadge>
                       )}
                     </span>
                     <span className="truncate type-mono text-muted-foreground">{row.monitor_id}</span>
                     <span className="flex flex-wrap items-center gap-3.5">
                       {(
                         [
-                          ["Baseline", number(row.before), "text-ink-secondary"],
-                          ["Observed", number(row.after), "text-foreground"],
+                          ["Baseline", figure(row.before, row.unit), "text-ink-secondary"],
+                          ["Observed", figure(row.after, row.unit), "text-foreground"],
                           ["Change", changeText(row), row.severity === "critical" || row.severity === "warning" ? "text-status-danger" : "text-ink-secondary"],
                         ] as const
                       ).map(([label, value, tone]) => (
@@ -328,7 +353,6 @@ function IntelligenceView({ item, onOpen, onFollowUp, epoch }: Props & { epoch: 
   );
 }
 
-const TRACK = ["Open", "Investigating", "Resolved"] as const;
 /** The incident lifecycle after it is opened; dismissal leaves the track. */
 const INCIDENT_TRACK: IncidentStatus[] = ["TRIAGED", "INVESTIGATING", "DECISION_PENDING", "ACTION_IN_PROGRESS", "OBSERVING", "RESOLVED"];
 
@@ -379,10 +403,19 @@ function NewsDetail({
   });
   const value = investigation || stored.data;
   const closed = news.status === "resolved" || news.status === "dismissed";
-  const track: readonly string[] = incident ? INCIDENT_TRACK.map((status) => incidentStatus(status).label) : TRACK;
+  const track = INCIDENT_TRACK.map((status) => INCIDENT_STATUS[status].label);
+  // A linked incident carries the shared lifecycle; otherwise the alert's own status.
   const step = incident
     ? INCIDENT_TRACK.indexOf(incident.status)
-    : news.status === "resolved" ? 2 : news.status === "investigating" || value ? 1 : 0;
+    : Math.max(NEWS_STEP[news.status] ?? 0, value && news.status === "open" ? 1 : 0);
+  const measures: (Measured & { label: string })[] = news.measures?.length
+    ? news.measures
+    : [{ label: news.title, before: news.before, after: news.after, change: news.change, unit: news.unit }];
+  const facts = [
+    `Fired ${when(news.created_at)}`,
+    news.owner ? `owner ${news.owner}` : `monitor ${news.monitor_id}`,
+    news.story_id ? "linked to a News story" : `detection confidence ${news.confidence.label}`,
+  ];
   const operationName = { resolve: "Mark resolved", dismiss: "Dismiss", reopen: "Reopen" } as const;
   return (
     <article aria-label={news.title} className="flex flex-col gap-4">
@@ -390,7 +423,7 @@ function NewsDetail({
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h2 className="break-words type-display-small text-foreground">{news.title}</h2>
           <p className="type-caption text-muted-foreground">
-            Fired {when(news.created_at)} · monitor {news.monitor_id} · detection confidence {news.confidence.label}
+            {facts.join(" · ")}
           </p>
         </div>
         {closed ? (
@@ -483,12 +516,14 @@ function NewsDetail({
             </tr>
           </thead>
           <tbody>
-            <tr className="h-9">
-              <th scope="row" className="px-3 text-left type-body-medium text-foreground">{news.title}</th>
-              <td className="px-3 text-right type-body text-ink-secondary tabular-nums">{number(news.before)}</td>
-              <td className="px-3 text-right type-body text-foreground tabular-nums">{number(news.after)}</td>
-              <td className="px-3 text-right type-body text-foreground tabular-nums">{changeText(news)}</td>
-            </tr>
+            {measures.map((measure, index) => (
+              <tr key={index} className="h-9 border-b border-divider last:border-b-0">
+                <th scope="row" className="px-3 text-left type-body-medium text-foreground">{measure.label}</th>
+                <td className="px-3 text-right type-body text-ink-secondary tabular-nums">{figure(measure.before, measure.unit)}</td>
+                <td className="px-3 text-right type-body text-foreground tabular-nums">{figure(measure.after, measure.unit)}</td>
+                <td className="px-3 text-right type-body text-foreground tabular-nums">{changeText(measure)}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>

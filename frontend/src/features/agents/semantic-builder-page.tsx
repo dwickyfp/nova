@@ -32,6 +32,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
+import { SemanticImportDefinition } from '@/features/intelligence/semantic-import-definition'
 import { semanticViewsApi } from '@/features/intelligence/semantic-views-api'
 import { metadataApi } from './metadata-api'
 import {
@@ -182,6 +183,7 @@ export function SemanticBuilderPage() {
             <Badge variant='outline' className='mt-3'>{yaml.split('\n').length} lines</Badge>
             <pre className='mt-3 max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs leading-relaxed'>{yaml}</pre>
           </details>
+          <SemanticImportDefinition />
         </div>
       </Main>
 

@@ -22,25 +22,23 @@ every user with:
 
 | Column | Meaning |
 | --- | --- |
-| **User** | The username, with how the user signs in underneath. |
+| **User** | The login name and display name, when set. |
 | **Default role** | See the note under *Limits*. |
 | **Other roles** | The roles the user holds, with **+N** when there are more. |
 | **Last sign-in** | When the user last signed in. |
 | **Status** | **Active**, or **Protected** for accounts LakeSpace will not let you change, such as the built-in administrator. |
 
-Use **Search name or role** to filter the list. Choose **Standard** or
-**Protected** to show only those users, and click **Default role** to show the
+Use **Search name or role** to filter the list. Choose **Active**, **Locked**, or **Service** to filter by account state or type, and click **Default role** to show the
 users of chosen default roles. Click a user's name to open the detail page.
 The **...** menu at the end of a row holds the actions below. **Export** saves
-the listed users as a CSV file.
+the selected users as a CSV file, or the filtered list when none are selected.
 
 ## Create a user
 
 1. Click **Create user**. The **Create user** panel opens.
-2. Type the **Login name**. Leave **Host** as `%` unless the user may sign in
-   only from one address.
+2. Enter the **Login name** and **Display name**.
 3. Type the **Password** and type it again in **Confirm**.
-4. Choose the **Default role**.
+4. Choose the **Default role** and any **Other roles**. Leave **Ask for a new password at first sign-in** on to prompt for a change in Console. Turn on **Studio News** to show morning stories for the default role.
 5. Click **Create user**.
 
 LakeSpace creates the account, gives it the default role, and makes that role the
@@ -106,19 +104,15 @@ REVOKE DOCS_QA_ACL_VIEWER FROM USER docs_qa_acl_user;
 
 1. Open the **...** menu and click **Reset password**, or open the user and
    click **Reset password** at the top right.
-2. Click **Reset password**.
-3. Copy the **New password** that appears. It is shown only once.
-4. Click **Close**.
-
-The old password stops working at once. The generated password does not force
-a change by itself; run the `REQUIRE PASSWORD CHANGE` statement above if you
-want the person to choose their own.
+2. Enter the **New password** and **Confirm password**. Use at least 12 characters including a number.
+3. Leave **Ask … to choose a new one at next Console sign-in** on to prompt the person to choose their own password.
+4. Click **Reset password**. Their new password replaces the old one. The reset signs them out of Console, LakeStudio and notebooks. Running queries finish.
 
 ## See one user's details
 
 Click a user's name. The detail page shows:
 
-- **Profile**: **Login name**, **Host**, **Default role**, **Sign-in**, **Last
+- **Profile**: **Login name**, **Display name**, **Default role**, **Sign-in**, **Last
   sign-in**, and **Studio News** (a switch that shows or hides the News page in
   LakeStudio for this user).
 - **Roles**: every role the user has, with **Default** marking the default
@@ -146,13 +140,16 @@ because it cannot be undone.
   when the user has a default role. The user still signs in under the default
   role you chose. To check it, ask the person to look at the role under their
   name in the account menu right after signing in.
-- **There is no disable or lock switch.** **Status** shows **Active** for every
-  user who is not protected.
-  To stop someone signing in, delete the user. To stop them seeing data,
-  revoke their roles.
+- **Lock user** and **Unlock user** are disabled while StarRocks authenticates
+  users. After the W5 authentication cutover, administrators can use the row
+  menu or the user's **Danger zone** to stop or allow new sign-ins.
 - **Protected users** (such as the built-in administrator) cannot be reset,
   changed, or deleted from this page. Their actions are turned off.
 - **Create user** without a **Default role** is refused with a message that
   exactly one explicit default role is required.
 - A role you grant to someone who is already signed in reaches them after
   they sign in again.
+
+**Grant roles** shows role descriptions and member counts when available. To change the default after granting, turn on **Make … the default role**. The revoke dialog shows the recorded date and administrator for the selected account and host.
+
+The profile shows the account’s recorded creation date. Recent activity groups successful queries by day and database and shows recorded sign-ins and dashboard views. Activity stays empty when the account’s creation or login identity is ambiguous.

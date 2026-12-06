@@ -14,9 +14,7 @@ const VALIDATION_MESSAGES = {
   role: 'Role is required.',
   password: 'Password is required.',
   passwordMismatch: "Passwords don't match.",
-  passwordLength: 'Password must be at least 8 characters long.',
-  passwordNumber: 'Password must contain at least one number.',
-  passwordLowercase: 'Password must contain at least one lowercase letter.',
+  passwordRule: 'Use 12 to 1024 characters, including a number',
 } as const
 
 const MOCK_USER: User = {
@@ -123,32 +121,32 @@ describe('UsersActionDialog', () => {
       await userEvent.fill(password, 'short')
 
       await expect
-        .element(getByText(VALIDATION_MESSAGES.passwordLength))
+        .element(getByText(VALIDATION_MESSAGES.passwordRule))
         .toBeInTheDocument()
 
       await userEvent.fill(password, 'ONLYUPPERCASE')
 
       await expect
-        .element(getByText(VALIDATION_MESSAGES.passwordLowercase))
+        .element(getByText(VALIDATION_MESSAGES.passwordRule))
         .toBeInTheDocument()
 
       await userEvent.fill(password, 'onlylowercase')
 
       await expect
-        .element(getByText(VALIDATION_MESSAGES.passwordNumber))
+        .element(getByText(VALIDATION_MESSAGES.passwordRule))
         .toBeInTheDocument()
 
-      await userEvent.fill(password, 'S3cur3P@ssw0rd')
-      await userEvent.fill(confirmPassword, 'S3cur3P@ssw0rd')
+      await userEvent.fill(password, 'UPPERCASE1234')
+      await userEvent.fill(confirmPassword, 'UPPERCASE1234')
 
       await expect
         .element(getByText(VALIDATION_MESSAGES.passwordMismatch))
         .not.toBeInTheDocument()
       await expect
-        .element(getByText(VALIDATION_MESSAGES.passwordLength))
+        .element(getByText(VALIDATION_MESSAGES.passwordRule))
         .not.toBeInTheDocument()
       await expect
-        .element(getByText(VALIDATION_MESSAGES.passwordNumber))
+        .element(getByText(VALIDATION_MESSAGES.passwordRule))
         .not.toBeInTheDocument()
     })
 

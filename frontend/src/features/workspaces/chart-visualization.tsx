@@ -72,6 +72,36 @@ const MAX_GROUPS = 8;
 type ChartType = (typeof CHART_TYPES)[number]["value"];
 type Aggregate = (typeof AGGREGATES)[number]["value"];
 type SortBy = "x" | "y";
+type Metric = { column: string; aggregate: Aggregate };
+
+/** Data key of a series; the same column twice (Sum and Average) gets the aggregate in its key. */
+function metricKey(metric: Metric, metrics: Metric[]): string {
+  if (metric.aggregate === "count") return "__count";
+  return metrics.filter((item) => item.column === metric.column).length > 1 ? `${metric.column}·${metric.aggregate}` : metric.column;
+}
+
+function metricLabel(metric: Metric, metrics: Metric[]): string {
+  if (metric.aggregate === "count") return "Count";
+  if (metrics.filter((item) => item.column === metric.column).length < 2) return metric.column;
+  const label = AGGREGATES.find((option) => option.value === metric.aggregate)?.label ?? metric.aggregate;
+  return `${label} of ${metric.column}`;
+}
+
+/**
+ * The series "Add series" appends: the next number column not charted yet, or,
+ * once every one is, an unused aggregate of the first one (Average next to Sum).
+ */
+function nextMetric(numeric: string[], current: Metric[]): Metric | null {
+  const aggregate = current[0]?.aggregate && current[0].aggregate !== "count" ? current[0].aggregate : "sum";
+  const unused = numeric.find((column) => !current.some((series) => series.column === column));
+  if (unused) return { column: unused, aggregate };
+  for (const column of numeric) {
+    for (const option of ["sum", "average", "min", "max", "median"] as const) {
+      if (!current.some((series) => series.column === column && series.aggregate === option)) return { column, aggregate: option };
+    }
+  }
+  return null;
+}
 type Grain = "Day" | "Week" | "Month" | null;
 type Series = { key: string; label: string; color: string };
 type Datum = Record<string, string | number>;
@@ -309,36 +339,52 @@ export const ChartVisualization = memo(function ChartVisualization({
     let data: Datum[];
     let series: Series[];
     if (groupBy) {
+      // One series per group value, and per measure when there are several:
+      // "North America" alone, "North America · REVENUE" next to "North America · ORDERS".
       const gi = columns.indexOf(groupBy);
-      const metric = metrics[0];
-      const yi = columns.indexOf(metric.column);
       const groups = [...new Set(rows.map((row) => labelOf(row[gi])))].slice(0, MAX_GROUPS);
+      const several = metrics.length > 1;
+      const keyOf = (group: string, index: number) => (several ? `${group}·${index}` : group);
       const buckets = new Map<string, Map<string, number[]>>();
       for (const row of rows) {
         const group = labelOf(row[gi]);
         if (!groups.includes(group)) continue;
         const x = labelOf(row[xi]);
-        const value = yi >= 0 ? toNumber(row[yi]) : 0;
-        if (value === null && metric.aggregate !== "count") continue;
         const bucket = buckets.get(x) ?? new Map<string, number[]>();
-        bucket.set(group, [...(bucket.get(group) ?? []), value ?? 0]);
+        metrics.forEach((metric, index) => {
+          const yi = columns.indexOf(metric.column);
+          const value = metric.aggregate === "count" ? 1 : yi >= 0 ? toNumber(row[yi]) : null;
+          if (value === null) return;
+          const key = keyOf(group, index);
+          bucket.set(key, [...(bucket.get(key) ?? []), value]);
+        });
         buckets.set(x, bucket);
       }
       data = [...buckets].map(([x, bucket]) => {
         const datum: Datum = { __x: x };
-        for (const group of groups) datum[group] = summarize(bucket.get(group) ?? [], metric.aggregate === "none" ? "sum" : metric.aggregate);
+        for (const group of groups) {
+          metrics.forEach((metric, index) => {
+            datum[keyOf(group, index)] = summarize(bucket.get(keyOf(group, index)) ?? [], metric.aggregate === "none" ? "sum" : metric.aggregate);
+          });
+        }
         return datum;
       });
-      series = groups.map((group, index) => ({ key: group, label: group, color: theme.palette[index % theme.palette.length] }));
+      series = groups.flatMap((group, groupIndex) =>
+        metrics.map((metric, index) => ({
+          key: keyOf(group, index),
+          label: several ? `${group} · ${metricLabel(metric, metrics)}` : group,
+          color: theme.palette[(groupIndex * metrics.length + index) % theme.palette.length],
+        })),
+      );
     } else if (raw) {
       data = rows.map((row) => {
         const datum: Datum = { __x: labelOf(row[xi]) };
-        for (const metric of metrics) datum[metric.column] = toNumber(row[columns.indexOf(metric.column)]) ?? 0;
+        for (const metric of metrics) datum[metricKey(metric, metrics)] = toNumber(row[columns.indexOf(metric.column)]) ?? 0;
         return datum;
       });
-      series = metrics.map((metric, index) => ({ key: metric.column, label: metric.column, color: theme.palette[index % theme.palette.length] }));
+      series = metrics.map((metric, index) => ({ key: metricKey(metric, metrics), label: metricLabel(metric, metrics), color: theme.palette[index % theme.palette.length] }));
     } else {
-      const keys = metrics.map((metric) => (metric.aggregate === "count" ? "__count" : metric.column));
+      const keys = metrics.map((metric) => metricKey(metric, metrics));
       const buckets = new Map<string, number[][]>();
       for (const row of rows) {
         const x = labelOf(row[xi]);
@@ -358,7 +404,7 @@ export const ChartVisualization = memo(function ChartVisualization({
       });
       series = metrics.map((metric, index) => ({
         key: keys[index],
-        label: metric.aggregate === "count" ? "Count" : metric.column,
+        label: metricLabel(metric, metrics),
         color: theme.palette[index % theme.palette.length],
       }));
     }
@@ -398,7 +444,8 @@ export const ChartVisualization = memo(function ChartVisualization({
   const xTick = (value: unknown) => tickLabel(String(value), grain);
   const hasData = model.data.length > 0 && model.series.length > 0;
   const axisTick = { fontSize: 12, fill: theme.muted };
-  const canAddSeries = !groupBy && chartType !== "pie" && numeric.some((column) => !ySeries.some((series) => series.column === column));
+  const added = nextMetric(numeric, ySeries);
+  const canAddSeries = chartType !== "pie" && added !== null;
   const groupChoices = columns.filter((column, index) => column !== xCol && kinds[index] !== "number");
 
   const peaks = model.data.map((row) =>
@@ -635,8 +682,7 @@ export const ChartVisualization = memo(function ChartVisualization({
                   type="button"
                   className="flex h-5 w-fit items-center gap-1 rounded-xs type-caption text-lake outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => {
-                    const next = numeric.find((column) => !ySeries.some((series) => series.column === column));
-                    if (next) setYSeries((current) => [...current, { column: next, aggregate: current[0]?.aggregate ?? "sum" }]);
+                    if (added) setYSeries((current) => [...current, added]);
                   }}
                 >
                   <Plus className="size-3" />

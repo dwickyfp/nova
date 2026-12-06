@@ -20,6 +20,7 @@ export type ModelSelectorProps = {
   disabled?: boolean;
   /** Horizontal alignment of the dropdown relative to the trigger. */
   align?: "start" | "center" | "end";
+  onOpenChange?: (open: boolean) => void;
 };
 
 /** Stable key for a provider/model pair, used as the Select value. */
@@ -48,6 +49,7 @@ export function ModelSelector({
   onSelect,
   disabled,
   align = "center",
+  onOpenChange,
 }: ModelSelectorProps) {
   const { data: options = [], isLoading } = useQuery({
     queryKey: ["assistant-model-options"],
@@ -92,17 +94,19 @@ export function ModelSelector({
     <Select
       value={selectedKey ?? DEFAULT_KEY}
       onValueChange={(key) => onSelect(parseKey(key))}
+      onOpenChange={onOpenChange}
       disabled={disabled || isLoading || options.length === 0}
     >
       {/* A6b: a quiet 26 px toolbar picker, muted when idle, bg/muted open. */}
       <SelectTrigger
         size="sm"
-        className="h-[26px] data-[size=sm]:h-[26px] max-w-[11rem] min-w-0 gap-1 rounded-(--radius-nav) border-none bg-transparent px-1.5 type-caption text-ink-secondary shadow-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0 disabled:bg-transparent data-[state=open]:bg-muted [&>svg:last-child]:size-2.5"
+        className="h-[26px] data-[size=sm]:h-[26px] max-w-[11rem] min-w-0 gap-1 rounded-(--radius-nav) border-none bg-transparent px-1.5 type-caption text-ink-secondary shadow-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0 disabled:bg-transparent data-[state=open]:bg-muted [&>svg:last-child]:size-2.5 max-sm:h-11 max-sm:px-2 max-sm:data-[size=sm]:h-11 max-sm:[&>svg:last-child]:size-3"
         aria-label="Model"
       >
+        {/* P8b: a phone shows the model's name alone. */}
         <Cpu
           aria-hidden="true"
-          className="size-3 shrink-0 text-muted-foreground"
+          className="size-3 shrink-0 text-muted-foreground max-sm:hidden"
         />
         <SelectValue placeholder="Default model">{label}</SelectValue>
       </SelectTrigger>

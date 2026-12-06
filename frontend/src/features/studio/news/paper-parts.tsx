@@ -1,8 +1,9 @@
-import { ArrowDown, ArrowRight, ArrowUp, BadgeCheck, Check, ChevronLeft, ChevronRight, Sparkle } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, BadgeCheck, Check, ChevronLeft, ChevronRight, Sparkle, TrendingDown, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { MiniBars, Sparkline, tickLabel, type ChartTone } from "./charts";
+import { CityMap } from "./city-map";
 import { calendarDay, formatChange, formatValue, humanize, longDate, tone, type Tone } from "./format";
 import type { Condition, Newspaper, NewspaperSection, Story } from "./newspaper-api";
 
@@ -215,7 +216,7 @@ export function Masthead({ paper, name, number }: { paper: Newspaper; name: stri
           {facts.pressed ? ` at ${clock(facts.pressed, facts.zone)}` : ""}
         </p>
       </div>
-      <h1 className="text-center type-display-large text-foreground">{name}</h1>
+      <h1 className="text-center type-display-large text-foreground max-sm:type-display-small">{name}</h1>
       <DoubleRule />
     </header>
   );
@@ -230,35 +231,63 @@ export function DoubleRule({ className }: { className?: string }) {
   );
 }
 
-/** SPEC News "Business conditions": up to four live totals, read like a weather strip. */
+/**
+ * SPEC News "Business conditions": up to four live totals, read like a weather
+ * strip on a wide screen and as four cards on a tablet (M9). A phone leaves
+ * them out of the front page (M7).
+ */
 export function Conditions({ conditions, updated }: { conditions: Condition[]; updated?: Set<string> }) {
   if (!conditions.length) return null;
+  const shown = conditions.slice(0, 4);
   return (
-    <section aria-label="Business conditions" data-slot="conditions" className="flex h-[54px] items-center px-4 sm:px-8">
-      {conditions.slice(0, 4).map((condition, index, list) => {
-        const mood = conditionTone(condition);
-        const fresh = updated?.has(condition.metric);
-        return (
-          <div key={condition.metric} className="flex h-full min-w-0 flex-1 items-center">
-            {index ? <span aria-hidden="true" className="h-8 w-px shrink-0 bg-border" /> : null}
-            <div className={cn("flex h-full min-w-0 flex-1 items-center gap-3", index ? "ps-[18px]" : "", index < list.length - 1 ? "pe-[18px]" : "")}>
-              <div className="flex min-w-0 flex-1 flex-col gap-px">
-                <p className="truncate type-caption text-muted-foreground">{condition.metric_label}</p>
-                <p className="flex min-w-0 items-center gap-1.5">
-                  <span
-                    data-updated={fresh || undefined}
-                    className={cn("rounded-[4px] type-reading-medium text-foreground tabular-nums", fresh && "border border-lake bg-lake-subtle px-1")}
-                  >
-                    {tickLabel(condition.value, condition.unit)}
-                  </span>
-                  <span className={cn("truncate type-caption", TONE_CLASS[mood])}>{moveText({ ...condition })}</span>
-                </p>
+    <section aria-label="Business conditions" data-slot="conditions" className="px-4 max-md:hidden sm:px-8">
+      <div className="hidden h-[54px] items-center lg:flex">
+        {shown.map((condition, index, list) => {
+          const mood = conditionTone(condition);
+          const fresh = updated?.has(condition.metric);
+          return (
+            <div key={condition.metric} className="flex h-full min-w-0 flex-1 items-center">
+              {index ? <span aria-hidden="true" className="h-8 w-px shrink-0 bg-border" /> : null}
+              <div className={cn("flex h-full min-w-0 flex-1 items-center gap-3", index ? "ps-[18px]" : "", index < list.length - 1 ? "pe-[18px]" : "")}>
+                <div className="flex min-w-0 flex-1 flex-col gap-px">
+                  <p className="truncate type-caption text-muted-foreground">{condition.metric_label}</p>
+                  <p className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      data-updated={fresh || undefined}
+                      className={cn("rounded-[4px] type-reading-medium text-foreground tabular-nums", fresh && "border border-lake bg-lake-subtle px-1")}
+                    >
+                      {tickLabel(condition.value, condition.unit)}
+                    </span>
+                    <span className={cn("truncate type-caption", TONE_CLASS[mood])}>{moveText({ ...condition })}</span>
+                  </p>
+                </div>
+                <Sparkline values={condition.series.slice(-9).map((point) => point.value)} tone={mood === "bad" ? "danger" : "muted"} />
               </div>
-              <Sparkline values={condition.series.slice(-9).map((point) => point.value)} tone={mood === "bad" ? "danger" : "muted"} />
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
+      <div className="grid grid-cols-4 gap-2 pt-4 lg:hidden">
+        {shown.map((condition) => {
+          const mood = conditionTone(condition);
+          const fresh = updated?.has(condition.metric);
+          const Trend = condition.change >= 0 ? TrendingUp : TrendingDown;
+          return (
+            <div
+              key={condition.metric}
+              data-updated={fresh || undefined}
+              className={cn("flex min-w-0 flex-col gap-0.5 rounded-xl border bg-surface px-3 pt-3 pb-2.5", fresh ? "border-lake" : "border-border")}
+            >
+              <p className="truncate type-caption text-muted-foreground">{condition.metric_label}</p>
+              <p className="truncate type-display-small text-foreground tabular-nums">{tickLabel(condition.value, condition.unit)}</p>
+              <p className={cn("flex min-w-0 items-center gap-1 type-caption", TONE_CLASS[mood])}>
+                <Trend aria-hidden="true" className="size-3 shrink-0" />
+                <span className="truncate">{moveText({ ...condition })}</span>
+              </p>
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }
@@ -483,6 +512,8 @@ function Headline({ story, onOpen, className }: { story: Story; onOpen: (id: str
   );
 }
 
+const FLAT_MOVE = 0.01;
+
 /** Drivers of a whole-view story as small multiples: value, weekly bars and the move. */
 function SmallMultiples({ story }: { story: Story }) {
   const drivers = story.drivers.filter((driver) => driver.weeks && driver.weeks.length > 1).slice(0, 3);
@@ -495,12 +526,14 @@ function SmallMultiples({ story }: { story: Story }) {
           const relative = driver.before ? driver.change / Math.abs(driver.before) : null;
           const up = driver.change >= 0;
           const good = story.impact === "unfavorable" ? !up : up;
+          // Under one percent either way reads as flat, neither good nor bad (N2 "Beauty").
+          const flat = relative != null && Math.abs(relative) < FLAT_MOVE;
           return (
             <div key={driver.value} className="flex w-[104px] flex-col gap-[3px]">
               <p className="truncate type-caption text-muted-foreground">{driver.value}</p>
               <p className="type-reading-medium text-foreground tabular-nums">{formatValue(driver.after, story.unit, true)}</p>
-              <MiniBars values={driver.weeks!} highlight={good} />
-              <p className={cn("type-caption tabular-nums", good ? "text-status-success" : "text-status-danger")}>
+              <MiniBars values={driver.weeks!} highlight={good && !flat} />
+              <p className={cn("type-caption tabular-nums", flat ? "text-status-neutral" : good ? "text-status-success" : "text-status-danger")}>
                 {formatChange(relative) ?? ""} w/w
               </p>
             </div>
@@ -547,7 +580,7 @@ export function DeskSection({ section, paper, read, onOpen, onOnly, others, when
       .sort((a, b) => Math.abs(b.relative_change ?? 0) - Math.abs(a.relative_change ?? 0))
       .slice(0, 4);
     return (
-      <section id={`desk-${section.view_id}`} data-desk={section.view_id} data-slot="desk-columns" className="flex flex-col gap-4">
+      <section id={`desk-${section.view_id}`} data-desk={section.view_id} data-slot="desk-columns" className="flex scroll-mt-[66px] flex-col gap-4">
         {head}
         <div className="flex gap-[22px] max-lg:flex-col">
           <div className="flex w-[340px] shrink-0 flex-col gap-2.5 max-lg:w-full">
@@ -571,9 +604,13 @@ export function DeskSection({ section, paper, read, onOpen, onOnly, others, when
           <div className="flex w-[340px] shrink-0 flex-col gap-2.5 max-lg:w-full">
             <Kicker story={second} desk={name} when={when(second)} />
             <Headline story={second} onOpen={onOpen} className="type-display-small text-foreground" />
-            <div className="flex h-[150px] items-center justify-center overflow-hidden rounded-lg bg-subtle px-2.5">
-              <Sparkline values={second.series.map((point) => point.value)} width={320} height={110} tone={TONE_CHART[tone(second)]} />
-            </div>
+            {Object.keys(second.places ?? {}).length >= 2 ? (
+              <CityMap story={second} />
+            ) : (
+              <div className="flex h-[150px] items-center justify-center overflow-hidden rounded-lg bg-subtle px-2.5">
+                <Sparkline values={second.series.map((point) => point.value)} width={320} height={110} tone={TONE_CHART[tone(second)]} />
+              </div>
+            )}
             <p className="type-body-prose text-foreground">{second.narrative.what_happened}</p>
             {quote ? (
               <figure className="flex gap-3.5 pt-3">
@@ -616,7 +653,7 @@ export function DeskSection({ section, paper, read, onOpen, onOnly, others, when
   }
   if (stories.length >= 3) {
     return (
-      <section id={`desk-${section.view_id}`} data-desk={section.view_id} data-slot="desk-row" className="flex flex-col gap-4">
+      <section id={`desk-${section.view_id}`} data-desk={section.view_id} data-slot="desk-row" className="flex scroll-mt-[66px] flex-col gap-4">
         {head}
         <div className="grid grid-cols-3 gap-[22px] max-lg:grid-cols-1">
           {stories.slice(0, 3).map((story, index) => (
@@ -636,7 +673,7 @@ export function DeskSection({ section, paper, read, onOpen, onOnly, others, when
     );
   }
   return (
-    <section id={`desk-${section.view_id}`} data-desk={section.view_id} data-slot="desk-pair" className="flex flex-col gap-4">
+    <section id={`desk-${section.view_id}`} data-desk={section.view_id} data-slot="desk-pair" className="flex scroll-mt-[66px] flex-col gap-4">
       {head}
       <div className="flex gap-[22px] max-lg:flex-col">
         {stories.map((story) => {

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { useNavigate } from '@tanstack/react-router'
 import {
   AlertCircle,
   Code,
@@ -16,14 +17,6 @@ import {
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -35,24 +28,14 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { LoadingLines } from '@/components/ui/loading-overlay'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
 import { Fact, IconTile, TableFooterBar } from '@/features/stages/stage-ui'
 import { cn } from '@/lib/utils'
+import { NewFunctionDialog } from './new-function-dialog'
 import {
-  createUDF,
   deleteUDF,
   fetchBuiltinFunctions,
-  fetchCreatableDatabases,
   fetchUDFs,
   type UserDefinedFunction,
 } from './api'
@@ -80,6 +63,7 @@ function signature(fn: Pick<UserDefinedFunction, 'name' | 'args'>) {
  */
 export default function FunctionsPage() {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const [tab, setTab] = useState<Tab>('all')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<string | null>(null)
@@ -424,7 +408,11 @@ export default function FunctionsPage() {
         )}
       </div>
 
-      <CreateUDFDialog open={createOpen} onOpenChange={setCreateOpen} />
+      <NewFunctionDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        onOpenSql={(sql) => void navigate({ to: '/workspaces', search: { q: sql } })}
+      />
       <ConfirmDialog
         open={Boolean(dropTarget)}
         onOpenChange={(open) => {
@@ -469,212 +457,3 @@ function EmptyRow({ colSpan, children }: { colSpan: number; children: React.Reac
   )
 }
 
-// ── New function dialog (frame 07b) ─────────────────────────────────────────
-
-type Argument = { name: string; type: string }
-
-const BODY_HINT: Record<string, string> = {
-  sql: 'SQL expression',
-  python: 'Python code',
-  java: 'Java class',
-}
-
-function CreateUDFDialog({
-  open,
-  onOpenChange,
-}: {
-  open: boolean
-  onOpenChange: (v: boolean) => void
-}) {
-  const queryClient = useQueryClient()
-  // Any database the role can use, not only those that already hold a function.
-  const databasesQuery = useQuery({
-    queryKey: ['functions', 'creatable-databases'],
-    queryFn: fetchCreatableDatabases,
-    enabled: open,
-  })
-  const databases = databasesQuery.data ?? []
-  const [name, setName] = useState('')
-  const [database, setDatabase] = useState('')
-  const [functionType, setFunctionType] = useState('sql')
-  const [args, setArgs] = useState<Argument[]>([{ name: '', type: '' }])
-  const [returnType, setReturnType] = useState('')
-  const [body, setBody] = useState('')
-
-  useEffect(() => {
-    if (!open) {
-      setName('')
-      setDatabase('')
-      setFunctionType('sql')
-      setArgs([{ name: '', type: '' }])
-      setReturnType('')
-      setBody('')
-    }
-  }, [open])
-
-  const argsText = args
-    .filter((arg) => arg.name.trim() || arg.type.trim())
-    .map((arg) => `${arg.name.trim()} ${arg.type.trim()}`.trim())
-    .join(', ')
-  const argsIncomplete = args.some((arg) => Boolean(arg.name.trim()) !== Boolean(arg.type.trim()))
-
-  const mutation = useMutation({
-    mutationFn: () =>
-      createUDF({
-        name,
-        database,
-        function_type: functionType,
-        args: argsText,
-        return_type: returnType,
-        body,
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['functions', 'udf'] })
-      toast.success(`Function "${name}" created`)
-      onOpenChange(false)
-    },
-    onError: (err: Error) => {
-      toast.error(err.message || 'Failed to create function')
-    },
-  })
-
-  const canSubmit = name && database && returnType && body && !argsIncomplete && !mutation.isPending
-  const setArg = (index: number, patch: Partial<Argument>) =>
-    setArgs((prev) => prev.map((arg, i) => (i === index ? { ...arg, ...patch } : arg)))
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='max-h-[calc(100%-2rem)] overflow-y-auto sm:max-w-[720px]'>
-        <DialogHeader>
-          <DialogTitle>New function</DialogTitle>
-          <DialogDescription>Callable from any query by the roles that can use its database.</DialogDescription>
-        </DialogHeader>
-        <div className='grid gap-3.5'>
-          <div className='grid gap-3 sm:grid-cols-[minmax(0,1fr)_180px_auto]'>
-            <div className='grid gap-1.5'>
-              <Label htmlFor='udf-name'>Name</Label>
-              <Input
-                id='udf-name'
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder='fiscal_week'
-                autoComplete='off'
-              />
-            </div>
-            <div className='grid gap-1.5'>
-              <Label htmlFor='udf-database'>Database</Label>
-              <Select value={database} onValueChange={setDatabase}>
-                <SelectTrigger id='udf-database' className='w-full'>
-                  <SelectValue placeholder='Select database' />
-                </SelectTrigger>
-                <SelectContent>
-                  {databases.map((db) => (
-                    <SelectItem key={db} value={db}>
-                      {db}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {databasesQuery.isError ? (
-                <p className='type-caption text-status-danger'>Could not load databases. Close and try again.</p>
-              ) : null}
-            </div>
-            <div className='grid gap-1.5'>
-              <span id='udf-language' className='type-body text-foreground'>
-                Language
-              </span>
-              <Tabs value={functionType} onValueChange={setFunctionType}>
-                <TabsList indicatorVariant='pill' aria-labelledby='udf-language'>
-                  {LANGUAGES.map((language) => (
-                    <TabsTrigger key={language.value} value={language.value}>
-                      {language.label}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
-            </div>
-          </div>
-
-          <fieldset className='grid gap-1.5'>
-            <legend className='mb-1.5 type-body text-foreground'>Arguments</legend>
-            {args.map((arg, index) => (
-              <div
-                key={index}
-                className='grid grid-cols-[minmax(0,1fr)_minmax(0,160px)_22px] items-center gap-2 sm:grid-cols-[220px_160px_22px]'
-              >
-                <Input
-                  aria-label={`Argument ${index + 1} name`}
-                  value={arg.name}
-                  onChange={(e) => setArg(index, { name: e.target.value })}
-                  placeholder='d'
-                  autoComplete='off'
-                />
-                <Input
-                  aria-label={`Argument ${index + 1} type`}
-                  value={arg.type}
-                  onChange={(e) => setArg(index, { type: e.target.value })}
-                  placeholder='DATE'
-                  autoComplete='off'
-                />
-                <Button
-                  variant='ghost'
-                  size='icon-sm'
-                  aria-label={`Remove argument ${index + 1}`}
-                  onClick={() => setArgs((prev) => prev.filter((_, i) => i !== index))}
-                >
-                  <X />
-                </Button>
-              </div>
-            ))}
-            <Button
-              variant='link'
-              size='sm'
-              className='justify-self-start'
-              onClick={() => setArgs((prev) => [...prev, { name: '', type: '' }])}
-            >
-              <Plus />
-              Add argument
-            </Button>
-            {argsIncomplete ? (
-              <p className='type-caption text-status-danger'>Give each argument a name and a type.</p>
-            ) : null}
-          </fieldset>
-
-          <div className='grid gap-1.5 sm:max-w-[220px]'>
-            <Label htmlFor='udf-returns'>Returns</Label>
-            <Input
-              id='udf-returns'
-              value={returnType}
-              onChange={(e) => setReturnType(e.target.value)}
-              placeholder='VARCHAR'
-              autoComplete='off'
-            />
-          </div>
-
-          <div className='grid gap-1.5'>
-            <div className='flex items-center justify-between'>
-              <Label htmlFor='udf-body'>Body</Label>
-              <span className='type-caption text-muted-foreground'>{BODY_HINT[functionType]}</span>
-            </div>
-            <Textarea
-              id='udf-body'
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              placeholder="CONCAT('FY', YEAR(d))"
-              rows={4}
-              className='type-mono'
-            />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant='ghost' onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button onClick={() => mutation.mutate()} disabled={!canSubmit}>
-            {mutation.isPending ? 'Creating…' : 'Create function'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}

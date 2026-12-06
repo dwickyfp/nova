@@ -116,6 +116,26 @@ export function InlineStat({
   )
 }
 
+/** SPEC › Tag: 18 high, padding 0 6, radius 6, bg/muted, Caption in text/secondary. */
+export function Tag({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <span
+      data-slot='tag'
+      className={cn(
+        'inline-flex h-[18px] shrink-0 items-center rounded-sm bg-muted px-1.5 type-caption text-ink-secondary',
+        className
+      )}
+    >
+      {children}
+    </span>
+  )
+}
+
+/** A tile tone stored on a record (agent ``color``), else one from its name. */
+export function storedTone(color: string | null | undefined, key: string): TileTone {
+  return color && color in TILE_TONES ? (color as TileTone) : toneFor(key)
+}
+
 /** SPEC › Count: 16 high pill, padding 0 6, radius 9, Caption in text/secondary. */
 export function CountPill({ value, className }: { value: number | string; className?: string }) {
   return (
@@ -231,7 +251,7 @@ export function SkeletonListRows({ count = 4, label = 'Loading' }: { count?: num
   )
 }
 
-export type SegmentItem<T extends string> = { value: T; label: string; count?: number }
+export type SegmentItem<T extends string> = { value: T; label: string; count?: number; disabledReason?: string }
 
 /** SPEC › Segment on a muted 26 px track: "All 6 · Active 4 · Paused 1". */
 export function SegmentedFilter<T extends string>({
@@ -261,9 +281,11 @@ export function SegmentedFilter<T extends string>({
             type='button'
             role='radio'
             aria-checked={active}
+            disabled={Boolean(item.disabledReason)}
+            title={item.disabledReason}
             onClick={() => onChange(item.value)}
             className={cn(
-              'inline-flex h-[22px] items-center gap-[5px] rounded-sm px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
+              'inline-flex h-[22px] items-center gap-[5px] rounded-sm px-2 outline-none disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
               active
                 ? 'bg-surface type-caption-medium text-foreground shadow-[0_1px_2px_rgba(24,24,27,0.08)]'
                 : 'type-caption text-ink-secondary hover:text-foreground'
@@ -331,9 +353,12 @@ export function TablePager({
   onPageSize,
   onPrevious,
   onNext,
+  showPage = true,
   className,
 }: {
   summary: React.ReactNode
+  /** Frame 15a's footer has no "Page 1 of 5". */
+  showPage?: boolean
   pageIndex: number
   pageCount: number
   pageSize: number
@@ -366,9 +391,11 @@ export function TablePager({
           ))}
         </SelectContent>
       </Select>
-      <span className='type-caption text-ink-secondary tabular-nums'>
-        Page {Math.min(pageIndex + 1, pages)} of {pages}
-      </span>
+      {showPage ? (
+        <span className='type-caption text-ink-secondary tabular-nums'>
+          Page {Math.min(pageIndex + 1, pages)} of {pages}
+        </span>
+      ) : null}
       <button
         type='button'
         aria-label='Previous page'

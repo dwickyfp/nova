@@ -65,7 +65,8 @@ beforeEach(async () => {
     auth: {
       ...state.auth,
       accessToken: "test-token",
-      user: { username: "dwicky", roles: ["ACCOUNTADMIN", "ANALYST"], activeRole: "ANALYST" },
+      // Governance and Admin need an administration role (S4).
+      user: { username: "dwicky", roles: ["ACCOUNTADMIN", "ANALYST"], activeRole: "ACCOUNTADMIN" },
     },
   }));
   vi.spyOn(api, "get").mockImplementation(async (path: string) => {
@@ -180,11 +181,11 @@ describe("LakeSpace app shell (SPEC shell, RULES §9)", () => {
   it("lists the user's roles with a check on the active one in the top bar", async () => {
     const { router } = shell();
     const screen = await render(<RouterProvider router={router} />);
-    await screen.getByRole("button", { name: "Active role ANALYST. Switch role" }).click();
+    await screen.getByRole("button", { name: "Active role ACCOUNTADMIN. Switch role" }).click();
     await expect.element(screen.getByRole("menuitem", { name: /ANALYST/ })).toBeVisible();
     await expect.element(screen.getByLabelText("Active role", { exact: true })).toBeVisible();
-    await screen.getByRole("textbox", { name: "Find a role" }).fill("ACCOUNT");
-    expect(screen.getByRole("menuitem", { name: /ANALYST/ }).query()).toBeNull();
+    await screen.getByRole("textbox", { name: "Find a role" }).fill("ANALY");
+    expect(screen.getByRole("menuitem", { name: /ACCOUNTADMIN/ }).query()).toBeNull();
   });
 
   it("opens Astro inside the surface and keeps the page bounded", async () => {
@@ -203,15 +204,17 @@ describe("LakeSpace app shell (SPEC shell, RULES §9)", () => {
     expect(main.scrollTop).toBe(200);
   });
 
-  it.each([320, 600])("uses a menu sheet at %i px and closes it on navigation", async (width) => {
+  it.each([320, 600])("opens the Menu page at %i px and closes it on navigation (P12)", async (width) => {
     await page.viewport(width, 800);
     const { router } = shell();
     const screen = await render(<RouterProvider router={router} />);
     await screen.getByRole("button", { name: "Open menu" }).click();
-    await expect.element(screen.getByRole("dialog")).toBeVisible();
-    await screen.getByRole("dialog").getByRole("link", { name: "Home", exact: true }).click();
-    await expect.poll(() => router.state.location.pathname).toBe("/");
-    await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+    const menu = screen.getByRole("navigation", { name: "Menu" });
+    await expect.element(menu).toBeVisible();
+    await expect.element(menu.getByRole("heading", { name: "More sections" })).toBeVisible();
+    await menu.getByRole("link", { name: "Workspaces", exact: true }).click();
+    await expect.poll(() => router.state.location.pathname).toBe("/workspaces");
+    await expect.element(screen.getByRole("navigation", { name: "Menu" })).not.toBeInTheDocument();
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
     expect(box(screen.getByRole("button", { name: "Open menu" }).element()).width).toBeGreaterThanOrEqual(44);
   });

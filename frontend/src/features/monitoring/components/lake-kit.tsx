@@ -90,15 +90,18 @@ export function LakePage({
   tabs,
   children,
   bodyClassName,
+  headerClassName,
   ...title
 }: PageTitleProps & {
   tabs?: ReactNode
   children: ReactNode
   bodyClassName?: string
+  /** For example `max-sm:hidden` on a page that draws its own phone title. */
+  headerClassName?: string
 }) {
   return (
     <>
-      <Header className={tabs ? HEADER_WITH_TABS : undefined}>
+      <Header className={cn(tabs ? HEADER_WITH_TABS : undefined, headerClassName)}>
         <PageTitle {...title} />
       </Header>
       {tabs}
@@ -125,7 +128,7 @@ export const PAGE_TABS_LIST =
 /** Count shown after a tab label (Caption, muted). */
 export function TabCount({ children }: { children: ReactNode }) {
   return (
-    <span className='type-caption font-normal text-muted-foreground'>
+    <span className='min-w-3.5 type-caption font-normal text-muted-foreground tabular-nums'>
       {children}
     </span>
   )
@@ -235,7 +238,7 @@ export function Segmented<T extends string>({
           >
             {item.label}
             {item.count !== undefined ? (
-              <span className='type-caption font-normal text-muted-foreground tabular-nums'>
+              <span className='min-w-3.5 type-caption font-normal text-muted-foreground tabular-nums'>
                 {item.count}
               </span>
             ) : null}
@@ -285,7 +288,7 @@ export function AppliedFilterChip({
         type='button'
         aria-label={`Clear ${name} filter`}
         onClick={onClear}
-        className='inline-flex size-4 items-center justify-center rounded-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring'
+        className='relative inline-flex size-3 items-center justify-center rounded-xs text-muted-foreground outline-none after:absolute after:-inset-1 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring'
       >
         <X aria-hidden='true' className='size-3' />
       </button>
@@ -309,7 +312,7 @@ export function FilterPopover({
   width = 250,
 }: {
   label: string
-  options: { value: string; label?: string; count?: number }[]
+  options: { value: string; label?: string; count?: number; group?: string }[]
   value: string[]
   onChange: (value: string[]) => void
   searchPlaceholder?: string
@@ -372,11 +375,14 @@ export function FilterPopover({
             {shown.length === 0 ? (
               <p className='px-2 py-2 type-caption text-muted-foreground'>No matches</p>
             ) : (
-              shown.map((option) => {
+              shown.map((option, index) => {
                 const checked = draft.includes(option.value)
                 return (
+                  <div key={option.value}>
+                  {option.group && shown[index - 1]?.group !== option.group && (
+                    <p className="px-2 py-1 type-caption text-muted-foreground">{option.group}</p>
+                  )}
                   <label
-                    key={option.value}
                     className='flex h-7 cursor-pointer items-center gap-2 rounded-sm px-2 hover:bg-subtle'
                   >
                     <Checkbox
@@ -404,10 +410,10 @@ export function FilterPopover({
                     </span>
                     {option.count !== undefined ? (
                       <span className='type-caption text-muted-foreground tabular-nums'>
-                        {option.count}
+                        {option.count.toLocaleString()}
                       </span>
                     ) : null}
-                  </label>
+                  </label></div>
                 )
               })
             )}
@@ -858,7 +864,7 @@ export function StatsStrip({ items, className }: { items: StatItem[]; className?
         <div
           key={item.label}
           className={cn(
-            'flex min-w-0 flex-1 flex-col gap-0.5 px-4 py-[11px]',
+            'flex min-w-0 flex-1 flex-col gap-0.5 px-4 py-3',
             index > 0 && 'sm:border-l sm:border-divider'
           )}
         >

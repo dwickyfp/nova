@@ -41,7 +41,7 @@ refuse an action when your role is not allowed to use it.
 | Section | Items | What you do there |
 | --- | --- | --- |
 | (top) | **Home** | Start a query, reopen recent work, open a starter template. |
-| | **Studio** | Ask questions in plain language in LakeStudio, and build dashboards in its **Dataviz** tab. It opens in a new browser tab. |
+| | **Studio** | Ask questions in plain language in LakeStudio, and build dashboards under its **Dashboards** entry. It opens in a new browser tab. |
 | Develop | **Workspaces** | Write and run SQL and notebooks. |
 | | **Database Explorer** | Browse databases, tables, views, columns, stages, and functions. |
 | | **Tasks** | Run SQL or Python on a schedule or when data changes. |

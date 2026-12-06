@@ -119,6 +119,7 @@
   --shadow-popover: 0 8px 24px rgba(24,24,27,0.10);
   --shadow-dialog: 0 16px 48px rgba(24,24,27,0.16);
   /* The frames dim behind a dialog with #18181B at 0x47 (kit.mjs dim()); tokens.json lists a slate tint the frames do not draw. */
+  --scrim-sheet: rgba(24,24,27,0.32);
   --scrim-dialog: rgba(24,24,27,0.28);
 }
 
@@ -571,14 +572,25 @@
   font-weight: 500;
 }
 @utility type-body {
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--type-body-size, 12px);
+  line-height: var(--type-body-leading, 18px);
   font-weight: 400;
 }
 @utility type-body-medium {
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--type-body-size, 12px);
+  line-height: var(--type-body-leading, 18px);
   font-weight: 500;
+}
+/*
+ * The Compact type scale (RULES §118: body 14/20, captions 12/16) for a
+ * surface built for a phone. The desktop scale stays dense; a surface opts in
+ * with `max-sm:type-compact` on its root.
+ */
+@utility type-compact {
+  --type-body-size: 14px;
+  --type-body-leading: 20px;
+  --type-caption-size: 12px;
+  --type-caption-leading: 16px;
 }
 @utility type-body-prose {
   font-size: 13px;
@@ -586,13 +598,13 @@
   font-weight: 400;
 }
 @utility type-caption {
-  font-size: 11px;
-  line-height: 14px;
+  font-size: var(--type-caption-size, 11px);
+  line-height: var(--type-caption-leading, 14px);
   font-weight: 400;
 }
 @utility type-caption-medium {
-  font-size: 11px;
-  line-height: 14px;
+  font-size: var(--type-caption-size, 11px);
+  line-height: var(--type-caption-leading, 14px);
   font-weight: 500;
 }
 @utility type-figure-large {

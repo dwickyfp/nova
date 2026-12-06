@@ -10,7 +10,14 @@ import {
   type Edge,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { AlertCircle, CircleSlash, Info, Minus, Plus } from "lucide-react";
+import {
+  AlertCircle,
+  CircleSlash,
+  CircleX,
+  Info,
+  Minus,
+  Plus,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/context/theme-provider";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -21,9 +28,9 @@ import {
   taskFlowViewport,
   type TaskFlowNode,
 } from "./task-flow-layout";
-import { TaskNode } from "./task-node";
+import { TaskNode, TriggerNode } from "./task-node";
 
-const NODE_TYPES = { task: TaskNode };
+const NODE_TYPES = { task: TaskNode, trigger: TriggerNode };
 
 /**
  * The zoom pill in the canvas corner (frame 09): − 100% + Fit. It sits above
@@ -102,6 +109,8 @@ export function TaskFlow({
   selectedName,
   onSelect,
   note,
+  noteTone = "neutral",
+  trigger,
 }: {
   nodes: GraphNode[];
   edges: GraphEdge[];
@@ -115,13 +124,17 @@ export function TaskFlow({
   onSelect?: (name: string | null) => void;
   /** One line at the top of the canvas, such as who the task runs as. */
   note?: string;
+  /** A failed last run turns the note red (frame 09c). */
+  noteTone?: "neutral" | "danger";
+  /** The schedule drawn above the first step; keep it referentially stable. */
+  trigger?: { title: string; caption: string };
 }) {
   // React Flow tags its root with the colour mode, and the theme tokens are
   // scoped to that class, so it must follow the app theme.
   const { resolvedTheme } = useTheme();
   const initial = useMemo(
-    () => buildTaskFlow(graphNodes, graphEdges),
-    [graphNodes, graphEdges],
+    () => buildTaskFlow(graphNodes, graphEdges, trigger),
+    [graphNodes, graphEdges, trigger],
   );
   const [nodes, setNodes, onNodesChange] = useNodesState(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initial.edges);
@@ -183,7 +196,9 @@ export function TaskFlow({
       edges={edges}
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
-      onNodeClick={(_event, node) => onSelect?.(node.id)}
+      onNodeClick={(_event, node) => {
+        if (node.type !== "trigger") onSelect?.(node.id);
+      }}
       onPaneClick={() => onSelect?.(null)}
       nodeTypes={NODE_TYPES}
       colorMode={resolvedTheme}
@@ -200,10 +215,23 @@ export function TaskFlow({
     >
       {note ? (
         <Panel position="top-center" className="!mt-[18px]">
-          <span className="flex h-6 items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 type-caption text-ink-secondary">
-            <Info aria-hidden="true" className="size-3 text-muted-foreground" />
-            {note}
-          </span>
+          {noteTone === "danger" ? (
+            <span
+              role="status"
+              className="flex h-6 items-center gap-1.5 rounded-xl bg-status-danger-bg px-2.5 type-caption text-status-danger"
+            >
+              <CircleX aria-hidden="true" className="size-3" />
+              {note}
+            </span>
+          ) : (
+            <span className="flex h-6 items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 type-caption text-ink-secondary">
+              <Info
+                aria-hidden="true"
+                className="size-3 text-muted-foreground"
+              />
+              {note}
+            </span>
+          )}
         </Panel>
       ) : null}
       <FlowControls bottomInset={bottomInset} />

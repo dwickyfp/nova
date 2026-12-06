@@ -132,7 +132,8 @@ export function TreeNodeRow({
         count === 0 && !isSelected && 'text-muted-foreground',
       )}
     >
-      <HighlightedLabel label={node.label} query={searchQuery} />
+      {/* Stages read as they are referenced in SQL: @raw_stage. */}
+      <HighlightedLabel label={node.type === 'stage' && !node.label.startsWith('@') ? `@${node.label}` : node.label} query={searchQuery} />
     </span>
   )
   const figure = right ? (

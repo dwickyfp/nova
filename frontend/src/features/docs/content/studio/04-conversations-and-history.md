@@ -24,6 +24,12 @@ their steps above the answer.
    again, and you can continue asking.
 4. If the list is long, scroll down and click **Load more conversations**.
 
+On a phone, tap **Chat history** at the top of the **Chat** tab. **Chats**
+lists your conversations under **Today**, **This week** and **Earlier**, each
+with its agent and when it was last used. Type in **Search chats** to find one
+by its title, and tap it to open it. Inside a conversation, the tabs at the
+bottom are hidden; tap the back arrow (**Chat history**) to return to the list.
+
 ## Rename a conversation
 
 1. Point at the conversation in **Recent** and click **...**

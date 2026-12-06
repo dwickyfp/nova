@@ -7350,6 +7350,15 @@ const schema = {
           "format": "uuid",
           "title": "Operation Id",
           "type": "string"
+        },
+        "origin": {
+          "default": "person",
+          "enum": [
+            "person",
+            "astro"
+          ],
+          "title": "Origin",
+          "type": "string"
         }
       },
       "required": [
@@ -9108,6 +9117,15 @@ const schema = {
     "RevisionSummary": {
       "additionalProperties": false,
       "properties": {
+        "author_kind": {
+          "default": "person",
+          "enum": [
+            "person",
+            "astro"
+          ],
+          "title": "Author Kind",
+          "type": "string"
+        },
         "author_name": {
           "title": "Author Name",
           "type": "string"

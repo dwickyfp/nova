@@ -4,7 +4,7 @@ import { cleanup, render } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
 import { useAuthStore } from '@/stores/auth-store'
 import type { ChartDefinition, DashboardDefinition, DatasetQueryRequest, Page } from '../contracts'
-import { PhoneFilterSheet } from './phone-filter-sheet'
+import { PhoneFilterChips, PhoneFilterSheet } from './phone-filter-sheet'
 import type { FilterValue } from './filter-model'
 import '@/styles/index.css'
 
@@ -75,7 +75,7 @@ async function mount(values: Record<string, FilterValue>, editing = false) {
 describe('Phone filters sheet (M13)', () => {
   it('lists each filter as a touch row with its value and what it narrows to', async () => {
     const { screen } = await mount({ [REGION]: JAVA })
-    await expect.element(screen.getByRole('heading', { name: 'Filters (1)' })).toBeVisible()
+    await expect.element(screen.getByRole('heading', { name: 'Filters (2)' })).toBeVisible()
     await expect.element(screen.getByRole('button', { name: /^Region\s*All Java$/ })).toBeVisible()
     await expect.element(screen.getByRole('button', { name: /^City\s*Narrows to the region\s*All cities$/ })).toBeVisible()
     await expect.element(screen.getByText('Overview, Stores and Refunds')).toBeVisible()
@@ -113,5 +113,27 @@ describe('Phone filters sheet (M13)', () => {
     const [[changes]] = apply.mock.calls
     expect(changes[0].op).toBe('filters.replace')
     expect(changes[0].filters.every((item: { pages: { page_id: string }[] }) => item.pages.length === 1 && item.pages[0].page_id === 'p1')).toBe(true)
+  })
+})
+
+describe('PhoneFilterChips (M11)', () => {
+  it('shows Filters (N) and each value as a chip; every chip opens the sheet, a selection clears on its own', async () => {
+    const onOpen = vi.fn(), onClearCross = vi.fn()
+    const screen = await render(<PhoneFilterChips definition={DEFINITION} pageId='p1' values={{ [REGION]: JAVA }}
+      crossFilters={[{ label: 'Surabaya' }]} onOpen={onOpen} onClearCross={onClearCross} />)
+    await expect.element(screen.getByRole('button', { name: 'Filters (2)' })).toBeVisible()
+    await screen.getByRole('button', { name: 'Region: All Java' }).click()
+    await screen.getByRole('button', { name: 'City: All cities' }).click()
+    expect(onOpen).toHaveBeenCalledTimes(2)
+    await screen.getByRole('button', { name: 'Clear selection Surabaya' }).click()
+    expect(onClearCross).toHaveBeenCalledWith(0)
+    const height = screen.getByRole('button', { name: 'Filters (2)' }).element().getBoundingClientRect().height
+    expect(height).toBe(36)
+  })
+
+  it('draws nothing without filters or a selection', async () => {
+    const screen = await render(<PhoneFilterChips definition={{ ...DEFINITION, filters: [] }} pageId='p1' values={{}}
+      crossFilters={[]} onOpen={vi.fn()} onClearCross={vi.fn()} />)
+    expect(screen.container.querySelector('[role=toolbar]')).toBeNull()
   })
 })

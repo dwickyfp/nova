@@ -1,7 +1,15 @@
 import { useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { FileCode2, Loader2, RotateCcw, X } from "./icons";
+import { ListFilter } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { api } from "@/lib/api-client";
 import { useAuthStore } from "@/stores/auth-store";
 import { cn } from "@/lib/utils";
@@ -44,6 +52,27 @@ const fetchVersion = (entryId: string, version: number) =>
   );
 
 /** Reads one version and the one before it, for the editor's diff view. */
+/**
+ * Who saved the file's current content and when, from its version list (the
+ * same one History reads): the top row of History. Used for "Saved by Sara M.
+ * · 14:32" in a shared workspace (frame 02g). Null until the list loads or
+ * when the saver is unknown.
+ */
+export function useLastSave(entryId: string | null, enabled: boolean) {
+  const versions = useQuery({
+    queryKey: versionsKey(entryId ?? ""),
+    queryFn: () => fetchVersions(entryId ?? ""),
+    enabled: enabled && Boolean(entryId),
+    staleTime: 15_000,
+  });
+  const list = versions.data?.versions ?? [];
+  if (!list.length) return null;
+  const latest = list.reduce((best, item) => (item.version > best.version ? item : best));
+  const editor = editorOf(latest, list);
+  if (!editor?.edited_by || !latest.created_at) return null;
+  return { name: editor.edited_by_name || editor.edited_by, user: editor.edited_by, at: latest.created_at };
+}
+
 export async function loadPastVersion(
   entryId: string,
   fileName: string,
@@ -194,6 +223,19 @@ function eventText(event: WorkspaceEvent): [string, string] {
  * save shows it in the editor next to the version before it. Names are the
  * people's preferred names, which only members of the workspace receive.
  */
+/** What the History filter (frame 02g) can hide: saved edits, file changes, and sharing. */
+const HISTORY_KINDS = [
+  { value: "edits", label: "Edits" },
+  { value: "files", label: "Files created, renamed or moved" },
+  { value: "access", label: "Sharing and access" },
+] as const;
+type HistoryKind = (typeof HISTORY_KINDS)[number]["value"];
+
+function kindOf(item: { row?: unknown; event?: WorkspaceEvent }): HistoryKind {
+  if (!item.event) return "edits";
+  return ["shared", "access", "unshared"].includes(item.event.event_type) ? "access" : "files";
+}
+
 export function HistoryPanel({
   space,
   files,
@@ -213,6 +255,7 @@ export function HistoryPanel({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState(initialTab);
+  const [hidden, setHidden] = useState<ReadonlySet<HistoryKind>>(() => new Set());
   const shown = useMemo(
     () => (tab === "file" ? files.filter((file) => file.id === activeEntryId) : files.slice(0, 30)),
     [tab, files, activeEntryId],
@@ -248,8 +291,8 @@ export function HistoryPanel({
   const items = useMemo(() => {
     const all: Item[] = rows.map((row) => ({ at: row.version.created_at ?? "", row }));
     for (const event of eventsQuery.data?.events ?? []) all.push({ at: event.created_at ?? "", event });
-    return mergeShares(all.sort((a, b) => b.at.localeCompare(a.at)));
-  }, [rows, eventsQuery.data]);
+    return mergeShares(all.filter((item) => !hidden.has(kindOf(item))).sort((a, b) => b.at.localeCompare(a.at)));
+  }, [rows, eventsQuery.data, hidden]);
   const groups = useMemo(() => {
     const out: Array<{ day: string; items: Item[] }> = [];
     for (const item of items) {
@@ -275,6 +318,38 @@ export function HistoryPanel({
           <span className="truncate type-caption text-muted-foreground">{spaceName}</span>
           <h2 className="type-body-medium text-foreground">History</h2>
         </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={hidden.size ? `Filter history, ${hidden.size} hidden` : "Filter history"}
+              className={cn(hidden.size > 0 && "text-lake")}
+            >
+              <ListFilter />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-[240px]">
+            <DropdownMenuLabel>Show</DropdownMenuLabel>
+            {HISTORY_KINDS.map((kind) => (
+              <DropdownMenuCheckboxItem
+                key={kind.value}
+                checked={!hidden.has(kind.value)}
+                onSelect={(event) => event.preventDefault()}
+                onCheckedChange={(checked) =>
+                  setHidden((current) => {
+                    const next = new Set(current);
+                    if (checked) next.delete(kind.value);
+                    else next.add(kind.value);
+                    return next;
+                  })
+                }
+              >
+                {kind.label}
+              </DropdownMenuCheckboxItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button size="icon-sm" variant="ghost" aria-label="Close history" onClick={onClose}>
           <X />
         </Button>
@@ -311,7 +386,11 @@ export function HistoryPanel({
           </div>
         ) : !items.length ? (
           <p className="px-2 py-6 text-center type-body text-muted-foreground">
-            {tab === "file" ? "This file has no saved versions yet." : "No saved versions yet."}
+            {hidden.size
+              ? "Nothing to show with this filter."
+              : tab === "file"
+                ? "This file has no saved versions yet."
+                : "No saved versions yet."}
           </p>
         ) : (
           groups.map((group) => (
@@ -424,7 +503,7 @@ export function VersionBar({
   return (
     <div
       role="status"
-      className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-selected pr-2 pl-4"
+      className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-subtle pr-2 pl-4"
     >
       {past.editedBy ? (
         <>
@@ -477,7 +556,7 @@ export function VersionDiff({ past }: { past: PastVersion }) {
           <li
             key={index}
             className={cn(
-              "grid grid-cols-[3px_2.5rem_2.5rem_1.25rem_auto] items-center",
+              "grid grid-cols-[3px_36px_34px_14px_auto] items-center",
               row.kind === "removed" && "bg-status-danger-bg",
               row.kind === "added" && "bg-selected",
             )}

@@ -17,8 +17,8 @@ export function Header({ className, fixed: _fixed, children, ...props }: HeaderP
     <header
       className={cn(
         'flex min-h-0 shrink-0 items-center gap-2.5 px-5 pt-4 pb-3.5',
-        // Compact (RULES §5b): 14 px inset and the 20/26 Medium page title.
-        'max-sm:px-3.5 max-sm:pt-2 max-sm:[&_h1]:text-xl max-sm:[&_h1]:leading-[26px]',
+        // Compact (mkit `phone` content): 16 px inset and the 20/26 Medium page title.
+        'max-sm:px-4 max-sm:pt-2 max-sm:[&_h1]:text-xl max-sm:[&_h1]:leading-[26px]',
         className
       )}
       {...props}

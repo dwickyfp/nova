@@ -48,6 +48,8 @@ export type CatalogInfo = {
   source_label?: string
   /** Explorer groups the catalog shows, in order (`tables`, `views`, ...). */
   object_groups?: string[]
+  /** How the catalog's connection signs in ("password", "access token"); method name only. */
+  sign_in_method?: string | null
 }
 
 export type CatalogsResponse = {
@@ -85,6 +87,18 @@ export type FunctionSummary = {
   routine_type: string | null
   definer: string | null
   created: string | null
+  signature?: string | null
+  return_type?: string | null
+  /** SQL, Python, Java or AI (a body calling an AI function). */
+  language?: string | null
+}
+
+/** Frame 07: statements that called each function over `days`. */
+export type FunctionsUsageResponse = {
+  days: number
+  scope: 'all' | 'own'
+  /** `calls`: evaluations from the engine's query records; null when not reported. */
+  functions: { name: string; queries: number; calls?: number | null }[]
 }
 
 export type PipeSummary = {
@@ -155,6 +169,35 @@ export type FunctionDetailResponse = {
   create_ddl: string | null
 }
 
+/** Frame 04p: statements that called a function and what uses it (`calls` is not counted). */
+export type FunctionInsightsResponse = {
+  days: number
+  scope: 'all' | 'own'
+  calls: number | null
+  queries: number
+  errors: number
+  per_day: { day: string; value: number }[]
+  popularity: number
+  used_in: { kind: string; label: string }[]
+}
+
+/** Frame 04q: a Semantic View read from the Explorer; usage is the caller's own. */
+export type SemanticViewInsightsResponse = {
+  days: number
+  scope: 'own'
+  status: string
+  owner: string | null
+  version: number | null
+  table_count: number
+  metrics: { name: string; description: string; expression: string }[]
+  dimensions: { name: string; description: string; expression: string }[]
+  yaml: string
+  most_used_metrics: { label: string; count: number }[]
+  popularity: number
+  /** `channel`: astro, chat (an agent), dashboard or sql; picks the row icon. */
+  asked_through: { label: string; count: number; channel?: 'astro' | 'chat' | 'dashboard' | 'sql' | null }[]
+}
+
 export type StageSummary = {
   name: string
   storage_connection: string | null
@@ -169,6 +212,8 @@ export type TaskSummary = {
   schedule_expr: string | null
   timezone: string | null
   overlap_policy: string | null
+  /** The next scheduled run (UTC); null when suspended, manual or unknown. */
+  next_run_at?: string | null
 }
 
 export type EntitySummary = {
@@ -343,11 +388,28 @@ export type RoutineLoadDetailResponse = RoutineLoadSummary & {
   loaded_rows: number | null
   error_rows: number | null
   received_bytes: number | null
+  /** The engine's current load rate, rows per second. */
+  rows_per_second?: number | null
   partitions: { partition: string; lag: number | null }[]
   error_urls: string[]
   reason_of_state_changed: string | null
   create_ddl: string | null
   created_at: string | null
+}
+
+/** Load progress into a routine load's table, from the pipes that load it (frame 04n). */
+export type RoutineLoadProgress = {
+  database: string
+  table: string
+  pipes: string[]
+  hours: number
+  bucket_seconds: number
+  /** Oldest first; the last step ends now. Empty when no pipe loads the table. */
+  rows_per_second: number[]
+  rows_today: number | null
+  waiting_files: number
+  waiting_since: string | null
+  larger_than_usual: boolean
 }
 
 export type TableActionKind = 'drop' | 'truncate' | 'rename'

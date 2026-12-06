@@ -1,4 +1,5 @@
 import { useContext, useMemo, useState } from "react";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   MapArc,
@@ -58,6 +59,8 @@ function MapcnGeoMap({ p }: { p: Record<string, unknown> }) {
     () => mapData(rows, fields, options),
     [rows, fields, options],
   );
+  // L5: beside a table in an interactive answer the map is a 142 px frame without its own title row.
+  const compact = p.compact === true;
   const points = useMemo(
     () => ({
       ...data.collection,
@@ -107,12 +110,13 @@ function MapcnGeoMap({ p }: { p: Record<string, unknown> }) {
       className="min-w-0 space-y-2"
       aria-label={String(p.title ?? "Business map")}
     >
-      <div className="flex min-h-7 items-center gap-2">
+      <div className={compact ? "sr-only" : "flex min-h-7 items-center gap-2"}>
         <p className="min-w-0 flex-1 text-sm font-medium">
           {String(p.title ?? "Business map")}
         </p>
       </div>
       <MapSurface
+        frameClassName={compact ? "h-[142px]" : undefined}
         bounds={bounds}
         focusBounds={focusBounds}
         options={options}
@@ -235,7 +239,9 @@ function MapcnGeoMap({ p }: { p: Record<string, unknown> }) {
           </MapPopup>
         )}
       </MapSurface>
-      <p role="status" className="text-xs text-muted-foreground">
+      <p role="status" className={cn("text-xs text-muted-foreground",
+        // A compact map says only what went wrong; a full count stays for screen readers.
+        compact && !error && loaded && !data.invalid && !data.omitted && "sr-only")}>
         {error
           ? "Map unavailable. Verified locations remain in the table. "
           : !loaded

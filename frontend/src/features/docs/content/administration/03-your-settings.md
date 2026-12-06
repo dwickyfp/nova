@@ -47,8 +47,7 @@ You can also click your name at the bottom of the sidebar and point at
 2. Click **Change password**.
 3. Type your **Current password**, then the **New password** twice, in **New
    password** and **Confirm new password**. The checks under the fields turn
-   green when the new password has at least 8 characters, differs from the
-   current one, and both new passwords match.
+   green when the new password follows the rule **Use 12 to 1024 characters, including a number** and both new passwords match.
 4. Click **Change password**. LakeSpace signs you out; sign in again with the
    new password.
 
@@ -60,7 +59,12 @@ LakeSpace also asks you to set a new password when your administrator requires i
 If you forgot your password, ask an administrator to reset it. See
 [Users](/docs/access-control/users#reset-a-password).
 
+## Sign out other Console sessions
+
+Under **Profile** > **Security**, **Signed-in sessions** lists your Console sign-ins and marks **This device**. Choose **Sign out** next to a session, or **Sign out of other sessions** to review the other devices together. Confirm to remove their saved sessions and stop their running Console queries. You stay signed in here. Direct SQL connections such as DBeaver must be closed in the SQL client until the gateway cutover.
+
 ## See your account and connection details
 
-Click your name, then **Information**. See
+Press ⌘K (Ctrl K on Windows and Linux), type **Connection details** and
+press Enter. See
 [Find your way around](/docs/getting-started/navigating#account-details).

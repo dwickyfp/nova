@@ -7,7 +7,6 @@ import {
   EyeOff,
   Info,
   Plus,
-  RefreshCw,
   Rows3,
   ShieldCheck,
   ShieldX,
@@ -60,6 +59,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Callout,
   HEADER_WITH_TABS,
+  FilterPopover,
   IconTile,
   LakeCard,
   SectionHeading,
@@ -79,6 +79,7 @@ import {
   PropertyList,
 } from "@/features/monitoring/components/lake-overlays";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { useAuthStore } from "@/stores/auth-store";
 import { api } from "@/lib/api-client";
 import { AccessHistoryTab } from "./history-tab";
 import { cn } from "@/lib/utils";
@@ -91,14 +92,21 @@ type Health = {
   reason?: string;
 };
 
+type NamedMask = {
+  name: string; database: string; table: string; column: string; mask_type: string;
+  roles: string[]; except_roles: string[];
+};
+
 type Policy = {
   id?: number;
   name: string;
   policyType?: number;
+  mask_definition?: NamedMask;
+  metadata_revision?: number;
   resources?: Record<string, { values?: string[] }>;
   policyItems?: Array<{ roles?: string[]; accesses?: Array<{ type: string }> }>;
-  rowFilterPolicyItems?: Array<{ roles?: string[] }>;
-  dataMaskPolicyItems?: Array<{ roles?: string[] }>;
+  rowFilterPolicyItems?: Array<{ roles?: string[]; rowFilterInfo?: {filterExpr: string} }>;
+  dataMaskPolicyItems?: Array<{ roles?: string[]; dataMaskInfo?: { dataMaskType?: string } }>;
 };
 
 type Role = {
@@ -548,6 +556,8 @@ function policyTarget(policy: Policy) {
   const accesses = (policy.policyItems ?? [])
     .flatMap((item) => item.accesses ?? [])
     .map((access) => access.type.toUpperCase());
+  const conditions = policy.rowFilterPolicyItems?.map(item => item.rowFilterInfo?.filterExpr).filter(Boolean)
+  if (conditions?.length) return conditions.join(" AND ")
   if (!target) return policyResource(policy) || "Everything LakeSpace manages";
   return accesses.length && policyRuleKind(policy) === "access"
     ? `${target} · ${Array.from(new Set(accesses)).join(", ")}`
@@ -642,13 +652,99 @@ function PolicyTable({
   );
 }
 
+type PreviewData = { columns: string[]; rows: unknown[][]; count?: number; matching?: number };
+type SyntheticExamples = { id_label: string; rows: [number, string][] };
+
+function PreviewTable({ columns, rows }: PreviewData) {
+  return <TableCard><Table className="text-xs"><TableHeader><TableRow>
+    {columns.map((column, i) => <TableHead key={i}>{column}</TableHead>)}
+  </TableRow></TableHeader><TableBody>
+    {rows.map((row, i) => <TableRow key={i}>{row.map((value, j) =>
+      <TableCell key={j} className="type-mono">{value == null ? "NULL" : String(value)}</TableCell>
+    )}</TableRow>)}
+  </TableBody></Table></TableCard>;
+}
+
+function MaskComparison({ policy, examples }: {policy: Policy; examples: SyntheticExamples}) {
+  const roles = policyRoleList(policy);
+  const [role, setRole] = useState(roles[0] ?? "");
+  const matching = policy.dataMaskPolicyItems?.filter(item => item.roles?.includes(role));
+  const mask = matching?.length === 1 ? matching[0].dataMaskInfo?.dataMaskType : undefined;
+  const columns = [examples.id_label, policy.resources?.column?.values?.join(", ") ?? "Value"];
+  return <div className="flex flex-col gap-3.5 overflow-y-auto p-4">
+    <SelectField label="Preview as role" value={role} onChange={setRole} options={roles} placeholder="Select role" />
+    <section className="space-y-1.5"><h3 className="type-caption text-muted-foreground">Without this rule · synthetic examples</h3>
+      <PreviewTable columns={columns} rows={examples.rows} />
+    </section>
+    <section className="space-y-1.5"><h3 className="type-caption text-muted-foreground">With this rule · synthetic examples</h3>
+      {mask === "MASK" || mask === "MASK_NULL" ? <PreviewTable columns={columns}
+        rows={examples.rows.map(([id]) => [id, mask === "MASK" ? "xxxx" : null])} />
+        : <p className="type-body">No synthetic example for this mask.</p>}
+    </section>
+  </div>;
+}
+
+function NamedMaskEditor({definition, revision, roles}: {
+  definition: NamedMask; revision: number; roles: string[];
+}) {
+  const [draft, setDraft] = useState(definition);
+  const columns = useColumns(definition.database, definition.table);
+  const queryClient = useQueryClient();
+  const caller = useAuthStore(state => state.auth.user);
+  const epoch = useAuthStore(state => state.securityEpoch);
+  const previewRole = definition.roles.find(role => !definition.except_roles.includes(role));
+  const preview = useQuery({
+    queryKey: ["access-control", "mask-preview", epoch, definition.name, revision, previewRole],
+    enabled: !!previewRole && !!caller?.roles.includes(previewRole),
+    queryFn: () => api.post<{ preview: PreviewData | null }>("/access-control/preview-rows", {
+      principal: caller?.username, role: previewRole, database: definition.database, table: definition.table,
+    }),
+  });
+  const save = useMutation({
+    mutationFn: () => api.post("/access-control/named-masks", {...draft, expected_revision: revision}),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({queryKey: ["access-control"]});
+      toast.success("Mask sent to Ranger");
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not save mask"),
+  });
+  const options = roles.map(value => ({value}));
+  return <div className="flex flex-col gap-3.5 overflow-y-auto p-4">
+    <SelectField label="Column" value={draft.column} options={columns.data ?? [definition.column]}
+      placeholder="Select column" onChange={column => setDraft({...draft, column})} />
+    <div className="space-y-1.5"><Label>For roles</Label><div>
+      <FilterPopover label="For roles" mono options={options} value={draft.roles}
+        onChange={roles => setDraft({...draft, roles})} /></div></div>
+    <ChoiceField id="inspector-mask-type" label="Show values as" options={MASK_OPTIONS}
+      value={draft.mask_type} onChange={mask_type => setDraft({...draft, mask_type})} />
+    <div className="space-y-1.5"><Label>Except roles</Label><div>
+      <FilterPopover label="Except roles" mono options={options} value={draft.except_roles}
+        onChange={except_roles => setDraft({...draft, except_roles})} /></div>
+      <p className="type-caption text-muted-foreground">Exceptions only narrow this rule.</p></div>
+    {JSON.stringify(draft) !== JSON.stringify(definition) &&
+      <Button disabled={!draft.roles.length || save.isPending} onClick={() => save.mutate()}>Save changes</Button>}
+    {preview.data?.preview && <section className="space-y-2">
+      <h3 className="type-title-section">Preview as {previewRole}</h3>
+      <PreviewTable {...preview.data.preview} rows={preview.data.preview.rows.slice(0, 2)} />
+    </section>}
+    <Callout tone="info">Changes apply to new queries once Ranger syncs.</Callout>
+  </div>;
+}
+
 function RuleInspector({
+  dimmed,
+  examples,
   policy,
+  roles,
   onClose,
 }: {
   policy: Policy;
+  dimmed: boolean;
+  examples?: SyntheticExamples;
+  roles: string[];
   onClose: () => void;
 }) {
+  const [preview, setPreview] = useState(false);
   const kind =
     RULE_KINDS.find((item) => item.kind === policyRuleKind(policy)) ??
     RULE_KINDS[0];
@@ -668,13 +764,15 @@ function RuleInspector({
     ["Database", value("database")],
     ["Table", value("table")],
     ["Column", value("column")],
+    ["Rows to show", policy.rowFilterPolicyItems?.map(item => item.rowFilterInfo?.filterExpr).filter(Boolean).join(" AND ")],
     ["Allowed to", accesses.join(", ")],
     ["For roles", <RoleTags key="roles" roles={policyRoleList(policy)} />],
   ];
   return (
     <aside
       aria-label={`Rule ${policy.name}`}
-      className="flex max-h-[50%] w-full shrink-0 flex-col border-t border-border lg:max-h-none lg:w-[360px] lg:border-t-0 lg:border-l"
+      className={cn("relative flex max-h-[50%] w-full shrink-0 flex-col border-t border-border lg:max-h-none lg:w-[360px] lg:border-t-0 lg:border-l",
+        dimmed && "after:pointer-events-none after:absolute after:inset-0 after:bg-[var(--scrim-dialog)] dark:after:hidden")}
     >
       <div className="flex h-[50px] shrink-0 items-center gap-2.5 ps-4 pe-3">
         <IconTile icon={kind.icon} tone={kind.tone} />
@@ -701,10 +799,15 @@ function RuleInspector({
         </Button>
       </div>
       <div className="flex h-8 shrink-0 items-end gap-[18px] border-b border-border px-4">
-        <span className="flex h-8 items-center border-b-2 border-ink type-body-medium text-foreground">
-          Rule
-        </span>
+        {(kind.kind === "mask" && examples ? ["Rule", "Preview"] : ["Rule"]).map(label =>
+          <button key={label} aria-pressed={preview === (label === "Preview")}
+            className={cn("flex h-8 items-center type-body", preview === (label === "Preview") && "border-b-2 border-ink type-body-medium")}
+            onClick={() => setPreview(label === "Preview")}>{label}</button>
+        )}
       </div>
+      {preview && examples ? <MaskComparison policy={policy} examples={examples} /> :
+      policy.mask_definition && policy.metadata_revision ? <NamedMaskEditor
+        key={policy.metadata_revision} definition={policy.mask_definition} revision={policy.metadata_revision} roles={roles} /> :
       <div className="flex flex-col gap-3.5 overflow-y-auto p-4">
         <dl className="flex flex-col">
           {rows
@@ -730,7 +833,7 @@ function RuleInspector({
             recorded in Audit.
           </p>
         </div>
-      </div>
+      </div>}
     </aside>
   );
 }
@@ -822,7 +925,7 @@ function EffectiveResult({
   onPageChange,
   onPageSizeChange,
 }: {
-  result: EffectiveAccess;
+  result: EffectiveAccess & {preview?: PreviewData | null};
   policies: Policy[];
   total: number;
   page: number;
@@ -923,7 +1026,9 @@ function EffectiveResult({
         )}
       </div>
       <div className="flex w-full flex-col gap-2.5 lg:w-[390px] lg:shrink-0">
-        <LakeCard
+        {result.preview ? <LakeCard title={`What ${result.active_role} sees`} description="First 3 rows under the current policies">
+          <PreviewTable {...result.preview} />
+        </LakeCard> : <LakeCard
           title={`What ${result.active_role} gets`}
           description={`${result.principal} on ${result.resource}`}
         >
@@ -942,7 +1047,7 @@ function EffectiveResult({
               },
             ]}
           />
-        </LakeCard>
+        </LakeCard>}
         <Callout tone="info">
           Checks read the rules {result.authorization_provider} enforces. No
           data is changed.
@@ -960,8 +1065,7 @@ export function AccessControlPage() {
   const [rolePage, setRolePage] = useState(1);
   const [rolePageSize, setRolePageSize] = useState(10);
   const [policySearch, setPolicySearch] = useState("");
-  const [policyPage, setPolicyPage] = useState(1);
-  const [policyPageSize, setPolicyPageSize] = useState(10);
+  const [ruleDatabases, setRuleDatabases] = useState<string[]>([]);
   const [tab, setTab] = useState("rules");
   const [kindFilter, setKindFilter] = useState<"all" | RuleKind>("all");
   const [ruleKind, setRuleKind] = useState<RuleKind | null>(null);
@@ -973,19 +1077,21 @@ export function AccessControlPage() {
     setRuleOpen(true);
   }
   function closeRule() {
+    scopePreview.reset();
     setRuleOpen(false);
     setRuleKind(null);
     setRuleStep(0);
   }
-  const [selectedRuleId, setSelectedRuleId] = useState<string | number | null>(
-    null,
-  );
+  const [selectedRuleId, setSelectedRuleId] = useState<string | number | null>();
 
   const [accessRole, setAccessRole] = useState("");
   const [accessDatabase, setAccessDatabase] = useState("");
   const [accessTable, setAccessTable] = useState("");
   const [accesses, setAccesses] = useState<string[]>(["SELECT"]);
 
+  const [perPerson, setPerPerson] = useState(false);
+  const [ruleName, setRuleName] = useState("");
+  const [condition, setCondition] = useState("");
   const [scopePrincipal, setScopePrincipal] = useState("");
   const [scopeRole, setScopeRole] = useState("");
   const [scopeDatabase, setScopeDatabase] = useState("");
@@ -1000,7 +1106,11 @@ export function AccessControlPage() {
   const [maskColumn, setMaskColumn] = useState("");
   const [maskType, setMaskType] = useState("MASK");
 
-  const [effectivePrincipal, setEffectivePrincipal] = useState("");
+  const caller = useAuthStore(state => state.auth.user);
+  const epoch = useAuthStore(state => state.securityEpoch);
+  const [checkAs, setCheckAs] = useState<"role" | "user">("role");
+  const [selectedPrincipal, setEffectivePrincipal] = useState("");
+  const effectivePrincipal = checkAs === "role" ? caller?.username ?? "" : selectedPrincipal;
   const [effectiveRole, setEffectiveRole] = useState("");
   const [effectiveDatabase, setEffectiveDatabase] = useState("");
   const [effectiveTable, setEffectiveTable] = useState("");
@@ -1013,7 +1123,7 @@ export function AccessControlPage() {
   });
   const policies = useQuery({
     queryKey: ["access-control", "policies"],
-    queryFn: () => api.get<{ policies: Policy[] }>("/access-control/policies"),
+    queryFn: () => api.get<{ policies: Policy[]; synthetic_examples?: SyntheticExamples }>("/access-control/policies"),
   });
   const roles = useQuery({
     queryKey: ["access-control", "roles"],
@@ -1082,11 +1192,22 @@ export function AccessControlPage() {
       ),
   });
 
+  const scopeKey = JSON.stringify([epoch, scopeRole, scopeDatabase, scopeTable, condition, ruleOpen]);
+  const scopePreview = useMutation({
+    mutationFn: async () => {
+      const {preview} = await api.post<{preview: PreviewData | null}>("/access-control/preview-rows", {
+        principal: caller?.username, role: scopeRole, database: scopeDatabase, table: scopeTable,
+        condition, include_count: true,
+      });
+      return {scopeKey, preview};
+    },
+    onError: () => toast.error("Could not preview this condition"),
+  });
   const putScope = useMutation({
-    mutationFn: () =>
-      api.post("/access-control/data-scopes", {
+    mutationFn: (role: string) =>
+      perPerson ? api.post("/access-control/data-scopes", {
         principal: scopePrincipal,
-        role: scopeRole,
+        role,
         catalog: "default_catalog",
         database: scopeDatabase,
         table: scopeTable,
@@ -1100,27 +1221,25 @@ export function AccessControlPage() {
               .filter(Boolean),
           },
         ],
+      }) : api.post("/access-control/row-conditions", {
+        name: ruleName, role, database: scopeDatabase, table: scopeTable, condition,
       }),
-    onSuccess: async () => {
+    onSuccess: async (_, role) => {
       await refreshManagedState();
       closeRule();
-      toast.success("Data scope sent to Ranger");
+      toast.success(`Row filter saved for ${role}. Ranger sync pending.`);
     },
-    onError: (error) =>
+    onError: (error, role) =>
       toast.error(
-        error instanceof Error ? error.message : "Data scope update failed",
+        `Save unconfirmed for ${role}. ${error instanceof Error ? error.message : "Check the rule before retrying."}`,
       ),
   });
 
   const putMask = useMutation({
     mutationFn: () =>
-      api.post("/access-control/masks", {
-        role: maskRole,
-        catalog: "default_catalog",
-        database: maskDatabase,
-        table: maskTable,
-        column: maskColumn,
-        mask_type: maskType,
+      api.post("/access-control/named-masks", {
+        name: ruleName, roles: [maskRole], except_roles: [], database: maskDatabase,
+        table: maskTable, column: maskColumn, mask_type: maskType,
       }),
     onSuccess: async () => {
       await refreshManagedState();
@@ -1133,13 +1252,20 @@ export function AccessControlPage() {
       ),
   });
 
+  const checkKey = JSON.stringify([epoch, effectivePrincipal, effectiveRole, effectiveDatabase, effectiveTable]);
   const effective = useMutation({
-    mutationFn: () =>
-      api.post<EffectiveAccess>("/access-control/effective-access", {
+    mutationFn: async () => {
+      const result = await api.post<EffectiveAccess>("/access-control/effective-access", {
         principal: effectivePrincipal,
         active_role: effectiveRole,
         resource: `${effectiveDatabase}.${effectiveTable}`,
-      }),
+      });
+      const preview = effectivePrincipal === caller?.username && caller.roles.includes(effectiveRole) && result.object_access.includes("SELECT")
+        ? await api.post<{preview: PreviewData | null}>("/access-control/preview-rows", {
+          principal: effectivePrincipal, role: effectiveRole, database: effectiveDatabase, table: effectiveTable,
+        }).catch(() => ({preview: null})) : null;
+      return {...result, checkKey, preview: preview?.preview};
+    },
     onSuccess: () => setEffectivePolicyPage(1),
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "Inspection failed"),
@@ -1173,6 +1299,7 @@ export function AccessControlPage() {
     const query = policySearch.trim().toLowerCase();
     return managedPolicies.filter(
       (policy) =>
+        (!ruleDatabases.length || policy.resources?.database?.values?.some(value => ruleDatabases.includes(value))) &&
         (kindFilter === "all" || policyRuleKind(policy) === kindFilter) &&
         [
           policy.name,
@@ -1184,7 +1311,7 @@ export function AccessControlPage() {
           .toLowerCase()
           .includes(query),
     );
-  }, [kindFilter, managedPolicies, policySearch]);
+  }, [kindFilter, managedPolicies, policySearch, ruleDatabases]);
   useNevaSurface({
     id: "access_control",
     route: "/access-control",
@@ -1221,7 +1348,7 @@ export function AccessControlPage() {
             setRolePage(1);
           } else {
             setPolicySearch(value);
-            setPolicyPage(1);
+
           }
         },
       }),
@@ -1234,12 +1361,6 @@ export function AccessControlPage() {
       { label: "Hide a column", prompt: "How do I hide a column from a role?" },
     ],
   });
-  const visiblePolicies = pageSlice(
-    filteredPolicies,
-    policyPage,
-    policyPageSize,
-  );
-
   const effectivePolicies = effective.data?.policies ?? [];
   const visibleEffectivePolicies = pageSlice(
     effectivePolicies,
@@ -1262,16 +1383,12 @@ export function AccessControlPage() {
       ? Boolean(accessRole && accessDatabase && accessTable && accesses.length)
       : ruleKind === "rows"
         ? Boolean(
-            scopePrincipal &&
-              scopeRole &&
-              scopeDatabase &&
-              scopeTable &&
-              scopeDimension &&
-              scopeColumn &&
-              scopeValues.trim(),
+            scopeRole && scopeDatabase && scopeTable && (perPerson
+              ? scopePrincipal && scopeDimension && scopeColumn && scopeValues.trim()
+              : ruleName.trim() && condition.trim()),
           )
         : ruleKind === "mask"
-          ? Boolean(maskRole && maskDatabase && maskTable && maskColumn && maskType)
+          ? Boolean(ruleName.trim() && maskRole && maskDatabase && maskTable && maskColumn && maskType)
           : false;
   const ruleSaving =
     grantAccess.isPending || putScope.isPending || putMask.isPending;
@@ -1287,12 +1404,12 @@ export function AccessControlPage() {
         ]
       : ruleKind === "rows"
         ? [
-            { label: "Person", value: scopePrincipal },
+            ...(perPerson ? [{ label: "Person", value: scopePrincipal }] : [{label: "Rule name", value: ruleName}]),
             { label: "Role", value: scopeRole, mono: true },
             { label: "Table", value: `${scopeDatabase}.${scopeTable}`, mono: true },
-            { label: "Limit by", value: scopeDimension, mono: true },
+            ...(perPerson ? [{ label: "Limit by", value: scopeDimension, mono: true },
             { label: "Matching column", value: scopeColumn, mono: true },
-            { label: "Allowed values", value: scopeValues },
+            { label: "Allowed values", value: scopeValues }] : [{label: "Rows to show", value: condition, mono: true}]),
           ]
         : ruleKind === "mask"
           ? [
@@ -1308,10 +1425,9 @@ export function AccessControlPage() {
               },
             ]
           : [];
-  const selectedPolicy =
-    managedPolicies.find(
-      (policy) => (policy.id ?? policy.name) === selectedRuleId,
-    ) ?? null;
+  const selectedPolicy = selectedRuleId === undefined
+    ? filteredPolicies[0] ?? null
+    : filteredPolicies.find(policy => (policy.id ?? policy.name) === selectedRuleId) ?? null;
 
   return (
     <Tabs
@@ -1327,27 +1443,6 @@ export function AccessControlPage() {
             description="Who can see which data. Every rule applies to every query, agent and dashboard."
             actions={
               <>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Refresh"
-                  disabled={
-                    health.isFetching || policies.isFetching || roles.isFetching
-                  }
-                  onClick={() =>
-                    void Promise.all([
-                      health.refetch(),
-                      policies.refetch(),
-                      roles.refetch(),
-                      users.refetch(),
-                      databases.refetch(),
-                    ])
-                  }
-                >
-                  <RefreshCw
-                    className={cn(health.isFetching && "animate-spin")}
-                  />
-                </Button>
                 <Button onClick={() => openRule(null)}>
                   <Plus />
                   New rule
@@ -1394,7 +1489,7 @@ export function AccessControlPage() {
                 value={policySearch}
                 onChange={(value) => {
                   setPolicySearch(value);
-                  setPolicyPage(1);
+
                 }}
                 placeholder="Search rules"
               />
@@ -1403,7 +1498,7 @@ export function AccessControlPage() {
                 value={kindFilter}
                 onChange={(value) => {
                   setKindFilter(value);
-                  setPolicyPage(1);
+
                 }}
                 items={[
                   { value: "all", label: "All", count: managedPolicies.length },
@@ -1416,6 +1511,8 @@ export function AccessControlPage() {
                   { value: "mask", label: "Masks", count: kindCounts.mask },
                 ]}
               />
+              <FilterPopover label="Database" value={ruleDatabases} onChange={setRuleDatabases}
+                options={databaseOptions.map(value => ({value}))} />
             </Toolbar>
             {policies.isPending ? (
               <TableCard>
@@ -1423,25 +1520,15 @@ export function AccessControlPage() {
               </TableCard>
             ) : filteredPolicies.length ? (
               <TableCard>
+                <div className="max-h-[192px] overflow-y-auto">
                 <PolicyTable
-                  policies={visiblePolicies.items}
+                  policies={filteredPolicies}
                   selected={selectedPolicy}
                   onSelect={(policy) =>
                     setSelectedRuleId(policy.id ?? policy.name)
                   }
                 />
-                {filteredPolicies.length > policyPageSize ? (
-                  <TableFooterBar
-                    page={visiblePolicies.currentPage}
-                    pageSize={policyPageSize}
-                    total={filteredPolicies.length}
-                    onPageChange={setPolicyPage}
-                    onPageSizeChange={(value) => {
-                      setPolicyPageSize(value);
-                      setPolicyPage(1);
-                    }}
-                  />
-                ) : null}
+                </div>
               </TableCard>
             ) : (
               <div className="rounded-xl border border-border">
@@ -1466,7 +1553,10 @@ export function AccessControlPage() {
               aria-label="Check access"
               className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-surface px-3.5 py-3"
             >
-              <div className="w-full sm:w-[180px]">
+              <div className="space-y-1.5"><Label>Check as</Label>
+                <Segmented label="Check as" items={[{value: "role", label: "Role"}, {value: "user", label: "User"}]}
+                  value={checkAs} onChange={setCheckAs} /></div>
+              {checkAs === "user" && <div className="w-full sm:w-[180px]">
                 <SelectField
                   label="Person"
                   value={effectivePrincipal}
@@ -1474,7 +1564,7 @@ export function AccessControlPage() {
                   placeholder="Select user"
                   onChange={setEffectivePrincipal}
                 />
-              </div>
+              </div>}
               <div className="w-full sm:w-[200px]">
                 <SelectField
                   label="Role"
@@ -1525,7 +1615,7 @@ export function AccessControlPage() {
               </div>
             </section>
 
-            {effective.data ? (
+            {effective.data?.checkKey === checkKey ? (
               <EffectiveResult
                 result={effective.data}
                 policies={visibleEffectivePolicies.items}
@@ -1671,6 +1761,10 @@ export function AccessControlPage() {
 
       {tab === "rules" && selectedPolicy ? (
         <RuleInspector
+          key={selectedPolicy.id ?? selectedPolicy.name}
+          dimmed={ruleOpen}
+          examples={policies.data?.synthetic_examples}
+          roles={roleOptions}
           policy={selectedPolicy}
           onClose={() => setSelectedRuleId(null)}
         />
@@ -1685,7 +1779,9 @@ export function AccessControlPage() {
         <DialogContent placement="top" className="top-16 sm:max-w-[600px]">
           <DialogTitleRow
             title="New rule"
-            description="Applies to every query, agent and dashboard once Ranger syncs."
+            description={ruleKind === "rows" && !perPerson
+              ? "This rule narrows each member’s existing scope once Ranger syncs."
+              : "Applies to every query, agent and dashboard once Ranger syncs."}
           />
           <RuleSteps step={ruleStep} />
           {ruleStep === 0 ? (
@@ -1728,6 +1824,12 @@ export function AccessControlPage() {
               <span className="type-caption text-muted-foreground">
                 {activeKind.label}
               </span>
+              {ruleKind === "rows" && ruleStep === 1 && (
+                <label className="ms-auto flex items-center gap-2 type-caption">
+                  <input type="checkbox" checked={perPerson} onChange={e => setPerPerson(e.target.checked)} />
+                  Set per-person scope values
+                </label>
+              )}
             </div>
           ) : null}
           {ruleStep === 1 && ruleKind === "access" ? (
@@ -1771,20 +1873,14 @@ export function AccessControlPage() {
           ) : null}
           {ruleStep === 1 && ruleKind === "rows" ? (
             <div className="grid gap-3 sm:grid-cols-2">
-                <SelectField
+                {perPerson ? <SelectField
                   label="Person"
                   value={scopePrincipal}
                   options={userOptions}
                   placeholder="Select user"
                   onChange={setScopePrincipal}
-                />
-                <SelectField
-                  label="Role"
-                  value={scopeRole}
-                  options={roleOptions}
-                  placeholder="Select role"
-                  onChange={setScopeRole}
-                />
+                /> : <div className="sm:col-span-2"><TextField id="row-rule-name" label="Rule name" value={ruleName}
+                  onChange={setRuleName} placeholder="orders_region_apac" /></div>}
                 <SelectField
                   label="Database"
                   value={scopeDatabase}
@@ -1811,6 +1907,7 @@ export function AccessControlPage() {
                     setScopeColumn("");
                   }}
                 />
+                {perPerson ? <>
                 <SelectField
                   label="Limit by"
                   value={scopeDimension}
@@ -1849,10 +1946,46 @@ export function AccessControlPage() {
                     shown.
                   </p>
                 </div>
+                </> : <div className="sm:col-span-2 space-y-1.5">
+                  <div className="flex items-center justify-between"><Label htmlFor="rows-to-show">Rows to show</Label>
+                    <span className="type-caption text-muted-foreground">SQL condition</span></div>
+                  <textarea rows={1} id="rows-to-show" value={condition} onChange={e => setCondition(e.target.value)}
+                    placeholder="region_id IN (3)" className="w-full rounded-md border border-input bg-subtle p-2 type-mono" />
+                </div>}
+                <div className="sm:col-span-2">
+                  <SelectField
+                    label={perPerson ? "Role" : "Add a role · save each role separately"}
+                    value={scopeRole}
+                    options={roleOptions}
+                    placeholder="Select role"
+                    onChange={setScopeRole}
+                  />
+                </div>
+                {!perPerson && <div className="sm:col-span-2 space-y-2">
+                  <div className="flex items-center gap-2 rounded-md bg-subtle p-2">
+                    <span className="flex-1 type-caption">{scopePreview.data?.scopeKey === scopeKey && scopePreview.data.preview
+                      ? `${scopeRole} would see ${scopePreview.data.preview.matching?.toLocaleString()} of ${scopePreview.data.preview.count?.toLocaleString()} visible rows.`
+                      : "This rule narrows the existing scope for every member."}</span>
+                    {scopePreview.data?.scopeKey === scopeKey && scopePreview.data.preview && (
+                      <Popover>
+                        <PopoverTrigger asChild><Button size="sm" variant="ghost">Matching rows</Button></PopoverTrigger>
+                        <PopoverContent className="w-auto max-w-[90vw] overflow-auto">
+                          <PreviewTable {...scopePreview.data.preview} />
+                        </PopoverContent>
+                      </Popover>
+                    )}
+                    {caller?.roles.includes(scopeRole) && <Button variant="ghost" size="sm" disabled={!scopeTable || !condition || scopePreview.isPending}
+                      onClick={() => scopePreview.mutate()}>Preview rows</Button>}
+                  </div>
+
+                </div>}
+
               </div>
           ) : null}
           {ruleStep === 1 && ruleKind === "mask" ? (
             <div className="grid gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2"><TextField id="new-mask-name" label="Rule name" placeholder="orders_email_mask"
+                  value={ruleName} onChange={setRuleName} /></div>
                 <SelectField
                   label="Role"
                   value={maskRole}
@@ -1940,7 +2073,7 @@ export function AccessControlPage() {
                 disabled={!ruleReady || ruleSaving}
                 onClick={() => {
                   if (ruleKind === "access") grantAccess.mutate();
-                  else if (ruleKind === "rows") putScope.mutate();
+                  else if (ruleKind === "rows") putScope.mutate(scopeRole);
                   else if (ruleKind === "mask") putMask.mutate();
                 }}
               >

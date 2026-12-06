@@ -210,6 +210,20 @@ describe('native dashboard editor', () => {
     expect(operations).toHaveLength(0)
   })
 
+  it('opens the editor at 100 % with Fit the page as an option, and fits again in view (D3)', async () => {
+    const screen = await mount(760)
+    await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
+    const scale = () => document.querySelector('[data-canvas-frame]')!.getBoundingClientRect().width / 1200
+    await expect.poll(scale).toBeLessThan(0.7)
+    await screen.getByRole('button', { name: 'Edit' }).click()
+    await expect.poll(scale).toBeCloseTo(1, 2)
+    await screen.getByRole('button', { name: 'Fit the page' }).click()
+    await expect.poll(scale).toBeLessThan(0.7)
+    await screen.getByRole('button', { name: 'Done' }).click()
+    await expect.poll(scale).toBeLessThan(0.7)
+    expect(operations).toHaveLength(0)
+  })
+
   it('keeps a saved gap: a widget saved lower down reloads exactly where it was saved', async () => {
     const page0 = (definition.pages as { widgets: { widget_id: string; layout: Record<string, number> }[] }[])[0]
     page0.widgets[1].layout = { x: 3, y: 3, w: 9, h: 2 }
@@ -301,6 +315,21 @@ describe('native dashboard editor', () => {
     expect(screen.container.querySelectorAll('[role="status"]').length).toBeGreaterThan(0)
   })
 
+  it('lists the filters on a chart and opens it in focus mode until Esc (D9)', async () => {
+    const screen = await mount()
+    await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
+    await screen.getByRole('button', { name: 'Filters on Units sold' }).click()
+    await expect.element(screen.getByText('Filters on this visual')).toBeVisible()
+    await expect.element(screen.getByText(/No filter changes this visual/)).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    await screen.getByRole('button', { name: 'Focus on Units sold' }).click()
+    await expect.element(screen.getByTestId('focus-scrim')).toBeInTheDocument()
+    await expect.element(screen.getByRole('button', { name: 'Back to the report' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.keyboard('{Escape}')
+    await expect.element(screen.getByTestId('focus-scrim')).not.toBeInTheDocument()
+    await expect.element(screen.getByRole('button', { name: 'Focus on Units sold' })).toBeInTheDocument()
+  })
+
   it('offers downloads only with the Export permission', async () => {
     const screen = await mount()
     await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
@@ -382,7 +411,12 @@ describe('native dashboard editor', () => {
     await new Promise(resolve => setTimeout(resolve, 1600))
     expect(chartPatches).toHaveLength(2)
 
-    // The Build pane draws D4's sixteen tiles; every visual, Bar list too, is under Change visual.
+  })
+
+  it('switches a saved chart through Change visual and exposes all sixteen Build tiles', async () => {
+    const screen = await mount(1440)
+    await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
+    await screen.getByRole('button', { name: 'Edit' }).click()
     await screen.getByRole('button', { name: /actions$/ }).first().click()
     await page.getByRole('menuitem', { name: 'Change visual' }).click()
     await expect.element(page.getByRole('menuitemradio', { name: 'Bar list' })).toBeVisible()
@@ -391,8 +425,8 @@ describe('native dashboard editor', () => {
     await expect.element(switched.getByRole('radio', { name: 'Gauge' })).toHaveAttribute('aria-checked', 'true')
     expect(switched.getByRole('radio', { name: 'Bar list' }).query()).toBeNull()
     expect(switched.getByRole('radio').all()).toHaveLength(16)
-    await expect.poll(() => chartPatches.length, { timeout: 4000 }).toBe(3)
-    expect(chartPatches[2]).toMatchObject({ visual: 'gauge' })
+    await expect.poll(() => chartPatches.length, { timeout: 4000 }).toBe(1)
+    expect(chartPatches[0]).toMatchObject({ visual: 'gauge' })
   })
 
   it('adds an image from the toolbar and shows the viewer\'s copy on the page', async () => {

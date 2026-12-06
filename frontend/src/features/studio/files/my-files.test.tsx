@@ -56,6 +56,7 @@ describe("My files", () => {
     vi.resetAllMocks();
     takeChatHandoffs();
     mocks.list.mockResolvedValue({ files, total_bytes: 0 });
+    mocks.get.mockImplementation(async (id: string) => files.find((item) => item.id === id));
     mocks.remove.mockResolvedValue({ deleted: ["f2", "f3"] });
   });
 

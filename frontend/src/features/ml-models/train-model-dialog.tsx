@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Brain, Check, CircleCheck, Hash, Loader2 } from 'lucide-react'
+import { Brain, ChartLine, Check, CircleCheck, Hash, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
@@ -31,7 +32,7 @@ import {
   type ModelInfo,
 } from './model-format'
 
-type ModelType = 'classification' | 'regression'
+type ModelType = 'classification' | 'regression' | 'forecast'
 
 type TrainResponse = {
   model_id: string
@@ -56,7 +57,7 @@ const ALGORITHMS: { value: string; label: string; only?: ModelType }[] = [
   { value: 'linear', label: 'Linear', only: 'regression' },
 ]
 
-const TEST_SIZES = ['0.1', '0.15', '0.2', '0.25', '0.3']
+const METRICS = { classification: ['roc_auc', 'accuracy', 'f1'], regression: ['rmse', 'mae', 'r2'] }
 
 const STEPS = ['Data', 'Model', 'Review'] as const
 
@@ -67,7 +68,8 @@ const emptyForm = {
   training_sql: '',
   target_column: '',
   feature_columns: '',
-  test_size: '0.2',
+  test_size: '0.15',
+  group_column: '', metric: 'roc_auc', timestamp_column: '', horizon: '7', frequency: '', compare: true,
   hyperparameters: '',
   database_name: '',
 }
@@ -100,11 +102,13 @@ export function TrainModelDialog({
   onOpenChange,
   models,
   onTrained,
+  servingVersions,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   models: ModelInfo[]
-  onTrained: () => void | Promise<void>
+  onTrained: (compare?: ModelInfo) => void | Promise<void>
+  servingVersions: Map<string, number[]>
 }) {
   const [step, setStep] = useState(0)
   const [form, setForm] = useState<Form>({ ...emptyForm })
@@ -130,8 +134,13 @@ export function TrainModelDialog({
 
   const nextVersion = existing ? (existing.latest_version ?? 0) + 1 : 1
   const versionLabel = existing ? `v${nextVersion} · new version` : 'v1 · new model'
-  const existingMetric = existing ? primaryMetric(existing.latest_metrics) : null
+  const servingVersion = existing ? servingVersions.get(existing.model_id)?.[0] : null
+  const existingMetric = existing && existing.latest_version === servingVersion ? primaryMetric(existing.latest_metrics) : null
 
+  const duration = existing?.latest_training_duration_ms
+  const estimate = duration && duration > 0
+    ? `About ${Math.max(1, Math.round(duration / 60000))} min on CPU`
+    : 'No estimate yet'
   const testShare = Math.round((parseFloat(form.test_size) || 0.2) * 100)
   const features = splitColumns(form.feature_columns)
   const hyper = parseHyperparameters(form.hyperparameters)
@@ -143,6 +152,7 @@ export function TrainModelDialog({
     }
     if (index === 1) {
       if (!form.model_name.trim()) return 'Model name is required'
+      if (form.model_type === 'forecast' && (!form.timestamp_column.trim() || !Number.isInteger(Number(form.horizon)) || Number(form.horizon) < 1)) return 'Choose a timestamp column and a positive forecast horizon'
       if (hyper === 'invalid') return 'Hyperparameters must be a JSON object'
     }
     return null
@@ -173,6 +183,15 @@ export function TrainModelDialog({
         target_column: form.target_column.trim(),
         test_size: parseFloat(form.test_size) || 0.2,
       }
+      if (form.model_type === 'forecast') {
+        body.timestamp_column = form.timestamp_column.trim()
+        body.horizon = Number(form.horizon)
+        if (form.frequency.trim()) body.frequency = form.frequency.trim()
+      } else {
+        body.validation_size = 0.15
+        body.metric = form.metric
+        if (form.group_column.trim()) body.group_column = form.group_column.trim()
+      }
       if (features.length) body.feature_columns = features
       if (hyper && hyper !== 'invalid') body.hyperparameters = hyper
       if (form.database_name.trim()) body.database_name = form.database_name.trim()
@@ -184,7 +203,7 @@ export function TrainModelDialog({
           (metric ? `, ${metricLabel(metric.key)} ${formatMetric(metric.value)}` : '')
       )
       onOpenChange(false)
-      await onTrained()
+      await onTrained(form.compare && existing && servingVersion ? existing : undefined)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to train model')
     } finally {
@@ -192,11 +211,11 @@ export function TrainModelDialog({
     }
   }
 
-  const algorithms = ALGORITHMS.filter((a) => !a.only || a.only === form.model_type)
+  const algorithms = form.model_type === 'forecast' ? [{ value: 'auto', label: 'Auto' }] : ALGORITHMS.filter((a) => !a.only || a.only === form.model_type)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent placement='top' className='max-h-[calc(100dvh-72px)] grid-rows-[auto_auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-[640px]'>
+      <DialogContent placement='top' className='sm:top-14 max-h-[calc(100dvh-72px)] grid-rows-[auto_auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-[640px]'>
         <DialogHeader className='flex-row items-center gap-2.5 px-5 pt-4 pr-12 pb-2.5'>
           <IconTile icon={Brain} tone='lake' />
           <div className='flex min-w-0 flex-col gap-0.5'>
@@ -281,6 +300,10 @@ export function TrainModelDialog({
                   Comma-separated. Leave empty to use every column except the target.
                 </p>
               </div>
+              <div className='space-y-1.5'>
+                <Label htmlFor='group-column'>Group rows by</Label>
+                <Input id='group-column' value={form.group_column} onChange={e => set('group_column',e.target.value)} placeholder='Optional column, such as customer_id' />
+              </div>
             </>
           ) : null}
 
@@ -304,13 +327,13 @@ export function TrainModelDialog({
 
               <fieldset className='flex flex-col gap-1.5'>
                 <legend className='mb-1.5 type-caption text-ink-secondary'>What to predict</legend>
-                <div role='radiogroup' aria-label='What to predict' className='grid gap-2 sm:grid-cols-2'>
+                <div role='radiogroup' aria-label='What to predict' className='grid gap-2 sm:grid-cols-3'>
                   <PredictChoice
                     selected={form.model_type === 'classification'}
                     onSelect={() =>
                       setForm((f) => ({
                         ...f,
-                        model_type: 'classification',
+                        model_type: 'classification', metric: 'roc_auc',
                         algorithm: f.algorithm === 'linear' ? 'auto' : f.algorithm,
                       }))
                     }
@@ -324,7 +347,7 @@ export function TrainModelDialog({
                     onSelect={() =>
                       setForm((f) => ({
                         ...f,
-                        model_type: 'regression',
+                        model_type: 'regression', metric: 'rmse',
                         algorithm: f.algorithm === 'logistic' ? 'auto' : f.algorithm,
                       }))
                     }
@@ -333,6 +356,9 @@ export function TrainModelDialog({
                     title='A number'
                     description='Revenue, demand'
                   />
+                  <PredictChoice selected={form.model_type === 'forecast'}
+                    onSelect={() => setForm(f => ({...f, model_type: 'forecast', algorithm: 'auto'}))}
+                    icon={ChartLine} tone='amber' title='Over time' description='Forecast by date' />
                 </div>
               </fieldset>
 
@@ -352,44 +378,38 @@ export function TrainModelDialog({
                     </SelectContent>
                   </Select>
                 </div>
-                <div className='flex min-w-0 flex-col gap-1.5'>
-                  <Label htmlFor='test-size'>Held out for testing</Label>
-                  <Select value={form.test_size} onValueChange={(v) => set('test_size', v)}>
-                    <SelectTrigger id='test-size' className='w-full'>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {TEST_SIZES.map((v) => (
-                        <SelectItem key={v} value={v}>
-                          {Math.round(parseFloat(v) * 100)}%
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
+                {form.model_type !== 'forecast' && <div className='flex min-w-0 flex-col gap-1.5'>
+                  <Label htmlFor='training-metric'>Optimise for</Label>
+                  <Select value={form.metric} onValueChange={v => set('metric', v)}>
+                    <SelectTrigger id='training-metric'><SelectValue /></SelectTrigger>
+                    <SelectContent>{METRICS[form.model_type].map(m => <SelectItem key={m} value={m}>{metricLabel(m)}</SelectItem>)}</SelectContent>
                   </Select>
-                </div>
+                </div>}
               </div>
-
-              <div className='flex flex-col gap-1.5'>
+              {form.model_type === 'forecast' ? <div className='grid gap-3 sm:grid-cols-3'>
+                <div><Label htmlFor='train-timestamp'>Timestamp column</Label><Input id='train-timestamp' value={form.timestamp_column} onChange={e => set('timestamp_column', e.target.value)} /></div>
+                <div><Label htmlFor='train-horizon'>Forecast periods</Label><Input id='train-horizon' type='number' min={1} value={form.horizon} onChange={e => set('horizon', e.target.value)} /></div>
+                <div><Label htmlFor='train-frequency'>Frequency</Label><Input id='train-frequency' value={form.frequency} onChange={e => set('frequency', e.target.value)} placeholder='Infer from dates' /></div>
+              </div> : <div className='space-y-1.5'>
                 <span className='type-caption text-ink-secondary'>Validation split</span>
-                <div className='flex h-2 w-full gap-0.5 overflow-hidden rounded-xs' aria-hidden='true'>
-                  <span className='h-full bg-chart-1' style={{ width: `${100 - testShare}%` }} />
-                  <span className='h-full bg-chart-3' style={{ width: `${testShare}%` }} />
+                <div className='flex h-2 gap-0.5 overflow-hidden rounded-xs' aria-hidden='true'>
+                  <span className='w-[70%] bg-chart-1' /><span className='w-[15%] bg-chart-2' /><span className='w-[15%] bg-chart-3' />
                 </div>
-                <div className='flex items-center gap-3'>
-                  <span className='flex items-center gap-1.5 type-caption text-ink-secondary'>
-                    <span className='size-2 rounded-[2px] bg-chart-1' />
-                    Train {100 - testShare}%
-                  </span>
-                  <span className='flex items-center gap-1.5 type-caption text-ink-secondary'>
-                    <span className='size-2 rounded-[2px] bg-chart-3' />
-                    Test {testShare}%
-                  </span>
+                <div className='flex gap-3 type-caption text-ink-secondary'>
+                  {[['Train 70%','bg-chart-1'],['Validate 15%','bg-chart-2'],['Test 15%','bg-chart-3']].map(([label,color]) =>
+                    <span key={label} className='flex items-center gap-1'><i className={cn('size-2 rounded-xs',color)} />{label}</span>)}
                 </div>
-                <p className='type-caption text-muted-foreground'>
-                  The test rows score the model and never train it.
-                </p>
-              </div>
-
+                <p className='type-caption text-muted-foreground'>{form.group_column.trim()
+                  ? `Split by ${form.group_column.trim()}, so the same group never appears in two sets.`
+                  : 'Validation selects the model. The test set scores it after training.'}</p>
+              </div>}
+              {existing && servingVersion && <div className='flex items-center justify-between gap-3'>
+                <div><Label htmlFor='train-compare'>Compare with the serving version</Label>
+                  <p className='type-caption text-muted-foreground'>{existing.model_name} v{servingVersion}{existingMetric && ` · ${metricLabel(existingMetric.key)} ${formatMetric(existingMetric.value)}`}</p>
+                </div><Switch id='train-compare' checked={form.compare} onCheckedChange={v => set('compare',v)} />
+              </div>}
+              <details>
+                <summary className='cursor-pointer type-caption text-muted-foreground'>Advanced settings</summary>
               <div className='flex flex-col gap-1.5'>
                 <Label htmlFor='hyperparameters'>Hyperparameters</Label>
                 <Textarea
@@ -403,6 +423,7 @@ export function TrainModelDialog({
                 />
                 <p className='type-caption text-muted-foreground'>Optional JSON. Leave empty for the defaults.</p>
               </div>
+              </details>
             </>
           ) : null}
 
@@ -411,10 +432,12 @@ export function TrainModelDialog({
               <dl className='grid grid-cols-[132px_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-xl border border-border px-4 py-3'>
                 {[
                   ['Model', `${form.model_name.trim()} · ${versionLabel}`],
-                  ['Predicts', `${form.model_type === 'classification' ? 'Yes or no' : 'A number'} · ${form.target_column.trim()}`],
+                  ['Predicts', `${{classification: 'Yes or no', regression: 'A number', forecast: 'Over time'}[form.model_type]} · ${form.target_column.trim()}`],
                   ['Algorithm', algorithmLabel(form.algorithm)],
                   ['Features', features.length ? features.join(', ') : 'Every column except the target'],
-                  ['Validation split', `Train ${100 - testShare}% · Test ${testShare}%`],
+                  ...(form.model_type === 'forecast'
+                    ? [['Forecast periods', form.horizon], ['Timestamp column', form.timestamp_column]]
+                    : [['Validation split', `Train ${85 - testShare}% · Validate 15% · Test ${testShare}%`]]),
                   ['Database', form.database_name.trim() || 'Current database'],
                   ['Hyperparameters', hyper && hyper !== 'invalid' ? JSON.stringify(hyper) : 'Defaults'],
                 ].map(([k, v]) => (
@@ -442,7 +465,7 @@ export function TrainModelDialog({
 
         <DialogFooter className='mt-0 sm:justify-between'>
           <span className='type-caption text-muted-foreground'>
-            Step {step + 1} of {STEPS.length}
+            {step === 1 ? estimate : `Step ${step + 1} of ${STEPS.length}`}
           </span>
           <div className='flex flex-col-reverse gap-2 sm:flex-row sm:items-center'>
             {step > 0 ? (
@@ -480,7 +503,7 @@ function PredictChoice({
   selected: boolean
   onSelect: () => void
   icon: typeof Hash
-  tone: 'lake' | 'green'
+  tone: 'lake' | 'green' | 'amber'
   title: string
   description: string
 }) {

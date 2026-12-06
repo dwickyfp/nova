@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, Info, Minus, Pencil, Plus, Share2, SquareFunction, Upload } from 'lucide-react'
+import { ArrowUpRight, Eye, Info, Minus, Pencil, Plus, Share2, SquareFunction, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { nativeDocuments } from '../documents'
@@ -16,6 +17,11 @@ const ICON: Record<PublishChange['kind'], typeof Plus> = {
  * D10 Publish changes: the change list against the published version, who
  * sees it (set in Share), then Publish version N. Publishing only moves the
  * draft to the published version.
+ *
+ * "Notify people with access" and "Preview as role" are drawn as the frame
+ * places them but stay off: LakeStudio has no channel to send the note yet,
+ * and a role preview needs governed impersonation that is not available yet.
+ * Each says why in place.
  */
 export function PublishDialog({ open, onOpenChange, onPublish, version, previous, changes, dashboardId, epoch, onManageSharing }: {
   open: boolean; onOpenChange: (open: boolean) => void; onPublish: () => Promise<void>
@@ -47,7 +53,7 @@ export function PublishDialog({ open, onOpenChange, onPublish, version, previous
         <DialogTitle>Publish changes</DialogTitle>
         <DialogDescription>Everyone this dashboard is shared with sees version {version}. Who has access is set in Share, per role.</DialogDescription>
       </TileHeader>
-      <section aria-labelledby='publish-changes' className='flex flex-col gap-1.5 rounded-lg bg-subtle px-3 py-2.5'>
+      <section aria-labelledby='publish-changes' className='flex flex-col gap-1.5 rounded-[12px] border border-border bg-subtle px-3 py-2.5'>
         <h3 id='publish-changes' className='type-body-medium text-foreground'>
           {previous ? `Changes since version ${previous}` : 'What viewers will see first'}
         </h3>
@@ -79,8 +85,19 @@ export function PublishDialog({ open, onOpenChange, onPublish, version, previous
         </span>
         <Button variant='ghost' size='sm' onClick={onManageSharing}><Share2 />Manage sharing</Button>
       </div>}
+      <div className='flex items-center gap-3'>
+        <span className='flex min-w-0 flex-1 flex-col'>
+          <span id='publish-notify-label' className='type-body text-muted-foreground'>Notify people with access</span>
+          <span id='publish-notify-reason' className='type-caption text-muted-foreground'>Not available yet: LakeStudio can’t send this note.</span>
+        </span>
+        <Switch checked={false} disabled aria-labelledby='publish-notify-label' aria-describedby='publish-notify-reason' />
+      </div>
       <InfoCallout icon={<Info />}>People who have the dashboard open keep their view until they refresh. Row filters and masks follow each person’s role.</InfoCallout>
       <DialogFooter>
+        <span className='flex min-w-0 items-center gap-2 sm:me-auto'>
+          <Button variant='ghost' size='sm' disabled aria-describedby='publish-preview-reason'><Eye />Preview as role</Button>
+          <span id='publish-preview-reason' className='truncate type-caption text-muted-foreground'>Not available yet</span>
+        </span>
         <Button variant='ghost' onClick={() => onOpenChange(false)}>Cancel</Button>
         <Button disabled={busy} onClick={async () => { setBusy(true); try { await onPublish() } finally { setBusy(false) } }}>{busy ? 'Publishing…' : `Publish version ${version}`}</Button>
       </DialogFooter>

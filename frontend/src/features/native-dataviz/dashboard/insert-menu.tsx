@@ -21,7 +21,8 @@ import { SHAPE_GROUPS, SHAPES, shapeName, shapeOutline, type ShapeGroup } from '
 export const INSERT_ITEM = "h-7 shrink-0 gap-[5px] rounded-sm px-[7px] has-[>svg]:px-[7px] type-caption text-ink-secondary hover:bg-emphasis hover:text-foreground [&_svg:not([class*='size-'])]:size-3.5"
 
 export function ToolLabel({ children }: { children: React.ReactNode }) {
-  return <span className='sr-only @[60rem]/toolbar:not-sr-only'>{children}</span>
+  // D3 keeps the labels beside a 288 px pane (about 910 px of bar); D4's 520 px pane drops them.
+  return <span className='sr-only @[50rem]/toolbar:not-sr-only'>{children}</span>
 }
 
 /**

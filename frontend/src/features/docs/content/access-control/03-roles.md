@@ -34,9 +34,7 @@ Astro** opens the assistant with a question about roles.
 1. Click **Create role**.
 2. Type the **Name**, for example `ANALYST_READONLY`: uppercase letters,
    numbers, and underscores.
-3. In **Start from**, choose **Empty role**, or **Copy privileges from a role**
-   and pick the role. A copy is a snapshot: later changes to that role do not
-   carry over. `ACCOUNTADMIN` cannot be copied.
+3. Choose **Empty role**, or choose **Inherit from a role** and select the role to nest. Each role needs its own data privileges while Ranger serves access. **Copy privileges from a role** is unavailable until the W5 policy cutover.
 4. Click **Create role**.
 
 You can also create a role with a description on the **Data Access** page
@@ -66,7 +64,10 @@ role's type and member count under its name, and three tabs:
   in a row's **...** menu takes it away.
 - **Nested roles**: the roles nested in this one and the roles it is granted
   to, with a diagram of the chain. **Nest a role** nests another role in this
-  one. Nesting does not pass on data access; see **Limits** below.
+  one. **Nested by** shows who recorded each grant and when. A dash means there is no
+  recorded grant. Nesting does not pass on data access; see **Limits** below.
+
+In **Add privilege**, choose **Table**, **Database** or **Catalog** to grant access to one named object. **Stage** and **Semantic view** show why individual grants are unavailable. Only security administrators can grant privileges. The **Members can grant this to others** switch is disabled.
 
 `ACCOUNTADMIN` and built-in roles cannot be changed here.
 
@@ -136,3 +137,8 @@ Each refusal is recorded in the [audit trail](/docs/access-control/audit).
   under `role_b` do not get `role_a`'s tables. Give each role its own access.
 - A role you create is ready to use at once, but data you give it takes a few
   seconds to apply.
+
+
+The **Description** in **Create role** appears in the roles list.
+
+The Members tab shows who granted each membership and when a successful query last used the role. Select members to copy their account identities.

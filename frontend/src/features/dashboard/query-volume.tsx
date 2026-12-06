@@ -49,9 +49,10 @@ export function QueryVolumeCard({ now }: { now: Date }) {
 
   return (
     <section className="flex min-w-0 flex-1 flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5">
-      <div className="flex items-center gap-2">
+      {/* P1 and T1: below desktop width the legend sits under the title. */}
+      <div className="flex items-center gap-2 max-lg:flex-col max-lg:items-start max-lg:gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 className="type-title-section text-foreground">Query volume</h2>
+          <h2 className="type-title-section text-foreground max-sm:type-body-medium">Query volume</h2>
           <p className="type-caption text-muted-foreground">
             {truncated
               ? `Queries per hour, today vs last week (latest ${CHART_RUN_LIMIT} of each day)`
@@ -113,7 +114,7 @@ function LineChart({ today, lastWeek, hours }: { today: number[]; lastWeek: numb
       <svg
         viewBox={`0 0 ${width} ${CHART_H}`}
         preserveAspectRatio="none"
-        className="block h-[170px] w-full overflow-visible"
+        className="block h-[170px] w-full overflow-visible max-lg:h-[136px] max-sm:h-[104px]"
       >
         {[0, 1, 2, 3].map((i) => (
           <line

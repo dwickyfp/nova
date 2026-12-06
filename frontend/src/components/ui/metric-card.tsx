@@ -2,10 +2,14 @@ import type { LucideIcon } from 'lucide-react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
 
-// SPEC "Metric card": 108 px, padding 12 14 10 14, gap 8, r12, 1 px border,
-// a 22 px icon tile, a Figure/Large value and a caption footer under a divider.
+// The design's "Metric card" as the page frames draw it (Home 01, 01d): 108
+// high, padding 12 14 5 14, gap 8, r12, 1 px border, a 22 px tile with a 16 px
+// icon, a Figure/Large value and a caption footer under a divider. The
+// component sheet lists a 10 px bottom padding and a 13 px icon, which adds up
+// to 113 inside a 108 frame; the page frames win (recorded in components.md).
+// Same geometry as `figure-card.tsx`, which Home uses.
 const metricCardVariants = cva(
-  'flex flex-col gap-2 rounded-xl border border-border bg-surface px-3.5 pt-3 pb-2.5 text-foreground',
+  'flex flex-col gap-2 rounded-xl border border-border bg-surface px-3.5 pt-3 pb-[5px] text-foreground',
   {
     variants: {
       /**
@@ -90,7 +94,7 @@ function MetricCard({
               toneIcon[tone]
             )}
           >
-            <Icon className='size-[13px]' />
+            <Icon className='size-4' />
           </span>
         ) : null}
         <p className='min-w-0 flex-1 truncate type-body-medium text-foreground'>
@@ -98,16 +102,17 @@ function MetricCard({
         </p>
         {action}
       </div>
-      <div className='flex items-center gap-2'>
+      <div className='flex min-h-7 items-center gap-2'>
         <p className={cn('text-foreground', metricValueVariants({ weight }))}>
           {value}
         </p>
         {trend}
       </div>
       {hint ? (
-        <p className='mt-auto border-t border-divider pt-2 type-caption text-muted-foreground'>
-          {hint}
-        </p>
+        <>
+          <div className='mt-auto h-px bg-divider' />
+          <p className='truncate type-caption text-muted-foreground'>{hint}</p>
+        </>
       ) : null}
     </div>
   )

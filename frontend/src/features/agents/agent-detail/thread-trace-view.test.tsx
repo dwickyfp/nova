@@ -174,30 +174,71 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+function mockTrace(trace: unknown) {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(JSON.stringify(trace), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+}
+
+async function renderTrace() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      {/* The Observability tab gives the trace a bounded, full-height region. */}
+      <div className="flex h-screen flex-col">
+        <ThreadTraceView agentId="agent-1" agentName="Revenue Analyst" threadId="thread-1" onClose={() => {}} />
+      </div>
+    </QueryClientProvider>,
+  );
+}
+
 describe("ThreadTraceView", () => {
+  it("is a pushed Chat, Steps and Detail page on a phone (P11, P11b)", async () => {
+    await page.viewport(390, 764);
+    mockTrace(TRACE);
+    const screen = await renderTrace();
+    await expect.element(screen.getByRole("tab", { name: "Steps" })).toHaveAttribute("aria-selected", "true");
+    const root = screen.container.querySelector<HTMLElement>('[data-slot="thread-trace"]');
+    // Over the shell: the whole viewport, no desktop panes.
+    expect(root?.dataset.compact).toBeDefined();
+    expect(root?.getBoundingClientRect().width).toBe(390);
+    expect(screen.container.querySelector('[data-testid="conversation-pane-shell"]')).toBeNull();
+    // App bar: the conversation, then who asked and the tokens.
+    await expect.element(screen.getByRole("heading", { name: "Revenue by category" })).toBeVisible();
+    await expect.element(screen.getByText("nova_admin · 120 tokens")).toBeVisible();
+    // 44 px segmented control and 52 px step rows with a time.
+    expect(screen.getByRole("tablist", { name: "Trace view" }).element().getBoundingClientRect().height).toBe(44);
+    const routing = screen.getByRole("button", { name: /^Runtime routing/ });
+    expect(routing.element().getBoundingClientRect().height).toBe(52);
+    await expect.element(screen.getByRole("button", { name: /^Turn 1 of 2/ })).toBeVisible();
+
+    // A tapped step opens Detail with its own app bar; Back returns to Steps.
+    await routing.click();
+    await expect.element(screen.getByRole("tab", { name: "Detail" })).toHaveAttribute("aria-selected", "true");
+    await expect.element(screen.getByRole("heading", { name: "Runtime routing" })).toBeVisible();
+    await expect.element(screen.getByText(/^Turn 1 · step \d+ of \d+/)).toBeVisible();
+    await expect.element(screen.getByText("semantic_analytics", { exact: true })).toBeVisible();
+    await screen.getByRole("button", { name: "Back to steps" }).click();
+    await expect.element(screen.getByRole("button", { name: /^Runtime routing/ })).toHaveAttribute("aria-current", "step");
+
+    // The turn picker switches turns.
+    await screen.getByRole("button", { name: /^Turn 1 of 2/ }).click();
+    await screen.getByRole("menuitem", { name: /^Turn 2/ }).click();
+    await expect.element(screen.getByRole("button", { name: /^Turn 2 of 2/ })).toBeVisible();
+
+    // Chat shows the conversation as LakeStudio draws it.
+    await screen.getByRole("tab", { name: "Chat" }).click();
+    await expect.element(screen.getByText("Here is the chart.")).toBeVisible();
+  });
+
   it("replays structured output and links a table to its SQL trace", async () => {
-    await page.viewport(1440, 520);
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify(TRACE), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    const screen = await render(
-      <QueryClientProvider client={client}>
-        {/* The Observability tab gives the trace a bounded, full-height region. */}
-        <div className="flex h-screen flex-col">
-          <ThreadTraceView
-            agentId="agent-1"
-            threadId="thread-1"
-            onClose={() => {}}
-          />
-        </div>
-      </QueryClientProvider>,
-    );
+    // Short enough that the two-turn chat overflows its pane, so selecting turn 2 has to scroll.
+    await page.viewport(1440, 560);
+    mockTrace(TRACE);
+    const screen = await renderTrace();
 
     await expect
       .element(screen.getByRole("cell", { name: "Electronics" }))
@@ -208,182 +249,105 @@ describe("ThreadTraceView", () => {
       );
       expect(shell?.classList.contains("lg:flex")).toBe(true);
     }
+    // O2: the panes sit flush under the 52 px trace header; Conversation is 460 wide, Trace detail 360.
     const header = screen.container.querySelector<HTMLElement>("header");
-    const conversationSection = screen.container.querySelector<HTMLElement>(
-      '[data-testid="conversation-pane-shell"] > .nova-trace-pane-content > section',
-    );
-    expect(header).not.toBeNull();
-    expect(conversationSection).not.toBeNull();
+    const conversation = screen.getByTestId("conversation-pane-shell").element();
+    expect(header?.getBoundingClientRect().height).toBe(52);
     expect(
-      Math.abs(
-        (conversationSection?.getBoundingClientRect().top ?? 0) -
-          (header?.getBoundingClientRect().bottom ?? 0),
-      ),
+      Math.abs(conversation.getBoundingClientRect().top - (header?.getBoundingClientRect().bottom ?? 0)),
     ).toBeLessThanOrEqual(1);
-    const preview = screen.container.querySelector<HTMLElement>(
-      '[data-testid="conversation-preview"]',
-    );
-    expect(preview?.classList.contains("nova-observability-preview")).toBe(
-      true,
-    );
-    expect(window.getComputedStyle(preview!).fontSize).toBe("12px");
-    expect(window.getComputedStyle(preview!).getPropertyValue("zoom")).toBe(
-      "1",
-    );
-    await expect
-      .element(
-        screen
-          .getByTestId("thread-pane-shell")
-          .getByText("Agent turn 1", { exact: true }),
-      )
-      .toBeVisible();
-    await expect.element(screen.getByText("Semantic context")).toBeVisible();
-    await screen
-      .getByTestId("thread-pane-shell")
-      .getByText("Runtime routing", { exact: true })
-      .click();
-    await expect
-      .element(
-        screen
-          .getByTestId("detail-pane-shell")
-          .getByText("semantic_analytics", { exact: true }),
-      )
-      .toBeVisible();
-    await expect.element(screen.getByText("revenue-analysis")).toBeVisible();
-    await screen
-      .getByTestId("detail-pane-shell")
-      .getByRole("button", { name: /Prompt budget/ })
-      .click();
-    await expect
-      .element(
-        screen
-          .getByTestId("detail-pane-shell")
-          .getByText("120 tokens", { exact: true }),
-      )
-      .toBeVisible();
+    expect(conversation.getBoundingClientRect().width).toBe(460);
+    expect(screen.getByTestId("detail-pane-shell").element().getBoundingClientRect().width).toBe(360);
 
-    await screen
-      .getByTestId("thread-pane-shell")
-      .getByText("Semantic context", { exact: true })
-      .click();
-    const semanticDetail = screen.getByTestId("detail-pane-shell");
-    await expect
-      .element(semanticDetail.getByText("Legacy planner score", { exact: true }))
-      .toBeVisible();
-    await expect
-      .element(semanticDetail.getByText("0.98", { exact: true }))
-      .toBeVisible();
+    const thread = screen.getByTestId("thread-pane-shell");
+    const detail = screen.getByTestId("detail-pane-shell");
+    await expect.element(thread.getByRole("button", { name: /^Turn 1/ })).toHaveAttribute("aria-expanded", "true");
+    await expect.element(thread.getByRole("button", { name: /^Turn 2/ })).toHaveAttribute("aria-expanded", "false");
+    await expect.element(thread.getByText("2 traces · 400 ms")).toBeVisible();
+
+    await thread.getByText("Runtime routing", { exact: true }).click();
+    await expect.element(detail.getByText("semantic_analytics", { exact: true })).toBeVisible();
+    await expect.element(detail.getByText("revenue-analysis")).toBeVisible();
+    await detail.getByRole("button", { name: /Prompt budget/ }).click();
+    await expect.element(detail.getByText("120 tokens", { exact: true })).toBeVisible();
+
+    await thread.getByText("Semantic context", { exact: true }).click();
+    await expect.element(detail.getByText("Planner score", { exact: true })).toBeVisible();
+    await expect.element(detail.getByText("0.98", { exact: true })).toBeVisible();
     await expect
       .element(
-        semanticDetail.getByText(
+        detail.getByText(
           "A legacy planner score is not a probability that the answer or SQL is correct.",
           { exact: true },
         ),
       )
       .toBeVisible();
-    await expect
-      .element(semanticDetail.getByText("Confidence", { exact: true }))
-      .not.toBeInTheDocument();
-    await expect
-      .element(semanticDetail.getByText("98%", { exact: true }))
-      .not.toBeInTheDocument();
+    await expect.element(detail.getByText("Confidence", { exact: true })).not.toBeInTheDocument();
 
-    await screen
-      .getByTestId("thread-pane-shell")
-      .getByText("Semantic query", { exact: true })
-      .click();
-    await expect.element(screen.getByText("evidence_1")).toBeVisible();
+    // A semantic query is its context, its SQL execution and the tool call inside it.
+    await thread.getByRole("button", { name: /^Tool call · semantic_query/ }).click();
+    await expect.element(detail.getByText("Generated SQL", { exact: true })).toBeVisible();
+    await expect.element(thread.getByRole("button", { name: /^SQL execution/ })).toHaveTextContent("700 ms");
 
-    const conversationViewport = screen.container.querySelector<HTMLElement>(
+    // The table in the answer opens the step that produced it.
+    await screen.container.querySelector<HTMLElement>('[data-content-id="content-1"]')?.click();
+    await expect.element(detail.getByRole("heading", { name: "SQL execution" })).toBeVisible();
+
+    // Selecting another turn opens it in Thread details, folds the others and scrolls the chat to it.
+    const viewport = screen.container.querySelector<HTMLElement>(
       '[data-testid="conversation-pane-shell"] [data-slot="scroll-area-viewport"]',
     );
-    const secondConversationTurn = screen.container.querySelector<HTMLElement>(
-      '[data-testid="conversation-turn-2"]',
-    );
-    expect(conversationViewport).not.toBeNull();
-    expect(secondConversationTurn).not.toBeNull();
-    await screen
-      .getByTestId("thread-pane-shell")
-      .getByText("Agent turn 2", { exact: true })
-      .click();
-    await vi.waitFor(() => {
-      expect(conversationViewport?.scrollTop ?? 0).toBeGreaterThan(0);
-    });
-    await vi.waitFor(() => {
-      const viewportBounds = conversationViewport!.getBoundingClientRect();
-      const turnBounds = secondConversationTurn!.getBoundingClientRect();
-      expect(turnBounds.top).toBeLessThan(viewportBounds.bottom);
-      expect(turnBounds.bottom).toBeGreaterThan(viewportBounds.top);
-    });
-    await expect
-      .element(
-        screen
-          .getByTestId("detail-pane-shell")
-          .getByText("Agent turn 2", { exact: true }),
-      )
-      .toBeVisible();
-
-    const tableOutput = screen.container.querySelector<HTMLElement>(
-      '[data-content-id="content-1"]',
-    );
-    expect(tableOutput).not.toBeNull();
-    await tableOutput?.click();
-
-    const sqlRows = screen.getByText("SQL execution", { exact: true });
-    await expect.element(sqlRows.first()).toBeInTheDocument();
-    await expect
-      .element(screen.getByText("Generated SQL", { exact: true }))
-      .toBeInTheDocument();
-    await expect.element(screen.getByText("700ms").first()).toBeInTheDocument();
+    await screen.getByTestId("conversation-pane-shell").getByRole("button", { name: "Turn it into a chart" }).click();
+    await expect.element(thread.getByRole("button", { name: /^Turn 2/ })).toHaveAttribute("aria-expanded", "true");
+    await expect.element(thread.getByRole("button", { name: /^Turn 1/ })).toHaveAttribute("aria-expanded", "false");
+    await expect.element(detail.getByText(/^Turn 2 · step 1 of 2/)).toBeVisible();
+    await vi.waitFor(() => expect(viewport?.scrollTop ?? 0).toBeGreaterThan(0));
 
     await screen.getByRole("button", { name: "Collapse Conversation" }).click();
-    await expect
-      .element(screen.getByTestId("conversation-pane-shell"))
-      .toHaveAttribute("data-collapsed", "true");
-    const expandConversation = screen.getByRole("button", {
-      name: "Expand Conversation",
-    });
-    await expect.element(expandConversation.first()).toBeInTheDocument();
-    await expandConversation.first().click();
-    await expect
-      .element(screen.getByTestId("conversation-pane-shell"))
-      .toHaveAttribute("data-collapsed", "false");
-    await expect
-      .element(screen.getByRole("button", { name: "Collapse Conversation" }))
-      .toBeInTheDocument();
+    await expect.element(screen.getByTestId("conversation-pane-shell")).toHaveAttribute("data-collapsed", "true");
+    await expect.element(screen.getByRole("button", { name: "Turn 2", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await screen.getByRole("button", { name: "Expand Conversation" }).click();
+    await expect.element(screen.getByTestId("conversation-pane-shell")).toHaveAttribute("data-collapsed", "false");
+  });
 
-    await screen
-      .getByRole("button", { name: "Collapse Thread details" })
-      .click();
-    await expect
-      .element(screen.getByTestId("thread-pane-shell"))
-      .toHaveAttribute("data-collapsed", "true");
-    await screen
-      .getByRole("button", { name: "Expand Thread details" })
-      .first()
-      .click();
-    await expect
-      .element(screen.getByRole("button", { name: "Collapse Thread details" }))
-      .toBeInTheDocument();
+  it("searches the trace and opens the full, read-only conversation for an auditor", async () => {
+    await page.viewport(1440, 720);
+    mockTrace({ ...TRACE, read_only: true });
+    const screen = await renderTrace();
+    const thread = screen.getByTestId("thread-pane-shell");
 
-    await screen
-      .getByRole("button", { name: "Collapse SQL execution" })
-      .click();
+    // O4: matching steps stay lit, the rest dims; the arrows move through the matches.
+    await screen.getByRole("button", { name: "Search in trace" }).click();
+    await screen.getByRole("textbox", { name: "Search in trace" }).fill("semantic");
+    await expect.element(screen.getByText("1 of 3", { exact: true })).toBeVisible();
+    await expect.element(thread.getByText("3 matches")).toBeVisible();
+    await screen.getByRole("button", { name: "Next match" }).click();
+    await expect.element(screen.getByText("2 of 3", { exact: true })).toBeVisible();
+    expect(
+      screen.container.querySelectorAll('[data-testid="thread-pane-shell"] [data-match]').length,
+    ).toBeGreaterThan(0);
+
+    // O5: the conversation at full width, the auditor banner and no way to reply.
+    await screen.getByRole("button", { name: "Open the full conversation" }).click();
     await expect
-      .element(screen.getByTestId("detail-pane-shell"))
-      .toHaveAttribute("data-collapsed", "true");
-    await screen
-      .getByRole("button", { name: "Expand Trace detail" })
-      .first()
-      .click();
+      .element(screen.getByText("Viewing nova_admin's conversation as an auditor · read only"))
+      .toBeVisible();
+    await expect.element(screen.getByText("Your view is recorded in Audit")).toBeVisible();
     await expect
-      .element(screen.getByRole("button", { name: "Collapse SQL execution" }))
-      .toBeInTheDocument();
+      .element(
+        screen.getByText(
+          "Read only. You cannot reply in this conversation, and nothing here runs again.",
+        ),
+      )
+      .toBeVisible();
+    expect(screen.container.querySelector("textarea")).toBeNull();
+    await screen.getByRole("switch", { name: "Show trace" }).click();
+    await expect.element(screen.getByTestId("thread-pane-shell")).toBeInTheDocument();
   });
 
   it.each([
     { score: 0, displayed: "0", theme: "light", width: 1280 },
-    { score: undefined, displayed: "Not recorded", theme: "dark", width: 320 },
+    { score: undefined, displayed: null, theme: "dark", width: 320 },
   ])(
     "keeps legacy score $displayed distinct from correctness at $width px in $theme mode",
     async ({ score, displayed, theme, width }) => {
@@ -419,34 +383,43 @@ describe("ThreadTraceView", () => {
           </div>
         </QueryClientProvider>,
       );
-      await expect
-        .element(screen.getByRole("cell", { name: "Electronics" }))
-        .toBeInTheDocument();
-      if (width < 1024) {
+      // Under 640 px the trace is the P11 Steps list; a tapped step opens Detail.
+      const compact = width < 640;
+      if (compact) {
+        await screen.getByRole("button", { name: /^Semantic context/ }).click();
+      } else {
+        await expect
+          .element(screen.getByRole("cell", { name: "Electronics" }))
+          .toBeInTheDocument();
+        if (width < 1024) {
+          await screen
+            .getByRole("button", { name: "Thread details", exact: true })
+            .click();
+        }
         await screen
-          .getByRole("button", { name: "Thread details", exact: true })
+          .getByTestId("thread-pane-shell")
+          .getByText("Semantic context", { exact: true })
           .click();
       }
-      await screen
-        .getByTestId("thread-pane-shell")
-        .getByText("Semantic context", { exact: true })
-        .click();
-      const detail = screen.getByTestId("detail-pane-shell");
-      await expect
-        .element(detail.getByText("Legacy planner score", { exact: true }))
-        .toBeVisible();
-      const scoreLabel = detail
-        .getByText("Legacy planner score", { exact: true })
-        .element();
-      expect(scoreLabel.nextElementSibling?.textContent).toBe(displayed);
-      await expect
-        .element(
-          detail.getByText(
-            "A legacy planner score is not a probability that the answer or SQL is correct.",
-            { exact: true },
-          ),
-        )
-        .toBeVisible();
+      const detail = compact
+        ? page.elementLocator(screen.container)
+        : screen.getByTestId("detail-pane-shell");
+      await expect.element(detail.getByText("Semantic View", { exact: true })).toBeVisible();
+      // A recorded legacy score shows as a planner score with its caveat; none shows nothing.
+      if (displayed === null) {
+        await expect.element(detail.getByText("Planner score", { exact: true })).not.toBeInTheDocument();
+      } else {
+        const scoreLabel = detail.getByText("Planner score", { exact: true }).element();
+        expect(scoreLabel.nextElementSibling?.textContent).toBe(displayed);
+        await expect
+          .element(
+            detail.getByText(
+              "A legacy planner score is not a probability that the answer or SQL is correct.",
+              { exact: true },
+            ),
+          )
+          .toBeVisible();
+      }
       await expect
         .element(detail.getByText("Confidence", { exact: true }))
         .not.toBeInTheDocument();
@@ -485,9 +458,9 @@ describe("ThreadTraceView", () => {
     const row = (name: string) =>
       screen.getByRole("button", { name: new RegExp(`^${name}`) });
     // The planning call had no provider step of its own; it is still shown.
-    await expect.element(row("LLM planning")).toHaveTextContent("9.0s");
-    await expect.element(row("Preparation")).toHaveTextContent("1.1s");
-    await expect.element(row("LLM response generation")).toHaveTextContent("1.7s");
+    await expect.element(row("LLM planning")).toHaveTextContent("9.0 s");
+    await expect.element(row("Preparation")).toHaveTextContent("1.1 s");
+    await expect.element(row("LLM response generation")).toHaveTextContent("1.7 s");
     // The compose phase the response call covers is not a second row.
     expect(screen.getByText("Composing from verified evidence").elements()).toHaveLength(0);
   });

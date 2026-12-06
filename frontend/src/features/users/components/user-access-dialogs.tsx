@@ -1,12 +1,13 @@
+import { validNewPassword } from "@/lib/new-password";
 import { useState } from "react";
 import {
+  CircleCheck,
   History,
   KeyRound,
   Search,
   ShieldCheck,
   TriangleAlert,
   UserCog,
-  UserPlus,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import {
   DialogContent,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -30,11 +32,12 @@ import { IconTile } from "@/features/monitoring/components/lake-kit";
 import {
   DialogTitleRow,
   PropertyList,
-  SqlBox,
 } from "@/features/monitoring/components/lake-overlays";
 
 /** The part of a StarRocks user the access dialogs need. */
 export type AccessDialogUser = {
+  lock_revision?: number | null;
+  membershipGrants?: Record<string, {granted_by: string; granted_at: string}>;
   username: string;
   host: string;
   identity: string;
@@ -56,74 +59,69 @@ export function ResetPasswordDialog({
   user: AccessDialogUser | null;
   onClose: () => void;
 }) {
-  const [generatedPassword, setGeneratedPassword] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [requireChange, setRequireChange] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const longEnough = Array.from(password).length >= 12;
+  const hasNumber = /[0-9]/.test(password);
+  const valid = validNewPassword(password) && password === confirm;
 
   function close() {
-    setGeneratedPassword("");
+    setPassword("");
+    setConfirm("");
+    setRequireChange(true);
     onClose();
   }
 
   async function handleReset() {
-    if (!user) return;
+    if (!user || !valid || submitting) return;
     setSubmitting(true);
     try {
-      const response = await api.post<{
-        username: string;
-        host: string;
-        password: string;
-        message: string;
-      }>(
+      await api.post(
         `/users/${encodeURIComponent(user.username)}/reset-password?host=${encodeURIComponent(user.host)}`,
+        {password, require_password_change: requireChange},
       );
-      setGeneratedPassword(response.password);
       toast.success("Password reset successfully");
+      close();
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Failed to reset password",
-      );
+      toast.error(error instanceof Error ? error.message : "Password reset was not confirmed");
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <Dialog
-      open={Boolean(user)}
-      onOpenChange={(open: boolean) => {
-        if (!open) close();
-      }}
-    >
-      <DialogContent className="sm:max-w-[440px]">
-        <DialogTitleRow
-          tile={<IconTile icon={KeyRound} tone="amber" />}
+    <Dialog open={Boolean(user)} onOpenChange={open => { if (!open && !submitting) close() }}>
+      <DialogContent placement="top" className="top-[120px] sm:max-w-[460px]">
+        <DialogTitleRow tile={<IconTile icon={KeyRound} tone="amber" />}
           title={`Reset password for ${user?.username ?? "this user"}`}
-          description="A new password is generated and set right away. It is shown once."
-        />
-        {generatedPassword ? (
-          <div className="flex flex-col gap-1.5">
-            <Label>New password</Label>
-            <div className="rounded-lg border border-divider bg-subtle px-2.5 py-1.5 type-mono break-all text-foreground">
-              {generatedPassword}
-            </div>
-          </div>
-        ) : (
-          <p className="type-body text-ink-secondary">
-            Their current sessions keep working until they sign out. The reset
-            is recorded in Audit.
+          description="The new password is set in the database right away." />
+        <form className="flex flex-col gap-3" onSubmit={event => { event.preventDefault(); void handleReset() }}>
+          <div className="space-y-1"><Label htmlFor="reset-new-password">New password</Label>
+            <Input type="password" id="reset-new-password" autoComplete="new-password" maxLength={1024}
+              value={password} onChange={e => setPassword(e.target.value)} /></div>
+          <div className="space-y-1"><Label htmlFor="reset-confirm-password">Confirm password</Label>
+            <Input type="password" id="reset-confirm-password" autoComplete="new-password" maxLength={1024}
+              value={confirm} onChange={e => setConfirm(e.target.value)} />
+            {confirm && confirm !== password && <p className="type-caption text-status-danger">Passwords do not match.</p>}</div>
+          <div className="space-y-1">{[
+            {label: "At least 12 characters", met: longEnough}, {label: "Contains a number", met: hasNumber},
+          ].map(({label, met}) => <div key={label} className="flex items-center gap-2 type-caption">
+            <CircleCheck aria-hidden="true" className={met ? "size-3.5 text-status-success" : "size-3.5 text-muted-foreground"} />
+            {label}<span className="sr-only">{met ? " met" : " required"}</span>
+          </div>)}</div>
+          <label className="flex items-center justify-between gap-3 type-body">Ask {user?.username} to choose a new one at next {user?.lock_revision == null ? "Console sign-in" : "sign-in"}
+            <Switch checked={requireChange} onCheckedChange={setRequireChange} /></label>
+          <p className="flex items-center gap-2 rounded-lg border border-border bg-subtle px-3 py-2 type-caption">
+            <TriangleAlert aria-hidden="true" className="size-4 shrink-0 text-status-warning" />
+            {user?.username} is signed out of Console, LakeStudio and notebooks. Running queries finish.
           </p>
-        )}
-        <DialogFooter>
-          <Button variant="ghost" onClick={close}>
-            {generatedPassword ? "Close" : "Cancel"}
-          </Button>
-          <Button
-            onClick={() => void handleReset()}
-            disabled={submitting || Boolean(generatedPassword)}
-          >
-            {submitting ? "Resetting..." : "Reset password"}
-          </Button>
-        </DialogFooter>
+          <DialogFooter>
+            <Button type="button" variant="ghost" disabled={submitting} onClick={close}>Cancel</Button>
+            <Button type="submit" disabled={submitting || !valid}>{submitting ? "Resetting..." : "Reset password"}</Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );
@@ -138,7 +136,7 @@ export function RoleActionDialog({
   state: RoleActionState | null;
   onStateChange: (state: RoleActionState | null) => void;
   /** Roles that can be granted; revoke lists the user's own roles. */
-  roleOptions: string[];
+  roleOptions: {name: string; description?: string | null; member_count?: number | null}[];
   onDone: () => void | Promise<void>;
 }) {
   return (
@@ -174,17 +172,18 @@ function GrantRolesContent({
   onDone,
 }: {
   user: AccessDialogUser;
-  roleOptions: string[];
+  roleOptions: {name: string; description?: string | null; member_count?: number | null}[];
   onClose: () => void;
   onDone: () => void | Promise<void>;
 }) {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
-  const available = roleOptions.filter((role) => !user.roles.includes(role));
+  const [makeDefault, setMakeDefault] = useState(false);
+  const available = roleOptions.filter(({name}) => !user.roles.includes(name) && name.toUpperCase() !== "ACCOUNTADMIN");
   const query = search.trim().toLowerCase();
   const shown = query
-    ? available.filter((role) => role.toLowerCase().includes(query))
+    ? available.filter(({name}) => name.toLowerCase().includes(query))
     : available;
 
   async function handleSubmit() {
@@ -204,6 +203,10 @@ function GrantRolesContent({
         });
         granted.push(role);
       }
+      if (makeDefault && selected[0]) {
+        await api.put(`/users/${encodeURIComponent(user.username)}?host=${encodeURIComponent(user.host)}`,
+          {default_role_mode: "explicit", default_roles: [selected[0]]});
+      }
       toast.success(
         granted.length === 1
           ? "Role granted successfully"
@@ -219,16 +222,15 @@ function GrantRolesContent({
           ? `Granted ${granted.join(", ")}. ${message}`
           : message,
       );
-      if (granted.length) await onDone();
+      if (granted.length) { onClose(); await onDone(); }
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <DialogContent className="sm:max-w-[500px]">
+    <DialogContent placement="top" className="top-[120px] sm:max-w-[500px]">
       <DialogTitleRow
-        tile={<IconTile icon={UserPlus} tone="lake" />}
         title={`Grant roles to ${user.username}`}
         description={`${user.username} can switch to these roles from the role menu.`}
       />
@@ -257,12 +259,12 @@ function GrantRolesContent({
               : "No roles match the search."}
           </p>
         ) : (
-          shown.map((role) => {
+          shown.map(({name: role, description, member_count}) => {
             const checked = selected.includes(role);
             return (
               <label
                 key={role}
-                className="flex min-h-9 cursor-pointer items-center gap-2.5 px-3 hover:bg-subtle"
+                className="flex min-h-10 cursor-pointer items-center gap-2.5 px-3 hover:bg-subtle"
               >
                 <Checkbox
                   checked={checked}
@@ -278,8 +280,11 @@ function GrantRolesContent({
                   aria-hidden="true"
                   className="size-[13px] text-muted-foreground"
                 />
-                <span className="truncate type-mono text-foreground">
-                  {role}
+                <span className="min-w-0">
+                  <span className="block truncate type-mono text-foreground">{role}</span>
+                  <span className="block truncate type-caption text-muted-foreground">
+                    {[description, member_count == null ? null : `${member_count} ${member_count === 1 ? "member" : "members"}`].filter(Boolean).join(" · ")}
+                  </span>
                 </span>
               </label>
             );
@@ -299,6 +304,11 @@ function GrantRolesContent({
           ))}
         </div>
       ) : null}
+      {selected.length > 0 && <label className="flex items-center justify-between gap-3">
+        <span><span className="block type-body">Make {selected[0]} the default role</span>
+          <span className="type-caption text-muted-foreground">{user.defaultRoles?.length ? `${user.defaultRoles.join(", ")} stays the default if this is off` : "Leave off to keep the current default."}</span></span>
+        <Switch checked={makeDefault} onCheckedChange={setMakeDefault} />
+      </label>}
       <p className="flex items-center gap-1.5 type-caption text-muted-foreground">
         <ShieldCheck aria-hidden="true" className="size-[13px]" />
         What each role can see is decided by Data Access rules.
@@ -337,6 +347,8 @@ function RevokeRoleContent({
   // the dialog without one and asks for it.
   const [fixed] = useState(Boolean(role));
   const defaults = user.defaultRoles ?? [];
+  const grant = user.membershipGrants?.[role];
+  const granted = grant ? `${new Date(grant.granted_at).toLocaleDateString("en-US", {month:"short", day:"numeric", year:"numeric"})} by ${grant.granted_by}` : "Not recorded";
 
   async function handleSubmit() {
     if (!role) {
@@ -361,7 +373,7 @@ function RevokeRoleContent({
   }
 
   return (
-    <DialogContent className="sm:max-w-[440px]">
+    <DialogContent placement="top" className="top-[200px] sm:max-w-[440px]">
       <DialogTitleRow
         tile={<IconTile icon={TriangleAlert} tone="rose" />}
         title={
@@ -374,6 +386,7 @@ function RevokeRoleContent({
           keyWidth={100}
           items={[
             { label: "Role", value: role, mono: true },
+            { label: "Granted", value: granted },
             ...(user.defaultRoles
               ? [
                   {
@@ -410,9 +423,6 @@ function RevokeRoleContent({
           </Select>
         </div>
       )}
-      {role ? (
-        <SqlBox sql={`REVOKE ${role} FROM USER ${user.identity};`} />
-      ) : null}
       <p className="flex items-center gap-1.5 type-caption text-muted-foreground">
         <History aria-hidden="true" className="size-[13px]" />
         This is recorded in Audit with your name.

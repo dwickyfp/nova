@@ -63,9 +63,38 @@ function your role can see. The tabs split them by language (**SQL**,
 **Category** and **Description**. Search by name, or click **+ Database** (or
 **+ Category** on **Built-in**) to filter. Each function's **...** menu has
 **Copy signature** and **Delete function...**; global functions cannot be
-deleted there. **New function** opens a form with **Name**, **Database**,
-**Language**, the arguments (click **Add argument** for each), **Returns** and
-**Body**; click **Create function** to run the matching `CREATE FUNCTION`.
+deleted there.
+
+**New function** (on the **Functions** page, or on a database's **Functions**
+in **Database Explorer**) opens a form:
+
+1. Fill in **Name**, **Database** and **Language** (**SQL** or **Python**).
+2. Add the arguments with **Add argument**, giving each a name and a type, and
+   choose what it **Returns**.
+3. **Owner role** is your active role: a function belongs to the role that
+   creates it.
+4. In **Who can call it**, choose the roles that may use the function. Only a
+   security administrator role can grant, so other roles see **Only the owner
+   role**.
+5. Write the **Body**. For a SQL function, edit the sample values under the
+   body and click **Test with sample values** to see what it returns; nothing
+   is created by the test.
+6. Click **Create function**. A new SQL file opens with the `CREATE FUNCTION`
+   statement and one `GRANT USAGE ON FUNCTION` statement per role. Read it, then
+   click **Run**.
+
+## Let a role call a function
+
+A security administrator role can let another role call a function. Name the
+function with its database and argument types:
+
+```sql
+GRANT USAGE ON FUNCTION docs_udf_examples.add_one(INT) TO ROLE ANALYST
+```
+
+`REVOKE USAGE ON FUNCTION docs_udf_examples.add_one(INT) FROM ROLE ANALYST`
+takes it back. The grant becomes a Data Access rule; the function's **Access**
+tab in **Database Explorer** lists it.
 
 ## Remove a function
 

@@ -1,9 +1,23 @@
+import "@/styles/index.css";
 import { page } from "vitest/browser";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { AssistantPanel } from "./assistant-panel";
 
 describe("AssistantPanel", () => {
+  it("draws the phone header: Astro, what it looks at and as which role", async () => {
+    await page.viewport(390, 844);
+    const { getByRole, getByText } = await render(
+      <AssistantPanel open onOpenChange={() => {}} title="orders_by_region.sql" activeRole="ANALYST" onNewChat={() => {}} />,
+    );
+    await expect.element(getByRole("dialog", { name: "Astro" })).toBeInTheDocument();
+    const newChat = getByRole("button", { name: "New chat" }).element();
+    expect(newChat.getBoundingClientRect().width).toBe(44);
+    expect(newChat.querySelector("svg")?.getBoundingClientRect().width).toBe(20);
+    await expect.element(getByText("Astro", { exact: true }).last()).toBeVisible();
+    await expect.element(getByText("Looking at orders_by_region.sql · ANALYST")).toBeInTheDocument();
+  });
+
   it("renders nothing inline when closed", async () => {
     const { container } = await render(
       <AssistantPanel open={false} onOpenChange={() => {}} />,
@@ -88,6 +102,8 @@ describe("AssistantPanel", () => {
   });
 
   it("names the file Astro is looking at and asks about it", async () => {
+    // The desktop header; a phone draws the P8 header (tested below).
+    await page.viewport(1440, 900);
     const { getByText, getByPlaceholder } = await render(
       <AssistantPanel open onOpenChange={() => {}} title="sales.sql" />,
     );
@@ -141,7 +157,8 @@ describe("AssistantPanel", () => {
     expect(document.querySelector("[data-slot=logo-mark]")).toBeNull();
   });
 
-  it("gives every header action the same visual slot", async () => {
+  it("gives every desktop header action the same visual slot", async () => {
+    await page.viewport(1440, 900);
     const { getByRole } = await render(
       <AssistantPanel
         open
@@ -159,6 +176,8 @@ describe("AssistantPanel", () => {
   });
 
   it("states enterprise data protection under the title", async () => {
+    // The desktop header; a phone draws the P8 header (tested below).
+    await page.viewport(1440, 900);
     const { getByLabelText } = await render(
       <AssistantPanel open onOpenChange={() => {}} />,
     );

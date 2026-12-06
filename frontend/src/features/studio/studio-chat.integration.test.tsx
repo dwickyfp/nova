@@ -13,6 +13,7 @@ import {
 import type { Agent } from "@/features/agents/api";
 import { signInNavigation } from "@/lib/api-client";
 import { StudioChat } from "./studio-chat";
+import { fileKeys } from "./files/api";
 import { v2Sse } from "./runtime/v2-test-encoder";
 import "@/styles/index.css";
 
@@ -48,6 +49,7 @@ afterAll(() => {
 
 function createTestClient(options?: ConstructorParameters<typeof QueryClient>[0]) {
   const client = new QueryClient(options);
+  client.setQueryData(fileKeys.list, { files: [], total_bytes: 0 });
   clients.push(client);
   return client;
 }
@@ -183,6 +185,9 @@ function mockFetch(
 ) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
+    // No Semantic View questions here, so the welcome falls back to the agent's own.
+    if (url.includes("/search/suggested-questions"))
+      return new Response(JSON.stringify({ questions: [] }), { headers: { "Content-Type": "application/json" } });
     if (url.includes("/studio/settings")) {
       return new Response(
         JSON.stringify({
@@ -286,8 +291,10 @@ function renderStudio(
 
 // A request a test leaves unmocked reaches the dev proxy and comes back 401;
 // opening sign-in would navigate the test page away and lose the whole file.
-beforeEach(() => {
+beforeEach(async () => {
   vi.spyOn(signInNavigation, "open").mockImplementation(() => undefined);
+  // These flows are the desktop chat; the phone welcome (M1) has its own frame checks.
+  await page.viewport(1280, 900);
 });
 
 afterEach(async () => {
@@ -504,6 +511,65 @@ it("explains that Studio needs an agent when the user has none", async () => {
   await expect.element(screen.getByRole("heading", { name: "You have no agent yet" })).toBeVisible();
   await expect.element(screen.getByRole("link", { name: "Go to Agents" })).toHaveAttribute("href", "/agents");
   await expect.element(screen.getByRole("textbox", { name: "Message Astro" })).toBeDisabled();
+});
+
+it("welcomes by first name, notes a role switch and mixes artifacts into Continue (L1)", async () => {
+  window.localStorage.setItem("lakespace.studio.last-role", "PUBLIC");
+  const fetch = mockFetch();
+  const fallback = fetch.getMockImplementation()!;
+  const hour = 3_600_000;
+  fetch.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.includes("/search/suggested-questions"))
+      return Response.json({ questions: [
+        { question: "Compare same-store sales across Java cities", view: "sales_semantic", metric: "stores" },
+      ] });
+    if (url.endsWith("/studio/artifacts"))
+      return Response.json({ artifacts: [{
+        artifact_id: "art-1", kind: "slides", title: "Q4 revenue deck", subtitle: null,
+        owner: { principal: "nova", display_name: "Nova" }, revision: 1,
+        updated_at: new Date(Date.now() - hour).toISOString(),
+        updated_by: { type: "person", person: { principal: "nova", display_name: "Nova" } },
+        thread_id: null, access: "owner", pending_changes: 0, shared_with: [], general: "restricted", thumbnail: {},
+      }] });
+    return fallback(input, init);
+  });
+  const older = { thread_id: "t-old", title: "Churn drivers for Gold members", workspace_file_id: null,
+    agent_id: "a1", created_at: "", updated_at: new Date(Date.now() - 50 * hour).toISOString(), message_count: 2 };
+  const client = createTestClient({ defaultOptions: { queries: { retry: false } } });
+  const opened: string[] = [];
+  const root = createRootRoute({
+    component: () => (
+      <QueryClientProvider client={client}>
+        <div className="flex h-svh">
+          <StudioChat agent={AGENT} agents={[AGENT]} onSelectAgent={() => {}} currentRole="ANALYST"
+            displayName="Dwicky F." activeThreadId={null} onThreadChange={() => {}}
+            recentChats={[older]} onOpenThread={(id) => opened.push(id)} />
+        </div>
+      </QueryClientProvider>
+    ),
+  });
+  const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/studio"] }) });
+  const screen = await render(<RouterProvider router={router} />);
+
+  await expect.element(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/, Dwicky$/);
+  const notice = screen.getByRole("status").filter({ hasText: "You switched to ANALYST" });
+  await expect.element(notice).toHaveTextContent("Answers and suggestions now use the data ANALYST can see.");
+  // The notice stays until it is dismissed or a question is asked in the new role.
+  expect(window.localStorage.getItem("lakespace.studio.last-role")).toBe("PUBLIC");
+
+  await expect.element(screen.getByRole("button", { name: /Compare same-store sales/ })).toHaveTextContent("sales_semantic · stores");
+  const cards = screen.getByRole("region", { name: "Continue where you left off" }).getByRole("button");
+  await expect.element(cards.first()).toHaveTextContent("Q4 revenue deck");
+  await expect.element(cards.first()).toHaveTextContent("Slides · edited 1 h ago");
+  await expect.element(cards.nth(1)).toHaveTextContent("Churn drivers for Gold members");
+  await cards.nth(1).click();
+  expect(opened).toEqual(["t-old"]);
+
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await expect.element(screen.getByText("You switched to ANALYST", { exact: false })).not.toBeInTheDocument();
+  expect(window.localStorage.getItem("lakespace.studio.last-role")).toBe("ANALYST");
+  window.localStorage.removeItem("lakespace.studio.last-role");
 });
 
 it("sends once when Enter is pressed twice", async () => {

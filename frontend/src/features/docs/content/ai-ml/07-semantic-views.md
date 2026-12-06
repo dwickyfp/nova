@@ -15,21 +15,35 @@ Your source tables must exist and be readable under your active role. Know what
 one row represents and which columns identify it. Creating a view does not
 grant access to its sources.
 
+## Find a view
+
+**Semantics → Semantic Views** lists the views you can read. Each row shows
+what the view covers, how many tables it reads and in which database, its
+**Metrics** and **Dimensions**, and **Queries · 7 d**: how many times anyone
+queried it in the last seven days. The count never says who asked or what.
+Use **Search views**, **All**, **Published** or **Drafts**, and **Owner** to
+narrow the list. Click a row, or **Open** in its **⋯** menu, to open the view.
+
 ## Build a draft
 
 1. Open **Semantics → Semantic Views** and click **New view**.
-2. Enter **View name** and **Description**.
-3. Choose **Source database** and **Source table**, then click **Add table**.
-4. Review the imported fields and their expressions. Select **Breakdown** for
-   fields people should group by. Text and date fields start selected; numeric
-   fields can remain facts used in calculations. Select **time** for a date
-   used in time-based questions.
-5. Fill **Primary key** with the columns that identify a row.
-6. Click **Add metric** for a calculation. Enter its name and expression using
-   the dataset and column names shown in the builder.
-7. If the view uses several tables, review their matching keys with
-   **Add relationship**.
-8. Click **Create draft**, review the summary, then click **Create draft** again.
+2. On **Tables**, enter a **Name**, choose the **Database** and select the
+   tables the view reads. Only tables your active role can read are listed,
+   each with its row count and key. Click **Next**.
+3. On **Relationships**, keep the joins LakeSpace found where one table holds
+   another table's key. Clear any that are wrong, then click **Next**.
+4. On **Metrics**, keep the suggested metrics (a count for each table with a
+   key and a sum for each number column) and the suggested dimensions (text
+   and date columns). Click **Next**.
+5. On **Review**, check the summary and click **Create draft**. The view
+   opens as a draft.
+
+Masked columns stay masked for every role that queries the view.
+
+To set every field, expression and key by hand, open the builder from
+**Build one field by field** on an empty list, or go to the builder page
+directly. Its **Import a definition (advanced)** section saves an existing
+Ossie YAML or JSON definition as a draft.
 
 ## Check and publish
 
@@ -76,6 +90,12 @@ defined as a breakdown before it can be used to group the result.
 **Edit** in the page header, or **Use as draft** in **Versions**, loads a
 saved version into **Edit definition directly (advanced)** on **Definition**. Changes create a new
 version instead of rewriting published history.
+
+Each row in **Versions** shows who saved the version, when, and what changed
+since the one before. When a version drops or redefines a metric, the summary
+adds how many dashboards use those metrics, such as **6 dashboards affected**,
+so you can check them before publishing. The count includes dashboards you
+cannot open; it names none of them.
 
 **BI datasets** shows the datasets associated with the published view. Review
 these before building [charts](/docs/dataviz/native-dashboards) from its measures.

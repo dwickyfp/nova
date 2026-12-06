@@ -7,11 +7,22 @@
  * the transformation would plot different numbers than the stored chart.
  */
 type Records = Record<string, unknown>[];
-type Channel = { field: string; type?: unknown; sort?: unknown };
+type Channel = { field: string; type?: unknown; sort?: unknown; format?: unknown; axis?: unknown };
 
 export type ChartKind = "bar" | "line" | "area" | "pie" | "donut" | "scatter";
 export type SpecChart =
-  | { kind: "chart"; title: string; rows: Records; x: string; series: string[]; type: ChartKind }
+  | {
+      kind: "chart";
+      title: string;
+      rows: Records;
+      x: string;
+      series: string[];
+      type: ChartKind;
+      /** Bars run along x: categories on y, the measure on x. */
+      horizontal?: boolean;
+      /** The measure's Vega format string (`+.1%`), when the spec gives one. */
+      format?: string;
+    }
   | { kind: "table"; title: string; rows: Records; columns: string[] };
 
 const MARKS: Record<string, ChartKind> = {
@@ -111,7 +122,16 @@ function plan(spec: Record<string, unknown>, records: Records, title: string): S
           const rows = String(category.sort ?? "").startsWith("-")
             ? [...records].sort((a, b) => Number(b[measure.field] ?? 0) - Number(a[measure.field] ?? 0))
             : records;
-          return chart(rows, category.field, [measure.field], kind);
+          const format = typeof measure.format === "string"
+            ? measure.format
+            : typeof (measure.axis as { format?: unknown } | undefined)?.format === "string"
+              ? (measure.axis as { format: string }).format
+              : undefined;
+          return {
+            ...chart(rows, category.field, [measure.field], kind),
+            ...(measure === first ? { horizontal: true } : {}),
+            ...(format ? { format } : {}),
+          } as SpecChart;
         }
       }
     }

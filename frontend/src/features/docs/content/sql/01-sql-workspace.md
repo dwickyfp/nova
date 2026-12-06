@@ -45,6 +45,10 @@ A few words used on this page:
    this browser.
 
 The toolbar says when the file was last saved, for example **Saved 2 min ago**.
+In a shared workspace, when someone else saved last, it names them instead,
+for example **Saved by Sara M. · 14:32**. The path at the top of the page
+names the workspace you opened the file from, for example
+**Workspaces › Sales analytics › orders_by_region.sql**.
 In **Database explorer**, a Snowflake catalog has a cloud icon and other
 catalogs a database icon.
 
@@ -72,6 +76,20 @@ the screen, beside **Search** and **Astro**, opens your files in a drawer. Tap a
 closes. Swipe left or tap outside it to close it without opening a file.
 **Run** and **Run all** are in the toolbar, with your role and database
 beside them.
+
+On a phone, a SQL file opens to read and run. The header shows the file's
+folder, your role and its database. Long lines wrap, so you never scroll
+sideways. **Run** and **Run all** stay at the bottom of the screen, and
+**More** (**⋯**) has **Edit SQL**, **Ask Astro about this file** and
+**Download results**. Under **Results**, **Cards** shows one row at a time
+(use the arrows beside **Row 1 of 6**) and **Table** shows every row. Tap the
+pencil to change the SQL in the editor; the back arrow opens your files.
+
+Touch and hold a line to select it, and drag to select more lines. The menu
+that opens does what right-click does on a computer: **Ask Astro** attaches
+the lines to a chat, **Run selection** runs only those lines, and **Copy**,
+**Comment out** and **Format selection** work on them. A file you can only
+view can't be commented out or formatted.
 
 ### Two files side by side
 
@@ -187,7 +205,7 @@ Below the editor are the results panel and the **Query history** panel.
 
 | Where | What it shows |
 | --- | --- |
-| **Results** | The rows returned, with the row count and time. A small bar after the time shows how the time split between preparing the query (**Compile**) and running it (**Execute**); point at it to see the numbers. **Table** and **Chart** switch between the rows and a chart. The chart's settings sit on its left: **Chart type** (column, bar, line, area, scatter or pie), **X axis** (dates show their step, such as **Week**), **Y axis** with how to combine values (**Sum**, **Average**, **Count**, **Min**, **Max**, **Median** or **None**) and **Add series**, **Group by** (it says how many values are shown, such as **2 of 6 values**), **Sort**, **Stack bars** and **Value labels**. The chart uses the rows the filters keep, and the row count follows them. In Chart view the toolbar adds **Download chart as image** and **Maximize results**. Each column header shows the column's type and, under it, the range of its values; decimal columns keep their decimal places. Click a header to sort, or open its **...** menu for **Sort ascending**, **Sort descending**, **Filter values...**, **Chart this column**, **Format** (number columns: **Number**, **Percent**, or money in a currency such as **US dollar ($)**), **Copy column**, **Copy name**, and **Hide column**. A format shows in the table and on the chart's axis, labels and tooltip, for example **$400k**. Formats are kept per SQL file in this browser. The search icon finds rows that contain some text, and the columns icon shows or hides columns. Filters appear as chips above the table; a date filter that keeps one whole quarter reads like **ORDER_WEEK Q3 2026**. Click **x** on a chip to remove it. Search, filters and hidden columns only narrow the rows already returned; they do not run the query again. Right-click a cell to copy it. **Download results** saves the rows as an Excel file. |
+| **Results** | The rows returned, with the row count and time. A small bar after the time shows how the time split between preparing the query (**Compile**) and running it (**Execute**); point at it to see the numbers. **Table** and **Chart** switch between the rows and a chart. The chart's settings sit on its left: **Chart type** (column, bar, line, area, scatter or pie), **X axis** (dates show their step, such as **Week**), **Y axis** with how to combine values (**Sum**, **Average**, **Count**, **Min**, **Max**, **Median** or **None**) and **Add series** (the next number column, or the same column combined another way, such as **Average** next to **Sum**; with **Group by**, each group gets one series per measure), **Group by** (it says how many values are shown, such as **2 of 6 values**), **Sort**, **Stack bars** and **Value labels**. The chart uses the rows the filters keep, and the row count follows them. In Chart view the toolbar adds **Download chart as image** and **Maximize results**. Each column header shows the column's type and, under it, the range of its values; decimal columns keep their decimal places. Click a header to sort, or open its **...** menu for **Sort ascending**, **Sort descending**, **Filter values...**, **Chart this column**, **Format** (number columns: **Number**, **Percent**, or money in a currency such as **US dollar ($)**), **Copy column**, **Copy name**, and **Hide column**. A format shows in the table and on the chart's axis, labels and tooltip, for example **$400k**. Formats are kept per SQL file in this browser. The search icon finds rows that contain some text, and the columns icon shows or hides columns. Filters appear as chips above the table; a date filter that keeps one whole quarter reads like **ORDER_WEEK Q3 2026**. Click **x** on a chip to remove it. Search, filters and hidden columns only narrow the rows already returned; they do not run the query again. Right-click a cell to copy it. **Download results** saves the rows as an Excel file. |
 | **Query details** | The last run: its query ID, status, the role it ran as, the database, when it started and the rows returned. **Where the time went** splits the time into **Compile**, **Execute** and **Read rows**, and shows **Queue** (the wait for a place in the workload pool) when the engine reports it. When the engine reports them, the run's **Rows scanned**, **Data read** and **Peak memory** appear under it; otherwise you see the rows, columns, total time and statement type. **Open query profile** lists what the engine recorded for the run: its state, pool, start and end, rows scanned, estimated rows, data read and peak memory. Runs the engine kept no record of show **No profile for this run**. **Copy query ID** copies the ID; **Ask Astro why** asks the assistant about the run. |
 | **Query history** | Queries you ran, newest first. Click **Close query history** (the **x** in its header) to give the results the room; **Show query history** in the **File menu** brings it back. On a narrow window the history stays open. **This file** shows this file's queries; **All files** shows the queries you ran from any of your SQL files. A dot shows whether each one succeeded. Click a query to load it into the editor; **Copy SQL** copies it and **Re-run query** runs it again. |
 
@@ -210,7 +228,47 @@ message. Under the message you see the query ID, the role it ran as and the
 error code.
 **Ask Astro about this query** in the editor toolbar sends the selected SQL, or
 the whole file, to the assistant. Right-click in the editor and choose
-**Ask Astro** to do the same from the editor.
+**Ask Astro** to do the same from the editor. The same menu has
+**Run selection** (**Option+Enter**), **Change all occurrences**,
+**Format selection**, **Format SQL**, **Toggle comment**, **Cut**, **Copy**,
+**Paste** and **Command palette**.
+
+The selection appears as a chip in Astro's message box, for example
+**orders_by_region.sql lines 2–8 · sales_db**. Point at the chip to see the SQL
+it sends, the role and the schema. **Show in editor** selects those lines in
+the file again. Nothing runs until Astro asks, as described below.
+
+### Ask Astro in the panel
+
+A new chat greets you, says which role Astro answers as and shows the file it
+is looking at, for example **sales_db · 12 lines · saved 2 min ago**. Under
+**Try asking** are questions for the file; once you start typing or attach
+something, the welcome keeps only the greeting and the file.
+
+- Type **@** or choose **Add context** to mention a file from your workspace, a
+  table from the current schema or a Semantic View your role can read.
+- **Attach files** adds text, CSV, Excel, PDF or image files. Each file uploads
+  as soon as you pick it, and its chip shows how far it got, for example
+  **Uploading 62%**, then the file's size. You can send while a file is still
+  uploading; the message goes once the upload finishes. If an upload fails, the
+  chip says **Upload failed**; remove the file to send without it.
+- While Astro works, **Thinking** shows its reasoning as it comes. When the
+  answer starts it folds to **Thought for 12 s**; click it to read the
+  reasoning again.
+- Each step Astro takes is a card, such as **Check the SQL** or **Run query**,
+  with the table it reads, the role it runs as and how long it took. Open a card
+  to see the SQL and its result. Several finished queries in a row fold into one
+  card, for example **Ran 3 queries**. A running query has a stop button.
+- A step that waits for the one running shows **Queued** until its turn. When a
+  step fails and Astro tries again, the failed card says so, for example
+  **Astro retried with a date filter on returned_at.**
+- A new chat takes its name from your first question at once. While Astro
+  answers, the name changes to a short summary, for example **Revenue vs
+  finance report, Q3**. If the summary can't be made, the question stays as the
+  name.
+- SQL in an answer has **Copy** and **Run**. A run shows the first two rows;
+  a failed run shows the engine's message and **Fix with Astro**. A statement
+  that changes data asks in **Confirm SQL execution** first.
 
 ### Review Astro's changes
 
@@ -238,14 +296,34 @@ and **Reject all** in the editor.
 
 ### When Astro asks for approval
 
-Astro runs read-only queries without asking. It reads only what your active
-role may read. Statements that would change data are never run from a Astro
-question.
+Astro asks before it runs anything. A query card shows **Awaiting approval**
+with the SQL, the role and the schema it would run in, for example
+**Read-only. Runs as ANALYST on default_catalog.sales_db.** **Allow** runs that
+one query and **Deny** skips it. Astro reads only what your active role may
+read.
 
-An action that changes something, such as switching your role or changing a
-file, shows an approval card first. **Allow** takes that one action and
-**Deny** skips it. Each approval covers one action: the next action asks
-again, and an approval does not carry over to a new login.
+The shield beside the model picker sets this for the chat:
+
+- **Need approval** (the default for every new chat): read-only queries ask
+  before running.
+- **Always allow read-only**: read-only queries run without asking in this
+  chat. Writes still ask. You can also tick **Always allow read-only queries in
+  this conversation** on an approval card.
+
+On a phone, tap the Astro icon in the chat header to close the panel. **Chat history** and **New chat** are at the other end of the header.
+
+An approval on a phone opens as a sheet from the bottom with **Allow once**,
+**Allow for this chat** and **Deny**, for example **Allow Astro to read
+finance_db?** **Allow for this chat** lets Astro read that database again in
+this chat, as the same role, without asking. A query that reads another
+database, or runs after you switch role, asks again. The option shows only for
+read-only queries.
+
+The choice belongs to that chat only; a new chat starts at **Need approval**.
+Statements that change data, switch your role or change a file always ask,
+and a statement Astro cannot classify as read-only is treated as a change. If
+your administrator requires approval for a tool, that rule wins over the chat's
+setting.
 
 Agents in LakeStudio work differently: they act without asking. See
 [Ask a question](/docs/studio/ask-questions#what-the-agent-does-on-its-own).
@@ -289,7 +367,9 @@ reports what actually happened.
   deleted, and sharing changes, for example **changed access for**
   **FINANCE: Can edit → Can view**. Roles shared together appear on one row,
   for example **shared the workspace with SALES_READ, FINANCE**; point at it to
-  see each role's access. People are shown by their preferred name;
+  see each role's access. **Filter history** (the filter icon in the panel
+  header) lets you show or hide **Edits**, **Files created, renamed or moved** and
+  **Sharing and access**. People are shown by their preferred name;
   only members of the workspace see these names and events.
   Changes saved before this was recorded show only the version number. The same menu has **Format SQL**, **Toggle comment**,
   **Find and replace**, **Copy link**, **Download .sql**, **Move to...** and

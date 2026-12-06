@@ -8,7 +8,6 @@
  * the area's left + 24 and 10 below it; the menu is 252 wide.
  */
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { DynamicIcon, type IconName } from "lucide-react/dynamic";
 import {
   ArrowUp,
   AtSign,
@@ -17,6 +16,7 @@ import {
   Lightbulb,
   Palette,
   Pencil,
+  Search,
   Sparkle,
   SquareDashedMousePointer,
   X,
@@ -26,6 +26,9 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { ArtifactRegion, ContextMenuAction, ViewportRect } from "./editor-contract";
 import { AreaChip } from "./kit";
+import { menuIcon } from "./menu-icons";
+import { useMentionItems } from "../composer-menus";
+import { PhoneSheet } from "../phone-sheet";
 
 export const QUICK_ACTIONS: { label: string; icon: LucideIcon; prompt: string }[] = [
   { label: "Rewrite", icon: Pencil, prompt: "Rewrite this area." },
@@ -135,13 +138,17 @@ export function RegionPopover({
         id="region-prompt"
         ref={input}
         value={prompt}
-        onChange={(event) => setPrompt(event.target.value)}
+        onChange={(event) => {
+          const next = event.target.value;
+          // Open the menu once the "@" is in the prompt, so its search field starts empty.
+          if (next.length > prompt.length && next.endsWith("@")) setMentions(true);
+          setPrompt(next);
+        }}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
             send(prompt);
           }
-          if (event.key === "@") setMentions(true);
         }}
         placeholder="Ask Astro to change this area…"
         className="h-14 resize-none bg-transparent px-3 pt-2 pb-1.5 type-body text-foreground outline-none placeholder:text-disabled"
@@ -171,7 +178,7 @@ export function RegionPopover({
           <AtSign aria-hidden="true" />
         </Button>
         <span className="min-w-0 flex-1 truncate type-caption text-muted-foreground">
-          Mention Astro, an agent or a semantic view
+          Mention Astro, a semantic view or a file
         </span>
         <button
           type="button"
@@ -197,29 +204,139 @@ export function RegionPopover({
 }
 
 /**
- * The @ menu inside the popover. RULES §10b: mentions list Astro, agents,
- * semantic views and files, never tables. The lists come from the chat's
- * mention source; here only Astro is always present.
+ * M20: on a phone, "Ask Astro about this area" is a bottom sheet: the area
+ * chip (X clears it), 36 px quick actions, a 16 px prompt box with @ and a
+ * 40 px round Send, and the promise that Astro changes only the marked area.
+ */
+export function PhoneRegionSheet({
+  region,
+  onClose,
+  onSend,
+}: {
+  region: ArtifactRegion;
+  onClose: () => void;
+  onSend: (ask: AskAstro) => void;
+}) {
+  const [prompt, setPrompt] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
+  const send = (text: string) => {
+    const value = text.trim();
+    if (value) onSend({ region, prompt: value });
+  };
+  return (
+    <PhoneSheet
+      open
+      onOpenChange={(open) => (open ? undefined : onClose())}
+      title="Ask Astro about this area"
+      description="Astro changes only the marked area."
+      initialFocus={input}
+      className="min-h-[386px]"
+    >
+      <div className="flex flex-col gap-3 pt-1">
+        <span className="inline-flex h-7 w-fit max-w-full items-center gap-1.5 rounded-md bg-lake-subtle ps-2 pe-0.5 type-caption-medium text-lake-strong">
+          <SquareDashedMousePointer aria-hidden="true" className="size-3.5 shrink-0 text-lake" />
+          <span className="truncate">{regionLabel(region)}</span>
+          <button type="button" aria-label="Remove the area" onClick={onClose}
+            className="inline-flex size-6 items-center justify-center rounded-[5px] outline-none hover:bg-lake/10 focus-visible:ring-2 focus-visible:ring-ring">
+            <X aria-hidden="true" className="size-3.5" />
+          </button>
+        </span>
+        <div className="flex flex-wrap gap-1.5">
+          {QUICK_ACTIONS.map(({ label, prompt: quick }) => (
+            <button key={label} type="button" onClick={() => send(quick)}
+              className="inline-flex h-9 items-center rounded-full border border-border px-3 text-[13px] leading-[18px] text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-col rounded-xl border-[1.5px] border-lake bg-surface">
+          <label className="sr-only" htmlFor="phone-region-prompt">Ask Astro to change this area</label>
+          <textarea
+            id="phone-region-prompt"
+            ref={input}
+            rows={2}
+            value={prompt}
+            onChange={(event) => setPrompt(event.target.value)}
+            placeholder="Ask Astro to change this area…"
+            className="resize-none bg-transparent px-3 pt-2.5 text-[16px] leading-[22px] text-foreground outline-none placeholder:text-disabled"
+          />
+          <div className="flex items-center gap-1 ps-1.5 pe-1.5 pb-1.5">
+            <button type="button" aria-label="Mention Astro"
+              onClick={() => { setPrompt((text) => `${text}${text && !text.endsWith(" ") ? " " : ""}@Astro `); input.current?.focus(); }}
+              className="inline-flex size-11 items-center justify-center rounded-[10px] text-ink-secondary outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-5">
+              <AtSign aria-hidden="true" />
+            </button>
+            <span className="flex-1" />
+            <button type="button" aria-label="Send" disabled={!prompt.trim()} onClick={() => send(prompt)}
+              className="inline-flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:bg-emphasis [&_svg]:size-5">
+              <ArrowUp aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <p className="type-caption text-muted-foreground">Astro changes only the marked area. You review the change before it is kept.</p>
+      </div>
+    </PhoneSheet>
+  );
+}
+
+/**
+ * The @ menu inside the popover (AR9d). RULES §10b: mentions list Astro,
+ * semantic views and their metrics, and files, never tables. The lists are
+ * the chat composer's own mention source (`useMentionItems`), filtered by the
+ * Mention field. Studio runs one selected agent, so other agents are not
+ * offered here.
  */
 function MentionMenu({ onPick }: { onPick: (label: string) => void }) {
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLowerCase();
+  const items = useMentionItems(term, null);
+  const astro = !term || "astro".includes(term);
+  const sections = [...new Set(items.map((item) => item.section))];
+  const row = "flex h-7 w-full items-center gap-2 rounded-md px-2 type-body text-foreground outline-none hover:bg-muted focus-visible:bg-muted";
   return (
     <div
       role="menu"
       aria-label="Mention"
-      className="absolute top-full left-[112px] z-40 mt-1 w-[264px] rounded-[10px] border border-border bg-popover p-1 shadow-(--shadow-popover)"
+      className="absolute top-full left-[112px] z-40 mt-1 flex max-h-[320px] w-[264px] flex-col rounded-[10px] border border-border bg-popover p-1 shadow-(--shadow-popover)"
     >
-      <div className="px-2 pt-1 pb-0.5 type-caption text-muted-foreground">Assistant</div>
-      <button
-        type="button"
-        role="menuitem"
-        onClick={() => onPick("Astro")}
-        className="flex h-7 w-full items-center gap-2 rounded-md px-2 type-body text-foreground outline-none hover:bg-muted focus-visible:bg-muted"
-      >
-        <Sparkle aria-hidden="true" className="size-3.5 text-lake" />
-        <span className="flex-1 text-start">Astro</span>
-        <span className="type-caption text-muted-foreground">Default</span>
-      </button>
-      <div className="mt-1 flex items-center gap-1.5 border-t border-border px-2 pt-1.5 pb-1 type-caption text-muted-foreground">
+      <label className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-2">
+        <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        <input
+          autoFocus
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); if (astro && !items.length) onPick("Astro"); else if (items[0]) onPick(items[0].label); } }}
+          placeholder="Mention"
+          aria-label="Search mentions"
+          className="min-w-0 flex-1 bg-transparent type-body text-foreground outline-none placeholder:text-muted-foreground"
+        />
+      </label>
+      <div className="min-h-0 overflow-y-auto pt-1">
+        {astro ? (
+          <>
+            <div className="px-2 pt-1 pb-0.5 type-caption text-muted-foreground">Assistant</div>
+            <button type="button" role="menuitem" onClick={() => onPick("Astro")} className={row}>
+              <Sparkle aria-hidden="true" className="size-3.5 text-lake" />
+              <span className="flex-1 text-start">Astro</span>
+              <span className="type-caption text-muted-foreground">Default</span>
+            </button>
+          </>
+        ) : null}
+        {sections.map((section) => (
+          <div key={section}>
+            <div className="px-2 pt-1.5 pb-0.5 type-caption text-muted-foreground">{section}</div>
+            {items.filter((item) => item.section === section).map((item) => (
+              <button key={item.id} type="button" role="menuitem" onClick={() => onPick(item.label)} className={row}>
+                {item.icon}
+                <span className="min-w-0 flex-1 truncate text-start">{item.label}</span>
+                {item.meta ? <span className="shrink-0 type-caption text-muted-foreground">{item.meta}</span> : null}
+              </button>
+            ))}
+          </div>
+        ))}
+        {!astro && !items.length ? <p className="px-2 py-1.5 type-caption text-muted-foreground">Nothing matches “{query.trim()}”.</p> : null}
+      </div>
+      <div className="mt-1 flex shrink-0 items-center gap-1.5 border-t border-border px-2 pt-1.5 pb-1 type-caption text-muted-foreground">
         <Info aria-hidden="true" className="size-3" />
         Tables are not listed. Mention a semantic view.
       </div>
@@ -281,13 +398,7 @@ export function RegionContextMenu({
             className={cn(itemClass, item.danger ? "text-status-danger" : "text-foreground")}
           >
             <span className="flex size-3.5 shrink-0 items-center justify-center">
-              {item.icon ? (
-                <DynamicIcon
-                  name={item.icon as IconName}
-                  aria-hidden="true"
-                  className={cn("size-3.5", item.danger ? "text-status-danger" : "text-ink-secondary")}
-                />
-              ) : null}
+              <MenuIcon name={item.icon} danger={item.danger} />
             </span>
             <span className="flex-1 text-start">{item.label}</span>
             {item.shortcut ? <span className="type-caption text-muted-foreground">{item.shortcut}</span> : null}
@@ -298,3 +409,10 @@ export function RegionContextMenu({
   );
 }
 
+
+function MenuIcon({ name, danger }: { name?: string; danger?: boolean }) {
+  const Icon = menuIcon(name);
+  return Icon ? (
+    <Icon aria-hidden="true" className={cn("size-3.5", danger ? "text-status-danger" : "text-ink-secondary")} />
+  ) : null;
+}

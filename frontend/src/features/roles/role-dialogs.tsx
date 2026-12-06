@@ -12,6 +12,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { RadioGroup } from '@/components/ui/radio-group'
 import {
   Select,
@@ -28,7 +30,6 @@ import {
 } from '@/features/monitoring/components/lake-overlays'
 import { api } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
-import { PROTECTED_ROLE } from './role-constants'
 
 
 export type RolePrivilegeRow = {
@@ -39,7 +40,6 @@ export type RolePrivilegeRow = {
   PRIVILEGE_TYPE?: string | null
 }
 
-type RoleDetailLike = { name: string; privileges: RolePrivilegeRow[] }
 
 /** Table privileges the role API grants through Ranger. */
 const TABLE_PRIVILEGES = [
@@ -51,16 +51,12 @@ const TABLE_PRIVILEGES = [
   'DROP',
 ] as const
 
-function grantBody(privilege: RolePrivilegeRow) {
-  return {
-    privilege: privilege.PRIVILEGE_TYPE,
-    scope: 'TABLE',
-    selector_mode: 'specific',
-    catalog: privilege.OBJECT_CATALOG || null,
-    database: privilege.OBJECT_DATABASE || null,
-    object_name: privilege.OBJECT_NAME || null,
-  }
+const grantPrivileges = {
+  Table: TABLE_PRIVILEGES, Database: ['CREATE TABLE', 'CREATE VIEW', 'CREATE FUNCTION', 'CREATE MATERIALIZED VIEW', 'ALTER', 'DROP'],
+  Catalog: ['USAGE', 'CREATE DATABASE'],
 }
+type GrantObject = keyof typeof grantPrivileges
+const unavailableObjects = { Stage: 'Stage access applies to the entire schema.', 'Semantic view': 'Access is checked on the underlying source relations.' }
 
 function roleUrl(name: string, part = '') {
   return `/users/roles/${encodeURIComponent(name)}${part}`
@@ -70,36 +66,30 @@ function roleUrl(name: string, part = '') {
 // 42a Create role
 // ---------------------------------------------------------------------------
 
-type StartFrom = 'empty' | 'copy'
-
 /** Option card with a radio (frame 42a "Start from"). */
 export function CreateRoleDialog({
+  roles,
   open,
   onOpenChange,
-  roles,
-  privilegeCounts,
   onCreated,
 }: {
+  roles: string[]
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** Existing role names; ACCOUNTADMIN is left out of the source pickers. */
-  roles: string[]
-  /** Privilege count per role, when known, for the copy picker. */
-  privilegeCounts: Map<string, number>
   onCreated: (name: string) => void | Promise<void>
 }) {
   const [name, setName] = useState('')
-  const [startFrom, setStartFrom] = useState<StartFrom>('empty')
-  const [source, setSource] = useState('')
+  const [description, setDescription] = useState('')
+  const [createError, setCreateError] = useState('')
+  const [startFrom, setStartFrom] = useState('empty')
+  const [nestedRole, setNestedRole] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const sources = roles.filter(
-    (role) => role.toUpperCase() !== PROTECTED_ROLE && role !== 'root'
-  )
-
   function reset() {
     setName('')
     setStartFrom('empty')
-    setSource('')
+    setNestedRole('')
+    setDescription('')
+    setCreateError('')
   }
 
   async function handleCreate() {
@@ -108,66 +98,34 @@ export function CreateRoleDialog({
       toast.error('Role name is required')
       return
     }
-    if (startFrom !== 'empty' && !source) {
-      toast.error('Pick the role to start from')
-      return
-    }
+    if (startFrom === 'nested' && !nestedRole) return
     setSubmitting(true)
-    let created = false
+    setCreateError('')
     try {
-      await api.post('/users/roles', { role_name: roleName })
-      created = true
-      if (startFrom === 'copy') {
-        const detail = await api.get<RoleDetailLike>(roleUrl(source))
-        const copyable = (detail.privileges ?? []).filter(
-          (item) =>
-            item.PRIVILEGE_TYPE && item.OBJECT_DATABASE && item.OBJECT_NAME
-        )
-        for (const privilege of copyable) {
-          await api.post(roleUrl(roleName, '/privileges'), grantBody(privilege))
+      await api.post('/users/roles', {
+        role_name: roleName, description,
+      })
+      if (startFrom === 'nested') {
+        try {
+          await api.post(roleUrl(roleName, '/members'), {member_type: 'role', member_name: nestedRole})
+          toast.success(`Role ${roleName} created with ${nestedRole} nested`)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Check role membership for details.'
+          toast.error(`Role ${roleName} was created. Nesting was not confirmed. ${message}`)
         }
+      } else {
+        toast.success(`Role ${roleName} created`)
       }
-      toast.success(`Role ${roleName} created`)
       reset()
       onOpenChange(false)
       await onCreated(roleName)
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to create role'
-      toast.error(
-        created ? `Role ${roleName} was created. ${message}` : message
-      )
-      if (created) {
-        reset()
-        onOpenChange(false)
-        await onCreated(roleName)
-      }
+      const message = error instanceof Error ? error.message : 'Could not create role'
+      setCreateError(message)
     } finally {
       setSubmitting(false)
     }
   }
-
-  const sourcePicker = (
-    <div className='ps-9'>
-      <Select value={source} onValueChange={setSource}>
-        <SelectTrigger className='w-full' aria-label='Source role'>
-          <SelectValue placeholder='Pick a role' />
-        </SelectTrigger>
-        <SelectContent>
-          {sources.map((role) => {
-            const count = privilegeCounts.get(role)
-            return (
-              <SelectItem key={role} value={role}>
-                {count === undefined
-                  ? role
-                  : `${role} · ${count} ${count === 1 ? 'privilege' : 'privileges'}`}
-              </SelectItem>
-            )
-          })}
-        </SelectContent>
-      </Select>
-    </div>
-  )
 
   return (
     <Dialog
@@ -198,11 +156,15 @@ export function CreateRoleDialog({
           </p>
         </div>
         <div className='flex flex-col gap-1.5'>
+          <Label htmlFor='role-description'>Description</Label>
+          <Input id='role-description' value={description} onChange={event => setDescription(event.target.value)} maxLength={1024} />
+        </div>
+        <div className='flex flex-col gap-1.5'>
           <Label id='role-start-from'>Start from</Label>
           <RadioGroup
             aria-labelledby='role-start-from'
             value={startFrom}
-            onValueChange={(value) => setStartFrom(value as StartFrom)}
+            onValueChange={setStartFrom}
             className='gap-1.5'
           >
             <OptionCard
@@ -213,11 +175,23 @@ export function CreateRoleDialog({
             />
             <OptionCard
               value='copy'
-              selected={startFrom === 'copy'}
+              selected={false}
+              disabled
               title='Copy privileges from a role'
-              description='Takes a snapshot. Later changes to that role do not carry over.'
+              description='Copying is unavailable until the W5 policy cutover. Ranger cannot verify that source privileges stayed unchanged during a copy.'
+            />
+            <OptionCard
+              value='nested'
+              selected={startFrom === 'nested'}
+              title='Inherit from a role'
+              description='Nest a role. While Ranger serves access, each role needs its own data privileges.'
             >
-              {startFrom === 'copy' ? sourcePicker : null}
+              {startFrom === 'nested' && <Select value={nestedRole} onValueChange={setNestedRole}>
+                <SelectTrigger aria-label='Role to nest'><SelectValue placeholder='Pick a role' /></SelectTrigger>
+                <SelectContent>{roles.filter(role => role.toUpperCase() !== 'ACCOUNTADMIN').map(role =>
+                  <SelectItem key={role} value={role}>{role}</SelectItem>
+                )}</SelectContent>
+              </Select>}
             </OptionCard>
           </RadioGroup>
         </div>
@@ -225,6 +199,7 @@ export function CreateRoleDialog({
           <Lock aria-hidden='true' className='size-[13px]' />
           ACCOUNTADMIN cannot be copied.
         </p>
+        {createError && <p role="alert" className="type-body text-status-danger">{createError}</p>}
         <DialogFooter>
           <Button
             variant='ghost'
@@ -233,7 +208,7 @@ export function CreateRoleDialog({
           >
             Cancel
           </Button>
-          <Button onClick={() => void handleCreate()} disabled={submitting}>
+          <Button onClick={() => void handleCreate()} disabled={submitting || (startFrom === 'nested' && !nestedRole)}>
             {submitting ? 'Creating...' : 'Create role'}
           </Button>
         </DialogFooter>
@@ -257,11 +232,19 @@ export function AddPrivilegeDialog({
   onOpenChange: (open: boolean) => void
   onDone: () => void | Promise<void>
 }) {
+  const [objectType, setObjectType] = useState<GrantObject>('Table')
+  const [catalog, setCatalog] = useState('default_catalog')
+  const choices: readonly string[] = grantPrivileges[objectType]
   const [database, setDatabase] = useState('')
   const [table, setTable] = useState('')
   const [privileges, setPrivileges] = useState<string[]>(['SELECT'])
   const [submitting, setSubmitting] = useState(false)
 
+  const catalogs = useQuery({
+    queryKey: ['roles', 'catalogs'],
+    queryFn: () => api.get<{ catalogs: { name: string }[] }>('/explorer/catalogs'),
+    enabled: open && objectType === 'Catalog',
+  })
   const databases = useQuery({
     queryKey: ['roles', 'databases'],
     queryFn: () => api.get<{ databases: string[] }>('/users/databases'),
@@ -279,35 +262,37 @@ export function AddPrivilegeDialog({
     typeof entry === 'string' ? entry : entry.name
   )
 
-  const statement =
-    database && table && privileges.length
-      ? `GRANT ${TABLE_PRIVILEGES.filter((p) => privileges.includes(p)).join(', ')} ON TABLE ${database}.${table} TO ROLE ${role};`
-      : ''
+  const target = objectType === 'Catalog' ? catalog : objectType === 'Database' ? database
+    : database && table ? `${database}.${table}` : ''
+  const statement = target && privileges.length
+    ? `GRANT ${choices.filter((p) => privileges.includes(p)).join(', ')} ON ${objectType.toUpperCase()} ${target} TO ROLE ${role};` : ''
 
   function reset() {
+    setObjectType('Table')
+    setCatalog('default_catalog')
     setDatabase('')
     setTable('')
     setPrivileges(['SELECT'])
   }
 
   async function handleAdd() {
-    if (!database || !table || privileges.length === 0) {
-      toast.error('Pick a table and at least one privilege')
+    if (!target || privileges.length === 0) {
+      toast.error('Pick an object and at least one privilege')
       return
     }
     setSubmitting(true)
     const granted: string[] = []
     try {
-      for (const privilege of TABLE_PRIVILEGES.filter((p) =>
+      for (const privilege of choices.filter((p) =>
         privileges.includes(p)
       )) {
         await api.post(roleUrl(role, '/privileges'), {
           privilege,
-          scope: 'TABLE',
+          scope: objectType.toUpperCase(),
           selector_mode: 'specific',
-          catalog: 'default_catalog',
-          database,
-          object_name: table,
+          catalog: objectType === 'Catalog' ? catalog : 'default_catalog',
+          database: objectType === 'Catalog' ? null : database,
+          object_name: objectType === 'Table' ? table : null,
         })
         granted.push(privilege)
       }
@@ -340,6 +325,33 @@ export function AddPrivilegeDialog({
           title={`Add privilege to ${role}`}
           description='Lets members use an object. Data Access rules still filter and mask what they see.'
         />
+        <fieldset className='space-y-1.5'>
+          <legend className='type-caption text-muted-foreground'>Object type</legend>
+          <div className='inline-flex flex-wrap items-center rounded-md border bg-subtle p-0.5'>
+            {(['Table', 'Database', 'Stage', 'Catalog', 'Semantic view'] as const).map((type) => {
+              if (type === 'Stage' || type === 'Semantic view') {
+                return <Tooltip key={type}>
+                  <TooltipTrigger asChild>
+                    <span tabIndex={0} aria-label={`${type} unavailable. ${unavailableObjects[type]}`}>
+                      <button type='button' disabled className='px-2.5 py-1 type-caption text-muted-foreground'>{type}</button>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>{unavailableObjects[type]}</TooltipContent>
+                </Tooltip>
+              }
+              return <button type='button' key={type} aria-pressed={objectType === type}
+                className={cn('rounded px-2.5 py-1 type-caption', objectType === type && 'bg-surface text-foreground shadow-sm')}
+                onClick={() => { setObjectType(type); setPrivileges([grantPrivileges[type][0]]) }}>{type}</button>
+            })}
+          </div>
+        </fieldset>
+        {objectType === 'Catalog' ? <div className='flex flex-col gap-1.5'>
+          <Label>Catalog</Label>
+          <Select value={catalog} onValueChange={setCatalog}>
+            <SelectTrigger aria-label='Catalog'><SelectValue /></SelectTrigger>
+            <SelectContent>{catalogs.data?.catalogs.map(c => <SelectItem key={c.name} value={c.name}>{c.name}</SelectItem>)}</SelectContent>
+          </Select>
+        </div> : (
         <div className='grid gap-3 sm:grid-cols-2'>
           <div className='flex flex-col gap-1.5'>
             <Label>Database</Label>
@@ -362,7 +374,7 @@ export function AddPrivilegeDialog({
               </SelectContent>
             </Select>
           </div>
-          <div className='flex flex-col gap-1.5'>
+          {objectType === 'Table' && <div className='flex flex-col gap-1.5'>
             <Label>Table</Label>
             <Select value={table} onValueChange={setTable} disabled={!database}>
               <SelectTrigger className='w-full' aria-label='Table'>
@@ -376,8 +388,8 @@ export function AddPrivilegeDialog({
                 ))}
               </SelectContent>
             </Select>
-          </div>
-        </div>
+          </div>}
+        </div>)}
         <div className='flex flex-col gap-1.5'>
           <Label id='privilege-choices'>Privileges</Label>
           <div
@@ -385,7 +397,7 @@ export function AddPrivilegeDialog({
             aria-labelledby='privilege-choices'
             className='grid grid-cols-2 rounded-lg border border-border p-1 sm:grid-cols-3'
           >
-            {TABLE_PRIVILEGES.map((privilege) => (
+            {choices.map((privilege) => (
               <label
                 key={privilege}
                 className='flex h-[38px] cursor-pointer items-center gap-2 rounded-sm px-2'
@@ -405,6 +417,15 @@ export function AddPrivilegeDialog({
             ))}
           </div>
         </div>
+        <div className='flex items-center justify-between gap-4'>
+          <div className='space-y-0.5'>
+            <Label htmlFor='members-can-grant'>Members can grant this to others</Label>
+            <p id='members-can-grant-help' className='type-caption text-muted-foreground'>
+              Only security administrators can grant privileges today.
+            </p>
+          </div>
+          <Switch id='members-can-grant' checked={false} disabled aria-describedby='members-can-grant-help' />
+        </div>
         {statement ? (
           <div className='flex flex-col gap-0.5 rounded-md border border-border bg-subtle px-2.5 py-2'>
             <span className='type-caption text-muted-foreground'>
@@ -423,7 +444,7 @@ export function AddPrivilegeDialog({
           </Button>
           <Button
             onClick={() => void handleAdd()}
-            disabled={submitting || !database || !table || privileges.length === 0}
+            disabled={submitting || !target || privileges.length === 0}
           >
             {submitting
               ? 'Adding...'
@@ -686,7 +707,7 @@ export function NestRoleDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={`Nest a role in ${role}`}
-      description={`${role} gets every privilege the nested role has.`}
+      description={`Record a role as nested in ${role}. Ranger checks each role’s data access separately.`}
       searchLabel='Search roles'
       items={roles.map((name) => ({ value: name, label: name }))}
       emptyText='There is no other role to nest.'

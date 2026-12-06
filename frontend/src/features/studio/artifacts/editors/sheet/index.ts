@@ -1,13 +1,15 @@
 import { lazy } from "react";
 import { registerArtifactEditor } from "../../editor-registry";
+import { sheetContextMenu } from "./context-menu";
 import { emptySheet, parseRange, sheetBody } from "./model";
 
 registerArtifactEditor({
   kind: "sheet",
   label: "Sheet",
   icon: "sheet",
-  component: lazy(() => import("./sheet-editor").then((m) => ({ default: m.SheetEditor }))),
+  component: lazy(() => import("./sheet-editor").then((m) => ({ default: m.SheetArtifact }))),
   empty: emptySheet,
+  contextMenu: sheetContextMenu,
   describeRegion: (content, anchor) => {
     if (anchor.type !== "cells") return null;
     const box = parseRange(anchor.range);

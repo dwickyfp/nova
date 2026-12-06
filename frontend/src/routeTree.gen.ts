@@ -62,6 +62,7 @@ import { Route as AuthenticatedWorkspacesIndexRouteImport } from './routes/_auth
 import { Route as DocsSectionSlugRouteImport } from './routes/docs/$section/$slug'
 import { Route as AuthenticatedAgentsSemanticIndexRouteImport } from './routes/_authenticated/agents/semantic/index'
 import { Route as AuthenticatedAgentsSemanticBuilderRouteImport } from './routes/_authenticated/agents/semantic/builder'
+import { Route as AuthenticatedAgentsToolsOauthCallbackRouteImport } from './routes/_authenticated/agents/tools_.oauth.callback'
 
 const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
   id: '/_authenticated',
@@ -365,6 +366,12 @@ const AuthenticatedAgentsSemanticBuilderRoute =
     path: '/agents/semantic/builder',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedAgentsToolsOauthCallbackRoute =
+  AuthenticatedAgentsToolsOauthCallbackRouteImport.update({
+    id: '/agents/tools_/oauth/callback',
+    path: '/agents/tools/oauth/callback',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedIndexRoute
@@ -419,6 +426,7 @@ export interface FileRoutesByFullPath {
   '/workspaces/': typeof AuthenticatedWorkspacesIndexRoute
   '/agents/semantic/builder': typeof AuthenticatedAgentsSemanticBuilderRoute
   '/agents/semantic/': typeof AuthenticatedAgentsSemanticIndexRoute
+  '/agents/tools/oauth/callback': typeof AuthenticatedAgentsToolsOauthCallbackRoute
 }
 export interface FileRoutesByTo {
   '/studio': typeof StudioRoute
@@ -471,6 +479,7 @@ export interface FileRoutesByTo {
   '/workspaces': typeof AuthenticatedWorkspacesIndexRoute
   '/agents/semantic/builder': typeof AuthenticatedAgentsSemanticBuilderRoute
   '/agents/semantic': typeof AuthenticatedAgentsSemanticIndexRoute
+  '/agents/tools/oauth/callback': typeof AuthenticatedAgentsToolsOauthCallbackRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -527,6 +536,7 @@ export interface FileRoutesById {
   '/_authenticated/workspaces/': typeof AuthenticatedWorkspacesIndexRoute
   '/_authenticated/agents/semantic/builder': typeof AuthenticatedAgentsSemanticBuilderRoute
   '/_authenticated/agents/semantic/': typeof AuthenticatedAgentsSemanticIndexRoute
+  '/_authenticated/agents/tools_/oauth/callback': typeof AuthenticatedAgentsToolsOauthCallbackRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -583,6 +593,7 @@ export interface FileRouteTypes {
     | '/workspaces/'
     | '/agents/semantic/builder'
     | '/agents/semantic/'
+    | '/agents/tools/oauth/callback'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/studio'
@@ -635,6 +646,7 @@ export interface FileRouteTypes {
     | '/workspaces'
     | '/agents/semantic/builder'
     | '/agents/semantic'
+    | '/agents/tools/oauth/callback'
   id:
     | '__root__'
     | '/_authenticated'
@@ -690,6 +702,7 @@ export interface FileRouteTypes {
     | '/_authenticated/workspaces/'
     | '/_authenticated/agents/semantic/builder'
     | '/_authenticated/agents/semantic/'
+    | '/_authenticated/agents/tools_/oauth/callback'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1072,6 +1085,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAgentsSemanticBuilderRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/agents/tools_/oauth/callback': {
+      id: '/_authenticated/agents/tools_/oauth/callback'
+      path: '/agents/tools/oauth/callback'
+      fullPath: '/agents/tools/oauth/callback'
+      preLoaderRoute: typeof AuthenticatedAgentsToolsOauthCallbackRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
@@ -1146,6 +1166,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedWorkspacesIndexRoute: typeof AuthenticatedWorkspacesIndexRoute
   AuthenticatedAgentsSemanticBuilderRoute: typeof AuthenticatedAgentsSemanticBuilderRoute
   AuthenticatedAgentsSemanticIndexRoute: typeof AuthenticatedAgentsSemanticIndexRoute
+  AuthenticatedAgentsToolsOauthCallbackRoute: typeof AuthenticatedAgentsToolsOauthCallbackRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -1190,6 +1211,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAgentsSemanticBuilderRoute:
     AuthenticatedAgentsSemanticBuilderRoute,
   AuthenticatedAgentsSemanticIndexRoute: AuthenticatedAgentsSemanticIndexRoute,
+  AuthenticatedAgentsToolsOauthCallbackRoute:
+    AuthenticatedAgentsToolsOauthCallbackRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

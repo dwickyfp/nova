@@ -61,12 +61,15 @@ export function CustomToolEditorDialog({
   initial,
   onSubmit,
   submitting,
+  onDelete,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   initial?: CustomTool | null
   onSubmit: (draft: CustomToolDraft) => void
   submitting: boolean
+  /** Shown for an existing tool: deletes it. */
+  onDelete?: () => void
 }) {
   const [draft, setDraft] = useState<CustomToolDraft>(() =>
     initial
@@ -374,6 +377,11 @@ export function CustomToolEditorDialog({
         </div>
 
         <DialogFooter className='shrink-0 border-t px-6 py-4'>
+          {initial && onDelete ? (
+            <Button variant='ghost' className='me-auto text-status-danger' onClick={onDelete}>
+              Delete tool
+            </Button>
+          ) : null}
           <Button variant='ghost' onClick={() => onOpenChange(false)}>
             Cancel
           </Button>

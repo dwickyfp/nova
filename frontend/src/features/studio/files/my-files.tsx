@@ -183,7 +183,7 @@ function TapIcon({ label, children, ...props }: { label: string; children: React
 }
 
 const TOUCH_BUTTON =
-  "inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-[10px] px-4 text-sm leading-5 font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+  "inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-[10px] px-4 text-[14px] leading-5 font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
 const TOUCH_SECONDARY = cn(TOUCH_BUTTON, "border border-input bg-surface text-foreground");
 const TOUCH_PRIMARY = cn(TOUCH_BUTTON, "bg-primary text-primary-foreground");
 
@@ -204,8 +204,8 @@ function PhoneFileList({ files, onPreview, actions, onDelete, setRenaming }: { f
             onClick={() => onPreview(file.id)}
             className="flex min-w-0 flex-1 flex-col gap-px text-start outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring"
           >
-            <span className="truncate text-sm leading-5 font-medium text-foreground">{file.name}</span>
-            <span className="truncate text-xs leading-4 text-muted-foreground">
+            <span className="truncate text-[14px] leading-5 font-medium text-foreground">{file.name}</span>
+            <span className="truncate text-[12px] leading-4 text-muted-foreground">
               {file.type_label} · {fileSize(file.size_bytes)} · {chatCount(file)}
             </span>
           </button>

@@ -38,6 +38,8 @@ export type Domain = {
   status: 'ACTIVE' | 'RETIRED'
   can_review: boolean
   updated_at: string
+  icon?: DomainIcon | null
+  tone?: DomainTone | null
 }
 
 export type ConceptBody = {
@@ -52,7 +54,21 @@ export type ConceptBody = {
   time_semantics: string | null
   exclusions: string[]
   classification: Classification
+  /** The table whose rows are this concept, and its key (frames 16a, 16d). */
+  stands_for?: TableRef | null
+  /** What the card's live figure is called, such as "Orders · 30 days". */
+  headline_label?: string | null
+  icon?: ConceptIcon | null
+  /** A shorter line for the graph card; the definition stays in full. */
+  summary?: string | null
 }
+
+export type TableRef = { table: string; keys: string[] }
+
+export type DomainIcon = 'users' | 'receipt' | 'truck' | 'percent' | 'box' | 'wallet' | 'chart' | 'building' | 'globe' | 'tag'
+export type ConceptIcon = DomainIcon | 'layers' | 'sigma' | 'package' | 'calendar' | 'store'
+export type DomainTone = 'lake' | 'green' | 'amber' | 'teal' | 'violet' | 'rose' | 'slate'
+export type Cardinality = '1-1' | '1-n' | 'n-1' | 'n-n'
 
 export type Concept = ConceptBody & {
   id: string
@@ -124,6 +140,9 @@ export type RelationChange = {
   type: RelationType
   target_id: string
   justification?: string
+  verb?: string | null
+  cardinality?: Cardinality | null
+  join?: TableRef | null
 }
 
 export type RepresentationChange = {
@@ -460,6 +479,86 @@ export type EvaluationCase = {
 const id = encodeURIComponent
 
 /** A fresh idempotency key; a retried request reuses the one it was sent with. */
+export type Trust = 'certified' | 'draft' | 'drift'
+
+/** Frame 16: one concept card on the canvas. */
+export type GraphConcept = Concept & {
+  trust: Trust
+  draft_release: number | null
+  views: string[]
+  tables: string[]
+  certified_by: string | null
+  certified_role: string | null
+  certified_at: string | null
+  owner: string | null
+  checks_passed: boolean
+  steward_roles: string[]
+  has_headline: boolean
+}
+
+export type GraphRelation = {
+  id: string
+  source_id: string
+  target_id: string
+  type: RelationType
+  verb: string | null
+  cardinality: Cardinality | null
+  join: TableRef | null
+  justification: string
+  approved_by: string[]
+  draft: boolean
+}
+
+export type GraphDomain = {
+  id: string
+  name: string
+  description: string
+  icon: DomainIcon | null
+  tone: DomainTone | null
+  steward_roles: string[]
+  can_review: boolean
+}
+
+export type OntologyGraph = {
+  release: { id: string; sequence: number; published_at: string | null } | null
+  draft: { sequence: number } | null
+  domains: GraphDomain[]
+  concepts: GraphConcept[]
+  relations: GraphRelation[]
+}
+
+/** A card's live figure, queried through its Semantic View binding as the caller's role. */
+export type Headline = {
+  label: string
+  as_role: string | null
+  value: number | null
+  previous: number | null
+  series: number[]
+  unit: string | null
+  metric?: string
+  reason?: string
+}
+
+export type ConceptData = {
+  table: string | null
+  keys?: string[]
+  as_role: string | null
+  rows?: number | null
+  updated_at?: string | null
+  metrics?: { name: string; view: string }[]
+  sample?: { columns: string[]; rows: unknown[][] } | null
+  reason?: string
+}
+
+export type JoinCheck = { match_rate: number | null; rows?: number; as_role: string | null; reason?: string }
+
+export type ReleaseDraft = {
+  sequence: number
+  changes: { kind: 'added' | 'changed'; text: string }[]
+  checks: { passed: boolean; issues: string[]; unbound: string[] }
+  can_publish: boolean
+}
+
 export function operationId(): string {
   return crypto.randomUUID()
 }
@@ -534,6 +633,12 @@ export const ontologyApi = {
     api.post<Enrichment>('/ontology/enrich', body),
   proposeDerived: (body: { operation_id: string; shared_domain_id?: string | null }) =>
     api.post<DerivedPromotion>('/ontology/derived/propose', body),
+
+  graph: () => api.get<OntologyGraph>('/ontology/graph'),
+  headline: (conceptId: string) => api.get<Headline>(`/ontology/concepts/${id(conceptId)}/headline`),
+  conceptData: (conceptId: string) => api.get<ConceptData>(`/ontology/concepts/${id(conceptId)}/data`),
+  joinCheck: (relationId: string) => api.get<JoinCheck>(`/ontology/relations/${id(relationId)}/check`),
+  releaseDraft: () => api.get<ReleaseDraft>('/ontology/releases/draft'),
 
   releases: () => api.get<ReleaseSummary[]>('/ontology/releases'),
   currentRelease: () => api.get<CurrentRelease>('/ontology/releases/current'),

@@ -1,3 +1,6 @@
+import { NEW_PASSWORD_RULE, validNewPassword } from "@/lib/new-password";
+import { Switch } from "@/components/ui/switch";
+import { LOCK_CUTOVER_NOTE, useAccountLock, type LockableUser } from "./account-lock";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
@@ -11,11 +14,10 @@ import {
   Lock,
   MoreHorizontal,
   Plus,
-  RefreshCw,
   SearchX,
   Shield,
   Trash2,
-  UserMinus,
+  UserCog,
   UserPlus,
   Users as UsersIcon,
 } from "lucide-react";
@@ -92,14 +94,16 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { api } from "@/lib/api-client";
-import { cn } from "@/lib/utils";
+
 
 type DefaultRoleMode = "explicit" | "all" | "none";
 type PrivilegeScope =
   "SYSTEM" | "CATALOG" | "DATABASE" | "TABLE" | "VIEW" | "MATERIALIZED VIEW";
 type SelectorMode = "specific" | "all_databases" | "all_in_database";
 
-type AdminUser = {
+type AdminUser = LockableUser & {
+  display_name?: string;
+  is_service?: boolean;
   username: string;
   host: string;
   identity: string;
@@ -171,6 +175,9 @@ type UserDetail = {
 };
 
 type UserFormState = {
+  displayName: string;
+  requireChange: boolean;
+  news: boolean;
   username: string;
   password: string;
   confirmPassword: string;
@@ -195,8 +202,9 @@ type RolePrivilegeFormState = {
   withGrantOption: boolean;
 };
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 6;
 const DEFAULT_USER_FORM: UserFormState = {
+  displayName: "", requireChange: true, news: false,
   username: "",
   password: "",
   confirmPassword: "",
@@ -380,7 +388,7 @@ function InlineCheckboxList({
 }
 
 /** The access filter values; empty shows everyone. */
-const USER_ACCESS_FILTERS = ["", "Protected", "Standard"] as const;
+const USER_ACCESS_FILTERS = ["", "Active", "Locked", "Service"] as const;
 
 export function Users() {
   const navigate = useNavigate();
@@ -420,10 +428,8 @@ export function Users() {
   const [memberRoleName, setMemberRoleName] = useState("");
   const [objectOptions, setObjectOptions] = useState<string[]>([]);
 
-  const visibleUsersList = useMemo(
-    () => users.filter((user) => user.username.toLowerCase() !== "root"),
-    [users],
-  );
+  const visibleUsersList = users;
+  const [selectedUsers, setSelectedUsers] = useState<Set<string>>(new Set());
   const visibleRolesList = useMemo(
     () => roles.filter((role) => role.name.toLowerCase() !== "root"),
     [roles],
@@ -437,6 +443,25 @@ export function Users() {
       })),
     [visibleUsersList],
   );
+
+  const [defaultFor, setDefaultFor] = useState<AdminUser | null>(null);
+  const [newDefault, setNewDefault] = useState("");
+  async function saveDefaultRole() {
+    if (!defaultFor || !newDefault) return;
+    setUserSubmitting(true);
+    try {
+      await api.put(`/users/${encodeURIComponent(defaultFor.username)}?host=${encodeURIComponent(defaultFor.host)}`,
+        {default_role_mode: "explicit", default_roles: [newDefault]});
+      setDefaultFor(null);
+      await loadBaseData(false);
+      toast.success("Default role changed");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not change the default role");
+    } finally {
+      setUserSubmitting(false);
+    }
+  }
+  const accountLock = useAccountLock(() => void loadBaseData(false));
 
   async function loadBaseData(showLoader = true) {
     if (showLoader) setLoading(true);
@@ -543,8 +568,9 @@ export function Users() {
   const filteredUsers = useMemo(() => {
     const query = searchUsers.trim().toLowerCase();
     return visibleUsersList.filter((user) => {
-      if (userAccessFilter === "Protected" && !user.is_protected) return false;
-      if (userAccessFilter === "Standard" && user.is_protected) return false;
+      if (userAccessFilter === "Active" && (user.locked || user.is_service)) return false;
+      if (userAccessFilter === "Locked" && !user.locked) return false;
+      if (userAccessFilter === "Service" && !user.is_service) return false;
       if (
         defaultRoleFilter.length &&
         !user.default_roles.some((role) => defaultRoleFilter.includes(role))
@@ -584,7 +610,7 @@ export function Users() {
   function handleExportUsers() {
     const rows = [
       ["user", "host", "default_role", "other_roles", "last_sign_in", "protected"],
-      ...filteredUsers.map((user) => [
+      ...filteredUsers.filter(user => !selectedUsers.size || selectedUsers.has(user.identity)).map((user) => [
         user.username,
         user.host,
         user.default_roles.join(" "),
@@ -668,6 +694,10 @@ export function Users() {
       toast.error("Username and password are required");
       return;
     }
+    if (!validNewPassword(userForm.password)) {
+      toast.error(NEW_PASSWORD_RULE);
+      return;
+    }
     if (userForm.password !== userForm.confirmPassword) {
       toast.error("Password confirmation does not match");
       return;
@@ -682,6 +712,8 @@ export function Users() {
     try {
       await api.post("/users", {
         username: userForm.username.trim(),
+        display_name: userForm.displayName.trim(), require_password_change: userForm.requireChange,
+        news_enabled: userForm.news,
         password: userForm.password,
         host: "%",
         granted_roles: [
@@ -707,6 +739,10 @@ export function Users() {
 
   async function handleUpdateUser() {
     if (!editingUser) return;
+    if (userForm.password && !validNewPassword(userForm.password)) {
+      toast.error(NEW_PASSWORD_RULE);
+      return;
+    }
 
     const originalRoles = new Set(editingUser.roles);
     const nextRoles = new Set(userForm.grantedRoles);
@@ -960,17 +996,6 @@ export function Users() {
           actions={
             <>
               <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Refresh users"
-                onClick={() => void loadBaseData(false)}
-                disabled={refreshing || loading}
-              >
-                <RefreshCw
-                  className={cn((refreshing || loading) && "animate-spin")}
-                />
-              </Button>
-              <Button
                 variant="outline"
                 onClick={handleExportUsers}
                 disabled={loading || filteredUsers.length === 0}
@@ -1011,18 +1036,9 @@ export function Users() {
             }}
             items={[
               { value: "All", label: "All", count: visibleUsersList.length },
-              {
-                value: "Standard",
-                label: "Standard",
-                count: visibleUsersList.filter((user) => !user.is_protected)
-                  .length,
-              },
-              {
-                value: "Protected",
-                label: "Protected",
-                count: visibleUsersList.filter((user) => user.is_protected)
-                  .length,
-              },
+              {value:"Active",label:"Active",count:users.filter(u => !u.locked && !u.is_service).length},
+              {value:"Locked",label:"Locked",count:users.filter(u => u.locked).length},
+              {value:"Service",label:"Service",count:users.filter(u => u.is_service).length},
             ]}
           />
           <FilterPopover
@@ -1050,6 +1066,13 @@ export function Users() {
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
+                <TableHead className="w-11 ps-3"><Checkbox aria-label="Select visible users"
+                  checked={visibleUsers.length > 0 && visibleUsers.every(u => selectedUsers.has(u.identity))}
+                  onCheckedChange={checked => setSelectedUsers(current => {
+                    const next = new Set(current);
+                    for (const user of visibleUsers) { if (checked) next.add(user.identity); else next.delete(user.identity); }
+                    return next;
+                  })} /></TableHead>
                 <TableHead className="ps-3">User</TableHead>
                 <TableHead className="w-[150px]">Default role</TableHead>
                 <TableHead className="w-[260px]">Other roles</TableHead>
@@ -1063,13 +1086,13 @@ export function Users() {
             <TableBody>
               {loading ? (
                 <TableRow className="hover:bg-transparent">
-                  <TableCell colSpan={6} className="h-auto p-0">
+                  <TableCell colSpan={7} className="h-auto p-0">
                     <SkeletonRows rows={5} height={52} />
                   </TableCell>
                 </TableRow>
               ) : visibleUsers.length === 0 ? (
                 <TableRow className="hover:bg-transparent">
-                  <TableCell colSpan={6} className="h-auto whitespace-normal">
+                  <TableCell colSpan={7} className="h-auto whitespace-normal">
                     {filteredUsers.length === 0 && hasUserFilters ? (
                       <LakeEmpty
                         icon={SearchX}
@@ -1114,15 +1137,23 @@ export function Users() {
                         })
                       }
                     >
+                      <TableCell className="w-11 ps-3" onClick={event => event.stopPropagation()}>
+                        <Checkbox aria-label={`Select ${user.username}`} checked={selectedUsers.has(user.identity)}
+                          onCheckedChange={checked => setSelectedUsers(current => {
+                            const next = new Set(current);
+                            if (checked) next.add(user.identity); else next.delete(user.identity);
+                            return next;
+                          })} />
+                      </TableCell>
                       <TableCell className="h-[52px] ps-3">
                         <div className="flex min-w-0 items-center gap-2">
-                          <InitialsAvatar name={user.username} />
+                          <InitialsAvatar name={user.display_name || user.username} />
                           <div className="flex min-w-0 flex-col">
                             <span className="truncate type-body-medium text-foreground">
                               {user.username}
                             </span>
                             <span className="truncate type-caption text-muted-foreground">
-                              {authModeLabel(user)}
+                              {user.display_name || authModeLabel(user)}
                             </span>
                           </div>
                         </div>
@@ -1161,7 +1192,7 @@ export function Users() {
                         {user.is_protected ? (
                           <StatusBadge tone="neutral">Protected</StatusBadge>
                         ) : (
-                          <StatusBadge tone="success">Active</StatusBadge>
+                          <StatusBadge tone={user.locked ? "warning" : "success"}>{user.locked ? "Locked" : "Active"}</StatusBadge>
                         )}
                       </TableCell>
                       <TableCell
@@ -1209,18 +1240,12 @@ export function Users() {
                             <DropdownMenuItem
                               onSelect={(event: Event) => {
                                 event.preventDefault();
-                                setRoleActionState({
-                                  mode: "revoke",
-                                  user,
-                                  role: "",
-                                });
+                                setDefaultFor(user);
+                                setNewDefault(user.default_roles[0] ?? "");
                               }}
-                              disabled={
-                                user.is_protected || user.roles.length === 0
-                              }
+                              disabled={user.is_protected || !user.roles.length}
                             >
-                              <UserMinus />
-                              Revoke role
+                              <UserCog /> Change default role
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onSelect={(event: Event) => {
@@ -1232,6 +1257,13 @@ export function Users() {
                               <KeyRound />
                               Reset password
                             </DropdownMenuItem>
+                            <DropdownMenuItem
+                              disabled={user.is_protected || user.lock_revision == null || accountLock.isPending}
+                              onSelect={() => accountLock.mutate(user)}
+                            >
+                              <Lock /> {user.locked ? "Unlock user" : "Lock user"}
+                            </DropdownMenuItem>
+                            {user.lock_revision == null && <p className="px-2 py-1 type-caption text-muted-foreground">{LOCK_CUTOVER_NOTE}</p>}
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
                               variant="destructive"
@@ -1257,6 +1289,7 @@ export function Users() {
             <TableFooterBar
               page={usersPage}
               pageSize={usersPageSize}
+              pageSizes={[6, 10, 25, 50]}
               total={filteredUsers.length}
               onPageChange={setUsersPage}
               onPageSizeChange={(value) => {
@@ -1296,21 +1329,9 @@ export function Users() {
                 </p>
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="create-user-host">Host</Label>
-                <Input
-                  id="create-user-host"
-                  className="type-mono"
-                  value={userForm.host}
-                  onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
-                    setUserForm((current) => ({
-                      ...current,
-                      host: event.target.value,
-                    }))
-                  }
-                />
-                <p className="type-caption text-muted-foreground">
-                  % lets them sign in from any host
-                </p>
+                <Label htmlFor="create-user-display-name">Display name</Label>
+                <Input id="create-user-display-name" value={userForm.displayName}
+                  onChange={event => setUserForm(current => ({...current, displayName:event.target.value}))} />
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
@@ -1351,6 +1372,8 @@ export function Users() {
                 ) : null}
               </div>
             </div>
+            <label className="flex items-center justify-between gap-2 type-body">Ask for a new password at first sign-in
+              <Switch checked={userForm.requireChange} onCheckedChange={requireChange => setUserForm(current => ({...current, requireChange}))} /></label>
             <Separator className="bg-divider" />
             <div className="flex flex-col gap-1.5">
               <Label>Default role</Label>
@@ -1394,13 +1417,15 @@ export function Users() {
                   }))
                 }
               />
-              <p className="type-caption text-muted-foreground">
+              <label className="flex items-center justify-between gap-2 type-body">Studio News
+              <Switch checked={userForm.news} onCheckedChange={news => setUserForm(current => ({...current, news}))} /></label>
+            <p className="type-caption text-muted-foreground">
                 Only the default role is active at sign-in.
               </p>
             </div>
             <p className="flex items-center gap-1.5 type-caption text-muted-foreground">
               <Lock aria-hidden="true" className="size-[13px]" />
-              The password is set in the database. LakeSpace keeps no copy.
+              {NEW_PASSWORD_RULE}. The password is set in the database. LakeSpace keeps no copy.
             </p>
           </div>
           <SheetFooter>
@@ -1417,6 +1442,17 @@ export function Users() {
         </SheetContent>
       </Sheet>
 
+      <Dialog open={Boolean(defaultFor)} onOpenChange={open => {if (!open) setDefaultFor(null)}}>
+        <DialogContent><DialogHeader><DialogTitle>Change default role</DialogTitle>
+          <DialogDescription>Choose the role {defaultFor?.username} uses at sign-in.</DialogDescription>
+        </DialogHeader>
+          <Select value={newDefault} onValueChange={setNewDefault}><SelectTrigger aria-label="New default role"><SelectValue /></SelectTrigger>
+            <SelectContent>{defaultFor?.roles.map(role => <SelectItem key={role} value={role}>{role}</SelectItem>)}</SelectContent>
+          </Select>
+          <DialogFooter><Button variant="ghost" onClick={() => setDefaultFor(null)}>Cancel</Button>
+            <Button disabled={!newDefault || userSubmitting} onClick={() => void saveDefaultRole()}>Save</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
       <ResetPasswordDialog
         user={resetPasswordUser}
         onClose={() => setResetPasswordUser(null)}
@@ -1425,7 +1461,7 @@ export function Users() {
       <RoleActionDialog
         state={roleActionState}
         onStateChange={setRoleActionState}
-        roleOptions={roleSelectionOptions}
+        roleOptions={visibleRolesList}
         onDone={() => loadBaseData(false)}
       />
 

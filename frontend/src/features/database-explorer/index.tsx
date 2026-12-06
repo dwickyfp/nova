@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePageBreadcrumb } from '@/components/layout/page-breadcrumb'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch as useRouterSearch } from '@tanstack/react-router'
 import { z } from 'zod'
 import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
 import { defineNevaCapability } from '@/features/assistant/surface-registry'
 import { toast } from 'sonner'
 import {
   Cable,
-  ChevronLeft,
   ListFilter,
   Loader2,
   PanelLeftOpen,
   Plus,
   RefreshCw,
   Search,
+  HardDrive,
 } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Button } from '@/components/ui/button'
@@ -36,6 +36,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api-client'
+import { useMediaQuery } from '@/hooks/use-mobile'
+import { PhoneAppBar, useOwnPhoneHeader } from '@/components/layout/phone-header'
 import { useAuthStore } from '@/stores/auth-store'
 import {
   refreshCatalogMetadata,
@@ -57,6 +59,20 @@ import {
 import { CatalogSearch } from './catalog-search'
 import type { SearchHit } from './catalog-metadata-api'
 import { ExplorerDetail } from './explorer-detail'
+import {
+  ObjectMenuItems,
+  PhoneDrillList,
+  PhoneMoreMenu,
+  STREAMS_AND_PIPES,
+  TabletDrillList,
+  levelOf,
+  objectSubtitle,
+  useDrillQuery,
+  useDrillView,
+} from './phone-explorer'
+import { ExplorerLayoutContext } from './layout-context'
+import { PhoneTablePage } from './phone-table'
+import { useTableStanding } from './table-standing'
 import { TreeNodeRow, type ObjectAction } from './tree-node-row'
 import { TableActionDialog, type TableActionTarget } from './table-actions'
 import type { TableTab } from './table-detail'
@@ -106,8 +122,6 @@ interface ResizableSidebarProps {
   onSearchSelect: (hit: SearchHit) => void
   catalogLabels: Map<string, string>
   activeRole: string | null
-  /** Compact (RULES §5b): the tree is a full-width page, hidden while an object is pushed. */
-  compactHidden: boolean
 }
 
 function ResizableExplorerSidebar({
@@ -133,7 +147,6 @@ function ResizableExplorerSidebar({
   onSearchSelect,
   catalogLabels,
   activeRole,
-  compactHidden,
 }: ResizableSidebarProps) {
   const [catalogSearchOpen, setCatalogSearchOpen] = useState(false)
   const [width, setWidth] = useState(defaultWidth)
@@ -221,8 +234,6 @@ function ResizableExplorerSidebar({
         aria-label='Catalogs'
         className={cn(
           'flex min-h-0 shrink-0 flex-col overflow-hidden border-r border-border bg-surface',
-          'max-sm:w-full! max-sm:border-r-0',
-          compactHidden && 'max-sm:hidden',
           (animating || !isResizing.current) && 'transition-[width] duration-200 ease-in-out',
         )}
         style={{ width: `${width}px` }}
@@ -358,7 +369,7 @@ function ResizableExplorerSidebar({
       {/* Resize handle */}
       <div
         onMouseDown={handleMouseDown}
-        className='group relative z-10 -ml-1 w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-lake/30 active:bg-lake/50 max-sm:hidden'
+        className='group relative z-10 -ml-1 w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-lake/30 active:bg-lake/50'
       >
         <div className='absolute inset-y-0 -right-1 -left-1' />
       </div>
@@ -367,6 +378,8 @@ function ResizableExplorerSidebar({
 }
 
 // ── Main Page ─────────────────────────────────────────────────
+
+const RELATION_NODE_TYPES = new Set(['table', 'view', 'materialized_view'])
 
 export function DatabaseExplorerPage() {
   const queryClient = useQueryClient()
@@ -379,13 +392,15 @@ export function DatabaseExplorerPage() {
   const [searchQuery, setSearchQuery] = useState('')
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
   const [selectedId, setSelectedId] = useState('')
-  // Compact (RULES §5b, P2 to P4): the tree and the object are pushed pages.
-  // Choosing in the tree pushes the object; Back returns to the tree.
+  // Below 1024 px the tree becomes a drill-down list (RULES §5b): on Compact
+  // (P2 to P4) the list and the object are pushed pages; on Medium (T2) the
+  // list sits beside the object. `drillLevel` is the list's node ('' lists
+  // the catalogs).
+  const compact = useMediaQuery('(max-width: 639px)')
+  const medium = useMediaQuery('(min-width: 640px) and (max-width: 1023px)')
+  useOwnPhoneHeader(compact)
   const [compactPane, setCompactPane] = useState<'tree' | 'object'>('tree')
-  const selectFromTree = useCallback((id: string) => {
-    setSelectedId(id)
-    setCompactPane('object')
-  }, [])
+  const [drillLevel, setDrillLevel] = useState('')
   const [tableTab, setTableTab] = useState<TableTab>('insights')
   const [isRefreshing, setIsRefreshing] = useState(false)
 
@@ -652,6 +667,21 @@ export function DatabaseExplorerPage() {
     })
   }, [])
 
+  // Drilling into a database loads its objects through the tree's expansion.
+  const goLevel = useCallback((level: string) => {
+    const id = level.endsWith(STREAMS_AND_PIPES) ? level.slice(0, -STREAMS_AND_PIPES.length) : level
+    const node = id ? findNodeById(catalogTree, id) : null
+    if (node?.type === 'database' && node.catalog) {
+      setExpandedIds((current) => new Set([...current, `catalog-${node.catalog}`, node.id]))
+    }
+    setDrillLevel(level)
+    if (medium && id) setSelectedId(id)
+  }, [catalogTree, medium])
+  const openObject = useCallback((node: ExplorerNode) => {
+    setSelectedId(node.id)
+    setCompactPane('object')
+  }, [])
+
   const handleRefresh = useCallback(() => {
     // Don't clear the dbCache on refresh — just refetch catalogs
     // The cache is preserved so expanded databases keep their children
@@ -707,6 +737,17 @@ export function DatabaseExplorerPage() {
     })
   }, [])
 
+  // `?catalog&database&object` from the command menu (frame 80): open that
+  // object once its catalog is in the tree, then drop the link from the URL.
+  const deepLink = useRouterSearch({ strict: false }) as { catalog?: string; database?: string; object?: string }
+  const navigateExplorer = useNavigate()
+  useEffect(() => {
+    const { catalog, database, object } = deepLink
+    if (!catalog || !findNodeById(tree, `catalog-${catalog}`)) return
+    handleSearchSelect({ catalog_name: catalog, database_name: database ?? null, object_name: object ?? null } as SearchHit)
+    void navigateExplorer({ to: '/database-explorer', search: {}, replace: true })
+  }, [deepLink, tree, handleSearchSelect, navigateExplorer])
+
   useEffect(() => {
     if (!pendingTarget) return
     const idBase = `${pendingTarget.catalog}-${pendingTarget.database}`
@@ -722,6 +763,8 @@ export function DatabaseExplorerPage() {
     const group = `${idBase}-${match.kind === 'mv' ? 'mvs' : `${match.kind}s`}`
     setExpandedIds((current) => new Set([...current, group]))
     setSelectedId(match.id)
+    setDrillLevel(`db-${pendingTarget.catalog}-${pendingTarget.database}`)
+    setCompactPane('object')
   }, [pendingTarget, dbCache, tree])
 
   const catalogLabels = useMemo(
@@ -733,22 +776,22 @@ export function DatabaseExplorerPage() {
   )
   const selectedQualifiedName = useMemo(() => qualifiedNameOf(selectedNode), [selectedNode])
   // The top bar shows the object path as the frames draw it: Database Explorer >
-  // database > object (or group). The default catalog is left out; another
-  // catalog leads the path.
+  // database > object (or group). The desktop frames leave the default catalog
+  // out (another catalog leads the path); the tablet frame T2 keeps it.
   const breadcrumbTrail = useMemo(() => {
     if (selectedNode?.type === 'group' && selectedNode.database) {
       const catalog = selectedNode.catalog ?? 'default_catalog'
       return [
         'Database Explorer',
-        ...(catalog === 'default_catalog' ? [] : [catalog]),
+        ...(catalog === 'default_catalog' && !medium ? [] : [catalog]),
         selectedNode.database,
         selectedNode.label,
       ]
     }
     if (!selectedQualifiedName) return null
     const parts = selectedQualifiedName.split('.')
-    return ['Database Explorer', ...(parts[0] === 'default_catalog' && parts.length > 1 ? parts.slice(1) : parts)]
-  }, [selectedNode, selectedQualifiedName])
+    return ['Database Explorer', ...(parts[0] === 'default_catalog' && parts.length > 1 && !medium ? parts.slice(1) : parts)]
+  }, [selectedNode, selectedQualifiedName, medium])
   usePageBreadcrumb(breadcrumbTrail)
   const { askNeva } = useNevaSurface({
     id: 'database_explorer',
@@ -786,6 +829,15 @@ export function DatabaseExplorerPage() {
       { label: 'Write a query', prompt: 'Write a SQL query for this object.' },
     ],
   })
+  const [drillQuery, setDrillQuery] = useDrillQuery(drillLevel)
+  const drillView = useDrillView(tree, drillLevel, dbCache, catalogLabels, drillQuery, compact)
+  // P3: the pushed table page names its owner under the title.
+  const phoneOwner = useTableStanding(
+    tableQueryCatalog,
+    tableQueryDb ?? '',
+    tableQueryName ?? '',
+    compact && compactPane === 'object' && selectedInNova && selectedNode?.type === 'table' && !!tableQueryDb,
+  ).owner
   const [tableAction, setTableAction] = useState<TableActionTarget | null>(null)
   const handleTableActionDone = (target: TableActionTarget) => {
     const key = `default_catalog/${target.database}`
@@ -796,7 +848,10 @@ export function DatabaseExplorerPage() {
       next.delete(key)
       return next
     })
-    if (target.kind !== 'truncate') setSelectedId('')
+    if (target.kind !== 'truncate') {
+      setSelectedId('')
+      setCompactPane('tree')
+    }
   }
   // 04f: right-click on a table, view or materialized view in the tree.
   const handleObjectAction = (node: ExplorerNode, action: ObjectAction) => {
@@ -807,6 +862,7 @@ export function DatabaseExplorerPage() {
     } else if (action === 'preview') {
       setSelectedId(node.id)
       setTableTab('preview')
+      setCompactPane('object')
     } else if (action === 'ask') {
       setSelectedId(node.id)
       void askNeva(`Explain what ${name} holds and how to query it.`)
@@ -843,88 +899,139 @@ export function DatabaseExplorerPage() {
     }
   }
 
+  const detailView = (
+    <ExplorerDetail
+      node={selectedNode}
+      tableDetail={tableDetail}
+      tableLoading={tableLoading}
+      tableError={errorText(tableError)}
+      pipeDetail={pipeDetail}
+      pipeLoading={pipeLoading}
+      pipeError={errorText(pipeError)}
+      viewDetail={viewDetail}
+      viewLoading={viewLoading}
+      viewError={errorText(viewError)}
+      mvDetail={mvDetail}
+      mvLoading={mvLoading}
+      mvError={errorText(mvError)}
+      fnDetail={fnDetail}
+      fnLoading={fnLoading}
+      fnError={errorText(fnError)}
+      catalogsData={catalogsData}
+      dbCache={dbCache}
+      managedCatalogNames={managedCatalogNames}
+      onCreateCatalog={() => setAddCatalogOpen(true)}
+      onDropCatalog={(name) => setDropCatalogTarget({ name })}
+      onOpenNode={(id, expand) => {
+        setExpandedIds((current) => new Set([...current, ...expand]))
+        setSelectedId(id)
+      }}
+      onRefreshMetadata={handleRefreshMetadata}
+      canRefreshMetadata={canRefreshMetadata}
+      refreshingCatalog={refreshingCatalog}
+      onQuery={(sql) => void navigate({ to: '/workspaces', search: { q: sql } })}
+      tableTab={tableTab}
+      onTableTabChange={setTableTab}
+    />
+  )
+
   return (
     <div data-layout='fixed' className='flex h-full min-h-0 flex-col'>
       <h1 className='sr-only'>Database Explorer</h1>
       <div className='relative flex min-h-0 flex-1 overflow-hidden'>
-        <ResizableExplorerSidebar
-          maxWidth={480}
-          defaultWidth={264}
-          // Collapse as soon as the drag reaches the minimum width: no dead zone.
-          autoCloseThreshold={180}
-          searchQuery={searchQuery}
-          setSearchQuery={setSearchQuery}
-          catalogsLoading={catalogsLoading}
-          isRefreshing={isRefreshing}
-          catalogsError={catalogsError}
-          filteredTree={filteredTree}
-          expandedIds={expandedIds}
-          selectedId={selectedId}
-          toggleExpanded={toggleExpanded}
-          setSelectedId={selectFromTree}
-          dbLoading={dbLoading}
-          activeDb={activeDb?.key ?? null}
-          handleRefresh={handleRefresh}
-          onCreateStage={handleOpenCreateStage}
-          onObjectAction={handleObjectAction}
-          onAddCatalog={() => setAddCatalogOpen(true)}
-          onSearchSelect={handleSearchSelect}
-          catalogLabels={catalogLabels}
-          activeRole={activeRole}
-          compactHidden={compactPane === 'object'}
-        />
+        {compact ? (
+          compactPane === 'object' && selectedNode ? (
+            <section aria-label='Object' className='flex min-h-0 min-w-0 flex-1 flex-col'>
+              <PhoneAppBar
+                title={selectedNode.label}
+                subtitle={objectSubtitle(selectedNode, phoneOwner)}
+                onBack={() => {
+                  setDrillLevel((current) => current || levelOf(tree, selectedNode.id))
+                  setCompactPane('tree')
+                }}
+                backLabel={`Back to ${selectedNode.database ?? 'the list'}`}
+                actions={
+                  RELATION_NODE_TYPES.has(selectedNode.type) ? (
+                    <PhoneMoreMenu label={`More actions for ${selectedNode.label}`}>
+                      <ObjectMenuItems node={selectedNode} onAction={(action) => handleObjectAction(selectedNode, action)} />
+                    </PhoneMoreMenu>
+                  ) : null
+                }
+              />
+              <div className='flex min-h-0 flex-1 flex-col overflow-y-auto'>
+                {selectedNode.type === 'table' && tableDetail && !tableLoading ? (
+                  <PhoneTablePage
+                    catalog={tableQueryCatalog}
+                    detail={tableDetail}
+                    isSourceRelation={!selectedInNova}
+                    qualified={selectedQualifiedName ?? tableDetail.name}
+                    tab={tableTab}
+                    onTabChange={setTableTab}
+                    onQuery={(sql) => void navigate({ to: '/workspaces', search: { q: sql } })}
+                  />
+                ) : (
+                  detailView
+                )}
+              </div>
+            </section>
+          ) : (
+            <PhoneDrillList
+              view={drillView}
+              query={drillQuery}
+              onQuery={setDrillQuery}
+              onLevel={goLevel}
+              onOpen={openObject}
+              onRefresh={handleRefresh}
+            />
+          )
+        ) : medium ? (
+          <>
+            <TabletDrillList
+              view={drillView}
+              query={drillQuery}
+              onQuery={setDrillQuery}
+              onLevel={goLevel}
+              onOpen={openObject}
+              selectedId={selectedId}
+            />
+            <section aria-label='Object' className='flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto'>
+              <ExplorerLayoutContext.Provider value='tablet'>{detailView}</ExplorerLayoutContext.Provider>
+            </section>
+          </>
+        ) : (
+          <>
+            <ResizableExplorerSidebar
+              maxWidth={480}
+              defaultWidth={264}
+              // Collapse as soon as the drag reaches the minimum width: no dead zone.
+              autoCloseThreshold={180}
+              searchQuery={searchQuery}
+              setSearchQuery={setSearchQuery}
+              catalogsLoading={catalogsLoading}
+              isRefreshing={isRefreshing}
+              catalogsError={catalogsError}
+              filteredTree={filteredTree}
+              expandedIds={expandedIds}
+              selectedId={selectedId}
+              toggleExpanded={toggleExpanded}
+              setSelectedId={setSelectedId}
+              dbLoading={dbLoading}
+              activeDb={activeDb?.key ?? null}
+              handleRefresh={handleRefresh}
+              onCreateStage={handleOpenCreateStage}
+              onObjectAction={handleObjectAction}
+              onAddCatalog={() => setAddCatalogOpen(true)}
+              onSearchSelect={handleSearchSelect}
+              catalogLabels={catalogLabels}
+              activeRole={activeRole}
+            />
 
-        {/* Content */}
-        <section
-          aria-label='Object'
-          className={cn(
-            'flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto',
-            compactPane === 'tree' && 'max-sm:hidden'
-          )}
-        >
-          <div className='flex shrink-0 items-center border-b border-divider px-1 sm:hidden'>
-            <Button
-              variant='ghost'
-              className='h-11 gap-1.5 px-2.5 type-body text-ink-secondary'
-              onClick={() => setCompactPane('tree')}
-            >
-              <ChevronLeft aria-hidden='true' className='size-5' />
-              Catalogs
-            </Button>
-          </div>
-          <ExplorerDetail
-            node={selectedNode}
-            tableDetail={tableDetail}
-            tableLoading={tableLoading}
-            tableError={errorText(tableError)}
-            pipeDetail={pipeDetail}
-            pipeLoading={pipeLoading}
-            pipeError={errorText(pipeError)}
-            viewDetail={viewDetail}
-            viewLoading={viewLoading}
-            viewError={errorText(viewError)}
-            mvDetail={mvDetail}
-            mvLoading={mvLoading}
-            mvError={errorText(mvError)}
-            fnDetail={fnDetail}
-            fnLoading={fnLoading}
-            fnError={errorText(fnError)}
-            catalogsData={catalogsData}
-            dbCache={dbCache}
-            managedCatalogNames={managedCatalogNames}
-            onCreateCatalog={() => setAddCatalogOpen(true)}
-            onDropCatalog={(name) => setDropCatalogTarget({ name })}
-            onOpenNode={(id, expand) => {
-              setExpandedIds((current) => new Set([...current, ...expand]))
-              setSelectedId(id)
-            }}
-            onRefreshMetadata={canRefreshMetadata ? handleRefreshMetadata : undefined}
-            refreshingCatalog={refreshingCatalog}
-            onQuery={(sql) => void navigate({ to: '/workspaces', search: { q: sql } })}
-            tableTab={tableTab}
-            onTableTabChange={setTableTab}
-          />
-        </section>
+            {/* Content */}
+            <section aria-label='Object' className='flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto'>
+              {detailView}
+            </section>
+          </>
+        )}
       </div>
 
       <AddCatalogDialog
@@ -951,48 +1058,50 @@ export function DatabaseExplorerPage() {
         onDone={handleTableActionDone}
       />
 
-      {/* Create Stage Dialog */}
+      {/* Create stage (frame 06c) */}
       <Dialog open={createStageOpen} onOpenChange={setCreateStageOpen}>
-        <DialogContent className='sm:max-w-md'>
-          <DialogHeader>
-            <DialogTitle>Create Stage</DialogTitle>
-            <DialogDescription>
-              Create a new stage in <span className='font-medium'>{createStageDb}</span>.
-              LakeSpace creates a separate empty folder for each new stage.
-            </DialogDescription>
+        <DialogContent placement='top' className='top-[120px] gap-0 p-0 sm:max-w-[500px]'>
+          <DialogHeader className='px-5 pt-[18px] pb-3'>
+            <DialogTitle>Create stage</DialogTitle>
+            <DialogDescription>A named place for files that queries read with FROM @name.</DialogDescription>
           </DialogHeader>
-          <div className='space-y-4 py-2'>
-            <div className='space-y-2'>
-              <Label htmlFor='stage-name'>Stage Name</Label>
-              <Input
-                id='stage-name'
-                placeholder='e.g. raw_data, staging_import'
-                value={createStageName}
-                onChange={(e) => setCreateStageName(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter' && createStageName.trim()) handleCreateStage() }}
-                autoFocus
-              />
-              <p className='text-xs text-muted-foreground'>
-                Only lowercase letters, numbers, and underscores.
-              </p>
+          <div className='flex flex-col gap-3.5 px-5 pb-4'>
+            <div className='flex flex-col gap-1.5'>
+              <Label htmlFor='stage-name' className='type-caption text-ink-secondary'>Name</Label>
+              <div className='flex h-8 items-center rounded-md border border-input bg-surface focus-within:border-lake focus-within:ring-[3px] focus-within:ring-lake/18'>
+                <span aria-hidden='true' className='ps-2.5 font-mono text-[12px] text-muted-foreground'>@</span>
+                <input
+                  id='stage-name'
+                  placeholder='finance_stage'
+                  value={createStageName}
+                  onChange={(e) => setCreateStageName(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && createStageName.trim()) handleCreateStage() }}
+                  autoFocus
+                  className='h-full min-w-0 flex-1 bg-transparent pe-2.5 font-mono text-[12px] text-foreground outline-none placeholder:text-muted-foreground'
+                />
+              </div>
+              <p className='type-caption text-muted-foreground'>Lowercase letters, numbers and underscores</p>
+            </div>
+            <div className='flex flex-col gap-1.5'>
+              <span className='type-caption text-ink-secondary'>Where files live</span>
+              <div className='flex items-center gap-3 rounded-[10px] border-[1.5px] border-lake bg-selected px-3 py-2.5'>
+                <span aria-hidden='true' className='flex size-7 shrink-0 items-center justify-center rounded-md bg-surface text-lake [&>svg]:size-4'>
+                  <HardDrive />
+                </span>
+                <span className='flex min-w-0 flex-1 flex-col'>
+                  <span className='type-body-medium text-foreground'>Managed by LakeSpace</span>
+                  <span className='type-caption text-muted-foreground'>{`Storage is set up for you; the stage gets its own folder in ${createStageDb}`}</span>
+                </span>
+              </div>
             </div>
           </div>
-          <DialogFooter>
-            <Button variant='outline' onClick={() => setCreateStageOpen(false)}>
+          <DialogFooter className='border-t border-border px-5 py-3'>
+            <Button variant='ghost' onClick={() => setCreateStageOpen(false)}>
               Cancel
             </Button>
-            <Button
-              onClick={handleCreateStage}
-              disabled={!createStageName.trim() || createStageLoading}
-            >
-              {createStageLoading ? (
-                <>
-                  <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                  Creating...
-                </>
-              ) : (
-                'Create Stage'
-              )}
+            <Button onClick={handleCreateStage} disabled={!createStageName.trim() || createStageLoading}>
+              {createStageLoading ? <Loader2 className='animate-spin' /> : null}
+              Create stage
             </Button>
           </DialogFooter>
         </DialogContent>

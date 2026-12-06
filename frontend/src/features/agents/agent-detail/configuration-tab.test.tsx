@@ -1,10 +1,22 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@/styles/index.css";
 import type { Agent } from "@/features/agents/api";
-import { AgentConfigurationTab } from "./configuration-tab";
+import { AgentConfigurationTab, useAgentDraft, type ConfigSection } from "./configuration-tab";
+
+/** The page holds the draft and the Save button; this stands in for it. */
+function Config({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
+  const editor = useAgentDraft(agent, { onSaved });
+  const [section, setSection] = useState<ConfigSection>("instructions");
+  return (
+    <>
+      <button type="button" disabled={!editor.isDirty} onClick={editor.save}>Save changes</button>
+      <AgentConfigurationTab agent={agent} editor={editor} section={section} onSection={setSection} />
+    </>
+  );
+}
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, to }: { children: ReactNode; to: string }) => (
@@ -55,6 +67,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Endpoints a section reads that a test does not care about. */
+function fallback(url: string, otherwise: unknown) {
+  if (url.endsWith("/agents/tools") || url.endsWith("/tools")) return response({ tools: [] });
+  if (url.endsWith("/ai/search") || url.endsWith("/features/groups")) return response([]);
+  if (url.includes("/mcp")) return response({ servers: [], count: 0 });
+  return response(otherwise);
+}
+
 describe("AgentConfigurationTab", () => {
   it("keeps business tools and removes legacy free-form SQL on save", async () => {
     const updates: Record<string, unknown>[] = [];
@@ -75,22 +95,22 @@ describe("AgentConfigurationTab", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const screen = await render(
       <QueryClientProvider client={client}>
-        <AgentConfigurationTab
+        <Config
           agent={{ ...AGENT, default_tools: ["query_execute", "semantic_query"] }}
           onSaved={() => {}}
         />
       </QueryClientProvider>,
     );
-    await screen.getByRole("tab", { name: "Tools" }).click();
+    await screen.getByRole("tab", { name: /^Tools/ }).click();
     await expect.element(screen.getByText("semantic_query", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("query_execute", { exact: true })).not.toBeInTheDocument();
-    await expect.element(screen.getByRole("checkbox", { name: /semantic_query/ })).toBeChecked();
+    await expect.element(screen.getByRole("switch", { name: "Use semantic_query" })).toBeChecked();
     // Save wakes up only with an edit to save.
     const save = screen.getByRole("button", { name: "Save changes", exact: true });
     await expect.element(save).toBeDisabled();
-    await screen.getByRole("tab", { name: "General" }).click();
+    await screen.getByRole("tab", { name: "Instructions" }).click();
     await screen.getByLabelText("Display name").fill("Revenue analyst v2");
-    await expect.element(screen.getByText("Unsaved changes")).toBeVisible();
+    await expect.element(save).toBeEnabled();
     await save.click();
     await vi.waitFor(() => expect(updates[0]?.default_tools).toEqual(["semantic_query"]));
   });
@@ -118,22 +138,22 @@ describe("AgentConfigurationTab", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const screen = await render(
       <QueryClientProvider client={client}>
-        <AgentConfigurationTab agent={{ ...AGENT, default_tools: from }} onSaved={() => {}} />
+        <Config agent={{ ...AGENT, default_tools: from }} onSaved={() => {}} />
       </QueryClientProvider>,
     );
-    await screen.getByRole("tab", { name: "Tools" }).click();
-    const toggle = screen.getByRole("switch", { name: "Web search" });
+    await screen.getByRole("tab", { name: /^Tools/ }).click();
+    await screen.getByRole("radio", { name: /^All/ }).click();
+    // Web search is one row of the tools table, with its own switch.
+    const toggle = screen.getByRole("switch", { name: "Use web_search" });
     if (configured) await expect.element(toggle).toBeChecked();
     else await expect.element(toggle).not.toBeChecked();
-    // The switch is the only control for web search; it is not repeated as a checkbox.
-    await expect.element(screen.getByRole("checkbox", { name: /web_search/ })).not.toBeInTheDocument();
     await toggle.click();
     if (!configured) {
-      await expect.element(screen.getByText(/No Tavily API key is set/)).toBeVisible();
+      await expect.element(screen.getByText(/Web search has no search key yet/)).toBeVisible();
       await expect.element(screen.getByRole("link", { name: "Add the key in AI providers" }))
         .toHaveAttribute("href", "/ai-providers");
     } else {
-      await expect.element(screen.getByText(/No Tavily API key is set/)).not.toBeInTheDocument();
+      await expect.element(screen.getByText(/Web search has no search key yet/)).not.toBeInTheDocument();
     }
     await screen.getByRole("button", { name: "Save changes", exact: true }).click();
     await vi.waitFor(() => expect(updates[0]?.default_tools).toEqual(to));
@@ -168,23 +188,24 @@ describe("AgentConfigurationTab", () => {
       if (url.endsWith("/tools")) return response({ tools: [] });
       if (url.endsWith("/semantic-views")) return response([]);
       if (url.endsWith("/semantic-views")) return response([]);
-      return response(AGENT);
+      return fallback(url, AGENT);
     });
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     const screen = await render(
       <QueryClientProvider client={client}>
-        <AgentConfigurationTab agent={AGENT} onSaved={() => {}} />
+        <Config agent={AGENT} onSaved={() => {}} />
       </QueryClientProvider>,
     );
 
-    await screen.getByRole("tab", { name: "Tools" }).click();
-    await screen.getByRole("button", { name: "Edit LOOKUP" }).click();
+    await screen.getByRole("tab", { name: /^Tools/ }).click();
+    await screen.getByRole("radio", { name: /^All/ }).click();
+    await screen.getByRole("button", { name: "LOOKUP", exact: true }).click();
     const name = screen.getByRole("textbox", { name: "Name" });
     await name.fill("CHANGED");
     await screen.getByRole("button", { name: "Cancel" }).click();
-    await screen.getByRole("button", { name: "Edit LOOKUP" }).click();
+    await screen.getByRole("button", { name: "LOOKUP", exact: true }).click();
     await expect
       .element(screen.getByRole("textbox", { name: "Name" }))
       .toHaveValue("LOOKUP");
@@ -237,7 +258,7 @@ describe("AgentConfigurationTab", () => {
     });
     const screen = await render(
       <QueryClientProvider client={client}>
-        <AgentConfigurationTab
+        <Config
           agent={{
             ...AGENT,
             model_provider_id: "a",
@@ -248,18 +269,20 @@ describe("AgentConfigurationTab", () => {
       </QueryClientProvider>,
     );
     await screen.getByRole("tab", { name: "Instructions" }).click();
-    const select = screen.getByRole("combobox", { name: "Model", exact: true });
+    const select = screen.getByRole("button", { name: "Model", exact: true });
     await expect.element(select).toBeEnabled();
-    await expect.element(select).toHaveTextContent("Chat model · Provider A");
+    await expect.element(select).toHaveTextContent("shared-model");
     await select.click();
     await expect
-      .element(screen.getByRole("option", { name: "Embedding" }))
+      .element(screen.getByRole("option", { name: /Embedding/ }))
       .not.toBeInTheDocument();
     await expect
-      .element(screen.getByRole("option", { name: "Inactive" }))
+      .element(screen.getByRole("option", { name: /Inactive/ }))
       .not.toBeInTheDocument();
+    // The same model name under two providers: each sits in its provider's group.
     await screen
-      .getByRole("option", { name: "Chat model · Provider B" })
+      .getByRole("group", { name: "Provider B" })
+      .getByRole("option", { name: /shared-model/ })
       .click();
     await screen.getByRole("button", { name: "Save changes", exact: true }).click();
     await vi.waitFor(() =>
@@ -269,9 +292,7 @@ describe("AgentConfigurationTab", () => {
       }),
     );
     await select.click();
-    await screen
-      .getByRole("option", { name: "Provider default", exact: true })
-      .click();
+    await screen.getByRole("button", { name: "Use provider default" }).click();
     await screen.getByRole("button", { name: "Save changes", exact: true }).click();
     await vi.waitFor(() =>
       expect(updates[1]).toMatchObject({
@@ -323,22 +344,19 @@ describe("AgentConfigurationTab", () => {
             count: 3,
           });
         }
-        return response(AGENT);
+        return fallback(url, AGENT);
       });
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     const screen = await render(
       <QueryClientProvider client={client}>
-        <AgentConfigurationTab agent={AGENT} onSaved={() => {}} />
+        <Config agent={AGENT} onSaved={() => {}} />
       </QueryClientProvider>,
     );
 
     await expect
-      .element(screen.getByText("Automatic runtime orchestration"))
-      .toBeVisible();
-    await expect
-      .element(screen.getByText(/No manual mode selection is required/))
+      .element(screen.getByRole("combobox", { name: "Analysis depth" }))
       .toBeVisible();
 
     await screen.getByRole("tab", { name: "Instructions" }).click();
@@ -347,11 +365,11 @@ describe("AgentConfigurationTab", () => {
       .not.toBeInTheDocument();
     await expect
       .element(
-        screen.getByRole("textbox", { name: "Orchestration instructions" }),
+        screen.getByRole("textbox", { name: "How it works through a question" }),
       )
       .toBeVisible();
 
-    await screen.getByRole("tab", { name: "Skills" }).click();
+    // Skills sit with the instructions: they are written procedure, not tools.
     const skill = screen.getByRole("switch", { name: "revenue-analysis" });
     await expect.element(skill).not.toBeChecked();
     // Console-assistant skills (SQL authoring) are not offered to agents.
@@ -410,14 +428,14 @@ describe("AgentConfigurationTab", () => {
     });
     const screen = await render(
       <QueryClientProvider client={client}>
-        <AgentConfigurationTab agent={AGENT} onSaved={() => {}} />
+        <Config agent={AGENT} onSaved={() => {}} />
       </QueryClientProvider>,
     );
-    await screen.getByRole("tab", { name: "Tools" }).click();
-    await expect
-      .element(screen.getByText(/runs these tools without asking/))
-      .toBeVisible();
-    await screen.getByRole("checkbox", { name: /lookup_customer/ }).click();
+    await screen.getByRole("tab", { name: /^Tools/ }).click();
+    await screen.getByRole("radio", { name: /^All/ }).click();
+    // Without a policy an MCP tool that does not declare itself read-only asks first.
+    await expect.element(screen.getByText("Every time")).toBeVisible();
+    await screen.getByRole("switch", { name: "Use lookup_customer" }).click();
     await screen.getByRole("button", { name: "Save changes", exact: true }).click();
     await vi.waitFor(() =>
       expect(updates[0]?.default_tools).toContain("mcp:tool-1"),
@@ -439,19 +457,19 @@ describe("AgentConfigurationTab", () => {
           status: "DRAFT", active_version: null },
       ]);
       if (url.endsWith("/agents/tools")) return response({ tools: [] });
-      return response({ tools: [], servers: [], count: 0 });
+      return fallback(url, { tools: [], servers: [], count: 0 });
     });
     const screen = await render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <AgentConfigurationTab agent={AGENT} onSaved={() => {}} />
+        <Config agent={AGENT} onSaved={() => {}} />
       </QueryClientProvider>,
     );
-    await screen.getByRole("tab", { name: "Tools" }).click();
-    await screen.getByRole("combobox", { name: "Select a semantic view" }).click();
+    await screen.getByRole("tab", { name: /^Data/ }).click();
+    await screen.getByRole("button", { name: "Add view" }).click();
     await expect.element(screen.getByRole("option", { name: /Sales/ })).toBeVisible();
     await expect.element(screen.getByRole("option", { name: /Forecast/ })).not.toBeInTheDocument();
     await screen.getByRole("option", { name: /Sales/ }).click();
-    await screen.getByRole("button", { name: "Add Semantic View" }).click();
+    await expect.element(screen.getByRole("row", { name: /Sales/ })).toBeVisible();
     await screen.getByRole("button", { name: "Save changes", exact: true }).click();
     await vi.waitFor(() => expect(updates[0]?.semantic_view_ids).toEqual(["view-active"]));
     expect(updates[0]?.semantic_model_ids).toBeUndefined();
@@ -482,18 +500,17 @@ describe("AgentConfigurationTab", () => {
           count: 1,
         });
       }
-      return response(AGENT);
+      return fallback(url, AGENT);
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const screen = await render(
       <QueryClientProvider client={client}>
-        <AgentConfigurationTab
+        <Config
           agent={{ ...AGENT, default_tools: ["semantic_query", "ml_execute"] }}
           onSaved={() => {}}
         />
       </QueryClientProvider>,
     );
-    await screen.getByRole("tab", { name: "Skills" }).click();
     await expect
       .element(screen.getByText("Always on for this agent because it uses ML."))
       .toBeVisible();

@@ -48,3 +48,18 @@ That is expected on a development machine and important on a production one.
 
 The page only reads. It does not change the cluster. When the engine does not
 answer, the page says so and the cluster may still be serving queries.
+
+## Manage operational alert rules
+
+With `OPS_ADMIN` active, choose **Create rule** or select an existing rule by
+name. Choose a resource, query or job signal, set the threshold and severity,
+then choose **Save rule**. Missing observations appear as **Unknown**.
+
+Choose **Delete rule** in the editor to remove a rule. Under **Deleted rules**,
+choose **Restore rule** to reinstate its most recent definition. Each change
+records the acting user and role. Security and access rules are managed separately.
+
+**For at least** sets how long the threshold must remain crossed. The preview
+uses the past seven days of observations. Gaps interrupt the interval.
+Firing rules appear in the notification bell while `OPS_ADMIN` is active.
+**OPS_ADMIN role · email** is unavailable until an email channel is configured.

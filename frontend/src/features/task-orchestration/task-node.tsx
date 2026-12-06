@@ -1,6 +1,7 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
   CircleCheck,
+  Clock,
   CircleX,
   Code,
   Flag,
@@ -10,7 +11,11 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { StatusTone } from "@/components/ui/status-badge";
-import type { TaskFlowNode, TaskNodeData } from "./task-flow-layout";
+import type {
+  TaskFlowNode,
+  TaskNodeData,
+  TriggerFlowNode,
+} from "./task-flow-layout";
 
 const HANDLE_CLASS = "!size-1 !min-h-0 !min-w-0 !border-0 !bg-transparent";
 
@@ -57,10 +62,13 @@ export function TaskNode({ data, selected }: NodeProps<TaskFlowNode>) {
     <div
       className={cn(
         "flex h-[52px] w-[280px] items-center gap-2.5 rounded-xl border bg-surface px-3 text-left transition-[border-color,box-shadow]",
-        selected
-          ? "border-[1.5px] border-lake ring-[3px] ring-lake/15"
-          : failed
-            ? "border-status-danger ring-[3px] ring-status-danger/15"
+        failed
+          ? cn(
+              "border-status-danger ring-[3px] ring-status-danger/15",
+              selected && "border-[1.5px]",
+            )
+          : selected
+            ? "border-[1.5px] border-lake ring-[3px] ring-lake/15"
             : nodeData.isFinalizer
               ? "border-dashed border-input"
               : "border-border",
@@ -125,4 +133,31 @@ function StateIcon({
       />
     );
   return null;
+}
+
+/** The schedule that starts the task (frame 09: the first card on the canvas). */
+export function TriggerNode({ data }: NodeProps<TriggerFlowNode>) {
+  return (
+    <div className="flex h-[52px] w-[280px] cursor-default items-center gap-2.5 rounded-xl border border-border bg-surface px-3 text-left">
+      <span
+        aria-hidden="true"
+        className="flex size-7 shrink-0 items-center justify-center rounded-md bg-tile-slate-bg text-tile-slate [&>svg]:size-4"
+      >
+        <Clock />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate type-body-medium text-foreground">
+          {data.title}
+        </span>
+        <span className="truncate type-caption text-muted-foreground">
+          {data.caption}
+        </span>
+      </span>
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        className={HANDLE_CLASS}
+      />
+    </div>
+  );
 }

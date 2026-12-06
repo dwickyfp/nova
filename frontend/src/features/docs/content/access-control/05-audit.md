@@ -26,28 +26,19 @@ Each row shows:
 | --- | --- |
 | **Time** | When it happened: the time of day for today's events, otherwise the date. Point at it for the full time. |
 | **User** | Who did it. |
-| **Event** | The kind of event, such as `query`, `login`, or `security_admin`. |
-| **Action** | What they did, such as `execute`, `LOGIN`, `GRANT_ROLE`, or `PUT_MASK`, and the object it touched. |
-| **Result** | **Success**, or **Error** with the reason. |
-| **Duration** and **Rows** | For queries: how long it took and how many rows it touched. |
+| **Role** | The active role recorded for the event. |
+| **Action** | The statement with its literals hidden, or the recorded action and object. |
+| **Result** | The recorded outcome. A successful query shows **Succeeded** unless an explicit decision records more detail. |
+| **Rows** | How many rows the event affected, when recorded. |
 
-Click a row to open the event beside the list. It shows the error, if any,
-then **User**, **Event**, **Object**, **Database**, **IP address**,
-**Session**, **Event ID**, **Result**, **Rows**, and **Took**, and the
-**Statement** that ran. **Copy event ID** copies the ID; **Check access** opens
-the [Data access](/docs/access-control/data-access) page. The list stays usable
-while the event is open. **Export** saves the rows on screen as a CSV file.
+Open an event to see the session, source, client, duration and policy information available for that event. **Copy event ID** copies the identifier. **Check access** opens the [Data access](/docs/access-control/data-access) page. **Export** saves the displayed rows as CSV. Audit and its export hide statement literals. Your own Query History retains query values. Credentials are redacted throughout.
 
 ## Find an event
 
-1. Click **Event** and choose **query**, **workspace**, **login**, or
-   **security_admin** (changes to users, roles, and data access), then **Apply**.
-2. Choose **Succeeded** or **Failed** to show only those events; **All** shows both.
-3. Click **Period** and choose a range such as **Last 24 hours** or **Last 7
-   days**, or pick a start and end day on the calendar (**Custom range**), then
-   **Apply**. Times are in your browser's time zone. Click **×** on the chip to
-   clear it.
-4. Click **User**, choose one person, then **Apply**.
+1. Open **Audit** to see the last 24 hours of events.
+2. Choose **Allowed**, **Masked** or **Refused** to filter by the recorded decision. **Masked** requires evidence from that execution that a mask was applied. **All** also includes ordinary successes and failures.
+3. Click **Period** to choose a preset or a custom date range.
+4. Click **User**, select one or more people, agents or services, then **Apply**. The count beside each name is the number of matching events before the user filter.
 5. Type in **Search SQL, user or object** to narrow the rows on the current
    page.
 
@@ -72,7 +63,6 @@ appear as `security_admin` events. For example, after the steps in
 
 ## Refused statements are recorded too
 
-A statement LakeSpace refuses before it reaches the engine still leaves an `ERROR`
-entry. For example, `DROP ROLE ACCOUNTADMIN` appears with the message
-*ACCOUNTADMIN role cannot be dropped*. Queries refused for missing permissions
-appear with the engine's *Access denied* message.
+Events with an explicit denial appear as **Refused**. An execution error without a recorded denial appears as **Failed**. The event drawer shows the recorded decision details when available.
+
+The event drawer shows the client category recorded at the time of the request. It also shows a refusal reason when the authority supplied one. Older events and missing reasons show **Not recorded**.

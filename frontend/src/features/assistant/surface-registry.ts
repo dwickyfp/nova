@@ -8,7 +8,12 @@ import {
   type NevaSurfaceContext,
 } from "./app-context";
 
-export type NevaSuggestedAction = { label: string; prompt: string };
+/** A starter the welcome lists under "Try asking"; `icon` names the row's glyph. */
+export type NevaSuggestedAction = {
+  label: string;
+  prompt: string;
+  icon?: "file-code" | "gauge" | "table" | "wrench";
+};
 export type NevaCapabilityRisk = "safe" | "draft" | "reversible" | "privileged";
 
 /** A model can name this action, but only application code can implement it. */

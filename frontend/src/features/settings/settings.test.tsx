@@ -95,3 +95,21 @@ it('changes the password from the Security tab and shows a refusal', async () =>
   expect(post).not.toHaveBeenCalled()
   await expect.element(screen.getByRole('dialog', { name: 'Change password' })).toBeVisible()
 })
+
+it('confirms only other Console sessions and keeps the SQL client outside the request', async () => {
+  const other = { reference: 'opaque-reference', current: false, device: 'Edge on Windows', active_role: 'FINANCE', signed_in_at: '' }
+  vi.spyOn(api, 'get').mockImplementation(async path => path === '/auth/profile/sessions'
+    ? { sessions: [{ ...other, reference: 'this', current: true, device: 'Chrome on macOS' }, other] }
+    : profile)
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ signed_out: 1 })
+  const screen = await mount()
+  await screen.getByRole('tab', { name: 'Security' }).click()
+  await screen.getByRole('button', { name: 'Sign out of other sessions' }).click()
+  await expect.element(screen.getByRole('dialog')).toHaveTextContent('Edge on Windows')
+  await screen.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect(post).not.toHaveBeenCalled()
+  await screen.getByRole('button', { name: 'Sign out of other sessions' }).click()
+  await screen.getByRole('button', { name: 'Sign out others' }).click()
+  expect(post).toHaveBeenCalledWith('/auth/profile/sessions/revoke', { references: ['opaque-reference'] })
+  await expect.element(screen.getByText(/Direct SQL connections cannot be ended here/)).toBeVisible()
+})

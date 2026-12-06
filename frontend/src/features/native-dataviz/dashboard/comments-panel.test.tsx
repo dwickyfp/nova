@@ -70,7 +70,8 @@ describe('dashboard comments', () => {
     await expect.element(page.getByRole('button', { name: 'Remove the comment by dan' })).not.toBeInTheDocument()
     await page.getByRole('textbox', { name: 'Comment' }).fill('Bandung missed its target')
     await page.getByRole('button', { name: 'Post' }).click()
-    await expect.poll(() => requests.find(item => item.method === 'POST')?.body).toMatchObject({
+    // The default 1 s poll misses the POST when the full suite loads the machine.
+    await expect.poll(() => requests.find(item => item.method === 'POST')?.body, { timeout: 5000 }).toMatchObject({
       body: 'Bandung missed its target', page_id: PAGE, widget_id: WIDGET })
     await expect.element(page.getByRole('button', { name: 'Remove the comment by carol' })).toBeVisible()
     await page.getByRole('button', { name: 'Resolve', exact: true }).first().click()

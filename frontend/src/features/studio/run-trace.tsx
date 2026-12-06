@@ -14,9 +14,11 @@
  * either while this view watched the step, or as the duration the server sent
  * with the call's terminal status.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { AccessDeniedCard } from "./access-denied-card";
 import {
   Book,
+  Brain,
   ChartLine,
   ChevronDown,
   ChevronUp,
@@ -24,14 +26,18 @@ import {
   CircleDashed,
   CircleStop,
   CircleX,
+  FileImage,
   FilePen,
   FilePlus,
   FileSpreadsheet,
   FileText,
+  Database,
   Layers,
   Lightbulb,
   LoaderCircle,
+  Mail,
   Search,
+  ShieldAlert,
   ShieldQuestion,
   Sigma,
   Terminal,
@@ -64,7 +70,9 @@ type ToolKind = "query" | "skill" | "chart" | "search" | "calc" | "file" | "read
 
 const KIND_OF: Record<string, ToolKind> = {
   query_execute: "query",
+  run_query: "query",
   semantic_query: "query",
+  query_semantic_view: "query",
   semantic_view_query: "query",
   native_dataset_query: "query",
   dataviz_query: "query",
@@ -73,6 +81,7 @@ const KIND_OF: Record<string, ToolKind> = {
   semantic_search: "search",
   compute_metrics: "calc",
   read_attachment: "file",
+  read_attachments: "file",
   studio_artifact_read: "read",
   studio_artifact_propose: "propose",
   studio_artifact_create: "make",
@@ -103,14 +112,34 @@ const KIND_ICON: Record<ToolKind, LucideIcon> = {
   other: Wrench,
 };
 
+/** The icon of a refused call: the tool's own (O3b draws mail for Send email), else the guard's shield. */
+function refusedIcon(step: RailStep): LucideIcon {
+  const name = step.refusedTool ?? "";
+  if (/(^|_)(e?mail)(_|$)/.test(name)) return Mail;
+  const kind = KIND_OF[name];
+  return kind ? KIND_ICON[kind] : ShieldAlert;
+}
+
+/** A call the harness guard refused before it ran ("Blocked by policy"). */
+export function isBlockedCall(step: RailStep): boolean {
+  return step.kind === "note" && step.label === "guard" && step.status === "denied" && Boolean(step.displayName);
+}
+
 function kindOf(step: RailStep): ToolKind {
   if (step.kind === "consent") return "other";
   return KIND_OF[step.label] ?? "other";
 }
 
+/** A file step that read one image (O2: "Read image"). */
+function readsImage(step: RailStep): boolean {
+  return kindOf(step) === "file" && /^[^·\n]+\.(png|jpe?g|gif|webp)\b/i.test(step.preview?.trim() ?? "");
+}
+
 /** The card's title: an imperative name of the tool, never its identifier. */
 export function toolTitle(step: RailStep): string {
   if (step.kind === "consent") return "Approval";
+  if (isBlockedCall(step)) return step.displayName ?? "Refused call";
+  if (readsImage(step)) return "Read image";
   const kind = kindOf(step);
   if (kind !== "other") return KIND_TITLE[kind];
   if (step.displayName) return step.displayName;
@@ -139,8 +168,17 @@ export function toolTarget(step: RailStep, role?: string | null): string | undef
   return undefined;
 }
 
+/**
+ * How a folded group is summed up. LakeStudio names what the calls did
+ * ("Loaded retail-refunds, ran 3 queries"); a conversation shown beside its
+ * trace (O2, O3) names one kind of call the same way ("Read 2 files") and
+ * counts a mix of kinds ("Ran 3 tools"), since the trace lists each one.
+ */
+export type GroupSummary = "kinds" | "count";
+
 /** "Loaded retail-refunds, ran 3 queries": the folded group's summary. */
-export function groupSummary(tools: RailStep[]): string {
+export function groupSummary(tools: RailStep[], style: GroupSummary = "kinds"): string {
+  if (style === "count" && new Set(tools.map(kindOf)).size > 1) return `Ran ${plural(tools.length, "tool")}`;
   const skills = tools.filter((step) => kindOf(step) === "skill");
   const count = (kind: ToolKind) => tools.filter((step) => kindOf(step) === kind).length;
   const parts: string[] = [];
@@ -233,8 +271,8 @@ function Thought({ lines, live, recordedMs }: { lines: string[]; live: boolean; 
     setOpen(live);
   }
   const ms = useWatched(live) ?? recordedMs;
-  // The design counts thinking in whole seconds ("Thought for 4 s"); tool times keep tenths.
-  const time = ms !== undefined && ms >= 1000 ? formatSeconds(Math.round(ms / 1000) * 1000) : undefined;
+  // Same clock as the tool cards: tenths under ten seconds ("Thought for 1.8 s", O2), whole seconds after.
+  const time = ms !== undefined && ms >= 1000 ? formatSeconds(ms) : undefined;
   if (!lines.length && !live) return null;
   const Chevron = open ? ChevronUp : ChevronDown;
   return (
@@ -244,7 +282,8 @@ function Thought({ lines, live, recordedMs }: { lines: string[]; live: boolean; 
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
         disabled={!lines.length}
-        className="flex h-[22px] w-fit items-center gap-1.5 rounded-sm text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        // mob_studio M2: on a phone the folded thought is a 44 px row with the chevron at its end.
+        className="flex h-[22px] w-fit items-center gap-1.5 rounded-sm text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:h-11 max-sm:w-full max-sm:gap-2 max-sm:rounded-[12px] max-sm:px-3"
       >
         {live ? (
           <>
@@ -254,11 +293,12 @@ function Thought({ lines, live, recordedMs }: { lines: string[]; live: boolean; 
           </>
         ) : (
           <>
-            <Lightbulb aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="type-body text-ink-secondary">{time ? `Thought for ${time}` : "Thought"}</span>
+            <Lightbulb aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground max-sm:hidden" />
+            <Brain aria-hidden="true" className="size-4 shrink-0 text-muted-foreground sm:hidden" />
+            <span className="type-body text-ink-secondary max-sm:type-body-medium">{time ? `Thought for ${time}` : "Thought"}</span>
           </>
         )}
-        {lines.length ? <Chevron aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" /> : null}
+        {lines.length ? <Chevron aria-hidden="true" className="size-3 shrink-0 text-muted-foreground max-sm:ms-auto max-sm:size-4" /> : null}
       </button>
       {open && lines.length ? (
         <div
@@ -356,17 +396,25 @@ export function ToolCard({
 }) {
   const live = isLiveStatus(step.status) && !(step.status === "pending" && step.kind !== "consent");
   const failed = isFailedStatus(step.status);
-  const denied = step.status === "denied";
+  const blocked = isBlockedCall(step);
+  const denied = step.status === "denied" && !blocked;
   const awaiting = step.kind === "consent" && isLiveStatus(step.status);
   const stopped = isStoppedStatus(step.status);
   const sql = step.preview && isSqlPreview(step.preview) ? step.preview : undefined;
   const output = step.detail?.trim() && step.detail.trim() !== step.text.trim() ? step.detail.trim() : undefined;
-  const hasBody = Boolean(sql || output || (failed && !denied));
-  const [open, setOpen] = useState(defaultOpen || (live && Boolean(sql)) || (failed && !denied));
+  const hasBody = Boolean(sql || output || (failed && !denied) || blocked);
+  const [open, setOpen] = useState(defaultOpen || (live && Boolean(sql)) || (failed && !denied) || blocked);
+  // A failed call opens on why it failed (L9); its statement shows once the reader opens the card.
+  const [opened, setOpened] = useState(false);
+  const toggle = () => {
+    setOpened(true);
+    setOpen((value) => !value);
+  };
+  const showSql = Boolean(sql) && open && (!failed || denied || opened);
   const watched = useWatched(live);
   const time = measured(step, watched);
   const mark = markOf(step);
-  const Icon = KIND_ICON[kindOf(step)];
+  const Icon = blocked ? refusedIcon(step) : KIND_ICON[kindOf(step)];
   const Chevron = open ? ChevronUp : ChevronDown;
   const target = toolTarget(step, role);
   const progress = live && step.text && kindOf(step) !== "skill" ? step.text : undefined;
@@ -379,18 +427,22 @@ export function ToolCard({
       data-testid="tool-card"
       className={cn(
         "nova-chat-item overflow-hidden rounded-[10px] border bg-surface focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        awaiting ? "border-status-warning" : failed && !denied ? "border-status-danger" : "border-border",
+        awaiting || blocked ? "border-status-warning" : failed && !denied ? "border-status-danger" : "border-border",
       )}
     >
       <div className="flex h-[38px] items-center gap-2 ps-2 pe-2.5">
         <span aria-hidden="true" className="flex size-[22px] shrink-0 items-center justify-center rounded-md bg-subtle">
-          {step.kind === "consent" ? <ShieldQuestion className="size-3 text-ink-secondary" /> : <Icon className="size-3 text-ink-secondary" />}
+          {step.kind === "consent" ? (
+            <ShieldQuestion className="size-3 text-ink-secondary" />
+          ) : (
+            <Icon className="size-3 text-ink-secondary" />
+          )}
         </span>
         <button
           type="button"
           aria-expanded={hasBody ? open : undefined}
           disabled={!hasBody}
-          onClick={() => setOpen((value) => !value)}
+          onClick={toggle}
           className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-start focus-visible:outline-none"
         >
           <span className={cn("shrink-0 type-body-medium", stopped || denied ? "text-muted-foreground" : "text-foreground")}>{title}</span>
@@ -398,6 +450,8 @@ export function ToolCard({
         </button>
         {awaiting ? (
           <StatusBadge tone="warning">Awaiting approval</StatusBadge>
+        ) : blocked ? (
+          <StatusBadge tone="warning">Blocked by policy</StatusBadge>
         ) : denied ? (
           <StatusBadge tone="neutral">Denied</StatusBadge>
         ) : (
@@ -421,7 +475,7 @@ export function ToolCard({
           <button
             type="button"
             aria-label={open ? `Hide ${title} details` : `Show ${title} details`}
-            onClick={() => setOpen((value) => !value)}
+            onClick={toggle}
             className="flex size-4 shrink-0 items-center justify-center rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             <Chevron aria-hidden="true" className="size-3 text-muted-foreground" />
@@ -436,7 +490,7 @@ export function ToolCard({
           <p className="type-caption text-muted-foreground">{progress}</p>
         </div>
       ) : null}
-      {open && sql ? (
+      {showSql && sql ? (
         <>
           <Section label="Input" meta="SQL" />
           <SqlBlock sql={sql} />
@@ -448,7 +502,12 @@ export function ToolCard({
           <p className="px-2.5 pb-2 type-caption whitespace-pre-wrap text-ink-secondary">{output}</p>
         </>
       ) : null}
-      {open && failed && !denied ? (
+      {open && blocked ? (
+        <p className="border-t border-border bg-status-warning-bg px-2.5 py-2 type-caption text-foreground">
+          {step.reason ?? step.text}
+        </p>
+      ) : null}
+      {open && failed && !denied && !blocked ? (
         <div className="flex flex-col gap-1 border-t border-border bg-status-danger-bg px-2.5 py-2">
           <p className="type-caption text-status-danger">{step.reason ?? step.text}</p>
           {output ? <p className="type-caption text-ink-secondary">{output}</p> : null}
@@ -459,8 +518,22 @@ export function ToolCard({
 }
 
 /** A finished run's calls, folded into one card ("Ran 2 queries · 4.8 s"). */
-function ToolGroup({ tools, role }: { tools: RailStep[]; role?: string | null }) {
-  const [open, setOpen] = useState(false);
+function ToolGroup({
+  tools,
+  role,
+  defaultOpen = false,
+  summary = "kinds",
+}: {
+  tools: RailStep[];
+  role?: string | null;
+  defaultOpen?: boolean;
+  summary?: GroupSummary;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  // A trace step picked later opens the group too.
+  useEffect(() => {
+    if (defaultOpen) setOpen(true);
+  }, [defaultOpen]);
   const [active, setActive] = useState<string | null>(null);
   const total = tools.reduce((sum, step) => sum + (step.durationMs ?? 0), 0);
   const time = tools.every((step) => step.durationMs !== undefined) && total >= 100 ? formatSeconds(total) : undefined;
@@ -484,25 +557,29 @@ function ToolGroup({ tools, role }: { tools: RailStep[]; role?: string | null })
   }, [tools]);
 
   return (
-    <div className="nova-chat-item overflow-hidden rounded-[10px] border border-border bg-surface">
+    <div className="nova-chat-item overflow-hidden rounded-[10px] border border-border bg-surface max-lg:rounded-xl">
       <button
         type="button"
         data-testid="process-rail-toggle"
         data-state={open ? "open" : "closed"}
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="flex h-[34px] w-full items-center gap-2 px-2.5 text-start transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+        className="flex h-[34px] w-full items-center gap-2 px-2.5 text-start transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset max-lg:h-11 max-lg:px-3"
       >
-        <Layers aria-hidden="true" className="size-[13px] shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate type-body-medium text-foreground">{groupSummary(tools)}</span>
-        <CircleCheck aria-hidden="true" className="size-[13px] shrink-0 text-status-success" />
+        {/* mob_studio `folded` card on phones and tablets: a 44 px row, a
+            16 px database icon in the success tone, the time beside the label. */}
+        <Layers aria-hidden="true" className="size-[13px] shrink-0 text-muted-foreground max-lg:hidden" />
+        <Database aria-hidden="true" className="hidden size-4 shrink-0 text-status-success max-lg:block" />
+        <span className="min-w-0 flex-1 truncate type-body-medium text-foreground max-lg:flex-none max-lg:text-ink-secondary">{groupSummary(tools, summary)}</span>
+        <CircleCheck aria-hidden="true" className="size-[13px] shrink-0 text-status-success max-lg:hidden" />
         {time ? <span className="shrink-0 type-caption tabular-nums text-muted-foreground">{time}</span> : null}
-        <Chevron aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+        <span aria-hidden="true" className="hidden flex-1 max-lg:block" />
+        <Chevron aria-hidden="true" className="size-3 shrink-0 text-muted-foreground max-lg:size-4" />
       </button>
       {open ? (
         <ul aria-label="Run steps">
           {tools.map((step) => {
-            const Icon = KIND_ICON[kindOf(step)];
+            const Icon = readsImage(step) ? FileImage : KIND_ICON[kindOf(step)];
             const mark = markOf(step);
             const sql = step.preview && isSqlPreview(step.preview) ? step.preview : undefined;
             const output = step.detail?.trim() && step.detail.trim() !== step.text.trim() ? step.detail.trim() : undefined;
@@ -515,7 +592,7 @@ function ToolGroup({ tools, role }: { tools: RailStep[]; role?: string | null })
                   disabled={!opens}
                   aria-expanded={opens ? expanded : undefined}
                   onClick={() => setActive(expanded ? null : step.id)}
-                  className="flex h-[30px] w-full items-center gap-2 ps-3 pe-2.5 text-start hover:enabled:bg-subtle focus-visible:outline-none"
+                  className="flex h-[29px] w-full items-center gap-2 ps-3 pe-2.5 text-start hover:enabled:bg-subtle focus-visible:outline-none"
                 >
                   <Icon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
                   <span className="shrink-0 type-caption-medium text-foreground">{toolTitle(step)}</span>
@@ -554,8 +631,21 @@ export function RunTrace({
   onStop,
   thoughtMs,
   waiting = false,
+  linked,
+  summary = "kinds",
 }: {
   steps: RailStep[];
+  /**
+   * "count": the conversation beside a trace (O2, O3). A group of one kind
+   * keeps its words, a mix is counted, and a run with a failed call folds
+   * each stretch of two or more finished calls around the failed card.
+   */
+  summary?: GroupSummary;
+  /**
+   * A trace step the reader picked (O2, O3): the part of the run it belongs to
+   * ("thought", or a tool step's id) is outlined under the step's label.
+   */
+  linked?: { target: string; label: ReactNode };
   running: boolean;
   /** The run is paused on a question to the person (L8): its finished work folds as a settled run's. */
   waiting?: boolean;
@@ -570,22 +660,79 @@ export function RunTrace({
   const recordedThought = thoughtMs ?? (thinking.length && thinking.every((step) => step.durationMs !== undefined)
     ? thinking.reduce((sum, step) => sum + (step.durationMs ?? 0), 0)
     : undefined);
-  const tools = useMemo(() => steps.filter((step) => step.kind === "tool" || step.kind === "consent"), [steps]);
+  const tools = useMemo(
+    () => steps.filter((step) => step.kind === "tool" || step.kind === "consent" || isBlockedCall(step)),
+    [steps],
+  );
   const working = running && !waiting;
   const thinkingLive = working && steps.some((step) => step.kind === "thinking" && isLiveStatus(step.status))
     || (working && !tools.some((step) => isLiveStatus(step.status)) && !tools.length);
   const settled = !working && !stopped && tools.length > 0 && tools.every((step) => step.status === "done" || step.status === "approved");
   if (!lines.length && !tools.length && !running) return null;
   return (
-    <div className="flex flex-col gap-3" data-running={running || undefined}>
-      <Thought lines={lines} live={thinkingLive} recordedMs={recordedThought} />
+    <div className={cn("flex flex-col", summary === "count" ? "gap-2.5" : "gap-3")} data-running={running || undefined}>
+      <LinkedPart linked={linked} on={linked?.target === "thought" && lines.length > 0} padded>
+        <Thought lines={lines} live={thinkingLive} recordedMs={recordedThought} />
+      </LinkedPart>
       {settled ? (
-        <ToolGroup tools={tools} role={role} />
+        <LinkedPart linked={linked} on={tools.some((step) => step.id === linked?.target)}>
+          <ToolGroup tools={tools} role={role} defaultOpen={Boolean(linked)} summary={summary} />
+        </LinkedPart>
       ) : (
-        tools.map((step) => (
-          <ToolCard key={step.id} step={step} role={role} onStop={working ? onStop : undefined} />
-        ))
+        stretches(tools, summary === "count" && !working).map((part) =>
+          part.length > 1 ? (
+            <LinkedPart key={part[0].id} linked={linked} on={part.some((step) => step.id === linked?.target)}>
+              <ToolGroup tools={part} role={role} defaultOpen={Boolean(linked)} summary={summary} />
+            </LinkedPart>
+          ) : (
+            <LinkedPart key={part[0].id} linked={linked} on={part[0].id === linked?.target}>
+              <ToolCard step={part[0]} role={role} onStop={working ? onStop : undefined} />
+            </LinkedPart>
+          ),
+        )
       )}
+      {tools.flatMap((step) => (step.access ? [<AccessDeniedCard key={`access-${step.id}`} refusal={step.access} />] : []))}
+    </div>
+  );
+}
+
+/**
+ * The calls as they are shown: one each, or (O3) each stretch of two or
+ * more finished calls folded, with anything else as its own card.
+ */
+function stretches(tools: RailStep[], fold: boolean): RailStep[][] {
+  if (!fold) return tools.map((step) => [step]);
+  const parts: RailStep[][] = [];
+  let run: RailStep[] = [];
+  const flush = () => {
+    if (run.length > 1) parts.push(run);
+    else for (const step of run) parts.push([step]);
+    run = [];
+  };
+  for (const step of tools) {
+    if (step.kind === "tool" && step.status === "done") run.push(step);
+    else {
+      flush();
+      parts.push([step]);
+    }
+  }
+  flush();
+  return parts;
+}
+
+/** The picked trace step's label over the part of the run it belongs to. */
+function LinkedPart({ linked, on, padded = false, children }: {
+  linked?: { label: ReactNode };
+  on: boolean;
+  /** A bare row (the thought) gets room inside the outline; a card is outlined as it is. */
+  padded?: boolean;
+  children: ReactNode;
+}) {
+  if (!linked || !on) return <>{children}</>;
+  return (
+    <div className="flex flex-col items-start gap-1" data-testid="run-linked-step">
+      {linked.label}
+      <div className={cn("w-full rounded-[10px] border border-lake bg-lake-subtle shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--accent-lake)_50%,transparent)]", padded ? "px-1.5 py-[4.5px]" : "rounded-xl ps-[4.5px] pe-[1.5px] py-[4.5px]")}>{children}</div>
     </div>
   );
 }

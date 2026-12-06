@@ -15,11 +15,15 @@ const mocks = vi.hoisted(() => ({
   upload: vi.fn(),
   update: vi.fn(),
   remove: vi.fn(),
+  list: vi.fn(),
+  createThread: vi.fn(),
+  stream: vi.fn(),
 }));
 vi.mock("@/features/agents/api", () => ({
   agentsApi: mocks,
   skillsApi: mocks,
   studioApi: mocks,
+  streamAgentTurn: mocks.stream,
 }));
 
 const documentText =
@@ -257,7 +261,7 @@ describe("Studio personal capabilities", () => {
       .element(page.getByRole("button", { name: "Save skill", exact: true }))
       .toBeDisabled();
     await userEvent.upload(
-      page.getByLabelText("Upload SKILL.md"),
+      page.getByLabelText("Upload SKILL.md and its files"),
       new File([documentText], "SKILL.md", { type: "text/markdown" }),
     );
     await expect.element(page.getByText("Name and description", { exact: true })).toBeVisible();
@@ -270,7 +274,7 @@ describe("Studio personal capabilities", () => {
     expect(mocks.upload).not.toHaveBeenCalled();
     await userEvent.click(page.getByRole("button", { name: "Save skill", exact: true }));
     await expect.poll(() => mocks.upload.mock.calls.length).toBe(1);
-    expect(mocks.upload).toHaveBeenCalledWith(checked);
+    expect(mocks.upload).toHaveBeenCalledWith(checked, []);
     await expect.element(page.getByText("Get started with skills")).toBeVisible();
   });
 
@@ -278,7 +282,7 @@ describe("Studio personal capabilities", () => {
     verify.mockRejectedValueOnce(new Error("Add YAML frontmatter."));
     await openUpload();
     await userEvent.upload(
-      page.getByLabelText("Upload SKILL.md"),
+      page.getByLabelText("Upload SKILL.md and its files"),
       new File([documentText], "SKILL.md"),
     );
     await expect.element(page.getByText("Add YAML frontmatter.")).toBeVisible();
@@ -309,36 +313,86 @@ describe("Studio personal capabilities", () => {
     expect(mocks.upload).not.toHaveBeenCalled();
   });
 
-  it("accepts 25 MB files and rejects files above the limit", async () => {
+  it("accepts 5 MB with its files and rejects anything above the limit", async () => {
     await openUpload();
     const contents = new Uint8Array(MAX_SKILL_BYTES + 1).fill(120);
-    // Attach the 25 MB files in the page: userEvent.upload ships each one
-    // through the browser driver, which alone can exceed the test timeout.
-    const chooseFile = (file: File) => {
-      const input = page.getByLabelText("Upload SKILL.md").element() as HTMLInputElement;
+    // Attach the files in the page: userEvent.upload ships each one through
+    // the browser driver, which alone can exceed the test timeout.
+    const chooseFiles = (...files: File[]) => {
+      const input = page.getByLabelText("Upload SKILL.md and its files").element() as HTMLInputElement;
       const transfer = new DataTransfer();
-      transfer.items.add(file);
+      for (const file of files) transfer.items.add(file);
       input.files = transfer.files;
       input.dispatchEvent(new Event("change", { bubbles: true }));
     };
-    chooseFile(new File([contents], "SKILL.md"));
+    chooseFiles(new File([contents], "SKILL.md"));
     await expect
       .element(page.getByRole("alert"))
-      .toHaveTextContent("25 MB or smaller");
+      .toHaveTextContent("5 MB or smaller together");
     expect(verify).not.toHaveBeenCalled();
-    chooseFile(new File([contents.subarray(0, MAX_SKILL_BYTES)], "SKILL.md"));
+    chooseFiles(new File([contents.subarray(0, MAX_SKILL_BYTES)], "SKILL.md"));
     await expect.poll(() => verify.mock.calls.length).toBe(1);
     expect((verify.mock.calls[0][0] as string).length).toBeGreaterThanOrEqual(MAX_SKILL_BYTES);
-    chooseFile(new File(["x"], "notes.md"));
+    // The limit covers SKILL.md and its files together.
+    chooseFiles(new File(["code,reason\nD1,Damaged\n"], "refund_reasons.csv"));
     await expect
       .element(page.getByRole("alert"))
-      .toHaveTextContent("Choose one file named SKILL.md.");
+      .toHaveTextContent("5 MB or smaller together");
+    chooseFiles(new File(["x"], "notes.md"), new File(["y"], "SKILL.md"), new File(["z"], "skill.md"));
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("Choose one SKILL.md, plus any files it refers to.");
+  });
+
+  it("tries the unsaved skill on one question and reports the answer, queries and time", async () => {
+    mocks.list.mockResolvedValue({ agents: [{ agent_id: "astro" }], count: 1 });
+    mocks.createThread.mockResolvedValue({ thread_id: "t-try" });
+    mocks.stream.mockImplementation(async (_agent: string, _thread: string, _text: string, options: {
+      onEvent: (event: unknown) => void;
+    }) => {
+      options.onEvent({ type: "part.start", partId: "tool-1", part: { type: "tool", toolName: "semantic_query", toolCallId: "c1" } });
+      options.onEvent({ type: "part.start", partId: "text-1", part: { type: "text" } });
+      options.onEvent({ type: "part.delta", partId: "text-1", text: "Malang's refund rate was 4.4% last week.", replace: false });
+    });
+    await openUpload();
+    await userEvent.upload(page.getByLabelText("Upload SKILL.md and its files"), new File([documentText], "SKILL.md"));
+    await expect.poll(() => verify.mock.calls.length).toBe(1);
+    await userEvent.fill(page.getByRole("textbox", { name: "A question to try the skill on" }), "Refund rate in Malang last week?");
+    await userEvent.click(page.getByRole("button", { name: "Try the skill" }));
+    await expect.element(page.getByText(/Skill used · 1 query · \d+ s/)).toBeVisible();
+    await expect.element(page.getByText("Malang's refund rate was 4.4% last week.")).toBeVisible();
+    expect(mocks.createThread).toHaveBeenCalledWith("astro", "Try weekly-review");
+    const [agent, thread, question, options] = mocks.stream.mock.calls[0];
+    expect([agent, thread, question]).toEqual(["astro", "t-try", "Refund rate in Malang last week?"]);
+    expect(options.trialSkill.document).toContain("name: weekly-review");
+    expect(mocks.upload).not.toHaveBeenCalled();
+  });
+
+  it("keeps reference files beside SKILL.md and sends them with the check and the save", async () => {
+    await openUpload();
+    await userEvent.upload(page.getByLabelText("Upload SKILL.md and its files"), [
+      new File([documentText], "SKILL.md"),
+      new File(["code,reason\nD1,Arrived damaged\nD2,Wrong item\nD3,Late\nD4,Other\n"], "refund_reasons.csv"),
+    ]);
+    await expect.element(page.getByText("4 rows · reference table")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Remove refund_reasons.csv" })).toBeVisible();
+    await expect.poll(() => verify.mock.calls.length).toBe(1);
+    const sent = (api.post as unknown as { mock: { calls: [string, { files: { name: string; media_type: string }[] }][] } })
+      .mock.calls.find(([path]) => path === "/agents/studio/skills/verify")![1];
+    expect(sent.files.map(({ name, media_type }) => [name, media_type])).toEqual([["refund_reasons.csv", "text/csv"]]);
+    await userEvent.upload(page.getByLabelText("Upload SKILL.md and its files"), new File(["#!/bin/sh"], "run.sh"));
+    await expect.element(page.getByRole("alert")).toHaveTextContent("run.sh is not a text file a skill can keep");
+    await userEvent.click(page.getByRole("button", { name: "Save skill", exact: true }));
+    await expect.poll(() => mocks.upload.mock.calls.length).toBe(1);
+    expect(mocks.upload.mock.calls[0][1]).toEqual([
+      { name: "refund_reasons.csv", media_type: "text/csv", content: "code,reason\nD1,Arrived damaged\nD2,Wrong item\nD3,Late\nD4,Other\n" },
+    ]);
   });
 
   it("lays out Upload a skill in both themes, with Save reachable at phone width", async () => {
     await openUpload();
     await userEvent.upload(
-      page.getByLabelText("Upload SKILL.md"),
+      page.getByLabelText("Upload SKILL.md and its files"),
       new File([documentText], "SKILL.md"),
     );
     for (const theme of ["light", "dark"]) {

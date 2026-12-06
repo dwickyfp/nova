@@ -100,14 +100,26 @@ the chart named.
    "Cells B4:E9"). Everything outside the area fades, because Astro changes
    only what is inside it.
 3. Type what you want, or click **Rewrite**, **Restyle**, **Explain** or **Fix
-   numbers**. Type **@** to mention Astro, an agent or a semantic view. Tables
-   are not listed: mention a semantic view instead.
+   numbers**. Type **@** to mention Astro, a semantic view or one of its
+   metrics, or a file from **My files**; type in **Mention** to narrow the
+   list. Tables are not listed: mention a semantic view instead.
 4. Click **Send**. Your request appears in the message box of the chat beside
    the artifact, and the area is named on a chip above it. The message box
    asks **What should change in this range?** (or text, selection or area).
    Check the request and send it. Astro changes only what is inside the area.
    On the full-width page, a new chat opens beside the artifact with the
    request ready.
+
+In a sheet, the right-click menu also holds the usual cell commands:
+**Cut**, **Copy**, **Paste**, **Insert rows above**, **Insert columns left**,
+**Clear contents**, **Delete rows**, **Add comment**, **Format cells…** (moves
+to the number formats in the toolbar) and **Chart this range** (asks Astro for
+a chart). The menu names the count and rows, for example **Insert 7 rows
+above** or **Delete rows 7–13**. Inserting or deleting moves the cells,
+formulas, totals, rules and comments below with them; a reference to a deleted
+cell shows **#REF!**. Rows that come from data keep their shape, so you can't
+insert or delete rows inside them. With view access, only **Copy** and **Chart
+this range** are available.
 
 Selecting cells, text or shapes in the open artifact also puts them on the
 chip. To ask about the whole artifact again, click **Remove** (the X) on the
@@ -151,6 +163,31 @@ When someone asks for edit access, the request appears in the dialog. Click
 If you can only view an artifact, the full-width page says so and shows
 **Request edit access**. The owner sees your request the next time they open
 **Share**.
+
+## On a tablet or phone
+
+On a tablet, an artifact you open from a chat appears beside the chat. A
+sheet shows as a read-only table there; tap a row to ask about it, or tap
+**Full screen** to edit. **Close artifact** hides it again.
+
+On a phone, open **More** and tap **Artifacts**. The back arrow at the top
+returns to **More**. An artifact opens full screen, and a sheet reads as a
+table: its first column stays in place while you swipe the grid sideways for
+the other columns.
+
+To ask Astro about some rows of a sheet on a phone:
+
+1. Touch and hold a row until it is marked, then drag up or down to mark more
+   rows. Lift your finger.
+2. Tap **Ask Astro** above the marked rows. **Copy** copies them instead,
+   and **Comment** leaves a note on them for the people who share the sheet.
+3. In **Ask Astro about this area**, type what should change or tap
+   **Rewrite**, **Restyle**, **Explain** or **Fix numbers**, then tap
+   **Send**. Astro changes only the marked rows, and you review the change
+   before it is kept.
+
+**Share** opens as a sheet from the bottom of the screen, with the same
+choices as on a computer.
 
 ## Edit with AI
 

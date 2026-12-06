@@ -102,12 +102,12 @@ export function ArtifactSplit({
   return (
     <ArtifactChatLinkProvider value={link}>
       <div className="flex min-h-0 flex-1">
-        <div className="flex min-h-0 min-w-[300px] flex-1 flex-col max-sm:hidden">{children}</div>
+        <div className="flex min-h-0 min-w-[300px] flex-1 flex-col max-lg:w-[340px] max-lg:flex-none max-sm:hidden">{children}</div>
         <div
           className={
             mentioned
-              ? "flex min-h-0 w-[820px] max-w-[calc(100%-300px)] shrink-0 border-s border-border max-sm:w-full max-sm:max-w-full max-sm:border-s-0"
-              : "flex min-h-0 w-[880px] max-w-[calc(100%-300px)] shrink-0 border-s border-border max-sm:w-full max-sm:max-w-full max-sm:border-s-0"
+              ? "flex min-h-0 w-[820px] max-w-[calc(100%-300px)] shrink-0 border-s border-border max-lg:w-auto max-lg:min-w-0 max-lg:max-w-none max-lg:flex-1 max-sm:w-full max-sm:max-w-full max-sm:border-s-0"
+              : "flex min-h-0 w-[880px] max-w-[calc(100%-300px)] shrink-0 border-s border-border max-lg:w-auto max-lg:min-w-0 max-lg:max-w-none max-lg:flex-1 max-sm:w-full max-sm:max-w-full max-sm:border-s-0"
           }
         >
           <ArtifactShell

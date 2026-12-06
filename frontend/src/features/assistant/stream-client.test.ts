@@ -73,6 +73,16 @@ describe("toConsentPayload", () => {
     await streamAssistantTurn("thread", "No files", {onEvent: vi.fn()});
     expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).not.toHaveProperty("attachments");
   });
+  it("names uploaded files by id instead of sending their content", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("", {status: 200, headers: {"Content-Type": "text/event-stream"}}));
+    await streamAssistantTurn("thread", "Compare", {
+      onEvent: vi.fn(),
+      files: [{name: "stores_q3.csv", mediaType: "text/plain", uploadId: "up_1"}],
+    });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.attachment_ids).toEqual(["up_1"]);
+    expect(body).not.toHaveProperty("attachments");
+  });
   it("drops duplicate UI program chunks during journal replay", async () => {
     const chunk =
       'event: ui_delta\ndata: {"run_id":"run-ui","sequence":2,"content_index":1,"content_id":"content-1","text":"root = Col([])"}\n\n';

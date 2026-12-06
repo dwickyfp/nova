@@ -284,6 +284,9 @@ describe("MigrationPage", () => {
     await expect
       .element(screen.getByText("Type MIGRATE 2 DATABASES to confirm"))
       .toBeVisible();
+    const writable = screen.getByRole("switch", { name: "Keep the source writable during the copy" });
+    await expect.element(writable).toBeChecked();
+    await expect.element(writable).toBeDisabled();
     expect(apiMocks.post).toHaveBeenCalledWith("/migration/plan", {
       source: "origin",
       database: "analytics",

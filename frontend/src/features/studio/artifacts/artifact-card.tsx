@@ -63,13 +63,19 @@ export function ArtifactChatCard({
       data-open={open || undefined}
       className={cn(
         "relative flex h-12 w-full items-center gap-2.5 rounded-[10px] border px-2.5",
-        open ? "border-lake bg-lake-subtle" : "border-border bg-surface",
+        // mob_studio artifact card on phones and tablets: 64 high, radius 14,
+        // padding 0 12, a 32 px tile; open beside the chat it has a 1.5 px lake edge.
+        "max-lg:h-16 max-lg:gap-3 max-lg:rounded-[14px] max-lg:px-3",
+        open ? "border-lake bg-lake-subtle max-lg:border-[1.5px] max-lg:bg-selected" : "border-border bg-surface",
       )}
     >
-      <KindTile kind={kind} size={28} />
+      <KindTile kind={kind} size={28} className="max-lg:size-8 max-lg:[&_svg]:size-[18px]" />
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="truncate type-body-medium">{title}</span>
-        <span className="truncate type-caption text-muted-foreground">{meta ?? KIND_LOOK[kind].label}</span>
+        <span className="truncate type-caption text-muted-foreground">
+          {meta ?? KIND_LOOK[kind].label}
+          {open ? <span className="hidden max-lg:inline"> · open beside</span> : null}
+        </span>
       </div>
       <Button
         type="button"
@@ -77,7 +83,7 @@ export function ArtifactChatCard({
         size="sm"
         aria-label={`Open ${title}`}
         onClick={() => nav.open(artifactId)}
-        className="after:absolute after:inset-0 after:content-['']"
+        className={cn("after:absolute after:inset-0 after:content-['']", open && "max-lg:sr-only")}
       >
         Open
       </Button>

@@ -76,7 +76,8 @@ export function AppliedFilterChip({ name, value, onClear, clearLabel, tone = 'de
       <span className={cn('truncate', selected ? '' : 'text-foreground')}>{value}</span>
     </Label>
     {onClear && <button type='button' aria-label={clearLabel ?? `Clear ${name ?? value}`} onClick={onClear}
-      className={cn('inline-flex size-4 shrink-0 items-center justify-center rounded-xs outline-none focus-visible:ring-2 focus-visible:ring-ring',
+      // SPEC: a 12 px x icon; the after-element keeps a 20 px hit area without widening the chip.
+      className={cn('relative inline-flex size-3 shrink-0 items-center justify-center rounded-xs outline-none after:absolute after:-inset-1 focus-visible:ring-2 focus-visible:ring-ring',
         selected ? 'text-lake' : 'text-muted-foreground hover:text-foreground')}>
       <X aria-hidden className='size-3' />
     </button>}

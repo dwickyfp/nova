@@ -125,15 +125,23 @@ it.each([
   const onOpen = vi.fn();
   const screen = await mount({ onOpen });
 
-  await expect.element(screen.getByRole("heading", { level: 1, name: "News" })).toBeVisible();
+  const phone = width < 640;
+  // A phone (M7) titles the page in its app bar and names the paper in the masthead.
+  await expect.element(screen.getByRole("heading", { level: phone ? 2 : 1, name: "News", exact: true })).toBeVisible();
+  if (phone) await expect.element(screen.getByRole("heading", { level: 1 })).toBeVisible();
   // The critical story leads even though the edition lists it second.
   const lead = screen.getByRole("article", { name: "Lead story" });
   await expect
     .element(lead.getByRole("heading", { level: 2, name: "Revenue fell 34.6% in Bandung" }))
     .toBeVisible();
-  await expect.element(lead.getByText("What happened", { exact: true })).toBeVisible();
-  await expect.element(lead.getByText("What to check", { exact: true })).toBeVisible();
-  await expect.element(screen.getByRole("group", { name: "Days shown" }).first()).toBeInTheDocument();
+  if (!phone) {
+    await expect.element(lead.getByText("What happened", { exact: true })).toBeVisible();
+    await expect.element(lead.getByText("What to check", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("group", { name: "Days shown" }).first()).toBeInTheDocument();
+  } else {
+    // The phone's chart reads a day on a tap.
+    await expect.element(lead.getByRole("img", { name: /last \d+ days/ })).toBeVisible();
+  }
   // The other story moves to "In brief", beside the lead on a wide screen.
   const brief = document.querySelector('[data-slot="in-brief"]')!;
   expect(brief.textContent).toContain("Revenue rose 14.3% in Online");
@@ -148,6 +156,24 @@ it.each([
   for (const element of document.querySelectorAll("article, figure, section"))
     expect(element.getBoundingClientRect().right).toBeLessThanOrEqual(width + 0.5);
   await page.screenshot();
+});
+
+it("lays out the tablet front page as KPI cards, the lead story and In brief beside it (M9)", async () => {
+  await page.viewport(820, 1152);
+  vi.spyOn(newspaperApi, "read").mockResolvedValue(paper);
+  const screen = await mount();
+
+  const lead = screen.getByRole("article", { name: "Lead story" });
+  await expect.element(lead.getByRole("heading", { level: 2, name: "Revenue fell 34.6% in Bandung" })).toBeVisible();
+  const headline = getComputedStyle(lead.getByRole("heading", { level: 2 }).element());
+  expect([headline.fontSize, headline.lineHeight]).toEqual(["28px", "34px"]);
+  const brief = document.querySelector('[data-slot="in-brief"]')!.getBoundingClientRect();
+  expect(brief.left).toBeGreaterThan(lead.element().getBoundingClientRect().right);
+  expect(getComputedStyle(document.querySelector('[data-slot="in-brief"]')!).borderInlineStartWidth).toBe("1px");
+  for (const card of document.querySelectorAll('[data-slot="conditions"] > div'))
+    expect(card.getBoundingClientRect().height).toBe(84);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(820);
+  await page.viewport(1280, 800);
 });
 
 it("explains an edition with nothing the reader can see", async () => {
@@ -308,6 +334,11 @@ it.each([
     .toBeVisible();
   await expect.element(screen.getByRole("heading", { name: "What happened" })).toBeInTheDocument();
   await expect.element(screen.getByRole("heading", { name: "Business rules" })).toBeInTheDocument();
+  if (width < 640) {
+    // M8: the desk in a pushed app bar, and "Ask about this story" where the tabs were.
+    await expect.element(screen.getByRole("button", { name: "Back to the front page" })).toBeVisible();
+    await expect.element(screen.getByRole("heading", { level: 1, name: "News retail sales desk" })).toBeVisible();
+  }
   await expect
     .element(screen.getByText("A daily move of more than ten percent must be explained in the weekly review."))
     .toBeInTheDocument();
@@ -327,4 +358,41 @@ it("asks for an agent before a story can be investigated", async () => {
   await expect.element(button).toBeDisabled();
   await expect.element(button).toHaveAttribute("title", "Add an agent in Studio to investigate stories");
   expect(investigate).not.toHaveBeenCalled();
+});
+
+// N4b: a newer pressing waits behind a notice that names the move once, with
+// both percentages at one precision and each unit written once.
+it("announces a newer pressing with matching precision and one unit", async () => {
+  const condition = (metric: string, label: string, unit: string, value: number) => ({
+    metric, metric_label: label, unit, value, before: value, change: 0, relative_change: 0, impact: null, series: [],
+  });
+  const at = (pressed: string, refund: number, stockouts: number): Newspaper => ({
+    ...paper,
+    sections: [{
+      ...paper.sections[0],
+      pressed_at: pressed,
+      conditions: [condition("refund_rate", "Refund rate", "%", refund), condition("stockouts", "Stock-outs", "SKUs", stockouts)],
+    }],
+  });
+  const read = vi.spyOn(newspaperApi, "read").mockResolvedValue(at("2026-10-05T02:00:00Z", 6, 130));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const screen = await render(
+    <QueryClientProvider client={client}>
+      <div className="flex h-dvh min-w-0 flex-col">
+        <NewspaperPage onOpen={vi.fn()} onInvestigate={vi.fn()} />
+      </div>
+    </QueryClientProvider>,
+  );
+  await expect.element(screen.getByRole("heading", { level: 2, name: "Revenue fell 34.6% in Bandung" })).toBeVisible();
+
+  read.mockResolvedValue(at("2026-10-05T02:58:00Z", 6.1, 112));
+  await client.invalidateQueries();
+  const notice = screen.getByRole("status").filter({ hasText: "Show what changed" });
+  await expect.element(notice).toHaveTextContent(/Refund rate is now 6\.1%, up from 6\.0% at/);
+  expect(notice.element().textContent).not.toContain("SKUs SKUs");
+  await notice.getByRole("button", { name: "Show what changed" }).click();
+  // The moved figure is marked, in the strip and in the tablet cards alike.
+  await expect
+    .poll(() => [...document.querySelectorAll('[data-slot="conditions"] [data-updated]')].map((node) => node.textContent))
+    .toContain("112 SKUs");
 });

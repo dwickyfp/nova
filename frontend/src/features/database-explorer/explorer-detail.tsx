@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import {
   AlertCircle,
-  ArrowRight,
   Blocks,
   Cloud,
   Database,
@@ -9,15 +8,10 @@ import {
   Loader2,
   Plus,
   RefreshCw,
-  Sigma,
-  Split,
-  Table,
   Trash2,
-  UserCog,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { StateBadge } from '@/components/ui/status-badge'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenuItem,
@@ -36,14 +30,20 @@ import {
   OBJECT_GROUP_DEFS,
 } from './helpers'
 import { TableDetail, type TableTab } from './table-detail'
-import { RoutineLoadDetail, StreamDetail } from './stream-routine-detail'
+import { PipeDetail } from './pipe-detail'
+import { RoutineLoadDetail } from './routine-load-detail'
+import { StreamDetail } from './stream-detail'
+import { TaskDetail } from './task-detail'
 import { GroupTable } from './group-table'
 import { ObjectHeader } from './object-header'
 import { StageFilesPanel } from './stage-files-panel'
-import { SqlCodeBlock } from './sql-code-block'
 import { ViewDetail } from './view-detail'
+import { ExternalCatalog } from './external-catalog'
+import { FunctionDetail } from './function-detail'
+import { FunctionsGroup } from './functions-group'
 import { MvDetail } from './mv-detail'
-import { SchemaHeader, SchemaOverview, schemaTotals } from './schema-overview'
+import { SemanticViewObject } from './semantic-view-object'
+import { SchemaAccessTab, SchemaChangesTab, SchemaHeader, SchemaOverview, schemaTotals } from './schema-overview'
 import type {
   CatalogsResponse,
   DatabaseObjectsResponse,
@@ -56,6 +56,8 @@ import type {
 } from './types'
 
 // ── Detail Panel ──────────────────────────────────────────────
+
+type SchemaTab = 'overview' | 'objects' | 'access' | 'changes'
 
 export function ExplorerDetail({
   node,
@@ -80,6 +82,7 @@ export function ExplorerDetail({
   onCreateCatalog,
   onDropCatalog,
   onRefreshMetadata,
+  canRefreshMetadata = false,
   refreshingCatalog,
   onOpenNode,
   onQuery,
@@ -109,6 +112,9 @@ export function ExplorerDetail({
   onDropCatalog?: (name: string) => void
   /** Present only for a security-admin role: re-sync one catalog's metadata. */
   onRefreshMetadata?: (name: string) => void
+  /** A security administration role: may refresh every catalog. Others may
+   * refresh an external catalog the API says they own or hold REFRESH on. */
+  canRefreshMetadata?: boolean
   refreshingCatalog?: string | null
   /** Select a tree node and expand its ancestors. */
   onOpenNode?: (id: string, expand: string[]) => void
@@ -121,7 +127,7 @@ export function ExplorerDetail({
   const [ownTableTab, setOwnTableTab] = useState<TableTab>('columns')
   const tableTab = tableTabProp ?? ownTableTab
   const setTableTab = onTableTabChange ?? setOwnTableTab
-  const [schemaTab, setSchemaTab] = useState<'overview' | 'objects'>('overview')
+  const [schemaTab, setSchemaTab] = useState<SchemaTab>('overview')
 
   if (!node) {
     return (
@@ -200,6 +206,23 @@ export function ExplorerDetail({
     const catalogName = catalog?.name ?? node.label
     const isManaged = managedCatalogNames?.has(catalogName) ?? false
 
+    if (catalogName !== 'default_catalog') {
+      return (
+        <ExternalCatalog
+          node={node}
+          catalog={catalog}
+          managed={isManaged}
+          refreshing={refreshingCatalog === catalogName}
+          onRefreshMetadata={onRefreshMetadata}
+          canRefresh={canRefreshMetadata}
+          onCreateCatalog={onCreateCatalog}
+          onDropCatalog={onDropCatalog}
+          onOpenNode={onOpenNode}
+          onQuery={onQuery}
+        />
+      )
+    }
+
     return (
       <div className='flex flex-col gap-3 pb-6 [&>:not([data-slot=object-header])]:mx-6'>
         <ObjectHeader
@@ -236,7 +259,7 @@ export function ExplorerDetail({
           }
           actions={
             <>
-              {onRefreshMetadata && (
+              {onRefreshMetadata && canRefreshMetadata && (
                 <Button
                   variant='outline'
                   size='sm'
@@ -326,14 +349,24 @@ export function ExplorerDetail({
     return (
       <div className='flex flex-col'>
         <SchemaHeader node={node} catalog={catalogName} database={dbName} totals={totals} external={external} onQuery={onQuery} />
-        <Tabs value={schemaTab} onValueChange={(value) => setSchemaTab(value as 'overview' | 'objects')} className='gap-0'>
+        <Tabs value={schemaTab} onValueChange={(value) => setSchemaTab(value as SchemaTab)} className='gap-0'>
           <TabsList aria-label='Database views' className='w-full px-5'>
             <TabsTrigger value='overview'>Overview</TabsTrigger>
             <TabsTrigger value='objects'>
               Objects
               {totals ? <span className='ms-1.5 type-caption text-muted-foreground tabular-nums'>{totals.count}</span> : null}
             </TabsTrigger>
+            <TabsTrigger value='access'>Access</TabsTrigger>
+            {external ? null : <TabsTrigger value='changes'>Changes</TabsTrigger>}
           </TabsList>
+          <TabsContent value='access'>
+            <SchemaAccessTab catalog={catalogName} database={dbName} />
+          </TabsContent>
+          {external ? null : (
+            <TabsContent value='changes'>
+              <SchemaChangesTab database={dbName} />
+            </TabsContent>
+          )}
           <TabsContent value='overview'>
             {cached ? (
               <SchemaOverview database={dbName} objects={cached} groups={groups} external={external} onOpenGroup={openGroup} />
@@ -479,7 +512,7 @@ export function ExplorerDetail({
 
   // ── Stage detail view — file browser ─────────────────────
   if (node.type === 'stage') {
-    return <StageFilesPanel node={node} />
+    return <StageFilesPanel node={node} objects={dbCache?.get(`${node.catalog ?? 'default_catalog'}/${node.database ?? ''}`)} onQuery={onQuery} />
   }
 
   if (node.type === 'stream') {
@@ -488,6 +521,10 @@ export function ExplorerDetail({
 
   if (node.type === 'routine_load') {
     return <RoutineLoadDetail node={node} />
+  }
+
+  if (node.type === 'task') {
+    return <TaskDetail node={node} />
   }
 
   // ── Pipe detail view ──────────────────────────────────────
@@ -510,111 +547,7 @@ export function ExplorerDetail({
         </div>
       )
     }
-    if (pipeDetail) {
-      return (
-        <div className='flex flex-col gap-3 pb-6 [&>:not([data-slot=object-header])]:mx-6'>
-          {/* Header */}
-          <ObjectHeader
-            node={node}
-            icon={Split}
-            parents={[node.catalog ?? 'default_catalog', pipeDetail.database]}
-            name={pipeDetail.name}
-            badge={pipeDetail.state ? <StateBadge status={pipeDetail.state.toLowerCase()} tone={pipeTone(pipeDetail.state)} /> : null}
-            facts={[
-              { icon: Split, label: 'Pipe' },
-              ...(pipeDetail.target_table ? [{ icon: Table, label: `Loads ${pipeDetail.target_table}` }] : []),
-              ...(pipeDetail.load_status ? [{ dot: 'info' as const, label: pipeDetail.load_status }] : []),
-            ]}
-          />
-
-          {/* Properties */}
-          <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-            <h2 className='type-title-section text-foreground'>Properties</h2>
-            <div className='grid gap-x-6 gap-y-4 md:grid-cols-3'>
-              {pipeDetail.pipe_id != null && (
-                <div className='space-y-1'>
-                  <p className='type-caption text-muted-foreground'>Pipe ID</p>
-                  <div className='type-body text-foreground'>{pipeDetail.pipe_id}</div>
-                </div>
-              )}
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>State</p>
-                <div className='type-body text-foreground'>{pipeDetail.state || '—'}</div>
-              </div>
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>Target table</p>
-                <div className='type-body text-foreground'>{pipeDetail.target_table || '—'}</div>
-              </div>
-              <div className='space-y-1 col-span-2'>
-                <p className='type-caption text-muted-foreground'>Load status</p>
-                <div className='flex flex-wrap gap-x-4 gap-y-1 type-body'>
-                  {(() => {
-                    try {
-                      const ls = typeof pipeDetail.load_status === 'string'
-                        ? JSON.parse(pipeDetail.load_status)
-                        : pipeDetail.load_status
-                      return (
-                        <>
-                          {ls.loadedFiles != null && <span className='type-body-medium'>{ls.loadedFiles} files loaded</span>}
-                          {ls.loadedBytes != null && <span className='text-muted-foreground'>{(ls.loadedBytes / 1024).toFixed(1)} KB</span>}
-                          {ls.lastLoadedTime && <span className='text-muted-foreground'>Last: {ls.lastLoadedTime}</span>}
-                        </>
-                      )
-                    } catch {
-                      return <span className='type-body break-all'>{pipeDetail.load_status || '—'}</span>
-                    }
-                  })()}
-                </div>
-              </div>
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>Created</p>
-                <div className='type-body text-foreground'>
-                  {pipeDetail.created_time ? pipeDetail.created_time.split('T')[0] : '—'}
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* Pipe Properties (from PROPERTIES column) */}
-          {Object.keys(pipeDetail.properties).length > 0 && (
-            <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-              <h2 className='type-title-section text-foreground'>Pipe configuration</h2>
-              <div className='grid gap-x-6 gap-y-4 md:grid-cols-2'>
-                {Object.entries(pipeDetail.properties).map(([k, v]) => (
-                  <div key={k} className='space-y-1'>
-                    <p className='type-caption text-muted-foreground'>
-                      {k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).replace(/ (\w)/g, (m) => m.toLowerCase())}
-                    </p>
-                    <div className='type-body text-foreground break-all'>{v}</div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Last error */}
-          {pipeDetail.last_error && (
-            <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-              <h2 className='flex items-center gap-2 type-title-section text-status-danger'>
-                <AlertCircle className='size-4' />
-                Last error
-              </h2>
-              <pre className='overflow-x-auto whitespace-pre-wrap rounded-lg border border-border bg-subtle p-4 type-mono text-status-danger'>
-                {pipeDetail.last_error}
-              </pre>
-            </section>
-          )}
-
-          {/* DDL */}
-          {pipeDetail.create_ddl && (
-            <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-              <h2 className='type-title-section text-foreground'>DDL</h2>
-              <SqlCodeBlock source={pipeDetail.create_ddl} label='Pipe DDL' />
-            </section>
-          )}
-        </div>
-      )
-    }
+    if (pipeDetail) return <PipeDetail node={node} detail={pipeDetail} />
   }
 
   // ── View detail view ───────────────────────────────────
@@ -694,73 +627,23 @@ export function ExplorerDetail({
       )
     }
     if (fnDetail) {
-      return (
-        <div className='flex flex-col gap-3 pb-6 [&>:not([data-slot=object-header])]:mx-6'>
-          {/* Header */}
-          <ObjectHeader
-            node={node}
-            icon={Sigma}
-            parents={[node.catalog ?? 'default_catalog', fnDetail.database]}
-            name={fnDetail.name}
-            facts={[
-              { icon: Sigma, label: fnDetail.function_type || 'Function' },
-              ...(fnDetail.return_type ? [{ icon: ArrowRight, label: `Returns ${fnDetail.return_type}`, mono: false }] : []),
-              ...(fnDetail.definer ? [{ icon: UserCog, label: `Definer ${fnDetail.definer}` }] : []),
-            ]}
-          />
-
-          {/* Properties */}
-          <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-            <h2 className='type-title-section text-foreground'>Properties</h2>
-            <div className='grid gap-x-6 gap-y-4 md:grid-cols-3'>
-              {fnDetail.signature && (
-                <div className='space-y-1'>
-                  <p className='type-caption text-muted-foreground'>Signature</p>
-                  <div className='type-body text-foreground font-mono'>{fnDetail.signature}</div>
-                </div>
-              )}
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>Return type</p>
-                <div className='type-body text-foreground'>{fnDetail.return_type || '—'}</div>
-              </div>
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>Definer</p>
-                <div className='type-body text-foreground'>{fnDetail.definer || '—'}</div>
-              </div>
-              <div className='space-y-1'>
-                <p className='type-caption text-muted-foreground'>Deterministic</p>
-                <div className='type-body text-foreground'>{fnDetail.is_deterministic || '—'}</div>
-              </div>
-              {fnDetail.created && (
-                <div className='space-y-1'>
-                  <p className='type-caption text-muted-foreground'>Created</p>
-                  <div className='type-body text-foreground'>{String(fnDetail.created).split('T')[0]}</div>
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* DDL */}
-          {fnDetail.create_ddl && (
-            <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-              <h2 className='type-title-section text-foreground'>DDL</h2>
-              <SqlCodeBlock source={fnDetail.create_ddl} label='Function DDL' />
-            </section>
-          )}
-
-          {/* Definition fallback */}
-          {!fnDetail.create_ddl && fnDetail.definition && (
-            <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-              <h2 className='type-title-section text-foreground'>Definition</h2>
-              <SqlCodeBlock
-                source={fnDetail.definition}
-                label='Function definition'
-              />
-            </section>
-          )}
-        </div>
-      )
+      return <FunctionDetail node={node} detail={fnDetail} onQuery={onQuery} />
     }
+  }
+
+  if (node.type === 'semantic_view') {
+    return <SemanticViewObject node={node} />
+  }
+
+  if (node.type === 'group' && node.kind === 'function' && (node.catalog ?? 'default_catalog') === 'default_catalog') {
+    return (
+      <FunctionsGroup
+        node={node}
+        objects={dbCache?.get(`${node.catalog ?? 'default_catalog'}/${node.database ?? ''}`)}
+        onOpenNode={onOpenNode}
+        onQuery={onQuery}
+      />
+    )
   }
 
   if (node.type === 'group') {
@@ -806,11 +689,4 @@ export function ExplorerDetail({
 
     </div>
   )
-}
-
-function pipeTone(state: string): 'success' | 'warning' | 'danger' | 'neutral' {
-  if (state === 'RUNNING') return 'success'
-  if (state === 'SUSPENDED') return 'warning'
-  if (state === 'ERROR') return 'danger'
-  return 'neutral'
 }

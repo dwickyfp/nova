@@ -40,11 +40,20 @@ section as soon as it is ready. A page can hold:
 - a title and a short summary of what it shows;
 - key figures, each with its change as an arrow and a figure (for example
   **↗ +12.4%** in green, or a red figure for a drop) and a short note such as
-  "vs. June";
-- charts, the same live charts as everywhere else in Studio;
-- tables of the returned rows;
+  "vs. June". A rate compared with an earlier rate shows its change in points,
+  such as **↗ +3.1 pts**. Where a fall is good, such as refunds or costs, a
+  rise is red and a fall is green;
+- charts, the same live charts as everywhere else in Studio, drawn as a short
+  chart inside the page;
+- tables of the returned rows, without a title bar of their own. A column named **Status** shows each value as a
+  coloured badge: green for Normal or On track, amber for Watch or At risk, and
+  red for Above or Over limit. A table of ten rows or fewer has no **Filter
+  rows** box; sort it by clicking a column heading;
+- a map placed beside a table, shown as a small map under the page's own
+  heading. Open **View locations** under it to see every place as text;
 - a short explanation;
-- what-if controls: sliders, choices and switches.
+- what-if controls: sliders, choices and switches. On a wide answer they sit on
+  one line under the **What if** heading.
 
 A single figure or a short list is still answered in a sentence, not a page.
 

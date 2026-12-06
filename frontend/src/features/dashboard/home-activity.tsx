@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { cn } from "@/lib/utils";
 import { formatRelativeTime } from "./home-data";
 import { activitySentence, useHomeActivity } from "./home-api";
@@ -50,14 +51,22 @@ export function ActivityCard() {
   return (
     <section
       aria-labelledby="home-activity-title"
-      className="flex w-full shrink-0 flex-col gap-1 rounded-xl border border-border bg-surface px-4 py-3.5 md:w-[296px] lg:w-[360px]"
+      className="flex w-full shrink-0 flex-col gap-1 rounded-xl border border-border bg-surface px-4 py-3.5 max-sm:px-3.5 max-sm:pt-0 md:w-[296px] lg:w-[360px]"
     >
-      <div className="flex flex-col gap-0.5">
-        <h2 id="home-activity-title" className="type-title-section text-foreground">
-          Activity
-        </h2>
-        {activity.data?.scope === "own" ? (
-          <p className="type-caption text-muted-foreground">Your grants, model runs and task runs</p>
+      <div className="flex items-center gap-2 max-sm:min-h-11">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h2 id="home-activity-title" className="type-title-section text-foreground max-sm:type-body-medium">
+            Activity
+          </h2>
+          {activity.data?.scope === "own" ? (
+            <p className="type-caption text-muted-foreground">Your grants, model runs and task runs</p>
+          ) : null}
+        </div>
+        {/* P1b: the full history is in Audit, for roles that may read everyone's. */}
+        {activity.data?.scope === "all" ? (
+          <Link to="/monitoring/audit" className="type-caption-medium text-lake hover:underline sm:hidden">
+            View audit
+          </Link>
         ) : null}
       </div>
       {activity.isLoading ? (
@@ -67,20 +76,23 @@ export function ActivityCard() {
       ) : items.length === 0 ? (
         <p className="py-1 type-caption text-muted-foreground">No grants, model runs or task runs yet.</p>
       ) : (
-        <ul className="flex flex-col gap-1">
+        <ul className="flex flex-col gap-1 max-sm:gap-0 sm:max-lg:gap-4">
           {items.map((item) => (
-            <li key={item.id} className="flex min-h-10 items-start gap-2.5 py-1">
+            <li
+              key={item.id}
+              className="flex min-h-10 items-start gap-2.5 py-1 max-sm:min-h-16 max-sm:items-center max-sm:gap-3 max-sm:border-b max-sm:border-divider max-sm:px-1 max-sm:last:border-b-0"
+            >
               <span
                 aria-hidden="true"
                 className={cn(
-                  "flex size-6 shrink-0 items-center justify-center rounded-full type-caption-medium",
+                  "flex size-6 shrink-0 items-center justify-center rounded-full type-caption-medium max-sm:size-8",
                   toneFor(item.user_name, item.kind),
                 )}
               >
                 {initials(item.user_name)}
               </span>
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate type-body text-foreground">{activitySentence(item)}</span>
+                <span className="truncate type-body text-foreground max-sm:type-body-medium">{activitySentence(item)}</span>
                 <span className="type-caption text-muted-foreground">{activityTime(item.event_time)}</span>
               </span>
             </li>

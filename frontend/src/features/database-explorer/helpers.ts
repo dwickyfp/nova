@@ -21,6 +21,7 @@ import type {
   DatabaseObjectsResponse,
   ExplorerNode,
   ExplorerNodeType,
+  FunctionDetailResponse,
 } from './types'
 
 export function formatBytes(bytes: number | null): string {
@@ -390,6 +391,13 @@ export function catalogSourceLabel(catalog: CatalogInfo): string {
  * 48210904 → "48M" in the tree; `precise` keeps one decimal below 100 ("48.2M"),
  * as the object header and figures show it.
  */
+/** Usage counts as the explorer prints them: "6,410", then "182K" and "1.2M" from 10,000. */
+export function usageCount(value: number): string {
+  if (value < 10_000) return value.toLocaleString('en-US')
+  if (value < 1_000_000) return `${Number((value / 1000).toPrecision(3))}K`
+  return `${Number((value / 1_000_000).toPrecision(3))}M`
+}
+
 export function compactCount(value: number, precise = false): string {
   if (!Number.isFinite(value)) return ''
   const units: Array<[number, string]> = [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']]
@@ -487,4 +495,50 @@ export function tableActionSql(target: TableActionTarget, newName = ''): string 
   if (target.kind === 'drop') return `DROP TABLE ${relation}`
   if (target.kind === 'truncate') return `TRUNCATE TABLE ${relation}`
   return `ALTER TABLE ${relation} RENAME ${quoteIdentifier(newName)}`
+}
+
+/** SQL, Java or Python: StarRocks keeps a Java or Python UDF's type in its properties. */
+export function functionLanguage(detail: Pick<FunctionDetailResponse, 'properties'>): string {
+  const properties = (detail.properties ?? '').toLowerCase()
+  if (properties.includes('python')) return 'Python'
+  if (properties.includes('java') || properties.includes('.jar')) return 'Java'
+  return 'SQL'
+}
+
+/** The parameter names of `CREATE FUNCTION db.f(a TYPE, b TYPE)`, for "Use in query". */
+export function parameterNames(ddl: string | null): string[] {
+  const open = ddl?.indexOf('(') ?? -1
+  if (!ddl || open < 0) return []
+  let depth = 0
+  let close = -1
+  for (let i = open; i < ddl.length; i += 1) {
+    if (ddl[i] === '(') depth += 1
+    if (ddl[i] === ')') depth -= 1
+    if (depth === 0) {
+      close = i
+      break
+    }
+  }
+  if (close < 0) return []
+  const list = ddl.slice(open + 1, close)
+  const parts: string[] = []
+  let current = ''
+  depth = 0
+  for (const char of list) {
+    if (char === '(') depth += 1
+    if (char === ')') depth -= 1
+    if (char === ',' && depth === 0) {
+      parts.push(current)
+      current = ''
+    } else current += char
+  }
+  if (current.trim()) parts.push(current)
+  return parts.map((part) => part.trim().split(/\s+/)[0] ?? '').filter((name) => /^[A-Za-z_]\w*$/.test(name))
+}
+
+/** The Semantic View ID inside a tree node ID (`<db>-semantic_views-<id>`). */
+export function semanticViewIdOf(node: ExplorerNode): string {
+  const marker = '-semantic_views-'
+  const at = node.id.lastIndexOf(marker)
+  return at >= 0 ? node.id.slice(at + marker.length) : node.id
 }

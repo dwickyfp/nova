@@ -8,7 +8,6 @@ import {
   ChevronRight,
   MessageSquare,
   Plus,
-  RefreshCw,
   Shield,
   Trash2,
   UserCog,
@@ -57,6 +56,7 @@ import {
   NestRoleDialog,
 } from './role-dialogs'
 import { PROTECTED_ROLE } from './role-constants'
+import { Checkbox } from '@/components/ui/checkbox'
 import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
 import { defineNevaCapability } from '@/features/assistant/surface-registry'
 
@@ -74,17 +74,21 @@ type RolePrivilege = {
   IS_GRANTABLE?: string | null
 }
 
+type NestingGrant = { granted_by: string; granted_at: string }
+
 type RoleDetail = {
   name: string
+  created_by?: string | null
   is_builtin: boolean
   is_protected: boolean
   is_mutable: boolean
   privileges: RolePrivilege[]
   grants: string[]
   members: {
-    users: Array<{ username: string; host: string; identity: string }>
+    users: Array<{ username: string; host: string; identity: string; granted_at?: string; granted_by?: string; last_used?: string }>
     nested_roles: string[]
     parent_roles: string[]
+    nesting_grants?: Record<string, NestingGrant>
   }
 }
 
@@ -92,7 +96,6 @@ type RoleDetail = {
 // Helpers
 // ---------------------------------------------------------------------------
 
-const PAGE_SIZE = 10
 
 type DetailTab = 'privileges' | 'members' | 'nested'
 
@@ -100,11 +103,12 @@ type AdminUser = {
   username: string
   host: string
   default_roles: string[]
+  display_name?: string
   last_login: string | null
 }
 
 function lastSignIn(value: string | null | undefined) {
-  if (!value) return 'Never'
+  if (!value) return 'Not recorded'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   const today = new Date()
@@ -132,14 +136,15 @@ export function RoleDetailPage({ name }: { name: string }) {
   const [privSearch, setPrivSearch] = useState('')
   const [privScopeFilter, setPrivScopeFilter] = useState('')
   const [privGrantableFilter, setPrivGrantableFilter] = useState('')
+  const [selectedMembers, setSelectedMembers] = useState<string[]>([])
   const [privPage, setPrivPage] = useState(1)
-  const [privPageSize, setPrivPageSize] = useState(PAGE_SIZE)
+  const [privPageSize, setPrivPageSize] = useState(6)
 
   // Members table state
   const [memberSearch, setMemberSearch] = useState('')
   const [memberHostFilter, setMemberHostFilter] = useState('')
   const [memberPage, setMemberPage] = useState(1)
-  const [memberPageSize, setMemberPageSize] = useState(PAGE_SIZE)
+  const [memberPageSize, setMemberPageSize] = useState(5)
   const [memberUseFilter, setMemberUseFilter] = useState('')
   const [tab, setTab] = useState<DetailTab>('privileges')
   const [dialog, setDialog] = useState<'privilege' | 'members' | 'nest' | null>(null)
@@ -162,12 +167,16 @@ export function RoleDetailPage({ name }: { name: string }) {
     queryFn: async () =>
       (await api.get<{ roles: Array<{ name: string }> }>('/users/roles')).roles ?? [],
   })
+  const everyoneRole = rolesQuery.data?.find((role) => role.name.toUpperCase() === 'PUBLIC')?.name
+  const showEveryone = tab === 'nested' && everyoneRole && everyoneRole !== name
+    && !detail?.members.nested_roles.includes(everyoneRole)
   const relatedNames = useMemo(
     () => [
+      ...(showEveryone ? [everyoneRole] : []),
       ...(detail?.members?.nested_roles ?? []),
       ...(detail?.members?.parent_roles ?? []),
     ],
-    [detail?.members?.nested_roles, detail?.members?.parent_roles]
+    [detail?.members?.nested_roles, detail?.members?.parent_roles, everyoneRole, showEveryone]
   )
   const relatedQueries = useQueries({
     queries: relatedNames.map((role) => ({
@@ -216,7 +225,7 @@ export function RoleDetailPage({ name }: { name: string }) {
       () =>
         api.delete(`/users/roles/${encodeURIComponent(name)}/privileges`, {
           privilege: privilege.PRIVILEGE_TYPE,
-          scope: 'TABLE',
+          scope: privilege.OBJECT_TYPE || 'TABLE',
           selector_mode: 'specific',
           catalog: privilege.OBJECT_CATALOG || null,
           database: privilege.OBJECT_DATABASE || null,
@@ -297,10 +306,8 @@ export function RoleDetailPage({ name }: { name: string }) {
     const privileges = detail?.privileges ?? []
     const q = privSearch.trim().toLowerCase()
     return privileges.filter((p) => {
-      if (privScopeFilter && p.OBJECT_TYPE !== privScopeFilter) return false
-      const isGrantable = p.IS_GRANTABLE?.toUpperCase() === 'YES'
-      if (privGrantableFilter === 'Grantable' && !isGrantable) return false
-      if (privGrantableFilter === 'Not grantable' && isGrantable) return false
+      if (privGrantableFilter && ((p.IS_GRANTABLE?.toUpperCase() === "YES") !== (privGrantableFilter === "Grantable"))) return false
+      if (privScopeFilter && privilegeGroup(p) !== privScopeFilter) return false
       if (!q) return true
       const haystack = [
         p.PRIVILEGE_TYPE,
@@ -315,19 +322,7 @@ export function RoleDetailPage({ name }: { name: string }) {
         .toLowerCase()
       return haystack.includes(q)
     })
-  }, [detail?.privileges, privGrantableFilter, privScopeFilter, privSearch])
-
-  const privilegeScopeOptions = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          (detail?.privileges ?? [])
-            .map((privilege) => privilege.OBJECT_TYPE)
-            .filter((value): value is string => Boolean(value))
-        )
-      ).sort(),
-    [detail?.privileges]
-  )
+  }, [detail?.privileges, privScopeFilter, privGrantableFilter, privSearch])
 
   const privTotalPages = Math.max(
     1,
@@ -398,7 +393,7 @@ export function RoleDetailPage({ name }: { name: string }) {
   const scopeCounts = useMemo(() => {
     const counts = new Map<string, number>()
     for (const privilege of detail?.privileges ?? []) {
-      const key = privilege.OBJECT_TYPE ?? 'Other'
+      const key = privilegeGroup(privilege)
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
     return counts
@@ -450,20 +445,11 @@ export function RoleDetailPage({ name }: { name: string }) {
         }
         description={
           detail
-            ? `${roleKind} · ${memberCount} ${memberCount === 1 ? 'member' : 'members'}`
+            ? `${roleKind} · ${memberCount} ${memberCount === 1 ? 'member' : 'members'}${detail.created_by ? ` · created by ${detail.created_by}` : ''}`
             : 'Role detail, privileges and members.'
         }
         actions={
           <>
-            <Button
-              variant='ghost'
-              size='icon'
-              aria-label='Refresh'
-              disabled={detailQuery.isFetching}
-              onClick={() => void detailQuery.refetch()}
-            >
-              <RefreshCw className={cn(detailQuery.isFetching && 'animate-spin')} />
-            </Button>
             <Button
               variant='outline'
               onClick={() => void askNeva('Explain the access this role currently has.')}
@@ -536,9 +522,9 @@ export function RoleDetailPage({ name }: { name: string }) {
                   label='Object kind'
                   items={[
                     { value: '', label: 'All', count: privilegeCount },
-                    ...privilegeScopeOptions.map((value) => ({
+                    ...Object.entries(PRIVILEGE_GROUPS).map(([value, label]) => ({
                       value,
-                      label: sentence(value),
+                      label,
                       count: scopeCounts.get(value) ?? 0,
                     })),
                   ]}
@@ -548,19 +534,7 @@ export function RoleDetailPage({ name }: { name: string }) {
                     setPrivPage(1)
                   }}
                 />
-                <Segmented
-                  label='Can grant'
-                  items={[
-                    { value: '', label: 'Any' },
-                    { value: 'Grantable', label: 'Can grant' },
-                    { value: 'Not grantable', label: 'Cannot grant' },
-                  ]}
-                  value={privGrantableFilter}
-                  onChange={(value) => {
-                    setPrivGrantableFilter(value)
-                    setPrivPage(1)
-                  }}
-                />
+                {privGrantableFilter && <Button variant='outline' size='sm' onClick={() => setPrivGrantableFilter('')}>{privGrantableFilter} ×</Button>}
               </Toolbar>
               <TableCard>
                 {visiblePrivileges.length === 0 ? (
@@ -667,6 +641,9 @@ export function RoleDetailPage({ name }: { name: string }) {
                     setMemberPage(1)
                   }}
                 />
+                {selectedMembers.length > 0 && <Button variant='outline' size='sm' onClick={() =>
+                  void navigator.clipboard.writeText(selectedMembers.join('\n')).then(() => toast.success('Member identities copied'))
+                    .catch(() => toast.error('Could not copy member identities'))}>Copy {selectedMembers.length} selected</Button>}
                 {memberHostOptions.length > 1 ? (
                   <FilterPopover
                     label='Host'
@@ -696,10 +673,16 @@ export function RoleDetailPage({ name }: { name: string }) {
                     <Table>
                       <TableHeader>
                         <TableRow>
+                          <TableHead className='w-11'><Checkbox aria-label='Select members on this page'
+                            checked={visibleMembers.length > 0 && visibleMembers.every(member => selectedMembers.includes(member.identity))}
+                            onCheckedChange={checked => setSelectedMembers(current => checked
+                              ? Array.from(new Set([...current, ...visibleMembers.map(member => member.identity)]))
+                              : current.filter(identity => !visibleMembers.some(member => member.identity === identity)))} /></TableHead>
                           <TableHead className='ps-2.5'>Member</TableHead>
                           <TableHead className='w-[150px]'>Uses it as</TableHead>
-                          <TableHead className='hidden w-[160px] md:table-cell'>Host</TableHead>
-                          <TableHead className='w-[130px]'>Last sign-in</TableHead>
+                          <TableHead className='hidden w-[140px] md:table-cell'>Granted</TableHead>
+                          <TableHead className='hidden w-[120px] md:table-cell'>By</TableHead>
+                          <TableHead className='w-[130px]'>Last used</TableHead>
                           <TableHead className='w-[52px] pe-2.5'>
                             <span className='sr-only'>Actions</span>
                           </TableHead>
@@ -711,10 +694,15 @@ export function RoleDetailPage({ name }: { name: string }) {
                           const isDefault = (account?.default_roles ?? []).includes(name)
                           return (
                             <TableRow key={member.identity}>
+                              <TableCell><Checkbox aria-label={`Select ${member.username}`}
+                                checked={selectedMembers.includes(member.identity)}
+                                onCheckedChange={checked => setSelectedMembers(current => checked
+                                  ? [...current, member.identity] : current.filter(id => id !== member.identity))} /></TableCell>
                               <TableCell className='h-[52px] ps-2.5'>
                                 <span className='flex items-center gap-2'>
                                   <InitialsAvatar name={member.username} />
-                                  <span className='truncate'>{member.username}</span>
+                                  <span className='min-w-0'><span className='block truncate'>{member.username}</span>
+                                    <span className='block truncate type-caption text-muted-foreground'>{account?.display_name}</span></span>
                                 </span>
                               </TableCell>
                               <TableCell className='h-[52px]'>
@@ -729,10 +717,11 @@ export function RoleDetailPage({ name }: { name: string }) {
                                 )}
                               </TableCell>
                               <TableCell className='hidden h-[52px] md:table-cell'>
-                                <span className='type-mono text-ink-secondary'>{member.host}</span>
+                                {member.granted_at ? new Date(member.granted_at).toLocaleDateString('en-US', {month:'short',day:'2-digit',year:'numeric'}) : '—'}
                               </TableCell>
+                              <TableCell className='hidden h-[52px] md:table-cell'>{member.granted_by ?? '—'}</TableCell>
                               <TableCell className='h-[52px]'>
-                                {account ? lastSignIn(account.last_login) : '—'}
+                                {lastSignIn(member.last_used)}
                               </TableCell>
                               <TableCell className='h-[52px] pe-2.5 text-end'>
                                 <RowMenu label={`Actions for ${member.username}`}>
@@ -780,9 +769,7 @@ export function RoleDetailPage({ name }: { name: string }) {
 
             <TabsContent value='nested' className='mt-0 flex flex-col gap-3.5'>
               <Callout tone='info'>
-                Nesting is recorded in the engine, but Ranger checks each role on its own: a
-                role does not get the data of a role nested in it. Give each role its own
-                access on the Privileges tab.
+                Ranger checks each role separately. Manage each role’s data access on its Privileges tab.
               </Callout>
               <LakeCard
                 title='How the roles are nested'
@@ -791,6 +778,13 @@ export function RoleDetailPage({ name }: { name: string }) {
               >
                 <ol className='flex flex-wrap items-center justify-center gap-2 py-2.5'>
                   {[
+                    ...(showEveryone ? [{
+                      role: everyoneRole,
+                      note: related.has(everyoneRole)
+                        ? `Everyone · ${related.get(everyoneRole)!.privileges.length} privileges`
+                        : 'Everyone',
+                      current: false,
+                    }] : []),
                     ...nestedRoles.map((role) => ({
                       role,
                       note: related.has(role)
@@ -846,6 +840,7 @@ export function RoleDetailPage({ name }: { name: string }) {
               <RoleTable
                 title={`Nested in ${name}`}
                 passLabel='Its own privileges'
+                grantFor={(role) => detail?.members.nesting_grants?.[`${role}:${name}`]}
                 roles={nestedRoles}
                 related={related}
                 passValue={(detailOf) =>
@@ -860,6 +855,7 @@ export function RoleDetailPage({ name }: { name: string }) {
               <RoleTable
                 title={`Roles ${name} is granted to`}
                 passLabel='Its own privileges'
+                grantFor={(role) => detail?.members.nesting_grants?.[`${name}:${role}`]}
                 roles={parentRoles}
                 related={related}
                 passValue={(detailOf) =>
@@ -924,6 +920,13 @@ function sentence(value: string) {
   return lower.charAt(0).toUpperCase() + lower.slice(1)
 }
 
+const PRIVILEGE_GROUPS = {TABLE: 'Tables', DATABASE: 'Databases', STAGE: 'Stages', OTHER: 'Other'}
+
+function privilegeGroup(privilege: RolePrivilege) {
+  const kind = privilege.OBJECT_TYPE?.toUpperCase()
+  return kind === 'TABLE' || kind === 'DATABASE' || kind === 'STAGE' ? kind : 'OTHER'
+}
+
 function privilegeObject(privilege: RolePrivilege) {
   const parts = [privilege.OBJECT_DATABASE, privilege.OBJECT_NAME].filter(Boolean)
   if (parts.length > 0) return parts.join('.')
@@ -936,6 +939,7 @@ function RoleTable({
   roles,
   related,
   passValue,
+  grantFor,
   empty,
   onRemove,
   removeLabel,
@@ -943,6 +947,7 @@ function RoleTable({
   title: string
   passLabel: string
   roles: string[]
+  grantFor: (role: string) => NestingGrant | undefined
   related: Map<string, RoleDetail>
   passValue: (detail: RoleDetail | undefined) => string
   empty: string
@@ -962,6 +967,7 @@ function RoleTable({
                 <TableHead className='ps-2.5'>Role</TableHead>
                 <TableHead className='w-[220px]'>{passLabel}</TableHead>
                 <TableHead className='w-[110px] text-end'>Members</TableHead>
+                <TableHead className='w-[180px]'>Nested by</TableHead>
                 <TableHead className='w-[52px] pe-2.5'>
                   <span className='sr-only'>Actions</span>
                 </TableHead>
@@ -970,6 +976,7 @@ function RoleTable({
             <TableBody>
               {roles.map((role) => {
                 const detail = related.get(role)
+                const grant = grantFor(role)
                 return (
                   <TableRow key={role}>
                     <TableCell className='ps-2.5'>
@@ -984,6 +991,11 @@ function RoleTable({
                     <TableCell>{passValue(detail)}</TableCell>
                     <TableCell className='text-end tabular-nums'>
                       {detail ? detail.members.users.length : '—'}
+                    </TableCell>
+                    <TableCell>
+                      {grant ? `${grant.granted_by} · ${new Date(grant.granted_at).toLocaleDateString('en-US', {
+                        month: 'short', day: 'numeric', year: 'numeric',
+                      })}` : '—'}
                     </TableCell>
                     <TableCell className='pe-2.5 text-end'>
                       {onRemove ? (

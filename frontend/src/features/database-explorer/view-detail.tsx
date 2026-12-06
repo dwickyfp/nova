@@ -124,7 +124,7 @@ export function ViewDetail({
         <TabsContent value='insights'>
           <ObjectBody>
             {ddl ? (
-              <SqlCodeBlock source={ddl} label='View definition' />
+              <SqlCodeBlock inset source={ddl} label='View definition' />
             ) : null}
             <div className='flex min-h-[22px] flex-wrap items-center gap-2'>
               <h2 className='type-title-section text-foreground'>Insights</h2>

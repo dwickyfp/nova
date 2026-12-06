@@ -1,10 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
-import { userEvent } from "vitest/browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@/styles/index.css";
 import { ApiError } from "@/lib/api-client";
-import { StudioTabSwitch } from "../studio-tabs";
 import { AddToDatavizButton } from "./add-to-dataviz";
 
 const dataviz = vi.hoisted(() => ({ check: vi.fn(), dashboards: vi.fn(), publish: vi.fn() }));
@@ -33,34 +31,6 @@ const SUPPORTED = {
   title: "Units by brand",
   concepts: [{ qualified_name: "Sales.Units", label: "Units sold" }],
 };
-
-describe("Studio's workspace tabs", () => {
-  it("is one tab list that arrow keys move through", async () => {
-    const onSelect = vi.fn();
-    const screen = await render(<StudioTabSwitch tab="agent" onSelect={onSelect} />);
-    const agent = screen.getByRole("tab", { name: "Agent" });
-    await expect.element(agent).toHaveAttribute("aria-selected", "true");
-    await expect.element(screen.getByRole("tab", { name: "Dataviz" })).toHaveAttribute("tabindex", "-1");
-    await userEvent.click(agent);
-    await userEvent.keyboard("{ArrowRight}");
-    expect(onSelect).toHaveBeenLastCalledWith("dataviz");
-  });
-
-  it("is the SPEC segmented control: a 26 px track with 22 px segments, in the flow of the top bar", async () => {
-    const screen = await render(
-      <header className="flex h-11 items-center gap-2">
-        <span>Dashboards</span>
-        <StudioTabSwitch tab="dataviz" onSelect={vi.fn()} />
-      </header>,
-    );
-    const track = screen.getByRole("tablist").element() as HTMLElement;
-    expect(track.getBoundingClientRect().height).toBe(26);
-    expect(getComputedStyle(track).position).toBe("static");
-    const dataviz = screen.getByRole("tab", { name: "Dataviz" }).element().getBoundingClientRect();
-    expect(dataviz.height).toBe(22);
-    await expect.element(screen.getByRole("tab", { name: "Dataviz" })).toHaveAttribute("aria-selected", "true");
-  });
-});
 
 describe("Add to Dataviz", () => {
   beforeEach(() => {

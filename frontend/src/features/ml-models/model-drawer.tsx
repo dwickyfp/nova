@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDownRight, ArrowUpRight, Brain, ChevronRight, Loader2 } from 'lucide-react'
+import { useAuthStore } from '@/stores/auth-store'
+import { ArrowDownRight, ArrowUpRight, Brain, ChevronRight, GitCompare, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { EmptyState } from '@/components/ui/empty-state'
 import {
   Sheet,
@@ -47,6 +49,8 @@ export function ModelDrawer({
   const [versions, setVersions] = useState<ModelVersion[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<number | null>(null)
+  const [comparisonVersion, setComparisonVersion] = useState<number | null>(null)
+  const [tab, setTab] = useState('versions')
   const [deploying, setDeploying] = useState(false)
 
   const modelId = model?.model_id
@@ -58,6 +62,8 @@ export function ModelDrawer({
     setVersions(null)
     setError(null)
     setSelected(null)
+    setComparisonVersion(null)
+    setTab('versions')
     api
       .get<{ model: ModelInfo; versions: ModelVersion[] }>(`/ml/models/${modelId}${scopeQuery(database)}`)
       .then((res) => {
@@ -74,6 +80,23 @@ export function ModelDrawer({
     }
   }, [modelId, database])
 
+  const securityEpoch = useAuthStore(state => state.securityEpoch)
+  const lineageKey = JSON.stringify([modelId, selected, securityEpoch])
+  const [loadedLineage, setLoadedLineage] = useState<{
+    key: string; views: string[]; label_data_through: string | null
+  } | null>(null)
+  const lineage = loadedLineage?.key === lineageKey ? loadedLineage : null
+  useEffect(() => {
+    if (!modelId || selected == null) return
+    const controller = new AbortController()
+    api.get<{views: string[]; label_data_through: string | null} | null>(
+      `/ml/models/${encodeURIComponent(modelId)}/versions/${selected}/lineage`, controller.signal,
+    ).then(value => {
+      if (!controller.signal.aborted) setLoadedLineage(value ? { ...value, key: lineageKey } : null)
+    }).catch(() => { if (!controller.signal.aborted) setLoadedLineage(null) })
+    return () => controller.abort()
+  }, [lineageKey, modelId, selected])
+
   const modelAliases = useMemo(
     () => (model ? aliases.filter((a) => a.model_id === model.model_id) : []),
     [aliases, model]
@@ -84,10 +107,15 @@ export function ModelDrawer({
   const current = versions?.find((v) => v.version === selected) ?? null
   // Compare with the version the alias serves, else the one before.
   const baseline =
+    versions?.find((v) => v.version !== selected && v.version === comparisonVersion) ??
     versions?.find((v) => v.version !== selected && primaryAlias && v.version === primaryAlias.version) ??
     versions?.find((v) => selected !== null && v.version < selected && v.metrics) ??
     null
 
+  const recorded = current?.metrics?.feature_importances
+  const features = Object.entries(recorded && typeof recorded === 'object' ? recorded : {})
+    .filter((item): item is [string, number] => typeof item[1] === 'number' && Number.isFinite(item[1]) && item[1] > 0)
+    .sort((a, b) => b[1] - a[1]).slice(0, 4)
   const metricKeys = numericMetrics(current?.metrics).slice(0, 2).map((m) => m.key)
 
   const canDeploy =
@@ -136,7 +164,7 @@ export function ModelDrawer({
               </div>
             </div>
 
-            <Tabs defaultValue='versions' className='flex min-h-0 flex-1 flex-col gap-0'>
+            <Tabs value={tab} onValueChange={setTab} className='flex min-h-0 flex-1 flex-col gap-0'>
               <TabsList className='w-full shrink-0 justify-start px-4'>
                 <TabsTrigger value='versions'>Versions</TabsTrigger>
                 <TabsTrigger value='metrics'>Metrics</TabsTrigger>
@@ -212,13 +240,34 @@ export function ModelDrawer({
                         <Comparison current={current} baseline={baseline} />
                       ) : null}
 
+                      {features.length > 0 && (
+                        <section aria-label='Top features' className='space-y-2.5'>
+                          <h3 className='type-body font-medium'>Top features</h3>
+                          {features.map(([name, value]) => (
+                            <div key={name} className='flex items-center gap-2.5'>
+                              <span className='w-[38%] truncate type-mono' title={name}>{name}</span>
+                              <span aria-hidden='true' className='h-1.5 flex-1 overflow-hidden rounded-full bg-muted'>
+                                <span className='block h-full rounded-full bg-lake' style={{ width: `${100 * value / features[0][1]}%` }} />
+                              </span>
+                              <span className='type-caption tabular-nums text-muted-foreground'>{value.toFixed(2)}</span>
+                            </div>
+                          ))}
+                        </section>
+                      )}
                       {current ? (
                         <p className='type-caption text-muted-foreground'>
-                          v{current.version} trained on{' '}
-                          {current.training_rows != null ? `${current.training_rows.toLocaleString()} rows` : 'an unknown number of rows'}
-                          {model.database_name ? ` from ${model.database_name}` : ''}
-                          {current.created_by ? ` by ${current.created_by}` : ''}
-                          {current.framework ? ` with ${current.framework}` : ''}.
+                          {lineage?.views.length ? <>
+                            Trained on {lineage.views.length === 2 ? lineage.views.join(' and ') : lineage.views.join(', ')}.
+                            {lineage.label_data_through && ` Training set recorded through ${new Intl.DateTimeFormat('en', {month: 'short', day: 'numeric', timeZone: 'UTC'}).format(new Date(lineage.label_data_through))}.`}
+                          </> : <>v{current.version} trained on{' '}
+                            {current.training_rows != null ? `${current.training_rows.toLocaleString()} rows` : 'an unknown number of rows'}
+                            {model.database_name ? ` from ${model.database_name}` : ''}
+                            {current.created_by ? ` by ${current.created_by}` : ''}
+                            {current.framework ? ` with ${current.framework}` : ''}.
+                          </>}
+                          {current.artifact_sha256 && (
+                            <> The model loader verifies the artifact’s <abbr title={current.artifact_sha256}>SHA-256 checksum</abbr>.</>
+                          )}
                         </p>
                       ) : null}
                     </>
@@ -235,7 +284,7 @@ export function ModelDrawer({
                         {numericMetrics(model.latest_metrics).map((m) => (
                           <div key={m.key} className='flex items-center gap-2'>
                             <dt className='flex-1 type-body text-ink-secondary'>{metricLabel(m.key)}</dt>
-                            <dd className='type-body-medium text-foreground tabular-nums'>{formatMetric(m.value)}</dd>
+                            <dd className='type-body-medium text-foreground tabular-nums'>{formatMetric(m.value, m.key)}</dd>
                           </div>
                         ))}
                       </dl>
@@ -310,7 +359,22 @@ export function ModelDrawer({
             </Tabs>
 
             <SheetFooter className='justify-between'>
-              <span className='min-w-0 truncate type-caption text-muted-foreground'>{footerNote}</span>
+              <span className='min-w-0 flex-1 truncate type-caption text-muted-foreground'>{footerNote}</span>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant='outline' disabled={!baseline}><GitCompare />Compare</Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align='end'>
+                  <DropdownMenuLabel>Compare v{selected} with</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup value={String(baseline?.version)} onValueChange={value => {
+                    setComparisonVersion(Number(value))
+                    setTab('versions')
+                  }}>
+                    {versions?.filter(v => v.version !== selected && v.metrics).map(v =>
+                      <DropdownMenuRadioItem key={v.version} value={String(v.version)}>v{v.version}</DropdownMenuRadioItem>)}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <Button onClick={deploy} disabled={!canDeploy || deploying}>
                 {deploying ? <Loader2 className='animate-spin' /> : null}
                 Deploy {current ? `v${current.version}` : ''}
@@ -341,9 +405,9 @@ function Comparison({ current, baseline }: { current: ModelVersion; baseline: Mo
           return (
             <div key={m.key} className='flex items-center gap-2'>
               <span className='flex-1 type-body text-ink-secondary'>{metricLabel(m.key)}</span>
-              <span className='type-body text-muted-foreground tabular-nums'>{formatMetric(before)}</span>
+              <span className='type-body text-muted-foreground tabular-nums'>{formatMetric(before, m.key)}</span>
               <ChevronRight aria-hidden='true' className='size-3 text-muted-foreground' />
-              <span className='w-11 text-end type-body-medium text-foreground tabular-nums'>{formatMetric(m.value)}</span>
+              <span className='w-11 text-end type-body-medium text-foreground tabular-nums'>{formatMetric(m.value, m.key)}</span>
               {same ? (
                 <span className='size-3.5' />
               ) : better ? (

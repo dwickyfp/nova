@@ -115,7 +115,7 @@ export function TableActionDialog({
 
   return (
     <Dialog open onOpenChange={close}>
-      <DialogContent className='gap-0 p-0 sm:max-w-[480px]'>
+      <DialogContent placement='top' className='top-[150px] gap-0 p-0 sm:max-w-[480px]'>
         <DialogHeader className='flex-row items-start gap-3 px-5 pt-4 pb-3'>
           {rename ? null : (
             <span aria-hidden='true' className='flex size-7 shrink-0 items-center justify-center rounded-md bg-status-danger-bg text-status-danger'>

@@ -4,7 +4,10 @@ import {
   AlertCircle,
   CircleX,
   Code,
+  Copy,
   Flag,
+  MessageSquare,
+  History,
   Terminal,
   X,
   type LucideIcon,
@@ -14,6 +17,9 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingLines } from "@/components/ui/loading-overlay";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
+import { useTimezoneStore } from "@/stores/timezone-store";
+import { toast } from "sonner";
+import { ASK_ASTRO_EVENT } from "@/features/assistant/assistant-provider";
 import {
   fetchGraphRun,
   fetchGraphRunsPage,
@@ -23,6 +29,8 @@ import {
 } from "./api";
 import {
   formatDuration,
+  formatRunDay,
+  formatRunLength,
   formatSchedule,
   formatTimestamp,
   graphRunTone,
@@ -30,8 +38,10 @@ import {
 } from "./presentation";
 import { TaskCode } from "./task-code";
 
-/** How many recent graph runs the Runs tab reads for one step. */
-const RECENT_RUNS = 10;
+/** How many recent graph runs the Runs tab charts (frame 09b). */
+const RECENT_RUNS = 30;
+/** How many of them it lists under the chart. */
+const LISTED_RUNS = 6;
 
 const OVERLAP_LABELS: Record<OverlapPolicy, string> = {
   skip: "Skip while the last run is still going",
@@ -206,6 +216,37 @@ function StepRunDetail({
             {formatTimestamp(last.finished_at)}
           </p>
         </div>
+      ) : null}
+      {last.error_message ? (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent(ASK_ASTRO_EVENT, {
+                  detail: `The step ${node.name} failed: ${last.error_message} Explain the cause and propose a fix for me to review.`,
+                }),
+              )
+            }
+          >
+            <MessageSquare />
+            Ask Astro
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() =>
+              void navigator.clipboard
+                ?.writeText(last.error_message ?? "")
+                .then(() => toast.success("Error copied"))
+                .catch(() => toast.error("Could not copy the error"))
+            }
+          >
+            <Copy />
+            Copy error
+          </Button>
+        </div>
       ) : (
         <dl className="flex flex-col">
           <Property label="State">
@@ -235,7 +276,17 @@ function StepRunDetail({
   );
 }
 
-function StepRuns({ graphId, node }: { graphId: string; node: GraphNode }) {
+function StepRuns({
+  graphId,
+  node,
+  onOpenAllRuns,
+}: {
+  graphId: string;
+  node: GraphNode;
+  onOpenAllRuns?: () => void;
+}) {
+  const timeZone = useTimezoneStore((state) => state.timezone);
+  // A run is opened by clicking it; a failed latest run opens by itself.
   const [selectedRun, setSelectedRun] = useState<string | null>(null);
   const query = useQuery({
     queryKey: ["task-orchestration", "runs", graphId, "recent", RECENT_RUNS],
@@ -270,46 +321,106 @@ function StepRuns({ graphId, node }: { graphId: string; node: GraphNode }) {
       </p>
     );
   }
-  const current = runs.find((run) => run.id === selectedRun) ?? runs[0];
+  const failed = runs.filter((run) => run.state === "failed").length;
+  const succeeded = runs.filter((run) => run.state === "success").length;
+  const lengths = runs.map((run) =>
+    run.started_at && run.finished_at
+      ? Math.max(
+          0,
+          new Date(run.finished_at).getTime() -
+            new Date(run.started_at).getTime(),
+        )
+      : 0,
+  );
+  const longest = Math.max(1, ...lengths);
+  const opened =
+    runs.find((run) => run.id === selectedRun) ??
+    (runs[0].state === "failed" ? runs[0] : undefined);
+  const highlighted = opened ?? runs[0];
   return (
-    <div className="flex flex-col gap-4">
-      <StepRunDetail key={current.id} run={current} node={node} />
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between">
-          <span className="type-caption text-muted-foreground">
-            Recent runs
-          </span>
-          <span className="type-caption text-muted-foreground tabular-nums">
-            {runs.length} of {query.data?.count ?? runs.length}
-          </span>
-        </div>
-        <ul
-          aria-label="Recent runs"
-          className="overflow-hidden rounded-xl border border-border"
-        >
-          {runs.map((run) => (
+    <div className="flex flex-col gap-3.5">
+      {opened ? (
+        <StepRunDetail key={opened.id} run={opened} node={node} />
+      ) : null}
+      <div className="flex items-center justify-between type-caption text-muted-foreground">
+        <span>
+          Last {runs.length} {runs.length === 1 ? "run" : "runs"}
+        </span>
+        <span className="tabular-nums">
+          {succeeded} succeeded{failed ? ` · ${failed} failed` : ""}
+        </span>
+      </div>
+      <div
+        role="img"
+        aria-label={`Run lengths, oldest first. ${failed} failed.`}
+        className="flex h-14 items-end gap-[3px]"
+      >
+        {[...runs].reverse().map((run, index) => {
+          const length = lengths[runs.length - 1 - index];
+          return (
+            <span
+              key={run.id}
+              className={cn(
+                "w-2 shrink-0 rounded-[2px]",
+                run.state === "failed" ? "bg-status-danger" : "bg-chart-1",
+              )}
+              style={{ height: `${Math.max(8, (length / longest) * 100)}%` }}
+            />
+          );
+        })}
+      </div>
+      <ul
+        aria-label="Recent runs"
+        className="overflow-hidden rounded-[10px] border border-border"
+      >
+        {runs.slice(0, LISTED_RUNS).map((run) => {
+          const bad = run.state === "failed";
+          return (
             <li key={run.id} className="border-b border-divider last:border-0">
               <button
                 type="button"
-                aria-pressed={run.id === current.id}
+                aria-pressed={run.id === highlighted.id}
                 onClick={() => setSelectedRun(run.id)}
                 className={cn(
-                  "flex h-[34px] w-full items-center gap-3 px-3 text-start hover:bg-subtle focus-visible:bg-subtle focus-visible:outline-none",
-                  run.id === current.id && "bg-selected hover:bg-selected",
+                  "flex h-[34px] w-full items-center gap-2.5 px-3 text-start hover:bg-subtle focus-visible:bg-subtle focus-visible:outline-none",
+                  run.id === highlighted.id && "bg-selected hover:bg-selected",
                 )}
               >
-                <StateLabel state={run.state} tone={graphRunTone(run.state)} />
-                <span className="ms-auto type-caption text-ink-secondary tabular-nums">
-                  {formatTimestamp(run.started_at)}
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full",
+                    TONE_DOT[graphRunTone(run.state)] ?? TONE_DOT.neutral,
+                  )}
+                />
+                <span className="sr-only">{run.state}</span>
+                <span className="flex-1 truncate type-body text-foreground tabular-nums">
+                  {formatRunDay(run.started_at, timeZone)}
                 </span>
-                <span className="w-14 text-end type-caption text-muted-foreground tabular-nums">
-                  {formatDuration(run.started_at, run.finished_at)}
+                <span className="w-16 text-end type-caption text-ink-secondary tabular-nums">
+                  {formatRunLength(run.started_at, run.finished_at)}
                 </span>
+                {bad ? (
+                  <span className="w-16 text-end type-caption text-status-danger">
+                    Failed
+                  </span>
+                ) : null}
               </button>
             </li>
-          ))}
-        </ul>
-      </div>
+          );
+        })}
+      </ul>
+      {onOpenAllRuns ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="self-start"
+          onClick={onOpenAllRuns}
+        >
+          <History />
+          Open all runs
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -323,11 +434,14 @@ export function TaskStepInspector({
   graphId,
   node,
   onClose,
+  onOpenAllRuns,
   className,
 }: {
   graphId: string;
   node: GraphNode;
   onClose: () => void;
+  /** Opens the task's full run history under the canvas. */
+  onOpenAllRuns?: () => void;
   className?: string;
 }) {
   const kind = stepKind(node);
@@ -390,7 +504,11 @@ export function TaskStepInspector({
             <StepSettings node={node} />
           </TabsContent>
           <TabsContent value="runs" className="mt-0">
-            <StepRuns graphId={graphId} node={node} />
+            <StepRuns
+              graphId={graphId}
+              node={node}
+              onOpenAllRuns={onOpenAllRuns}
+            />
           </TabsContent>
         </div>
       </Tabs>

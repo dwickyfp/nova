@@ -50,11 +50,14 @@ export function DatavizWorkspace({
   onContinueInAgent,
   currentRole,
   displayName,
+  onCrumbsChange,
 }: {
   /** Hand a deeper question to the Agent tab, where the user picks an agent. */
   onContinueInAgent: (prompt: string) => void;
   currentRole: string | null;
   displayName?: string | null;
+  /** The open dashboard's title for the Studio top bar (M15: "Dashboards › Retail performance"). */
+  onCrumbsChange?: (crumbs: string[] | null) => void;
   /** False while the Agent tab is shown; the workspace keeps its state. */
   visible?: boolean;
 }) {
@@ -144,9 +147,11 @@ export function DatavizWorkspace({
   const panelOpen = panel.open;
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col">
-      {/* Studio's Agent/Dataviz switch lives in the LakeStudio top bar; this row only brings Astro back. */}
-      {!panelOpen ? (
-        <div className="flex h-10 shrink-0 items-center justify-end border-b border-border px-2.5">
+      {/* This row only brings Astro back on the dashboard list; an open dashboard asks
+          Astro from its own header, top bar or "…" menu (D2, D3, M11, M15). A phone
+          list starts at its own app bar (M10); Astro is the Chat tab there. */}
+      {!panelOpen && !dashboardOpen ? (
+        <div className="flex h-10 shrink-0 items-center justify-end border-b border-border px-2.5 max-sm:hidden">
           <Button
             type="button"
             variant="ghost"
@@ -162,7 +167,7 @@ export function DatavizWorkspace({
       ) : null}
       <div className="flex min-h-0 flex-1">
         <section aria-label="Dataviz" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <NativeDataviz onContextChange={onNativeContext} onAskNeva={askNeva} />
+          <NativeDataviz onContextChange={onNativeContext} onAskNeva={askNeva} onCrumbsChange={onCrumbsChange} />
         </section>
 
         {isMobile ? (

@@ -205,18 +205,19 @@ export function runPreflight(input: {
 }
 
 export type MigrationJobStatus =
-  "queued" | "running" | "succeeded" | "partial" | "failed" | "interrupted";
+  "queued" | "running" | "succeeded" | "partial" | "failed" | "interrupted" | "cancelled";
 
 export type MigrationJob = {
   job_id: string;
   source: string;
   databases: string[];
   status: MigrationJobStatus;
+  cancel_requested?: boolean;
   current_database?: string | null;
   error_code?: string | null;
   results: {
     database: string;
-    status: "succeeded" | "failed";
+    status: "succeeded" | "failed" | "skipped";
     succeeded: number;
     failed: number;
     skipped: number;
@@ -255,4 +256,9 @@ export function enqueueMigration(input: {
 
 export function fetchMigrationJob(jobId: string) {
   return api.get<MigrationJob>(`${BASE}/jobs/${encodeURIComponent(jobId)}`);
+}
+
+
+export function cancelMigrationJob(jobId: string) {
+  return api.post<MigrationJob>(`${BASE}/jobs/${encodeURIComponent(jobId)}/cancel`, {});
 }

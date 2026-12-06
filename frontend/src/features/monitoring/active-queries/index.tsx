@@ -5,6 +5,7 @@ import { Activity, CircleX } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api-client'
 import { formatSeconds, truncate } from '@/lib/format'
+import { formatQueryDuration } from '../components/query-format'
 import { Button } from '@/components/ui/button'
 import { MonitoringHeader } from '../components/monitoring-header'
 import { StatusBadge } from '@/components/ui/status-badge'
@@ -335,7 +336,7 @@ export function MonitoringActiveQueries({ embedded = false }: { embedded?: boole
         ) : null}
       </MonitoringTableViewport>
 
-      {selected ? (
+      {selected && !killTarget ? (
         <QueryDetailSheet
           open
           onOpenChange={(open) => (open ? null : setExpandedRow(null))}
@@ -375,15 +376,17 @@ export function MonitoringActiveQueries({ embedded = false }: { embedded?: boole
             title={killTarget ? `Stop ${killTarget.user}'s query?` : 'Stop query?'}
             description={
               killTarget
-                ? `Running${killTarget.db ? ` on ${killTarget.db}` : ''} for ${formatSeconds(killTarget.time ?? 0)}.`
+                ? `Running${killTarget.db ? ` on ${killTarget.db}` : ''} for ${runningFor(killTarget.time ?? 0)}.`
                 : undefined
             }
           />
           {killTarget?.info ? <SqlBox sql={killTarget.info} maxLines={3} /> : null}
           <p className='type-body text-ink-secondary'>
-            The query ends now and its results are lost.{' '}
-            {killTarget?.user ?? 'The person who ran it'} sees an error that an
-            admin stopped it.
+            The query ends now and {killTarget?.user ?? 'the person who ran it'}{' '}
+            sees that an admin stopped it.{' '}
+            {readsOnly(killTarget?.info)
+              ? 'It only reads data, so nothing needs to be undone.'
+              : 'Its results are lost.'}
           </p>
           <p className='type-caption text-muted-foreground'>
             Recorded in Audit as you{activeRole ? `, ${activeRole}` : ''}.
@@ -406,4 +409,14 @@ export function MonitoringActiveQueries({ embedded = false }: { embedded?: boole
       </Dialog>
     </div>
   )
+}
+
+/** "42 s", then "2m 03s" (frame 51e). */
+function runningFor(seconds: number) {
+  return seconds < 60 ? `${Math.round(seconds)} s` : formatQueryDuration(seconds * 1000)
+}
+
+/** A statement that only reads, so stopping it leaves nothing to undo. */
+function readsOnly(sql: string | null | undefined) {
+  return /^\s*(select|show|explain|describe|desc)\b/i.test(sql ?? '')
 }

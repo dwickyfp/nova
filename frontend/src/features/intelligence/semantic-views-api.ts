@@ -53,6 +53,9 @@ export type SemanticDefinition = {
     visibility?: string
     preferred_relationship_path?: string[]
     ai_context?: unknown
+    /** The name people read (frame 15 Display name); the metric name when unset. */
+    label?: string
+    certified?: boolean
   }[]
   relationships?: {
     name: string
@@ -101,6 +104,13 @@ export type SemanticView = {
   metric_count?: number
   /** The first metric names the view defines (Studio @ menu); list responses only. */
   metric_names?: string[]
+  /** What the view covers, from its definition; list responses only. */
+  description?: string
+  /** Dimensions and distinct source tables the view defines; list responses only. */
+  dimension_count?: number
+  table_count?: number
+  /** Everyone's semantic queries of the view in the last seven days; list responses only. */
+  queries_7d?: number
   schema_name: string
   owner_name: string
   visibility?: 'PUBLIC' | 'PRIVATE'
@@ -129,6 +139,10 @@ export type NewsConfig = {
   max_stories?: number
   cadence_minutes?: number
   narrative?: 'template' | 'model'
+  /** The masthead name; readers see "News" when it is empty. */
+  paper_name?: string | null
+  /** A dimension whose leading value per slice marks business events on the lead chart. */
+  event_dimension?: string | null
 }
 
 export type NewsDefaults = NewsConfig & {
@@ -167,6 +181,33 @@ export type SemanticVersion = {
   created_at: string | null
   validated_at: string | null
   activated_at: string | null
+  /** Who saved the version; null for imported and earlier versions (frame 15d). */
+  created_by?: string | null
+  change_note?: string | null
+  /** The earlier version a restore copied. */
+  restored_from?: number | null
+  /** Everyone's dashboards using the metrics this version changed or dropped. */
+  dashboards_affected?: number
+}
+
+export type MetricPlace = {
+  kind: 'agent' | 'dashboard' | 'sql_file'
+  id: string
+  name: string
+  owner: string | null
+  widgets: number | null
+}
+
+/** Where one metric is used: everyone's count, and the places the caller can open. */
+export type MetricPlaces = { metric: string; total: number; places: MetricPlace[] }
+
+export type SemanticQueryResult = {
+  columns: string[]
+  rows: unknown[][]
+  sql: string
+  truncated?: boolean
+  elapsed_ms?: number
+  time_context?: { current?: { start: string; end: string } } | null
 }
 
 export type SemanticViewDetail = SemanticView & { versions: SemanticVersion[] }
@@ -213,8 +254,16 @@ export const semanticViewsApi = {
   get: (id: string, signal?: AbortSignal) => api.get<SemanticViewDetail>(viewPath(id), signal),
   create: (body: { name: string; database: string; definition: string }) =>
     api.post<SemanticViewDetail>('/semantic-views', body),
-  addVersion: (id: string, definition: string) =>
-    api.post<SemanticVersion>(`${viewPath(id)}/versions`, { definition }),
+  addVersion: (id: string, definition: string, changeNote?: string) =>
+    api.post<SemanticVersion>(`${viewPath(id)}/versions`, { definition, change_note: changeNote || undefined }),
+  restore: (id: string, version: number, acknowledgeRegressions = false) =>
+    api.post<SemanticViewDetail>(`${viewPath(id)}/versions/${version}/restore`, {
+      acknowledge_regressions: acknowledgeRegressions,
+    }),
+  metricUsage: (id: string, signal?: AbortSignal) =>
+    api.get<Record<string, number>>(`${viewPath(id)}/metric-usage`, signal),
+  metricPlaces: (id: string, metric: string, signal?: AbortSignal) =>
+    api.get<MetricPlaces>(`${viewPath(id)}/metrics/${encodeURIComponent(metric)}/places`, signal),
   validate: (id: string, version: number) =>
     api.post<SemanticValidation>(`${viewPath(id)}/versions/${version}/validate`, {}),
   publish: (id: string, version: number, acknowledgeRegressions: boolean) =>
@@ -238,6 +287,21 @@ export const semanticViewsApi = {
     named_filters: string[]
     version: number | null
   }) => api.post<Record<string, unknown>>(`${viewPath(id)}/query`, body),
+  /** One metric, optionally broken down and over a period (frame 15e preview). */
+  previewMetric: (id: string, body: {
+    metric: string
+    dimension: string | null
+    range: string | null
+    version: number
+  }, signal?: AbortSignal) => api.post<SemanticQueryResult>(`${viewPath(id)}/query`, {
+    metrics: [body.metric],
+    dimensions: body.dimension ? [body.dimension] : [],
+    named_filters: [],
+    time: body.range ? { range: body.range } : null,
+    order_by: [{ field: body.metric, direction: 'desc' }],
+    limit: 50,
+    version: body.version,
+  }, signal),
   newsDefaults: (id: string) => api.get<NewsDefaults>(`${viewPath(id)}/news/defaults`),
   setNews: (id: string, body: { enabled: boolean; config?: NewsConfig }) =>
     api.put<SemanticViewDetail>(`${viewPath(id)}/news`, body),

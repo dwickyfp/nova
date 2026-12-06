@@ -219,13 +219,15 @@ export function ThreadTopActions({
   const [deleting, setDeleting] = useState(false);
   return (
     <>
-      <Button type="button" variant="outline" size="sm" onClick={() => setSharing(true)} className="max-sm:size-11 max-sm:px-0">
+      {/* Phones and tablets (mob_studio M2, M6): Share is a 44 px icon. */}
+      <Button type="button" variant="outline" size="sm" onClick={() => setSharing(true)}
+        className="max-lg:size-11 max-lg:rounded-[10px] max-lg:border-0 max-lg:bg-transparent max-lg:px-0 max-lg:text-ink-secondary max-lg:shadow-none max-lg:[&_svg]:size-5">
         <Share2 aria-hidden="true" />
-        <span className="max-sm:sr-only">Share</span>
+        <span className="max-lg:sr-only">Share</span>
       </Button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="More chat actions">
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="More chat actions" className="max-lg:size-11 max-lg:text-ink-secondary max-lg:[&_svg]:size-5">
             <Ellipsis aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>

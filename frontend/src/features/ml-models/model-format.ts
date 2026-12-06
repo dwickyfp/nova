@@ -2,6 +2,16 @@ import type { StatusTone } from '@/components/ui/status-badge'
 
 /** A model as `GET /ml/models` returns it. */
 export type ModelInfo = {
+  description?: string | null
+  metadata_revision?: number | null
+  training_version?: number | null
+  training_percent?: number | null
+  latest_training_duration_ms?: number | null
+  predictions_7d?: number
+  previous_predictions_7d?: number
+  endpoint_calls_7d?: number
+  batch_calls_7d?: number
+  latency_ms?: number | null
   model_id: string
   model_name: string
   model_type: string
@@ -15,12 +25,14 @@ export type ModelInfo = {
   created_by: string | null
   latest_version: number | null
   latest_status: string | null
+  previous_metrics?: Record<string, unknown> | null
   latest_metrics: Record<string, unknown> | null
   training_rows: number | null
 }
 
 /** One row of `versions` in `GET /ml/models/{id}`. */
 export type ModelVersion = {
+  artifact_sha256?: string | null
   version: number
   status: string | null
   training_rows: number | null
@@ -65,6 +77,8 @@ const METRIC_LABELS: Record<string, string> = {
   f1_weighted: 'F1',
   precision: 'Precision',
   recall: 'Recall',
+  precision_at_top_10_percent: 'Precision at top 10%',
+  p50_latency_ms: 'p50 latency',
   r2: 'R²',
   rmse: 'RMSE',
   mae: 'MAE',
@@ -95,11 +109,12 @@ export function metricLabel(key: string): string {
 
 /** Error metrics improve as they fall. */
 export function lowerIsBetter(key: string): boolean {
-  return /(rmse|mae|mse|mape|error|loss)/.test(key)
+  return /(rmse|mae|mse|mape|error|loss|latency)/.test(key)
 }
 
-export function formatMetric(value: unknown): string {
+export function formatMetric(value: unknown, key?: string): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return value == null ? '—' : String(value)
+  if (key === 'p50_latency_ms') return `${value.toLocaleString()} ms`
   if (Math.abs(value) < 10) return value.toFixed(2)
   return value.toLocaleString(undefined, { maximumFractionDigits: 1 })
 }

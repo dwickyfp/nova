@@ -54,7 +54,9 @@ for (const [, name, version] of bundled) {
 }
 const fonts = readdirSync(join(dist, 'fonts'))
 const flat = value => value.toLowerCase().replace(/[^a-z]/g, '')
-for (const family of new Set(fonts.filter(file => file.endsWith('.woff2')).map(file => file.split(/-latin/)[0]))) {
+// A family is the file name before its subset (inter-latin-…) or its weight (Geist-Regular).
+const familyOf = file => file.split(/-latin|-(?:Thin|ExtraLight|Light|Regular|Medium|SemiBold|Bold|ExtraBold|Black)\b/)[0]
+for (const family of new Set(fonts.filter(file => file.endsWith('.woff2')).map(familyOf))) {
   if (!fonts.some(file => file.startsWith('LICENSE-') && flat(file.slice(8)) === flat(family))) notices.push(`font ${family} has no license file`)
 }
 // ECharts is used through its modular core; the full entry would bundle every chart.

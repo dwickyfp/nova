@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Funnel, MousePointerClick, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
@@ -41,6 +41,30 @@ function listed(names: string[]): string {
 }
 
 /**
+ * M11: on a phone the filters are one row of 36 px chips that scrolls sideways:
+ * Filters (N) with the number of filters on the page, then each filter's value. Every chip opens the M13 sheet; a chart
+ * selection keeps its own chip with a clear button.
+ */
+export function PhoneFilterChips({ definition, pageId, values, crossFilters, onOpen, onClearCross }: {
+  definition: DashboardDefinition; pageId: string; values: Values
+  crossFilters: { label: string }[]; onOpen: () => void; onClearCross: (index: number) => void
+}) {
+  const filters = (definition.filters ?? []).filter(filter => shownOn(filter, pageId))
+  if (!filters.length && !crossFilters.length) return null
+  const chip = 'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[10px] border border-border bg-surface px-3 type-body text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  return <div role='toolbar' aria-label='Dashboard filters' className='flex shrink-0 gap-1.5 overflow-x-auto px-4 py-2 [scrollbar-width:none]'>
+    {filters.length > 0 && <button type='button' className={chip} onClick={onOpen}><Funnel aria-hidden className='size-3.5 text-muted-foreground' />Filters ({filters.length})</button>}
+    {filters.map(filter => <button key={filter.filter_id} type='button' className={chip} onClick={onOpen}
+      aria-label={`${filter.title}: ${summary(filter, values[filter.filter_id])}`}>{summary(filter, values[filter.filter_id])}</button>)}
+    {crossFilters.map((cross, index) => <span key={`${cross.label}:${index}`} className={`${chip} border-transparent bg-selected pe-1 text-lake`}>
+      <MousePointerClick aria-hidden className='size-3.5' /><span className='max-w-48 truncate'>Selected · {cross.label}</span>
+      <button type='button' className='inline-flex size-7 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring'
+        aria-label={`Clear selection ${cross.label}`} onClick={() => onClearCross(index)}><X aria-hidden className='size-3.5' /></button>
+    </span>)}
+  </div>
+}
+
+/**
  * M13: on a phone the Filters pane is a sheet from the bottom. Each filter is a
  * 56 px row with its value; a tap opens its control. Choices apply together
  * with Show results, so the charts run once.
@@ -57,7 +81,6 @@ export function PhoneFilterSheet({ definition, page, values, onValue, draft, can
   const [open, setOpen] = useState<string | null>(null)
   useEffect(() => { setStaged(values) }, [values])
   const visuals = pageVisuals(page, chartOf)
-  const set = Object.values(staged).filter(Boolean).length
   const current = filters.find(filter => filter.filter_id === open)
   const titleOf = (id: string) => definition.filters?.find(item => item.filter_id === id)?.title.toLowerCase() ?? 'another filter'
   // On when every filter keeps its value on every report page.
@@ -86,7 +109,7 @@ export function PhoneFilterSheet({ definition, page, values, onValue, draft, can
       <span className='flex h-5 shrink-0 items-center justify-center'><span aria-hidden className='h-[5px] w-9 rounded-[3px] bg-input' /></span>
       <div className='flex h-11 shrink-0 items-center ps-5 pe-2'>
         {current && <Button variant='ghost' size='icon' className='-ms-3 size-11 rounded-[10px] text-ink-secondary' aria-label='All filters' onClick={() => setOpen(null)}><ChevronLeft className='size-5' /></Button>}
-        <SheetTitle className='min-w-0 flex-1 truncate type-title-page text-foreground'>{current ? current.title : `Filters (${set})`}</SheetTitle>
+        <SheetTitle className='min-w-0 flex-1 truncate type-title-page text-foreground'>{current ? current.title : `Filters (${filters.length})`}</SheetTitle>
         <SheetDescription className='sr-only'>Choose values, then show the results.</SheetDescription>
         <Button variant='ghost' size='icon' className='size-11 rounded-[10px] text-ink-secondary' aria-label='Close filters' onClick={onClose}><X className='size-5' /></Button>
       </div>

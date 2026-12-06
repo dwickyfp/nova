@@ -4,31 +4,18 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { LoadingLines } from "@/components/ui/loading-overlay";
-import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { Textarea } from "@/components/ui/textarea";
 import {
   newspaperApi,
   type CausalStatus,
   type Incident,
-  type IncidentStatus,
   type InvestigationUpdate,
 } from "./newspaper-api";
+import { INCIDENT_STATUS } from "./format";
 
-const STATUS: Record<IncidentStatus, { label: string; tone: StatusTone }> = {
-  OPEN: { label: "New", tone: "warning" },
-  TRIAGED: { label: "Triaged", tone: "neutral" },
-  INVESTIGATING: { label: "Investigating", tone: "info" },
-  DECISION_PENDING: { label: "Decision pending", tone: "warning" },
-  ACTION_IN_PROGRESS: { label: "Action in progress", tone: "info" },
-  OBSERVING: { label: "Observing the outcome", tone: "info" },
-  RESOLVED: { label: "Resolved", tone: "success" },
-  DISMISSED: { label: "Dismissed", tone: "neutral" },
-};
+const STATUS = INCIDENT_STATUS;
 
-/** How a reader names an incident state, and the badge tone it takes (N5). */
-export function incidentStatus(status: IncidentStatus) {
-  return STATUS[status];
-}
 
 const CAUSAL: Record<CausalStatus, string> = {
   arithmetic: "Arithmetic breakdown",

@@ -9,6 +9,8 @@ A **skill** is a written playbook an agent can load for a task. A **tool** is an
 operation it can call. Writing a skill does not create a tool or grant data
 access.
 
+The **Shared** filter shows skills other people share with you. **Mine** shows your skills, including the ones you share. Scroll the list to see more skills. To import Markdown, choose **Import**, then **Upload** or **From a stage**. **From Git** requires a Git connection and is unavailable.
+
 ## Add a skill
 
 1. Open **AI → Skills**.
@@ -20,6 +22,10 @@ access.
 5. Click **Save skill** and check that it appears in the list.
 6. Open an agent's **Configuration → Skills** to review its skill choices.
 
+To keep reference files, such as a small CSV lookup table, beside SKILL.md and
+to try a skill before you save it, use **Upload a skill** in LakeStudio's
+capabilities. See [Capabilities](/docs/studio/capabilities).
+
 Keep secrets and personal credentials out of playbooks. Instructions in a
 skill do not bypass the user's permissions.
 
@@ -28,7 +34,7 @@ skill do not bypass the user's permissions.
 Open **AI → Tools**. The **Tools** tab lists tools provided by connected
 servers in a table: the tool, what it does, what its server says it does to
 data, and an **Allowed** switch. **MCP servers** lists the connections that
-supply them. An empty registry means no connected tools are available there.
+supply them. Select a server and scroll its tools table to review every tool. An empty registry means no connected tools are available there.
 If the registry fails to load, use **Retry**; a loading failure does not mean
 the registry is empty.
 

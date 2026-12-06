@@ -45,7 +45,7 @@ stream's table. Its body consumes the stream, so each change is processed once.
    ```
 
 4. Change the table. Within about 15 seconds, LakeSpace starts a run with trigger
-   `stream`. You see it in the task's **Run history**.
+   `stream`. You see it in the task's **Run history** (step **Runs** → **Open all runs**).
 5. To stop reacting to changes:
 
    ```sql

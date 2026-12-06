@@ -64,7 +64,9 @@ export const AnswerSources = memo(function AnswerSources({
   citations: CitationBlock[];
   evidence?: ToolEvidence[];
 }) {
-  const chips = useMemo(() => answerSourceChips(steps, citations), [steps, citations]);
+  const lastDecision = [...steps].reverse().find((step) => step.kind === "tool" || step.label === "guard");
+  const refusal = lastDecision?.label === "guard" && lastDecision.status === "denied";
+  const chips = useMemo(() => answerSourceChips(refusal ? [] : steps, citations), [steps, citations, refusal]);
   const origin = answerOrigin(evidence, chips);
   if (!origin && !chips.length) return null;
   return (

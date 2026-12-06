@@ -25,10 +25,10 @@ export function PinnedCard({ pinnables, loading }: { pinnables: Pinnable[]; load
   return (
     <section
       aria-labelledby="home-pinned-title"
-      className="flex w-full shrink-0 flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5 md:w-[296px] lg:w-[360px]"
+      className="flex w-full shrink-0 flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5 max-sm:gap-1 max-sm:px-3.5 max-sm:pt-1 md:w-[296px] lg:w-[360px]"
     >
-      <div className="flex min-h-[22px] items-center justify-between">
-        <h2 id="home-pinned-title" className="type-title-section text-foreground">
+      <div className="flex min-h-[22px] items-center justify-between max-sm:min-h-11">
+        <h2 id="home-pinned-title" className="type-title-section text-foreground max-sm:type-body-medium">
           Pinned
         </h2>
         <PinPicker pinnables={pinnables} />
@@ -40,17 +40,18 @@ export function PinnedCard({ pinnables, loading }: { pinnables: Pinnable[]; load
           Pin files, dashboards, agents and semantic views you open often. Use + to add one.
         </p>
       ) : (
-        <ul className="-mx-1.5 flex flex-col gap-3">
+        <ul className="-mx-1.5 flex flex-col gap-3 max-sm:mx-0 max-sm:gap-0 sm:max-lg:gap-6">
           {pinned.map((item) => (
-            <li key={`${item.ref.kind}:${item.ref.id}`}>
+            // P1: 64 px touch rows with a divider between them on a phone.
+            <li key={`${item.ref.kind}:${item.ref.id}`} className="max-sm:border-b max-sm:border-divider max-sm:last:border-b-0">
               <Link
                 to={item.to}
                 search={item.search}
-                className="group flex min-h-8 items-center gap-2.5 rounded-md px-1.5 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="group flex min-h-8 items-center gap-2.5 rounded-md px-1.5 transition-colors max-sm:min-h-16 max-sm:gap-3 max-sm:px-1 hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span
                   aria-hidden="true"
-                  className={cn("flex size-7 shrink-0 items-center justify-center rounded-md", tileClass[item.tone])}
+                  className={cn("flex size-7 shrink-0 items-center justify-center rounded-md max-sm:size-8", tileClass[item.tone])}
                 >
                   <item.icon className="size-4" />
                 </span>
@@ -58,7 +59,7 @@ export function PinnedCard({ pinnables, loading }: { pinnables: Pinnable[]; load
                   <span className="truncate type-body-medium text-foreground">{item.title}</span>
                   <span className="truncate type-caption text-muted-foreground">{item.caption}</span>
                 </span>
-                <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground max-sm:size-4" />
               </Link>
             </li>
           ))}

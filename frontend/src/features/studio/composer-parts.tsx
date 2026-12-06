@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Bookmark,
@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   FileText,
   Folder,
+  Image,
   Paperclip,
   RefreshCcw,
   Sheet,
@@ -28,6 +29,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import type { SelectedModel } from "@/features/assistant/assistant-provider";
 import { listModelOptions } from "@/features/assistant/model-client";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { PhoneSheet, PhoneTouchRow } from "./phone-sheet";
 import { useMemorySummary } from "./capabilities-api";
 import { TILE, type TileTone } from "./capability-parts";
 
@@ -37,6 +40,10 @@ import { TILE, type TileTone } from "./capability-parts";
  */
 
 /** Kit `pill`: 26 high, radius 7, padding 0 6 0 7, gap 5, a 13 px icon, Caption and an 11 px chevron. */
+/** mob_studio `pill` on a phone: 36 high in a 44 px target, radius 18, no outline, Body/Medium. */
+export const PHONE_PILL =
+  "max-lg:h-9 max-lg:gap-1.5 max-lg:rounded-[18px] max-lg:border-0 max-lg:bg-transparent max-lg:px-2.5 max-lg:type-body-medium max-lg:text-foreground max-lg:[&>svg:first-child]:size-4 max-lg:[&>svg:last-child]:size-3.5";
+
 export const PILL =
   "flex h-[26px] min-w-0 items-center gap-[5px] rounded-(--radius-nav) border border-border bg-surface ps-[7px] pe-1.5 type-caption text-ink-secondary transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60 data-[state=open]:bg-subtle";
 
@@ -62,10 +69,12 @@ export function ModelPicker({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" disabled={disabled} aria-label={`Model: ${label}`} className={PILL}>
-          <Cpu aria-hidden="true" className="size-[13px] shrink-0" />
-          <span className="truncate">{label}</span>
-          <ChevronDown aria-hidden="true" className="size-[11px] shrink-0 text-muted-foreground" />
+        <button type="button" disabled={disabled} aria-label={`Model: ${label}`}
+          className={cn(PILL, "max-lg:size-11 max-lg:justify-center max-lg:border-0 max-lg:bg-transparent max-lg:p-0 max-lg:text-ink-secondary")}>
+          {/* mob_studio composer: a 44 px model icon on a phone. */}
+          <Cpu aria-hidden="true" className="size-[13px] shrink-0 max-lg:size-5" />
+          <span className="truncate max-lg:sr-only">{label}</span>
+          <ChevronDown aria-hidden="true" className="size-[11px] shrink-0 text-muted-foreground max-lg:hidden" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-[236px]">
@@ -116,7 +125,7 @@ export function MemoryIndicator({ onOpen }: { onOpen?: () => void }) {
           type="button"
           aria-label={tip}
           onClick={onOpen}
-          className="flex h-[26px] shrink-0 items-center gap-1 rounded-(--radius-nav) px-[7px] type-caption text-muted-foreground tabular-nums transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="flex h-[26px] shrink-0 items-center gap-1 rounded-(--radius-nav) px-[7px] type-caption text-muted-foreground tabular-nums max-lg:hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           <Bookmark aria-hidden="true" className="size-[13px]" />
           {enabled ? count.toLocaleString("en-US") : "Off"}
@@ -139,25 +148,30 @@ export function AttachMenu({
   disabled,
   myFilesCount,
   onUpload,
+  onPhoto,
   onMyFiles,
 }: {
   disabled: boolean;
   myFilesCount: number | null;
   onUpload: () => void;
+  /** Phone only: opens the camera (M3 "Take a photo"). */
+  onPhoto?: () => void;
   /** Absent where My files is not offered. */
   onMyFiles?: () => void;
 }) {
+  const phone = useIsMobile();
+  if (phone) return <PhoneAttach disabled={disabled} myFilesCount={myFilesCount} onUpload={onUpload} onPhoto={onPhoto} onMyFiles={onMyFiles} />;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
           size="icon"
-          className="size-7 rounded-(--radius-nav) text-ink-secondary data-[state=open]:ring-2 data-[state=open]:ring-ring max-sm:size-11"
+          className="size-7 rounded-(--radius-nav) text-ink-secondary data-[state=open]:ring-2 data-[state=open]:ring-ring max-lg:size-11"
           disabled={disabled}
           aria-label="Attach"
         >
-          <Paperclip aria-hidden="true" className="size-3.5" />
+          <Paperclip aria-hidden="true" className="size-3.5 max-lg:size-5" />
         </Button>
       </DropdownMenuTrigger>
       {/* Kit popMenu at x 486, y 648, 236 wide: 8 px above the composer, 5 px left of Attach. */}
@@ -171,14 +185,71 @@ export function AttachMenu({
           <Folder aria-hidden="true" />
           <span className="min-w-0 flex-1">From My files</span>
           {myFilesCount !== null ? (
-            <span className="type-caption text-muted-foreground tabular-nums">
-              {myFilesCount === 1 ? "1 file" : `${myFilesCount.toLocaleString("en-US")} files`}
-            </span>
+            <span className="type-caption text-muted-foreground tabular-nums">{filesCount(myFilesCount)}</span>
           ) : null}
         </DropdownMenuItem>
         ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+function filesCount(count: number): string {
+  return count === 1 ? "1 file" : `${count.toLocaleString("en-US")} files`;
+}
+
+/**
+ * Frame M3: on a phone, Attach opens the "Add to this chat" sheet with
+ * 60 px rows and slate tiles. "From a stage" is left out as on the desktop
+ * menu (F4); chat files are read per message and not stored, so the note
+ * says they stay in this chat.
+ */
+function PhoneAttach({
+  disabled,
+  myFilesCount,
+  onUpload,
+  onPhoto,
+  onMyFiles,
+}: {
+  disabled: boolean;
+  myFilesCount: number | null;
+  onUpload: () => void;
+  onPhoto?: () => void;
+  onMyFiles?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const choose = (action: () => void) => {
+    setOpen(false);
+    action();
+  };
+  const rows = [
+    { key: "upload", icon: <Upload aria-hidden="true" />, title: "Upload from device", sub: "CSV, Excel, PDF, images · up to 2 MB", action: onUpload },
+    ...(onPhoto ? [{ key: "photo", icon: <Image aria-hidden="true" />, title: "Take a photo", sub: "Receipts, shelves, whiteboards", action: onPhoto }] : []),
+    ...(onMyFiles
+      ? [{ key: "files", icon: <Folder aria-hidden="true" />, title: "From My files", sub: myFilesCount !== null ? filesCount(myFilesCount) : null, action: onMyFiles }]
+      : []),
+  ];
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon"
+        className={cn("size-11 rounded-(--radius-nav) text-ink-secondary", open && "ring-2 ring-ring")}
+        disabled={disabled}
+        aria-label="Attach"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <Paperclip aria-hidden="true" className="size-5" />
+      </Button>
+      <PhoneSheet open={open} onOpenChange={setOpen} title="Add to this chat" description="Choose where the files come from.">
+        {rows.map((row, index) => (
+          <PhoneTouchRow key={row.key} icon={row.icon} tone="slate" title={row.title} sub={row.sub} height={60}
+            last={index === rows.length - 1} onSelect={() => choose(row.action)} />
+        ))}
+        <p className="px-0 text-[12px] leading-4 text-muted-foreground">Files stay in this chat. They are not added to your data.</p>
+      </PhoneSheet>
+    </>
   );
 }
 

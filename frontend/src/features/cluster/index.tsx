@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { AlertCircle, Copy, RefreshCw, Server } from 'lucide-react'
+import { AlertCircle, Copy, Gauge, RefreshCw, Server } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { Sheet, SheetContent, SheetFooter } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
@@ -97,10 +98,9 @@ function NodeSheet({ open, onClose }: { open: OpenNode | null; onClose: () => vo
       .catch(() => toast.error('Could not copy the host'))
   }
   return (
-    <Sheet open={Boolean(open)} onOpenChange={(next) => !next && onClose()} modal={false}>
+    <Sheet open={Boolean(open)} onOpenChange={(next) => !next && onClose()}>
       <SheetContent
         className='sm:max-w-[460px]'
-        onInteractOutside={(interaction) => interaction.preventDefault()}
       >
         {open && node ? (
           <>
@@ -128,7 +128,6 @@ function NodeSheet({ open, onClose }: { open: OpenNode | null; onClose: () => vo
                     label: 'State',
                     value: <StatusBadge tone={nodeTone(node)}>{nodeStatusLabel(node)}</StatusBadge>,
                   },
-                  { label: 'Role', value: node.role ? node.role.toLowerCase() : null },
                   {
                     label: 'Up since',
                     value: raw.LastStartTime || raw.StartTime
@@ -143,20 +142,28 @@ function NodeSheet({ open, onClose }: { open: OpenNode | null; onClose: () => vo
                   { label: 'Version', value: raw.Version || null, mono: true },
                 ]}
               />
-              <div className='flex flex-col gap-1.5'>
-                <h3 className='type-body-medium text-foreground'>Everything the engine reported</h3>
+              <details className='group flex flex-col gap-1.5'>
+                <summary className='cursor-pointer type-body-medium text-foreground marker:text-muted-foreground'>
+                  Everything the engine reported
+                </summary>
                 <PropertyList
                   keyWidth={150}
                   items={Object.entries(raw)
                     .filter(([, value]) => value !== '')
                     .map(([label, value]) => ({ label, value, mono: true }))}
                 />
-              </div>
+              </details>
             </div>
             <SheetFooter className='justify-end'>
               <Button variant='outline' size='sm' onClick={copyHost}>
                 <Copy />
                 Copy host
+              </Button>
+              <Button variant='outline' size='sm' asChild>
+                <Link to='/monitoring/health'>
+                  <Gauge />
+                  Open alert rules
+                </Link>
               </Button>
             </SheetFooter>
           </>
