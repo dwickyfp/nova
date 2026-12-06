@@ -13,6 +13,7 @@ and ``fe_metrics`` path in ``repository.py`` is unchanged.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import re
@@ -322,3 +323,110 @@ async def tasks(actor: SecurityContext) -> list[dict]:
             },
         })
     return items
+
+
+# ── loads ──────────────────────────────────────────────────────────────
+
+#: A database name a filter may put in SQL text.
+_DATABASE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]{0,254}$")
+
+#: LakeSpace load states, as the page shows them.
+_LOAD_STATES = {"loaded": "LOADED", "partially_loaded": "PARTIALLY_LOADED",
+                "load_failed": "LOAD_FAILED"}
+
+
+def _load_log(text: Any) -> list[dict]:
+    try:
+        entries = json.loads(text) if isinstance(text, str) else []
+    except ValueError:
+        return []
+    return [entry for entry in entries if isinstance(entry, dict)]
+
+
+def _load_item(record: dict) -> dict:
+    """One ``SHOW LOADS`` row in the shape the Loads page shows.
+
+    Never a value the load read: the gateway keeps only counts, file paths,
+    error codes and where the first rejected row is.
+    """
+    state = _LOAD_STATES.get(str(record.get("state")), str(record.get("state") or "").upper())
+    loaded = int(record.get("rows_loaded") or 0)
+    rejected = int(record.get("rows_rejected") or 0)
+    finished = _text(record.get("finished_at"))
+    first = None
+    if record.get("first_rejected_file"):
+        first = {
+            "file": record.get("first_rejected_file"),
+            "row": record.get("first_rejected_row"),
+            "column": record.get("first_rejected_column"),
+            "reason": record.get("first_rejected_reason"),
+        }
+    return {
+        "label": str(record.get("load_id") or ""),
+        "db_name": record.get("database_name") or "",
+        "table_name": record.get("table_name") or "",
+        "load_type": "PIPE" if record.get("task_run_id") else "COPY",
+        "state": state,
+        "progress": 1,
+        "create_time": _text(record.get("started_at")),
+        "load_start_time": _text(record.get("started_at")),
+        "load_commit_time": finished if state != "LOAD_FAILED" else None,
+        "load_finish_time": finished,
+        "error_msg": record.get("error_code"),
+        "sink_rows": loaded,
+        "scan_rows": loaded + rejected,
+        "rows_rejected": rejected,
+        "first_rejected": first,
+        "load_log": _load_log(record.get("load_log")),
+        "pipe_name": record.get("pipe_name"),
+        "stage_name": record.get("stage_name"),
+        "user_name": record.get("user_name"),
+        "role_name": record.get("role_name"),
+    }
+
+
+async def _show_loads(actor: SecurityContext, db_name: str | None) -> list[dict] | None:
+    if db_name and not _DATABASE.match(db_name):
+        return None
+    scope = f'IN DATABASE "{db_name}"' if db_name else "IN ACCOUNT"
+    async with _session(actor) as session:
+        result = await session.execute(f"SHOW LOADS {scope}", role=actor.active_role)
+    return [_load_item(dict(zip(result.columns, row, strict=False))) for row in result.rows]
+
+
+async def loads(
+    actor: SecurityContext,
+    *,
+    limit: int,
+    offset: int,
+    state: str | None = None,
+    db_name: str | None = None,
+    load_type: str | None = None,
+) -> dict:
+    """The loads the caller may see, newest first, from ``SHOW LOADS``.
+
+    The gateway decides which: the caller's own loads, every load under
+    ``ACCOUNTADMIN``, and a pipe's loads for a role that may monitor the
+    pipe. A page is cut from at most the gateway's SHOW limit.
+    """
+    items = await _show_loads(actor, db_name)
+    if items is None:
+        return {"items": [], "total": 0}
+    if state:
+        items = [i for i in items if i["state"] == state.upper()]
+    if load_type:
+        items = [i for i in items if i["load_type"] == load_type.upper()]
+    return {"items": items[offset : offset + limit], "total": len(items)}
+
+
+async def load_stats(actor: SecurityContext) -> dict:
+    """Load counts over what the caller may see."""
+    items = await _show_loads(actor, None) or []
+    states = [i["state"] for i in items]
+    return {
+        "total": len(states),
+        "finished": sum(s in ("LOADED", "PARTIALLY_LOADED") for s in states),
+        "cancelled": 0,
+        "loading": 0,
+        "other": sum(s == "LOAD_FAILED" for s in states),
+    }
