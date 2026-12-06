@@ -35,6 +35,7 @@ mod joined_change;
 mod keyed_rows;
 pub mod linked;
 mod listing;
+pub mod loads;
 mod lower;
 pub mod maintenance;
 pub mod materialized;
@@ -142,6 +143,9 @@ pub struct LakeSpaceSession {
     query_id: std::sync::Mutex<Option<String>>,
     /// The ID the next statement takes, when its caller chose it.
     next_query_id: std::sync::Mutex<Option<String>>,
+    /// The pipe or task run the session's statements run in, for the loads
+    /// they record ([`loads::LoadRun`]).
+    task_run: std::sync::Mutex<Option<loads::LoadRun>>,
     /// The open transaction, if any: whether a statement in it failed,
     /// which aborts it (dml.md §5). Its rows streams set it too.
     transaction: Option<transactions::Transaction>,
@@ -255,6 +259,7 @@ impl LakeSpaceSession {
             user_parameters: BTreeMap::new(),
             query_id: std::sync::Mutex::new(None),
             next_query_id: std::sync::Mutex::new(None),
+            task_run: std::sync::Mutex::new(None),
             transaction: None,
             query_history: None,
             statement_observer: None,
@@ -746,6 +751,7 @@ impl LakeSpaceSession {
                         ObjectView::Streams => self.list_streams(&show).await?,
                         ObjectView::Tasks => self.list_tasks(&show, tasks::TaskKind::Task).await?,
                         ObjectView::TaskRuns => self.list_task_runs(&show, self.show_limit).await?,
+                        ObjectView::Loads => self.list_loads(&show, self.show_limit).await?,
                         ObjectView::DynamicTables => self.dynamic_rows(Some(&show), None).await?,
                     })
                 }
@@ -1499,6 +1505,13 @@ impl LakeSpaceSession {
                 self.change_dynamic(&d.name, dynamic::DynamicChange::Drop, d.if_exists)
                     .await?;
                 Ok(Output::Done)
+            }
+            Statement::Show(show) if show.kind == ["LOADS"] => {
+                let batch = self
+                    .show_loads(show)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
             }
             Statement::Show(show) if show.kind == ["TASK", "RUNS"] => {
                 let batch = self

@@ -824,7 +824,11 @@ impl LakeSpaceSession {
 
     /// The tasks (or pipes) `SHOW` lists: in its scope, matching its
     /// `LIKE`, that the active role may monitor or operate.
-    async fn list_task_status(&self, show: &Show, kind: TaskKind) -> Result<Vec<TaskStatus>> {
+    pub(crate) async fn list_task_status(
+        &self,
+        show: &Show,
+        kind: TaskKind,
+    ) -> Result<Vec<TaskStatus>> {
         let (database, schema) = self.current();
         let within = super::discovery::object_scope(show, (&database, &schema))?;
         let Some(hook) = self.table_ddl.clone() else {
