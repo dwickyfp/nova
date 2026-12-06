@@ -5496,15 +5496,6 @@ mod iceberg_stack {
 
         // Unloading: the query's rows go to a new file below the path, which
         // LIST then shows and a READ key reads back.
-        let out = query(
-            &mut mia,
-            &format!(
-                "COPY INTO @{stage}/out FROM (SELECT id, name FROM {copied} ORDER BY id) \
-                 FORMAT = (TYPE = JSON)"
-            ),
-        )
-        .await
-        .unwrap();
         async fn lineage(
             client: &mut FlightSqlServiceClient<Channel>,
             name: &str,
@@ -5519,6 +5510,24 @@ mod iceberg_stack {
                 .unwrap();
             serde_json::from_slice(&stream.message().await.unwrap().unwrap().body).unwrap()
         }
+        query(&mut mia, &format!("COPY INTO @{stage}/empty FROM (SELECT id FROM {copied} WHERE false) FORMAT = (TYPE = JSON)")).await.unwrap();
+        let before_unload = lineage(&mut mia, &copied).await;
+        assert!(
+            before_unload["edges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|edge| edge["endpoint"]["kind"] != "stage" || edge["upstream"] == true)
+        );
+        let out = query(
+            &mut mia,
+            &format!(
+                "COPY INTO @{stage}/out FROM (SELECT id, name FROM {copied} ORDER BY id) \
+                 FORMAT = (TYPE = JSON)"
+            ),
+        )
+        .await
+        .unwrap();
         let visible = lineage(&mut mia, &copied).await;
         let stage_id = lineage(&mut mia, &stage).await["anchor"]["object_id"].clone();
         assert!(stage_id.is_string());

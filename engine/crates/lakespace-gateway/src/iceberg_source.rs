@@ -3619,8 +3619,6 @@ impl TableWrite for IcebergDdl {
         rows: SendableRecordBatchStream,
         files: &LoadedFiles,
     ) -> LakeSpaceResult<u64> {
-        self.bind_write_lineage(table, Some(&base.table_uuid), "copy")
-            .await?;
         let (writer, ident) = self.writer(table)?;
         let c = &writer.coordinator;
         let name = format!("{}.{}", ident.namespace().join("."), ident.name());
@@ -3634,6 +3632,15 @@ impl TableWrite for IcebergDdl {
             // No rows: nothing to commit, and nothing recorded as loaded.
             let _ = c.abort(&mut txn, "the COPY loaded no rows").await;
             return Ok(0);
+        }
+        if let Err(error) = self
+            .bind_write_lineage(table, Some(&base.table_uuid), "copy")
+            .await
+        {
+            c.abort(&mut txn, "COPY lineage could not be bound")
+                .await
+                .map_err(|e| write_failed(&e))?;
+            return Err(error);
         }
         let (key, value) = lakespace_iceberg_write::loads::marker(&keys);
         let change = lakespace_iceberg_write::producer::Change {
