@@ -140,7 +140,7 @@ NSQL-TXN-012	v1	pass	../lakespace-gateway/tests/it/binary/transaction_rows.rs	-
 NSQL-TXN-013	v1	pass	../lakespace-gateway/tests/it/binary/transaction_rows.rs	-
 NSQL-STG-001	v1	pass	gateway:binary.rs	-
 NSQL-STG-002	v1	pass	gateway:binary.rs	-
-NSQL-STG-003	v1	pending	-	B-W3
+NSQL-STG-003	v1	pass	gateway:flight_sql.rs	-
 NSQL-STG-004	v1	pass	gateway:binary.rs	-
 NSQL-STG-005	v1.x	pass	gateway:binary.rs	-
 NSQL-STG-006	v1.x	pass	gateway:binary.rs	-
