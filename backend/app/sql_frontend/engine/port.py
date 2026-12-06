@@ -178,6 +178,12 @@ class EngineSession(Protocol):
     async def verify_semantic_query(self, expected: str, supplied: str) -> bool:
         ...
 
+    async def prepare_worksheet(self, sql: str, schema: str | None) -> StatementAnalysis: ...
+
+    async def execute_worksheet(
+        self, sql: str, *, role: str, affected_rows: bool, max_rows: int | None,
+    ) -> QueryResult: ...
+
     async def analyze(
         self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
     ) -> StatementAnalysis:
@@ -253,6 +259,9 @@ class Engine(Protocol):
 
     @property
     def verifies_semantic_queries(self) -> bool: ...
+
+    @property
+    def guards_worksheets(self) -> bool: ...
 
     @property
     def analyzes_statements(self) -> bool:

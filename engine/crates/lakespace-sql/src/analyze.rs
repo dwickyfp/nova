@@ -218,6 +218,8 @@ pub struct StatementAnalysis {
     /// The statement carries a credential (a password or secret property);
     /// a caller must not log or echo its text.
     pub carries_secret: bool,
+    /// An unqualified application function awaiting typed worksheet dispatch.
+    pub worksheet_app_call: Option<&'static str>,
     pub objects: Vec<ObjectRef>,
     /// The index in `objects` of the object the statement writes, creates,
     /// alters or drops, for lineage.
@@ -281,6 +283,7 @@ fn analyze_reading(
         session_state: matches!(stmt, Statement::Use(_) | Statement::AlterSession(_)),
         allowed_in_transaction: stmt.allowed_in_transaction(),
         carries_secret: a.secret,
+        worksheet_app_call: a.parameters.app_call,
         objects: a.objects,
         target: a.target,
         parameters: a.parameters.finish(),
@@ -289,12 +292,23 @@ fn analyze_reading(
 
 #[derive(Default)]
 struct Parameters {
+    app_call: Option<&'static str>,
     question_marks: usize,
     highest: usize,
     named: BTreeSet<String>,
 }
 
 impl Parameters {
+    fn record_function(&mut self, name: &ObjectName) {
+        if let [ObjectNamePart::Identifier(id)] = name.0.as_slice()
+            && self.app_call.is_none()
+        {
+            self.app_call = ["ML_PREDICT", "ML_PREDICT_TABLE", "ML_FORECAST"]
+                .into_iter()
+                .find(|f| id.value.eq_ignore_ascii_case(f));
+        }
+    }
+
     fn finish(self) -> ParameterUse {
         ParameterUse {
             positional: self.question_marks.max(self.highest),
@@ -305,6 +319,26 @@ impl Parameters {
 
 impl Visitor for Parameters {
     type Break = ();
+
+    fn pre_visit_expr(&mut self, expr: &upstream::Expr) -> ControlFlow<()> {
+        if let upstream::Expr::Function(f) = expr {
+            self.record_function(&f.name);
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_table_factor(&mut self, table: &TableFactor) -> ControlFlow<()> {
+        if let TableFactor::Table {
+            name,
+            args: Some(_),
+            ..
+        }
+        | TableFactor::Function { name, .. } = table
+        {
+            self.record_function(name);
+        }
+        ControlFlow::Continue(())
+    }
 
     fn pre_visit_value(&mut self, value: &ValueWithSpan) -> ControlFlow<()> {
         if let Value::Placeholder(p) = &value.value {

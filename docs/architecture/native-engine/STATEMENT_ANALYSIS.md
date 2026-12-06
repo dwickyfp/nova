@@ -124,3 +124,7 @@ sources are outside this contract.
 The request format is `lakespace-verify-semantic/1`, with `expected` and
 `supplied` SQL strings. The response format is `lakespace-semantic-verification/1`
 with a boolean `equivalent`. Audit records the request digest.
+
+### Worksheet execution
+
+Each parsed statement includes worksheet requirements for destructive confirmation, stage export, the affected-row response and a standalone active-role change. The worksheet checks the whole script before executing any statement. It submits the original UTF-8 text for each admitted span on the same, non-renewing caller session. Session expiry ends the run. A parse failure carries a diagnostic command name drawn from grammar words. Protected commands use the app interface until their typed dispatch contracts land.

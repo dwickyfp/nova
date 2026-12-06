@@ -337,6 +337,19 @@ class NovaSession:
         if fold_role(role) != self._role:
             raise StarRocksError("This session's active role is fixed; switch roles through Nova")
 
+    async def prepare_worksheet(self, sql: str, schema: str | None) -> StatementAnalysis:
+        self._reopen = None
+        if schema:
+            name = check_identifier(schema, field="schema")
+            await self._update(f"USE SCHEMA {name}")
+        return await self.analyze(sql)
+
+    async def execute_worksheet(
+        self, sql: str, *, role: str, affected_rows: bool, max_rows: int | None,
+    ) -> QueryResult:
+        self._require_role(role)
+        return await self._execute_sql(sql, affected_rows, max_rows, None)
+
     async def execute(
         self,
         sql: str,
@@ -347,16 +360,21 @@ class NovaSession:
         row_sink: RowSink | None = None,
         parameters: BoundParameters | None = None,
     ) -> QueryResult:
-        from app.modules.query.repository import QueryResult
-
         self._require_role(role)
         if parameters is not None:
             raise StarRocksError("Bound parameters need gateway prepared statements")
-        start = time.monotonic()
         if database:
             await self.select_database(database)
+        return await self._execute_sql(sql, not _returns_rows(sql), max_rows, row_sink)
+
+    async def _execute_sql(
+        self, sql: str, affected_rows: bool, max_rows: int | None, row_sink: RowSink | None,
+    ) -> QueryResult:
+        from app.modules.query.repository import QueryResult
+
+        start = time.monotonic()
         result = QueryResult(executed_sql=sql)
-        if not _returns_rows(sql):
+        if affected_rows:
             result.affected_rows = await self._update(sql)
             result.elapsed_ms = round((time.monotonic() - start) * 1000, 2)
             return result
@@ -761,6 +779,7 @@ class NovaEngine:
     name = "nova"
     signs_in_by_identity = True
     verifies_semantic_queries = True
+    guards_worksheets = True
     analyzes_statements = True
 
     def __init__(self, client: GatewayClient, key: AssertionKey, *, system: Engine) -> None:

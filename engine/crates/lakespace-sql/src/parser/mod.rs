@@ -94,6 +94,105 @@ impl LakeSpaceParser {
         })
     }
 
+    /// Diagnostic name for a rejected worksheet statement. Return grammar words only:
+    /// a user identifier, password or literal must never become the command label.
+    pub fn worksheet_command(&self, sql: &str, at: Option<&crate::Position>) -> String {
+        let Ok(tokens) = Tokenizer::new(&self.dialect, sql).tokenize_with_location() else {
+            return "SQL statement".to_owned();
+        };
+        let mut words = Vec::new();
+        let mut prefix = true;
+        for token in tokens {
+            match token.token {
+                Token::SemiColon => {
+                    if at.is_none_or(|p| {
+                        (token.span.start.line, token.span.start.column) >= (p.line, p.column)
+                    }) {
+                        break;
+                    }
+                    words.clear();
+                    prefix = true;
+                }
+                Token::Whitespace(_) => {}
+                Token::Word(w) if prefix && words.len() < 4 && w.quote_style.is_none() => {
+                    let word = w.value.to_ascii_uppercase();
+                    if matches!(
+                        word.as_str(),
+                        "CREATE"
+                            | "OR"
+                            | "REPLACE"
+                            | "ALTER"
+                            | "DROP"
+                            | "UNDROP"
+                            | "SHOW"
+                            | "DESCRIBE"
+                            | "DESC"
+                            | "SET"
+                            | "USE"
+                            | "FORCE"
+                            | "PASSWORD"
+                            | "CHANGE"
+                            | "USER"
+                            | "ROLE"
+                            | "DEFAULT"
+                            | "GRANT"
+                            | "REVOKE"
+                            | "CONNECTION"
+                            | "CONNECTIONS"
+                            | "FOREIGN"
+                            | "EXTERNAL"
+                            | "CATALOG"
+                            | "CATALOGS"
+                            | "REFRESH"
+                            | "ML"
+                            | "MODEL"
+                            | "FORECAST"
+                            | "SELECT"
+                            | "WITH"
+                            | "ML_MODEL"
+                            | "ML_PREDICT"
+                            | "ML_PREDICT_TABLE"
+                            | "ML_FORECAST"
+                            | "SUBMIT"
+                            | "EXECUTE"
+                            | "TASK"
+                            | "TASKS"
+                            | "STREAM"
+                            | "PIPE"
+                            | "ROUTINE"
+                            | "LOAD"
+                            | "LABEL"
+                            | "BACKUP"
+                            | "RESTORE"
+                            | "REPOSITORY"
+                            | "EXPORT"
+                            | "COPY"
+                            | "INTO"
+                            | "TABLE"
+                            | "VIEW"
+                            | "SCHEMA"
+                            | "DATABASE"
+                            | "INSERT"
+                            | "DELETE"
+                            | "TRUNCATE"
+                            | "UPDATE"
+                            | "MERGE"
+                    ) {
+                        words.push(word);
+                    } else {
+                        prefix = false;
+                    }
+                }
+                _ => prefix = false,
+            }
+        }
+        if words.is_empty() {
+            "SQL statement".to_owned()
+        } else {
+            words.join(" ")
+        }
+    }
+
     fn parse_script(&self, sql: &str) -> Result<Vec<SpannedStatement>> {
         let tokens = Tokenizer::new(&self.dialect, sql)
             .tokenize_with_location()

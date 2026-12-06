@@ -402,3 +402,7 @@ and permissions.
   server-wide setting and this worksheet's session together`.
 - `USE ROLE` and `SET ROLE` must run on their own, as described above. A role
   switch clears the settings and variables kept by your SQL files.
+
+On the native engine, a worksheet checks the whole script before running its first statement. Confirm a destructive change or a stage export before submitting it. If the worksheet refuses a command, its message identifies the command. Run a role switch on its own. Changing the active role takes effect on the next worksheet request.
+
+In a native worksheet, connection commands such as `SHOW CONNECTIONS` use the account’s native connection catalog. Manage existing catalog imports through their catalog interface until migration.
