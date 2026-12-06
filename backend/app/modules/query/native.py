@@ -12,20 +12,23 @@ The app keeps only what it owns (coordinator decisions, 6 December 2026):
 * ``CREATE``, ``ALTER`` and ``DROP USER``, from the analysis's ``user``
   detail, applied through the user store (``app.modules.auth.user_ddl``);
 * tasks the app scheduler owns: a Python body, a graph after an app task, and
-  ``ALTER``, ``DROP`` or ``EXECUTE TASK`` of an app task;
+  ``ALTER``, ``DROP`` or ``EXECUTE TASK`` of an app task, from the analysis's
+  ``task`` and ``task_alter`` details
+  (``app.modules.task_orchestration.gateway_ddl``);
 * ML training, prediction and forecasting (``CREATE ML_MODEL``,
   ``ML_PREDICT``, ``ML_FORECAST``, ``ML_MATERIALIZE``).
 
-The last two still go through the app's statement pipeline until the gateway
-reports their definitions (``app_pipeline``); W5_CUTOVER_PLAN.md records them
-as open. Everything else, AI functions included, runs on the gateway.
+ML still goes through the app's statement pipeline until the gateway reports
+model definitions: ``QueryService`` routes it there before any analysis, and
+W5_CUTOVER_PLAN.md records it as open.
+Everything else, AI functions included, runs on the gateway.
 """
 
 from __future__ import annotations
 
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from typing import Any
@@ -97,6 +100,17 @@ async def app_owned_task(item: AnalyzedStatement, database: str | None,
     return False
 
 
+def _task_user(security: SecurityContext, session_id: str | None) -> dict[str, Any]:
+    """The caller as the task scheduler's APIs take it (the Tasks page's form)."""
+    return {
+        "username": security.principal,
+        "active_role": security.active_role,
+        "assigned_roles": [security.active_role],
+        "session_id": session_id,
+        "security_context_version": security.security_context_version,
+    }
+
+
 @asynccontextmanager
 async def caller_session(
     username: str, security: SecurityContext, database: str | None, connection: Any,
@@ -129,13 +143,8 @@ async def run_statement(
     row_sink: Any = None,
     parameters: Any = None,
     transaction_active: bool = False,
-    app_pipeline: Callable[[], Awaitable[QueryResult]],
 ) -> QueryResult:
-    """Analyse and run one statement on the caller's gateway session.
-
-    ``app_pipeline`` runs a statement the app still owns through its own
-    pipeline (an app task); it is called only for those.
-    """
+    """Analyse and run one statement on the caller's gateway session."""
     username = security.principal
 
     async def audit(status: str, *, text: str, error: str | None = None,
@@ -212,7 +221,25 @@ async def run_statement(
             session_id=session_id, active_role=role,
         )
     elif await app_owned_task(item, database, schema):
-        return await app_pipeline()
+        from app.modules.task_orchestration.ddl import TaskDDLError
+        from app.modules.task_orchestration.gateway_ddl import apply_task_statement
+        from app.modules.task_orchestration.lowering import TaskLoweringError
+
+        started = time.monotonic()
+        try:
+            summary = await apply_task_statement(
+                item, user=_task_user(security, session_id), session_id=session_id,
+                database=database, schema=schema,
+            )
+        except (TaskDDLError, TaskLoweringError) as exc:
+            await audit("ERROR", text=text, error=str(exc))
+            return _failure(sql, str(exc), "task_statement_refused", item)
+        result = QueryResult(
+            columns=["status"], rows=[[summary]], row_count=1,
+            elapsed_ms=(time.monotonic() - started) * 1000,
+            original_sql=redact_for_output(sql), executed_sql=redact_for_output(sql),
+        )
+        await audit("SUCCESS", text=text, result=result)
     else:
         try:
             result = await session.execute(

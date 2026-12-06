@@ -579,7 +579,6 @@ class QueryService:
                         confirm_destructive=confirm_destructive,
                         allow_stage_export=allow_stage_export, row_sink=row_sink,
                         parameters=parameters, transaction_active=client_transaction,
-                        app_pipeline=app_pipeline,
                     )
             return await app_pipeline()
 
