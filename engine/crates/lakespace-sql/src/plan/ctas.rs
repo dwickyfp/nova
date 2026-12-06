@@ -146,7 +146,9 @@ impl LakeSpaceSession {
             })
             .collect();
         let slots: Vec<usize> = (0..target.len()).collect();
-        let rows = self.shaped_rows(plan, access, &target, &slots).await?;
+        let rows = self
+            .shaped_rows(plan, access, &target, &slots, false)
+            .await?;
         let (created, _) = hook
             .create_table_as(
                 &reference,

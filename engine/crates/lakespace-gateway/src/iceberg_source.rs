@@ -2979,6 +2979,18 @@ impl TableDdl for IcebergDdl {
         }
     }
 
+    async fn loads(
+        &self,
+        database: &str,
+        scope: lakespace_sql::plan::loads::LoadScope<'_>,
+        limit: usize,
+    ) -> LakeSpaceResult<Vec<lakespace_sql::plan::loads::LoadRecord>> {
+        match self.sources.get(database).and_then(|s| s.writer.as_ref()) {
+            Some(w) => w.objects.loads(database, scope, limit).await,
+            None => Ok(vec![]),
+        }
+    }
+
     async fn alter_task(
         &self,
         task: &TableReference,
@@ -3597,6 +3609,17 @@ fn verified_write(
 
 #[async_trait]
 impl TableWrite for IcebergDdl {
+    async fn record_load(
+        &self,
+        database: &str,
+        load: &lakespace_sql::plan::loads::LoadRecord,
+    ) -> LakeSpaceResult<()> {
+        match self.sources.get(database).and_then(|s| s.writer.as_ref()) {
+            Some(w) => w.objects.record_load(database, load).await,
+            None => Ok(()),
+        }
+    }
+
     fn transactional_append(
         &self,
     ) -> Option<&dyn lakespace_sql::plan::transactions::TransactionalAppend> {

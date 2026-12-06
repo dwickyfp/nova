@@ -219,6 +219,7 @@ configured without write credentials.
 | NSQL-STG-006 | v1.x | `COPY INTO @stage` unloads a query result |
 | NSQL-STG-007 | v1.x | A pipe loads new files as its owner role |
 | NSQL-STG-008 | v1 | `FILE_FORMAT =` is `LAKESPACE_SYNONYM_NOT_ALLOWED` with hint `FORMAT =` |
+| NSQL-STG-009 | v1.x | A load is recorded with its load log and first rejected row's place, never a value; `SHOW LOADS` lists it only to its loader, `ACCOUNTADMIN` and roles that monitor its pipe |
 
 ## STRM: streams
 

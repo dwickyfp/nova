@@ -411,6 +411,19 @@ pub trait TableDdl: Debug + Send + Sync {
         Ok(vec![])
     }
 
+    /// The newest `limit` load records of `database` that `scope` covers,
+    /// newest first, each with its pipe's current name when it was a pipe's
+    /// load ([`super::loads`]).
+    async fn loads(
+        &self,
+        database: &str,
+        scope: super::loads::LoadScope<'_>,
+        limit: usize,
+    ) -> Result<Vec<super::loads::LoadRecord>> {
+        let _ = (database, scope, limit);
+        Ok(vec![])
+    }
+
     /// Resumes, suspends or changes the settings of `task`.
     async fn alter_task(
         &self,
