@@ -216,8 +216,8 @@ table_action ::= ADD COLUMN [ IF NOT EXISTS ] column_def
                | PARTITION BY '(' list(partition_transform) ')'   -- partition evolution
                | CLUSTER BY '(' list(column_name) ')'
                | DROP CLUSTER BY
-               | ADD ROW ACCESS POLICY object_name ON '(' list(column_name) ')'   -- [v1.x]
-               | DROP ROW ACCESS POLICY object_name                              -- [v1.x]
+               | ADD ROW ACCESS POLICY object_name ON '(' list(column_name) ')'   -- [v1]
+               | DROP ROW ACCESS POLICY object_name                              -- [v1]
                | SWAP WITH object_name                                           -- [P2]
                | maintenance_action                                              -- maintenance.md
 
@@ -226,7 +226,7 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
                 | SET NOT NULL | DROP NOT NULL
                 | SET DEFAULT expr | DROP DEFAULT
                 | SET COMMENT '=' string_literal | UNSET COMMENT
-                | SET MASKING POLICY object_name | UNSET MASKING POLICY        -- [v1.x]
+                | SET MASKING POLICY object_name | UNSET MASKING POLICY        -- [v1]
 
 -- source: ddl.md#4-view-v1
 create_view ::= CREATE [ OR REPLACE ] [ SECURE ] VIEW [ IF NOT EXISTS ] object_name
@@ -406,44 +406,44 @@ grant_target ::= kind object_name                 -- kind: ddl.md section 1
 show_grants  ::= SHOW GRANTS ( ON grant_target | TO ROLE role_name | TO USER user_name
                              | OF ROLE role_name )
 
--- source: governance.md#3-row-access-policy-v1x
+-- source: governance.md#3-row-access-policy-v1
 create_row_access_policy ::= CREATE [ OR REPLACE ] ROW ACCESS POLICY [ IF NOT EXISTS ] object_name
                              ON '(' list(identifier data_type) ')'
                              property*
                              AS role_case
 -- properties: COMMENT
 
--- source: governance.md#3-row-access-policy-v1x
+-- source: governance.md#3-row-access-policy-v1
 role_case     ::= CASE role_branch+ ELSE branch_expr END
 
--- source: governance.md#3-row-access-policy-v1x
+-- source: governance.md#3-row-access-policy-v1
 role_branch   ::= WHEN role_test THEN branch_expr
 
--- source: governance.md#3-row-access-policy-v1x
+-- source: governance.md#3-row-access-policy-v1
 role_test     ::= CURRENT_ROLE '(' ')' '=' role_name
                 | CURRENT_ROLE '(' ')' IN '(' list(role_name) ')'
 
--- source: governance.md#3-row-access-policy-v1x
+-- source: governance.md#3-row-access-policy-v1
 branch_expr   ::= expr                 -- restricted, see below
 
--- source: governance.md#3-row-access-policy-v1x
+-- source: governance.md#3-row-access-policy-v1
 attach_row_access ::= ALTER TABLE object_name ADD ROW ACCESS POLICY object_name
                       ON '(' list(column_name) ')'
 
--- source: governance.md#3-row-access-policy-v1x
+-- source: governance.md#3-row-access-policy-v1
 detach_row_access ::= ALTER TABLE object_name DROP ROW ACCESS POLICY object_name
 
--- source: governance.md#4-masking-policy-v1x
+-- source: governance.md#4-masking-policy-v1
 create_masking_policy ::= CREATE [ OR REPLACE ] MASKING POLICY [ IF NOT EXISTS ] object_name
                           ON '(' identifier data_type ')'
                           property*
                           AS role_case
 -- properties: COMMENT
 
--- source: governance.md#4-masking-policy-v1x
+-- source: governance.md#4-masking-policy-v1
 attach_mask ::= ALTER TABLE object_name ALTER COLUMN column_name SET MASKING POLICY object_name
 
--- source: governance.md#4-masking-policy-v1x
+-- source: governance.md#4-masking-policy-v1
 detach_mask ::= ALTER TABLE object_name ALTER COLUMN column_name UNSET MASKING POLICY
 
 -- source: governance.md#5-tags-p2

@@ -243,7 +243,11 @@ async def run_internal_task(task, job, run_id, executor, repository, renew=None)
             raise CredentialUnavailable("Scheduled execution account binding changed")
         from app.modules.query.service import delegated_connection
 
-        async with executor.owner_connection(bound) as connection:
+        # The owner's role and this task travel with the connection: on
+        # LakeSpace the worker's act claim names both (W5 R7).
+        async with executor.owner_connection(
+            bound, role=job.execution_role, work=f"task:{task['id']}"
+        ) as connection:
             async with _dict_cursor(connection) as cursor:
                 await executor._prepare_task_session(
                     cursor, TaskSpec(name=task["name"], body="", active_role=job.execution_role)

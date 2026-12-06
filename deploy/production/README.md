@@ -76,7 +76,7 @@ environment still holds one exits with code 78 and names the variable.
 | `PROXY_PUBLIC_HOST` | `x-app-environment` | The host name users connect to for the app and for MySQL clients. It also goes on the MySQL proxy's certificate |
 | `LAKESPACE_PROXY_TLS_NAMES` | `lakespace-engine-bootstrap` | The names on the MySQL proxy's certificate: replace `__REQUIRED__` with the `PROXY_PUBLIC_HOST` value and keep `host.docker.internal`, the name notebook runtimes reach the proxy by. `check-compose.py` refuses a file that leaves either out |
 | `WORKER_IMPERSONATION_USER`, `WORKER_IMPERSONATION_ROLE` | `x-app-environment` | The dedicated account and role that scheduled work runs through, impersonating each owner. Never an administrator |
-| `LAKESPACE_METADATA_SCHEMA_VERSION`, `LAKESPACE_METADATA_EPOCH` (twice: the app and the outbox worker) | `x-app-environment`, `lakespace-outbox-worker` | The `nova_control` schema revision and the epoch this release serves. See [First start](#first-start) |
+| `LAKESPACE_METADATA_SCHEMA_VERSION`, `LAKESPACE_METADATA_EPOCH` (the epoch three times: the app, the outbox worker and `lakespace-engine-bootstrap`, the same value in all three) | `x-app-environment`, `lakespace-outbox-worker`, `lakespace-engine-bootstrap` | The `nova_control` schema revision and the epoch this release serves; the gateway's policy store refuses any other epoch. See [First start](#first-start) |
 | `LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID` | `lakespace-metadata-bootstrap` | A random UUID, generated once and kept for the life of the deployment |
 | `LAKESPACE_RELEASE` | `lakespace-metadata-migrate` | The release commit, recorded with the schema |
 
@@ -124,6 +124,7 @@ in the deployment's off-host backup: a lost key cannot be recovered.
 | `opensandbox_api_key` | 10001 | The notebook runtime server's API key |
 | `worker_impersonation_password` | 10001 | **Owner supplies.** The password of `WORKER_IMPERSONATION_USER` |
 | `metadata_bootstrap_dsn`, `metadata_role_passwords`, `metadata_migrator_dsn` | 10001 | `nova_control` administration: the bootstrap's DSN and login passwords, and the migrator's DSN |
+| `metadata_policy_store_dsn` | 0 | The engine gateway's `nova_control` login (`nova_meta_engine`) for the policy store; the engine bootstrap writes it into the gateway's configuration |
 | `metadata_login_<role>` | 10001 | One JSON file per workload with only that workload's `nova_control` password |
 | `metadata_tls_ca` | 10001, 644 | The CA that `nova_control` clients verify against |
 | `metadata_tls_cert`, `metadata_tls_key` | 0 | `nova_control`'s server certificate (for `lakespace-metadata-db`) and key |
@@ -142,6 +143,9 @@ exits with code 78 and names the secret.
 
 1. Build and tag the three images for the release and set their tags.
 2. Run `init-secrets.sh`, then replace the three owner-supplied secrets.
+   On a deployment created before the engine gateway's login, a rerun adds
+   `nova_meta_engine` to `metadata_role_passwords` and writes
+   `metadata_policy_store_dsn`; the next bootstrap creates the login.
 3. Start the metadata store and install its schema:
 
    ```sh
@@ -183,6 +187,10 @@ The `Production Compose` job runs on every change under `deploy/`:
     network and gets no secret, volume, config or setting other than
     `LAKESPACE_STUDIO_MAPCN_ENABLED`. The edge sends `/` to the frontend and
     `/api/` to the app, never to the frontend.
+  - The gateway reads the policy store: only `lakespace-engine-bootstrap`
+    gets `metadata_policy_store_dsn`, with the app's epoch; the gateway
+    mounts `metadata_tls_ca`, shares a network with the metadata store and
+    starts after `lakespace-metadata-migrate`.
 - [`check-startup.sh`](check-startup.sh) runs containers, in CI only:
   - Without secret files, startup is refused.
   - With every secret still `__REQUIRED__`, each infrastructure service and
@@ -210,9 +218,6 @@ services after rotation.
 ## Open items
 
 - Acceptance on the production host is part of the W5 go decision.
-- The gateway's policy store (`policy_store`: its `nova_control` login and
-  epoch) is not in this template yet. Until it is, the gateway reads users
-  and roles from the `lakespace-engine-policy` file.
 - Redis is one instance. The app reads one `REDIS_URL`, so critical state and
   caches cannot be split yet.
 - Backups: `nova_control`, the catalog and engine databases, the lake and

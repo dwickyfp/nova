@@ -234,7 +234,7 @@ def scheduled(wired, monkeypatch):
         async def __aexit__(self, *_):
             return False
 
-    executor = SimpleNamespace(owner_connection=lambda _bound: Connection(),
+    executor = SimpleNamespace(owner_connection=lambda _bound, **_: Connection(),
                                _prepare_task_session=AsyncMock())
     monkeypatch.setattr(internal_handlers, "_dict_cursor", lambda _connection: Connection())
 

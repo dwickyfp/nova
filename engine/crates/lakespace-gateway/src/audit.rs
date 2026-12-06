@@ -63,6 +63,9 @@ pub struct AuditRecord<'a> {
     /// The Feature View a scheduled build runs for, as the view's owner.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feature_view: Option<&'a str>,
+    /// The Studio agent automation a scheduled run acts for, as its owner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automation: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]

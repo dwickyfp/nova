@@ -1,4 +1,8 @@
-"""The D1.7 gate consumes committed PG17 rows and the pinned policy engines."""
+"""The D1.7 gate consumes committed PG17 rows and the pinned policy engines.
+
+The apply writes the plan's privileges and its row access and masking
+policies to the policy store; the gate evaluates what was committed, not the
+plan."""
 
 import os
 from pathlib import Path
@@ -6,14 +10,20 @@ from uuid import uuid4
 
 import pytest
 
-from app.integrations.ranger.applied_store import ApplyRefused, apply_grants, live_catalog, readback
+from app.integrations.ranger.applied_store import (
+    ApplyRefused,
+    apply_data_policies,
+    apply_grants,
+    live_catalog,
+    readback,
+)
 from app.integrations.ranger.apply import ORACLE
 from app.integrations.ranger.apply_gate import check, tables_for_gate
 from app.integrations.ranger.migration import NamespaceMap, translate
 from app.modules.auth.user_store import LakeSpaceUserRepository
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_policy_roles import ADMIN, store  # noqa: F401
-from tests.policy_equivalence.corpus import INT, Corpus
+from tests.policy_equivalence.corpus import INT, Corpus, _mask, _rows
 
 pytestmark = [pytest.mark.metadata_pg, pytest.mark.policy_equivalence]
 
@@ -46,8 +56,15 @@ async def test_gate_checks_committed_privileges(store):  # noqa: F811
             "name": name, "resources": corpus.resources(name),
             "policyItems": [{"roles": ["analyst"], "accesses": [{"type": "select"}]}],
         })
+    # analyst reads orders' rows where v > 1, and returns' v as 0.
+    corpus.policies += [
+        _rows(corpus, "orders", [(["analyst"], "v > 1")]),
+        _mask(corpus, "returns", "v", [(["analyst"], "CUSTOM", "0")]),
+    ]
+    types = corpus.column_types()
     source = corpus.snapshot()
-    plan = translate(source["roles"], source["policies"])
+    plan = translate(source["roles"], source["policies"], column_types=types)
+    assert len(plan.data_policies) == 2 and not plan.report
     tables = tables_for_gate([
         {"kind": "table", "database": "sales", "name": t, "columns": [
             {"name": "v", "arrow": "Int32", "starrocks": "INT", "lakespace": "INT"}]}
@@ -60,18 +77,40 @@ async def test_gate_checks_committed_privileges(store):  # noqa: F811
 
     async with store.transaction() as connection:
         await apply_grants(connection, plan, ["analyst"], live)
+        await apply_data_policies(connection, plan)
         await LakeSpaceUserRepository(connection, ADMIN).create_user(
             "alice", roles=["analyst"], default_role="analyst",
         )
     revision = await store.revision()
     async with store.transaction() as connection:
         await apply_grants(connection, plan, ["analyst"], live)
+        await apply_data_policies(connection, plan)
+    assert await store.revision() == revision
+    async with store.transaction() as connection:
+        committed = await readback(connection)
+    assert [(r["policy_name"], r["policy_kind"], r["table_name"], r["column_name"],
+             r["bound_columns"]) for r in committed.data_policies] == [
+        ("sales.public.mask_returns_v", "masking", None, None, None),
+        ("sales.public.rap_orders", "row_access", None, None, None),
+        ("sales.public.rap_orders", "row_access", "orders", "", ["v"]),
+        ("sales.public.mask_returns_v", "masking", "returns", "v", ["v"]),
+    ]
+    # A store that holds another policy than the plan refuses the apply.
+    changed = translate(source["roles"], [
+        *source["policies"][:3],
+        {**source["policies"][3], "dataMaskPolicyItems": [{
+            "roles": ["analyst"], "accesses": [{"type": "select", "isAllowed": True}],
+            "dataMaskInfo": {"dataMaskType": "MASK_NULL"}}]},
+    ], column_types=types)
+    with pytest.raises(ApplyRefused, match="differs from the plan"):
+        async with store.transaction() as connection:
+            await apply_data_policies(connection, changed)
     assert await store.revision() == revision
 
     async def verify(snapshot):
         async with store.transaction() as connection:
             committed = await readback(connection)
-        current_plan = translate(snapshot["roles"], snapshot["policies"])
+        current_plan = translate(snapshot["roles"], snapshot["policies"], column_types=types)
         return check(snapshot, current_plan, committed, live, tables,
                      Path(os.environ["LAKESPACE_POLICY_DECISIONS_BIN"]), ORACLE)
 
@@ -87,9 +126,24 @@ async def test_gate_checks_committed_privileges(store):  # noqa: F811
         (object_id, i, None) for i, object_id in enumerate(table_ids.values(), start=1)
     }
     for source_policy in source["policies"]:
-        source_policy["resources"]["column"] = {"values": ["*"]}
+        if "policyItems" in source_policy:
+            source_policy["resources"]["column"] = {"values": ["*"]}
     verified = await verify(source)
     assert verified["status"] == "VERIFIED", verified
+
+    # The gate reads the committed policies: without the mask in the store,
+    # analyst reads returns' v as Ranger does not.
+    async with store.transaction() as connection:
+        await connection.execute(
+            "SELECT nova_meta.detach_data_policy('sales','public','returns','v','masking',NULL)"
+        )
+    unmasked = await verify(source)
+    assert unmasked["status"] == "MISMATCH"
+    assert {(m["object_id"], m["ranger_policy_id"]) for m in unmasked["mismatches"]} == {
+        (table_ids["returns"], 4)
+    }, unmasked
+    async with store.transaction() as connection:
+        await apply_data_policies(connection, plan)
     async with store.transaction() as connection:
         for object_id in table_ids.values():
             await connection.execute("SELECT nova_meta.revoke_object_privilege(%s,'SELECT',"

@@ -51,6 +51,7 @@ from app.common.sql_guard import strip_sql_comments
 from app.core.exceptions import StarRocksError
 from app.sql_frontend.engine.analysis import AnalysisFormatError
 from app.sql_frontend.engine.assertion import (
+    AUTOMATION_WORK,
     STREAM_TRIGGER_CHECK,
     TASK_WORKER_IMPERSONATION,
     AssertionKey,
@@ -610,8 +611,10 @@ def open_nova_session(
 
     if act is not None:
         # The gateway runs the session as the owner, under the owner's role.
-        # A new Autopilot session must recheck its enrollment first.
-        reopen = None if "work_ref" in act else sign_in
+        # A new Autopilot session must recheck its enrollment first, and a
+        # Feature View build is not reopened; a task or an automation is.
+        work = act.get("work_ref", "")
+        reopen = sign_in if "task" in act or work.startswith(AUTOMATION_WORK) else None
         opened = NovaSession(act["sub"], act["role"], sign_in(), reopen=reopen)
         opened.sandbox_database = act.get("sandbox_database")
         return opened
@@ -993,6 +996,10 @@ class NovaEngine:
                        "task": acting_as.work}
                 if acting_as.stream_trigger_check:
                     act["check"] = STREAM_TRIGGER_CHECK
+            elif acting_as.work_kind == "automation":
+                # A Studio agent automation's scheduled run, as its owner (W5 R7).
+                act = {"sub": acting_as.owner, "role": fold_role(acting_as.role),
+                       "work_ref": acting_as.work}
             elif acting_as.work_kind == "feature_view":
                 # A scheduled build, confined by the gateway to the view's tables.
                 act = {"sub": acting_as.owner, "role": fold_role(acting_as.role),

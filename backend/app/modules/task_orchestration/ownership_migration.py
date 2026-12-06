@@ -16,6 +16,10 @@ as the administrator ``--actor`` with ``ACCOUNTADMIN`` active::
         --export FILE --translated FILE --actor NAME
     python -m app.modules.task_orchestration.ownership_migration rollback
         --export FILE --translated FILE --actor NAME
+    python -m app.modules.task_orchestration.ownership_migration rewrite-bodies
+        --export FILE --translated FILE
+    python -m app.modules.task_orchestration.ownership_migration restore-bodies
+        --export FILE --translated FILE
 
 ``export`` reads one frozen snapshot: every task, edge and role binding, the
 app scheduler's last occurrence of each root and the graphs with an active
@@ -50,6 +54,17 @@ and hands the graph back to the app scheduler, which records the first time
 the rollback window skipped once and then schedules strictly after the last
 schedule time.
 
+``rewrite-bodies`` runs after ``apply``. The SQL tasks the app scheduler
+keeps (every SQL task without an applied transfer) run on the gateway on the
+LakeSpace engine, so their StarRocks bodies are replaced by the statements
+``plan-tasks`` translated, run as a script, with the LakeSpace database and
+schema of the translation's target in ``handler_config.gateway_scope``. Their
+names, scope and graph stay as they are. A task is written only while its
+row still holds the body the snapshot exported; one without a translation is
+reported as held and keeps its StarRocks body, so it fails on LakeSpace until
+it is fixed by hand. ``restore-bodies`` writes the exported StarRocks bodies
+back, for a rollback to StarRocks.
+
 Each command prints a JSON report and exits 0 when its result passes, 2 when
 a graph is held, and 1 on a refusal. Reports never contain task SQL or a
 credential.
@@ -71,7 +86,10 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from psycopg.types.json import Jsonb
+
 from app.modules.task_orchestration.dag import finalizer_targets, graph_from_task_rows
+from app.modules.task_orchestration.ddl import GATEWAY_SCOPE
 from app.modules.task_orchestration.graph import GraphValidationError, parent_counts, validate_graph
 from app.modules.task_orchestration.internal_handlers import HANDLERS
 from app.modules.task_orchestration.repository import scope_from_graph_id
@@ -209,14 +227,10 @@ def body_statements(task: dict[str, Any]) -> list[str]:
 
 
 def bodies_file(snapshot: dict[str, Any]) -> dict[str, Any]:
-    """The bodies of the tasks that move, for ``lakespace-migrate plan-tasks``."""
-    tasks = {t["id"]: t for t in snapshot["tasks"]}
-    moving = [
-        tasks[item["task_id"]]
-        for g in snapshot["ownership"]["graphs"]
-        if g["target_owner"] == "gateway"
-        for item in g["tasks"]
-    ]
+    """The bodies of every SQL task, for ``lakespace-migrate plan-tasks``: the
+    tasks that move, and those the app scheduler keeps, whose statements run
+    on the gateway on the LakeSpace engine (``rewrite-bodies``)."""
+    moving = [t for t in snapshot["tasks"] if (t.get("handler") or "sql") in _SQL_HANDLERS]
     return {
         "format": BODIES_FORMAT,
         "tasks": [
@@ -416,6 +430,124 @@ def rollback_marks(
     return first, max(last + [first])
 
 
+# ── bodies of the tasks the app scheduler keeps ──────────────────────
+
+
+@dataclass
+class BodyRewrite:
+    """One kept SQL task's body: as exported, and as the gateway runs it."""
+
+    task_id: str
+    name: str
+    original: dict[str, Any]
+    rewritten: dict[str, Any] | None = None
+    held: list[str] = field(default_factory=list)
+
+
+def _stored(task: dict[str, Any]) -> dict[str, Any]:
+    return {"definition": task.get("definition"), "handler": task.get("handler") or "sql",
+            "handler_config": task.get("handler_config")}
+
+
+def body_rewrite(task: dict[str, Any], translated: dict[str, dict[str, Any]]) -> BodyRewrite:
+    """The LakeSpace body of a kept SQL task, or why it has none.
+
+    The statements run as a script (``sql_script``) in the database and
+    schema of the translation's target, which ``plan-tasks`` names
+    ``database.schema.name`` with every table fully named.
+    """
+    out = BodyRewrite(str(task["id"]), str(task["name"]), _stored(task))
+    report = translated.get(out.task_id)
+    if report is None:
+        out.held.append("not_translated")
+    elif report.get("status") != "translated" or not report.get("statements"):
+        out.held.extend(str(f.get("code")) for f in report.get("manual") or [{}])
+    if task.get("when_expr") and not task.get("when_ast"):
+        # A WHEN without streams is StarRocks SQL the worker evaluates.
+        out.held.append("condition_sql")
+    if out.held or report is None:
+        return out
+    parts = [p.strip('"') for p in str(report.get("target") or "").split(".")]
+    if len(parts) != 3 or not all(parts):
+        out.held.append("no_target")
+        return out
+    statements = [str(s).strip().rstrip(";").rstrip() for s in report["statements"]]
+    config = dict(task.get("handler_config") or {})
+    config.update(statements=statements, **{GATEWAY_SCOPE: {
+        "database": parts[0], "schema": parts[1]}})
+    out.rewritten = {"definition": ";\n".join(statements) + ";", "handler": "sql_script",
+                     "handler_config": config}
+    return out
+
+
+def _same(row: dict[str, Any], body: dict[str, Any]) -> bool:
+    config = row.get("handler_config")
+    if isinstance(config, str):
+        config = json.loads(config)
+    return (row.get("definition") == body["definition"]
+            and (row.get("handler") or "sql") == body["handler"]
+            and (config or None) == (body["handler_config"] or None))
+
+
+async def write_bodies(
+    snapshot: dict[str, Any], translated: dict[str, dict[str, Any]], *, restore: bool,
+) -> list[dict[str, Any]]:
+    """``rewrite-bodies`` (``restore=False``) or ``restore-bodies``, as one change.
+
+    A task with a transfer that was not rolled back runs on the gateway's
+    scheduler and is left alone. Each other SQL task is written only while
+    its row holds the body this step replaces; a row changed since the
+    export is reported, never overwritten.
+    """
+    # The snapshot is the export taken before the cutover: it holds each
+    # task's StarRocks body, which restore-bodies writes back.
+    tasks = [t for t in snapshot["tasks"] if (t.get("handler") or "sql") in _SQL_HANDLERS]
+    plans = [body_rewrite(t, translated) for t in tasks]
+
+    async def body(conn: Any) -> list[dict[str, Any]]:
+        moved = {str(r["task_id"]) for r in await _all(conn, (
+            "SELECT task_id FROM nova_meta.config_task_transfers WHERE state <> 'rolled_back'"))}
+        ids = [p.task_id for p in plans]
+        rows = {str(r["id"]): r for r in await _all(conn, (
+            "SELECT id, definition, handler, handler_config FROM nova_meta.config_tasks "
+            "WHERE id = ANY(%s) FOR UPDATE"), (ids,))}
+        out = []
+        for plan in plans:
+            row = rows.get(plan.task_id)
+            item: dict[str, Any] = {"task_id": plan.task_id, "name": plan.name}
+            if plan.task_id in moved:
+                out.append({**item, "status": "moved"})
+                continue
+            if row is None:
+                out.append({**item, "status": "missing"})
+                continue
+            if plan.rewritten is None:
+                status = "not_rewritten" if restore else "held"
+                out.append({**item, "status": status, "held": sorted(set(plan.held))})
+                continue
+            want, replaces = ((plan.original, plan.rewritten) if restore
+                              else (plan.rewritten, plan.original))
+            if _same(row, want):
+                out.append({**item, "status": "already_" + ("restored" if restore
+                                                             else "rewritten")})
+                continue
+            if not _same(row, replaces):
+                out.append({**item, "status": "changed_since_export"})
+                continue
+            config = want["handler_config"]
+            await conn.execute(
+                "UPDATE nova_meta.config_tasks SET definition=%s, handler=%s, "
+                "handler_config=%s, version=coalesce(version,1)+1, updated_at=now() "
+                "WHERE id=%s",
+                (want["definition"], want["handler"],
+                 None if config is None else Jsonb(config), plan.task_id))
+            out.append({**item, "status": "restored" if restore else "rewritten"})
+        return out
+
+    result: list[dict[str, Any]] = await _migrator(body, read_only=False)
+    return result
+
+
 # ── report ───────────────────────────────────────────────────────────
 
 
@@ -450,9 +582,12 @@ _PASS = {
     "apply": {"applied", "stays"},
     "resume": {"resumed", "kept_suspended", "stays"},
     "rollback": {"rolled_back", "stays"},
+    "rewrite-bodies": {"rewritten", "already_rewritten", "moved"},
+    "restore-bodies": {"restored", "already_restored", "not_rewritten", "moved"},
 }
 _RESULT = {"dry-run": "PLANNED", "apply": "APPLIED", "resume": "RESUMED",
-           "rollback": "ROLLED_BACK"}
+           "rollback": "ROLLED_BACK", "rewrite-bodies": "REWRITTEN",
+           "restore-bodies": "RESTORED"}
 
 
 def report(kind: str, rows: list[dict[str, Any]], unassigned: list[str]) -> tuple[dict, bool]:
@@ -815,11 +950,12 @@ async def _main(argv: list[str]) -> tuple[dict[str, Any], bool]:
     exp = sub.add_parser("export")
     exp.add_argument("--out", type=Path, required=True)
     exp.add_argument("--bodies", type=Path, required=True)
-    for command in ("dry-run", "apply", "resume", "rollback"):
+    for command in ("dry-run", "apply", "resume", "rollback", "rewrite-bodies",
+                    "restore-bodies"):
         p = sub.add_parser(command)
         p.add_argument("--export", type=Path, required=True)
         p.add_argument("--translated", type=Path, required=True)
-        if command != "dry-run":
+        if command in ("apply", "resume", "rollback"):
             p.add_argument("--actor", required=True)
     args = parser.parse_args(argv)
 
@@ -835,6 +971,11 @@ async def _main(argv: list[str]) -> tuple[dict[str, Any], bool]:
     unassigned = snapshot["ownership"]["unassigned_task_ids"]
     if args.command == "dry-run":
         return report("dry-run", dry_run_rows(snapshot, translated), unassigned)
+    if args.command in ("rewrite-bodies", "restore-bodies"):
+        rows = await write_bodies(
+            snapshot, translated, restore=args.command == "restore-bodies")
+        # Every task is reported by itself: no task is outside a row here.
+        return report(args.command, rows, [])
     rows = await _step(args.command, snapshot, translated, args.actor)
     return report(args.command, rows, unassigned)
 

@@ -21,7 +21,9 @@ from pydantic import SecretStr
 
 from app.core import metadata_bootstrap as module
 from app.core.metadata_bootstrap import (
+    ADDED_LOGINS,
     ALL_ROLES,
+    ENGINE_ROLES,
     LOGIN_ROLES,
     WORKLOAD_ROLES,
     BootstrapCredentials,
@@ -187,7 +189,7 @@ async def environment():
 async def test_fresh_roles_reapply_without_password_rotation_and_install_schema(environment):
     env = environment
     first = await env.bootstrap()
-    assert first.created and first.login_count == 15
+    assert first.created and first.login_count == 16 and first.added == ()
     before = await env.admin.execute(
         "SELECT rolname,rolpassword FROM pg_authid WHERE rolname=ANY(%s) ORDER BY rolname",
         (list(LOGIN_ROLES),),
@@ -327,7 +329,7 @@ async def test_ordinary_cli_verifies_without_secret_output(environment):
     assert process.returncode == 0, "Bootstrap CLI failed; output withheld for credential safety"
     assert json.loads(stdout) == {
         "status": "IDENTITIES_VERIFIED", "created": True,
-        "login_count": 15, "metadata_epoch_published": False,
+        "login_count": 16, "added_logins": [], "metadata_epoch_published": False,
     }
 
 
@@ -428,3 +430,60 @@ async def test_legacy_fixture_preserves_unpublished_epoch_maintenance(environmen
     )
     state = await cursor.fetchone()
     assert state["metadata_epoch"] is None and state["maintenance"] is True
+
+
+async def test_an_existing_deployment_gains_the_added_logins_and_nothing_else(environment):
+    """A deployment bootstrapped before nova_meta_engine existed (0080) gains
+    that login on its next bootstrap, with the same marker and CONNECT, and
+    without touching the stored verifiers of its other logins."""
+    env = environment
+    await env.bootstrap()
+    for role in ADDED_LOGINS:
+        await env.admin.execute(sql.SQL("DROP OWNED BY {0}; DROP ROLE {0}").format(
+            sql.Identifier(role),
+        ))
+    others = [role for role in LOGIN_ROLES if role not in ADDED_LOGINS]
+    cursor = await env.admin.execute(
+        "SELECT rolname,rolpassword FROM pg_authid WHERE rolname=ANY(%s) ORDER BY rolname",
+        (others,),
+    )
+    before = await cursor.fetchall()
+    upgraded = await env.bootstrap()
+    assert not upgraded.created and upgraded.added == ADDED_LOGINS
+    cursor = await env.admin.execute(
+        "SELECT rolname,rolpassword FROM pg_authid WHERE rolname=ANY(%s) ORDER BY rolname",
+        (others,),
+    )
+    assert before == await cursor.fetchall(), "The upgrade changed a stored verifier"
+    assert (await env.bootstrap()).added == ()
+    # Anything else missing is still refused, never recreated.
+    await env.admin.execute("DROP OWNED BY nova_meta_outbox; DROP ROLE nova_meta_outbox")
+    with pytest.raises(MetadataSchemaMismatch):
+        await env.bootstrap()
+    cursor = await env.admin.execute("SELECT 1 FROM pg_roles WHERE rolname='nova_meta_outbox'")
+    assert await cursor.fetchone() is None
+
+
+@pytest.mark.parametrize("role", ENGINE_ROLES)
+async def test_the_engine_login_holds_only_the_policy_store(environment, role):
+    """nova_meta_engine is not an app workload: no nova_meta_app, no app
+    table; after 0080 it reads the deployment state and nothing else."""
+    env = environment
+    await env.bootstrap()
+    await migrate(env.role_config("nova_meta_migrator"), app_version="b" * 40)
+    async with await psycopg.AsyncConnection.connect(
+        env.role_config(role).dsn, autocommit=True,
+    ) as engine:
+        cursor = await engine.execute(
+            "SELECT maintenance,metadata_epoch FROM nova_meta.deployment_state"
+        )
+        assert await cursor.fetchone() == (True, None)
+        cursor = await engine.execute("SELECT pg_has_role(current_user,'nova_meta_app','USAGE')")
+        assert await cursor.fetchone() == (False,)
+        for statement in (
+            "SELECT * FROM nova_meta.nova_users",
+            "UPDATE nova_meta.deployment_state SET maintenance=false",
+            "SET ROLE nova_meta_app", "CREATE TABLE nova_meta.forbidden (id int)",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                await engine.execute(statement)

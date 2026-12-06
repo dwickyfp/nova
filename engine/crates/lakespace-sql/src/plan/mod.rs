@@ -21,6 +21,7 @@ pub mod connections;
 mod context;
 pub mod copy;
 mod ctas;
+mod data_policies;
 mod datetime;
 pub mod ddl;
 pub mod discovery;
@@ -1716,6 +1717,30 @@ impl LakeSpaceSession {
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
+            }
+            Statement::Create(c)
+                if matches!(
+                    c.body,
+                    crate::ast::CreateBody::RowAccessPolicy(_)
+                        | crate::ast::CreateBody::MaskingPolicy(_)
+                ) =>
+            {
+                self.create_data_policy(c)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Drop(d) if data_policies::policy_kind(d.kind).is_some() => {
+                self.drop_data_policy(d)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Alter(a) if data_policies::is_policy_attachment(a) => {
+                self.attach_data_policy(a)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
             }
             Statement::Create(c) if matches!(c.body, crate::ast::CreateBody::View { .. }) => {
                 self.create_view(c)

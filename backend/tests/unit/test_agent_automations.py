@@ -63,11 +63,13 @@ def test_conditions_compare_the_result_metric(condition, expected):
 class FakeExecutor:
     def __init__(self):
         self.owners = []
+        self.acting = []
 
-    def owner_connection(self, owner):
+    def owner_connection(self, owner, *, role, work):
         @asynccontextmanager
         async def connection():
             self.owners.append(owner)
+            self.acting.append((owner, role, work))
             @asynccontextmanager
             async def cursor(*_args, **_kwargs):
                 yield SimpleNamespace()
@@ -107,6 +109,8 @@ async def test_a_run_executes_as_the_owner_and_lands_in_history(run_env):
     executor = FakeExecutor()
     result = await AutomationRunner(executor, repository=repository).run(automation(), now=NOW)
     assert executor.owners == ["alice"]
+    # The owner's connection names the automation's role and the automation (W5 R7).
+    assert executor.acting == [("alice", "analyst", "automation:au1")]
     assert seen["delegated"].name == "impersonated"
     assert seen["other_user"] is None
     assert result.status == "delivered:inbox"
@@ -163,7 +167,7 @@ async def test_a_failed_run_returns_a_redacted_outcome_for_the_job_owner(run_env
     _seen, _append, repository = run_env
 
     class Broken:
-        def owner_connection(self, owner):
+        def owner_connection(self, owner, **_):
             raise RuntimeError("impersonation refused")
 
     result = await AutomationRunner(Broken(), repository=repository).run(automation(), now=NOW)

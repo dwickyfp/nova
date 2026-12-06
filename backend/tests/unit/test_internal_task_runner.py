@@ -51,13 +51,21 @@ async def test_a_handler_error_is_reported_as_itself(setup, monkeypatch):
     class Cursor(Connection):
         pass
 
-    executor.owner_connection = lambda _bound: Connection()
+    opened = []
+
+    def owner_connection(bound, *, role, work):
+        opened.append((bound, role, work))
+        return Connection()
+
+    executor.owner_connection = owner_connection
     executor._prepare_task_session = AsyncMock()
     monkeypatch.setattr(module, "_dict_cursor", lambda _conn: Cursor())
     monkeypatch.setattr(module, "run_once", failing)
     with pytest.raises(ValueError, match="no longer exists"):
         await module.run_internal_task(task, job, "run-1", executor, repository, renew=renew)
     renew.assert_awaited()
+    # The owner's connection names the run's role and the task (W5 R7).
+    assert opened == [("acct", "marketing", "task:t1")]
 
 
 async def test_a_run_that_lost_its_task_stops(setup, monkeypatch):
@@ -73,6 +81,6 @@ async def test_a_run_that_lost_its_task_stops(setup, monkeypatch):
         async def __aexit__(self, *_):
             return False
 
-    executor = SimpleNamespace(owner_connection=lambda _bound: Never())
+    executor = SimpleNamespace(owner_connection=lambda _bound, **_: Never())
     with pytest.raises(module.CredentialUnavailable):
         await module.run_internal_task(task, job, "run-1", executor, repository, renew=AsyncMock())

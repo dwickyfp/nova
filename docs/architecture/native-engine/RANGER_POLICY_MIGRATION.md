@@ -393,16 +393,21 @@ uv run python -m app.integrations.ranger.apply apply \
 ```
 
 The command holds untranslated entries except for the decided member-role
-disposition. It creates missing roles and writes the privileges in one
-actor-bound metadata transaction. Resolve each table, view and schema to its
+disposition. It creates missing roles and writes the privileges and the
+plan's row access and masking policies, with their attachments, in one
+actor-bound metadata transaction (POLICY_STORE.md, 0079). A policy or
+attachment already stored exactly as planned is kept, so a second apply of
+the same plan changes nothing; one stored differently refuses the whole
+apply. Resolve each table, view and schema to its
 live engine ID. Database and ALL grants retain their names. User-role
 assignments come from the user import. If role creation must precede
 that import, run the apply, import the users, then run `verify` with the
 same arguments.
 
-After commit, a new transaction reads the role graph, user memberships and
-privileges together. The offline policy engine evaluates those rows with the
-plan's translated mask and filter statements. The pinned Ranger oracle
+After commit, a new transaction reads the role graph, user memberships,
+privileges and row access and masking policies together. The offline policy
+engine evaluates those committed rows, policies included, loaded as the
+gateway loads them; nothing is taken from the plan. The pinned Ranger oracle
 evaluates the original snapshot for each user, role, relation and column.
 The report includes every decision mismatch, the engine object ID, and the
 deciding Ranger policy ID when one exists. Membership and implicit denial

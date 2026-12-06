@@ -137,6 +137,51 @@ def check(config: dict) -> list[str]:
             errors.append(f"{name}: LAKESPACE_PROXY_TLS_NAMES does not name {host}")
     errors.extend(gateway_sizing(services))
     errors.extend(frontend_boundary(config))
+    errors.extend(policy_store(services))
+    return errors
+
+
+#: The secret holding the gateway's policy-store login (metadata 0080).
+POLICY_STORE_SECRET = "metadata_policy_store_dsn"
+
+
+def policy_store(services: dict) -> list[str]:
+    """The gateway reads the policy store in production (W5 R2, R12).
+
+    lakespace-engine-bootstrap writes the store's DSN and the app's epoch
+    into the gateway's configuration; it is the only service given that
+    login. The gateway verifies the metadata server's certificate, reaches
+    it on a shared network, and starts after the schema is migrated.
+    """
+    errors: list[str] = []
+    bootstrap = services.get("lakespace-engine-bootstrap", {})
+    gateway = services.get("lakespace-gateway", {})
+    environment = bootstrap.get("environment") or {}
+    if f"LAKESPACE_POLICY_STORE_DSN={POLICY_STORE_SECRET}" not in str(
+            environment.get("LAKESPACE_SECRETS", "")).split():
+        errors.append("lakespace-engine-bootstrap: does not load LAKESPACE_POLICY_STORE_DSN "
+                      f"from {POLICY_STORE_SECRET}")
+    epochs = {str((spec.get("environment") or {}).get("LAKESPACE_METADATA_EPOCH"))
+              for name, spec in services.items()
+              if name != "lakespace-engine-bootstrap"
+              and "LAKESPACE_METADATA_EPOCH" in (spec.get("environment") or {})}
+    epoch = environment.get("LAKESPACE_METADATA_EPOCH")
+    if epoch is None or epochs != {str(epoch)}:
+        errors.append("lakespace-engine-bootstrap: LAKESPACE_METADATA_EPOCH must be the "
+                      "epoch the app services serve")
+    for name, spec in services.items():
+        mounted = {s["source"] for s in spec.get("secrets", [])}
+        if POLICY_STORE_SECRET in mounted and name != "lakespace-engine-bootstrap":
+            errors.append(f"{name}: mounts {POLICY_STORE_SECRET}; only "
+                          "lakespace-engine-bootstrap may")
+    if "metadata_tls_ca" not in {s["source"] for s in gateway.get("secrets", [])}:
+        errors.append("lakespace-gateway: does not mount metadata_tls_ca to verify the store")
+    metadata = set(services.get("lakespace-metadata-db", {}).get("networks", {}))
+    if not set(gateway.get("networks", {})) & metadata:
+        errors.append("lakespace-gateway: shares no network with lakespace-metadata-db")
+    migrate = (gateway.get("depends_on") or {}).get("lakespace-metadata-migrate") or {}
+    if migrate.get("condition") != "service_completed_successfully":
+        errors.append("lakespace-gateway: does not wait for lakespace-metadata-migrate")
     return errors
 
 

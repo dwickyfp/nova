@@ -129,15 +129,15 @@ table_action ::= ADD COLUMN [ IF NOT EXISTS ] column_def
                | PARTITION BY '(' list(partition_transform) ')'   -- partition evolution
                | CLUSTER BY '(' list(column_name) ')'
                | DROP CLUSTER BY
-               | ADD ROW ACCESS POLICY object_name ON '(' list(column_name) ')'   -- [v1.x]
-               | DROP ROW ACCESS POLICY object_name                              -- [v1.x]
+               | ADD ROW ACCESS POLICY object_name ON '(' list(column_name) ')'   -- [v1]
+               | DROP ROW ACCESS POLICY object_name                              -- [v1]
                | SWAP WITH object_name                                           -- [P2]
                | maintenance_action                                              -- maintenance.md
 column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
                 | SET NOT NULL | DROP NOT NULL
                 | SET DEFAULT expr | DROP DEFAULT
                 | SET COMMENT '=' string_literal | UNSET COMMENT
-                | SET MASKING POLICY object_name | UNSET MASKING POLICY        -- [v1.x]
+                | SET MASKING POLICY object_name | UNSET MASKING POLICY        -- [v1]
 ```
 
 - `CREATE TABLE` always creates a managed Iceberg v3 table. There is no

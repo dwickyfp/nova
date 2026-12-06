@@ -10,7 +10,8 @@ database and Polaris are up. It:
    per engine function, keeping their secrets in the state volume;
 3. issues a throwaway CA and TLS certificates for the gateway and the MySQL
    proxy, once per state volume (the CA key is deleted after signing);
-4. writes the gateway configuration.
+4. writes the gateway configuration, with the policy store when the
+   deployment gives one (`LAKESPACE_POLICY_STORE_DSN`).
 
 Every secret comes from the environment or the state volume and is never
 printed. The gateway's users and roles come from an operator policy file
@@ -32,6 +33,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -73,7 +75,8 @@ def engine_database() -> str:
     host = os.environ.get("LAKESPACE_ENGINE_DB_HOST", "lakespace-catalog-db")
     admin = make_conninfo(host=host, dbname="polaris", user="catalog_admin",
                           password=env("CATALOG_DB_ADMIN_PASSWORD"))
-    owner_pw, app_pw = env("LAKESPACE_ENGINE_DB_OWNER_PASSWORD"), env("LAKESPACE_ENGINE_DB_APP_PASSWORD")
+    owner_pw = env("LAKESPACE_ENGINE_DB_OWNER_PASSWORD")
+    app_pw = env("LAKESPACE_ENGINE_DB_APP_PASSWORD")
     with psycopg.connect(admin, autocommit=True) as connection:
         for role, password in (("nova_engine_owner", owner_pw), ("nova_engine_app", app_pw)):
             exists = connection.execute(
@@ -161,7 +164,8 @@ def update_lake_endpoints(catalog: dict, put) -> None:
         if storage.get(field) == OLD_LAKE_ENDPOINT
     }
     if changes:
-        put({"currentEntityVersion": catalog["entityVersion"], "storageConfigInfo": storage | changes})
+        put({"currentEntityVersion": catalog["entityVersion"],
+             "storageConfigInfo": storage | changes})
         for field in changes:
             print(f"polaris: updated {field} from {OLD_LAKE_ENDPOINT} to {LAKE_ENDPOINT}")
 
@@ -264,7 +268,8 @@ def certificates(names: dict[str, list[str]]) -> None:
             for service, hosts in names.items():
                 cert = x509.load_pem_x509_certificate((tls / f"{service}.crt").read_bytes())
                 cert.verify_directly_issued_by(ca)
-                key = serialization.load_pem_private_key((tls / f"{service}.key").read_bytes(), None)
+                key = serialization.load_pem_private_key(
+                    (tls / f"{service}.key").read_bytes(), None)
                 if cert.public_key() != key.public_key():
                     raise ValueError("Certificate key mismatch")
                 san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
@@ -395,6 +400,38 @@ def stage_vendor(lake_endpoint: str) -> dict[str, Any]:
     }}
 
 
+#: The metadata login the gateway reads the policy store as (migration 0080).
+POLICY_STORE_LOGIN = "nova_meta_engine"
+
+
+def policy_store() -> dict[str, Any]:
+    """The policy store section, when the deployment gives the store's DSN.
+
+    ``LAKESPACE_POLICY_STORE_DSN`` holds libpq ``key=value`` settings for the
+    ``nova_meta_engine`` login with verified TLS; ``LAKESPACE_METADATA_EPOCH``
+    is the epoch the app serves, which the store must carry. Without the DSN
+    the gateway reads no store (the development stack). Errors name the
+    setting, never its value.
+    """
+    dsn = os.environ.get("LAKESPACE_POLICY_STORE_DSN", "").strip()
+    if not dsn:
+        return {}
+    settings = dict(item.partition("=")[::2] for item in dsn.split())
+    if settings.get("user") != POLICY_STORE_LOGIN or settings.get("sslmode") != "verify-full" \
+            or not settings.get("sslrootcert"):
+        raise SystemExit(
+            f"LAKESPACE_POLICY_STORE_DSN must name the {POLICY_STORE_LOGIN} login with "
+            "sslmode=verify-full and sslrootcert"
+        )
+    try:
+        epoch = str(uuid.UUID(env("LAKESPACE_METADATA_EPOCH")))
+    except ValueError:
+        raise SystemExit(
+            "LAKESPACE_METADATA_EPOCH must be the deployment's epoch (a UUID)"
+        ) from None
+    return {"policy_store": {"db": dsn, "epoch": epoch}}
+
+
 def host_names(variable: str) -> list[str]:
     """Extra certificate names from a comma-separated setting."""
     return [name.strip() for name in os.environ.get(variable, "").split(",") if name.strip()]
@@ -474,6 +511,7 @@ def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]
         }],
         "assertion_keys": assertion_keys(),
         "coordinator": {"db": engine_db, "name": "gateway-1"},
+        **policy_store(),
         **policy(),
     }
 
@@ -482,7 +520,8 @@ def refuse_renamed_settings() -> None:
     """Stops on an old engine setting, naming the key and never its value."""
     old = sorted(name for name in os.environ if RENAMED.match(name))
     if old:
-        raise SystemExit(f"{', '.join(old)} renamed to LAKESPACE_*: rename it in the deployment file")
+        raise SystemExit(
+            f"{', '.join(old)} renamed to LAKESPACE_*: rename it in the deployment file")
 
 
 def main() -> int:

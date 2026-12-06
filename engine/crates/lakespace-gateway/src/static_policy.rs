@@ -369,6 +369,36 @@ pub struct Built {
 /// compiles every policy whose table exists. A table that cannot be read,
 /// a catalog that cannot be reached and a policy expression that does not
 /// compile fail the start.
+/// The live schema of a configured table or of an Iceberg table, for the
+/// policy store's policies.
+struct GatewaySchemas {
+    sources: BTreeMap<String, Arc<IcebergSource>>,
+    tables: BTreeMap<String, datafusion::arrow::datatypes::SchemaRef>,
+}
+
+#[async_trait]
+impl crate::store_grants::PolicySchemas for GatewaySchemas {
+    async fn schema(
+        &self,
+        table: &lakespace_policy::TableName,
+    ) -> LakeSpaceResult<Option<datafusion::arrow::datatypes::SchemaRef>> {
+        let (database, schema, name) = table;
+        match self.sources.get(database) {
+            Some(source) => source.policy_schema(schema, name).await.map_err(|_| {
+                // Not quoted: the error may name storage locations.
+                LakeSpaceError::new(
+                    ErrorCode::StorageUnavailable,
+                    format!("table {database}.{schema}.{name} cannot be opened"),
+                )
+            }),
+            None => Ok(self
+                .tables
+                .get(&format!("{database}.{schema}.{name}"))
+                .cloned()),
+        }
+    }
+}
+
 pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> {
     let probe = SessionContext::new();
     let mut grants: BTreeMap<String, BTreeMap<String, Grant>> = BTreeMap::new();
@@ -515,6 +545,16 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
             policy_schemas.insert((db, schema, table), columns);
         }
     }
+
+    // What the policy store's row access and masking policies compile
+    // against: each table's live schema.
+    let store_schemas: Arc<dyn crate::store_grants::PolicySchemas> = Arc::new(GatewaySchemas {
+        sources: sources.clone(),
+        tables: tables
+            .iter()
+            .map(|(name, table)| (name.clone(), table.schema()))
+            .collect(),
+    });
 
     // A disabled principal activates nothing.
     let activations = config
@@ -723,6 +763,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                 store.clone(),
                 impersonations.clone(),
                 config,
+                store_schemas,
             )
             .await?
         }

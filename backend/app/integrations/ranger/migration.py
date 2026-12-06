@@ -163,6 +163,34 @@ class PlannedGrant:
         return f"GRANT {privileges} ON {self.target.sql()} TO ROLE {_role(self.role)};"
 
 
+def _quoted_name(parts: tuple[str, ...]) -> str:
+    return ".".join('"' + part.replace('"', '""') + '"' for part in parts)
+
+
+@dataclass(frozen=True)
+class PlannedDataPolicy:
+    """A row access or masking policy and the table or column it is attached to,
+    as the policy store records them: names folded as the gateway folds them."""
+
+    name: tuple[str, str, str]
+    masking: bool
+    #: The ``CREATE`` statement with its quoted full name, without ``;``.
+    definition: str
+    table: tuple[str, str, str]
+    #: The masked column; ``None`` for a row access policy.
+    column: str | None
+    #: The columns the policy reads, in its argument order.
+    bound: tuple[str, ...]
+
+    @property
+    def full_name(self) -> str:
+        return ".".join(self.name)
+
+    @property
+    def kind(self) -> str:
+        return "masking" if self.masking else "row_access"
+
+
 @dataclass
 class MigrationPlan:
     """LakeSpace statements in apply order, notes, and everything left out."""
@@ -172,6 +200,8 @@ class MigrationPlan:
     usage: list[PlannedGrant] = field(default_factory=list)
     grants: list[PlannedGrant] = field(default_factory=list)
     policies: list[str] = field(default_factory=list)
+    #: The same policies as ``policies``, as the policy store records them.
+    data_policies: list[PlannedDataPolicy] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     report: list[ReportEntry] = field(default_factory=list)
     #: Translations an owner should see that need no decision.
@@ -813,12 +843,20 @@ class Translator:
             for roles, expression in branches
         )
         signature = ", ".join(arguments)
-        self.plan.policies.append(
-            f"CREATE ROW ACCESS POLICY {policy_name}\n"
+        body = (
             f"  ON ({signature})\n"
             f"  COMMENT = 'Migrated from Ranger policy {policy.get('id')}'\n"
-            f"  AS CASE\n{cases}\n       ELSE TRUE\n     END;"
+            f"  AS CASE\n{cases}\n       ELSE TRUE\n     END"
         )
+        self.plan.policies.append(f"CREATE ROW ACCESS POLICY {policy_name}\n{body};")
+        schema = (_folded(database), _folded(self.namespace.schema))
+        stored = (*schema, _folded(f"rap_{table}"))
+        self.plan.data_policies.append(PlannedDataPolicy(
+            name=stored, masking=False,
+            definition=f"CREATE ROW ACCESS POLICY {_quoted_name(stored)}\n{body}",
+            table=(*schema, _folded(table)), column=None,
+            bound=tuple(_folded(c) for c in columns),
+        ))
         self.plan.policies.append(
             f"ALTER TABLE {target} ADD ROW ACCESS POLICY {policy_name} "
             f"ON ({', '.join(_ident(c) for c in columns)});"
@@ -880,12 +918,20 @@ class Translator:
             f"THEN {expression}"
             for roles, expression in branches
         )
-        self.plan.policies.append(
-            f"CREATE MASKING POLICY {policy_name}\n"
+        body = (
             f"  ON ({argument} {nova_type})\n"
             f"  COMMENT = 'Migrated from Ranger policy {policy.get('id')}'\n"
-            f"  AS CASE\n{cases}\n       ELSE {argument}\n     END;"
+            f"  AS CASE\n{cases}\n       ELSE {argument}\n     END"
         )
+        self.plan.policies.append(f"CREATE MASKING POLICY {policy_name}\n{body};")
+        schema = (_folded(database), _folded(self.namespace.schema))
+        stored = (*schema, _folded(f"mask_{table}_{column}"))
+        self.plan.data_policies.append(PlannedDataPolicy(
+            name=stored, masking=True,
+            definition=f"CREATE MASKING POLICY {_quoted_name(stored)}\n{body}",
+            table=(*schema, _folded(table)), column=_folded(column),
+            bound=(_folded(column),),
+        ))
         self.plan.policies.append(
             f"ALTER TABLE {self.namespace.table(database, table)} ALTER COLUMN "
             f"{_ident(column)} SET MASKING POLICY {policy_name};"

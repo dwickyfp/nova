@@ -75,6 +75,10 @@ FEATURE_VIEW_ACT = {
     "sub": "alice", "role": "ANALYST",
     "work_ref": "feature_view:0f8e7d6c-5b4a-3928-1706-f5e4d3c2b1a0",
 }
+AUTOMATION_ACT = {
+    "sub": "alice", "role": "ANALYST",
+    "work_ref": "automation:3f0c9a2e8b7d4c1fa6e5d4c3b2a19087f6e5d4c3b2a1908f7e6d5c4b3a291807",
+}
 
 
 def _key(seed: bytes = TEST_SEED, kid: str = "test-2026-11") -> AssertionKey:
@@ -229,6 +233,16 @@ def build_vectors() -> dict:
         }), "refused", "bad_claims"),
         ("feature_view_in_task", acting(46, act={**ACT, "task": FEATURE_VIEW_ACT["work_ref"]}),
          "refused", "bad_claims"),
+        # A Studio agent automation's scheduled run, as its owner (W5 R7).
+        ("valid_automation", acting(47, act=AUTOMATION_ACT), "ok", None),
+        ("automation_without_an_id", acting(48, act={
+            **AUTOMATION_ACT, "work_ref": "automation:",
+        }), "refused", "bad_claims"),
+        ("automation_with_a_bad_id", acting(49, act={
+            **AUTOMATION_ACT, "work_ref": "automation:a b",
+        }), "refused", "bad_claims"),
+        ("automation_in_task", acting(50, act={**ACT, "task": AUTOMATION_ACT["work_ref"]}),
+         "refused", "bad_claims"),
     ]
     public = key.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     return {
@@ -291,6 +305,14 @@ def reference_verify(token: str, vectors: dict, used: set[str]) -> str | None:
             if not act["task"].startswith("task:") or act["task"] == "task:":
                 return "bad_claims"
             if act.get("check", "stream_trigger") != "stream_trigger":
+                return "bad_claims"
+        elif set(act) == {"sub", "role", "work_ref"} and act["work_ref"].startswith(
+            "automation:"
+        ):
+            automation = act["work_ref"].removeprefix("automation:")
+            if not (1 <= len(automation) <= 64 and all(
+                c.isascii() and (c.isalnum() or c == "-") for c in automation
+            )):
                 return "bad_claims"
         elif set(act) == {"sub", "role", "work_ref"}:
             view = act["work_ref"].removeprefix("feature_view:")

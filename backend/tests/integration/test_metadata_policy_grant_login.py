@@ -1,10 +1,11 @@
 """GRANT and REVOKE of privileges from the engine (migration 0078) on PG17.
 
-The gateway changes privileges through the ``nova_meta_maintenance`` login,
+The gateway changes privileges through its own ``nova_meta_engine`` login
+(0080; the ``nova_meta_maintenance`` login until then),
 as the signed-in USER and its active role, as it transfers ownership (0071).
 The functions of 0069 stay the check: administrators grant anything, an
 object's owner and a holder with grant option grant on that object, and
-services on the maintenance login grant nothing. Every change bumps the store
+services on that login grant nothing. Every change bumps the store
 revision and is audited, and the migration reverses to the web login only.
 """
 
@@ -35,7 +36,7 @@ from tests.integration.test_metadata_policy_roles import (  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
 
-ENGINE = {"workload": "maintenance"}
+ENGINE = {"workload": "engine"}
 
 
 async def test_a_user_on_the_engine_login_grants_as_on_the_web(store) -> None:  # noqa: F811

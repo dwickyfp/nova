@@ -2,7 +2,7 @@
 service grants an owner only to an object without one, transfers are a
 compare-and-swap that only an administrator or the owner may make, retired
 objects lose their owner, every change bumps the store revision and is
-audited, only the ownership service actor on the maintenance login can act,
+audited, only the ownership service actor on the engine login (0080) can act,
 and the migration reverses cleanly."""
 
 from __future__ import annotations
@@ -52,11 +52,11 @@ class Store:
         return self.databases[workload]
 
     @asynccontextmanager
-    async def transaction(self, actor=OWNERSHIP, workload="maintenance"):
+    async def transaction(self, actor=OWNERSHIP, workload="engine"):
         async with (await self.database(workload)).transaction(actor) as connection:
             yield connection
 
-    async def call(self, sql, params, actor=OWNERSHIP, workload="maintenance"):
+    async def call(self, sql, params, actor=OWNERSHIP, workload="engine"):
         async with self.transaction(actor, workload) as connection:
             cursor = await connection.execute(sql, params)
             return await cursor.fetchone()
@@ -123,7 +123,7 @@ async def test_ownership_is_granted_once_and_audited(store):
     [event] = await store.events(table)
     assert event["action"] == "OWNERSHIP_GRANTED"
     assert (event["user_name"], event["writer_role"]) == (
-        "nova-object-ownership", "nova_meta_maintenance")
+        "nova-object-ownership", "nova_meta_engine")
     assert event["metadata_key"] == {
         "object_id": str(table), "owner_role": "builder", "source": "create",
         "previous_owner": None}
@@ -144,7 +144,7 @@ async def test_bad_input_is_refused(store):
             await store.grant(uuid4(), role)
 
 
-async def test_only_the_ownership_service_on_the_maintenance_login_may_act(store):
+async def test_only_the_ownership_service_on_the_engine_login_may_act(store):
     table = uuid4()
     others = [
         person("alice", "ACCOUNTADMIN"),
@@ -155,7 +155,7 @@ async def test_only_the_ownership_service_on_the_maintenance_login_may_act(store
             await store.grant(table, "builder", actor=actor)
         with pytest.raises(MetadataPermissionDenied):
             await store.retire([table], actor=actor)
-    for workload in ("web", "query", "proxy", "task", "agent", "scheduler"):
+    for workload in ("web", "query", "proxy", "task", "agent", "scheduler", "maintenance"):
         with pytest.raises(MetadataPermissionDenied):
             await store.grant(table, "builder", workload=workload)
         with pytest.raises(MetadataPermissionDenied):
@@ -209,7 +209,7 @@ async def test_ownership_transfer_is_a_checked_compare_and_swap(store):
     table = uuid4()
     await store.grant(table, "builder")
     transfer = "SELECT nova_meta.transfer_ownership(%s,%s,%s) AS revision"
-    # 0071 grants it to the maintenance login, where the gateway serves
+    # 0080 grants it to the engine login, where the gateway serves
     # GRANT OWNERSHIP of a pipe as the signed-in user; the function checks.
     for actor in (person("eve", "analyst"), OWNERSHIP):
         with pytest.raises(MetadataPermissionDenied):
@@ -217,8 +217,8 @@ async def test_ownership_transfer_is_a_checked_compare_and_swap(store):
     # Unknown objects are refused like unauthorized ones.
     with pytest.raises(MetadataPermissionDenied):
         await store.call(transfer, (uuid4(), "analyst", 1), actor=ADMIN)
-    # Only the maintenance login may call it.
-    for workload in ("web", "query", "task", "agent"):
+    # Only the engine login may call it.
+    for workload in ("web", "query", "task", "agent", "maintenance"):
         with pytest.raises(MetadataPermissionDenied):
             await store.call(transfer, (table, "analyst", 1), actor=ADMIN, workload=workload)
 
@@ -264,6 +264,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     epoch = str(uuid4())
     await environment.admin.execute(
         "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,))
+    # Before 0080 the gateway acts on the maintenance login.
     async with environment.actor_transaction("nova_meta_maintenance", OWNERSHIP) as connection:
         await connection.execute(
             "SELECT nova_meta.grant_ownership_if_unowned(%s,'builder','create')", (uuid4(),))

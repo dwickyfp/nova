@@ -861,14 +861,19 @@ services:
       LAKESPACE_PROXY_TLS_NAMES: __REQUIRED__,host.docker.internal
       LAKESPACE_ASSERTION_KEY_ID: *assertion-key-id
       LAKESPACE_ENGINE_POLICY: /lakespace/engine-policy.json
+      # The policy store (POLICY_STORE.md): the gateway reads roles,
+      # privileges and users' roles from nova_control as nova_meta_engine,
+      # for the epoch the app serves (the same value as the app's).
+      LAKESPACE_METADATA_EPOCH: __REQUIRED__
       LAKESPACE_SECRETS: >-
         CATALOG_DB_ADMIN_PASSWORD=catalog_db_admin_password
         LAKESPACE_ENGINE_DB_OWNER_PASSWORD=engine_db_owner_password
         LAKESPACE_ENGINE_DB_APP_PASSWORD=engine_db_app_password
         POLARIS_ROOT_SECRET=polaris_root_secret
         LAKESPACE_ASSERTION_SIGNING_KEY=assertion_signing_key
+        LAKESPACE_POLICY_STORE_DSN=metadata_policy_store_dsn
       LAKESPACE_SECRET_FILES: stage_vendor_secret_key
-    secrets: [catalog_db_admin_password, engine_db_owner_password, engine_db_app_password, polaris_root_secret, assertion_signing_key, stage_vendor_secret_key]
+    secrets: [catalog_db_admin_password, engine_db_owner_password, engine_db_app_password, polaris_root_secret, assertion_signing_key, stage_vendor_secret_key, metadata_policy_store_dsn]
     volumes:
       - *config
       - engine_state:/lakespace-engine
@@ -894,13 +899,15 @@ services:
     entrypoint: ["sh", "/lakespace/secret-env.sh", "/usr/local/bin/lakespace-gateway"]
     command: ["--config", "/lakespace-engine/gateway.json"]
     environment:
-      LAKESPACE_SECRET_FILES: stage_vendor_secret_key gateway_internal_token
-    secrets: [stage_vendor_secret_key, gateway_internal_token]
+      LAKESPACE_SECRET_FILES: stage_vendor_secret_key gateway_internal_token metadata_tls_ca
+    secrets: [stage_vendor_secret_key, gateway_internal_token, metadata_tls_ca]
     volumes:
       - *config
       - engine_state:/lakespace-engine:ro
     depends_on:
       lakespace-engine-bootstrap: { condition: service_completed_successfully }
+      # The policy store's schema (0080) before the gateway reads it.
+      lakespace-metadata-migrate: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:32011/ready"]
       interval: 5s
@@ -1005,6 +1012,7 @@ secrets:
   metadata_role_passwords: { file: ./secrets/metadata_role_passwords }
   metadata_migrator_dsn: { file: ./secrets/metadata_migrator_dsn }
   metadata_tls_ca: { file: ./secrets/metadata_tls_ca }
+  metadata_policy_store_dsn: { file: ./secrets/metadata_policy_store_dsn }
   metadata_tls_cert: { file: ./secrets/metadata_tls_cert }
   metadata_tls_key: { file: ./secrets/metadata_tls_key }
   metadata_login_web: { file: ./secrets/metadata_login_web }
