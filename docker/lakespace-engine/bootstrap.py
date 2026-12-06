@@ -331,14 +331,32 @@ def assertion_keys() -> dict[str, str]:
 #: and no data. The app's settings name the same principal and role.
 SYNTAX_PRINCIPAL = "svc_syntax"
 SYNTAX_ROLE = "syntax_analysis"
+#: The AI Search service (W5 R1) and its role, which may create schemas in the
+#: engine database: it owns the AI Search projection schema and its tables.
+#: Reading an index's source needs a SELECT grant on that source, which an
+#: administrator gives. The app's settings name the same principal and role.
+AI_SEARCH_PRINCIPAL = "svc_ai_search"
+AI_SEARCH_ROLE = "ai_search"
+
+
+def services(database: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """The app's service principals with their roles, as the policy file names them."""
+    return [
+        ({"name": SYNTAX_PRINCIPAL, "kind": "service", "purposes": ["syntax_analysis"]},
+         {"name": SYNTAX_ROLE, "grants": []}),
+        ({"name": AI_SEARCH_PRINCIPAL, "kind": "service", "purposes": ["ai_search"]},
+         {"name": AI_SEARCH_ROLE, "grants": [],
+          "privileges": [{"privilege": "create", "on": database}]}),
+    ]
 
 
 def policy() -> dict[str, Any]:
     """Users and roles from the operator's policy file; none without one.
 
-    With a policy file the syntax analysis service is added when the file
-    does not name it. Its role is added without a grant; a governance script
-    holds roles itself and must create and grant that role, with no privilege.
+    With a policy file, each of the app's service principals (the syntax
+    analysis and AI Search services) is added when the file does not name
+    it, with its role. A governance script holds roles itself and must create
+    and grant those roles.
     """
     path = os.environ.get("LAKESPACE_ENGINE_POLICY", "")
     if not path or not Path(path).is_file():
@@ -349,14 +367,15 @@ def policy() -> dict[str, Any]:
     if not isinstance(loaded, dict) or set(loaded) - allowed:
         raise SystemExit(f"LAKESPACE_ENGINE_POLICY may hold only {sorted(allowed)}")
     users = loaded.setdefault("users", [])
-    if not any(user.get("name") == SYNTAX_PRINCIPAL for user in users):
-        governed = "governance" in loaded
-        users.append({"name": SYNTAX_PRINCIPAL, "kind": "service",
-                      "purposes": ["syntax_analysis"],
-                      "roles": [] if governed else [SYNTAX_ROLE]})
+    governed = "governance" in loaded
+    database = os.environ.get("LAKESPACE_ENGINE_DATABASE", "lake")
+    for user, role in services(database):
+        if any(existing.get("name") == user["name"] for existing in users):
+            continue
+        users.append({**user, "roles": [] if governed else [role["name"]]})
         roles = loaded.setdefault("roles", []) if not governed else None
-        if roles is not None and not any(role.get("name") == SYNTAX_ROLE for role in roles):
-            roles.append({"name": SYNTAX_ROLE, "grants": []})
+        if roles is not None and not any(r.get("name") == role["name"] for r in roles):
+            roles.append(role)
     return loaded
 
 

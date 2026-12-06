@@ -1,13 +1,14 @@
 """Versioned features governed by shared LakeSpace entities.
 
 Feature View, Group, training-set and model-link control rows live in the PG
-metadata store (``IntelligenceMetadataRepository``); materialized feature tables
-stay in the engine under ``_NOVA_FEATURES``.
+metadata store (``IntelligenceMetadataRepository``). Materialized feature tables
+are engine tables: on StarRocks under ``_NOVA_FEATURES`` on the administrative
+connection until W5, and on the LakeSpace gateway Iceberg v3 tables in the
+caller's own session (:mod:`app.modules.intelligence.gateway_store`).
 """
 
 from __future__ import annotations
 
-import base64
 import logging
 import re
 from datetime import UTC, date, datetime
@@ -26,6 +27,7 @@ from app.core.deps import get_current_user, require_role
 from app.core.metadata_db import MetadataConflict, MetadataIntegrityViolation
 from app.core.security import session_password
 from app.modules.agents.semantic.expressions import quote_identifier, quote_source
+from app.modules.intelligence import gateway_store
 from app.modules.intelligence.access import can_manage
 from app.modules.intelligence.entities import entity_registry
 from app.modules.intelligence.feature_pit import (
@@ -152,8 +154,7 @@ def _fields(row: dict[str, Any] | None, names: tuple[str, ...]) -> dict[str, Any
 
 
 def _literal(value: str | int | datetime) -> str:
-    encoded = base64.b64encode(str(value).encode()).decode()
-    return f"FROM_BASE64('{encoded}')"
+    return gateway_store.engine_literal(value)
 
 
 async def _audit(action: str, name: str, user: dict) -> None:
@@ -173,8 +174,8 @@ async def _source_access(relation: str, columns: list[str], user: dict) -> bool:
     try:
         sql = (
             "SELECT "
-            + ",".join(quote_identifier(column) for column in columns)
-            + f" FROM {quote_source(relation)} WHERE 1=0"
+            + ",".join(gateway_store.engine_identifier(column) for column in columns)
+            + f" FROM {gateway_store.engine_relation(relation)} WHERE 1=0"
         )
         result = await query_service.execute(
             sql=sql,
@@ -266,6 +267,8 @@ class FeatureStoreService:
         compact = view_id.replace("-", "")
         if not re.fullmatch(r"[0-9a-f]{32}", compact) or version < 1:
             raise ValueError("Invalid Feature View identity")
+        if gateway_store.on_gateway():
+            return gateway_store.table(gateway_store.FEATURE_SCHEMA, f"fv_{compact}_v{version}")
         return f"`_NOVA_FEATURES`.`FV_{compact}_V{version}`"
 
     async def _authorized_view(self, name: str, user: dict) -> dict:
@@ -326,21 +329,16 @@ class FeatureStoreService:
         timestamp = definition["event_timestamp"]
         columns = [*keys, timestamp, *definition["feature_columns"]]
         try:
-            await _admin().execute("CREATE DATABASE IF NOT EXISTS `_NOVA_FEATURES`")
-            await _admin().execute(f"DROP TABLE IF EXISTS {relation}")
-            await _admin().execute(
-                f"CREATE TABLE {relation} DUPLICATE KEY("
-                + ",".join(quote_identifier(column) for column in [*keys, timestamp])
-                + ") DISTRIBUTED BY HASH("
-                + ",".join(quote_identifier(column) for column in keys)
-                + ') BUCKETS 1 PROPERTIES("replication_num"="1") AS SELECT '
-                + ",".join(quote_identifier(column) for column in columns)
-                + f" FROM {quote_source(definition['source_relation'])}"
-            )
-            result = await _admin().execute(f"SELECT COUNT(*) FROM {relation}")
-            count = int(result["rows"][0][0])
+            if gateway_store.on_gateway():
+                count = await self._materialize_on_gateway(
+                    relation, columns, definition["source_relation"], user
+                )
+            else:
+                count = await self._materialize_on_starrocks(
+                    relation, keys, timestamp, columns, definition["source_relation"]
+                )
         except Exception:
-            await self._discard(relation)
+            await self._discard(relation, user)
             async with intelligence_metadata(user_actor(user)) as repo:
                 await repo.finish_feature_view_version(name, version, row_count=None)
             raise
@@ -355,14 +353,71 @@ class FeatureStoreService:
             row = await repo.get_feature_view_version(name, version) if finished else None
         if row is None:
             # The view was dropped while building: its table is no longer owned.
-            await self._discard(relation)
+            await self._discard(relation, user)
             raise HTTPException(status_code=409, detail="Feature View changed during the build")
         return row
 
     @staticmethod
-    async def _discard(relation: str) -> None:
+    async def _materialize_on_gateway(
+        relation: str, columns: list[str], source: str, user: dict
+    ) -> int:
+        """Create the version's Iceberg table in the caller's own gateway session.
+
+        The query reads under the caller's role, with its row filters and
+        masks, and that role owns the table. Returns its row count.
+        """
+        role = user_actor(user).active_role
+        select = ",".join(gateway_store.identifier(column) for column in columns)
+        async with gateway_store.caller_session(user) as session:
+            await gateway_store.run(
+                session,
+                "CREATE SCHEMA IF NOT EXISTS "
+                + gateway_store.schema(gateway_store.FEATURE_SCHEMA),
+                role=role,
+            )
+            await gateway_store.run(session, f"DROP TABLE IF EXISTS {relation}", role=role)
+            await gateway_store.run(
+                session,
+                f"CREATE TABLE {relation} AS SELECT {select} "
+                f"FROM {gateway_store.relation(source)}",
+                role=role,
+            )
+            rows = await gateway_store.run(
+                session, f"SELECT COUNT(*) FROM {relation}", role=role, max_rows=1
+            )
+        return int(rows[0][0])
+
+    @staticmethod
+    async def _materialize_on_starrocks(
+        relation: str, keys: list[str], timestamp: str, columns: list[str], source: str
+    ) -> int:
+        """Create the version's table on StarRocks; returns its row count."""
+        await _admin().execute("CREATE DATABASE IF NOT EXISTS `_NOVA_FEATURES`")
+        await _admin().execute(f"DROP TABLE IF EXISTS {relation}")
+        await _admin().execute(
+            f"CREATE TABLE {relation} DUPLICATE KEY("
+            + ",".join(quote_identifier(column) for column in [*keys, timestamp])
+            + ") DISTRIBUTED BY HASH("
+            + ",".join(quote_identifier(column) for column in keys)
+            + ') BUCKETS 1 PROPERTIES("replication_num"="1") AS SELECT '
+            + ",".join(quote_identifier(column) for column in columns)
+            + f" FROM {quote_source(source)}"
+        )
+        result = await _admin().execute(f"SELECT COUNT(*) FROM {relation}")
+        return int(result["rows"][0][0])
+
+    @staticmethod
+    async def _discard(relation: str, user: dict) -> None:
+        """Drop a version's table: in the caller's gateway session on LakeSpace."""
         try:
-            await _admin().execute(f"DROP TABLE IF EXISTS {relation}")
+            if gateway_store.on_gateway():
+                async with gateway_store.caller_session(user) as session:
+                    await gateway_store.run(
+                        session, f"DROP TABLE IF EXISTS {relation}",
+                        role=user_actor(user).active_role,
+                    )
+            else:
+                await _admin().execute(f"DROP TABLE IF EXISTS {relation}")
         except Exception:
             logger.warning("Feature table cleanup failed")
 
@@ -426,7 +481,7 @@ class FeatureStoreService:
         # The metadata is gone first, so no group can pin a table being dropped;
         # DROP IF EXISTS is idempotent cleanup of tables nothing references.
         for version in versions:
-            await self._discard(self._physical(view["id"], version))
+            await self._discard(self._physical(view["id"], version), user)
         await _audit("DROP_VIEW", name, user)
 
     async def create_group(self, body: FeatureGroupDefinition, user: dict) -> dict:
@@ -560,18 +615,22 @@ class FeatureStoreService:
             columns = definition["feature_columns"]
             timestamp = definition["event_timestamp"]
             conditions = [
-                f"{quote_identifier(key)}={_literal(body.entity_key[key])}"
+                f"{gateway_store.engine_identifier(key)}={_literal(body.entity_key[key])}"
                 for key in entity.key_columns
             ]
             if body.as_of is not None:
-                conditions.append(f"{quote_identifier(timestamp)}<={_literal(body.as_of)}")
-            relation = quote_source(definition["source_relation"])
+                conditions.append(
+                    f"{gateway_store.engine_identifier(timestamp)}<={_literal(body.as_of)}"
+                )
+            relation = gateway_store.engine_relation(definition["source_relation"])
             sql = (
                 "SELECT "
-                + ",".join(quote_identifier(column) for column in [timestamp, *columns])
+                + ",".join(
+                    gateway_store.engine_identifier(column) for column in [timestamp, *columns]
+                )
                 + f" FROM {relation} WHERE "
                 + " AND ".join(conditions)
-                + f" ORDER BY {quote_identifier(timestamp)} DESC LIMIT 1"
+                + f" ORDER BY {gateway_store.engine_identifier(timestamp)} DESC LIMIT 1"
             )
             queried = await query_service.execute(
                 sql=sql,

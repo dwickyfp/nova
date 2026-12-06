@@ -77,31 +77,37 @@ def test_without_a_policy_file_the_gateway_knows_no_user(bootstrap, monkeypatch)
     assert bootstrap.policy() == {"users": [], "roles": []}
 
 
-def test_a_policy_file_gains_the_syntax_analysis_service_with_a_bare_role(
+SYNTAX = {"name": "svc_syntax", "kind": "service", "purposes": ["syntax_analysis"]}
+AI_SEARCH = {"name": "svc_ai_search", "kind": "service", "purposes": ["ai_search"]}
+
+
+def test_a_policy_file_gains_the_apps_service_principals_with_their_roles(
     bootstrap, monkeypatch, tmp_path
 ) -> None:
     policy = tmp_path / "policy.json"
     policy.write_text(json.dumps({"users": [{"name": "alice", "roles": ["analyst"]}],
                                   "roles": [{"name": "analyst", "grants": []}]}))
     monkeypatch.setenv("LAKESPACE_ENGINE_POLICY", str(policy))
+    monkeypatch.setenv("LAKESPACE_ENGINE_DATABASE", "lake")
     loaded = bootstrap.policy()
-    assert loaded["users"][-1] == {"name": "svc_syntax", "kind": "service",
-                                   "purposes": ["syntax_analysis"],
-                                   "roles": ["syntax_analysis"]}
+    assert loaded["users"][1:] == [{**SYNTAX, "roles": ["syntax_analysis"]},
+                                   {**AI_SEARCH, "roles": ["ai_search"]}]
+    # The syntax analysis role holds no privilege; the AI Search role may
+    # create its projection schema in the engine database, and nothing else.
     assert {"name": "syntax_analysis", "grants": []} in loaded["roles"]
+    assert {"name": "ai_search", "grants": [],
+            "privileges": [{"privilege": "create", "on": "lake"}]} in loaded["roles"]
 
-    # A governance script grants roles itself; the service is listed without one.
+    # A governance script grants roles itself; the services are listed without one.
     policy.write_text(json.dumps({"users": [], "governance": "/policy/governance.sql"}))
     governed = bootstrap.policy()
-    assert governed["users"] == [{"name": "svc_syntax", "kind": "service",
-                                  "purposes": ["syntax_analysis"], "roles": []}]
+    assert governed["users"] == [{**SYNTAX, "roles": []}, {**AI_SEARCH, "roles": []}]
     assert "roles" not in governed
 
-    # An operator who names the service keeps their entry.
-    own = {"name": "svc_syntax", "kind": "service", "purposes": ["syntax_analysis"],
-           "roles": ["syntax_analysis"], "enabled": False}
+    # An operator who names a service keeps their entry.
+    own = {**SYNTAX, "roles": ["syntax_analysis"], "enabled": False}
     policy.write_text(json.dumps({"users": [own], "roles": []}))
-    assert bootstrap.policy()["users"] == [own]
+    assert bootstrap.policy()["users"] == [own, {**AI_SEARCH, "roles": ["ai_search"]}]
 
 
 def test_a_policy_file_may_hold_only_users_roles_and_governance(
