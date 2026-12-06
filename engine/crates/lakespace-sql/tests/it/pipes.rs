@@ -235,7 +235,7 @@ impl TableDdl for Store {
             })
             .cloned()
             .collect();
-        loads.sort_by(|a, b| b.finished_at.cmp(&a.finished_at));
+        loads.sort_by_key(|l| std::cmp::Reverse(l.finished_at));
         loads.truncate(limit);
         Ok(loads)
     }
