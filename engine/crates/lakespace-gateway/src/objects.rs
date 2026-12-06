@@ -751,13 +751,17 @@ impl ObjectCatalog {
     /// already recorded under another name, is `LAKESPACE_OBJECT_EXISTS`; a view
     /// source that is not live is `LAKESPACE_OBJECT_NOT_FOUND`.
     pub async fn create(&self, new: &NewObject) -> Result<Object> {
+        self.create_with_id(new, uuid::Uuid::now_v7()).await
+    }
+
+    pub async fn create_with_id(&self, new: &NewObject, id: uuid::Uuid) -> Result<Object> {
         let names = (self.objects(), self.dependencies(), self.streams());
         let schema = self.schema.clone();
         self.serializable(|tx| {
             let schema = schema.clone();
             let names = names.clone();
             let new = new.clone();
-            Box::pin(async move { insert(tx, &names, &schema, &new).await })
+            Box::pin(async move { insert_with_id(tx, &names, &schema, &new, id).await })
         })
         .await
     }
@@ -1235,6 +1239,18 @@ impl ObjectCatalog {
         metadata_location: Option<&str>,
         new: &NewObject,
     ) -> Result<(Object, Object)> {
+        self.replace_table_with_id(id, revision, metadata_location, new, uuid::Uuid::now_v7())
+            .await
+    }
+
+    pub async fn replace_table_with_id(
+        &self,
+        id: &str,
+        revision: i64,
+        metadata_location: Option<&str>,
+        new: &NewObject,
+        new_id: uuid::Uuid,
+    ) -> Result<(Object, Object)> {
         let namespace = self.schema.clone();
         let objects = self.objects();
         let dependencies = self.dependencies();
@@ -1293,7 +1309,7 @@ impl ObjectCatalog {
                     )
                     .await
                     .map_err(pg)?;
-                let new_id = uuid::Uuid::now_v7().to_string();
+                let new_id = new_id.to_string();
                 let row = tx
                     .query_one(
                         &format!(
@@ -1703,8 +1719,18 @@ async fn insert(
     schema: &str,
     new: &NewObject,
 ) -> Result<Object> {
+    insert_with_id(tx, names, schema, new, uuid::Uuid::now_v7()).await
+}
+
+async fn insert_with_id(
+    tx: &Transaction<'_>,
+    names: &(String, String, String),
+    schema: &str,
+    new: &NewObject,
+    id: uuid::Uuid,
+) -> Result<Object> {
     let (objects, dependencies, streams) = names;
-    let id = uuid::Uuid::now_v7().to_string();
+    let id = id.to_string();
     let (kind, table_uuid, definition, columns, sources) = match &new.kind {
         NewKind::Table { table_uuid } => {
             (Kind::Table, Some(table_uuid.clone()), None, None, vec![])

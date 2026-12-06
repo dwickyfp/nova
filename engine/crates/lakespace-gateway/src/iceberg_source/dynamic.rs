@@ -256,30 +256,33 @@ impl IcebergDdl {
         for id in sources.values() {
             crate::lineage::read(crate::lineage::Endpoint::engine(id));
         }
+        let id = crate::lineage::new_target("create_dynamic_table").await?;
         let object = writer
             .objects
-            .create(&NewObject {
-                name: object_name(target),
-                kind: NewKind::DynamicTable(Box::new(lakespace_objects::dynamic::Definition {
-                    creator: new.owner,
-                    role: new.role.clone(),
-                    service_purpose: new.purpose,
-                    query: new.query,
-                    columns,
-                    target_template,
-                    sources,
-                    lag_seconds: new.lag,
-                    requested_mode: new.mode,
-                    chosen_mode: chosen.into(),
-                    initialize: new.initialize,
-                })),
-                owner_role: Some(new.role.clone()),
-                comment: new.table.comment,
-                retention_days: retention(new.table.retention_days),
-                created_at: None,
-            })
+            .create_with_id(
+                &NewObject {
+                    name: object_name(target),
+                    kind: NewKind::DynamicTable(Box::new(lakespace_objects::dynamic::Definition {
+                        creator: new.owner,
+                        role: new.role.clone(),
+                        service_purpose: new.purpose,
+                        query: new.query,
+                        columns,
+                        target_template,
+                        sources,
+                        lag_seconds: new.lag,
+                        requested_mode: new.mode,
+                        chosen_mode: chosen.into(),
+                        initialize: new.initialize,
+                    })),
+                    owner_role: Some(new.role.clone()),
+                    comment: new.table.comment,
+                    retention_days: retention(new.table.retention_days),
+                    created_at: None,
+                },
+                id,
+            )
             .await?;
-        crate::lineage::bind(&object.id, "create_dynamic_table").await?;
         self.provision_dynamic(&object).await
     }
 

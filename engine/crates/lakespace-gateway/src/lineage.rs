@@ -35,6 +35,12 @@ pub(crate) async fn bind(target: &str, kind: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) async fn new_target(operation: &str) -> Result<uuid::Uuid> {
+    let id = uuid::Uuid::now_v7();
+    bind(&id.to_string(), operation).await?;
+    Ok(id)
+}
+
 pub(crate) type Edge = (Endpoint, bool, String, String, Option<String>);
 
 pub(crate) const ACTION: &str = "CatalogLineage";

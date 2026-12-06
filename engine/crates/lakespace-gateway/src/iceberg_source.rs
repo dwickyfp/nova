@@ -1779,7 +1779,7 @@ async fn record_created(
     ident: &TableIdent,
     uuid: &str,
     definition: &NewTable,
-    operation: &str,
+    object_id: uuid::Uuid,
 ) -> LakeSpaceResult<Created> {
     let new = NewObject {
         name: object_name(table),
@@ -1791,7 +1791,7 @@ async fn record_created(
         retention_days: retention(definition.retention_days),
         created_at: None,
     };
-    let recorded = match writer.objects.create(&new).await {
+    let recorded = match writer.objects.create_with_id(&new, object_id).await {
         // A record left by an earlier table of this name, which the catalog
         // no longer has: retire it and record again.
         Err(e) if e.code == ErrorCode::ObjectExists => match writer.objects.get(&new.name).await {
@@ -1800,11 +1800,11 @@ async fn record_created(
                 .drop_object(&stale.id, stale.revision, false, None)
                 .await
             {
-                Ok(_) => writer.objects.create(&new).await,
+                Ok(_) => writer.objects.create_with_id(&new, object_id).await,
                 Err(e) => Err(e),
             },
             Ok(Some(_)) => Err(e),
-            Ok(None) => writer.objects.create(&new).await,
+            Ok(None) => writer.objects.create_with_id(&new, object_id).await,
             Err(e) => Err(e),
         },
         other => other,
@@ -1820,7 +1820,6 @@ async fn record_created(
             return Err(e);
         }
     };
-    crate::lineage::bind(&recorded.id, operation).await?;
     Ok(writer
         .grant_on_create(&recorded.id, definition.owner_role.as_deref())
         .await)
@@ -1989,6 +1988,7 @@ impl TableDdl for IcebergDdl {
         let (writer, ident) = self.writer(table)?;
         not_reserved(writer, table).await?;
         let creation = creation(writer, &ident, ident.name(), definition)?;
+        let object_id = crate::lineage::new_target("create_table").await?;
         match writer
             .catalog
             .create_table(ident.namespace(), creation)
@@ -2001,7 +2001,7 @@ impl TableDdl for IcebergDdl {
                     &ident,
                     &created.metadata().uuid().to_string(),
                     definition,
-                    "create_table",
+                    object_id,
                 )
                 .await
             }
@@ -2062,19 +2062,18 @@ impl TableDdl for IcebergDdl {
                 });
             }
         };
+        let object_id = match crate::lineage::new_target("create_table_as_select").await {
+            Ok(id) => id,
+            Err(e) => {
+                drop_staged().await;
+                return Err(e);
+            }
+        };
         if let Err(e) = writer.catalog.rename_table(&staged, &ident).await {
             drop_staged().await;
             return Err(create_failed(table, &e));
         }
-        let created = record_created(
-            writer,
-            table,
-            &ident,
-            &uuid,
-            definition,
-            "create_table_as_select",
-        )
-        .await?;
+        let created = record_created(writer, table, &ident, &uuid, definition, object_id).await?;
         Ok((created, count))
     }
 
@@ -2127,9 +2126,16 @@ impl TableDdl for IcebergDdl {
         };
         // The record first: from here the name belongs to the new table and
         // the old one is dropped, with its metadata file for UNDROP.
+        let object_id = match crate::lineage::new_target("replace_table").await {
+            Ok(id) => id,
+            Err(e) => {
+                drop_staged().await;
+                return Err(e);
+            }
+        };
         let (dropped, recorded) = match writer
             .objects
-            .replace_table(&old.id, old.revision, Some(&old_location), &new)
+            .replace_table_with_id(&old.id, old.revision, Some(&old_location), &new, object_id)
             .await
         {
             Ok(pair) => pair,
@@ -2448,25 +2454,29 @@ impl TableDdl for IcebergDdl {
                 .map(|c| serde_json::json!({"name": c.name, "type": c.data_type}))
                 .collect(),
         );
-        let object = writer
-            .objects
-            .create(&NewObject {
-                name: object_name(view),
-                kind: NewKind::View {
-                    definition: new.definition.clone(),
-                    columns,
-                    sources: new.sources.clone(),
-                },
-                owner_role: new.owner_role.clone(),
-                comment: new.comment.clone(),
-                retention_days: None,
-                created_at: None,
-            })
-            .await?;
-        for id in &new.sources {
-            crate::lineage::read(crate::lineage::Endpoint::engine(id));
+        for source_id in &new.sources {
+            crate::lineage::read(crate::lineage::Endpoint::engine(source_id));
         }
-        crate::lineage::bind(&object.id, "create_view").await
+        let object_id = crate::lineage::new_target("create_view").await?;
+        writer
+            .objects
+            .create_with_id(
+                &NewObject {
+                    name: object_name(view),
+                    kind: NewKind::View {
+                        definition: new.definition.clone(),
+                        columns,
+                        sources: new.sources.clone(),
+                    },
+                    owner_role: new.owner_role.clone(),
+                    comment: new.comment.clone(),
+                    retention_days: None,
+                    created_at: None,
+                },
+                object_id,
+            )
+            .await?;
+        Ok(())
     }
 
     async fn replace_view(&self, view: &TableReference, new: &NewView) -> LakeSpaceResult<()> {
