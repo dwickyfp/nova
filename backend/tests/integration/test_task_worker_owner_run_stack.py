@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
+import secrets
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
@@ -35,7 +36,8 @@ from app.modules.task_orchestration.execution import (
 )
 from app.modules.task_orchestration.script_task import run_sql_script
 from app.modules.users.lakespace_roles import LakeSpaceRoleAdmin, RoleAdminError
-from app.modules.users.schemas import RolePrivilegeChange
+from app.modules.users.lakespace_users import LakeSpaceUserAdmin
+from app.modules.users.schemas import RolePrivilegeChange, UserCreate
 from app.sql_frontend.engine import selection, starrocks
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.nova import NovaEngine
@@ -75,7 +77,10 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
         pytest.skip("requires the disposable catalog stack")
     iceberg = catalog_config(Path(stack_dir))
     database = "taskrun_" + uuid4().hex[:12]
-    schema = f"{database}.public"
+    # A schema of its own: the catalog is shared, and only a schema this test
+    # creates has the catalog record a USAGE grant names.
+    space = "s_" + uuid4().hex[:12]
+    schema = f"{database}.{space}"
     orders = f"orders_{uuid4().hex[:12]}"
     table = f"{schema}.{orders}"
 
@@ -86,9 +91,10 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
 
     monkeypatch.setattr(audit, "_persist", persist)
     web = await store.database("web")
-    from app.modules.users import lakespace_roles
+    from app.modules.users import lakespace_roles, lakespace_users
 
     monkeypatch.setattr(lakespace_roles, "metadata_db", lambda: web)
+    monkeypatch.setattr(lakespace_users, "metadata_db", lambda: web)
     gateway_audit = tmp_path / "audit.log"
     config = {
         "listen": "127.0.0.1:0",
@@ -105,11 +111,20 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
             {"name": "task_worker", "kind": "service",
              "purposes": ["task_worker_impersonation"], "roles": ["task_role"]},
         ],
-        "roles": [{"name": "accountadmin", "grants": [{"table": table}], "privileges": [
-            {"privilege": "create", "on": database},
-            {"privilege": "create", "on": schema},
-            {"privilege": "ownership", "on": table},
-        ]}],
+        # Every role a configured user names is configured; task_role grants
+        # nothing here.
+        "roles": [
+            {"name": "accountadmin", "grants": [{"table": table}], "privileges": [
+                {"privilege": "create", "on": database},
+                {"privilege": "create", "on": schema},
+                {"privilege": "ownership", "on": table},
+            ]},
+            # A gateway without a governance script reads only by its own
+            # grants (a read granted in the store fails closed there), so
+            # analyst's plain read of the table is configured as well.
+            {"name": "analyst", "grants": [{"table": table}]},
+            {"name": "task_role", "grants": []},
+        ],
     }
     async with AsyncExitStack() as cleanup:
         address = cleanup.enter_context(running_gateway(config, tmp_path, gateway_audit))
@@ -117,7 +132,7 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
                             system=starrocks.StarRocksEngine())
         monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
         run = m._gateway(m._actor(ADMIN.principal))
-        await run(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        await run(f"CREATE SCHEMA {schema}")
         await run(f"CREATE TABLE {table} (id BIGINT NOT NULL, region VARCHAR)")
         cleanup.push_async_callback(run, f"DROP TABLE {table}")
         await run(f"INSERT INTO {table} VALUES (1, 'east'), (2, 'west')")
@@ -125,13 +140,28 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
         admin = LakeSpaceRoleAdmin()
         for role in ("analyst", "task_role"):
             await admin.create_role(ADMIN, role)
+        # IMPERSONATE names a user of the user store: alice, holding analyst.
+        await LakeSpaceUserAdmin().create(ADMIN, UserCreate(
+            username="alice", password="owner run " + secrets.token_hex(8),
+            granted_roles=["analyst"], default_role_mode="explicit",
+            default_roles=["analyst"],
+        ))
 
-        select = RolePrivilegeChange(scope="TABLE", catalog=database, database="public",
-                                     object_name=orders, privilege="SELECT",
-                                     selector_mode="specific")
-        # Until the store has the new table's owner the gateway refuses it.
-        await _until(lambda: admin.change_privilege(ADMIN, "analyst", select, grant=True),
-                     "the SELECT grant was accepted")
+        # A read needs USAGE on the database and the schema as well as SELECT.
+        for change in (
+            RolePrivilegeChange(scope="CATALOG", catalog=database, privilege="USAGE"),
+            RolePrivilegeChange(scope="DATABASE", catalog=database, database=space,
+                                privilege="USAGE"),
+            RolePrivilegeChange(scope="TABLE", catalog=database, database=space,
+                                object_name=orders, privilege="SELECT",
+                                selector_mode="specific"),
+        ):
+            # Until the store has the new objects' owner the gateway refuses it.
+            await _until(
+                lambda change=change: admin.change_privilege(ADMIN, "analyst", change,
+                                                             grant=True),
+                f"the {change.privilege} grant on {change.scope} was accepted",
+            )
         granted = await store.call(
             "SELECT nova_meta.grant_impersonation(%s,%s) AS outcome", ("alice", "task_role"))
         assert granted["outcome"] == "granted"
@@ -142,7 +172,7 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
         )
         task = {"id": "7", "name": "score", "handler": "sql",
                 "definition": f"SELECT id FROM {table}"}
-        spec = TaskSpec("score", "", database, "analyst", schema="public", work="task:7")
+        spec = TaskSpec("score", "", database, "analyst", schema=space, work="task:7")
 
         summary = await _until(
             lambda: run_sql_script(task, spec, "alice", executor),
@@ -160,7 +190,7 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
         # does not hold is refused at sign-in.
         with pytest.raises(CredentialUnavailable):
             await run_sql_script(
-                task, TaskSpec("score", "", database, "task_role", schema="public",
+                task, TaskSpec("score", "", database, "task_role", schema=space,
                                work="task:7"),
                 "alice", executor,
             )
