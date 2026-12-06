@@ -94,9 +94,27 @@ class TaskDefinition:
     after: tuple[str, ...]
     #: ``{"streams": [...], "connectives": ["and" | "or", ...]}``, or None.
     when: Mapping[str, Any] | None
+    #: Upper-case keys: booleans, strings and lists as written; ``SCHEDULE``
+    #: as ``{"every": "5 MINUTES"}`` or ``{"cron": ..., "timezone": ...}``.
     properties: Mapping[str, Any]
     or_replace: bool = False
     if_not_exists: bool = False
+
+
+@dataclass(frozen=True)
+class TaskAlteration:
+    """An ``ALTER TASK``: the app applies it to a task its scheduler owns."""
+
+    #: ``resume``, ``suspend``, ``set``, ``unset``, ``add_after``,
+    #: ``remove_after`` or ``other``.
+    action: str
+    name: str
+    properties: Mapping[str, Any]
+    unset: tuple[str, ...] = ()
+    after: tuple[str, ...] = ()
+    if_exists: bool = False
+    #: ``RESUME AFTER '<instant>'``.
+    resume_after: str | None = None
 
 
 @dataclass(frozen=True)
@@ -127,6 +145,7 @@ class AnalyzedStatement:
     user: UserStatement | None = None
     #: A task definition (W5 R11).
     task: TaskDefinition | None = None
+    task_alter: TaskAlteration | None = None
 
     def objects_with(self, *access: str) -> tuple[AnalyzedObject, ...]:
         """The objects used with one of ``access``."""
@@ -285,6 +304,19 @@ def _detail(value: Any) -> dict[str, Any]:
             properties=dict(_require(t.get("properties"), Mapping, "task.properties")),
             or_replace=_require(t.get("or_replace"), bool, "task.or_replace"),
             if_not_exists=_require(t.get("if_not_exists"), bool, "task.if_not_exists"),
+        )}
+    if "task_alter" in d:
+        a = _require(d["task_alter"], Mapping, "detail.task_alter")
+        resume_after = a.get("resume_after")
+        return {"task_alter": TaskAlteration(
+            action=_require(a.get("action"), str, "task_alter.action"),
+            name=_require(a.get("name"), str, "task_alter.name"),
+            properties=dict(_require(a.get("properties", {}), Mapping, "task_alter.properties")),
+            unset=_strings(a.get("unset", []), "task_alter.unset"),
+            after=_strings(a.get("after", []), "task_alter.after"),
+            if_exists=_require(a.get("if_exists", False), bool, "task_alter.if_exists"),
+            resume_after=None if resume_after is None
+            else _require(resume_after, str, "task_alter.resume_after"),
         )}
     raise AnalysisFormatError("detail is not valid")
 

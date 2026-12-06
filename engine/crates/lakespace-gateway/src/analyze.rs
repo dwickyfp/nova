@@ -546,6 +546,34 @@ pub fn detail_json(stmt: &Statement) -> Option<Value> {
                 },
             }}))
         }
+        Statement::Alter(a) if a.kind == ObjectKind::Task => {
+            let names = |list: &[sqlparser::ast::ObjectName]| {
+                list.iter().map(|n| n.to_string()).collect::<Vec<_>>()
+            };
+            let (action, properties, unset, after, resume_after) = match &a.action {
+                AlterAction::Resume => ("resume", Map::new(), vec![], vec![], None),
+                AlterAction::ResumeAfter(at) => {
+                    ("resume", Map::new(), vec![], vec![], Some(at.clone()))
+                }
+                AlterAction::Suspend => ("suspend", Map::new(), vec![], vec![], None),
+                AlterAction::Set(p) => ("set", properties_json(p), vec![], vec![], None),
+                AlterAction::Unset(keys) => ("unset", Map::new(), keys.clone(), vec![], None),
+                AlterAction::AddAfter(list) => ("add_after", Map::new(), vec![], names(list), None),
+                AlterAction::RemoveAfter(list) => {
+                    ("remove_after", Map::new(), vec![], names(list), None)
+                }
+                _ => ("other", Map::new(), vec![], vec![], None),
+            };
+            Some(json!({"task_alter": {
+                "action": action,
+                "name": a.name.to_string(),
+                "if_exists": a.if_exists,
+                "properties": properties,
+                "unset": unset,
+                "after": after,
+                "resume_after": resume_after,
+            }}))
+        }
         Statement::Drop(d) if d.kind == ObjectKind::User => Some(json!({"user": {
             "action": "drop",
             "name": d.name.to_string(),
@@ -555,20 +583,29 @@ pub fn detail_json(stmt: &Statement) -> Option<Value> {
     }
 }
 
-/// Properties by key: booleans and strings as JSON, anything else as written.
+/// Properties by key: booleans, strings and lists as JSON, a schedule as
+/// `{"every": "5 MINUTES"}` or `{"cron": ..., "timezone": ...}`, anything
+/// else as written.
 fn properties_json(properties: &[Property]) -> Map<String, Value> {
     properties
         .iter()
-        .map(|p| {
-            let value = match &p.value {
-                PropertyValue::Boolean(b) => Value::Bool(*b),
-                PropertyValue::String(s) => Value::String(s.clone()),
-                PropertyValue::Null => Value::Null,
-                other => Value::String(other.to_string()),
-            };
-            (p.key.clone(), value)
-        })
+        .map(|p| (p.key.clone(), property_value_json(&p.value)))
         .collect()
+}
+
+fn property_value_json(value: &PropertyValue) -> Value {
+    match value {
+        PropertyValue::Boolean(b) => Value::Bool(*b),
+        PropertyValue::String(s) => Value::String(s.clone()),
+        PropertyValue::Null => Value::Null,
+        PropertyValue::List(items) => Value::Array(items.iter().map(property_value_json).collect()),
+        PropertyValue::Every(d) => json!({"every": d.to_string()}),
+        PropertyValue::Cron {
+            expression,
+            timezone,
+        } => json!({"cron": expression, "timezone": timezone}),
+        other => Value::String(other.to_string()),
+    }
 }
 
 /// The statement's analysis as JSON, without its index and span.
@@ -757,6 +794,35 @@ mod detail_tests {
                 .contains("INSERT INTO a")
         );
         assert!(sql["task"]["when"].is_null());
+        assert_eq!(sql["task"]["properties"]["SCHEDULE"]["every"], "5 MINUTES");
+        let cron = detail(
+            "CREATE TASK t SCHEDULE = CRON '0 2 * * *' TIMEZONE 'Asia/Jakarta' \
+             LANGUAGE = PYTHON PACKAGES = ('pandas==2.2.3') AS $$print(1)$$",
+        );
+        let properties = &cron["task"]["properties"];
+        assert_eq!(properties["SCHEDULE"]["cron"], "0 2 * * *");
+        assert_eq!(properties["SCHEDULE"]["timezone"], "Asia/Jakarta");
+        assert_eq!(properties["PACKAGES"][0], "pandas==2.2.3");
+    }
+
+    #[test]
+    fn alter_task_carries_its_action() {
+        assert_eq!(
+            detail("ALTER TASK t RESUME")["task_alter"]["action"],
+            "resume"
+        );
+        assert_eq!(
+            detail("ALTER TASK t SUSPEND")["task_alter"]["action"],
+            "suspend"
+        );
+        let set = detail("ALTER TASK IF EXISTS db.s.t SET OVERLAP = QUEUE");
+        assert_eq!(set["task_alter"]["action"], "set");
+        assert_eq!(set["task_alter"]["name"], "db.s.t");
+        assert_eq!(set["task_alter"]["if_exists"], true);
+        assert_eq!(set["task_alter"]["properties"]["OVERLAP"], "QUEUE");
+        let added = detail("ALTER TASK t ADD AFTER a, b");
+        assert_eq!(added["task_alter"]["action"], "add_after");
+        assert_eq!(added["task_alter"]["after"][1], "b");
     }
 
     #[test]

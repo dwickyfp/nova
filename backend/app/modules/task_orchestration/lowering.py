@@ -58,6 +58,7 @@ async def persist_lowered_task(
     created_by: str,
     owner_role: str | None = None,
     graph_id: str | None = None,
+    route_stream_body: bool = True,
 ) -> PersistedTask:
     """Write ``task`` and its edges, then validate the merged graph.
 
@@ -88,7 +89,10 @@ async def persist_lowered_task(
     if owner_role:
         await _validate_owner_role(task, graph_key, owner_role)
     when_ast = await _bind_streams(task, created_by, owner_role)
-    task = await _route_stream_body(task)
+    if route_stream_body:
+        # On the LakeSpace engine (``gateway_ddl``) a SQL node runs on the
+        # gateway, which advances a stream in the statement's own transaction.
+        task = await _route_stream_body(task)
 
     created_task = await task_orchestration_repository.create_task(
         {
