@@ -169,10 +169,10 @@ fn start_lines(config: &Path) -> (Gateway, String, Vec<String>) {
     let mut before = vec![];
     loop {
         let mut line = String::new();
-        assert!(
-            stdout.read_line(&mut line).unwrap() > 0,
-            "it stopped: {before:?}"
-        );
+        if stdout.read_line(&mut line).unwrap() == 0 {
+            let stderr = child.stderr.take().map(|t| t.join());
+            panic!("it stopped: {before:?}; stderr: {stderr:?}");
+        }
         match line.trim().strip_prefix("lakespace-gateway listening on ") {
             Some(address) => return (child, address.to_owned(), before),
             None => before.push(line.trim().to_owned()),
