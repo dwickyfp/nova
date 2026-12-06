@@ -16,6 +16,8 @@ lakespace-iceberg = { path = "../lakespace-iceberg" }
 # Change-record artifacts a retained snapshot needs (changes::referenced_artifacts).
 lakespace-iceberg-write = { path = "../lakespace-iceberg-write" }
 futures = { workspace = true }
+# The off-host copy target (S3-compatible).
+opendal = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

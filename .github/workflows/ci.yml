@@ -528,10 +528,13 @@ jobs:
       - name: Recover native metadata after PostgreSQL service loss
         run: bash scripts/postgres-service-loss.sh
 
+      - name: Recover a checkpoint from an off-host copy (W5 R13)
+        run: bash scripts/offhost-copy.sh
+
       - name: Ignored gates (fixtures and stacks)
         # policy_store:: needs the metadata PG17 fixture and runs in the
         # "Engine policy store (PostgreSQL 17)" job.
-        run: "cargo test --workspace --locked -- --ignored --test-threads=1 --skip policy_store:: --skip postgres_service_loss:: --skip warehouse_service_loss::"
+        run: "cargo test --workspace --locked -- --ignored --test-threads=1 --skip policy_store:: --skip postgres_service_loss:: --skip warehouse_service_loss:: --skip offhost_copy::"
 
       # A stack that never started has no .env; there is nothing to remove.
       - name: Tear down the test stack
