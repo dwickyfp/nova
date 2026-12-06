@@ -29,8 +29,8 @@ proxy addendum, [IDENTITY_ASSERTION.md](../native-engine/IDENTITY_ASSERTION.md),
 - Compose (`docker/docker-compose-engine.yml`) has no `nova-gateway`
   service, no Polaris and no engine PG database. The engine catalog stack
   (`engine/catalog-stack/compose.yaml`) runs Polaris, PostgreSQL and MinIO
-  for engine CI only. (The `nova-gateway` service in
-  `docker-compose.split.yml` is the nginx edge, not the Rust gateway.)
+  for engine CI only. (The nginx edge of
+  `docker-compose.split.yml` is `lakespace-edge`, not the Rust gateway.)
 
 ## Status key
 

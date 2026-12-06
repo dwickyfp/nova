@@ -7,7 +7,8 @@
 #     -f docker/docker-compose.split.yml --profile app up -d \
 #     --scale nova-query=3 --scale nova-proxy=2
 #
-# The gateway takes over the API port and the MySQL port.
+# The nginx edge (lakespace-edge) takes over the API port and the MySQL port.
+# It is separate from the nova-engine profile's Flight SQL gateway (nova-gateway).
 
 services:
   nova-backend:
@@ -67,10 +68,10 @@ services:
       start_period: 20s
     restart: unless-stopped
 
-  nova-gateway:
+  lakespace-edge:
     profiles: ["app"]
     image: nginx:1.27-alpine
-    container_name: nova-gateway
+    container_name: lakespace-edge
     depends_on:
       nova-backend:
         condition: service_healthy
