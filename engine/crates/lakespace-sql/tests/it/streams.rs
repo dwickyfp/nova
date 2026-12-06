@@ -541,6 +541,11 @@ fn emp() -> Arc<MemTable> {
 
 /// Runs `sql` as `role` and returns its rows, `|`-joined, or its error.
 fn run(store: &Arc<Store>, role: &str, sql: &str) -> Result<Vec<String>> {
+    run_as(store, role, sql, false)
+}
+
+/// [`run`] in a session confined to a task's stream trigger check.
+fn run_as(store: &Arc<Store>, role: &str, sql: &str, trigger_check: bool) -> Result<Vec<String>> {
     let (store, role, sql) = (store.clone(), role.to_owned(), sql.to_owned());
     std::thread::Builder::new()
         .stack_size(16 << 20)
@@ -555,6 +560,9 @@ fn run(store: &Arc<Store>, role: &str, sql: &str) -> Result<Vec<String>> {
             s.set_role(&role);
             s.set_table_ddl(store.clone());
             s.set_table_write(store);
+            if trigger_check {
+                s.confine_stream_trigger_check();
+            }
             let batches = rt.block_on(s.execute(&sql))?;
             let options = FormatOptions::default().with_null("NULL");
             let mut rows = vec![];
@@ -604,6 +612,35 @@ fn with_stream(properties: &str) -> Arc<Store> {
     );
     store.two_commits();
     store
+}
+
+#[test]
+fn a_stream_trigger_check_runs_show_streams_and_nothing_else() {
+    let store = with_stream("");
+    // The scheduler's check as the task's owner reads the same rows.
+    assert_eq!(
+        run_as(&store, "owner", "show streams in schema nova.public", true).unwrap(),
+        ok(&store, "owner", "show streams in schema nova.public")
+    );
+    for sql in [
+        "select name from emp",
+        "select * from s",
+        "select * from information_schema.streams",
+        "describe stream s",
+        "show tables",
+        "insert into emp select * from emp",
+        "drop stream s",
+        "use role owner",
+    ] {
+        let refused = run_as(&store, "owner", sql, true).expect_err(sql);
+        assert_eq!(refused.code, ErrorCode::PermissionDenied, "{sql}");
+        assert!(
+            refused.message.contains("stream trigger check"),
+            "{sql}: {refused}"
+        );
+    }
+    // The stream is still there and unconsumed.
+    assert_eq!(ok(&store, "owner", "show streams").len(), 1);
 }
 
 #[test]

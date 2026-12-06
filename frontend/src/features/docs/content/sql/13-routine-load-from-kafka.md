@@ -19,6 +19,13 @@ LakeSpace runs routine loads in the query engine with three additions:
 - About once a minute LakeSpace checks that the owner role may still write to the
   table and use the connection. If not, LakeSpace pauses the job.
 
+> **Note:** Routine loads are not available when your workspace runs SQL on
+> the LakeSpace engine. `CREATE ROUTINE LOAD` and the statements that pause,
+> resume, change or stop a job stop with the message `Routine load is retired
+> on the LakeSpace engine`. Load files from a stage with `COPY INTO` (see
+> [Load data from files](/docs/sql/load-data-from-files)), or create a
+> [pipe](/docs/sql/pipes) to load new files as they arrive.
+
 ## Before you start
 
 - A security administrator adds the Kafka connection and chooses the roles

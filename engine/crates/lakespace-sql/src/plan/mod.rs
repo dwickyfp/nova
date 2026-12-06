@@ -28,6 +28,7 @@ pub mod distributed;
 pub mod dml;
 pub mod dynamic;
 mod explain;
+pub mod feature_view;
 mod flatten;
 pub mod function_calls;
 mod functions;
@@ -134,6 +135,11 @@ pub struct LakeSpaceSession {
     /// so `USE ROLE` is refused.
     role_fixed: bool,
     sandbox_database: Option<String>,
+    /// A task's stream trigger check: only `SHOW STREAMS` runs
+    /// ([`LakeSpaceSession::confine_stream_trigger_check`]).
+    stream_trigger_check: bool,
+    /// The Feature View a scheduled build session is bound to, as its table key.
+    feature_view: Option<String>,
     policy: Option<Arc<dyn policy::PolicyProvider>>,
     /// Session parameters set by `ALTER SESSION SET`, by upper-case key.
     parameters: BTreeMap<String, PropertyValue>,
@@ -254,6 +260,8 @@ impl LakeSpaceSession {
             access_epoch: Default::default(),
             role_fixed: false,
             sandbox_database: None,
+            stream_trigger_check: false,
+            feature_view: None,
             policy: None,
             parameters: BTreeMap::new(),
             account_parameters: BTreeMap::new(),

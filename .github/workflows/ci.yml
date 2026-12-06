@@ -6,13 +6,14 @@ on:
   pull_request:
   merge_group:
 
-# One run per pull request: a new push cancels the stale run. Pushes to main
-# share one group, so a newer main commit cancels the older run: main is
-# squash-merged, so its newest commit contains everything before it.
-# Merge-queue runs each keep their own run.
+# One run per pull request: a new push cancels its stale run. Pushes to main
+# share one group without cancelling, so a main run that has started always
+# finishes and gives that commit a verdict; while it runs, GitHub keeps only
+# the newest waiting main run, so a burst of merges queues one run, not many.
+# Merge-queue runs each have their own ref, so each keeps its own run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -529,7 +530,7 @@ jobs:
           docker compose ls
           docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" up -d --wait
 
-      - name: Migrate an app pipe and grant role privileges on the gateway policy store
+      - name: Migrate an app pipe, grant role privileges and run a task as its owner on the gateway policy store
         working-directory: backend
         env:
           LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
@@ -538,7 +539,7 @@ jobs:
         run: |
           LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/lakespace-metadata-pg/connection.json")
           export LAKESPACE_TEST_METADATA_ADMIN_DSN
-          uv run --locked pytest tests/integration/test_pipe_migration_stack.py tests/integration/test_linked_postgres_stack.py tests/integration/test_users_lakespace_privileges_stack.py -m gateway -v -rs
+          uv run --locked pytest tests/integration/test_pipe_migration_stack.py tests/integration/test_linked_postgres_stack.py tests/integration/test_users_lakespace_privileges_stack.py tests/integration/test_task_worker_owner_run_stack.py -m gateway -v -rs
 
       - name: Recover the Iceberg warehouse after object store loss
         run: bash scripts/warehouse-service-loss.sh
@@ -968,7 +969,7 @@ jobs:
   production-full-stack:
     name: Production full-stack startup and gateway AI
     needs: [changes]
-    if: needs.changes.outputs.deploy == 'true' || needs.changes.outputs.engine_compose == 'true'
+    if: (needs.changes.outputs.deploy == 'true' || needs.changes.outputs.engine_compose == 'true') && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     steps:

@@ -298,8 +298,21 @@ AS COPY INTO <table> FROM @<stage>[/<folder>/] [FILE_FORMAT = (...)] [ON_ERROR =
 - Without `ON_ERROR`, one bad file is skipped so the others still load.
 - The table and the stage must be in the pipe's database.
 
-The **Pipes** page creates, pauses, resumes and removes these pipes as you,
-under your active role. It shows each pipe's state and its last load.
+Run these statements in the SQL workspace. Each one runs as you, under your
+active role:
+
+| Statement | What it does |
+| --- | --- |
+| `SHOW PIPES [IN SCHEMA <database>.<schema> \| IN DATABASE <database> \| IN ACCOUNT]` | Lists the pipes your role may monitor or operate, with each pipe's state, owner role, the user it runs as, and its last and next load. |
+| `DESCRIBE PIPE <pipe>` | Shows one pipe, with the same columns. |
+| `ALTER PIPE [IF EXISTS] <pipe> SUSPEND` | Stops looking for new files. |
+| `ALTER PIPE [IF EXISTS] <pipe> RESUME` | Starts looking for new files again. |
+| `ALTER PIPE [IF EXISTS] <pipe> REFRESH` | Runs one load now, even while the pipe is suspended. |
+| `DROP PIPE [IF EXISTS] <pipe>` | Removes the pipe. Rows it loaded stay in the table. |
+
+`ALTER PIPE` needs `OPERATE` on the pipe. `SHOW PIPES` lists a pipe to
+roles with `MONITOR` or `OPERATE` on it. `DROP PIPE` and
+`CREATE OR REPLACE PIPE` need its ownership.
 
 `SHOW LOADS IN DATABASE <database>` lists each load of a pipe your role may
 monitor, with the pipe's schema and name, and the files the load read with

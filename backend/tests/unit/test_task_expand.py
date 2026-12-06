@@ -571,9 +571,13 @@ class _Executor:
     def __init__(self):
         self.conn = _Conn()
         self.owners: list[tuple[str, str | None]] = []
+        self.bindings: list[tuple[str | None, str | None]] = []
 
-    def _owner_conn(self, owner, session_id=None):
+    def _owner_conn(self, owner, session_id=None, *, role=None, work=None):
         executor = self
+        # The task's role and typed work reference, which the task worker
+        # hands the engine (refused on LakeSpace without them).
+        self.bindings.append((role, work))
 
         class _Ctx:
             async def __aenter__(self_inner):
@@ -629,6 +633,7 @@ class TestScriptRunner:
         assert call["role"] == "analyst" and call["database"] == "sales"
         assert executor.conn.log == ["SET ROLE analyst", "USE `sales`"]
         assert executor.owners == [("svc_etl", None)]
+        assert executor.bindings == [("analyst", None)]
 
     async def test_summary_counts_read_naturally(self, monkeypatch):
         from app.modules.query import service as query_module

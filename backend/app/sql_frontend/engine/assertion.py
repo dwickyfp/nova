@@ -45,8 +45,23 @@ GATEWAY_SERVICE_PURPOSES = SERVICE_PURPOSES | {SYNTAX_ANALYSIS, AI_SEARCH}
 TASK_WORKER_IMPERSONATION = "task_worker_impersonation"
 #: The only service principal the gateway lets act as a task's owner.
 TASK_WORKER = "task_worker"
-#: The prefix of the only work reference the gateway accepts in ``act``.
+#: The prefix of a task's work reference in ``act.task``.
 TASK_WORK = "task:"
+#: ``act.check`` of the scheduler's stream trigger check for a task (W5 R7):
+#: the gateway confines that session to ``SHOW STREAMS``.
+STREAM_TRIGGER_CHECK = "stream_trigger"
+#: The prefix of a scheduled Feature View build's ``act.work_ref``, followed by
+#: the view's UUID; the gateway admits only that view's build statements.
+FEATURE_VIEW_WORK = "feature_view:"
+_FEATURE_VIEW_ID = re.compile(
+    r"[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+)
+
+
+def feature_view_work(work: str) -> bool:
+    """Whether ``work`` is ``feature_view:<uuid>``, lower-case, as the gateway reads it."""
+    view = work.removeprefix(FEATURE_VIEW_WORK)
+    return view != work and _FEATURE_VIEW_ID.fullmatch(view) is not None
 
 Kind = Literal["user", "service"]
 
@@ -185,9 +200,14 @@ def sign_assertion(
             raise AssertionRefused("only the task worker acts as a task's owner")
         if not all(isinstance(value, str) and value for value in act.values()):
             raise AssertionRefused("act requires nonempty strings")
-        if set(act) == {"sub", "role", "task"}:
+        if set(act) - {"check"} == {"sub", "role", "task"}:
             if not act["task"].startswith(TASK_WORK) or act["task"] == TASK_WORK:
                 raise AssertionRefused("act names task work as task:<id>")
+            if act.get("check", STREAM_TRIGGER_CHECK) != STREAM_TRIGGER_CHECK:
+                raise AssertionRefused("act.check names the stream trigger check")
+        elif set(act) == {"sub", "role", "work_ref"}:
+            if not feature_view_work(act["work_ref"]):
+                raise AssertionRefused("act names a Feature View build as feature_view:<uuid>")
         elif set(act) - {"sandbox_database"} == {
             "sub", "role", "work_ref", "enrollment", "revision",
         }:
@@ -199,7 +219,9 @@ def sign_assertion(
                     or revision.startswith("0") or len(revision) > 18):
                 raise AssertionRefused("act requires a bound Autopilot job")
         else:
-            raise AssertionRefused("act requires a task or an enrolled Autopilot job")
+            raise AssertionRefused(
+                "act requires a task, a Feature View build or an enrolled Autopilot job"
+            )
     if type(lifetime_seconds) is not int or not 1 <= lifetime_seconds <= MAX_LIFETIME_SECONDS:
         raise AssertionRefused("an assertion lives at most 60 seconds")
 

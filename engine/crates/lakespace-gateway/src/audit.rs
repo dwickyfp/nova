@@ -60,6 +60,9 @@ pub struct AuditRecord<'a> {
     pub autopilot_job: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autopilot_sandbox_job: Option<&'a str>,
+    /// The Feature View a scheduled build runs for, as the view's owner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature_view: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]

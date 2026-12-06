@@ -332,7 +332,12 @@ class StarRocksEngine:
         session afterwards. The stream writer journals stream changes in the
         same engine transaction as the data. A caller's data access uses
         ``connect_as_caller``.
+
+        A stream trigger check (W5 R7) is refused: StarRocks cannot confine a
+        session to ``SHOW STREAMS``, and its streams are the app's own.
         """
+        if acting_as is not None and acting_as.stream_trigger_check:
+            raise ServicePrincipalRefused("A stream trigger check runs on the LakeSpace engine")
         return self._connect_service(principal, password, purpose, role, acting_as)
 
     def adopt_authenticated(
