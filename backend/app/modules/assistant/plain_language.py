@@ -377,6 +377,7 @@ _READABLE_FIELDS = {
     "tool_progress": ("text",),
     "tool_detail": ("text",),
     "tool_call": ("result_summary", "error"),
+    "tool_retry": ("purpose",),
 }
 
 

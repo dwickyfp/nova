@@ -36,6 +36,7 @@ from app.core.metadata_db import MetadataConflict, MetadataOutcomeUnknown
 from app.core.security import decrypt_password, encrypt_password
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.migration.jobs import session_fingerprint
+from app.modules.ml_engine.execution import progress
 from app.modules.ml_engine.metadata_repository import MLMetadataRepository
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,9 @@ REQUEST_FIELDS = (
     "feature_columns",
     "hyperparameters",
     "test_size",
+    "validation_size",
+    "group_column",
+    "metric",
     "database_name",
     "timestamp_column",
     "series_column",
@@ -294,8 +298,11 @@ class MLJobStore:
                     claimed.lease, seconds=lease_seconds
                 )
                 if claimed.generation is not None:
+                    tracker = progress.current.get()
                     held, cancel = await MLMetadataRepository(connection, actor).heartbeat_job(
-                        claimed.job_id, generation=claimed.generation
+                        claimed.job_id, generation=claimed.generation,
+                        operation=claimed.operation_id,
+                        progress=tracker.percent() if tracker else None,
                     )
                     if not held:
                         raise MetadataConflict()

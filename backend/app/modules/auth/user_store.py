@@ -167,6 +167,16 @@ class NovaUserRepository:
 
     # ── reading ──────────────────────────────────────────────────────
 
+    async def user_inventory(self) -> list[dict[str, Any]]:
+        await self._bound()
+        cursor = await self.connection.execute(
+            "SELECT u.user_name,u.has_password,u.locked,u.default_role,u.revision,"
+            "array(SELECT r.role_name FROM nova_meta.nova_user_roles r "
+            "WHERE r.user_name=u.user_name ORDER BY r.role_name) AS roles "
+            "FROM nova_meta.nova_users u ORDER BY u.user_name"
+        )
+        return await cursor.fetchall()
+
     async def user(self, name: str) -> dict[str, Any] | None:
         """One user's state and roles, without any password material."""
         await self._bound()

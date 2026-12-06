@@ -108,6 +108,8 @@ class RevisionSummary(Contract):
     schema_version: int
     digest: str
     author_name: str
+    # "astro" when the person accepted a change Astro drafted (D10b).
+    author_kind: Literal["person", "astro"] = "person"
     created_at: AwareDatetime
     # The newest publication of this revision, when it was published (D10b).
     publication_id: UUID | None = None

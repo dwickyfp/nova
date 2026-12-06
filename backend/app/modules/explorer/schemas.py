@@ -27,6 +27,9 @@ class CatalogInfo(BaseModel):
     source_type: str = "internal"
     source_label: str = "Nova"
     object_groups: list[str] = Field(default_factory=list)
+    #: How the catalog's connection signs in ("password", "access token"):
+    #: the method name only, for a catalog recorded with a connection.
+    sign_in_method: str | None = None
 
 
 class CatalogsResponse(BaseModel):
@@ -85,6 +88,10 @@ class FunctionSummary(BaseModel):
     routine_type: str | None = None
     definer: str | None = None
     created: datetime | None = None
+    signature: str | None = None
+    return_type: str | None = None
+    #: SQL, Python, Java or AI (a body calling an AI function), from its properties.
+    language: str | None = None
 
 
 class PipeSummary(BaseModel):
@@ -112,6 +119,8 @@ class TaskSummary(BaseModel):
     schedule_expr: str | None = None
     timezone: str | None = None
     overlap_policy: str | None = None
+    #: The next scheduled fire (UTC); None when suspended, manual or unknowable.
+    next_run_at: datetime | None = None
 
 
 class StreamSummary(BaseModel):
@@ -309,6 +318,8 @@ class RankedItem(BaseModel):
     count: int
     #: Mostly service traffic (see ``usage.is_service_user``); drawn in teal.
     service: bool = False
+    #: "Asked through" only: astro, chat, dashboard or sql (picks the icon).
+    channel: str | None = None
 
 
 class DailyValue(BaseModel):
@@ -392,6 +403,72 @@ class TableAccessResponse(BaseModel):
     rules: list[AccessRule]
 
 
+class FunctionQueryCount(BaseModel):
+    name: str
+    queries: int
+    #: Evaluations over the period from the engine's query records; None when
+    #: the engine does not report them.
+    calls: int | None = None
+
+
+class FunctionsUsageResponse(BaseModel):
+    """Frame 07: statements that called each listed function over ``days``."""
+
+    days: int
+    scope: str
+    functions: list[FunctionQueryCount]
+
+
+class UsedInItem(BaseModel):
+    """Something the caller can see that calls a function: Metric, View or Task."""
+
+    kind: str
+    label: str
+
+
+class FunctionInsightsResponse(BaseModel):
+    """Frame 04p: statements that called a function and what uses it."""
+
+    days: int
+    #: ``all`` for an administration role, else ``own`` (the caller's statements).
+    scope: str
+    #: Evaluations of the function; None because the engine does not count them.
+    calls: int | None = None
+    queries: int
+    errors: int
+    per_day: list[DailyValue]
+    #: 1–4 quartile among the database's functions by statements; 0 unused.
+    popularity: int
+    used_in: list[UsedInItem]
+
+
+class SemanticField(BaseModel):
+    name: str
+    description: str = ""
+    expression: str = ""
+
+
+class SemanticViewInsightsResponse(BaseModel):
+    """Frame 04q: a Semantic View the caller may describe, read from the Explorer."""
+
+    days: int
+    #: Usage counts are the caller's own semantic queries.
+    scope: str
+    status: str
+    owner: str | None = None
+    version: int | None = None
+    table_count: int
+    metrics: list[SemanticField]
+    dimensions: list[SemanticField]
+    #: The active version's definition as YAML.
+    yaml: str
+    most_used_metrics: list[RankedItem]
+    #: 1–4 among the database's Semantic Views by the caller's questions; 0 unused.
+    popularity: int = 0
+    #: Astro, agents, dashboards or SQL the caller's questions came through.
+    asked_through: list[RankedItem]
+
+
 class PartitionLag(BaseModel):
     partition: str
     lag: int | None = None
@@ -411,6 +488,8 @@ class RoutineLoadDetailResponse(BaseModel):
     loaded_rows: int | None = None
     error_rows: int | None = None
     received_bytes: int | None = None
+    #: The engine's current load rate (``Statistic.loadRowsRate``), rows per second.
+    rows_per_second: int | None = None
     partitions: list[PartitionLag] = Field(default_factory=list)
     error_urls: list[str] = Field(default_factory=list)
     reason_of_state_changed: str | None = None

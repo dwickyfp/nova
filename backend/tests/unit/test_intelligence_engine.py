@@ -486,3 +486,75 @@ async def test_timeline_rejects_truncated_event_sets(lifecycle):
         await service.investigate(incident["news_id"], USER)
     assert rejected.value.status_code == 422
     assert not any(kind == "investigations" for kind, _ in repo.rows)
+
+
+@pytest.mark.asyncio
+async def test_an_alert_keeps_its_owner_and_every_related_measure(lifecycle):
+    service, repo, _ = lifecycle
+    related = repo.rows[("monitors", "monitor")].model_copy(
+        update={"id": "orders", "name": "Orders", "value_column": "orders", "driver_dimensions": []}
+    )
+    repo.rows[("monitors", "orders")] = related
+    repo.rows[("monitors", "monitor")] = repo.rows[("monitors", "monitor")].model_copy(
+        update={"related_monitor_ids": ["orders", "missing"]}
+    )
+
+    result = await service.run_monitor("monitor", WINDOW, USER)
+    news = repo.rows[("news", result["news_id"])]
+
+    assert news.owner == "ANALYST"
+    assert [measure.monitor_id for measure in news.measures] == ["monitor", "orders"]
+    assert (news.measures[0].before, news.measures[0].after) == (news.before, news.after)
+    # The unreadable related monitor is left out, not fatal.
+    assert all(measure.monitor_id != "missing" for measure in news.measures)
+
+
+@pytest.mark.asyncio
+async def test_alert_lifecycle_moves_through_six_steps_and_links_a_readable_story(
+    lifecycle, monkeypatch
+):
+    from app.modules.intelligence import engine_router, newsroom
+
+    service, repo, _ = lifecycle
+    monkeypatch.setattr(engine_router, "intelligence_service", service)
+    result = await service.run_monitor("monitor", WINDOW, USER)
+    news_id = result["news_id"]
+
+    statuses = []
+    for index, operation in enumerate(
+        ["triage", "investigate", "await_decision", "act", "observe", "resolve"]
+    ):
+        news = repo.rows[("news", news_id)]
+        saved = await engine_router.news_operation(
+            news_id,
+            engine_router.NewsOperation(
+                operation_id=f"operation-{index}",
+                expected_revision=news.revision,
+                operation=operation,
+                note="Moved on",
+            ),
+            USER,
+        )
+        statuses.append(saved.status)
+    assert statuses == [
+        "triaged", "investigating", "decision_pending", "acting", "observing", "resolved",
+    ]
+
+    readable = AsyncMock(
+        side_effect=lambda story_id, user: story_id if story_id == "lead" else None
+    )
+    monkeypatch.setattr(newsroom.newsroom_service, "readable", readable)
+    link = engine_router.NewsOperation(
+        operation_id="operation-link",
+        expected_revision=repo.rows[("news", news_id)].revision,
+        operation="link_story",
+        note="Same refunds as the lead story",
+        story_id="lead",
+    )
+    linked = await engine_router.news_operation(news_id, link, USER)
+    assert (linked.story_id, linked.status) == ("lead", "resolved")
+
+    hidden = link.model_copy(update={"operation_id": "operation-hidden", "story_id": "secret"})
+    with pytest.raises(HTTPException) as denied:
+        await engine_router.news_operation(news_id, hidden, USER)
+    assert denied.value.status_code == 404

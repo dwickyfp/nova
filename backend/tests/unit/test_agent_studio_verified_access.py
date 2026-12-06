@@ -293,3 +293,88 @@ async def test_the_list_carries_each_agents_question_count(monkeypatch) -> None:
                         AsyncMock(side_effect=AgentMetadataUnavailable()))
     listed = await router.list_agents(studio=False, user=_user("ACCOUNTADMIN"))
     assert listed.agents[0].question_count is None
+
+
+@pytest.mark.asyncio
+async def test_the_list_carries_lifecycle_and_usage_figures(monkeypatch) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        {**_agent(), "semantic_view_ids": ["sv1"]},
+        {**_agent(), "agent_id": "paused", "semantic_view_ids": ["sv1"], "paused": True},
+        {**_agent(), "agent_id": "draft", "created_at": now, "updated_at": now},
+    ]
+    monkeypatch.setattr(agent_repository, "list_agents", AsyncMock(return_value=rows))
+    monkeypatch.setattr(agent_repository, "list_shared_agents", AsyncMock(return_value=[]))
+    monkeypatch.setattr(agent_repository, "question_counts", AsyncMock(return_value={}))
+    figures = AsyncMock(return_value={
+        "sales": {"questions": 1204, "rated": 100, "helpful": 92, "p50_seconds": 6.1},
+        "": {"questions": 1204, "rated": 100, "helpful": 92, "p50_seconds": 6.1}})
+    monkeypatch.setattr(agent_repository, "usage_figures", figures)
+    listed = await router.list_agents(studio=False, user=_user("ACCOUNTADMIN"))
+    assert [a.lifecycle for a in listed.agents] == ["active", "paused", "draft"]
+    assert listed.agents[0].usage.questions == 1204
+    assert listed.agents[1].usage is None
+    assert listed.usage_total.helpful == 92
+    figures.assert_awaited_once_with(["sales", "paused", "draft"])
+    # The figures never fail the list.
+    monkeypatch.setattr(agent_repository, "usage_figures",
+                        AsyncMock(side_effect=AgentMetadataUnavailable()))
+    listed = await router.list_agents(studio=False, user=_user("ACCOUNTADMIN"))
+    assert listed.usage_total is None and listed.count == 3
+
+
+@pytest.mark.asyncio
+async def test_studio_leaves_out_a_paused_agent(monkeypatch) -> None:
+    agent = {**_agent(), "paused": True}
+    monkeypatch.setattr(agent_repository, "list_agents", AsyncMock(return_value=[agent]))
+    monkeypatch.setattr(agent_repository, "list_shared_agents", AsyncMock(return_value=[]))
+    monkeypatch.setattr(router, "has_verified_access", AsyncMock(return_value=True))
+    usage = AsyncMock()
+    monkeypatch.setattr(agent_repository, "usage_figures", usage)
+    assert (await router.list_agents(studio=True, user=_user("ACCOUNTADMIN"))).count == 0
+    usage.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_paused_agent_takes_no_new_question(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app.modules.assistant.schemas import AgentMessageRequest
+
+    monkeypatch.setattr(router, "_require_agent",
+                        AsyncMock(return_value={**_agent(), "paused": True}))
+    thread = AsyncMock()
+    monkeypatch.setattr(router, "_require_agent_thread", thread)
+    with pytest.raises(HTTPException) as refused:
+        await router.send_agent_message(
+            "sales", "t1", AgentMessageRequest(content="Revenue?"),
+            SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
+            {"username": "nova_admin", "active_role": "analyst", "roles": ["analyst"]})
+    assert refused.value.status_code == 409 and "paused" in refused.value.detail
+    thread.assert_not_awaited()
+
+
+def test_a_skill_body_counts_numbered_steps_else_bulleted_rules() -> None:
+    assert router.skill_shape("Intro\n1. Pull the ledger\n2) Compare\n3. Flag") == ("steps", 3)
+    assert router.skill_shape("- Net of refunds\n* In USD\n• Round") == ("rules", 3)
+    assert router.skill_shape("Plain text only") == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_skills_carry_who_uses_them(monkeypatch) -> None:
+    from app.modules.agents import capability_center
+
+    now = datetime.now(UTC)
+    skill = {"skill_id": "s1", "owner_name": "nova_admin", "name": "month-end-close",
+             "body": "1. One\n2. Two", "scope": "global", "created_at": now, "updated_at": now}
+    monkeypatch.setattr(agent_repository, "list_skills", AsyncMock(return_value=[skill]))
+    monkeypatch.setattr(agent_repository, "list_agents", AsyncMock(return_value=[
+        {**_agent(), "default_skills": ["month-end-close"]}]))
+    monkeypatch.setattr(agent_repository, "list_shared_agents", AsyncMock(return_value=[
+        {**_agent(), "agent_id": "other", "discoverable_skills": ["month-end-close"]},
+        {**_agent(), "default_skills": ["month-end-close"]}]))
+    monkeypatch.setattr(capability_center, "skill_usage",
+                        AsyncMock(return_value={"month-end-close": 184}))
+    listed = await router.list_skills(user=_user("analyst"))
+    view = next(v for v in listed.skills if v.name == "month-end-close")
+    assert (view.used_by, view.uses_30d, view.body_kind, view.body_count) == (2, 184, "steps", 2)

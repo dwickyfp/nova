@@ -54,7 +54,8 @@ KNOWN_TOOLS = frozenset(
 #: Tools that return a result table. An agent with any of them also gets
 #: ``compute_metrics``: it reads only results those tools already authorized.
 DATA_RESULT_TOOLS = frozenset(
-    {"query_execute", "semantic_query", "semantic_view_query", "feature_lookup", "ml_execute"}
+    {"query_execute", "semantic_query", "semantic_view_query", "feature_lookup", "ml_execute",
+     "table_query"}
 )
 
 
@@ -66,6 +67,9 @@ def build_registry(agent: dict[str, Any]) -> ToolRegistry:
     custom tools; a name that no longer exists is skipped.
     """
     selected = {t for t in (agent.get("default_tools") or []) if t in KNOWN_TOOLS}
+    # Bound tables bring their own query tool: the binding is the selection.
+    if ((agent.get("resource_bindings") or {}).get("tables")):
+        selected.add("table_query")
     registry = ToolRegistry()
     if "execute_business_action" in selected:
         from app.modules.intelligence.actions import business_action_tool
@@ -132,6 +136,11 @@ def build_registry(agent: dict[str, Any]) -> ToolRegistry:
             registry.register(semantic_view_query_tool)
         if "feature_lookup" in selected:
             registry.register(FeatureLookupTool(agent.get("resource_bindings")))
+
+    if "table_query" in selected:
+        from app.modules.agents.tools.table_query import TableQueryTool
+
+        registry.register(TableQueryTool(agent.get("resource_bindings")))
 
     if "data_to_chart" in selected:
         try:

@@ -20,6 +20,7 @@ from app.common.sql_guard import (
 from app.core.deps import get_current_user
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.auth.exceptions import InvalidCredentialsError
+from app.modules.auth.passwords import PasswordRefused, validate_new_password
 from app.modules.auth.service import auth_service
 from app.modules.query.admission import Admitted
 from app.modules.query.column_types import display_types
@@ -181,10 +182,10 @@ def _bind_temporary_password(req: QueryRequest) -> str:
             )
         return req.sql
     secret = req.temporary_password.get_secret_value()
-    if not secret or len(secret) > 4096:
-        raise HTTPException(
-            status_code=400, detail="A temporary password of 1 to 4096 characters is required."
-        )
+    try:
+        validate_new_password(secret)
+    except PasswordRefused as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     statements = split_sql_statements(req.sql)
     if req.sql.count(placeholder) != 1:
         raise HTTPException(
@@ -212,6 +213,21 @@ def _bind_temporary_password(req: QueryRequest) -> str:
         if not any(s.casefold() == requirement.casefold() for s in statements):
             bound.append(requirement)
     return ";\n".join(bound)
+
+
+class QueryStatistics(BaseModel):
+    rows_scanned: int | None = None
+    bytes_read: int | None = None
+    estimated_rows: int | None = None
+    peak_memory_bytes: int | None = None
+    pool: str | None = None
+    kind: str | None = None
+    state: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    #: Evaluations per user-defined function (``database.function``), when the
+    #: engine reports them; None means not reported, not zero calls.
+    function_calls: dict[str, int] | None = None
 
 
 class QueryResponse(BaseModel):
@@ -251,6 +267,10 @@ class QueryResponse(BaseModel):
     nova_ms: float | None = None
     #: The statement ended with ``\G``: show one record per block.
     vertical: bool = False
+    #: The engine's record of the statement (``DESCRIBE QUERY``): rows scanned,
+    #: bytes read, estimated rows, peak memory, pool, kind, state and times.
+    #: Only on the Nova engine, and None whenever the record cannot be read.
+    statistics: QueryStatistics | None = None
 
 
 class CompletionItem(BaseModel):
@@ -321,6 +341,30 @@ async def execute_query(
     return await _execute_statements(req, sql, user)
 
 
+async def _statement_statistics(user: dict, results: list) -> dict[str, dict]:
+    """The engine records of the statements that ran, on the Nova engine only.
+
+    Read after execution as the caller; never fails the request.
+    """
+    from app.modules.monitoring import gateway
+
+    if not gateway.on_nova():
+        return {}
+    query_ids = [query_id for result in results for query_id in result.engine_query_ids[-1:]]
+    if not query_ids:
+        return {}
+    try:
+        actor = SecurityContext.from_session(user)
+    except (SecurityContextError, TypeError, ValueError):
+        return {}
+    return await gateway.statement_statistics(actor, query_ids)
+
+
+def _statistics_of(result: Any, statistics: dict[str, dict]) -> QueryStatistics | None:
+    record = statistics.get(result.engine_query_ids[-1]) if result.engine_query_ids else None
+    return QueryStatistics(**record) if record else None
+
+
 async def _execute_statements(req: QueryRequest, sql: str, user: dict):
     """Run the request's statements as ``user``'s active role and shape the responses."""
     if req.temporary_password is not None and _resolve_active_role(user) not in {
@@ -352,6 +396,7 @@ async def _execute_statements(req: QueryRequest, sql: str, user: dict):
         allow_stage_export=True,
     )
 
+    statistics = await _statement_statistics(user, results)
     responses = []
     context_database, context_schema = req.database, req.schema_name
     for result in results:
@@ -398,6 +443,7 @@ async def _execute_statements(req: QueryRequest, sql: str, user: dict):
                 vertical=result.vertical,
                 context_database=context_database,
                 context_schema=context_schema,
+                statistics=_statistics_of(result, statistics),
             )
         )
     if any(result.error_code == "security_rejection" for result in results):

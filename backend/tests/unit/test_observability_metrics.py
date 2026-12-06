@@ -28,6 +28,25 @@ def test_http_metrics_use_route_template_and_do_not_record_scrapes() -> None:
     assert 'route="/metrics"' not in metrics.text
 
 
+def test_only_known_browser_surfaces_are_recorded_and_context_resets() -> None:
+    from app.common.audit_origin import AUDIT_CLIENT
+
+    app = FastAPI()
+    app.add_middleware(HTTPMetricsMiddleware)
+
+    @app.get("/origin")
+    def origin() -> dict:
+        return {"client": AUDIT_CLIENT.get()}
+
+    with TestClient(app) as client:
+        for surface in ("console", "studio", "sql", "notebook", "unrecognized"):
+            response = client.get("/origin", headers={"X-LakeSpace-Client": surface})
+            expected = surface if surface in {"console", "studio"} else None
+            assert response.json()["client"] == expected
+        assert client.get("/origin").json()["client"] is None
+    assert AUDIT_CLIENT.get() is None
+
+
 def test_http_metrics_preserve_nested_router_prefixes_and_aliases() -> None:
     app = FastAPI()
     app.add_middleware(HTTPMetricsMiddleware)

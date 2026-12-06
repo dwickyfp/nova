@@ -14,6 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
 from app.core.exceptions import NovaException
@@ -306,6 +307,15 @@ async def read_document(
     revision: Annotated[int | None, Query(ge=1, le=MAX_REVISION)] = None,
 ) -> Any:
     document = await service.read(user, identity, draft=draft, revision=revision)
+    if not draft and isinstance(
+        document["definition"], (DashboardDefinition, DashboardDefinitionV2),
+    ):
+        await write_audit_log(
+            event_type="viz", action="VIEW_DASHBOARD", object_type="DASHBOARD",
+            object_name=str(identity), user_name=user["username"], status="SUCCESS",
+            active_role=user.get("active_role"), session_id=user.get("session_id"),
+            security_context_version=user.get("security_context_version"),
+        )
     response.headers["ETag"] = f'"{document["revision"]}"'
     return document
 
@@ -336,6 +346,9 @@ async def apply_operation(
     identity: UUID, body: Operation, user: User, key: Key, revision: Expected
 ) -> Any:
     command_matches(body, key, revision)
+    if body.origin != "person":
+        # Only Astro's own tool, inside the server, marks a change as drafted by Astro.
+        raise HTTPException(status_code=422, detail="A saved change is your own")
     await service.require_kind(user, identity, "dashboard")
     return await service.apply(user, identity, body)
 

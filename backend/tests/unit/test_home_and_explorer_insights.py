@@ -478,6 +478,22 @@ async def test_routine_load_into_a_hidden_table_is_not_shown(monkeypatch):
         is None
     )
     status.assert_not_awaited()
+    # The load progress of a hidden table is not read either (frame 04n).
+    import app.modules.pipes.insights as pipe_insights
+
+    progress = AsyncMock(return_value={})
+    monkeypatch.setattr(pipe_insights, "table_load_progress", progress)
+    assert (
+        await explorer_module.explorer_service.routine_load_progress("sales_db", "j", user=USER)
+        is None
+    )
+    progress.assert_not_awaited()
+    job["table_name"] = "orders"
+    assert (
+        await explorer_module.explorer_service.routine_load_progress("sales_db", "j", user=USER)
+        == {}
+    )
+    progress.assert_awaited_once_with(USER, "sales_db", "orders", tz=None)
 
 
 @pytest.mark.asyncio

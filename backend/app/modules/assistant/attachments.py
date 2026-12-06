@@ -198,6 +198,26 @@ def _image_dimensions(data: bytes, media_type: str) -> tuple[int, int] | None:
     return dimensions
 
 
+def _table_rows(name: str, media_type: str, prepared: str) -> int | None:
+    """How many data rows a table file holds, header excluded (frames O2, O3).
+
+    Only a count leaves with the file's name, size and type; never a value.
+    A CSV or TSV is one table; a workbook counts each sheet's rows under its
+    first (header) row. Anything else is not a table.
+    """
+    lower = name.lower()
+    if media_type == XLSX_TYPE:
+        rows = 0
+        for section in prepared.split("Sheet: ")[1:]:
+            lines = [line for line in section.split("\n")[1:] if line.strip(", \t")]
+            rows += max(0, len(lines) - 1)
+        return rows
+    if lower.endswith((".csv", ".tsv")):
+        reader = csv.reader(StringIO(prepared), delimiter="\t" if lower.endswith(".tsv") else ",")
+        return max(0, sum(1 for row in reader if any(cell.strip() for cell in row)) - 1)
+    return None
+
+
 def validate_attachments(attachments: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Validate raw request files and keep only model-ready, bounded data."""
     if len(attachments) > MAX_FILES:
@@ -249,6 +269,9 @@ def validate_attachments(attachments: list[dict[str, Any]]) -> list[dict[str, An
         }
         if dimensions is not None:
             item_data["width_pixels"], item_data["height_pixels"] = dimensions
+        table_rows = _table_rows(name, media_type, prepared)
+        if table_rows is not None:
+            item_data["table_rows"] = table_rows
         accepted.append(item_data)
     if total_bytes > MAX_TOTAL_BYTES:
         raise ValueError("Attachments exceed 4 MB in total.")

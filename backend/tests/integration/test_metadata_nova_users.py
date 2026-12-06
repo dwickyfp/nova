@@ -47,7 +47,7 @@ from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
 
-PASSWORD = "correct horse battery"
+PASSWORD = "correct horse battery 4"
 ADMIN = SecurityContext("nova_admin", "ACCOUNTADMIN", session_id="login-admin")
 SECURITY = SecurityContext("sec_officer", "SECURITYADMIN", session_id="login-sec")
 VERSION = len(load_migrations())
@@ -137,10 +137,10 @@ async def test_sign_in_returns_the_stored_roles_and_asserts_one_folded_role(stor
     with pytest.raises(PasswordChangeRequired):
         open_user_session(gateway, key, user, identity)
     async with store.transaction(person("alice")) as (users, _):
-        await users.change_own_password(PASSWORD, "a new long password")
+        await users.change_own_password(PASSWORD, "a new long password 4")
     with pytest.raises(SignInRefused):
         await NovaSignIn(store.web).authenticate("alice", PASSWORD)
-    user = await NovaSignIn(store.web).authenticate("alice", "a new long password")
+    user = await NovaSignIn(store.web).authenticate("alice", "a new long password 4")
     assert not user.must_change_password
     open_user_session(gateway, key, user, user.identity(
         session_id="s2", role="Analyst", security_context_version=3))
@@ -206,7 +206,7 @@ async def test_a_user_cannot_administer_or_change_more_than_their_password(store
                 await change(users)
     with pytest.raises(SignInRefused):
         async with store.transaction(person("alice")) as (users, _):
-            await users.change_own_password("not my password", "another long password")
+            await users.change_own_password("not my password", "another long password 4")
 
 
 async def test_ten_failures_lock_a_user_and_every_attempt_is_audited(store):
@@ -267,12 +267,42 @@ async def test_a_weaker_hash_is_replaced_at_the_next_sign_in(store):
                         "metadata_key": {"user_name": "alice", "changed": ["password_rehashed"]}}]
 
 
+async def test_admin_reset_fences_sessions_and_changes_the_serving_password(store, monkeypatch):
+    from types import SimpleNamespace
+
+    from fakeredis.aioredis import FakeRedis
+
+    from app.core import metadata_scope
+    from app.core.redis import session_store
+    from app.modules.users import service
+
+    await store.create("sara", ["analyst"], "analyst", must_change_password=False)
+    monkeypatch.setattr(metadata_scope, "metadata_db", lambda: store.web)
+    monkeypatch.setattr(service, "current_engine", lambda: SimpleNamespace(name="nova"))
+    async with FakeRedis(decode_responses=True) as redis:
+        monkeypatch.setattr(session_store, "_redis", redis)
+        session = await session_store.create(
+            "sara", "", ["analyst"], default_role="analyst", active_role="analyst"
+        )
+        password = "test-fixture-example-123"
+        assert await service.user_service.reset_password(
+            "sara", host="%", actor=SECURITY, password=password, require_change=True,
+        ) is None
+        assert await session_store.get(session) is None
+        async with store.transaction(SECURITY) as (users, _):
+            assert (await users.user("sara"))["must_change_password"]
+        stored = await store.inspect(
+            "SELECT password_hash FROM nova_meta.nova_users WHERE user_name='sara'"
+        )
+        assert PasswordHasher().verify(stored[0]["password_hash"], password)
+
+
 async def test_a_password_changed_during_sign_in_makes_the_attempt_stale(store):
     created = await store.create("alice", ["analyst"], "analyst")
     async with store.transaction(SIGN_IN_ACTOR) as (users, _):
         credential = await users.credential("alice")
     async with store.transaction(ADMIN) as (users, _):
-        await users.set_password("alice", "replaced password",
+        await users.set_password("alice", "replaced password 4",
                                  expected_revision=created["revision"])
     async with store.transaction(SIGN_IN_ACTOR) as (users, _):
         assert await users.record_sign_in(
@@ -323,7 +353,7 @@ async def test_accountadmin_is_protected_from_other_administrators(store):
                                         default_role="accountadmin"),
         lambda users: users.grant_role("ada", "analyst"),
         lambda users: users.set_locked("ada", True, expected_revision=ada),
-        lambda users: users.set_password("ada", "taken over password", expected_revision=ada),
+        lambda users: users.set_password("ada", "taken over password 4", expected_revision=ada),
         lambda users: users.remove_user("ada", expected_revision=ada),
     ):
         with pytest.raises(MetadataPermissionDenied):
@@ -376,7 +406,7 @@ async def test_changes_are_audited_and_no_hash_is_ever_recorded(store):
     created = await store.create("alice", ["analyst"], "analyst")
     async with store.transaction(ADMIN) as (users, _):
         await users.grant_role("alice", "public")
-        await users.set_password("alice", "replaced password",
+        await users.set_password("alice", "replaced password 4",
                                  expected_revision=created["revision"])
     rows = await store.inspect(
         "SELECT action, object_name, metadata_key, user_name, active_role "

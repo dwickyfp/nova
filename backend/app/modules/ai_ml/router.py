@@ -31,6 +31,7 @@ from app.core.deps import get_current_user
 from app.core.exceptions import NovaException
 from app.core.metadata_scope import actor_for, metadata_transaction
 from app.core.role_gates import require_active_role
+from app.modules.ai_ml import stage_embedding
 from app.modules.ai_ml.default_model import (
     DefaultModelSettings,
     read_default_model,
@@ -227,6 +228,14 @@ async def update_provider(
         raise HTTPException(status_code=400, detail="No fields to update")
     if data.get("endpoint") is not None:
         _validate_provider_endpoint(data["endpoint"])
+    if data.get("is_active") is False and await _holds_default_model(provider_id, user):
+        await write_audit_log(
+            event_type="AI_PROVIDER", user_name=user["username"], action="UPDATE",
+            object_type="AI_PROVIDER", object_name=provider_id, status="REFUSED",
+            error_message="default assistant model",
+            session_id=user.get("session_id"), active_role=user.get("active_role"),
+        )
+        raise HTTPException(status_code=409, detail=DEFAULT_PROVIDER_OFF_REFUSAL)
     try:
         result = await ai_service.update_provider(provider_id, data, actor=session_actor(user))
     except NovaException:
@@ -235,12 +244,58 @@ async def update_provider(
         raise HTTPException(status_code=400, detail=str(e)) from e
     if not result:
         raise HTTPException(status_code=404, detail=f"Provider '{provider_id}' not found")
+    from app.modules.llm_functions.gateway import llm_gateway
+
+    llm_gateway.forget()
     await write_audit_log(
         event_type="AI_PROVIDER", user_name=user["username"], action="UPDATE",
         object_type="AI_PROVIDER", object_name=provider_id, status="SUCCESS",
         session_id=user.get("session_id"), active_role=user.get("active_role"),
     )
     return AIProviderResponse(**result)
+
+
+DEFAULT_PROVIDER_OFF_REFUSAL = (
+    "This provider serves the default assistant model. "
+    "Choose another default model before turning it off."
+)
+
+
+async def _holds_default_model(provider_id: str, user: dict) -> bool:
+    preference = await read_default_model(session_actor(user))
+    if not preference.model_id:
+        return False
+    model = await ai_service.get_model(preference.model_id, actor=session_actor(user))
+    return bool(model and model.get("provider_id") == provider_id)
+
+
+class StageEmbeddingAllowance(BaseModel):
+    role: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z_][A-Za-z0-9_$]*$")
+    allowed: bool
+
+
+@router.get("/providers/{provider_id}/stage-embedding-roles")
+async def list_stage_embedding_roles(provider_id: str, user: dict = require_admin):
+    return {"roles": await stage_embedding.allowed_roles(provider_id, actor_for(user))}
+
+
+@router.put("/providers/{provider_id}/stage-embedding-roles")
+async def set_stage_embedding_role(
+    provider_id: str, body: StageEmbeddingAllowance, user: dict = require_admin,
+):
+    from app.integrations.ranger.client import ranger_client
+
+    if body.role.upper() in {"DEFAULT", "NONE", "ALL"}:
+        raise HTTPException(status_code=422, detail="Choose one named role")
+    if body.allowed and await ranger_client.get_role(body.role) is None:
+        raise HTTPException(status_code=404, detail="Role is unavailable")
+    actor = actor_for(user)
+    found = await stage_embedding.change_allowance(
+        provider_id, body.role, actor, allow=body.allowed,
+    )
+    if not found:
+        raise HTTPException(status_code=404, detail="Provider is unavailable")
+    return {"roles": await stage_embedding.allowed_roles(provider_id, actor)}
 
 
 # ── Test Connection ──────────────────────────────────────────────

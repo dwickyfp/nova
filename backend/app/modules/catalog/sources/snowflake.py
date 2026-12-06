@@ -93,6 +93,7 @@ def quote_identifier(name: str) -> str:
 class SnowflakeSource(CatalogSource):
     connector_type = "snowflake"
     label = "Snowflake"
+    sign_in_method = "access token"
     # Keep the pin equal to docker/ranger/starrocks-fe.Dockerfile and
     # docker/starrocks-be.Dockerfile: the FE and every BE load this file.
     driver = JdbcDriver("snowflake-jdbc-3.28.0.jar", "net.snowflake.client.jdbc.SnowflakeDriver")

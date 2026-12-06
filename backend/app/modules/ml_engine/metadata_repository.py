@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.pq import TransactionStatus
@@ -149,13 +149,15 @@ class MLMetadataRepository:
         )
         return int(row["lease_generation"]) if row else None
 
-    async def heartbeat_job(self, job_id: str, *, generation: int) -> tuple[bool, bool]:
+    async def heartbeat_job(self, job_id: str, *, generation: int, operation: UUID | None = None,
+                            progress: int | None = None) -> tuple[bool, bool]:
         """Record liveness for the current lease. Returns (still held, cancel requested)."""
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.config_ml_jobs SET heartbeat_at=clock_timestamp() "
+            "UPDATE nova_meta.config_ml_jobs SET heartbeat_at=clock_timestamp(),progress=%s,"
+            "progress_reservation=%s "
             "WHERE id=%s AND status='running' AND lease_generation=%s "
-            "RETURNING cancel_requested", (job_id, _generation(generation)),
+            "RETURNING cancel_requested", (progress, operation, job_id, _generation(generation)),
         )
         if row is None:
             return False, False
@@ -380,6 +382,61 @@ class MLMetadataRepository:
             (model_id, version, owner_name, database_name, tenant),
         )
 
+    async def record_predictions(
+        self, model_id: str, version: int, mode: str, rows: int, duration_ms: int,
+    ) -> None:
+        await self._bound()
+        await self.connection.execute(
+            "INSERT INTO nova_meta.ml_prediction_usage AS u "
+            "(model_id,version,hour,mode,calls,predictions,duration_ms) "
+            "VALUES (%s,%s,date_trunc('hour',now()),%s,1,%s,%s) "
+            "ON CONFLICT (model_id,version,hour,mode) DO UPDATE SET "
+            "calls=u.calls+1,predictions=u.predictions+excluded.predictions,"
+            "duration_ms=u.duration_ms+excluded.duration_ms",
+            (model_id, version, mode, rows, duration_ms),
+        )
+
+    async def prediction_usage(self, model_ids: list[str]) -> list[dict[str, Any]]:
+        await self._bound()
+        return await self._all(
+            "SELECT model_id, "
+            "coalesce(sum(predictions) FILTER (WHERE hour>=bounds.start),0)::bigint "
+            "AS predictions_7d,coalesce(sum(predictions) FILTER (WHERE hour<bounds.start),0)"
+            "::bigint AS previous_predictions_7d,"
+            "coalesce(sum(calls) FILTER (WHERE hour>=bounds.start AND mode='endpoint'),0)"
+            "::bigint AS endpoint_calls_7d,"
+            "coalesce(sum(calls) FILTER (WHERE hour>=bounds.start AND mode='batch'),0)"
+            "::bigint AS batch_calls_7d,"
+            "round(sum(duration_ms) FILTER (WHERE hour>=bounds.start AND mode='endpoint') / "
+            "nullif(sum(calls) FILTER (WHERE hour>=bounds.start AND mode='endpoint'),0))"
+            "::bigint AS latency_ms "
+            "FROM nova_meta.ml_prediction_usage CROSS JOIN "
+            "(SELECT date_trunc('hour',now()) - interval '167 hours' AS start) bounds "
+            "WHERE model_id=ANY(%s) AND hour>=bounds.start-interval '7 days' GROUP BY model_id",
+            (model_ids,),
+        )
+
+    async def training_versions(self, model_ids: list[str]) -> list[dict]:
+        await self._bound()
+        return await self._all(
+            "SELECT DISTINCT ON (v.model_id) v.model_id,v.version AS training_version,"
+            "j.progress AS training_percent FROM nova_meta.ml_model_versions v "
+            "LEFT JOIN nova_meta.config_ml_jobs j "
+            "ON j.progress_reservation::text=v.reservation_token "
+            "AND j.status='running' AND j.actor=v.created_by AND NOT j.cancel_requested "
+            "WHERE v.model_id=ANY(%s) AND v.created_by=%s AND v.status='TRAINING' "
+            "ORDER BY v.model_id,v.version DESC", (model_ids, self.actor.principal),
+        )
+
+    async def training_history(self, model_id: str) -> dict:
+        await self._bound()
+        row = await self._one(
+            "SELECT telemetry FROM nova_meta.ml_runs WHERE owner_name=%s AND model_id=%s "
+            "AND status='succeeded' ORDER BY updated_at DESC,run_id DESC LIMIT 1",
+            (self.actor.principal, model_id),
+        )
+        return json.loads(row["telemetry"]) if row and row["telemetry"] else {}
+
     async def list_models(
         self, *, owner_name: str, database_name: str | None = None, tenant: str = "default",
     ) -> list[dict[str, Any]]:
@@ -387,7 +444,15 @@ class MLMetadataRepository:
         scoped = database_name is not None
         return await self._all(
             "SELECT m.*,v.version AS latest_version,v.status AS latest_status,"
-            "v.metrics AS latest_metrics,v.training_rows,v.algorithm AS algorithm "
+            "v.metrics AS latest_metrics,v.training_rows,v.algorithm AS algorithm, "
+            "(SELECT previous.metrics FROM nova_meta.ml_model_versions previous "
+            "WHERE previous.model_id=m.model_id AND previous.version<v.version "
+            "AND previous.status IN ('READY','ARCHIVED') ORDER BY previous.version DESC LIMIT 1) "
+            "AS previous_metrics, "
+            "(SELECT completed.training_duration_ms FROM nova_meta.ml_model_versions completed "
+            "WHERE completed.model_id=m.model_id AND completed.status='READY' "
+            "ORDER BY completed.ready_at DESC NULLS LAST,completed.version DESC LIMIT 1) "
+            "AS latest_training_duration_ms "
             "FROM nova_meta.ml_models m LEFT JOIN nova_meta.ml_model_versions v "
             "ON m.model_id=v.model_id AND v.version=m.current_version "
             "WHERE m.created_by=%s AND m.tenant_name=%s "
@@ -400,9 +465,20 @@ class MLMetadataRepository:
         await self._bound()
         return await self._all(
             "SELECT version,status,training_rows,metrics,artifact_uri,artifact_size,framework,"
-            "algorithm,created_at,created_by FROM nova_meta.ml_model_versions "
+            "algorithm,created_at,created_by,artifact_sha256 FROM nova_meta.ml_model_versions "
             "WHERE model_id=%s ORDER BY version DESC", (model_id,),
         )
+
+    async def update_description(
+        self, model_id: str, tenant: str, description: str, expected_revision: int,
+    ) -> bool:
+        await self._bound()
+        return await self._one(
+            "UPDATE nova_meta.ml_models SET description=%s,metadata_revision=metadata_revision+1 "
+            "WHERE model_id=%s AND created_by=%s AND tenant_name=%s AND metadata_revision=%s "
+            "RETURNING model_id", (description.strip() or None, model_id, self.actor.principal,
+                                   tenant, expected_revision),
+        ) is not None
 
     async def delete_model(self, model_id: str) -> bool:
         """Delete the bound actor's model with its aliases and versions.

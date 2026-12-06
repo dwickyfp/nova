@@ -456,6 +456,8 @@ async def test_session_store_role_switch_deletes_worksheet_state():
         f"{WORKSHEET_SESSION_PREFIX}s-1",
         "nova:session:s-2",
         f"{WORKSHEET_SESSION_PREFIX}s-2",
+        # Astro files uploaded in that session and not yet sent (A7).
+        "lakespace:assistant_upload:s-2",
     ]
 
 

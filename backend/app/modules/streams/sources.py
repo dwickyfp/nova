@@ -39,6 +39,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any
 
 from app.core.config import settings
@@ -413,6 +414,14 @@ class SourceRegistry:
                 record.source_id, after, through,
                 retention_days=int(settings.STREAM_RETENTION_DAYS),
             )
+
+    async def hourly_changes(self, record: SourceRecord, since: datetime) -> list[dict]:
+        async with self._metadata(read_only=True) as repository:
+            return await repository.hourly_changes(record.source_id, since)
+
+    async def changes_in_ranges(self, record: SourceRecord, ranges: list[tuple[int, int]]) -> int:
+        async with self._metadata(read_only=True) as repository:
+            return await repository.changes_in_ranges(record.source_id, ranges)
 
     async def commit_count(self, record: SourceRecord, after: int, through: int) -> int:
         return int((await self.commit_window(record, after, through))["commits"])

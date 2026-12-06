@@ -23,8 +23,8 @@ class LoginResponse(BaseModel):
 
 
 class SetupRequest(BaseModel):
-    new_password: str = Field(..., min_length=8)
-    confirm_password: str = Field(..., min_length=8)
+    new_password: str
+    confirm_password: str
     #: Required on the gateway engine, where the session holds no password.
     current_password: str | None = Field(default=None, max_length=1024)
 
@@ -36,8 +36,8 @@ class SetupResponse(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     current_password: str
-    new_password: str = Field(..., min_length=8)
-    confirm_password: str = Field(..., min_length=8)
+    new_password: str
+    confirm_password: str
 
 
 class SessionInfo(BaseModel):
@@ -54,6 +54,17 @@ class SessionInfo(BaseModel):
     must_change_password: bool = False
     #: Administrator-enabled access to Studio News; the server enforces it too.
     news_enabled: bool = False
+    #: When this session signed in (ISO 8601, UTC); absent on older sessions.
+    signed_in_at: str | None = None
+
+
+class RoleSummary(BaseModel):
+    name: str
+    description: str = ""
+
+
+class RoleList(BaseModel):
+    roles: list[RoleSummary]
 
 
 class SwitchRoleRequest(BaseModel):

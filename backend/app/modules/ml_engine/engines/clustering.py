@@ -10,6 +10,7 @@ from sklearn.mixture import GaussianMixture
 
 from app.core.config import settings
 from app.modules.ml_engine.engines.base import TrainingOutput
+from app.modules.ml_engine.execution import progress
 from app.modules.ml_engine.preprocessing.memory import bounded_dense
 from app.modules.ml_engine.preprocessing.preprocessor import FeaturePreprocessor
 from app.modules.ml_engine.preprocessing.profiler import serialize_profiles
@@ -57,6 +58,7 @@ def train_clustering(table: pa.Table, spec: MLExecutionSpec) -> TrainingOutput:
                 )
     evaluated = []
     sample_limit = min(len(X), 10_000)
+    progress.begin("fit")
     for name, model in candidates:
         labels = model.fit_predict(X) if hasattr(model, "fit_predict") else model.fit(X).predict(X)
         unique = np.unique(labels[labels >= 0])
@@ -72,6 +74,7 @@ def train_clustering(table: pa.Table, spec: MLExecutionSpec) -> TrainingOutput:
         evaluated.append((silhouette, name, model, labels, db, ch))
     if not evaluated:
         raise ValueError("Clustering produced only a single cluster or noise")
+    progress.begin("evaluate")
     silhouette, algorithm, model, labels, db, ch = max(evaluated, key=lambda item: item[0])
     identifiers = (
         table.column(spec.row_identifier)

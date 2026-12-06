@@ -34,7 +34,7 @@ def provisioning(monkeypatch):
     monkeypatch.setattr(router.access_control_service, "assign_role", assign)
     monkeypatch.setattr(router.access_control_service, "revoke_role", revoke)
     body = UserCreate(
-        username="alice", password="temporary-test-password",
+        username="alice", password="temporary-test-password-1",
         granted_roles=["analyst"], default_role_mode="explicit", default_roles=["analyst"],
     )
     return body, execute, assign, revoke, drop

@@ -93,6 +93,10 @@ class ModelRegistryRepository:
             ) from None
         return reserved["model_id"], int(reserved["version"]), reserved["reservation_token"]
 
+    async def training_history(self, model_id: str, actor: SecurityContext) -> dict:
+        async with self._repository(actor, read_only=True) as repository:
+            return await repository.training_history(model_id)
+
     async def register_version(
         self,
         *,
@@ -291,6 +295,22 @@ class ModelRegistryRepository:
                 owner_name=owner_name, database_name=database_name, tenant=tenant
             )
 
+    async def record_predictions(
+        self, model_id: str, version: int, mode: str, rows: int, duration_ms: int,
+    ) -> None:
+        async with self._repository(self._reader(None)) as repository:
+            await repository.record_predictions(model_id, version, mode, rows, duration_ms)
+
+    async def training_versions(self, model_ids: list[str], actor: SecurityContext) -> list[dict]:
+        async with self._repository(actor, read_only=True) as repository:
+            return await repository.training_versions(model_ids)
+
+    async def prediction_usage(
+        self, model_ids: list[str], actor: SecurityContext,
+    ) -> list[dict[str, Any]]:
+        async with self._repository(actor, read_only=True) as repository:
+            return await repository.prediction_usage(model_ids)
+
     async def list_models(
         self,
         *,
@@ -309,6 +329,12 @@ class ModelRegistryRepository:
     ) -> list[dict[str, Any]]:
         async with self._repository(self._reader(actor), read_only=True) as repository:
             return await repository.list_versions(model_id)
+
+    async def update_description(
+        self, actor: SecurityContext, model_id: str, tenant: str, description: str, revision: int,
+    ) -> bool:
+        async with self._repository(actor) as repository:
+            return await repository.update_description(model_id, tenant, description, revision)
 
     async def delete_model(self, model_id: str, *, actor: SecurityContext) -> bool:
         """Delete the owner's model, its aliases and versions in one transaction."""

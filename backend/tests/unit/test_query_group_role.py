@@ -234,7 +234,7 @@ def test_temporary_password_check_uses_the_group_role(setup):
         EXECUTE_ENDPOINT,
         json={
             "sql": "CREATE USER 'bob' IDENTIFIED BY '<temporary_password>'",
-            "temporary_password": "Temp-pass-1",
+            "temporary_password": "Temp-pass-12",
             "group_role": "FINANCE",
         },
     )

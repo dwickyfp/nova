@@ -531,3 +531,34 @@ async def test_catalogs_carry_their_source_and_groups(monkeypatch):
     # Postgres's own catalog schema is not a database people query.
     assert catalogs["pg_shop"].databases == ["public"]
     assert catalogs["raw_jdbc"].source_label == "JDBC"
+
+
+@pytest.mark.asyncio
+async def test_a_connection_backed_catalog_names_its_sign_in_method_only(monkeypatch):
+    install_caller(
+        monkeypatch,
+        FakeCaller(
+            catalogs=[
+                {"name": "snowflake_prod", "type": "Jdbc", "comment": None},
+                {"name": "pg_shop", "type": "Jdbc", "comment": None},
+            ],
+            databases={"snowflake_prod": ["ANALYTICS"], "pg_shop": ["public"]},
+        ),
+    )
+    install_store(
+        monkeypatch,
+        catalogs=[
+            {"name": "snowflake_prod", "catalog_type": "snowflake", "managed": True,
+             "source": "nova", "properties": {"nova.connection": "sf_conn"}},
+            {"name": "pg_shop", "catalog_type": "postgres", "managed": True, "source": "nova",
+             "properties": {}},
+        ],
+    )
+
+    catalogs = {c.name: c for c in (await module.ExplorerService().get_catalogs(USER)).catalogs}
+
+    assert catalogs["snowflake_prod"].sign_in_method == "access token"
+    # Recorded without a connection: nothing to name.
+    assert catalogs["pg_shop"].sign_in_method is None
+    assert "sf_conn" not in catalogs["snowflake_prod"].model_dump_json()
+

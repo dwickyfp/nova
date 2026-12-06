@@ -69,7 +69,20 @@ class Sessions:
         self.switched: list[tuple[str, str]] = []
         self.stored_passwords: list[str] = []
 
-    async def create(self, username, encrypted, roles, *, default_role=None, active_role=None):
+    async def credential_epoch(self, username):
+        return "current"
+
+    async def create(
+        self,
+        username,
+        encrypted,
+        roles,
+        *,
+        default_role=None,
+        active_role=None,
+        credential_epoch=None,
+    ):
+        assert credential_epoch == "current"
         self.created.append({"username": username, "roles": roles,
                              "default_role": default_role, "active_role": active_role})
         self.stored_passwords.append(encrypted)
@@ -93,7 +106,7 @@ def gateway(monkeypatch) -> Gateway:
 @pytest.fixture
 def sessions(monkeypatch) -> Sessions:
     store = Sessions()
-    for name in ("create", "delete", "set_active_role"):
+    for name in ("create", "delete", "set_active_role", "credential_epoch"):
         monkeypatch.setattr(service_module.session_store, name, getattr(store, name),
                             raising=False)
     def never_encrypted(_password):
@@ -288,10 +301,10 @@ ACTOR = SecurityContext("alice", "analyst", session_id="sess-1")
 async def test_a_password_change_goes_to_the_user_store(gateway, own_password) -> None:
     changes, _ = own_password
     result = await AuthService().change_password(
-        "alice", PASSWORD, "a new long password", "a new long password", actor=ACTOR
+        "alice", PASSWORD, "a new long password 2", "a new long password 2", actor=ACTOR
     )
     assert result["status"] == "PASSWORD_CHANGED"
-    assert changes == [("alice", PASSWORD, "a new long password")]
+    assert changes == [("alice", PASSWORD, "a new long password 2")]
 
 
 @pytest.mark.parametrize(
@@ -305,19 +318,19 @@ async def test_a_refused_password_change_maps_to_the_api_error(
     own_password[1]["failure"] = failure
     with pytest.raises(expected):
         await AuthService().change_password(
-            "alice", "wrong current", "a new long password", "a new long password", actor=ACTOR
+            "alice", "wrong current", "a new long password 2", "a new long password 2", actor=ACTOR
         )
 
 
 async def test_a_password_change_for_another_user_is_refused(gateway, own_password) -> None:
     with pytest.raises(InvalidCredentialsError):
         await AuthService().change_password(
-            "bob", PASSWORD, "a new long password", "a new long password", actor=ACTOR
+            "bob", PASSWORD, "a new long password 2", "a new long password 2", actor=ACTOR
         )
     assert own_password[0] == []
 
 
-async def test_the_starrocks_engine_never_asks_the_user_store(monkeypatch) -> None:
+async def test_the_starrocks_engine_never_asks_the_user_store(monkeypatch, sessions) -> None:
     class StarRocks:
         name = "starrocks"
         signs_in_by_identity = False
@@ -434,11 +447,11 @@ async def test_setup_checks_the_current_password_with_the_user_store(
     gateway, own_password, admin_setup
 ) -> None:
     result = await AuthService().setup(
-        "nova_admin", "sess-1", "a new long password", "a new long password",
+        "nova_admin", "sess-1", "a new long password 2", "a new long password 2",
         current_password=PASSWORD,
     )
     assert result["status"] == "SETUP_COMPLETE"
-    assert own_password[0] == [("nova_admin", PASSWORD, "a new long password")]
+    assert own_password[0] == [("nova_admin", PASSWORD, "a new long password 2")]
     assert admin_setup == ["nova_admin"]
 
 
@@ -447,7 +460,7 @@ async def test_setup_without_the_current_password_changes_nothing(
 ) -> None:
     with pytest.raises(InvalidCredentialsError):
         await AuthService().setup(
-            "nova_admin", "sess-1", "a new long password", "a new long password"
+            "nova_admin", "sess-1", "a new long password 2", "a new long password 2"
         )
     assert own_password[0] == [] and admin_setup == []
 

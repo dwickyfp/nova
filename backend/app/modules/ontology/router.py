@@ -23,6 +23,7 @@ from app.modules.ontology.evaluation.service import (
     ReviewBatch,
 )
 from app.modules.ontology.evidence.discovery import JoinRunRequest
+from app.modules.ontology.graph import ontology_graph
 from app.modules.ontology.learning import LearnRequest
 from app.modules.ontology.osi import OsiImport
 from app.modules.ontology.promotion import PromotionRequest, propose_from_derived
@@ -60,6 +61,32 @@ def _release(release: Release, user: dict) -> dict:
         summary.pop("issues", None)
         summary.pop("warnings", None)
     return summary
+
+
+@router.get("/graph")
+async def ontology_graph_read(user: CurrentUser):
+    """Frame 16: domains, concepts and relations for the canvas."""
+    return await ontology_graph.graph(user)
+
+
+@router.get("/concepts/{concept_id}/headline")
+async def concept_headline(concept_id: str, user: CurrentUser):
+    return await ontology_graph.headline(concept_id, user)
+
+
+@router.get("/concepts/{concept_id}/data")
+async def concept_data(concept_id: str, user: CurrentUser):
+    return await ontology_graph.data(concept_id, user)
+
+
+@router.get("/relations/{relation_id}/check")
+async def relation_check(relation_id: str, user: CurrentUser):
+    return await ontology_graph.check(relation_id, user)
+
+
+@router.get("/releases/draft")
+async def release_draft(user: CurrentUser):
+    return await ontology_graph.draft(user)
 
 
 @router.get("/domains")

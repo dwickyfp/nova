@@ -2,18 +2,27 @@
 
 import uuid
 from collections.abc import Mapping
+from contextvars import ContextVar
+from datetime import UTC, datetime
 from typing import Any
 
 import redis.asyncio as aioredis
 from redis.typing import EncodableT, FieldT
 
 from app.core.config import settings
+from app.core.exceptions import SessionExpiredError
+
+console_device: ContextVar[str] = ContextVar("console_device", default="Console session")
 
 SESSION_PREFIX = "nova:session:"
 #: Worksheet session state (settings and user variables) per sign-in session:
 #: one hash per session, one field per worksheet file. Values are encrypted by
 #: their owner (``app.modules.query.worksheet_session``).
 WORKSHEET_SESSION_PREFIX = "nova:worksheet_session:"
+#: Files uploaded to the Astro panel and not sent yet (A7): one hash per sign-in
+#: session, one field per upload, kept for an hour. Values are encrypted by
+#: their owner (``app.modules.assistant.uploads``) and taken once on send.
+ASSISTANT_UPLOAD_PREFIX = "lakespace:assistant_upload:"
 
 # Session existence, membership, revision and TTL change in one Redis operation.
 # A concurrent logout must never leave a new partial session behind.
@@ -62,6 +71,30 @@ class SessionStore:
             await self._redis.aclose()
             self._redis = None
 
+    async def credential_epoch(self, username: str) -> str:
+        if self._redis is None:
+            raise RuntimeError("Session store is unavailable")
+        value = await self._redis.get(f"lakespace:session_epoch:{username}")
+        return value.decode() if isinstance(value, bytes) else value or "0"
+
+    async def begin_password_reset(self, username: str) -> str:
+        if self._redis is None:
+            raise RuntimeError("Session store is unavailable")
+        token = uuid.uuid4().hex
+        await self._redis.set(f"lakespace:session_epoch:{username}", f"pending:{token}")
+        return token
+
+    async def finish_password_reset(self, username: str, token: str) -> None:
+        if self._redis is None:
+            raise RuntimeError("Session store is unavailable")
+        result = await self._redis.eval(
+            "if redis.call('GET',KEYS[1]) ~= ARGV[1] then return 0 end "
+            "redis.call('SET',KEYS[1],ARGV[2]); return 1",
+            1, f"lakespace:session_epoch:{username}", f"pending:{token}", token,
+        )
+        if not result:
+            raise RuntimeError("A newer password reset has started")
+
     async def create(
         self,
         username: str,
@@ -70,11 +103,17 @@ class SessionStore:
         *,
         default_role: str | None = None,
         active_role: str | None = None,
+        credential_epoch: str | None = None,
     ) -> str:
         """Create a new session. Returns session_id (UUID)."""
         if not self._redis:
             raise RuntimeError("SessionStore not initialized. Call init() first.")
 
+        if credential_epoch is not None and (
+            credential_epoch.startswith("pending:")
+            or credential_epoch != await self.credential_epoch(username)
+        ):
+            raise SessionExpiredError()
         session_id = str(uuid.uuid4())
         if not default_role or default_role not in roles:
             raise ValueError("A valid explicit default role is required")
@@ -88,6 +127,10 @@ class SessionStore:
             "default_role": default_role or "",
             "active_role": active_role or "",
             "security_context_version": "1",
+            "credential_epoch": credential_epoch or "0",
+            "device_label": console_device.get(),
+            # Shown as "signed in 2 h ago" on the phone Menu (frame P12).
+            "signed_in_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
         key = f"{SESSION_PREFIX}{session_id}"
         await self._redis.hset(key, mapping=data)
@@ -108,6 +151,10 @@ class SessionStore:
             else value
             for key, value in raw.items()
         }
+        if not data.get("username") or (
+            data.get("credential_epoch", "0") != await self.credential_epoch(data["username"])
+        ):
+            return None
         roles_value = data.get("assigned_roles") or data.get("roles", "")
         data["roles"] = roles_value.split(",") if roles_value else []
         data["assigned_roles"] = list(data["roles"])
@@ -139,8 +186,78 @@ class SessionStore:
         """Delete a session (logout) and the worksheet state it owns."""
         if self._redis:
             await self._redis.delete(
-                f"{SESSION_PREFIX}{session_id}", f"{WORKSHEET_SESSION_PREFIX}{session_id}"
+                f"{SESSION_PREFIX}{session_id}",
+                f"{WORKSHEET_SESSION_PREFIX}{session_id}",
+                f"{ASSISTANT_UPLOAD_PREFIX}{session_id}",
             )
+
+    async def owned_by(self, sid: str, username: str) -> bool:
+        if self._redis is None:
+            raise RuntimeError("Session store is unavailable")
+        owner, revision = await self._redis.hmget(
+            SESSION_PREFIX + sid, ["username", "credential_epoch"]
+        )
+        return owner == username and (revision or "0") == await self.credential_epoch(username)
+
+    async def console_work_revoked(self, sid: str) -> bool:
+        if self._redis is None:
+            raise RuntimeError("Session store is unavailable")
+        return bool(await self._redis.exists("lakespace:console_revoked:" + sid))
+
+    async def console_sessions(self, username: str) -> list[tuple[str, dict[str, str]]]:
+        if self._redis is None:
+            raise RuntimeError("Session store is unavailable")
+        epoch = await self.credential_epoch(username)
+        sessions = []
+        async for key in self._redis.scan_iter(match=f"{SESSION_PREFIX}*", count=128):
+            owner, role, at, label, revision = await self._redis.hmget(
+                key, ["username", "active_role", "signed_in_at", "device_label", "credential_epoch"]
+            )
+            if owner == username and (revision or "0") == epoch:
+                sessions.append((str(key)[len(SESSION_PREFIX):], {
+                    "active_role": str(role or ""), "signed_in_at": str(at or ""),
+                    "device": str(label or "Console session"),
+                }))
+        return sorted(sessions, key=lambda item: item[1]["signed_in_at"], reverse=True)
+
+    async def revoke_other(self, username: str, caller_sid: str, target_sid: str) -> int:
+        if self._redis is None:
+            raise RuntimeError("Session store is unavailable")
+        return int(await self._redis.eval(
+            "if KEYS[1]==KEYS[2] or redis.call('HGET',KEYS[1],'username')~=ARGV[1] "
+            "or redis.call('HGET',KEYS[2],'username')~=ARGV[1] then return 0 end "
+            "redis.call('SET',KEYS[5],'1','EX',ARGV[2]); "
+            "redis.call('DEL',KEYS[2],KEYS[3],KEYS[4]); return 1", 5,
+            SESSION_PREFIX + caller_sid, SESSION_PREFIX + target_sid,
+            WORKSHEET_SESSION_PREFIX + target_sid, ASSISTANT_UPLOAD_PREFIX + target_sid,
+            "lakespace:console_revoked:" + target_sid,
+            username,
+            max(60, settings.SESSION_TTL_SECONDS),
+        ))
+
+    async def put_assistant_upload(
+        self, session_id: str, upload_id: str, value: str, ttl_seconds: int
+    ) -> bool:
+        """Keep one staged upload until it is sent or ``ttl_seconds`` pass."""
+        if not self._redis:
+            return False
+        key = f"{ASSISTANT_UPLOAD_PREFIX}{session_id}"
+        async with self._redis.pipeline(transaction=True) as pipe:
+            pipe.hset(key, upload_id, value)
+            pipe.expire(key, ttl_seconds)
+            await pipe.execute()
+        return True
+
+    async def take_assistant_upload(self, session_id: str, upload_id: str) -> str | None:
+        """Read and remove one staged upload, so a file is sent once."""
+        if not self._redis:
+            return None
+        key = f"{ASSISTANT_UPLOAD_PREFIX}{session_id}"
+        async with self._redis.pipeline(transaction=True) as pipe:
+            pipe.hget(key, upload_id)
+            pipe.hdel(key, upload_id)
+            value, _ = await pipe.execute()
+        return value.decode() if isinstance(value, bytes) else value
 
     async def get_worksheet_state(self, session_id: str, file_id: str) -> str | None:
         """The stored (encrypted) session state of one worksheet, or ``None``."""

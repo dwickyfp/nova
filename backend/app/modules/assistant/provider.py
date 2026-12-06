@@ -144,6 +144,12 @@ def _one_system_message(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"role": "system", "content": "\n\n".join(text for text in texts if text)}, *rest]
 
 
+AGENT_PROVIDER_REFUSAL = (
+    "This agent's AI provider is turned off for agents. "
+    "An administrator can allow it under AI Providers."
+)
+
+
 class AssistantProviderError(NovaException):
     """The provider could not be reached or refused the request.
 
@@ -153,6 +159,14 @@ class AssistantProviderError(NovaException):
 
     def __init__(self, message: str) -> None:
         super().__init__(message, status_code=502)
+
+
+class AgentProviderRefused(AssistantProviderError):
+    """An administrator turned the provider off for user agents."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.status_code = 403
 
 
 @dataclass(frozen=True)
@@ -225,7 +239,8 @@ class AssistantProviderClient:
         return f"{endpoint}/v1/chat/completions"
 
     async def resolve(
-        self, *, provider_id: str | None = None, model: str | None = None
+        self, *, provider_id: str | None = None, model: str | None = None,
+        for_agent: bool = False,
     ) -> ProviderConfig:
         """Pick the active provider/model pair.
 
@@ -239,6 +254,10 @@ class AssistantProviderClient:
         chosen provider. An unknown name is rejected here rather than sent
         upstream, so a stale selection fails with a clear message instead of a
         provider-side error.
+
+        ``for_agent`` marks a user agent's turn. A provider whose
+        "Agents can use this provider" switch is off is refused for it, even
+        when it serves the default model. Astro keeps using the default.
         """
         if provider_id is None and model is None:
             from app.modules.ai_ml.default_model import read_default_model, registered_model
@@ -256,10 +275,14 @@ class AssistantProviderClient:
                     ) from exc
                 provider_id, model = selected["provider_id"], selected["name"]
         providers = await ai_service.list_providers()
+        refused_for_agents = False
         for provider in providers:
             if not provider.get("is_active", True) or not provider.get("has_api_key"):
                 continue
             if provider_id and provider["id"] != provider_id:
+                continue
+            if for_agent and provider.get("agents_enabled") is False:
+                refused_for_agents = True
                 continue
             api_key = await ai_service.get_provider_api_key(provider["id"])
             if not api_key:
@@ -291,6 +314,8 @@ class AssistantProviderClient:
                 api_key=api_key,
                 capabilities=capabilities,
             )
+        if refused_for_agents:
+            raise AgentProviderRefused(AGENT_PROVIDER_REFUSAL)
         if provider_id:
             raise AssistantProviderError(
                 "The selected AI provider is not available. "

@@ -13,7 +13,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.studio_capabilities import StudioRuntimeCapabilities
-from app.modules.assistant.schemas import utc_datetime
+from app.modules.assistant.schemas import AttachmentView, utc_datetime
 
 StudioTheme = Literal["light", "dark", "system"]
 #: What one connector tool may do in the caller's chats. Studio runs connector
@@ -131,6 +131,17 @@ class SessionView(BaseModel):
     message_count: int = 0
     total_tokens: int = 0
     first_input: str = ""
+    #: The active role of the conversation's first question.
+    active_role: str | None = None
+    #: Questions asked (user turns).
+    turns: int = 0
+    tool_calls: int = 0
+    #: Summed answer time; None while the conversation is still running.
+    duration_ms: int | None = None
+    attachments: int = 0
+    status: Literal["running", "guard_refused", "step_failed", "completed"] = "completed"
+    #: The model of the conversation's last answer.
+    model_name: str | None = None
 
     @field_validator("created_at", "updated_at")
     @classmethod
@@ -140,6 +151,12 @@ class SessionView(BaseModel):
 
 class SessionListResponse(BaseModel):
     sessions: list[SessionView]
+
+
+class TraceAttachmentView(AttachmentView):
+    width_pixels: int | None = Field(default=None, gt=0)
+    height_pixels: int | None = Field(default=None, gt=0)
+    table_rows: int | None = Field(default=None, ge=0)
 
 
 class TurnView(BaseModel):
@@ -156,6 +173,10 @@ class TurnView(BaseModel):
     steps: list[dict] = Field(default_factory=list)
     #: The system prompt sent to the model for this turn.
     instructions: str | None = None
+    #: The role the question was asked under.
+    active_role: str | None = None
+    #: Files sent with a question: name, size and type, never their content.
+    attachments: list[TraceAttachmentView] = Field(default_factory=list)
 
     @field_validator("created_at")
     @classmethod
@@ -172,6 +193,8 @@ class ThreadTraceResponse(BaseModel):
     updated_at: datetime
     total_tokens: int = 0
     turns: list[TurnView] = Field(default_factory=list)
+    #: Another person's conversation, opened by a security administrator.
+    read_only: bool = False
 
     @field_validator("created_at", "updated_at")
     @classmethod

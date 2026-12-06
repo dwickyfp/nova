@@ -282,6 +282,7 @@ class PipeControl:
         self, name: tuple[str, ...], caller: PipeCaller, *, database: str | None,
         action: str, properties: tuple[tuple[str, str], ...] = (),
         file_name: str | None = None,
+        expected_batch: tuple[UUID, str] | None = None,
     ) -> tuple[dict[str, Any], str]:
         from app.modules.task_orchestration.metadata_repository import TaskMetadataRepository
         from app.modules.task_orchestration.repository import TaskOrchestrationRepository
@@ -294,6 +295,18 @@ class PipeControl:
             pipe_db, pipe_name, row = await self._find(connection, actor, name, database)
             if row is None:
                 raise PipeError(f"Pipe {pipe_db}.{pipe_name} does not exist")
+            if expected_batch is not None:
+                pipe_id, label = expected_batch
+                if action != "retry_file" or file_name is None or str(row["id"]) != str(pipe_id):
+                    raise PipeError("The failed pipe batch changed")
+                self._require_owner(row, caller, "retry files of")
+                cursor = await connection.execute(
+                    "SELECT 1 FROM nova_meta.pipe_files WHERE pipe_id=%s AND batch_label=%s "
+                    "AND file_name=%s AND load_state='ERROR' FOR UPDATE",
+                    (pipe_id, label, file_name),
+                )
+                if await cursor.fetchone() is None:
+                    raise PipeError("This file is no longer waiting for a retry")
             if action == "suspend":
                 if not caller.is_admin:
                     self._require_owner(row, caller, "suspend")

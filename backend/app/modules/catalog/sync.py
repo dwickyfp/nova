@@ -436,7 +436,7 @@ async def sync_catalog(
 
 async def _apply(
     repo: CatalogMetadataRepository, catalog: str, harvest: Harvest, generation: int
-) -> dict[str, int]:
+) -> dict[str, Any]:
     existing = {row["id"]: row for row in await repo.list_objects(catalog, include_dropped=True)}
     seen: dict[str, dict] = {}
 
@@ -447,6 +447,8 @@ async def _apply(
             "object_type": "database",
         }
     changed_columns = 0
+    added = 0
+    changes: list[dict[str, Any]] = []
     first_seen_columns: list[dict] = []
     for relation in harvest.relations:
         key = row_id(catalog, relation.database, relation.name, "relation")
@@ -462,6 +464,9 @@ async def _apply(
             "data_size": relation.data_size,
             "fingerprint": fingerprint,
         }
+        if previous is None or previous.get("dropped_at") is not None:
+            added += 1
+            changes.append(_change("added", relation.database, relation.name))
         if previous is None:
             # Nothing stored for it yet: batch its columns with the others.
             first_seen_columns.extend(
@@ -473,6 +478,9 @@ async def _apply(
             previous.get("fingerprint") != fingerprint
             or previous.get("dropped_at") is not None
         ):
+            if previous.get("dropped_at") is None:
+                before = await repo.list_columns(catalog, relation.database, relation.name)
+                changes.append(_column_change(relation, before))
             await repo.replace_columns(catalog, relation.database, relation.name,
                                        relation.columns, generation=generation)
             changed_columns += 1
@@ -490,6 +498,7 @@ async def _apply(
     for key in gone:
         row = existing[key]
         if row.get("object_type") != "database":
+            changes.append(_change("dropped", row["database_name"], row["object_name"]))
             await repo.replace_columns(catalog, row["database_name"], row["object_name"], [],
                                        generation=generation)
 
@@ -497,8 +506,29 @@ async def _apply(
         "databases": len(harvest.databases),
         "relations": len(harvest.relations),
         "columns_rewritten": changed_columns,
+        # Relations new to the store this run (or back after a drop): 04i's "Changes".
+        "added": added,
         "dropped": len(gone),
+        # What changed, for 04i's sync list; bounded so the run stays small.
+        "changes": changes[:MAX_RECORDED_CHANGES],
+        "changes_total": len(changes),
     }
+
+
+#: The most object changes one sync run records.
+MAX_RECORDED_CHANGES = 20
+
+
+def _change(kind: str, database: str, name: str, **extra: int) -> dict[str, Any]:
+    return {"change": kind, "database": database[:256], "object": name[:256], **extra}
+
+
+def _column_change(relation: Relation, before: list[dict]) -> dict[str, Any]:
+    """``changed`` with the columns added and removed since the stored ones."""
+    old = {str(row.get("column_name")) for row in before}
+    new = {str(column.get("column_name")) for column in relation.columns}
+    return _change("changed", relation.database, relation.name,
+                   columns_added=len(new - old), columns_removed=len(old - new))
 
 
 def _type_changed(stored: dict, engine_type: str) -> bool:

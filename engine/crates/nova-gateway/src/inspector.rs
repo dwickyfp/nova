@@ -66,10 +66,16 @@ impl QueryInspector for Inspector {
         self.coordinator.resolve_merge(row, tables).await
     }
 
-    async fn cancel(&self, query_id: &str, whose: Whose<'_>, actor: &str) -> Result<bool> {
+    async fn cancel(
+        &self,
+        query_id: &str,
+        whose: Whose<'_>,
+        actor: &str,
+        active_role: Option<&str>,
+    ) -> Result<bool> {
         Ok(self
             .sessions
             .upgrade()
-            .is_some_and(|s| s.cancel_query(query_id, user(whose), actor)))
+            .is_some_and(|s| s.cancel_query(query_id, user(whose), actor, active_role)))
     }
 }

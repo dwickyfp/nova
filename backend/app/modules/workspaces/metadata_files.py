@@ -16,6 +16,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
+from app.modules.intelligence.metric_references import INDEX_FILE_REFERENCES, reference_rows
 from app.modules.workspaces.metadata_sharing import WorkspaceMetadataScope
 
 _LIVE = "is_deleted IS NOT TRUE"
@@ -246,6 +247,24 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
             )
             keys += [item["object_key"] for item in items if item["object_key"]]
             return sorted(set(keys))
+
+    async def replace_semantic_references(
+        self, entry_id: str, references: list[tuple[str, str | None, str]],
+    ) -> None:
+        """Index the metrics a SQL file names for a semantic view (0083, frame 15f).
+
+        ``references`` holds (view name, database or None, metric name). Only a
+        metric the named view defines in its live, else latest, version is kept,
+        so text that only looks like a reference indexes nothing.
+        """
+        await self._transaction()
+        await self.connection.execute(
+            "DELETE FROM nova_meta.semantic_metric_references "
+            "WHERE place_kind='sql_file' AND place_id=%s", (entry_id,),
+        )
+        if not references:
+            return
+        await self.connection.execute(INDEX_FILE_REFERENCES, (entry_id, reference_rows(references)))
 
     async def mark_astro_edit(self) -> None:
         """The versions this transaction records come from an accepted Astro suggestion."""

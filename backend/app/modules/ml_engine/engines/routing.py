@@ -18,6 +18,7 @@ import pyarrow as pa
 
 from app.core.config import settings
 from app.modules.ml_engine.engines.base import TrainingOutput
+from app.modules.ml_engine.execution import progress
 from app.modules.ml_engine.spec import (
     DataBudgetExceeded,
     InsufficientTrainingRows,
@@ -93,6 +94,7 @@ def optimize_routes(table: pa.Table, spec: MLExecutionSpec) -> TrainingOutput:
     results = []
     sources: list[str] = []
     totals = {"optimized_km": 0.0, "original_order_km": 0.0}
+    progress.begin("fit")
     for name, stops in frame.groupby("_group", sort=True):
         if len(stops) > MAX_STOPS_PER_ROUTE:
             raise DataBudgetExceeded(
@@ -162,6 +164,7 @@ def optimize_routes(table: pa.Table, spec: MLExecutionSpec) -> TrainingOutput:
         "original_order_km": round(totals["original_order_km"], 2),
         "warnings": warnings,
     }
+    progress.begin("evaluate")
     return TrainingOutput(
         bundle={"task": "route_optimization"},
         engine="nova_routing",

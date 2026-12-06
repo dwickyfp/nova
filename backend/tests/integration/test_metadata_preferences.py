@@ -536,3 +536,20 @@ async def test_password_policy_upgrade_preserves_existing_preference_rows(enviro
         "SELECT * FROM nova_meta.config_user_preferences WHERE user_name='alice'"
     )
     assert await after.fetchone() == original
+
+
+async def test_display_name_admin_on_web_only_and_other_profile_fields_stay_private(preferences):
+    name = {"studio.preferred_name": PreferenceChange(0, "Nina Okafor")}
+    admin = actor("jon", "user_admin")
+    async with preferences() as (repo, _):
+        await repo.change(admin, "nina", name)
+        await repo.change(actor("nina"), "nina", {"account.profile": PreferenceChange(0, "{}")})
+        visible = await repo.read(admin, "nina", ["studio.preferred_name", "account.profile"])
+        assert set(visible) == {"studio.preferred_name"}
+        assert visible["studio.preferred_name"].value == "Nina Okafor"
+        assert not await repo.read(actor("other"), "nina", list(name))
+    async with preferences("query") as (repo, _):
+        assert not await repo.read(admin, "nina", list(name))
+        with pytest.raises(MetadataPermissionDenied):
+            change = {"studio.preferred_name": PreferenceChange(0, "X")}
+            await repo.change(admin, "different", change)

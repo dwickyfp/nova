@@ -158,8 +158,11 @@ def test_legacy_operation_receipt_digests_replay_unchanged():
     for payload, expected in zip(load(FIXTURES / "legacy-operations.json"), LEGACY_DIGESTS,
                                  strict=True):
         operation = Operation.model_validate(payload)
+        assert operation.origin == "person"
+        # As in ``VizDocumentRepository.apply``: a person's operation is hashed without
+        # ``origin``, so receipts written before the field existed still match.
         intent = {"command": "apply", "resource_id": "00000000-0000-4000-8000-000000000030",
-                  "operation": operation.model_dump(mode="json")}
+                  "operation": operation.model_dump(mode="json", exclude={"origin"})}
         assert hashlib.sha256(canonical(intent)).hexdigest() == expected
 
 

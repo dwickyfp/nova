@@ -9,6 +9,7 @@ engine-call time; no response model has a field that can hold a credential.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -154,8 +155,22 @@ class CatalogListResponse(BaseModel):
     count: int
 
 
+class SyncChange(BaseModel):
+    """One object a sync found added, changed or dropped (LakeSpace frame 04i)."""
+
+    change: str  # added | changed | dropped
+    database: str
+    object: str
+    columns_added: int | None = None
+    columns_removed: int | None = None
+
+
 class SyncRun(BaseModel):
-    """One metadata sync of one catalog. ``error`` is already redacted."""
+    """One metadata sync of one catalog. ``error`` is already redacted.
+
+    ``changes`` lists only objects the caller's session lists (see
+    ``CatalogService.sync_runs``); ``counts`` keeps the whole run's totals.
+    """
 
     id: str
     catalog_name: str
@@ -164,7 +179,15 @@ class SyncRun(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     counts: dict[str, int] = Field(default_factory=dict)
+    changes: list[SyncChange] = Field(default_factory=list)
     error: str | None = None
+
+    @field_validator("counts", mode="before")
+    @classmethod
+    def _numbers_only(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: item for key, item in value.items() if isinstance(item, int)}
+        return value
 
 
 class SyncRunListResponse(BaseModel):

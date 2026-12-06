@@ -7,14 +7,18 @@ Endpoints under /api/v1/ai:
   DELETE /aliases/{id}              → delete alias
   POST   /aliases/register-udfs     → re-register all UDFs in StarRocks
   GET    /aliases/udf-status        → check which UDFs are registered
+  GET    /aliases/usage             → calls per AI function over recent days
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import UTC, datetime, timedelta
 
-from app.common.metadata_actors import session_actor
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from app.common.metadata_actors import metadata_scope, session_actor
 from app.core.deps import get_current_user
 from app.core.exceptions import NovaException
 from app.core.role_gates import require_active_role
+from app.modules.llm_functions.metadata_repository import LLMUsageMetadataRepository
 from app.modules.llm_functions.schemas import (
     VALID_FUNCTION_TYPES,
     AliasCreate,
@@ -131,6 +135,21 @@ async def register_udfs(
         failed=result["failed"],
         details=details,
     )
+
+
+@router.get("/aliases/usage")
+async def get_function_usage(
+    days: int = Query(7, ge=1, le=90),
+    user: dict = require_admin,
+) -> dict:
+    """Calls each ``AI_*`` function received in the last ``days`` days, per the gateway."""
+    end = datetime.now(UTC)
+    actor = session_actor(user)
+    async with metadata_scope(actor, read_only=True) as connection:
+        calls = await LLMUsageMetadataRepository(connection, actor).function_calls(
+            end - timedelta(days=days), end
+        )
+    return {"days": days, "calls": calls}
 
 
 @router.get("/aliases/udf-status", response_model=UDFStatusResponse)

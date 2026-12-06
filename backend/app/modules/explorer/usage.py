@@ -147,6 +147,7 @@ async def _events(user: dict, database: str, words: tuple[str, ...], since: date
                 "database_name",
                 "status",
                 "duration_ms",
+                "engine_query_ids",
             ),
             limit=MAX_EVENTS,
         )

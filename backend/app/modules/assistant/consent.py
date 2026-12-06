@@ -68,6 +68,9 @@ class _PendingConsent:
     run_id: str | None = None
     #: The human-input request this entry waits on (``kind`` and its spec).
     request: dict[str, Any] | None = None
+    #: What "Allow for this chat" would grant for this call (P9); empty when
+    #: the call can't be scoped, so only "Allow once" applies.
+    chat_scopes: frozenset[str] = frozenset()
 
 
 class ConsentConflictError(RuntimeError):
@@ -115,6 +118,7 @@ class ConsentBroker:
         upload_required: bool = False,
         run_id: str | None = None,
         request: dict[str, Any] | None = None,
+        chat_scopes: frozenset[str] = frozenset(),
     ) -> asyncio.Future[Decision]:
         """Register a pending decision and return the future to await.
 
@@ -142,6 +146,7 @@ class ConsentBroker:
                 upload_required=upload_required,
                 run_id=run_id,
                 request=request,
+                chat_scopes=chat_scopes,
             )
         future.add_done_callback(lambda completed: self._forget_completed(tool_call_id, completed))
         return future
@@ -190,6 +195,12 @@ class ConsentBroker:
         with self._lock:
             pending = self._pending.get(tool_call_id)
         return pending.classification if pending is not None else None
+
+    def chat_scopes_of(self, tool_call_id: str) -> frozenset[str]:
+        """What "Allow for this chat" grants for a still-pending call."""
+        with self._lock:
+            pending = self._pending.get(tool_call_id)
+        return pending.chat_scopes if pending is not None else frozenset()
 
     def secure_fields_of(self, tool_call_id: str) -> tuple[str, ...] | None:
         with self._lock:

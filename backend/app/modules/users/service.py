@@ -11,8 +11,13 @@ import asyncmy.cursors
 from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.common.sql_guard import normalize_role_name
-from app.core.metadata_scope import scoped_transaction
+from app.common.user_flags import set_must_change_password
+from app.core.metadata_scope import independent_transaction, scoped_transaction
+from app.core.redis import session_store
 from app.modules.access_control.role_activation import parse_assigned_roles
+from app.modules.access_control.security_context import SecurityContext
+from app.modules.auth.passwords import validate_new_password
+from app.modules.auth.user_store import NovaUserRepository
 from app.sql_frontend.engine import current_engine
 
 logger = logging.getLogger(__name__)
@@ -208,17 +213,56 @@ class UserService:
             for entry in users
         )
 
-    async def reset_password(self, username: str, host: str = "%") -> str:
+    async def reset_password(
+        self, username: str, *, host: str, actor: SecurityContext, password: str | None = None,
+        require_change: bool | None = None,
+    ) -> str | None:
         self._protect_user(username)
-        alphabet = string.ascii_letters + string.digits
-        generated_password = "".join(secrets.choice(alphabet) for _ in range(12))
-        identity = self._user_identity(username, host)
-        safe_password = self._escape(generated_password)
-        await _admin().change(
-            f"ALTER USER {identity} IDENTIFIED BY '{safe_password}'",
-            action="reset_password", object_type="user", object_name=identity,
-        )
-        return generated_password
+        generated = password is None
+        if password is None:
+            password = "".join(
+                secrets.choice(string.ascii_letters + string.digits) for _ in range(15)
+            )
+            password += secrets.choice(string.digits)
+        validate_new_password(password)
+        native = current_engine().name == "nova"
+        if native and host != "%":
+            raise ValueError("The account does not exist on this host")
+        async with independent_transaction(actor) as scope:
+            # Serialize changes to the same login, including separate StarRocks host identities.
+            await scope.connection.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                ("password-reset:" + username,),
+            )
+            repo = NovaUserRepository(scope.connection, actor)
+            row = (
+                await repo.user(username) if native else await self.get_user_detail(username, host)
+            )
+            if not row:
+                raise ValueError("User not found")
+            if row.get("is_protected") or any(r.upper() == "ACCOUNTADMIN" for r in row["roles"]):
+                raise PermissionError("Protected user")
+            token = await session_store.begin_password_reset(username)
+            if native:
+                await repo.set_password(
+                    username,
+                    password,
+                    expected_revision=row["revision"],
+                    must_change_password=require_change
+                    if require_change is not None
+                    else row["must_change_password"],
+                )
+            else:
+                if require_change is not None:
+                    await set_must_change_password(username, required=require_change, actor=actor)
+                identity = self._user_identity(username, host)
+                await _admin().change(
+                    f"ALTER USER {identity} IDENTIFIED BY %s", params=[password],
+                    action="reset_password", object_type="user", object_name=identity,
+                )
+        # Until both stores confirm, new and existing sessions stay invalid.
+        await session_store.finish_password_reset(username, token)
+        return password if generated else None
 
     async def get_user_grants(self, username: str, host: str = "%") -> list[str]:
         """Return the user's role-marker assignments as GRANT statements.
@@ -266,6 +310,7 @@ class UserService:
 
         return {
             **user_entry,
+            "unique_login": sum(row["username"] == username for row in users) == 1,
             "grants": grants,
         }
 
@@ -353,6 +398,7 @@ class UserService:
         session_properties = session_properties or {}
 
         identity = self._user_identity(username, host)
+        validate_new_password(password)
         safe_pass = self._escape(password)
         await _admin().change(
             f"CREATE USER {identity} IDENTIFIED BY '{safe_pass}'",
@@ -391,6 +437,7 @@ class UserService:
         identity = self._user_identity(username, host)
 
         if password is not None:
+            validate_new_password(password)
             safe_pass = self._escape(password)
             await _admin().change(
                 f"ALTER USER {identity} IDENTIFIED BY '{safe_pass}'",

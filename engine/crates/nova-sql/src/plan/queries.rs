@@ -17,6 +17,7 @@ use crate::error::{ErrorCode, NovaError, Result};
 
 /// The role that sees and stops every statement (folded name).
 pub const ACCOUNTADMIN: &str = "accountadmin";
+pub const OPS_ADMIN: &str = "ops_admin";
 
 /// The columns of `SHOW QUERIES` and `DESCRIBE QUERY`.
 pub const COLUMNS: [&str; 14] = [
@@ -108,7 +109,13 @@ pub trait QueryInspector: Debug + Send + Sync {
 
     /// Stops the running statement `query_id` of `whose`, for `actor`;
     /// false if no such statement is running here.
-    async fn cancel(&self, query_id: &str, whose: Whose<'_>, actor: &str) -> Result<bool>;
+    async fn cancel(
+        &self,
+        query_id: &str,
+        whose: Whose<'_>,
+        actor: &str,
+        active_role: Option<&str>,
+    ) -> Result<bool>;
 }
 
 /// A query ID as the gateway writes it (a UUID, lowercase with hyphens),

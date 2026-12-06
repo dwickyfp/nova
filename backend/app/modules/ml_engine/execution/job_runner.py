@@ -12,6 +12,7 @@ from multiprocessing.process import BaseProcess
 from typing import Any
 
 from app.core.config import settings
+from app.modules.ml_engine.execution import progress
 from app.modules.ml_engine.spec import MLExecutionTimeout
 
 logger = logging.getLogger(__name__)
@@ -45,7 +46,7 @@ class MLJobRunner:
             phase = self._context.Value("i", 0)
             process = self._context.Process(
                 target=_worker_entry,
-                args=(results, func, args, kwargs, phase),
+                args=(results, func, args, kwargs, phase, progress.current.get()),
                 daemon=True,
             )
             process.start()
@@ -98,9 +99,10 @@ class MLJobRunner:
             _terminate(process)
 
 
-def _worker_entry(results, func, args, kwargs, phase) -> None:
+def _worker_entry(results, func, args, kwargs, phase, training_progress=None) -> None:
     from app.modules.ml_engine.execution import deadline
 
+    progress.current.set(training_progress)
     deadline.phase_state = phase
     try:
         results.put(("ok", func(*args, **kwargs)))

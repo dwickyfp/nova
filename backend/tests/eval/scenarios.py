@@ -1409,8 +1409,16 @@ def _two_calls_ran(result) -> bool | str:
 
 
 def _two_calls_announced(result) -> bool | str:
-    count = result.events.count("tool_call")
-    return True if count == 2 else f"expected 2 tool_call frames, got {count}"
+    calls = [
+        _frame_payload(frame) for frame in result.frames if frame.startswith("event: tool_call\n")
+    ]
+    states = [(call.get("status"), call.get("sql_preview")) for call in calls]
+    if states != [("queued", ""), ("running", "SELECT 1"), ("running", "SELECT 2")]:
+        return f"expected one queued announcement and both calls in execution order, got {states}"
+    queued, first, second = (call.get("tool_call_id") for call in calls)
+    return bool(first and second and first != second and queued == second) or (
+        "the queued call must keep its identity when it starts"
+    )
 
 
 def all_scenarios() -> list[Scenario]:

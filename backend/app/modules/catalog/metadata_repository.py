@@ -156,7 +156,11 @@ def _run(row: dict[str, Any] | None) -> dict[str, Any] | None:
     if row is None:
         return None
     row = dict(row)
-    row["counts"] = _json_object(row.pop("counts_json", None))
+    counts = _json_object(row.pop("counts_json", None))
+    # A run's object changes (04i's sync list) are kept beside its counts.
+    changes = counts.pop("changes", None)
+    row["changes"] = changes if isinstance(changes, list) else []
+    row["counts"] = counts
     return row
 
 

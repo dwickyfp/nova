@@ -336,6 +336,7 @@ class ExplorerRepository:
                     "definer": None,
                     "created": None,
                     "return_type": row[1],
+                    "properties": row[4] if len(row) > 4 else None,
                 }
                 for row in result["rows"]
             ]
@@ -359,7 +360,10 @@ class ExplorerRepository:
         from app.modules.task_orchestration.repository import TaskOrchestrationRepository
 
         tasks = await TaskOrchestrationRepository(current_actor()).list_tasks()
-        columns = ("name", "schedule_kind", "schedule_expr", "timezone", "overlap_policy")
+        columns = (
+            "name", "schedule_kind", "schedule_expr", "timezone", "overlap_policy",
+            "lifecycle_state",
+        )
         return [
             {column: task.get(column) for column in columns}
             for task in tasks if task["database_name"] == database
@@ -544,6 +548,7 @@ class ExplorerRepository:
             "loaded_rows": _int(statistic.get("loadedRows")),
             "error_rows": _int(statistic.get("errorRows")),
             "received_bytes": _int(statistic.get("receivedBytes")),
+            "rows_per_second": _int(statistic.get("loadRowsRate")),
             "partitions": partitions,
             "error_urls": [url.strip() for url in urls if url.strip()],
             "reason_of_state_changed": job.get("ReasonOfStateChanged") or None,

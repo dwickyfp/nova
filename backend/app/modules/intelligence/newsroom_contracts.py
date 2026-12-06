@@ -44,6 +44,11 @@ class NewsConfig(Contract):
     max_stories: int = Field(default=12, ge=1, le=24)
     cadence_minutes: int = Field(default=60, ge=15, le=1440)
     narrative: Literal["template", "model"] = "model"
+    #: The paper's name on the masthead; readers see "News" when unset.
+    paper_name: str | None = Field(default=None, min_length=1, max_length=80)
+    #: A dimension whose daily value marks business events, such as a courier;
+    #: the day a story's slice moves to a new value is drawn on its chart.
+    event_dimension: str | None = Field(default=None, min_length=1, max_length=128)
 
     @model_validator(mode="after")
     def bounded(self):
@@ -51,6 +56,8 @@ class NewsConfig(Contract):
             raise ValueError("Each News metric can be listed once")
         if len(set(self.slice_dimensions)) != len(self.slice_dimensions):
             raise ValueError("Each News dimension can be listed once")
+        if self.event_dimension in self.slice_dimensions:
+            raise ValueError("Mark events with a dimension the paper does not break down by")
         try:
             ZoneInfo(self.timezone)
         except (KeyError, ValueError) as exc:
@@ -79,6 +86,8 @@ class ProofGroup(Contract):
     key: str = Field(min_length=1, max_length=64)
     metric: str = Field(min_length=1, max_length=128)
     dimension: str | None = Field(default=None, max_length=128)
+    #: Set on a business-event query: the dimension whose daily value marks events.
+    event: str | None = Field(default=None, max_length=128)
     plan: dict[str, Any]
 
 
@@ -123,7 +132,7 @@ class Edition(Record):
     semantic: SemanticRef
     edition_date: date
     window: Window
-    groups: list[ProofGroup] = Field(default_factory=list, max_length=12)
+    groups: list[ProofGroup] = Field(default_factory=list, max_length=16)
     nonce: str = Field(min_length=32, max_length=64)
     pressed_at: datetime
     config_digest: str = Field(min_length=64, max_length=64)
@@ -157,6 +166,15 @@ class Driver(Contract):
     #: The value on the edition weekday over the baseline weeks and the edition
     #: day, oldest first; proven by the story's ``group`` proof.
     weeks: list[float] = Field(default_factory=list, max_length=9)
+
+
+class StoryEvent(Contract):
+    """A business event on the story's chart: the day a dimension moved to a new value."""
+
+    date: date
+    dimension: str = Field(min_length=1, max_length=128)
+    value: str = Field(min_length=1, max_length=256)
+    previous: str | None = Field(default=None, max_length=256)
 
 
 class BusinessRule(Contract):
@@ -195,6 +213,14 @@ class Story(Record):
     proofs: list[StoryProof] = Field(min_length=1, max_length=4)
     series: list[SeriesPoint] = Field(min_length=1, max_length=64)
     drivers: list[Driver] = Field(default_factory=list, max_length=8)
+    #: A slice story's other values of the same dimension ("Other cities"),
+    #: shown only to a reader who reproduces ``peer_proof``.
+    peers: list[Driver] = Field(default_factory=list, max_length=100)
+    #: The other values combined per day: summed counts, count-weighted values.
+    comparison: list[SeriesPoint] = Field(default_factory=list, max_length=64)
+    peer_proof: StoryProof | None = None
+    events: list[StoryEvent] = Field(default_factory=list, max_length=8)
+    event_proof: StoryProof | None = None
     narrative: Narrative
     business_rules: list[BusinessRule] = Field(default_factory=list, max_length=6)
     narrative_source: Literal["template", "model"] = "template"
@@ -218,3 +244,6 @@ class NewsPreferences(Contract):
     front_page: Literal["critical", "material"] = "material"
     #: Whether "More like this" and "Less like this" reorder the reader's paper.
     learn: bool = True
+    #: The reader wants critical stories by email once verified. Stored only;
+    #: delivery waits for an email channel.
+    email_critical: bool = False

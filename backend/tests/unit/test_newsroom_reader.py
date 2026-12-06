@@ -22,6 +22,7 @@ EMPTY_PAPER = {
     "read": [],
     "preferences": {
         "version": 1, "order": [], "hidden": [], "front_page": "material", "learn": True,
+        "email_critical": False,
     },
 }
 
@@ -119,7 +120,7 @@ async def test_a_hidden_story_leaves_no_trace_in_the_section(room):
     assert hidden["stories"] == empty["stories"] == []
     assert set(hidden) == set(empty) == {
         "view_id", "name", "edition_date", "pressed_at", "stories",
-        "number", "checks", "timezone", "next_edition_at", "hidden", "conditions",
+        "number", "checks", "timezone", "next_edition_at", "paper_name", "hidden", "conditions",
     }
     assert {key: hidden[key] for key in ("checks", "hidden")} == {
         key: empty[key] for key in ("checks", "hidden")

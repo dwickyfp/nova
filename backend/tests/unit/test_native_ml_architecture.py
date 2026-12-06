@@ -77,6 +77,11 @@ def test_preprocessor_handles_mixed_types_and_unseen_categories() -> None:
     )
     preprocessor = FeaturePreprocessor(table.column_names)
     trained = preprocessor.fit_transform(table)
+    weights = np.ones(trained.shape[1]) / trained.shape[1]
+    scores = preprocessor.feature_importances(weights)
+    assert set(scores) == set(table.column_names)
+    assert sum(scores.values()) == pytest.approx(1)
+    assert scores["created"] == pytest.approx(5 / trained.shape[1])
     inference = pa.table(
         {
             "amount": [5.0],
@@ -494,3 +499,27 @@ def _predict(bundle, table):
     from app.modules.ml_engine.runtime.model_runtime import ModelRuntime
 
     return ModelRuntime.predict_bundle(bundle, table)
+
+
+def test_grouped_training_separates_entities_and_scores_a_separate_test_set():
+    from app.modules.ml_engine.engines.tabular import _holdout
+
+    groups = np.repeat(np.arange(100), 2)
+    rows = np.arange(len(groups))
+    y = rows % 2
+    train, test = _holdout(rows, 0.15, y, groups, MLTask.CLASSIFICATION)
+    train, validation = _holdout(train, 0.15 / 0.85, y, groups, MLTask.CLASSIFICATION)
+    assert (len(train), len(validation), len(test)) == (140, 30, 30)
+    assert not set(groups[train]).intersection(groups[test])
+    assert not set(groups[train]).intersection(groups[validation])
+    assert not set(groups[validation]).intersection(groups[test])
+    table = pa.table({"customer": groups, "amount": y * 4 + groups / 100, "target": y})
+    trained = train_tabular(table, _spec(
+        MLTask.CLASSIFICATION, target_column="target", algorithm="logistic", metric="roc_auc",
+        parameters={"test_size": 0.15, "validation_size": 0.15, "group_column": "customer"},
+    ))
+    assert trained.feature_columns == ["amount"]
+    assert trained.metrics["split"] == {
+        "train_rows": 140, "validation_rows": 30, "test_rows": 30, "group_column": "customer"
+    }
+    assert trained.metrics["roc_auc"] == 1

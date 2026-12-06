@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any
@@ -41,6 +41,7 @@ from psycopg.types.json import Jsonb
 
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.access_control.security_context import SecurityContext
+from app.modules.workspaces.metadata_sharing import WorkspaceMetadataScope
 
 #: Revision stores by the kind names of ``ENGINE_TABLES`` and ``EVENT_TABLES``.
 REVISION_TABLES = {
@@ -167,6 +168,55 @@ class IntelligenceMetadataRepository:
             (catalog, database, schema, name),
         )
 
+    async def view_query_counts(self, view_ids: list[str]) -> dict[str, int]:
+        """Everyone's semantic queries per visible view, last seven days (0082)."""
+        await self._bound()
+        rows = await self._all(
+            "SELECT view_id,queries_7d FROM nova_meta.semantic_view_query_counts(%s)",
+            ([str(item) for item in view_ids[:500]],),
+        )
+        return {str(row["view_id"]): int(row["queries_7d"]) for row in rows}
+
+    async def metric_reference_counts(self, view_id: str, metrics: list[str]) -> dict[str, int]:
+        """How many places use each metric of a view, for everyone (0083)."""
+        await self._bound()
+        rows = await self._all(
+            "SELECT metric_name,places FROM nova_meta.semantic_metric_reference_counts(%s,%s)",
+            (view_id, [str(item) for item in metrics[:500]]),
+        )
+        return {str(row["metric_name"]): int(row["places"]) for row in rows}
+
+    async def metric_dashboard_impact(
+        self, view_id: str, changed: list[list[str]],
+    ) -> list[int | None]:
+        """Distinct dashboards, for everyone, using any metric of each set (0085)."""
+        await self._bound()
+        out: list[int | None] = []
+        for metrics in changed:
+            row = await self._one(
+                "SELECT nova_meta.semantic_metric_dashboard_impact(%s,%s) AS dashboards",
+                (view_id, [str(item) for item in metrics[:500]]),
+            )
+            value = row["dashboards"] if row else None
+            out.append(None if value is None else int(value))
+        return out
+
+    async def metric_places(
+        self, view_id: str, metric: str, session: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        """The places using one metric that the caller can open, by name (0083).
+
+        Files and dashboards are opened through the caller's workspace roles,
+        so the call runs in the workspace scope bound from the server session.
+        """
+        await self._bound()
+        async with WorkspaceMetadataScope.bind(self.connection, session) as scope:
+            await scope._transaction()
+            return await self._all(
+                "SELECT place_kind,place_id,place_name,place_owner,widgets "
+                "FROM nova_meta.semantic_metric_places(%s,%s)", (view_id, metric),
+            )
+
     async def list_views(self, *, active_only: bool = False) -> list[dict[str, Any]]:
         """Candidate views; the caller still filters by the service's visibility check."""
         await self._bound()
@@ -204,16 +254,21 @@ class IntelligenceMetadataRepository:
 
     async def add_version(
         self, view_id: str, definition: dict[str, Any], fingerprint: str, *,
-        expected_latest: int,
+        expected_latest: int, change_note: str | None = None, restored_from: int | None = None,
     ) -> dict[str, Any]:
-        """Add the next draft version, only if ``expected_latest`` is still the newest."""
+        """Add the next draft version, only if ``expected_latest`` is still the newest.
+
+        The database records the bound principal as its author (0084).
+        """
         await self._bound()
         if type(expected_latest) is not int or expected_latest < 0:
             raise ValueError("The latest version read is required")
         row = await self._one(
             "INSERT INTO nova_meta.config_semantic_view_versions (view_id,version,definition,"
-            "fingerprint,status) VALUES (%s,%s,%s,%s,'DRAFT') RETURNING *",
-            (view_id, expected_latest + 1, Jsonb(definition), fingerprint),
+            "fingerprint,status,change_note,restored_from) "
+            "VALUES (%s,%s,%s,%s,'DRAFT',%s,%s) RETURNING *",
+            (view_id, expected_latest + 1, Jsonb(definition), fingerprint,
+             change_note, restored_from),
         )
         assert row is not None
         return row
@@ -528,14 +583,18 @@ class IntelligenceMetadataRepository:
     ) -> dict[str, Any]:
         """Create an index owned by the caller, with its first pending version."""
         await self._bound()
+        stage_columns = ",stage_source" if definition.get("stage_source") else ""
+        stage_values = ",%s" if stage_columns else ""
+        stage_params = (Jsonb(definition["stage_source"]),) if stage_columns else ()
         index = await self._one(
             "INSERT INTO nova_meta.config_ai_search_indexes (name,id,source_relation,key_columns,"
-            "content_columns,filter_columns,entity_id,model_alias,owner_name,status) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'BUILDING') RETURNING *",
+            "content_columns,filter_columns,entity_id,model_alias,owner_name,status"
+            f"{stage_columns}) "
+            f"VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'BUILDING'{stage_values}) RETURNING *",
             (definition["name"], definition["id"], definition["source_relation"],
              Jsonb(definition["key_columns"]), Jsonb(definition["content_columns"]),
              Jsonb(definition["filter_columns"]), definition.get("entity_id"),
-             definition.get("model_alias"), self.actor.principal),
+             definition.get("model_alias"), self.actor.principal, *stage_params),
         )
         assert index is not None
         await self.add_search_version(index["name"], index["id"], version, expected_latest=0)
@@ -594,8 +653,10 @@ class IntelligenceMetadataRepository:
     async def list_search_versions(self, name: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_ai_search_versions WHERE index_name=%s "
-            "ORDER BY version DESC", (name,),
+            "SELECT v.*,s.files_processed_percent FROM nova_meta.config_ai_search_versions v "
+            "LEFT JOIN nova_meta.config_ai_search_sync_state s "
+            "USING (index_name,version,build_generation) "
+            "WHERE v.index_name=%s ORDER BY v.version DESC", (name,),
         )
 
     async def latest_search_version(self, name: str) -> int:
@@ -606,6 +667,21 @@ class IntelligenceMetadataRepository:
             "WHERE index_name=%s", (name,),
         )
         return int(row["latest"]) if row else 0
+
+    async def stage_build_seconds(self, source: dict, model_alias: str | None) -> int | None:
+        """Elapsed time of this owner's latest comparable first build, including queueing."""
+        await self._bound()
+        row = await self._one(
+            "SELECT extract(epoch FROM v.completed_at-v.created_at)::int AS seconds "
+            "FROM nova_meta.config_ai_search_indexes i JOIN nova_meta.config_ai_search_versions v "
+            "ON v.index_name=i.name AND v.index_id=i.id WHERE i.owner_name=%s "
+            "AND (i.stage_source - 'schedule') @> %s AND (i.stage_source - 'schedule') <@ %s "
+            "AND i.model_alias IS NOT DISTINCT FROM %s "
+            "AND v.version=1 AND v.build_status IN ('READY','ACTIVE','DEPRECATED') "
+            "AND v.completed_at>v.created_at ORDER BY v.completed_at DESC LIMIT 1",
+            (self.actor.principal, Jsonb(source), Jsonb(source), model_alias),
+        )
+        return int(row["seconds"]) if row else None
 
     async def get_sync_state(self, name: str, version: int) -> dict[str, Any] | None:
         await self._bound()
@@ -695,17 +771,29 @@ class IntelligenceMetadataRepository:
 
     async def record_build_progress(
         self, name: str, version: int, *, generation: int, source_rows: int, indexed_rows: int,
+        files_processed_percent: int | None = None,
     ) -> bool:
         """Record progress for the builder holding ``generation`` only."""
         await self._bound()
         row = await self._one(
             "UPDATE nova_meta.config_ai_search_sync_state SET source_rows=%s,indexed_rows=%s,"
-            "status='BUILDING',build_generation=%s WHERE index_name=%s AND version=%s "
+            "files_processed_percent=%s,status='BUILDING',build_generation=%s "
+            "WHERE index_name=%s AND version=%s "
             "AND EXISTS (SELECT 1 FROM nova_meta.config_ai_search_versions v WHERE "
             "v.index_name=%s AND v.version=%s AND v.build_generation=%s "
             "AND v.build_status=ANY(%s)) RETURNING index_name",
-            (source_rows, indexed_rows, _positive(generation, "generation"), name, version,
-             name, version, generation, list(BUILDING)),
+            (
+                source_rows,
+                indexed_rows,
+                files_processed_percent,
+                _positive(generation, "generation"),
+                name,
+                version,
+                name,
+                version,
+                generation,
+                list(BUILDING),
+            ),
         )
         return row is not None
 
@@ -795,11 +883,13 @@ class IntelligenceMetadataRepository:
         await self._bound()
         row = await self._one(
             "INSERT INTO nova_meta.config_entities (catalog_name,database_name,schema_name,name,"
-            "id,description,relation_name,key_columns,owner_name,tags,status) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'ACTIVE') RETURNING *",
+            "id,description,relation_name,key_columns,owner_name,tags,status,key_types,owner_role) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'ACTIVE',%s,%s) RETURNING *",
             (data["catalog"], data["database"], data["schema"], data["name"], data["id"],
-             data.get("description"), data["relation"], Jsonb(data["key_columns"]),
-             self.actor.principal, Jsonb(data.get("tags") or [])),
+             data.get("description"), data.get("relation"), Jsonb(data["key_columns"]),
+             self.actor.principal, Jsonb(data.get("tags") or []),
+             Jsonb(data["key_types"]) if data.get("key_types") else None,
+             data.get("owner_role")),
         )
         assert row is not None
         return row
@@ -817,6 +907,15 @@ class IntelligenceMetadataRepository:
         return await self._all(
             "SELECT * FROM nova_meta.config_entities WHERE status='ACTIVE' ORDER BY name,id", (),
         )
+
+    async def entity_sources(self, entity_id: str) -> list[str]:
+        """The sources that feature views not yet retired bind to one entity (0086)."""
+        await self._bound()
+        rows = await self._all(
+            "SELECT DISTINCT source_relation FROM nova_meta.config_feature_views "
+            "WHERE entity_id=%s AND status<>'DEPRECATED' ORDER BY source_relation", (entity_id,),
+        )
+        return [str(row["source_relation"]) for row in rows]
 
     async def deprecate_entity(self, entity_id: str, *, expected_revision: int) -> dict[str, Any]:
         await self._bound()
@@ -840,16 +939,18 @@ class IntelligenceMetadataRepository:
         view = await self._one(
             "INSERT INTO nova_meta.config_feature_views (name,id,entity_id,source_relation,"
             "entity_keys,event_timestamp,feature_columns,freshness_seconds,ttl_seconds,"
-            "owner_name,status) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'BUILDING') RETURNING *",
+            "owner_name,status,owner_role,schedule) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'BUILDING',%s,%s) RETURNING *",
             (definition["name"], definition["id"], definition["entity_id"],
              definition["source_relation"], Jsonb(definition["entity_keys"]),
              definition["event_timestamp"], Jsonb(definition["feature_columns"]),
              definition["freshness_seconds"], definition["ttl_seconds"],
-             self.actor.principal),
+             self.actor.principal, self.actor.active_role,
+             Jsonb(definition["schedule"]) if definition.get("schedule") else None),
         )
         assert view is not None
         await self.add_feature_view_version(
-            view["name"], relation_name, definition, expected_latest=0,
+            view["name"], relation_name, definition, expected_latest=0, trigger="create",
         )
         return view
 
@@ -893,38 +994,88 @@ class IntelligenceMetadataRepository:
 
     async def add_feature_view_version(
         self, name: str, relation_name: str, definition: dict[str, Any], *,
-        expected_latest: int,
+        expected_latest: int, trigger: str = "manual",
     ) -> dict[str, Any]:
         """Allocate the next building version; a refresh that read an older one conflicts."""
         await self._bound()
         if type(expected_latest) is not int or expected_latest < 0:
             raise ValueError("The latest version read is required")
+        if trigger not in ("create", "manual", "schedule"):
+            raise ValueError("Unknown run trigger")
         row = await self._one(
             "INSERT INTO nova_meta.config_feature_view_versions (view_name,version,"
-            "relation_name,definition,status) VALUES (%s,%s,%s,%s,'BUILDING') RETURNING *",
-            (name, expected_latest + 1, relation_name, Jsonb(definition)),
+            "relation_name,definition,status,run_trigger) "
+            "VALUES (%s,%s,%s,%s,'BUILDING',%s) RETURNING *",
+            (name, expected_latest + 1, relation_name, Jsonb(definition), trigger),
         )
         assert row is not None
         return row
 
     async def finish_feature_view_version(
         self, name: str, version: int, *, row_count: int | None,
+        error: str | None = None, column_stats: dict[str, Any] | None = None,
     ) -> bool:
-        """Mark a building version READY with its row count, or FAILED when None."""
+        """Mark a building version READY with its row count, or FAILED when None.
+
+        A failure keeps a short, value-free ``error``; a success keeps the
+        per-column ``column_stats`` measured on the built table (0087).
+        """
         await self._bound()
         if row_count is None:
             row = await self._one(
-                "UPDATE nova_meta.config_feature_view_versions SET status='FAILED' "
+                "UPDATE nova_meta.config_feature_view_versions SET status='FAILED',error=%s "
                 "WHERE view_name=%s AND version=%s AND status='BUILDING' RETURNING version",
-                (name, version),
+                ((error or "The run failed.")[:500], name, version),
             )
         else:
             row = await self._one(
-                "UPDATE nova_meta.config_feature_view_versions SET status='READY',row_count=%s "
+                "UPDATE nova_meta.config_feature_view_versions SET status='READY',row_count=%s,"
+                "column_stats=%s "
                 "WHERE view_name=%s AND version=%s AND status='BUILDING' RETURNING version",
-                (row_count, name, version),
+                (row_count, Jsonb(column_stats) if column_stats else None, name, version),
             )
         return row is not None
+
+    async def set_feature_view_schedule(
+        self, name: str, schedule: dict[str, Any] | None, *, expected_revision: int,
+    ) -> dict[str, Any]:
+        """Change when a view refreshes; the service checks who may manage it."""
+        await self._bound()
+        _positive(expected_revision, "revision")
+        row = await self._one(
+            "UPDATE nova_meta.config_feature_views SET schedule=%s,"
+            "metadata_revision=metadata_revision+1 WHERE name=%s AND status<>'DEPRECATED' "
+            "AND metadata_revision=%s RETURNING *",
+            (Jsonb(schedule) if schedule else None, name, expected_revision),
+        )
+        if row is None:
+            raise MetadataConflict()
+        return row
+
+    async def feature_runs(self, since_hours: int = 24 * 30) -> list[dict[str, Any]]:
+        """Every run (version) of every live view since a window, newest first."""
+        await self._bound()
+        return await self._all(
+            "SELECT version.* FROM nova_meta.config_feature_view_versions version "
+            "JOIN nova_meta.config_feature_views view ON view.name=version.view_name "
+            "WHERE view.status<>'DEPRECATED' "
+            "AND version.created_at>=clock_timestamp()-make_interval(hours=>%s) "
+            "ORDER BY version.created_at DESC, version.version DESC", (since_hours,),
+        )
+
+    async def online_feature_views(self) -> dict[str, int]:
+        """Views a live Feature Group serves, with the version it pins (frame 19 "Online")."""
+        await self._bound()
+        rows = await self._all(
+            "SELECT member->>'view_name' AS view_name, max((member->>'version')::int) AS version "
+            "FROM nova_meta.config_feature_groups feature_group "
+            "JOIN nova_meta.config_feature_group_versions version "
+            "ON version.group_name=feature_group.name "
+            "AND version.version=feature_group.active_version "
+            "CROSS JOIN LATERAL jsonb_array_elements(version.members) member "
+            "WHERE feature_group.status='ACTIVE' GROUP BY 1", (),
+        )
+        return {str(row["view_name"]): int(row["version"]) for row in rows}
 
     async def activate_feature_view(
         self, name: str, version: int, *, expected_revision: int,
@@ -1107,6 +1258,47 @@ class IntelligenceMetadataRepository:
              data["group_name"], data["group_version"], Jsonb(data["lineage"])),
         )
 
+    async def model_training_link(
+        self, model_id: str, version: int, tenant: str,
+    ) -> dict[str, Any] | None:
+        await self._bound()
+        return await self._one(
+            "SELECT link.group_name,link.group_version,link.lineage "
+            "FROM nova_meta.config_feature_ml_links link JOIN nova_meta.ml_models m "
+            "ON m.model_id=link.model_id AND link.created_by=m.created_by "
+            "WHERE m.created_by=%s AND m.tenant_name=%s AND link.model_id=%s "
+            "AND link.model_version=%s ORDER BY link.created_at DESC,link.id LIMIT 1",
+            (self.actor.principal, tenant, model_id, version),
+        )
+
+    async def view_model_counts(self) -> dict[str, int]:
+        """How many models were trained from each Feature View (frames 18, 19a).
+
+        A link names the group version the model was trained on; its members
+        name the views. The caller sees only the links its row policy allows.
+        """
+        await self._bound()
+        rows = await self._all(
+            "SELECT member->>'view_name' AS view_name, count(DISTINCT link.model_id) AS models "
+            "FROM nova_meta.config_feature_ml_links link "
+            "JOIN nova_meta.config_feature_group_versions version "
+            "ON version.group_name=link.group_name AND version.version=link.group_version "
+            "CROSS JOIN LATERAL jsonb_array_elements(version.members) member "
+            "GROUP BY 1", (),
+        )
+        return {str(row["view_name"]): int(row["models"]) for row in rows}
+
+    async def entity_model_counts(self) -> dict[str, int]:
+        """How many models were trained from each entity's Feature Groups (frame 18)."""
+        await self._bound()
+        rows = await self._all(
+            "SELECT feature_group.entity_id, count(DISTINCT link.model_id) AS models "
+            "FROM nova_meta.config_feature_ml_links link "
+            "JOIN nova_meta.config_feature_groups feature_group "
+            "ON feature_group.name=link.group_name GROUP BY 1", (),
+        )
+        return {str(row["entity_id"]): int(row["models"]) for row in rows}
+
     async def model_links(self, training_set_id: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
@@ -1139,14 +1331,15 @@ class IntelligenceMetadataRepository:
             "INSERT INTO nova_meta.audit_semantic_query_usage (usage_id,owner_name,"
             "semantic_model_id,model_fingerprint,metric_names,dimension_names,filter_shape,"
             "time_grain,execution_latency_ms,scan_bytes,succeeded,active_role,"
-            "security_context_version,semantic_version) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            "security_context_version,semantic_version,asked_via,asked_via_id) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             (usage["usage_id"], self.actor.principal, usage["semantic_model_id"],
              usage["model_fingerprint"], Jsonb(usage.get("metrics") or []),
              Jsonb(usage.get("dimensions") or []), Jsonb(usage.get("filter_shape") or []),
              usage.get("time_grain"), usage.get("execution_latency_ms"), None,
              bool(usage["succeeded"]), self.actor.active_role,
-             self.actor.security_context_version, usage.get("semantic_version")),
+             self.actor.security_context_version, usage.get("semantic_version"),
+             usage.get("asked_via"), usage.get("asked_via_id")),
         )
         if verified_query_id:
             await self.connection.execute(

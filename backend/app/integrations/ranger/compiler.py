@@ -49,16 +49,20 @@ def compile_access_policy(
     database: str,
     table: str,
     accesses: list[str],
-    resource_type: Literal["database", "table", "materialized_view"] | None = None,
+    resource_type: (
+        Literal["catalog", "database", "table", "materialized_view", "function"] | None
+    ) = None,
 ) -> RangerPolicy:
     resources = table_resources(catalog, database, table, "*")
     name = managed_name("access", role, catalog, database, table)
     if resource_type is not None:
         allowed = {
+            "catalog": {"usage", "create database"},
             "database": {"drop", "alter", "create table", "create view", "create function",
                          "create materialized view"},
             "table": {"drop", "insert", "update", "refresh", "delete", "export", "alter"},
             "materialized_view": {"drop", "refresh", "alter"},
+            "function": {"usage"},
         }
         if resource_type not in allowed or not accesses or any(
             access.lower() not in allowed[resource_type] for access in accesses
@@ -68,9 +72,21 @@ def compile_access_policy(
             "catalog": RangerPolicyResource(values=[catalog]),
             "database": RangerPolicyResource(values=[database]),
         }
-        if resource_type == "database":
+        if resource_type == "catalog":
+            if database != "*" or table != "*":
+                raise ValueError("Catalog access requires the catalog resource scope")
+            resources.pop("database")
+        elif resource_type == "database":
             if table != "*":
                 raise ValueError("Database access requires the database resource scope")
+        elif resource_type == "function":
+            # Ranger names a function by database and function; it has no catalog level.
+            if catalog != "default_catalog" or "*" in (database, table):
+                raise ValueError("Function access names one function in the internal catalog")
+            resources = {
+                "database": RangerPolicyResource(values=[database]),
+                "function": RangerPolicyResource(values=[table]),
+            }
         else:
             resources[resource_type] = RangerPolicyResource(values=[table])
         name = managed_name("access", resource_type, role, catalog, database, table)
@@ -175,6 +191,24 @@ def compile_mask_policy(
             )
         ],
     )
+
+
+def compile_named_mask(
+    *, name: str, roles: list[str], except_roles: list[str], database: str,
+    table: str, column: str, mask_type: MaskType,
+) -> RangerPolicy:
+    policy = compile_mask_policy(role=roles[0], catalog="default_catalog", database=database,
+                                 table=table, column=column, mask_type=mask_type)
+    policy.name = managed_name("named-mask", name)
+    excluded = set(except_roles)
+    effective = sorted(set(roles).difference(excluded))
+    if effective:
+        policy.data_mask_policy_items[0].roles = effective
+    else:
+        # No matching role. Never emit a wildcard item or an unmasking exception.
+        policy.is_enabled = False
+        policy.data_mask_policy_items = []
+    return policy
 
 
 #: ``information_schema`` views SQL clients reflect table structure from. Rows

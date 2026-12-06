@@ -122,19 +122,23 @@ _AGENT_COLUMNS = (
     "default_skills, discoverable_skills, compiled_instructions, harness_mode, "
     "policy, semantic_model_id, semantic_model_ids, semantic_view_ids, visibility, "
     "created_at, updated_at, resource_bindings, config_revision, "
-    "budget_profile, release_manifest_id, harness_policy"
+    "budget_profile, release_manifest_id, harness_policy, paused"
 )
 _AGENT_COLUMN_COUNT = len(_AGENT_COLUMNS.split(", "))
 
 
 def _full_row(row: list[Any] | tuple[Any, ...]) -> bool:
-    return len(row) in {_AGENT_COLUMN_COUNT, _AGENT_COLUMN_COUNT - 1}
+    return len(row) in {_AGENT_COLUMN_COUNT, _AGENT_COLUMN_COUNT - 1, _AGENT_COLUMN_COUNT - 2}
 
-_SKILL_COLUMNS = "skill_id, owner_name, name, description, body, scope, created_at, updated_at"
+_SKILL_COLUMNS = (
+    "skill_id, owner_name, name, description, body, scope, created_at, updated_at, "
+    "metadata_revision"
+)
 
 _MCP_COLUMNS = (
     "server_id, owner_name, name, description, transport, endpoint, command, "
-    "args, is_active, last_status, created_at, updated_at, auth_header_names, auth_headers"
+    "args, is_active, last_status, created_at, updated_at, auth_header_names, auth_headers, "
+    "auth_mode, oauth_config, oauth_client_secret"
 )
 
 _TOOL_COLUMNS = (
@@ -298,6 +302,7 @@ def _agent_row(row: list[Any]) -> dict:
     if len(row) == 29:
         row = [*row, None, None]
     # ``budget_profile`` is the newest column; rows read before it exist have 31.
+    paused = bool(row[34]) if len(row) > 34 else False
     harness_policy = row[33] if len(row) > 33 else None
     release_manifest_id = row[32] if len(row) > 32 else None
     budget_profile = row[31] if len(row) > 31 else None
@@ -371,6 +376,7 @@ def _agent_row(row: list[Any]) -> dict:
         "config_revision": config_revision,
         "release_manifest_id": release_manifest_id,
         "harness_policy": _as_json(harness_policy) or {},
+        "paused": paused,
     }
 
 
@@ -405,9 +411,23 @@ def _usage_row(row: dict[str, Any]) -> dict:
     }
 
 
-def _skill_row(row: list[Any]) -> dict:
-    (skill_id, owner, name, description, body, scope, created_at, updated_at) = row
+def _with_files(skill: dict, files: list[dict]) -> dict:
+    """The skill with its reference files' names, types and sizes."""
     return {
+        **skill,
+        "files": [
+            {"name": item["name"], "media_type": item["media_type"],
+             "size_bytes": int(item["size_bytes"])}
+            for item in files if item["skill_id"] == skill["skill_id"]
+        ],
+    }
+
+
+def _skill_row(row: list[Any]) -> dict:
+    (skill_id, owner, name, description, body, scope, created_at, updated_at) = row[:8]
+    revision = row[8] if len(row) > 8 else None
+    return {
+        "version": int(revision) if revision else None,
         "skill_id": skill_id,
         "owner_name": owner,
         "name": name,
@@ -435,7 +455,11 @@ def _mcp_row(row: list[Any]) -> dict:
         updated_at,
         auth_header_names,
         auth_headers,
+        auth_mode,
+        oauth_config,
+        oauth_client_secret,
     ) = row
+    config = _as_json(oauth_config) or {}
     return {
         "server_id": server_id,
         "owner_name": owner,
@@ -452,6 +476,10 @@ def _mcp_row(row: list[Any]) -> dict:
         "auth_header_names": list(_as_json(auth_header_names) or []),
         # Ciphertext for the MCP client only. No API view has this field.
         "auth_headers_ciphertext": auth_headers,
+        "auth_mode": auth_mode or "token",
+        "oauth_config": config if isinstance(config, dict) else {},
+        # Ciphertext for the OAuth token exchange only. No API view has it.
+        "oauth_client_secret_ciphertext": oauth_client_secret,
     }
 
 
@@ -544,6 +572,32 @@ class AgentRepository:
         """How many questions the caller asked each agent (Home pin captions)."""
         async with agent_metadata(read_only=True) as store:
             return await store.question_counts(agent_ids)
+
+    async def usage_figures(self, agent_ids: list[str]) -> dict[str, dict]:
+        """Counts per agent the caller may open (agent_usage_figures, 0076)."""
+        async with agent_metadata(read_only=True) as store:
+            return await store.usage_figures(agent_ids)
+
+    async def tool_policies(self) -> list[dict]:
+        """Every tool's approval policy (0078)."""
+        async with agent_metadata(read_only=True) as store:
+            return await store.tool_policies()
+
+    async def set_tool_policy(self, tool_key: str, *, allowed: bool, ask_mode: str,
+                              approver_roles: list[str]) -> dict:
+        async with agent_metadata() as store:
+            return await store.set_tool_policy(
+                tool_key, allowed=allowed, ask_mode=ask_mode, approver_roles=approver_roles)
+
+    async def tool_usage_stats(self) -> dict:
+        """Calls, errors and selecting agents per tool, last 7 days (0078)."""
+        async with agent_metadata(read_only=True) as store:
+            return await store.tool_usage_stats()
+
+    async def usage_detail(self, agent_id: str, days: int) -> dict:
+        """One agent's usage over ``days`` (agent_usage_detail, 0078)."""
+        async with agent_metadata(read_only=True) as store:
+            return await store.usage_detail(agent_id, days)
 
     async def get_agent(self, agent_id: str, *, owner_name: str) -> dict | None:
         async with agent_metadata(read_only=True) as store:
@@ -649,8 +703,14 @@ class AgentRepository:
         active_role: str | None = None,
         security_context_version: int | None = None,
         semantic_version: int | None = None,
+        asked_via: str | None = None,
+        asked_via_id: str | None = None,
     ) -> None:
-        """Persist redacted workload shape for feedback and MV recommendations."""
+        """Persist redacted workload shape for feedback and MV recommendations.
+
+        ``asked_via`` is where the question came from (``astro``, ``chat``,
+        ``dashboard`` or ``sql``) and ``asked_via_id`` the agent or dashboard.
+        """
         from app.modules.intelligence.metadata_repository import intelligence_metadata
 
         actor = _usage_actor(owner_name, active_role, security_context_version)
@@ -667,34 +727,82 @@ class AgentRepository:
                     "execution_latency_ms": execution_latency_ms,
                     "succeeded": succeeded,
                     "semantic_version": semantic_version,
+                    "asked_via": asked_via,
+                    "asked_via_id": asked_via_id,
                 },
                 verified_query_id=verified_query_id,
             )
 
     # ── User skills ────────────────────────────────────────────
 
-    async def create_skill(self, *, owner_name: str, fields: dict) -> dict:
+    async def create_skill(
+        self, *, owner_name: str, fields: dict, files: list[dict] | None = None,
+    ) -> dict:
         async with agent_metadata(owner_name) as store:
             row = await store.create_skill(fields)
-        return _skill_row([row.get(key.strip()) for key in _SKILL_COLUMNS.split(",")])
+            if files:
+                await store.replace_skill_files(row["skill_id"], files)
+            listed = await store.skill_files(owner_name, skill_id=row["skill_id"])
+        return _with_files(
+            _skill_row([row.get(key.strip()) for key in _SKILL_COLUMNS.split(",")]), listed
+        )
 
     async def list_skills(self, *, owner_name: str) -> list[dict]:
         async with agent_metadata(read_only=True) as store:
             rows = await store.list_skills(owner_name)
-        return [_skill_row([row.get(key.strip()) for key in _SKILL_COLUMNS.split(",")])
-                for row in rows]
+            listed = await store.skill_files(owner_name) if rows else []
+        return [
+            _with_files(_skill_row([row.get(key.strip()) for key in _SKILL_COLUMNS.split(",")]),
+                        listed)
+            for row in rows
+        ]
+
+    async def list_shared_skills(self) -> list[dict]:
+        """Other people's skills shared with the caller's active role (0077)."""
+        async with agent_metadata(read_only=True) as store:
+            rows = await store.shared_skills()
+            listed: list[dict] = []
+            for owner in sorted({row["owner_name"] for row in rows}):
+                listed += await store.skill_files(owner)
+        return [
+            _with_files(_skill_row([row.get(key.strip()) for key in _SKILL_COLUMNS.split(",")]),
+                        listed)
+            for row in rows
+        ]
+
+    async def skill_roles(self, skill_ids: list[str]) -> dict[str, list[str]]:
+        async with agent_metadata(read_only=True) as store:
+            return await store.skill_roles(skill_ids)
+
+    async def set_skill_roles(
+        self, skill_id: str, *, owner_name: str, roles: list[str],
+    ) -> list[str]:
+        """Runs as the caller, so the owner or a security admin only (0077 policies)."""
+        async with agent_metadata() as store:
+            return await store.set_skill_roles(skill_id, owner_name, roles)
 
     async def get_skill(self, skill_id: str, *, owner_name: str) -> dict | None:
         async with agent_metadata(read_only=True) as store:
             row = await store.get_skill(skill_id)
-        return (_skill_row([row.get(key.strip()) for key in _SKILL_COLUMNS.split(",")])
-                if row and row["owner_name"] == owner_name else None)
+            if not row or row["owner_name"] != owner_name:
+                return None
+            listed = await store.skill_files(owner_name, skill_id=skill_id)
+        return _with_files(
+            _skill_row([row.get(key.strip()) for key in _SKILL_COLUMNS.split(",")]), listed
+        )
+
+    async def skill_file_contents(self, skill_id: str, *, owner_name: str) -> list[dict]:
+        """A skill's reference files with their text, for the agent that uses the skill."""
+        async with agent_metadata(read_only=True) as store:
+            return await store.skill_files(owner_name, skill_id=skill_id, content=True)
 
     async def delete_skill(self, skill_id: str, *, owner_name: str) -> bool:
         async with agent_metadata(owner_name) as store:
             return await store.delete_skill(skill_id)
 
-    async def update_skill(self, skill_id: str, *, owner_name: str, fields: dict) -> dict | None:
+    async def update_skill(
+        self, skill_id: str, *, owner_name: str, fields: dict, files: list[dict] | None = None,
+    ) -> dict | None:
         async with agent_metadata(owner_name) as store:
             prior = await store.get_skill(skill_id)
             if not prior or prior["owner_name"] != owner_name:
@@ -703,7 +811,13 @@ class AgentRepository:
                 "name": fields["name"], "description": fields["description"],
                 "body": fields["body"], "scope": "user",
             }, expected_revision=prior["metadata_revision"])
-        return _skill_row([row.get(key.strip()) for key in _SKILL_COLUMNS.split(",")])
+            # ``None`` keeps the files; a list, even empty, replaces them with the save.
+            if files is not None:
+                await store.replace_skill_files(skill_id, files)
+            listed = await store.skill_files(owner_name, skill_id=skill_id)
+        return _with_files(
+            _skill_row([row.get(key.strip()) for key in _SKILL_COLUMNS.split(",")]), listed
+        )
 
     # ── MCP servers ────────────────────────────────────────────
 
@@ -735,7 +849,8 @@ class AgentRepository:
                 return None
             changes = {key: fields[key] for key in (
                 "name", "description", "transport", "endpoint", "command", "args", "is_active",
-                "auth_headers", "auth_header_names",
+                "auth_headers", "auth_header_names", "auth_mode", "oauth_config",
+                "oauth_client_secret",
             ) if key in fields}
             if changes:
                 await store.update_mcp_server(
@@ -753,6 +868,40 @@ class AgentRepository:
     async def delete_mcp_server(self, server_id: str, *, owner_name: str) -> bool:
         async with agent_metadata(owner_name) as store:
             return await store.delete_mcp_server(server_id, owner_name=owner_name)
+
+    # ── Per-person MCP sign-in (0080): always as the current person ──
+
+    async def mcp_oauth_begin(self, **fields: str) -> None:
+        async with agent_metadata() as store:
+            await store.mcp_oauth_begin(**fields)
+
+    async def mcp_oauth_take(self, state: str) -> dict | None:
+        async with agent_metadata() as store:
+            return await store.mcp_oauth_take(state)
+
+    async def mcp_oauth_save(self, server_id: str, **fields: object) -> None:
+        async with agent_metadata() as store:
+            await store.mcp_oauth_save(server_id, **fields)  # type: ignore[arg-type]
+
+    async def mcp_oauth_refreshed(self, server_id: str, **fields: object) -> bool:
+        async with agent_metadata() as store:
+            return await store.mcp_oauth_refreshed(server_id, **fields)  # type: ignore[arg-type]
+
+    async def mcp_oauth_token(self, server_id: str) -> dict | None:
+        async with agent_metadata(read_only=True) as store:
+            return await store.mcp_oauth_token(server_id)
+
+    async def mcp_oauth_connections(self) -> list[dict]:
+        async with agent_metadata(read_only=True) as store:
+            return await store.mcp_oauth_connections()
+
+    async def mcp_oauth_disconnect(self, server_id: str | None = None) -> int:
+        async with agent_metadata() as store:
+            return await store.mcp_oauth_disconnect(server_id)
+
+    async def mcp_oauth_forget_user(self, user_name: str) -> int:
+        async with agent_metadata() as store:
+            return await store.mcp_oauth_forget_user(user_name)
 
     # ── Tools ──────────────────────────────────────────────────
 

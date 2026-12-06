@@ -7,7 +7,7 @@ secret. Where an external credential is referenced, only its *name* is stored.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -163,6 +163,19 @@ class RunCounts(BaseModel):
     total: int = 0
     success: int = 0
     failed: int = 0
+    #: Average wall time of successful runs; null before the first success.
+    avg_duration_ms: int | None = None
+    #: Runs started in the last 24 hours and in the 24 hours before.
+    runs_day: int = 0
+    runs_prev_day: int = 0
+    failed_day: int = 0
+    failed_prev_day: int = 0
+    #: Successful and finished (success or failed) runs in the last 30 days
+    #: and in the 30 days before.
+    success_30d: int = 0
+    finished_30d: int = 0
+    success_prev_30d: int = 0
+    finished_prev_30d: int = 0
 
 
 class TaskSummary(BaseModel):
@@ -181,6 +194,13 @@ class TaskSummary(BaseModel):
     graph_id: str | None = None
     created_at: datetime | None = None
     run_counts: RunCounts = Field(default_factory=RunCounts)
+
+
+class GraphDropResponse(BaseModel):
+    """`POST /graphs/{graph_id}/drop`: the tasks dropped, in order."""
+
+    graph_id: str
+    dropped: list[str]
 
 
 class TaskListResponse(BaseModel):
@@ -211,6 +231,8 @@ class GraphSummary(BaseModel):
     created_at: datetime | None = None
     #: The root's lifecycle: ``SUSPENDED`` graphs run only on EXECUTE TASK / Run.
     lifecycle_state: Literal["STARTED", "SUSPENDED"] = "STARTED"
+    #: The next scheduled start of a started cron or interval graph, in UTC.
+    next_run_at: datetime | None = None
 
 
 class LifecycleRequest(BaseModel):
@@ -313,3 +335,85 @@ class NodeRunResponse(BaseModel):
 class GraphRunDetailResponse(BaseModel):
     run: GraphRunResponse
     node_runs: list[NodeRunResponse]
+
+
+class TableUse(BaseModel):
+    """A table a graph's SQL reads or writes, as ``database.table``."""
+
+    name: str
+    catalog: str = "default_catalog"
+
+
+class TaskNotification(BaseModel):
+    """A target told about a failed run: a ``#channel`` or an email address.
+
+    LakeSpace keeps the target and its failure events and shows them in the
+    app; it does not send them anywhere.
+    """
+
+    target: str
+    channel: Literal["slack", "email"]
+    on_event: Literal["failure"] = "failure"
+    created_by: str | None = None
+    created_at: datetime | None = None
+
+
+class TaskFailureEvent(BaseModel):
+    """A failed run recorded for one target."""
+
+    graph_run_id: str
+    target: str
+    channel: Literal["slack", "email"]
+    failed_at: datetime
+
+
+class NotificationsRequest(BaseModel):
+    """The whole set of failure targets of a graph (an empty list removes them)."""
+
+    targets: list[Annotated[str, Field(min_length=2, max_length=254)]] = Field(
+        default_factory=list, max_length=10
+    )
+
+
+class NotificationsResponse(BaseModel):
+    graph_id: str
+    notifications: list[TaskNotification] = Field(default_factory=list)
+    failures: list[TaskFailureEvent] = Field(default_factory=list)
+
+
+class GraphInsightsResponse(BaseModel):
+    """What the Database Explorer shows about one graph next to its run history."""
+
+    graph_id: str
+    next_run_at: datetime | None = None
+    reads: list[TableUse] = Field(default_factory=list)
+    writes: list[TableUse] = Field(default_factory=list)
+    #: Failure targets and the failure events kept for them (last 30 days).
+    notifications: list[TaskNotification] = Field(default_factory=list)
+    failures: list[TaskFailureEvent] = Field(default_factory=list)
+
+
+class StreamConsumer(BaseModel):
+    """A visible graph whose root waits for a stream's data."""
+
+    graph_id: str
+    task: str
+    schedule_kind: ScheduleKind | None = None
+    schedule_expr: str | None = None
+    timezone: str | None = None
+    on_data: bool = True
+    runs_today: int = 0
+    last_run: GraphRunSummary | None = None
+
+
+class StreamConsumerListResponse(BaseModel):
+    consumers: list[StreamConsumer]
+
+class CreateTaskDefinition(BaseModel):
+    sql: str = Field(min_length=1, max_length=120_000)
+    role: str = Field(min_length=1, max_length=128)
+    security_context_version: int = Field(ge=1)
+
+
+class StartOwnershipTransfer(BaseModel):
+    target_role: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z_][A-Za-z0-9_$]*$")

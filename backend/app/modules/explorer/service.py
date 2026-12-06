@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 
 from app.core.metadata_scope import actor_for
 from app.modules.catalog import visibility
@@ -14,7 +14,9 @@ from app.modules.intelligence.entities import entity_registry
 from app.modules.intelligence.feature_store import feature_store
 from app.modules.intelligence.semantic_views import semantic_view_service
 from app.modules.stages.service import stage_service
+from app.modules.task_orchestration.schedule import ScheduleError, next_fire
 
+from .function_usage import function_language
 from .repository import INTERNAL_CATALOG, caller_metadata, explorer_repo, on_gateway
 from .schemas import (
     CatalogInfo,
@@ -25,7 +27,9 @@ from .schemas import (
     EntitySummary,
     FeatureViewSummary,
     FunctionDetailResponse,
+    FunctionInsightsResponse,
     FunctionSummary,
+    FunctionsUsageResponse,
     MaterializedViewDetailResponse,
     MaterializedViewSummary,
     PartitionInfo,
@@ -49,6 +53,19 @@ from .schemas import (
 )
 
 log = logging.getLogger(__name__)
+
+
+def _next_task_run(task: dict, now: datetime | None = None) -> datetime | None:
+    """The task's next scheduled fire, or None when suspended, manual or invalid."""
+    if (task.get("lifecycle_state") or "STARTED") != "STARTED":
+        return None
+    kind, expr = task.get("schedule_kind"), task.get("schedule_expr")
+    if not kind or not expr:
+        return None
+    try:
+        return next_fire(kind, expr, task.get("timezone") or "UTC", now or datetime.now(UTC))
+    except ScheduleError:
+        return None
 
 
 def _admin():
@@ -87,6 +104,7 @@ class ExplorerService:
                     source=row.get("source"),
                     sync_status=row.get("status"),
                     last_sync_at=row.get("last_sync_at"),
+                    sign_in_method=source.sign_in_method if _connection_of(row) else None,
                 )
             )
         return CatalogsResponse(catalogs=catalogs)
@@ -208,6 +226,9 @@ class ExplorerService:
                     routine_type=f.get("routine_type"),
                     definer=f.get("definer"),
                     created=f.get("created"),
+                    signature=f.get("signature"),
+                    return_type=f.get("return_type"),
+                    language=function_language(f.get("properties")),
                 )
                 for f in funcs_raw
             ],
@@ -238,6 +259,7 @@ class ExplorerService:
                     schedule_expr=t.get("schedule_expr"),
                     timezone=t.get("timezone"),
                     overlap_policy=t.get("overlap_policy"),
+                    next_run_at=_next_task_run(t),
                 )
                 for t in tasks_raw
             ],
@@ -247,7 +269,9 @@ class ExplorerService:
                 EntitySummary(
                     id=entity.id, name=entity.name, schema_name=entity.schema_name,
                     relation=entity.relation, key_columns=entity.key_columns,
-                ) for entity in entities
+                )
+                # A sourceless entity (0086) belongs to no schema yet.
+                for entity in entities if entity.relation
             ],
             semantic_views=[
                 SemanticViewSummary(
@@ -384,6 +408,41 @@ class ExplorerService:
             return None
         return FunctionDetailResponse(**raw)
 
+    async def function_insights(
+        self, database: str, fn: str, *, user: dict, days: int = 30
+    ) -> FunctionInsightsResponse | None:
+        """Frame 04p insights for a function the caller's session lists."""
+        async with caller_metadata(user) as caller:
+            names = await caller.function_names(database)
+        if fn not in names:
+            return None
+        from .function_usage import function_insights
+
+        return await function_insights(
+            user, database, fn, sorted(names - {fn}), days=days
+        )
+
+    async def functions_usage(
+        self, database: str, *, user: dict, days: int = 30
+    ) -> FunctionsUsageResponse:
+        """Frame 07: statements that called each function the caller's session lists."""
+        async with caller_metadata(user) as caller:
+            names = sorted(await caller.function_names(database))
+        from .function_usage import functions_usage
+
+        return await functions_usage(user, database, names, days=days)
+
+    async def function_access(
+        self, database: str, fn: str, *, user: dict
+    ) -> TableAccessResponse | None:
+        """Who may call a function the caller's session lists (Data Access rules)."""
+        async with caller_metadata(user) as caller:
+            if fn not in await caller.function_names(database):
+                return None
+        from .function_usage import function_access
+
+        return await function_access(user, database, fn)
+
     async def get_pipe_detail(
         self, database: str, pipe: str, *, user: dict
     ) -> PipeDetailResponse | None:
@@ -394,6 +453,16 @@ class ExplorerService:
         if relations.get(_relation_name(raw.get("target_table"))) != "BASE TABLE":
             return None
         return PipeDetailResponse(**raw)
+
+    async def pipe_insights(
+        self, database: str, pipe: str, *, user: dict, days: int = 7, tz: str | None = None
+    ) -> dict | None:
+        """Frame 04m insights for a pipe the caller's detail view shows."""
+        if await self.get_pipe_detail(database, pipe, user=user) is None:
+            return None
+        from app.modules.pipes.insights import pipe_insights
+
+        return await pipe_insights(user, database, pipe, days=days, tz=tz)
 
     async def relation_visible(
         self, user: dict, database: str, name: str, catalog: str | None = None
@@ -473,6 +542,26 @@ class ExplorerService:
             created_at=job.get("created_at"),
             **engine,
         )
+
+    async def routine_load_progress(
+        self, database: str, name: str, *, user: dict, tz: str | None = None
+    ) -> dict | None:
+        """Load progress into a routine load's table from the pipe ledger (frame 04n).
+
+        Same visibility as the detail: the caller's metadata transaction finds
+        the job and their engine session lists its table.
+        """
+        from app.modules.pipes.insights import table_load_progress
+        from app.modules.routine_load.repository import routine_load_transaction
+
+        async with routine_load_transaction(actor_for(user), read_only=True) as repo:
+            job = await repo.live_job(database, name) or await repo.latest_job(database, name)
+        if job is None:
+            return None
+        relations = await self._visible_relations(user, database)
+        if relations.get(job["table_name"]) != "BASE TABLE":
+            return None
+        return await table_load_progress(user, database, str(job["table_name"]), tz=tz)
 
     async def table_history(
         self, database: str, table: str, *, user: dict, catalog: str | None = None
@@ -576,6 +665,14 @@ async def _visible_routine_loads(user: dict, database: str, tables: set[str]) ->
         for job in jobs
         if job["database_name"] == database and job["table_name"] in tables
     ]
+
+
+def _connection_of(row: dict) -> str | None:
+    """The connection a stored catalog was created from, if any."""
+    from app.modules.catalog.connections import CONNECTION_PROPERTY
+
+    properties = row.get("properties") or {}
+    return str(properties.get(CONNECTION_PROPERTY) or "") or None
 
 
 async def _stored_catalogs() -> dict[str, dict]:

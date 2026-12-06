@@ -61,3 +61,43 @@ class EffectiveAccessRequest(BaseModel):
     principal: str
     active_role: str
     resource: str
+
+
+class PreviewRowsRequest(BaseModel):
+    principal: str
+    role: str
+    database: str
+    table: str
+    include_count: bool = False
+    condition: str | None = Field(default=None, max_length=2048)
+
+
+class NamedRowConditionRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    role: str = Field(min_length=1, max_length=128)
+    catalog: str = "default_catalog"
+    database: str
+    table: str
+    condition: str = Field(min_length=1, max_length=2048)
+
+
+class NamedMaskRequest(BaseModel):
+    name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+    database: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+    table: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+    column: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+    roles: list[str] = Field(min_length=1, max_length=128)
+    except_roles: list[str] = Field(default_factory=list, max_length=128)
+    mask_type: MaskType
+    expected_revision: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def validate_rule(self) -> NamedMaskRequest:
+        import re
+
+        for role in [*self.roles, *self.except_roles]:
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", role):
+                raise ValueError("Invalid role name")
+        if self.mask_type not in {"MASK", "MASK_HASH", "MASK_NULL", "MASK_DATE_SHOW_YEAR"}:
+            raise ValueError("Choose a masking transformation")
+        return self

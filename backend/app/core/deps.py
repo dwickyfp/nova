@@ -6,6 +6,7 @@ from cryptography.fernet import InvalidToken
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from app.core.console_query_session import console_identity
 from app.core.exceptions import InsufficientRoleError, SessionExpiredError
 from app.core.metadata_actor import bind_request_actor
 from app.core.redis import session_store
@@ -65,8 +66,10 @@ async def get_current_user(
         "active_role": session.get("active_role"),
         "security_context_version": session.get("security_context_version", 1),
         "encrypted_password": session["encrypted_password"],
+        "signed_in_at": session.get("signed_in_at"),
     }
     # Metadata transactions on this request run as this caller only.
+    console_identity.set((subject, session_id, session.get("active_role") or ""))
     bind_request_actor(user)
     return user
 

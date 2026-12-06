@@ -74,6 +74,7 @@ class IcebergSource(CatalogSource):
     )
     allowed_options: ClassVar[frozenset[str] | None] = frozenset(OPTIONS)
     credential_label = "storage access key and secret key"
+    sign_in_method = "access key"
 
     # ── Endpoint ─────────────────────────────────────────────────
 

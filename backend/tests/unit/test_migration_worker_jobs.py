@@ -67,7 +67,18 @@ class FakeJobRepo:
 
     async def get(self, actor, job_id: str) -> dict[str, Any] | None:
         row = self.rows.get(job_id)
-        return row if row and row.get("actor", actor.principal) == actor.principal else None
+        return row if row and (actor == jobs.MIGRATION_WORKER or
+                               row.get("actor", actor.principal) == actor.principal) else None
+
+    async def cancel(self, actor, job_id):
+        row = self.rows.get(job_id)
+        if not row or (actor.active_role != "ACCOUNTADMIN" and
+                       (actor.principal, actor.active_role) != (row["actor"], row["active_role"])):
+            return None
+        row["cancel_requested_at"] = datetime.now()
+        if row["status"] == "queued":
+            row.update(status="interrupted", error_code="cancelled")
+        return row
 
     async def queued(self, limit: int = 4) -> list[dict[str, Any]]:
         return sorted(
@@ -88,6 +99,8 @@ class FakeJobRepo:
     ):
         row = self.rows[job_id]
         if row.get("lease_generation") != generation:
+            return False
+        if current_database and row.get("cancel_requested_at"):
             return False
         row["current_database"] = current_database
         row["result_json"] = json.dumps(SanitizingJSONResponse._sanitize(result))
@@ -532,3 +545,51 @@ def test_successful_read_result_survives_cleanup_failure(environment, monkeypatc
     assert store.rows["read-job"]["status"] == "succeeded"
     assert "migration read job cleanup failed" in caplog.text
     assert "SECRET_SENTINEL" not in caplog.text
+
+def test_cancellation_finishes_current_database_and_skips_next(environment, monkeypatch):
+    client, store, redis, _, _ = environment
+    job_id = client.post("/api/v1/migration/execute-batch", json=_batch_payload()).json()["job_id"]
+    calls = []
+
+    async def execute(source: str, database: str, **kwargs):
+        calls.append(database)
+        await store.cancel(jobs.SecurityContext("alice", "ACCOUNTADMIN"), job_id)
+        return ExecuteResponse(source_database=database, target_database=database, results=[],
+                               succeeded=1, failed=0, skipped=0)
+
+    monkeypatch.setattr(job_worker.migration_service, "execute", execute)
+
+    async def run():
+        worker = job_worker.MigrationJobWorker(redis)
+        await worker.run_once()
+        await asyncio.gather(*worker._active.values())
+
+    asyncio.run(run())
+    result = client.get(f"/api/v1/migration/jobs/{job_id}").json()
+    assert result["status"] == "cancelled"
+    assert calls == ["db_one"]
+    assert [(r["database"], r["status"]) for r in result["results"]] == [
+        ("db_one", "succeeded"), ("db_two", "skipped"),
+    ]
+
+
+def test_queued_cancellation_survives_reconnect_and_enforces_active_role(environment):
+    client, store, _, _, app = environment
+    job_id = client.post("/api/v1/migration/execute-batch", json=_batch_payload()).json()["job_id"]
+    row = store.rows[job_id]
+    row["active_role"] = "ANALYST"
+    path = f"/api/v1/migration/jobs/{job_id}/cancel"
+    for principal, role in [("bob", "ANALYST"), ("alice", "OPS_ADMIN")]:
+        app.dependency_overrides[router.get_current_user] = lambda p=principal, r=role: {
+            "username": p, "session_id": "new-session", "active_role": r, "roles": [r],
+        }
+        assert client.post(path).status_code == 404
+        assert row["status"] == "queued"
+    app.dependency_overrides[router.get_current_user] = lambda: {
+        "username": "alice", "session_id": "new-session", "active_role": "ANALYST",
+        "roles": ["ANALYST"],
+    }
+    response = client.post(path)
+    assert response.status_code == 200
+    assert response.json()["status"] == "cancelled"
+    assert [r["status"] for r in response.json()["results"]] == ["skipped", "skipped"]

@@ -48,6 +48,10 @@ def service(monkeypatch):
     monkeypatch.setattr(svc, "_resolve_security_state", security)
     monkeypatch.setattr(service_module, "is_setup_complete", no_setup)
     monkeypatch.setattr(service_module, "write_audit_log", noop_audit)
+    async def epoch(username):
+        return "0"
+
+    monkeypatch.setattr(service_module.session_store, "credential_epoch", epoch)
     monkeypatch.setattr(service_module.session_store, "create", session_create, raising=False)
     monkeypatch.setattr(service_module, "encrypt_password", lambda _: "enc")
     monkeypatch.setattr(service_module, "create_access_token", lambda u, s: "tok")
@@ -104,7 +108,7 @@ async def test_change_password_clears_the_flag(service, monkeypatch):
 
     from app.modules.access_control.security_context import SecurityContext
     result = await service.change_password(
-        "dwicky", "old", "NewPass123!", "NewPass123!",
+        "dwicky", "old", "NewPass1234!", "NewPass1234!",
         actor=SecurityContext(principal="dwicky", active_role="public"),
     )
 
@@ -115,4 +119,4 @@ async def test_change_password_clears_the_flag(service, monkeypatch):
     assert [(r["event_type"], r["action"], r["object_name"]) for r in audit_rows] == [
         ("security_admin", "set_password", "dwicky")
     ]
-    assert "NewPass123!" not in repr(audit_rows)
+    assert "NewPass1234!" not in repr(audit_rows)

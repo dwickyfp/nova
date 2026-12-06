@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from app.common.audit import write_audit_log
+from app.common.audit_origin import AUDIT_CLIENT
 from app.core.security import decrypt_password
 from app.modules.access_control import data_tokens
 from app.modules.access_control.role_activation import RoleActivationError
@@ -252,6 +253,7 @@ class ProxyConnection:
     # ── Lifecycle ─────────────────────────────────────────────────────────
 
     async def run(self) -> None:
+        client_token = AUDIT_CLIENT.set("sql")
         try:
             if not await self._handshake():
                 return
@@ -270,6 +272,7 @@ class ProxyConnection:
                 "[%s] unexpected error for %s", self._ctx.connection_id, self._ctx.peer
             )
         finally:
+            AUDIT_CLIENT.reset(client_token)
             await self._close()
 
     async def _close(self) -> None:
@@ -659,6 +662,7 @@ class ProxyConnection:
                 logger.warning("[%s] data token lookup failed", self._ctx.connection_id)
                 continue
             if binding is not None:
+                AUDIT_CLIENT.set("notebook" if binding.notebook else None)
                 return binding
         return None
 

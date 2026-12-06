@@ -133,6 +133,20 @@ class AssistantMetadataRepository:
             + " ORDER BY t.updated_at DESC,t.thread_id LIMIT %s",
             (self.actor.principal, *((agent_id,) if agent_id else ()), limit))
 
+    async def agent_conversations(self, agent_id: str, *, limit: int) -> list[dict[str, Any]]:
+        """The caller's conversations with one agent, or anyone's for a security admin (0081)."""
+        await self._bound()
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("Session limit must be between one and 500")
+        return await self._all(
+            "SELECT * FROM nova_meta.agent_conversation_list(%s,%s)", (agent_id, limit))
+
+    async def agent_conversation(self, thread_id: str) -> list[dict[str, Any]]:
+        """One conversation's thread and messages, under the same rule (0081)."""
+        await self._bound()
+        return await self._all(
+            "SELECT * FROM nova_meta.agent_conversation_messages(%s)", (thread_id,))
+
     # ── Threads ───────────────────────────────────────────────────────────
 
     async def create_thread(

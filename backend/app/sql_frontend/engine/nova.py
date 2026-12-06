@@ -749,10 +749,16 @@ class NovaEngine:
             raise EngineIdentityRefused() from None
         except GatewayFailure as failure:
             raise _engine_error(failure) from None
+        from app.core.console_query_session import while_signed_in
+
+        async def stop(_role: str) -> None:
+            await asyncio.to_thread(session.discard)
+
         try:
-            if database:
-                await session.select_database(database)
-            yield session
+            async with while_signed_in(username, stop):
+                if database:
+                    await session.select_database(database)
+                yield session
         finally:
             await asyncio.to_thread(session.discard)
 

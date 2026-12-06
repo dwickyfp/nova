@@ -353,11 +353,36 @@ async def investigate_news(news_id: str, user: NewsUser):
     return await intelligence_service.investigate(news_id, user)
 
 
+#: Each lifecycle operation and the status it moves an alert to.
+NEWS_OPERATIONS = {
+    "triage": "triaged",
+    "investigate": "investigating",
+    "await_decision": "decision_pending",
+    "act": "acting",
+    "observe": "observing",
+    "resolve": "resolved",
+    "dismiss": "dismissed",
+    "reopen": "open",
+}
+
+
 class NewsOperation(Contract):
     operation_id: str = Field(min_length=8, max_length=64)
     expected_revision: int = Field(ge=1)
-    operation: Literal["resolve", "dismiss", "reopen"]
+    operation: Literal[
+        "triage",
+        "investigate",
+        "await_decision",
+        "act",
+        "observe",
+        "resolve",
+        "dismiss",
+        "reopen",
+        "link_story",
+    ]
     note: str = Field(min_length=1, max_length=2000)
+    #: Only for ``link_story``: a News story the caller can read now.
+    story_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 @router.post("/news/{news_id}/operations")
@@ -370,16 +395,23 @@ async def news_operation(news_id: str, body: NewsOperation, user: NewsUser):
         if news.status_request_digest != digest:
             raise HTTPException(status_code=409, detail="Operation inputs changed")
         return news
-    updated = news.model_copy(
-        update={
-            "status": {"resolve": "resolved", "dismiss": "dismissed", "reopen": "open"}[
-                body.operation
-            ],
-            "status_note": body.note,
-            "status_operation_id": body.operation_id,
-            "status_request_digest": digest,
-        }
-    )
+    update: dict = {
+        "status_note": body.note,
+        "status_operation_id": body.operation_id,
+        "status_request_digest": digest,
+    }
+    if body.operation == "link_story":
+        from app.modules.intelligence.newsroom import newsroom_service
+
+        # The link names a story only a reader of both records could see.
+        if body.story_id is None or await newsroom_service.readable(body.story_id, user) is None:
+            raise HTTPException(status_code=404, detail="Story not found")
+        update["story_id"] = body.story_id
+    elif body.story_id is not None:
+        raise HTTPException(status_code=422, detail="Only link_story takes a story")
+    else:
+        update["status"] = NEWS_OPERATIONS[body.operation]
+    updated = news.model_copy(update=update)
     saved = await intelligence_service.repository.save(
         "news", updated, expected_revision=body.expected_revision
     )

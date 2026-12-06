@@ -90,6 +90,30 @@ def decode_security(parsed: ParsedStatement) -> SecurityOperation | None:
                     "grant_access" if words[0] == "GRANT" else "revoke_access",
                     (identifiers[-1], database, table, privilege, catalog),
                 )
+    if kind in {"GrantOnFuncContext", "RevokeOnFuncContext"}:
+        names = [node for node in nodes if type(node).__name__ == "QualifiedNameContext"]
+        privileges = [node for node in nodes if type(node).__name__ == "PrivilegeTypeContext"]
+        clauses = [node for node in nodes if type(node).__name__ == "GrantRevokeClauseContext"]
+        if len(names) == len(privileges) == len(clauses) == 1:
+            name_tokens = [
+                token
+                for token in parsed.visible_tokens
+                if names[0].start.start <= token.start <= names[0].stop.stop
+            ]
+            if (
+                len(name_tokens) == 3
+                and name_tokens[1].text == "."
+                and _value(parsed, privileges[0]).upper() == "USAGE"
+                and clauses[0].start.text.upper() == "ROLE"
+                and "GLOBAL" not in words
+                and "OPTION" not in words
+            ):
+                # USAGE on one function: Ranger's database + function resource.
+                database, function = (token.text.strip("`'\"") for token in name_tokens[0::2])
+                return SecurityOperation(
+                    "grant_function" if words[0] == "GRANT" else "revoke_function",
+                    (identifiers[-1], database, function, "USAGE"),
+                )
     if kind == "ShowRolesStatementContext" and len(words) == 2:
         return SecurityOperation("list_roles")
     if kind == "NovaSecurityShowStatementContext":
@@ -140,6 +164,19 @@ async def execute_security_operation(
             table=identifiers[2],
             accesses=[identifiers[3]],
         )
+    elif operation.kind in {"grant_function", "revoke_function"}:
+        method = (
+            service.grant_access if operation.kind == "grant_function" else service.revoke_access
+        )
+        await method(
+            security,
+            role=identifiers[0],
+            catalog="default_catalog",
+            database=identifiers[1],
+            table=identifiers[2],
+            accesses=["usage"],
+            resource_type="function",
+        )
     elif operation.kind in {"list_roles", "available_roles"}:
         if operation.kind == "available_roles":
             names = await service.available_roles(security, connection=connection)
@@ -181,6 +218,8 @@ async def execute_security_operation(
         "revoke_role_from_role": "REVOKE ROLE FROM ROLE",
         "grant_access": "GRANT",
         "revoke_access": "REVOKE",
+        "grant_function": "GRANT USAGE ON FUNCTION",
+        "revoke_function": "REVOKE USAGE ON FUNCTION",
     }
     role = (
         identifiers[1]

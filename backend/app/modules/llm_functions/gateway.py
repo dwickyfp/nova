@@ -90,6 +90,26 @@ class Resolution:
     api_key: str
 
 
+SQL_FUNCTIONS_REFUSAL = (
+    "This AI provider is turned off for SQL AI functions. "
+    "An administrator can allow it under AI Providers."
+)
+
+
+async def _audit_sql_function_refusal(alias: dict[str, Any], provider_id: str) -> None:
+    from app.common.audit import write_audit_log
+
+    try:
+        await write_audit_log(
+            event_type="AI_FUNCTION", user_name="nova-ai", action="INVOKE",
+            object_type="AI_PROVIDER", object_name=provider_id[:128], status="REFUSED",
+            error_message=f"sql_functions_disabled:{str(alias.get('alias_name', ''))[:64]}",
+            decision="deny",
+        )
+    except Exception:  # noqa: BLE001 - an audit outage must not hide the refusal
+        logger.warning("AI function refusal audit write failed", exc_info=True)
+
+
 class GatewayRefusal(Exception):
     def __init__(self, status_code: int, message: str) -> None:
         super().__init__(message)
@@ -193,6 +213,9 @@ class LLMGateway:
         provider = await ai_service.get_provider(alias["provider_id"])
         if not template or not provider or not provider.get("is_active", True):
             raise GatewayRefusal(503, "AI function provider is unavailable")
+        if provider.get("sql_functions_enabled") is False:
+            await _audit_sql_function_refusal(alias, provider["id"])
+            raise GatewayRefusal(403, SQL_FUNCTIONS_REFUSAL)
         model = await ai_service.get_model(alias["model_id"]) if alias.get("model_id") else None
         api_key = await ai_service.get_provider_api_key(alias["provider_id"])
         if not api_key or not provider.get("endpoint"):

@@ -111,10 +111,22 @@ async def test_a_model_chart_becomes_a_native_draft_chart_with_its_governed_sour
     ('d = DatavizChart("x", {}, "dr1.forged.mac")', "Nova"),
     ("root = Header(\"Not a page\")", "Page"),
     ('$x = @Value("evidence_1", "revenue")', "literal"),
+    ('m = Metric("Orders", @Value("evidence_1", "orders", "sum"), "number", '
+     'null, null, null, null, "points")', "percent format"),
+    ('m = Metric("Orders", @Value("evidence_1", "orders", "sum"), "number", '
+     'null, null, null, null, null, "sideways")', "better"),
 ])
 async def test_invalid_statements_are_refused_with_a_reason(line, error):
     with pytest.raises(ul.LayoutError, match=error):
         await ul.check_statement(line, _ctx(), state_names=set(), defined=set())
+
+
+async def test_a_rate_metric_takes_a_delta_in_points_and_a_better_direction():
+    line = ('m = Metric("Orders share", @Value("evidence_1", "orders", "sum") / 100, "percent", '
+            '@Value("evidence_1", "orders", "sum") / 1000, "since June", '
+            'null, null, "points", "down")')
+    statement = await ul.check_statement(line, _ctx(), state_names=set(), defined=set())
+    assert statement.text.endswith('"points", "down")')
 
 
 async def test_a_table_shows_bounded_rows_of_its_result():

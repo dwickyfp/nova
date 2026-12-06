@@ -26,6 +26,7 @@ from app.observability.metrics import (
 
 from .data_mover import DataMovementError
 from .jobs import (
+    MIGRATION_WORKER,
     MigrationLeaseLost,
     clear_job_session,
     job_session_id,
@@ -221,7 +222,11 @@ class MigrationJobWorker:
                 await heartbeat
                 raise MigrationLeaseLost()
             status, result = await operation_task
-            if await self._finish(job_id, generation, status=status, result=result):
+            cancelled = result.get("cancelled") and status == "interrupted"
+            error_code = "cancelled" if cancelled else None
+            if await self._finish(
+                job_id, generation, status=status, result=result, error_code=error_code,
+            ):
                 finished_status = status
                 await self._audit_safely(job, status)
         except asyncio.CancelledError:
@@ -422,7 +427,15 @@ class MigrationJobWorker:
                 raise MigrationLeaseLost()
 
         for database in databases:
-            await progress(database)
+            try:
+                await progress(database)
+            except MigrationLeaseLost:
+                current = await migration_job_repo.get(MIGRATION_WORKER, job["id"])
+                if (current and current["status"] == "running"
+                        and current["lease_generation"] == generation
+                        and current.get("cancel_requested_at")):
+                    return "interrupted", {"results": results, "cancelled": True}
+                raise
             try:
                 if database not in available:
                     raise SourceConnectionError("Selected database is no longer available")

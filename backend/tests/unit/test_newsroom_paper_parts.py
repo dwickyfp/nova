@@ -5,7 +5,8 @@ from datetime import date, timedelta
 import pytest
 from fastapi import HTTPException
 
-from app.modules.intelligence.newsroom_contracts import NewsPreferences
+from app.modules.intelligence.newsroom import read_events, story_events
+from app.modules.intelligence.newsroom_contracts import NewsConfig, NewsPreferences, ProofGroup
 from tests.benchmark.news import dataset, warehouse
 from tests.unit._newsroom import Newsroom
 
@@ -141,3 +142,85 @@ async def test_only_a_proven_story_is_marked_read(room):
     with pytest.raises(HTTPException) as denied:
         await room.service.mark_read(story["id"], room.user("news_jakarta"))
     assert denied.value.status_code == 404
+
+
+async def test_the_masthead_name_comes_from_the_view_settings(room):
+    paper = await room.service.newspaper(room.user("news_manager"), day=BANDUNG_DAY)
+    assert paper["sections"][0]["paper_name"] is None
+
+    await room.enable(paper_name="Toko Nusantara Daily")
+    paper = await room.service.newspaper(room.user("news_manager"), day=BANDUNG_DAY)
+    assert paper["sections"][0]["paper_name"] == "Toko Nusantara Daily"
+
+
+async def test_city_drivers_carry_map_centres_from_the_city_reference(room):
+    stories = await room.read("news_manager", NATIONAL_DAY)
+    [total] = [story for story in stories if not story["slice"] and story["drivers"]][:1]
+    cities = [d["value"] for d in total["drivers"] if d["dimension"] == "city"]
+    if len(cities) >= 2:
+        for city in cities:
+            lat, lon = total["places"][city]
+            assert -11 < lat < 6 and 95 < lon < 141
+    # Values that are not known cities never get a place.
+    assert all(
+        name in {d["value"] for d in total["drivers"]} | {(total["slice"] or {}).get("value")}
+        for name in total["places"]
+    )
+    assert not any(
+        d["value"] in total["places"] for d in total["drivers"] if d["dimension"] != "city"
+    )
+
+
+async def test_the_email_wish_is_kept_with_the_reader_preferences(room):
+    reader = room.user("news_manager")
+    await room.service.set_preferences(reader, NewsPreferences(email_critical=True))
+
+    paper = await room.service.newspaper(reader, day=BANDUNG_DAY)
+    assert paper["preferences"]["email_critical"] is True
+
+
+async def test_a_slice_story_compares_with_its_peers_only_for_a_whole_reader(room):
+    [story] = await room.read("news_manager", BANDUNG_DAY)
+    assert story["slice"] == {"dimension": "city", "value": "Bandung"}
+    assert story["peers"] and "Bandung" not in {peer["value"] for peer in story["peers"]}
+    assert len(story["comparison"]) == len(story["series"])
+    assert story["places"]["Bandung"] and story["places"]["Jakarta"]
+    assert "peer_proof" not in story
+
+    # A reader limited to Bandung still reads the story, without other cities.
+    [own] = await room.read("news_bandung", BANDUNG_DAY)
+    assert own["id"] == story["id"]
+    assert own["peers"] == own["comparison"] == []
+    assert own["places"] == {}
+
+
+def test_business_events_mark_the_day_a_slice_moves_to_a_new_value():
+
+    config = NewsConfig(
+        execution_role="r", metrics=["refunds"], count_metric="orders",
+        slice_dimensions=["city"], time_dimension="day", event_dimension="courier",
+    )
+    group = ProofGroup(key="k", metric="orders", dimension="city", event="courier", plan={})
+    rows = [
+        ["2026-11-16", "Surabaya", "SiCepat", 40],
+        ["2026-11-17", "Surabaya", "SiCepat", 38],
+        ["2026-11-17", "Surabaya", "JNE Express", 2],
+        ["2026-11-18", "Surabaya", "JNE Express", 41],
+        ["2026-11-18", "Surabaya", "SiCepat", 1],
+        ["2026-11-18", "Malang", "SiCepat", 9],
+        ["2026-11-19", "Malang", "SiCepat", 9],
+    ]
+    parsed = read_events(
+        group, config, {"columns": ["day", "city", "courier", "orders"], "rows": rows}
+    )
+    assert parsed is not None and parsed.digest()[1] == len(rows)
+    [event] = story_events(
+        parsed.leading["Surabaya"], "courier", date(2026, 11, 1), date(2026, 11, 30)
+    )
+    assert (event.date, event.value, event.previous) == (
+        date(2026, 11, 18), "JNE Express", "SiCepat",
+    )
+    november = (date(2026, 11, 1), date(2026, 11, 30))
+    assert story_events(parsed.leading["Malang"], "courier", *november) == []
+    assert read_events(group, config, {"columns": ["day", "city", "orders"], "rows": []}) is None
+    assert read_events(group, config, {"columns": [], "rows": [], "truncated": True}) is None

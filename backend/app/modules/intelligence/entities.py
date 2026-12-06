@@ -18,6 +18,7 @@ from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
 from app.core.metadata_db import MetadataConflict
 from app.modules.agents.semantic.expressions import quote_identifier, quote_source
+from app.modules.agents.skill_sharing import SECURITY_ADMIN_ROLES
 from app.modules.assistant.skills import contains_credential_shape
 from app.modules.intelligence.access import can_manage
 from app.modules.intelligence.metadata_repository import intelligence_metadata, user_actor
@@ -26,16 +27,21 @@ from app.modules.query.service import query_service
 router = APIRouter()
 CurrentUser = Annotated[dict, Depends(get_current_user)]
 _SECRET_ASSIGNMENT = re.compile(r"\b(?:api[_-]?key|password|secret|token)\s*[:=]\s*\S+", re.I)
+_ROLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+KeyType = Literal["VARCHAR", "BIGINT", "INT", "DATE", "DATETIME"]
 
 
 class EntityCreate(BaseModel):
     name: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     description: str = Field(default="", max_length=4096)
     catalog: str = Field(default="default_catalog", max_length=128)
-    database: str = Field(min_length=1, max_length=128)
+    database: str = Field(default="", max_length=128)
     schema_name: str = Field(default="", max_length=128)
-    relation: str = Field(min_length=1, max_length=512)
+    # Frame 18a: an entity may start without a source; feature views bind one later.
+    relation: str | None = Field(default=None, min_length=1, max_length=512)
     key_columns: list[str] = Field(min_length=1, max_length=8)
+    key_types: list[KeyType] | None = Field(default=None, max_length=8)
+    owner_role: str | None = Field(default=None, max_length=128)
     tags: list[str] = Field(default_factory=list, max_length=32)
 
     @field_validator("catalog", "database", "schema_name")
@@ -47,7 +53,9 @@ class EntityCreate(BaseModel):
 
     @field_validator("relation")
     @classmethod
-    def validate_relation(cls, value: str) -> str:
+    def validate_relation(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         quote_source(value)
         if len(value.split(".")) < 2:
             raise ValueError("Entity relation must include a database")
@@ -71,11 +79,28 @@ class EntityCreate(BaseModel):
             raise ValueError("Entity tags must be unique")
         return value
 
+    @field_validator("owner_role")
+    @classmethod
+    def validate_owner_role(cls, value: str | None) -> str | None:
+        if value is not None and not _ROLE.fullmatch(value):
+            raise ValueError("Owner role must be a role name")
+        return value
+
     @model_validator(mode="after")
     def validate_metadata(self) -> EntityCreate:
-        parts = self.relation.split(".")
-        if parts[-2] != self.database or (len(parts) == 3 and parts[0] != self.catalog):
-            raise ValueError("Entity relation must match catalog and database")
+        if self.relation is None:
+            if not self.owner_role:
+                raise ValueError("An entity without a source needs an owner role")
+            # A sourceless entity has no catalog, database or schema.
+            self.catalog = self.database = self.schema_name = ""
+        else:
+            parts = self.relation.split(".")
+            if not self.database or parts[-2] != self.database or (
+                len(parts) == 3 and parts[0] != self.catalog
+            ):
+                raise ValueError("Entity relation must match catalog and database")
+        if self.key_types is not None and len(self.key_types) != len(self.key_columns):
+            raise ValueError("Give one type for each key column")
         text = " ".join((self.description, *self.tags))
         if contains_credential_shape(text) or _SECRET_ASSIGNMENT.search(text):
             raise ValueError("Entity metadata must not contain credentials")
@@ -89,9 +114,11 @@ class EntityResponse(BaseModel):
     catalog: str
     database: str
     schema_name: str
-    relation: str
+    relation: str | None
     key_columns: list[str]
+    key_types: list[str] | None = None
     owner: str
+    owner_role: str | None = None
     tags: list[str]
     status: Literal["ACTIVE", "DEPRECATED"]
     created_at: str | None = None
@@ -117,6 +144,50 @@ class EntityRegistry:
             return False
 
     @staticmethod
+    async def _in_role(user: dict, role: str) -> bool:
+        """Whether the caller's session holds ``role``, directly or through the
+        role hierarchy, as the engine reports it for the caller. Fails closed."""
+        if not _ROLE.fullmatch(role):
+            return False
+        try:
+            result = await query_service.execute(
+                sql=f"SELECT is_role_in_session('{role}')",
+                username=user["username"],
+                encrypted_password=user["encrypted_password"],
+                role=user.get("active_role"),
+                session_id=user.get("session_id"),
+                max_rows=1,
+            )
+        except Exception:
+            return False
+        rows = result.rows or []
+        if result.error or not rows or not rows[0]:
+            return False
+        return str(rows[0][0]).strip().lower() in {"1", "true"}
+
+    async def _visible(self, entity: EntityResponse, user: dict) -> bool:
+        """An entity with a source: the caller reads its source. Without one
+        (0086): an admin, its owner role, or, once a feature view binds a
+        source, the caller reads that source with the entity's keys."""
+        if entity.relation is not None:
+            return await self._authorized(
+                user, entity.relation, entity.key_columns, entity.database
+            )
+        if str(user.get("active_role") or "") in SECURITY_ADMIN_ROLES:
+            return True
+        if entity.owner_role and await self._in_role(user, entity.owner_role):
+            return True
+        async with intelligence_metadata(user_actor(user), read_only=True) as repo:
+            sources = await repo.entity_sources(entity.id)
+        for source in sources:
+            parts = source.split(".")
+            if len(parts) >= 2 and await self._authorized(
+                user, source, entity.key_columns, parts[-2]
+            ):
+                return True
+        return False
+
+    @staticmethod
     def _decode(row: dict) -> EntityResponse:
         return EntityResponse(
             id=row["id"],
@@ -127,7 +198,9 @@ class EntityRegistry:
             schema_name=row["schema_name"],
             relation=row["relation_name"],
             key_columns=list(row["key_columns"]),
+            key_types=list(row["key_types"]) if row.get("key_types") else None,
             owner=row["owner_name"],
+            owner_role=row.get("owner_role"),
             tags=list(row["tags"] or []),
             status=row["status"],
             created_at=str(row["created_at"]) if row["created_at"] else None,
@@ -140,7 +213,7 @@ class EntityRegistry:
         visible = []
         for row in rows:
             entity = self._decode(row)
-            if await self._authorized(user, entity.relation, entity.key_columns, entity.database):
+            if await self._visible(entity, user):
                 visible.append(entity)
         return visible
 
@@ -150,15 +223,17 @@ class EntityRegistry:
         if row is None:
             return None
         entity = self._decode(row)
-        return (
-            entity
-            if await self._authorized(user, entity.relation, entity.key_columns, entity.database)
-            else None
-        )
+        return entity if await self._visible(entity, user) else None
 
     async def create(self, body: EntityCreate, user: dict) -> EntityResponse:
-        if not await self._authorized(user, body.relation, body.key_columns, body.database):
-            raise HTTPException(status_code=403, detail="Source relation is unavailable")
+        if body.relation is not None:
+            if not await self._authorized(user, body.relation, body.key_columns, body.database):
+                raise HTTPException(status_code=403, detail="Source relation is unavailable")
+        elif str(user.get("active_role") or "") not in SECURITY_ADMIN_ROLES and not (
+            body.owner_role and await self._in_role(user, body.owner_role)
+        ):
+            # The owner role must be one the creator holds.
+            raise HTTPException(status_code=403, detail="You do not hold that owner role")
         entity_id = str(uuid4())
         try:
             # The scoped name is the primary key: a taken name conflicts in PG.
@@ -173,6 +248,8 @@ class EntityRegistry:
                         "schema": body.schema_name,
                         "relation": body.relation,
                         "key_columns": body.key_columns,
+                        "key_types": body.key_types,
+                        "owner_role": body.owner_role,
                         "tags": body.tags,
                     }
                 )
@@ -197,7 +274,11 @@ class EntityRegistry:
 
     async def deprecate(self, entity_id: str, user: dict) -> bool:
         entity = await self.get(entity_id, user)
-        if entity is None or not can_manage(entity.owner, user):
+        if entity is None:
+            return False
+        if not can_manage(entity.owner, user) and not (
+            entity.owner_role and await self._in_role(user, entity.owner_role)
+        ):
             return False
         async with intelligence_metadata(user_actor(user)) as repo:
             row = await repo.get_entity(entity_id)

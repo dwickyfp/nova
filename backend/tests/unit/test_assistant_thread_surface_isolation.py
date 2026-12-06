@@ -56,7 +56,9 @@ async def test_studio_cannot_open_a_neva_thread(monkeypatch):
 
 async def test_studio_trace_uses_the_agent_scope(monkeypatch):
     store = SimpleNamespace(
-        get_thread=AsyncMock(return_value={"agent_id": None}), list_messages=AsyncMock()
+        agent_conversation=AsyncMock(
+            return_value=[{"agent_id": None, "user_name": "alice", "message_id": None}]
+        )
     )
 
     @asynccontextmanager
@@ -73,5 +75,36 @@ async def test_studio_trace_uses_the_agent_scope(monkeypatch):
         )
         is None
     )
-    store.get_thread.assert_awaited_once_with("neva-thread")
-    store.list_messages.assert_not_awaited()
+    store.agent_conversation.assert_awaited_once_with("neva-thread")
+
+
+async def test_another_persons_conversation_needs_an_audit_first(monkeypatch):
+    row = {
+        "agent_id": "a1",
+        "user_name": "bo",
+        "thread_id": "t1",
+        "title": "Q",
+        "created_at": None,
+        "updated_at": None,
+        "message_id": None,
+    }
+    store = SimpleNamespace(agent_conversation=AsyncMock(return_value=[row]))
+
+    @asynccontextmanager
+    async def scope(owner):
+        yield store
+
+    monkeypatch.setattr(observability, "_store", scope)
+    # Without an audit (not a security administrator) nothing is returned.
+    assert await observability.thread_trace(owner_name="ana", agent_id="a1", thread_id="t1") is None
+    audit = AsyncMock(side_effect=RuntimeError("audit store down"))
+    with pytest.raises(RuntimeError):
+        await observability.thread_trace(
+            owner_name="ana", agent_id="a1", thread_id="t1", audit=audit
+        )
+    audit = AsyncMock()
+    trace = await observability.thread_trace(
+        owner_name="ana", agent_id="a1", thread_id="t1", audit=audit
+    )
+    audit.assert_awaited_once_with(row)
+    assert trace is not None and trace["read_only"] is True and trace["user_name"] == "bo"

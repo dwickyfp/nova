@@ -48,6 +48,7 @@ from app.modules.intelligence.autopilot import router as semantic_autopilot_rout
 from app.modules.intelligence.business_events_router import router as business_events_router
 from app.modules.intelligence.engine_router import router as intelligence_engine_router
 from app.modules.intelligence.entities import router as entities_router
+from app.modules.intelligence.feature_runs import router as feature_runs_router
 from app.modules.intelligence.feature_store import router as feature_store_router
 from app.modules.intelligence.search import router as search_router
 from app.modules.intelligence.semantic_views import router as semantic_views_router
@@ -58,13 +59,16 @@ from app.modules.migration.router import router as migration_router
 from app.modules.ml_engine.internal_router import router as ml_internal_router
 from app.modules.ml_engine.router import router as ml_router
 from app.modules.monitoring.router import router as monitoring_router
+from app.modules.navigation.router import router as navigation_router
 from app.modules.notebooks.router import router as notebooks_router
+from app.modules.notifications.router import router as notifications_router
 from app.modules.objects.router import router as objects_router
 from app.modules.ontology.router import router as ontology_router
 from app.modules.pipes.router import router as pipes_router
 from app.modules.query.router import router as query_router
 from app.modules.query_autopilot.router import router as query_autopilot_router
 from app.modules.resource_groups.router import router as resource_groups_router
+from app.modules.search.router import router as global_search_router
 from app.modules.stages.router import router as stages_router
 from app.modules.streams.router import router as streams_router
 from app.modules.system.router import router as system_router
@@ -288,6 +292,11 @@ def create_app() -> FastAPI:
     app.include_router(stages_router, prefix=f"{prefix}/stages", tags=["stages"])
     app.include_router(explorer_router, prefix=f"{prefix}/explorer", tags=["explorer"])
     app.include_router(home_router, prefix=f"{prefix}/home", tags=["home"])
+    app.include_router(
+        notifications_router, prefix=f"{prefix}/notifications", tags=["notifications"]
+    )
+    app.include_router(navigation_router, prefix=f"{prefix}/navigation", tags=["navigation"])
+    app.include_router(global_search_router, prefix=f"{prefix}/search", tags=["search"])
     app.include_router(system_router, prefix=f"{prefix}/system", tags=["system"])
     app.include_router(users_router, prefix=f"{prefix}/users", tags=["users"])
     app.include_router(
@@ -307,6 +316,7 @@ def create_app() -> FastAPI:
     )
     app.include_router(entities_router, prefix=f"{prefix}/entities", tags=["entities"])
     app.include_router(feature_store_router, prefix=f"{prefix}/features", tags=["features"])
+    app.include_router(feature_runs_router, prefix=f"{prefix}/features", tags=["features"])
     app.include_router(llm_fn_router, prefix=f"{prefix}/ai", tags=["ai"])
     app.include_router(ml_router, prefix=f"{prefix}/ml", tags=["ml"])
     app.include_router(ml_internal_router, prefix=f"{prefix}/internal/ml", tags=["internal"])

@@ -234,7 +234,7 @@ class _FileAnswerProvider:
     def __init__(self):
         self.messages = []
 
-    async def resolve(self, *, provider_id=None, model=None):
+    async def resolve(self, *, provider_id=None, model=None, for_agent=False):
         return ProviderConfig(
             provider_id="fake", model="file-reader", endpoint="https://example.test/v1",
             api_key="test",

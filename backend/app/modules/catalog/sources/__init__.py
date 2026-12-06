@@ -96,6 +96,8 @@ class SourceInfo:
     label: str
     object_groups: tuple[str, ...]
     system_schemas: frozenset[str] = frozenset()
+    #: How a connection-backed catalog signs in to its source (method name only).
+    sign_in_method: str | None = None
 
 
 def describe_catalog_source(catalog_type: str | None) -> SourceInfo:
@@ -104,7 +106,7 @@ def describe_catalog_source(catalog_type: str | None) -> SourceInfo:
     source = SOURCES.get(_ALIASES.get(key, key))
     if source is not None:
         return SourceInfo(source.connector_type, source.label, source.object_groups,
-                          source.system_schemas)
+                          source.system_schemas, source.sign_in_method)
     if key == "internal":
         return SourceInfo("internal", _OTHER_LABELS[key], NATIVE_GROUPS)
     return SourceInfo(key or "external", _OTHER_LABELS.get(key, key.title() or "External"),

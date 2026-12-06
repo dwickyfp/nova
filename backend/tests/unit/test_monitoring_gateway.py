@@ -146,6 +146,32 @@ async def test_only_a_query_id_reaches_cancel_query(engine, query_id) -> None:
     assert engine.statements == [] and engine.opened == []
 
 
+@pytest.mark.asyncio
+async def test_ops_admin_termination_audits_the_active_actor_before_and_after(engine, monkeypatch):
+    from app.modules.monitoring import service
+
+    events = []
+    actor = SecurityContext("dwicky", "OPS_ADMIN", session_id="ops", security_context_version=7)
+
+    async def record(**event):
+        events.append(event)
+        if event["status"] == "STARTED":
+            assert not engine.statements
+        return "request-id"
+
+    monkeypatch.setattr(service, "write_audit_log", record)
+    assert await monitoring_service.kill_query(QUERY_ID, actor=actor)
+    assert [e["status"] for e in events] == ["STARTED", "SUCCESS"]
+    assert events[1]["query_id"] == "request-id"
+    for event in events:
+        identity = (event["user_name"], event["active_role"], event["session_id"])
+        assert identity == ("dwicky", "OPS_ADMIN", "ops")
+        assert event["security_context_version"] == 7
+        assert (event["action"], event["object_name"]) == ("STOP_QUERY", QUERY_ID)
+
+
+
+
 async def test_a_cancel_the_gateway_refuses_is_reported_as_failed(engine) -> None:
     engine.refuse = True
     assert await monitoring_service.kill_query(QUERY_ID, actor=ADMIN) is False
@@ -207,11 +233,13 @@ async def test_starrocks_keeps_its_process_list_kill_and_frontend_metrics(monkey
     monkeypatch.setattr(engine_package, "current_engine", lambda: StarRocksEngine())
     calls: list[tuple] = []
 
-    async def active() -> list:
+    async def active(*, actor) -> list:
+        assert actor == ADMIN
         calls.append(("active",))
         return []
 
-    async def kill(connection_id: int) -> bool:
+    async def kill(connection_id: int, *, actor) -> bool:
+        assert actor == ADMIN
         calls.append(("kill", connection_id))
         return True
 

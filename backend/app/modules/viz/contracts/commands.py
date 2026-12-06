@@ -306,6 +306,10 @@ class Operation(Contract):
     operation_id: UUID
     expected_revision: Revision
     changes: tuple[Change, ...] = Field(min_length=1, max_length=100)
+    # Who drafted the change: the person, or Astro with the person accepting it
+    # (D10b "By Astro"). The revision is still saved as the person; this is a
+    # label for Version history and grants nothing.
+    origin: Literal["person", "astro"] = "person"
 
 
 class Grant(Contract):

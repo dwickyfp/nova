@@ -17,6 +17,8 @@ from app.core.metadata_scope import acting_as_sync
 from app.core.redis import session_store
 from app.core.security import session_can_connect, session_password
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
+from app.modules.ml_engine.execution.progress import TrainingProgress
+from app.modules.ml_engine.execution.progress import current as training_tracker
 from app.modules.ml_engine.jobs import (
     ClaimedJob,
     LocalOutcome,
@@ -169,6 +171,7 @@ class MLJobWorker:
         training: asyncio.Task | None = None
         stopping = False
         outcome = LocalOutcome("failed", error_kind="failed", error_message="Training failed")
+        progress_token = training_tracker.set(TrainingProgress.create())
         try:
             session_id, session = await self._session(job)
             request = json.loads(job["request_json"])
@@ -215,6 +218,7 @@ class MLJobWorker:
         except Exception as exc:
             logger.error("ML training failed: %s", type(exc).__name__)
         finally:
+            training_tracker.reset(progress_token)
             stop_heartbeat.set()
             if training is not None and not training.done():
                 training.cancel()

@@ -23,42 +23,32 @@ kept separate so tightening the kill surface later is a one-line change. See the
 constants below for why the system-pool reads still need a backend gate.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from datetime import UTC, datetime
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
-from app.core.metadata_scope import actor_for
+from app.core.metadata_scope import actor_for, metadata_transaction
 from app.core.role_gates import require_active_role
+from app.modules.monitoring import health_samples, operational_rules
 from app.modules.monitoring.ai_usage import AIUsageUnavailable, ai_usage_service
+from app.modules.monitoring.operational_rules import RuleChange
 from app.modules.monitoring.runtime_health import RuntimeHealthResponse
 from app.modules.monitoring.service import monitoring_service
+from app.modules.monitoring.usage_export import Dimension, Format, Interval, export_usage
 from app.modules.users.router import ADMIN_ROLES as ADMIN_ROLES
 
 router = APIRouter()
 
-# Engine monitoring reads run through the system pool (``db.execute_system``),
-# so StarRocks' own grant filter never sees the caller and every row is readable
-# regardless of privilege. The backend is therefore the access boundary on this
-# surface. Audit history additionally runs in the caller's metadata transaction,
-# where row-level security shows every event only to an administration role.
-#
-# Roles permitted to read monitoring data. Reused, not re-declared, from
-# ``modules/users/router.py`` (same list ``/users`` and task orchestration use):
-# ``ACCOUNTADMIN`` plus the StarRocks user/security administration roles. Because
-# the reads cross every user's audit trail, cost history and processlist, a
-# non-admin holding only query grants must not reach them.
-READ_ROLES = ADMIN_ROLES
-
-# Roles permitted to kill a running query. Narrower than ``READ_ROLES`` on
-# purpose: ``kill_query`` runs ``KILL QUERY`` on the root pool, so it terminates
-# *another* user's query and is a cross-tenant denial-of-service primitive. Only
-# the cluster/security administrators may hold it — the same role set as the
-# rest of the admin surface.
-KILL_ROLES = ADMIN_ROLES
-
-# Built once so routes use module-level dependencies instead of calling
-# ``Depends(...)`` in argument defaults (ruff B008).
+# Operations may inspect workload activity and stop statements. Security
+# audit history retains the administration role set used by the users router.
+READ_ROLES = (*ADMIN_ROLES, "OPS_ADMIN")
+KILL_ROLES = READ_ROLES
 require_read = Depends(require_active_role(*READ_ROLES))
 require_kill = Depends(require_active_role(*KILL_ROLES))
+require_audit = Depends(require_active_role(*ADMIN_ROLES))
 
 
 @router.get("/ai/usage")
@@ -66,19 +56,47 @@ async def get_ai_usage(
     days: int = Query(7, ge=1, le=30),
     source: str | None = Query(None, pattern="^(assistant|functions)$"),
     model: str | None = Query(None, max_length=128),
+    models: Annotated[list[str] | None, Query(max_length=50)] = None,
     user_name: str | None = Query(None, max_length=128),
     offset: int = Query(0, ge=0, le=30000),
     limit: int = Query(25, ge=1, le=100),
     user: dict = require_read,
 ) -> dict:
+    if models and any(len(name) > 128 for name in models):
+        raise HTTPException(422, "Model names are limited to 128 characters")
     try:
         return await ai_usage_service.dashboard(
             actor=actor_for(user),
-            days=days, source=source, model=model, user_name=user_name,
+            days=days, source=source, model=model, models=models, user_name=user_name,
             offset=offset, limit=limit,
         )
     except AIUsageUnavailable:
         raise HTTPException(503, "AI usage history is temporarily unavailable") from None
+
+
+@router.get("/ai/usage/export")
+async def export_ai_usage(
+    days: int = Query(7, ge=1, le=30),
+    interval: Interval = "day",
+    file_format: Format = "csv",
+    dimensions: Annotated[list[Dimension] | None, Query(max_length=4)] = None,
+    user: dict = require_read,
+) -> Response:
+    from starlette.concurrency import run_in_threadpool
+
+    try:
+        data = await ai_usage_service.dashboard(actor=actor_for(user), days=days, limit=30_000)
+    except AIUsageUnavailable:
+        raise HTTPException(503, "AI usage history is temporarily unavailable") from None
+    if any(row["status"] != "available" for row in data["coverage"] if row["period"] == "current"):
+        raise HTTPException(409, "Usage records are incomplete. Try a shorter period.")
+    content, media_type = await run_in_threadpool(
+        export_usage, data["activities"], interval, dimensions or [], file_format,
+    )
+    return Response(content, media_type=media_type, headers={
+        "Content-Disposition": f'attachment; filename="token-use.{file_format}"',
+        "Cache-Control": "private, no-store",
+    })
 
 
 # ── Response Models ──────────────────────────────────────────────────
@@ -87,6 +105,10 @@ async def get_ai_usage(
 class PaginatedResponse(BaseModel):
     items: list[dict]
     total: int
+
+
+class AuditPageResponse(PaginatedResponse):
+    people: list[dict] = []
 
 
 class QueryStatsResponse(BaseModel):
@@ -169,7 +191,7 @@ async def get_query_stats(
 # ── Audit Trail ──────────────────────────────────────────────────────
 
 
-@router.get("/audit", response_model=PaginatedResponse)
+@router.get("/audit", response_model=AuditPageResponse)
 async def get_audit_trail(
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -178,11 +200,19 @@ async def get_audit_trail(
     status: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
-    user: dict = require_read,
+    result: str | None = None,
+    users: Annotated[list[str] | None, Query()] = None,
+    change_kind: str | None = None,
+    change_search: str | None = None,
+    rule_changes_only: bool = False,
+    user: dict = require_audit,
 ):
     """Paginated audit trail — all event types from AUDIT_LOG."""
-    result = await monitoring_service.get_audit_trail(
+    response = await monitoring_service.get_audit_trail(
         actor=actor_for(user),
+        result=result, users=tuple(users or ()),
+        change_kind=change_kind, change_search=change_search,
+        rule_changes_only=rule_changes_only,
         limit=limit,
         offset=offset,
         event_type=event_type,
@@ -191,7 +221,7 @@ async def get_audit_trail(
         date_from=date_from,
         date_to=date_to,
     )
-    return PaginatedResponse(**result)
+    return AuditPageResponse(**response)
 
 
 # ── Active Queries ───────────────────────────────────────────────────
@@ -328,6 +358,27 @@ async def get_data_loads(
     return PaginatedResponse(**result)
 
 
+class LoadIdentity(BaseModel):
+    label: str
+    database: str
+    table: str
+
+
+@router.get("/loads/recovery")
+async def load_recovery_options(label: str, database: str, table: str, user: dict = require_read):
+    from .load_recovery import managed_file
+
+    return {"can_retry": await managed_file(label, database, table, user) is not None}
+
+
+@router.post("/loads/retry", status_code=204)
+async def retry_managed_load(body: LoadIdentity, user: dict = require_read):
+    from .load_recovery import retry
+
+    await retry(body.label, body.database, body.table, user)
+    return Response(status_code=204)
+
+
 @router.get("/loads/stats", response_model=LoadStatsResponse)
 async def get_load_stats(
     user: dict = require_read,
@@ -340,6 +391,47 @@ async def get_load_stats(
 # ── Alerts ───────────────────────────────────────────────────────────
 
 
+require_rule_manager = Depends(require_active_role(*operational_rules.MANAGERS))
+
+
+@router.get("/alerts/rules")
+async def read_operational_rules(deleted: bool = False, user: dict = require_rule_manager):
+    return await operational_rules.list_rules(actor_for(user), deleted=deleted)
+
+
+@router.post("/alerts/rules/preview")
+async def preview_operational_rule(
+    definition: operational_rules.OperationalRule, user: dict = require_rule_manager,
+):
+    async with metadata_transaction(actor_for(user), read_only=True) as scope:
+        rows = await health_samples.observations(scope.connection)
+    return health_samples.history(definition.model_dump(), rows, now=datetime.now(UTC))
+
+
+@router.put("/alerts/rules/{rule_id}")
+async def save_operational_rule(
+    rule_id: UUID, change: RuleChange, user: dict = require_rule_manager,
+):
+    return await operational_rules.change_rule(
+        actor_for(user), rule_id, change.revision, "create" if change.revision == 0 else "change",
+        change.definition,
+    )
+
+
+@router.delete("/alerts/rules/{rule_id}")
+async def delete_operational_rule(
+    rule_id: UUID, revision: Annotated[int, Query(ge=1)], user: dict = require_rule_manager,
+):
+    return await operational_rules.change_rule(actor_for(user), rule_id, revision, "delete")
+
+
+@router.post("/alerts/rules/{rule_id}/restore")
+async def restore_operational_rule(
+    rule_id: UUID, revision: Annotated[int, Query(ge=1)], user: dict = require_rule_manager,
+):
+    return await operational_rules.change_rule(actor_for(user), rule_id, revision, "restore")
+
+
 @router.get("/alerts")
 async def get_alerts(
     user: dict = require_read,
@@ -349,7 +441,7 @@ async def get_alerts(
     Each rule reports ``firing`` / ``ok`` / ``unknown`` plus a severity, so the
     UI can distinguish "healthy" from "the engine did not expose this metric".
     """
-    return await monitoring_service.get_alerts()
+    return await monitoring_service.get_alerts(actor=actor_for(user))
 
 
 # ── Production readiness audit ───────────────────────────────────────

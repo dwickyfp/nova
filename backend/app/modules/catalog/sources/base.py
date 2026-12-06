@@ -151,6 +151,9 @@ class CatalogSource(ABC):
     provides_catalog: ClassVar[bool] = True
     #: What the connection credential is called, for messages.
     credential_label: ClassVar[str] = "username and password"
+    #: How the connection signs in, as the explorer names it ("password",
+    #: "access token"). A method name only, never a credential.
+    sign_in_method: ClassVar[str] = "password"
 
     def requires_credentials(self, endpoint: Endpoint) -> bool:
         """Whether a connection to ``endpoint`` needs a stored credential."""

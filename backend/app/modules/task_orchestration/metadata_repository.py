@@ -419,6 +419,41 @@ class TaskMetadataRepository:
         )
         return str(row["execution_user"]) if row else None
 
+    # ── Failure notifications (0073) ──────────────────────────────────────
+
+    async def notifications(self, graph_id: str) -> list[dict[str, Any]]:
+        """The graph's notification targets, oldest first."""
+        await self._bound()
+        return await self._all(
+            "SELECT target,channel,on_event,created_by,created_at "
+            "FROM nova_meta.config_task_notifications WHERE graph_id=%s "
+            "ORDER BY created_at,target", (graph_id,),
+        )
+
+    async def replace_notifications(self, graph_id: str, targets: list[str]) -> None:
+        """Make ``targets`` the graph's failure targets; past events are kept."""
+        await self._bound()
+        await self.connection.execute(
+            "DELETE FROM nova_meta.config_task_notifications WHERE graph_id=%s "
+            "AND target<>ALL(%s)", (graph_id, targets),
+        )
+        for target in targets:
+            await self.connection.execute(
+                "INSERT INTO nova_meta.config_task_notifications (graph_id,target,on_event) "
+                "VALUES (%s,%s,'failure') ON CONFLICT DO NOTHING", (graph_id, target),
+            )
+
+    async def failure_events(
+        self, graph_id: str, since: datetime, *, limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Failure events recorded for the graph since ``since``, newest first."""
+        await self._bound()
+        return await self._all(
+            "SELECT graph_run_id,target,channel,failed_at FROM nova_meta.audit_task_failure_events "
+            "WHERE graph_id=%s AND failed_at>=%s ORDER BY failed_at DESC,target LIMIT %s",
+            (graph_id, since, min(max(limit, 1), 200)),
+        )
+
     # ── Read model and runtime queries used by the ported callers ─────────
 
     async def _all(self, query: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
@@ -498,7 +533,29 @@ class TaskMetadataRepository:
         return await self._all(
             "SELECT graph_id,count(*) AS total,"
             "count(*) FILTER (WHERE state='success') AS success,"
-            "count(*) FILTER (WHERE state='failed') AS failed "
+            "count(*) FILTER (WHERE state='failed') AS failed,"
+            # Average wall time of successful runs, for the list's Avg time.
+            "round(avg(extract(epoch FROM finished_at-started_at)*1000) FILTER ("
+            "WHERE state='success' AND started_at IS NOT NULL AND finished_at IS NOT NULL"
+            ")) AS avg_duration_ms,"
+            # Windows for the Tasks figures and their change: the last day and
+            # the day before it, the last 30 days and the 30 before them.
+            "count(*) FILTER (WHERE started_at>=now()-interval '1 day') AS runs_day,"
+            "count(*) FILTER (WHERE started_at>=now()-interval '2 days' "
+            "AND started_at<now()-interval '1 day') AS runs_prev_day,"
+            "count(*) FILTER (WHERE state='failed' "
+            "AND started_at>=now()-interval '1 day') AS failed_day,"
+            "count(*) FILTER (WHERE state='failed' AND started_at>=now()-interval '2 days' "
+            "AND started_at<now()-interval '1 day') AS failed_prev_day,"
+            "count(*) FILTER (WHERE state='success' "
+            "AND started_at>=now()-interval '30 days') AS success_30d,"
+            "count(*) FILTER (WHERE state IN ('success','failed') "
+            "AND started_at>=now()-interval '30 days') AS finished_30d,"
+            "count(*) FILTER (WHERE state='success' AND started_at>=now()-interval '60 days' "
+            "AND started_at<now()-interval '30 days') AS success_prev_30d,"
+            "count(*) FILTER (WHERE state IN ('success','failed') "
+            "AND started_at>=now()-interval '60 days' "
+            "AND started_at<now()-interval '30 days') AS finished_prev_30d "
             "FROM nova_meta.config_task_graph_runs GROUP BY graph_id",
         )
 

@@ -448,7 +448,13 @@ impl Sessions {
     /// open session, of `whose` user only when given. The reason is
     /// `client` when `actor` cancels their own statement, `accountadmin`
     /// otherwise. False if no such statement has rows left.
-    pub fn cancel_query(&self, query_id: &str, whose: Option<&str>, actor: &str) -> bool {
+    pub fn cancel_query(
+        &self,
+        query_id: &str,
+        whose: Option<&str>,
+        actor: &str,
+        active_role: Option<&str>,
+    ) -> bool {
         let candidates: Vec<Arc<GatewaySession>> = match self.open.lock() {
             Ok(open) => open
                 .values()
@@ -462,7 +468,11 @@ impl Sessions {
             let reason = if s.principal.user == actor {
                 cancel::CLIENT
             } else {
-                cancel::ACCOUNTADMIN
+                match active_role {
+                    Some(nova_sql::plan::queries::OPS_ADMIN) => nova_sql::plan::queries::OPS_ADMIN,
+                    Some(nova_sql::plan::queries::ACCOUNTADMIN) => cancel::ACCOUNTADMIN,
+                    _ => return false,
+                }
             };
             s.cancel(query_id, reason)
         })

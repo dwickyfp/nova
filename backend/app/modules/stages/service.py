@@ -311,6 +311,58 @@ class StageService:
 
         return await asyncio.to_thread(scan)
 
+    async def scan_files(
+        self, stage: dict, limit: int, *, prefix: str = "",
+    ) -> tuple[list[dict], bool]:
+        """Every file under the stage, recursively, up to ``limit`` (the second
+        value says whether the listing stopped there). Folders are not entries."""
+        base_prefix = f"{self._resolve_prefix(stage)}/"
+        scan_prefix = base_prefix
+        if prefix:
+            scan_prefix += self._safe_relative_path(prefix, field="prefix") + "/"
+        s3, bucket = self._s3_client_for_stage(stage)
+
+        def scan() -> tuple[list[dict], bool]:
+            paginator = s3.get_paginator("list_objects_v2")
+            files: list[dict] = []
+            for page in paginator.paginate(Bucket=bucket, Prefix=scan_prefix):
+                for obj in page.get("Contents", []):
+                    name = obj["Key"][len(base_prefix):]
+                    if not name or name.endswith("/"):
+                        continue
+                    if len(files) >= limit:
+                        return files, True
+                    files.append({
+                        "name": name,
+                        "size": obj["Size"],
+                        "last_modified": obj["LastModified"].isoformat(),
+                    })
+            return files, False
+
+        return await asyncio.to_thread(scan)
+
+    async def read_range(self, stage: dict, filename: str, start: int, length: int) -> bytes:
+        """``length`` bytes of one file from ``start`` (a negative start reads
+        the last ``-start`` bytes); never more than asked, never the whole file."""
+        s3_key = self._build_key(stage, filename)
+        s3, bucket = self._s3_client_for_stage(stage)
+        span = f"bytes=-{-start}" if start < 0 else f"bytes={start}-{start + length - 1}"
+
+        def read() -> bytes:
+            body = s3.get_object(Bucket=bucket, Key=s3_key, Range=span)["Body"]
+            try:
+                return body.read(length if start >= 0 else -start)
+            finally:
+                body.close()
+
+        return await asyncio.to_thread(read)
+
+    async def file_size(self, stage: dict, filename: str) -> int:
+        s3_key = self._build_key(stage, filename)
+        s3, bucket = self._s3_client_for_stage(stage)
+        head = await asyncio.to_thread(s3.head_object, Bucket=bucket, Key=s3_key)
+        return int(head["ContentLength"])
+
     async def upload_file(self, stage: dict, filename: str, content: bytes) -> dict:
         """Upload a file to the stage's S3 path."""
         s3_key = self._build_key(stage, filename)

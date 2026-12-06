@@ -908,3 +908,129 @@ async def test_user_inventory_reads_last_login_from_pg(meta, monkeypatch):
     assert len(rows) == 1 and rows[0]["username"] == "alice"
     assert rows[0]["last_login"] is not None
     assert not any("AUDIT_LOG" in sql for sql in engine.statements)
+
+
+async def test_scope_and_named_row_rule_share_one_fenced_projection(meta, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.integrations.ranger.compiler import compile_row_filter_policy
+    from app.modules.access_control import service
+    from app.modules.access_control.service import AccessControlError, AccessControlService
+
+    actor = SecurityContext.from_session(session("sara", active="SECURITYADMIN"))
+    bindings = [("region", "region_id", ["3", "4"])]
+    target = dict(role="SALES", catalog="default_catalog", database="sales_db", table="orders")
+    original = compile_row_filter_policy(**target, bindings=bindings)
+    stored = {**original.to_api(), "id": 9}
+    ranger = AsyncMock()
+    ranger.get_policy.side_effect = lambda name: stored.copy()
+    ranger.list_policies.side_effect = lambda: [stored.copy()]
+
+    class Metadata:
+        @asynccontextmanager
+        async def transaction(self, security):
+            async with meta.transaction(
+                "access", name=security.principal, role=security.active_role
+            ) as (_, conn):
+                yield conn
+
+    monkeypatch.setattr(service, "metadata_db", Metadata)
+    access = AccessControlService(ranger)
+    named = compile_row_filter_policy(**target, bindings=[])
+    await access._prepare_row_filter(
+        actor, named, named=("orders_region_apac", "`region_id` IN (3)")
+    )
+    with pytest.raises(AccessControlError, match="verification"):
+        await access._prepare_row_filter(actor, original, assignment=("sara", "SALES", bindings))
+    stored.update(named.to_api())
+    await access._record_policy_state(actor, named, stored, ProjectionState.PROPAGATING)
+    listed = await access.list_rule_definitions(actor)
+    assert {rule["name"] for rule in listed} == {original.name, "orders_region_apac"}
+
+    await access._prepare_row_filter(actor, original, assignment=("sara", "SALES", bindings))
+    assert original.row_filter_policy_items[0].row_filter_info.filter_expr == (
+        named.row_filter_policy_items[0].row_filter_info.filter_expr
+    )
+
+
+async def test_named_mask_preserves_exceptions_and_refuses_stale_edits(meta, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.modules.access_control import service
+    from app.modules.access_control.schemas import NamedMaskRequest
+
+    security = SecurityContext.from_session(session("sara", active="SECURITYADMIN"))
+    ranger = AsyncMock()
+    published = {}
+    ranger.list_roles.return_value = [{"name": name} for name in ("ANALYST", "SALES_READ")]
+    ranger.get_policy.side_effect = published.get
+    ranger.list_policies.side_effect = lambda: list(published.values())
+
+    async def publish(policy):
+        published[policy.name] = {**policy.to_api(), "id": 7}
+        return published[policy.name]
+
+    class Database:
+        @asynccontextmanager
+        async def transaction(self, actor):
+            async with meta.transaction(
+                "access", name=actor.principal, role=actor.active_role,
+            ) as pair:
+                yield pair[1]
+
+    ranger.put_policy.side_effect = publish
+    monkeypatch.setattr(service, "metadata_db", Database)
+    rules = service.AccessControlService(ranger)
+    monkeypatch.setattr(rules, "_audit_admin", AsyncMock())
+    body = NamedMaskRequest(name="orders_email", database="sales_db", table="orders",
+                            column="email", roles=["ANALYST", "SALES_READ"],
+                            except_roles=["SALES_READ"], mask_type="MASK")
+    await rules.save_named_mask(security, body)
+    row, = await rules.list_rule_definitions(security)
+    assert row["mask_definition"]["roles"] == ["ANALYST", "SALES_READ"]
+    assert row["mask_definition"]["except_roles"] == ["SALES_READ"]
+    assert row["dataMaskPolicyItems"][0]["roles"] == ["ANALYST"]
+    edit = body.model_copy(
+        update={"except_roles": [], "expected_revision": row["metadata_revision"]},
+    )
+    await rules.save_named_mask(security, edit)
+    with pytest.raises(service.AccessControlError, match="changed"):
+        await rules.save_named_mask(security, edit)
+    assert ranger.put_policy.await_count == 2
+
+
+async def test_migration_cancel_is_role_scoped_audited_and_fences_next_database(meta):
+    async with meta.transaction("migration") as (repo, _):
+        for key in ("queued-cancel", "running-cancel"):
+            await repo.create_job(job_id=key, operation="execute_batch", session_fingerprint="old",
+                                  source="source", request={"databases": ["first", "second"]})
+    for user, role in [("alice", "OPS_ADMIN"), ("bob", "ANALYST")]:
+        async with meta.transaction("migration", name=user, role=role) as (repo, _):
+            assert await repo.request_cancel("queued-cancel") is None
+    async with meta.transaction("migration") as (repo, _):
+        cancelled = await repo.request_cancel("queued-cancel")
+        assert cancelled["status"] == "interrupted" and cancelled["error_code"] == "cancelled"
+    worker = {"workload": "ingestion", "name": "worker", "service": True}
+    async with meta.transaction("migration", **worker) as (repo, _):
+        assert await repo.claim("queued-cancel") is None
+        assert await repo.claim("running-cancel") == 1
+        assert await repo.progress("running-cancel", generation=1, current_database="first",
+                                   result={"results": []})
+    async with meta.transaction("migration", name="admin", role="ACCOUNTADMIN") as (repo, _):
+        running = await repo.request_cancel("running-cancel")
+        assert running["status"] == "running" and running["current_database"] == "first"
+    outcome = {"results": [{"database": "first", "status": "succeeded"}]}
+    async with meta.transaction("migration", **worker) as (repo, _):
+        assert await repo.progress("running-cancel", generation=1, current_database=None,
+                                   result=outcome)
+        assert not await repo.progress("running-cancel", generation=1, current_database="second",
+                                       result=outcome)
+        assert await repo.finish("running-cancel", generation=1, status="interrupted",
+                                 result=outcome, error_code="cancelled")
+    audit = await meta.admin(
+        "SELECT user_name,active_role FROM nova_meta.audit_log WHERE action='MIGRATION_CANCEL' "
+        "ORDER BY object_name",
+    )
+    assert [(r["user_name"], r["active_role"]) for r in audit] == [
+        ("alice", "ANALYST"), ("admin", "ACCOUNTADMIN"),
+    ]

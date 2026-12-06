@@ -52,6 +52,7 @@ from app.modules.viz.contracts.commands import (
     Operation,
     Placement,
     PublicationRequest,
+    Rename,
     RestoreRequest,
 )
 from app.modules.viz.contracts.dashboards import (
@@ -679,6 +680,45 @@ async def test_http_document_create_publish_history_and_receipt(native_http):
     assert grants.status_code == 200, grants.text
     assert grants.json() == {"revision": 1, "grants": []}
     assert grants.headers["ETag"] == '"1"'
+
+
+async def test_revision_author_kind_marks_astro_drafts_only_from_the_server(native_http, viz):
+    """D10b: a change Astro drafted is saved as the person and listed "By Astro"."""
+    client, records = native_http
+    owner = records["login-owner"]
+    board = dashboard()
+    assert (await http_create(client, owner, board)).status_code == 201
+    path = f"/api/v1/viz/dashboards/{board.dashboard_id}"
+    # A browser cannot claim Astro drafted its change.
+    key = uuid4()
+    refused = await client.post(
+        path + "/operations", headers=http_headers(owner, key=key, revision=1),
+        json={"operation_id": str(key), "expected_revision": 1, "origin": "astro",
+              "changes": [{"op": "dashboard.rename", "title": "Claimed"}]})
+    assert refused.status_code == 422
+    key = uuid4()
+    own = await client.post(path + "/operations", headers=http_headers(owner, key=key, revision=1),
+                            json={"operation_id": str(key), "expected_revision": 1,
+                                  "changes": [{"op": "dashboard.rename", "title": "Mine"}]})
+    assert own.status_code == 200, own.text
+    # Astro's tool applies inside the server, as the same signed-in person.
+    async with viz.transaction() as (repository, _):
+        await repository.apply(board.dashboard_id, Operation(
+            operation_id=uuid4(), expected_revision=2, origin="astro",
+            changes=(Rename(title="Drafted by Astro"),)))
+    history = (await client.get(path + "/revisions", headers=http_headers(owner))).json()
+    assert [(item["revision"], item["author_kind"], item["author_name"]) for item in history] == [
+        (3, "astro", "owner"), (2, "person", "owner"), (1, "person", "owner")]
+    # Revisions stay immutable: the application login cannot rewrite a marker.
+    with pytest.raises(MetadataPermissionDenied):
+        async with viz.transaction() as (_, connection):
+            await connection.execute(
+                "UPDATE nova_meta.viz_revisions SET author_kind='robot' WHERE resource_id=%s",
+                (board.dashboard_id,))
+    assert await viz.inspect(
+        "SELECT count(*) AS n FROM nova_meta.viz_revisions"
+        " WHERE resource_id=%s AND author_kind='astro'",
+        (board.dashboard_id,)) == [{"n": 1}]
 
 
 async def test_http_concurrent_cas_is_atomic(native_http, viz):

@@ -157,6 +157,7 @@ async def audit(
         object_name=name,
         status=status,
         error_message=error,
+        deny_reason=error if decision == "DENY" else None,
         session_id=user.get("session_id"),
         active_role=user.get("active_role"),
         security_context_version=user.get("security_context_version"),

@@ -170,11 +170,25 @@ class StarRocksEngine:
     ) -> AsyncIterator[StarRocksSession]:
         # Looked up per call so the process singleton (and a test's patch of
         # it) stays the one owner of connection setup.
+        from app.common.identifiers import check_identifier
+        from app.core.console_query_session import while_signed_in
         from app.core.database import db
 
         selected = {} if database is None else {"database": database}
         async with db.user_conn(username=username, password=password, **selected) as conn:
-            yield StarRocksSession(username, conn)
+            async def stop(role: str) -> None:
+                try:
+                    async with (
+                        db.user_conn(username=username, password=password) as control,
+                        control.cursor() as cursor,
+                    ):
+                        await cursor.execute(f"SET ROLE {check_identifier(role, field='role')}")
+                        await cursor.execute(f"KILL QUERY {int(conn.thread_id())}")
+                finally:
+                    conn.close()
+
+            async with while_signed_in(username, stop):
+                yield StarRocksSession(username, conn)
 
     def connect_as_caller(
         self,

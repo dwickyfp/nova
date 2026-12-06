@@ -44,6 +44,29 @@ _CHANGED = "This file changed since you opened it. Reload it and try again."
 _EXISTS = "A file or folder with this name already exists here"
 
 
+
+def _is_sql(name: str) -> bool:
+    from app.modules.intelligence.metric_references import is_sql_file
+
+    return is_sql_file(name)
+
+
+async def _index_semantic_references(
+    files: WorkspaceFileRepository, entry: Mapping[str, Any], data: bytes,
+) -> None:
+    """Record the semantic metrics a saved SQL file names (frame 15f "Used by")."""
+    from app.modules.intelligence.metric_references import (
+        extract_metric_references,
+        is_sql_file,
+    )
+
+    if not is_sql_file(str(entry.get("name") or entry.get("path") or "")):
+        return
+    references = extract_metric_references(data.decode("utf-8", "replace"))
+    await files.replace_semantic_references(
+        str(entry["id"]), [(ref.view, ref.database, ref.metric) for ref in references],
+    )
+
 class ObjectStore(Protocol):
     def key(self, namespace: str, *parts: str) -> str: ...
     async def put(self, key: str, body: bytes) -> str: ...
@@ -231,6 +254,7 @@ class WorkspaceMetadataService:
                     content_sha256=hashlib.sha256(data).hexdigest(),
                 )
                 await self._record(action, "workspace_file", entry["path"])
+                await _index_semantic_references(files, entry, data)
                 if on_created is not None:
                     await on_created(entry)
                 return entry
@@ -283,6 +307,7 @@ class WorkspaceMetadataService:
                     object_key=key, size_bytes=len(data), etag=etag,
                     content_sha256=hashlib.sha256(data).hexdigest(),
                 )
+                await _index_semantic_references(files, saved, data)
                 if keep_old:
                     assert current is not None
                     digest = hashlib.sha256(current).hexdigest()
@@ -324,6 +349,10 @@ class WorkspaceMetadataService:
                     "rename", f"workspace_{entry['entry_type']}",
                     f"{entry['path']} -> {moved['path']}",
                 )
+                if entry["entry_type"] == "file" and _is_sql(entry["name"]) \
+                        and not _is_sql(moved["name"]):
+                    # No longer a SQL file: it names no metric any more.
+                    await files.replace_semantic_references(entry_id, [])
                 return moved
         except MetadataConflict:
             raise StorageError(_EXISTS + " or the item changed", status_code=409) from None

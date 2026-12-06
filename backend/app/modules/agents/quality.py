@@ -62,6 +62,9 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
 class CaseRequest(Contract):
     name: str = Field(min_length=1, max_length=256)
     prompt: str = Field(min_length=1, max_length=16000)
+    # The answer a person expects, in their words. Shown beside each result;
+    # the assertions below are what the run actually checks.
+    expected_answer: str | None = Field(default=None, max_length=2000)
     mandatory: bool = True
     critical: bool = True
     production_match: Literal["exact_prompt", "all_traces"] = "exact_prompt"

@@ -415,10 +415,12 @@ async def test_a_builder_that_lost_its_claim_is_fenced(iq):
         assert [b["version"] for b in await repo.pending_builds()] == [1]
         old = await repo.claim_build("docs", 1)
         assert await repo.record_build_progress("docs", 1, generation=old, source_rows=10,
-                                                indexed_rows=4) is True
+                                                indexed_rows=4, files_processed_percent=62) is True
+        assert (await repo.list_search_versions("docs"))[0]["files_processed_percent"] == 62
         # The poll retakes a lapsed build: the first builder is now stale.
         new = await repo.claim_build("docs", 1)
         assert (old, new) == (1, 2)
+        assert (await repo.list_search_versions("docs"))[0]["files_processed_percent"] is None
         assert await repo.record_build_progress("docs", 1, generation=old, source_rows=10,
                                                 indexed_rows=9) is False
         assert await repo.finish_build("docs", 1, generation=old, indexed_rows=9) is False
@@ -636,6 +638,34 @@ async def test_entities_are_owned_registered_once_and_only_retired(iq):
     assert [a["action"] for a in actions] == ["CREATE", "UPDATE"]
 
 
+SOURCELESS = {"catalog": "", "database": "", "schema": "", "name": "warehouse",
+              "id": "entity-w", "relation": None, "key_columns": ["warehouse_id"],
+              "key_types": ["VARCHAR"], "owner_role": "ML_ENG"}
+
+
+async def test_a_sourceless_entity_needs_an_owner_role_and_keeps_its_keys(iq):
+    async with iq.transaction() as (repo, _):
+        entity = await repo.create_entity(SOURCELESS)
+    assert (entity["relation_name"], entity["key_types"], entity["owner_role"]) == (
+        None, ["VARCHAR"], "ML_ENG")
+    for bad in ({"owner_role": None}, {"database": "shop"},
+                {"key_types": ["VARCHAR", "INT"]}, {"key_types": ["TEXT"]}):
+        with pytest.raises(MetadataIntegrityViolation):
+            async with iq.transaction() as (repo, _):
+                await repo.create_entity({**SOURCELESS, "id": "entity-x", "name": "x", **bad})
+    # Neither the keys' types nor the owner role change after insert.
+    with pytest.raises(MetadataPermissionDenied):
+        async with iq.transaction() as (_, conn):
+            await conn.execute("UPDATE nova_meta.config_entities SET owner_role='OTHER' "
+                               "WHERE id='entity-w'")
+    async with iq.transaction() as (repo, _):
+        await repo.create_feature_view(feature_view("stock", "entity-w"),
+                                       relation_name="_NOVA_FEATURES.fv_stock_1")
+    async with iq.transaction(read_only=True) as (repo, _):
+        assert await repo.entity_sources("entity-w") == ["shop.orders"]
+        assert await repo.entity_sources("entity-1") == []
+
+
 async def test_feature_view_versions_are_allocated_once_and_built_before_serving(iq):
     view = await built_view(iq)
     assert (view["status"], view["active_version"], view["metadata_revision"]) == (
@@ -830,7 +860,8 @@ async def test_legacy_semantic_models_are_read_only_but_count_usage(iq):
                 "security_context_version) VALUES ('u-x','iq-bob','sm-1','fp',true,'ANALYST',5)")
 
 
-FEATURE_READERS = {"web"}
+# The maintenance login reads Feature Views for their scheduled runs (0087).
+FEATURE_READERS = {"web", "maintenance"}
 # The task login reads entities for Semantic View datasets in scheduled exports (0054).
 ENTITY_READERS = {"web", "agent", "maintenance", "query", "task"}
 
@@ -855,6 +886,7 @@ async def test_feature_workload_privileges(iq, workload):
         with pytest.raises(MetadataPermissionDenied):
             async with iq.transaction(workload, read_only=True) as (repo, _):
                 await repo.get_feature_view("spend")
+    if workload != "web":
         with pytest.raises(MetadataPermissionDenied):
             async with iq.transaction(workload) as (repo, _):
                 await repo.create_entity({**ENTITY, "name": "w", "id": "e-" + workload})
@@ -915,3 +947,134 @@ async def test_feature_import_is_maintenance_only(iq):
     with pytest.raises(MetadataReadOnlyMaintenance):
         async with iq.transaction() as (repo, _):
             await repo.create_entity(ENTITY)
+
+
+# ── Revision 0087: Feature View owner roles, schedules and run outcomes ─────
+
+async def test_feature_runs_record_owner_schedule_trigger_and_outcome(iq):
+    async with iq.transaction(role="ML_ENG") as (repo, _):
+        await repo.create_feature_view({**feature_view(), "schedule": {"every_minutes": 15}},
+                                       relation_name="_NOVA_FEATURES.fv_spend_1")
+        assert await repo.finish_feature_view_version(
+            "spend", 1, row_count=12, column_stats={"spend_total": {"type": "DOUBLE",
+                                                                    "nulls": 0.0}}) is True
+        view = await repo.activate_feature_view("spend", 1, expected_revision=1)
+        first = await repo.get_feature_view_version("spend", 1)
+    assert (view["owner_role"], view["schedule"]) == ("ML_ENG", {"every_minutes": 15})
+    assert (first["run_trigger"], first["column_stats"]["spend_total"]["type"]) == (
+        "create", "DOUBLE")
+
+    # Schedules are revisioned and validated; the owner role never changes.
+    async with iq.transaction() as (repo, _):
+        changed = await repo.set_feature_view_schedule(
+            "spend", {"daily_at": "02:00"}, expected_revision=view["metadata_revision"])
+    assert changed["schedule"] == {"daily_at": "02:00"}
+    with pytest.raises(MetadataConflict):
+        async with iq.transaction() as (repo, _):
+            await repo.set_feature_view_schedule(
+                "spend", None, expected_revision=view["metadata_revision"])
+    for bad in ('{"every_minutes": 7}', '{"daily_at": "24:00"}',
+                '{"every_minutes": 15, "daily_at": "02:00"}', '[]'):
+        with pytest.raises(MetadataIntegrityViolation):
+            async with iq.transaction() as (_, conn):
+                await conn.execute("UPDATE nova_meta.config_feature_views SET schedule=%s::jsonb,"
+                                   "metadata_revision=metadata_revision+1 WHERE name='spend'",
+                                   (bad,))
+    with pytest.raises(MetadataPermissionDenied):
+        async with iq.transaction() as (_, conn):
+            await conn.execute("UPDATE nova_meta.config_feature_views SET owner_role='X' "
+                               "WHERE name='spend'")
+
+    # The maintenance worker allocates only scheduled runs and records their outcome.
+    with pytest.raises((MetadataPermissionDenied, MetadataIntegrityViolation)):
+        async with iq.transaction("maintenance") as (repo, _):
+            await repo.add_feature_view_version("spend", "_NOVA_FEATURES.fv_spend_2",
+                                                feature_view(), expected_latest=1)
+    async with iq.transaction("maintenance") as (repo, _):
+        run = await repo.add_feature_view_version("spend", "_NOVA_FEATURES.fv_spend_2",
+                                                  feature_view(), expected_latest=1,
+                                                  trigger="schedule")
+        assert run["run_trigger"] == "schedule"
+        assert await repo.finish_feature_view_version(
+            "spend", 2, row_count=None, error="The source table shop.orders had no rows.") is True
+    async with iq.transaction(read_only=True) as (repo, _):
+        failed = await repo.get_feature_view_version("spend", 2)
+        runs = await repo.feature_runs()
+    assert (failed["status"], failed["error"]) == (
+        "FAILED", "The source table shop.orders had no rows.")
+    assert [run["version"] for run in runs] == [2, 1]
+
+    # An outcome is written once, by the finishing transition only.
+    for statement in ("UPDATE nova_meta.config_feature_view_versions SET error='x' "
+                      "WHERE view_name='spend' AND version=1",
+                      "UPDATE nova_meta.config_feature_view_versions SET column_stats='{}' "
+                      "WHERE view_name='spend' AND version=2"):
+        with pytest.raises((MetadataPermissionDenied, MetadataIntegrityViolation)):
+            async with iq.transaction() as (_, conn):
+                await conn.execute(statement)
+    with pytest.raises((MetadataPermissionDenied, MetadataIntegrityViolation)):
+        async with iq.transaction() as (_, conn):
+            await conn.execute("INSERT INTO nova_meta.config_feature_view_versions (view_name,"
+                               "version,relation_name,definition,status,error) VALUES "
+                               "('spend',3,'_NOVA_FEATURES.fv_spend_3','{}','BUILDING','x')")
+    # A successful scheduled run is served at once by the maintenance worker.
+    async with iq.transaction("maintenance") as (repo, _):
+        await repo.add_feature_view_version("spend", "_NOVA_FEATURES.fv_spend_3",
+                                            feature_view(), expected_latest=2,
+                                            trigger="schedule")
+        assert await repo.finish_feature_view_version(
+            "spend", 3, row_count=14, column_stats={"spend_total": {"nulls": 0.1}}) is True
+        current = await repo.get_feature_view("spend")
+        served = await repo.activate_feature_view(
+            "spend", 3, expected_revision=current["metadata_revision"])
+    assert served["active_version"] == 3
+    actions = await iq.admin("SELECT count(*) AS n FROM nova_meta.audit_log WHERE "
+                             "metadata_table='config_feature_views' AND object_name='spend'")
+    assert actions[0]["n"] >= 4
+
+
+async def test_stage_embeddings_are_default_deny_and_only_admin_mutable(iq):
+    from app.modules.ai_ml.repository import AIRegistryRepository, ProviderDefinition
+
+    async with iq.transaction(role="ACCOUNTADMIN") as (_, connection):
+        await AIRegistryRepository(connection).create_provider(
+            "stage-test", ProviderDefinition("stage-test", "openai", "https://example.test"),
+        )
+        await connection.execute(
+            "INSERT INTO nova_meta.stage_embedding_grants VALUES ('stage-test','DOCS_READ')"
+        )
+    for role, allowed in [("DOCS_READ", True), ("ANALYST", False)]:
+        async with iq.transaction("maintenance", role=role) as (_, connection):
+            cursor = await connection.execute(
+                "SELECT role_name FROM nova_meta.stage_embedding_grants"
+            )
+            assert bool(await cursor.fetchall()) is allowed
+    with pytest.raises(MetadataPermissionDenied):
+        async with iq.transaction() as (_, connection):
+            await connection.execute(
+                "INSERT INTO nova_meta.stage_embedding_grants VALUES ('stage-test','ANALYST')"
+            )
+    async with iq.transaction(role="ACCOUNTADMIN") as (_, connection):
+        await connection.execute("DELETE FROM nova_meta.stage_embedding_grants")
+    async with iq.transaction("maintenance", role="DOCS_READ") as (_, connection):
+        cursor = await connection.execute("SELECT role_name FROM nova_meta.stage_embedding_grants")
+        assert not await cursor.fetchall()
+
+
+async def test_stage_estimate_uses_only_owners_comparable_completed_first_build(iq):
+    source = {"stage_id": "docs", "prefix": "hr", "execution_role": "ANALYST",
+              "file_types": ["md", "pdf"]}
+    async with iq.transaction() as (repo, _):
+        await repo.create_index({**INDEX, "stage_source": source}, MODEL)
+        assert await repo.stage_build_seconds(source, None) is None
+    async with iq.transaction("maintenance") as (repo, _):
+        generation = await repo.claim_build("docs", 1)
+        assert await repo.finish_build("docs", 1, generation=generation, indexed_rows=1)
+    async with iq.transaction() as (repo, _):
+        reordered = {**source, "file_types": ["pdf", "md"]}
+        assert await repo.stage_build_seconds(reordered, None) is not None
+        assert await repo.stage_build_seconds({**source, "execution_role": "OTHER"}, None) is None
+        assert await repo.stage_build_seconds({**source, "prefix": "payroll"}, None) is None
+        assert await repo.stage_build_seconds(source, "another-model") is None
+    async with iq.transaction(name="iq-other") as (repo, _):
+        assert await repo.stage_build_seconds(source, None) is None
