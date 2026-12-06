@@ -16,6 +16,7 @@ mod distributed;
 mod dml;
 mod errors;
 mod frontend;
+mod grammar_reference;
 mod linked;
 mod listing;
 mod ml_functions;

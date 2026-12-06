@@ -40,7 +40,7 @@ undrop_stmt  ::= UNDROP kind object_name [ RENAME TO object_name ]           -- 
 -- its RETENTION window. The target name must be free.
 
 kind ::= DATABASE | SCHEMA | TABLE | VIEW | DYNAMIC TABLE | STREAM | TASK
-       | STAGE | PIPE | CONNECTION | ROLE | USER | MODEL | SEMANTIC VIEW
+       | STAGE | FUNCTION | PIPE | CONNECTION | ROLE | USER | MODEL | SEMANTIC VIEW
        | ROW ACCESS POLICY | MASKING POLICY | TAG | SECURE VIEW
 ```
 
