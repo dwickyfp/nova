@@ -1,4 +1,4 @@
-"""The application starts and serves a query on the Nova engine with no StarRocks.
+"""The application starts and serves a query on the LakeSpace engine with no StarRocks.
 
 After the W5 cutover StarRocks is gone, so the API process selected with
 ``LAKESPACE_ENGINE=nova`` must start, report ready and answer a query from the

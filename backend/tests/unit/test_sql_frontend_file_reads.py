@@ -2,7 +2,7 @@
 
 ``FILES()`` makes the engine connect to whatever its properties name: an
 ``aws.s3.endpoint`` on the internal network, an ``hdfs://`` host, the backend's
-instance credentials. Nova refuses the table function in user SQL at AST
+instance credentials. LakeSpace refuses the table function in user SQL at AST
 building, for every statement and consumer, and reads files through
 ``@stage`` instead. Pipes keep their validated ``FILES("path" = "@stage/...")``
 source, and ``INSERT INTO FILES`` stays an unload to a stage.
@@ -144,7 +144,7 @@ async def test_query_service_refuses_before_the_engine(monkeypatch):
     assert [entry["status"] for entry in audits] == ["ERROR"]
 
 
-# --- The migration import: Nova's one generated FILES() read --------------------
+# --- The migration import: LakeSpace's one generated FILES() read --------------------
 
 _ROOT = "s3://stages/migration-staging"
 _FOLDER = f"{_ROOT}/run1/sales/orders/"

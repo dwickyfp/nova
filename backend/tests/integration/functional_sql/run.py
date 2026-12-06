@@ -75,7 +75,7 @@ async def execute_case(case: Case, target: Target, database: str, observer=None)
                         f"Unexpected refusal: {exc}"
                     )
             else:
-                assert case.error_code is None, "Expected refusal, but Nova returned success"
+                assert case.error_code is None, "Expected refusal, but LakeSpace returned success"
                 case.check(rows, list(cursor.description or []))
             if observer is not None:
                 result.observed_effects.append(await observer())
@@ -188,7 +188,7 @@ async def run(args) -> int:
     directory = Path(args.report_dir or f"/tmp/nova-functional-sql/{run_id}")
     password = os.getenv("LAKESPACE_SQL_TEST_PASSWORD", "")
     if not password and sys.stdin.isatty():
-        password = getpass.getpass("Nova test account password: ")
+        password = getpass.getpass("LakeSpace test account password: ")
     target = Target(
         args.host,
         args.port,
@@ -421,7 +421,7 @@ async def run(args) -> int:
                     in {
                         "Aggregate-state trials require --isolated-stack",
                         (
-                            "Nova orchestration execution requires an isolated stack "
+                            "LakeSpace orchestration execution requires an isolated stack "
                             "with a running worker"
                         ),
                     }
@@ -619,7 +619,8 @@ async def run(args) -> int:
 
 
 def argument_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Verify Nova SQL over the public MySQL protocol")
+    parser = argparse.ArgumentParser(
+        description="Verify LakeSpace SQL over the public MySQL protocol")
     parser.add_argument("--target", choices=["local"], default="local")
     parser.add_argument("--host", default=os.getenv("LAKESPACE_SQL_TEST_HOST", "127.0.0.1"))
     parser.add_argument(

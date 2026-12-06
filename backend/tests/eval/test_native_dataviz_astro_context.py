@@ -11,7 +11,7 @@ tools over the faked document and dataset services.
   dashboard reads its latest version as the current role, makes no copy of the
   dashboard or its dataset, and a role that cannot open it gets nothing.
 
-Nova has no ``@`` mention for dashboards: a new chat reaches one by having it
+LakeSpace has no ``@`` mention for dashboards: a new chat reaches one by having it
 open beside the chat or by naming it, which is what these cases exercise.
 """
 

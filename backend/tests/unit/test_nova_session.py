@@ -1,4 +1,4 @@
-"""The Nova engine's ``EngineSession`` over the gateway's Flight SQL.
+"""The LakeSpace engine's ``EngineSession`` over the gateway's Flight SQL.
 
 Runs against the in-process gateway stand-in from ``test_gateway_client``
 (lakespace-gateway's wire behavior, #316) until the gateway binary and its
@@ -230,7 +230,7 @@ async def test_cursors_fetch_tuples_or_dicts_batch_by_batch(session) -> None:
 
 
 async def test_the_active_role_is_fixed_for_the_session(session) -> None:
-    # Role names are folded to lowercase, as Nova stores them (ADR-002 Q1).
+    # Role names are folded to lowercase, as LakeSpace stores them (ADR-002 Q1).
     assert await session.activate_role(None) == (
         "analyst",
         RoleAssignments(("analyst",), "analyst"),
@@ -320,7 +320,7 @@ async def test_open_nova_session_signs_one_identity_and_opens_its_session(
     )
     header, claims = _claims(signed[0])
     assert header["kid"] == "k1" and header["typ"] == "lakespace-assertion+jwt"
-    # The asserted role is folded to lowercase, as Nova stores role names.
+    # The asserted role is folded to lowercase, as LakeSpace stores role names.
     assert (claims["sub"], claims["role"], claims["scv"], claims["sid"], claims["kind"]) == (
         "alice",
         "analyst",
@@ -363,7 +363,7 @@ def test_a_nova_session_is_an_engine_session(session) -> None:
 
 
 class StandInEngine(nova.NovaEngine):
-    """The Nova engine on the stand-in, which accepts one fixed assertion."""
+    """The LakeSpace engine on the stand-in, which accepts one fixed assertion."""
 
     def __init__(self, server, client, system=None) -> None:
         super().__init__(client, AssertionKey("k1", Ed25519PrivateKey.generate()),
@@ -505,7 +505,7 @@ async def test_the_executor_hands_a_nova_session_its_own_statements(server, sess
         "SELECT * FROM orders", "alice", "", role="ANALYST", connected=session
     )
     assert result.row_count == 5
-    # Only the statement itself reaches Nova: no SET ROLE or profile variables.
+    # Only the statement itself reaches LakeSpace: no SET ROLE or profile variables.
     assert server.statements == [("CommandStatementQuery", "SELECT * FROM orders")]
     assert not _runs_its_own_statements(StarRocksSession("alice", object()))
     assert not _runs_its_own_statements(MagicMock())  # a double answers every attribute

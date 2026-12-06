@@ -334,7 +334,7 @@ async def test_the_export_reads_default_roles_from_starrocks_without_metadata(mo
     from app.modules.users import service as users
 
     def no_metadata(*args, **kwargs):
-        raise AssertionError("the export must not read Nova metadata")
+        raise AssertionError("the export must not read LakeSpace metadata")
 
     starrocks = FakeStarRocks(
         users=["'root'@'%'", "'alice'@'%'", "'bob'@'%'", "'svc'@'10.0.0.1'"],

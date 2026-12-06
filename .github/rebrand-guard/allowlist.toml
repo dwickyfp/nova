@@ -185,3 +185,23 @@ removed_in = "R5d"
 glob = "docs/architecture/native-engine/C1_EXIT_REPORT.md"
 reason = "The C1 exit report records the metric at the time of acceptance."
 removed_in = "never"
+
+[[paths]]
+glob = "backend/app/sql_dialect/**"
+reason = "The vendored StarRocks grammar and its generated parser, removed at W5 (R11)."
+removed_in = "W5"
+
+[[paths]]
+glob = "backend/app/sql_frontend/**"
+reason = "SQL frontend messages and engine client; renamed under R3a after Lane A's R11 parser PRs merge."
+removed_in = "R3a"
+
+[[paths]]
+glob = "backend/app/modules/assistant/**"
+reason = "Assistant prompts and knowledge libraries are model-facing; renamed with R4 part 2 and its live check."
+removed_in = "R4"
+
+[[paths]]
+glob = "backend/scripts/*_nove_sql.py"
+reason = "Assistant SQL audit scripts; renamed and reformatted with R4 part 2."
+removed_in = "R4"

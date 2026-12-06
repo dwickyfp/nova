@@ -1,6 +1,6 @@
 """Timezone pinning in the StarRocks connection factory.
 
-Nova pins every session's ``time_zone`` to ``LAKESPACE_TIMEZONE`` so ``NOW()`` and
+LakeSpace pins every session's ``time_zone`` to ``LAKESPACE_TIMEZONE`` so ``NOW()`` and
 naive DATETIME round-trips agree regardless of the engine's global. These tests
 cover the pure helpers and the ``init_command`` those sessions are opened with;
 the driver is never contacted.

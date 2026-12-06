@@ -173,5 +173,5 @@ def test_the_model_reads_one_evidence_health_copy_per_result() -> None:
     assert "evidence_health" not in envelope["evidence"]
     assert envelope["data"] == {"title": "Visits"}
     assert envelope["metadata"] == {"columns": ["a"]}
-    # Nova keeps every copy for its own use.
+    # LakeSpace keeps every copy for its own use.
     assert outcome.data["evidence_health"] and outcome.evidence["evidence_health"]

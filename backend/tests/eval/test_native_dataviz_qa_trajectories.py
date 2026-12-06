@@ -11,7 +11,7 @@ tools over the faked document and dataset services.
   applies the next.
 * NDV-AGENT-021: an answer cannot claim a dashboard change or a publication
   that no committed receipt in the turn confirms: refused, declined, dropped or
-  never-attempted changes end the turn as incomplete with Nova's own words.
+  never-attempted changes end the turn as incomplete with LakeSpace's own words.
 * NDV-AGENT-009: the approval card names each widget a layout change touches.
 """
 

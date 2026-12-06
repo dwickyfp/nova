@@ -1,4 +1,4 @@
-"""Privileges in the Nova policy store on PG17 (0069): grants on one object
+"""Privileges in the LakeSpace policy store on PG17 (0069): grants on one object
 are keyed by the engine object ID, grants on the account, a database and the
 ALL and FUTURE scopes by name; only privileges the parser allows for the kind
 are stored; administrators, the object's owner and holders with grant option

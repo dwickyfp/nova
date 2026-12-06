@@ -1,1 +1,1 @@
-"""SQL acceptance cases executed through Nova's public MySQL endpoint."""
+"""SQL acceptance cases executed through LakeSpace's public MySQL endpoint."""

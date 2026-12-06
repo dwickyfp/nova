@@ -1,4 +1,4 @@
-"""Object ownership in the Nova policy store on PG17 (0066): the ownership
+"""Object ownership in the LakeSpace policy store on PG17 (0066): the ownership
 service grants an owner only to an object without one, transfers are a
 compare-and-swap that only an administrator or the owner may make, retired
 objects lose their owner, every change bumps the store revision and is

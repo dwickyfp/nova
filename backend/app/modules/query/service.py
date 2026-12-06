@@ -477,7 +477,7 @@ class QueryService:
 
         provenance = current_dataset_query()
         native_dataset = provenance is not None and current_engine().binds_dataset_queries is True
-        # Normalize Nova's editor-friendly db.default.table notation to the
+        # Normalize LakeSpace's editor-friendly db.default.table notation to the
         # StarRocks-compatible db.table form before validation/execution.
         normalized_sql = sql if native_dataset else await run_sql_cpu(
             len(sql), self._normalize_default_schema_qualification, sql

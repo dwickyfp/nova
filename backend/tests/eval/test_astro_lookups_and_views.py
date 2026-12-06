@@ -50,7 +50,7 @@ async def test_a_failed_lookup_is_corrected_once():
     result = await _run(tool, [
         tool_call_frame("q1", sql="SELECT * FROM information_schema.users"),
         tool_call_frame("q2", sql="SHOW USERS"),
-        text_frame("Nova has two accounts: ana and bob."),
+        text_frame("LakeSpace has two accounts: ana and bob."),
     ])
     assert len(tool.runs) == 2
     assert result.finish_reason == "stop"

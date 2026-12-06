@@ -1,6 +1,6 @@
 """Tests for the flat-spec -> Ossie YAML serializer (Phase 12).
 
-An LLM reliably produces the flat spec but not the nested Ossie shape, so Nova
+An LLM reliably produces the flat spec but not the nested Ossie shape, so LakeSpace
 owns the serialization. The contract is that the output parses with the same
 validator the API uses.
 """

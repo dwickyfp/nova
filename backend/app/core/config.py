@@ -83,7 +83,7 @@ class MetadataRuntimeSettings(BaseSettings):
 
 
 class Settings(BaseSettings):
-    """Nova backend configuration. All values from env vars or .env file."""
+    """LakeSpace backend configuration. All values from env vars or .env file."""
 
     # --- StarRocks ---
     STARROCKS_HOST: str = "localhost"
@@ -92,7 +92,7 @@ class Settings(BaseSettings):
     STARROCKS_ROOT_USER: str = "root"
     STARROCKS_ROOT_PASSWORD: str = ""
 
-    #: The session timezone Nova pins on every StarRocks connection, so ``NOW()``
+    #: The session timezone LakeSpace pins on every StarRocks connection, so ``NOW()``
     #: and naive DATETIME round-trips agree regardless of the engine's global.
     #: ``init-nova.sql`` sets the matching global. Empty or whitespace falls back
     #: to ``Asia/Jakarta`` (``database.DEFAULT_TIMEZONE``).
@@ -162,7 +162,7 @@ class Settings(BaseSettings):
     # --- AI_* SQL functions ---
     #: Where the engine's backends reach this service. ``AI_*`` function bodies
     #: call ``<url>/api/v1/internal/llm/chat/completions`` so the provider key
-    #: stays in Nova. Must be reachable from every StarRocks BE, and should be
+    #: stays in LakeSpace. Must be reachable from every StarRocks BE, and should be
     #: an internal address: the route is not meant for the public gateway.
     LLM_GATEWAY_URL: str = "http://host.docker.internal:8000"
     LLM_GATEWAY_TIMEOUT_SECONDS: float = 60.0
@@ -186,7 +186,7 @@ class Settings(BaseSettings):
     SCHEDULER_POLL_INTERVAL_SECONDS: float = 15.0
     SCHEDULER_LEADER_LOCK_KEY: str = "lakespace:scheduler:leader"
     SCHEDULER_LEADER_LOCK_TTL_SECONDS: int = 60
-    # The StarRocks session timezone of the scheduler's system connection. Nova
+    # The StarRocks session timezone of the scheduler's system connection. LakeSpace
     # writes ``NOW()`` values (e.g. ``created_at``) in this zone and reads them
     # back naive. Empty means "ask the engine" via ``SELECT @@time_zone``, which
     # is the only answer that cannot drift from the deployment. Set it only to
@@ -228,14 +228,14 @@ class Settings(BaseSettings):
     WORKER_IMPERSONATION_USER: str = ""
     WORKER_IMPERSONATION_PASSWORD: str = ""
     WORKER_IMPERSONATION_ROLE: str = ""
-    #: Nova's default for the engine's ``max_task_consecutive_fail_count`` (10).
+    #: LakeSpace's default for the engine's ``max_task_consecutive_fail_count`` (10).
     #: The reconciler prefers the engine's live value from
     #: ``ADMIN SHOW FRONTEND CONFIG`` and falls back to this when the engine's
     #: FE-config surface is unavailable.
     WORKER_MAX_CONSECUTIVE_FAIL_COUNT: int = 10
 
     # --- Migration connector (Phase 11) ---
-    # Path to the operator-provided ``starrocks-cluster-sync`` binary. Nova
+    # Path to the operator-provided ``starrocks-cluster-sync`` binary. LakeSpace
     # never bundles or redistributes it (its license is undeclared), so the
     # operator installs it and points this at the executable. Empty means "not
     # configured"; the connector reports a typed, non-fatal error rather than
@@ -266,7 +266,7 @@ class Settings(BaseSettings):
     NEWS_PROOF_REFRESH_INTERVAL_SECONDS: int = 30
     # A session that has not read News for this long is no longer kept warm.
     NEWS_PROOF_READER_IDLE_SECONDS: int = 900
-    # Nova Catalog: how often the control plane syncs engine metadata into the
+    # LakeSpace Catalog: how often the control plane syncs engine metadata into the
     # catalog store, and how long one caller's visible catalog tree is reused.
     CATALOG_SYNC_INTERVAL_SECONDS: int = 300
     CATALOG_VISIBILITY_CACHE_SECONDS: int = 60
@@ -277,10 +277,10 @@ class Settings(BaseSettings):
     #: ``{"catalog-test-postgres": "lakespace-catalog-test-postgres.orb.local"}``.
     #: Empty when the backend shares the engine's network.
     CATALOG_DIRECT_HOSTS: dict[str, str] = Field(default_factory=dict)
-    #: The Ed25519 key Nova signs identity assertions to the Nova gateway with
+    #: The Ed25519 key LakeSpace signs identity assertions to the LakeSpace gateway with
     #: (docs/architecture/native-engine/IDENTITY_ASSERTION.md): the standard
     #: base64 of the 32-byte private key, and the ``kid`` the gateway holds its
-    #: public key under. Read only where the Nova engine opens gateway
+    #: public key under. Read only where the LakeSpace engine opens gateway
     #: sessions; StarRocks is the engine until the W5 cutover.
     LAKESPACE_ASSERTION_SIGNING_KEY: SecretStr = SecretStr("")
     LAKESPACE_ASSERTION_KEY_ID: str = ""
@@ -326,7 +326,7 @@ class Settings(BaseSettings):
     RANGER_POLICY_PROPAGATION_SECONDS: float = 30.0
 
     # --- Internal machine-to-machine channel (/api/v1/internal/*) ---
-    # Pre-shared secret for callers with no Nova session (e.g. the Java UDF
+    # Pre-shared secret for callers with no LakeSpace session (e.g. the Java UDF
     # bridge). No default on purpose: unset means the internal endpoints fail
     # closed (503). Configure via env/secret manager, never commit a value.
     LAKESPACE_INTERNAL_TOKEN: str = ""
@@ -334,7 +334,7 @@ class Settings(BaseSettings):
     #: addition to loopback. Empty means loopback only.
     LAKESPACE_INTERNAL_TRUSTED_PROXY: str = ""
 
-    # ── Nova Notebook runtimes (docs/arch-20-nova-notebook.md) ─────────────
+    # ── LakeSpace Notebook runtimes (docs/arch-20-nova-notebook.md) ─────────────
     #: The OpenSandbox lifecycle server that creates one sandbox per active
     #: notebook runtime (``host:port``). Only the backend talks to it.
     OPENSANDBOX_DOMAIN: str = "127.0.0.1:8090"
@@ -348,7 +348,7 @@ class Settings(BaseSettings):
     #: The runtime image every notebook sandbox starts from; pin a digest in
     #: deployment (docker/notebook-runtime).
     NOTEBOOK_RUNTIME_IMAGE: str = "lakespace-notebook-runtime:dev"
-    #: The address a sandbox uses to reach Nova's MySQL proxy: an IP, because a
+    #: The address a sandbox uses to reach LakeSpace's MySQL proxy: an IP, because a
     #: sandbox's network policy refuses every other name and address. Docker's
     #: host gateway as seen from a container: 0.250.250.254 on OrbStack,
     #: 192.168.65.254 on Docker Desktop, the bridge gateway on Linux.
@@ -394,14 +394,14 @@ class Settings(BaseSettings):
         "folium,polars"
     )
     #: Largest dataset one notebook write (con.write, con.merge_into, con.put)
-    #: hands to Nova, in rows and in Parquet bytes.
+    #: hands to LakeSpace, in rows and in Parquet bytes.
     NOTEBOOK_WRITE_MAX_ROWS: int = Field(default=1_000_000, ge=1_000, le=50_000_000)
     NOTEBOOK_WRITE_MAX_BYTES: int = Field(
         default=200 * 1024**2, ge=1024**2, le=4 * 1024**3
     )
     #: Package indexes a sandbox may reach while an approved install runs.
     NOTEBOOK_PACKAGE_INDEX_HOSTS: str = "pypi.org,files.pythonhosted.org"
-    # ── Nova Streams (docs/sql_docs/13-nova-streams.md) ────────────────────
+    # ── LakeSpace Streams (docs/sql_docs/13-nova-streams.md) ────────────────────
     #: The dedicated account that commits captured writes to stream sources
     #: together with their change journal (scripts/provision_stream_writer.py).
     #: Unset means Streams cannot be created (fail closed).
@@ -549,7 +549,7 @@ class StorageConnectionConfig:
     #: Optional external secret reference. When set, `access_key`/`secret_key`
     #: here are placeholders only and are never used to authenticate: the
     #: value is fetched from the provider named by the reference. Reference-only
-    #: by design — Nova persists the reference, never the value (NOVA-58).
+    #: by design — LakeSpace persists the reference, never the value (NOVA-58).
     secret_ref: str = ""
 
 

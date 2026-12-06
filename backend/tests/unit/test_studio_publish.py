@@ -97,7 +97,7 @@ def test_a_reference_is_bound_to_its_principal_and_cannot_be_edited():
         studio_results.verify(f"{prefix}.{forged}.{mac}", ALICE)
 
 
-# ── Resolving from Nova's own record ────────────────────────────────────────
+# ── Resolving from LakeSpace's own record ────────────────────────────────────────
 
 
 def _message(steps, *, stamp=STAMP, owner="alice"):

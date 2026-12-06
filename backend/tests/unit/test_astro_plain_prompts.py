@@ -1,4 +1,4 @@
-"""What Neva reads never teaches it to talk about Nova's insides.
+"""What Neva reads never teaches it to talk about LakeSpace's insides.
 
 The persona, skills, knowledge guides and tool descriptions are the model's
 vocabulary. If they mention endpoints, APIs, routes, status codes or code

@@ -1,7 +1,7 @@
 """Iceberg fixtures for the catalog suites, created the way a DBA would.
 
-Nova creates catalogs only from a connection (StarRocks, PostgreSQL,
-Snowflake); Iceberg and Hive catalogs made outside Nova are still synced,
+LakeSpace creates catalogs only from a connection (StarRocks, PostgreSQL,
+Snowflake); Iceberg and Hive catalogs made outside LakeSpace are still synced,
 listed, altered, and dropped. The suites make one with raw SQL as root, on the
 test stack's MinIO (a ``hadoop`` catalog: the test stack has no metastore).
 """

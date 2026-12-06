@@ -4,7 +4,7 @@ The stand-in answers lakespace-gateway's ``Ready`` action as the gateway does
 (engine/crates/lakespace-gateway/src/flight.rs): no session, ``Unavailable`` until
 it serves, the canonical name of a known time zone, ``InvalidArgument`` for an
 unknown one. StarRocks stays the default engine and its lifecycle is unchanged.
-Nova's lifecycle needs no StarRocks: it neither starts nor asks the StarRocks
+LakeSpace's lifecycle needs no StarRocks: it neither starts nor asks the StarRocks
 administration.
 """
 
@@ -45,7 +45,7 @@ def client(server):
 
 
 class SystemAdmin:
-    """The StarRocks administration Nova still uses for ``NOVA_SYSTEM``."""
+    """The StarRocks administration LakeSpace still uses for ``NOVA_SYSTEM``."""
 
     def __init__(self, purpose: str = "engine_lifecycle") -> None:
         self.purpose = purpose

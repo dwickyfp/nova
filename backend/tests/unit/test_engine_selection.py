@@ -51,7 +51,7 @@ def test_a_complete_nova_configuration_builds_the_nova_engine() -> None:
     engine = build_engine(_nova())
     assert isinstance(engine, NovaEngine)
     assert engine.name == "nova"
-    # Nova's own control metadata stays with StarRocks until its cutover.
+    # LakeSpace's own control metadata stays with StarRocks until its cutover.
     assert isinstance(engine._system, StarRocksEngine)
     engine._client.close()
 
