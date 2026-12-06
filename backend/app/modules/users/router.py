@@ -78,15 +78,6 @@ def _has_engine_update(body: UserUpdate) -> bool:
     )
 
 
-#: On LakeSpace a grant on one object is keyed by its engine object ID, which
-#: these pages do not resolve yet (W5 R2); refused rather than sent to Ranger.
-_PRIVILEGES_NOT_PORTED = HTTPException(
-    status_code=501,
-    detail="Changing table privileges here is not available on the LakeSpace engine yet; "
-    "use GRANT or REVOKE in a worksheet",
-)
-
-
 def _refusal(error: Exception) -> Exception:
     """An ACCOUNTADMIN guard is 403. On LakeSpace a refusal of the policy
     store keeps its own status (403, 409, 503); on StarRocks it stays 400."""
@@ -553,7 +544,17 @@ async def grant_privilege(
     user: dict = require_admin,
 ):
     if _on_lakespace():
-        raise _PRIVILEGES_NOT_PORTED
+        try:
+            sql = await lakespace_role_admin.change_privilege(
+                _security(user), name, body, grant=True
+            )
+        except PermissionError as e:
+            raise ForbiddenSQLError(str(e)) from e
+        except LakeSpaceException as e:
+            raise _refusal(e) from e
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return {"message": f"Privilege granted to role '{name}'", "sql": sql}
     try:
         database, table = _ranger_table(body)
         await access_control_service.grant_access(
@@ -579,7 +580,17 @@ async def revoke_privilege(
     user: dict = require_admin,
 ):
     if _on_lakespace():
-        raise _PRIVILEGES_NOT_PORTED
+        try:
+            sql = await lakespace_role_admin.change_privilege(
+                _security(user), name, body, grant=False
+            )
+        except PermissionError as e:
+            raise ForbiddenSQLError(str(e)) from e
+        except LakeSpaceException as e:
+            raise _refusal(e) from e
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return {"message": f"Privilege revoked from role '{name}'", "sql": sql}
     try:
         database, table = _ranger_table(body)
         await access_control_service.revoke_access(
