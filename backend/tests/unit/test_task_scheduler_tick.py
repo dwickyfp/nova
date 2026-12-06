@@ -49,6 +49,7 @@ class FakeRepository:
         self.graph_runs: dict[str, dict[str, Any]] = {}
         self.calls: list[str] = []
         self.engine_timezone = engine_timezone
+        self.transfers: list[dict[str, Any]] = []
 
     def for_actor(self, actor):
         self.actor = actor
@@ -68,6 +69,9 @@ class FakeRepository:
     async def list_tasks(self) -> list[dict[str, Any]]:
         self.calls.append("list_tasks")
         return list(self.tasks)
+
+    async def list_task_transfers(self) -> list[dict[str, Any]]:
+        return list(self.transfers)
 
     async def get_role_execution_user(self, role):
         return "task_service"
@@ -847,3 +851,43 @@ def test_integration_scheduler_fixture_restores_scheduler_timezone() -> None:
         "settings.SCHEDULER_ENGINE_TIMEZONE without restoration at line "
         f"{offender.lineno}; use monkeypatch.setattr so the value is restored."
     )
+
+
+class TestTransferFence:
+    """W5 R7: the gateway's graphs are not planned; a rolled-back graph
+    resumes strictly after its floor and records the coalesced time once."""
+
+    def _transfer(self, task_id, **changes):
+        return {"task_id": task_id, "owner_scheduler": "gateway", "resume_floor": None,
+                "coalesced_due": None, **changes}
+
+    async def test_a_gateway_owned_task_is_not_planned(self):
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        repo = FakeRepository(tasks=[make_task("moved", created_at=start),
+                                     make_task("kept", created_at=start)])
+        repo.transfers = [self._transfer("id_moved")]
+        plan = await SchedulerTick(repo, RecordingTransport(), leader=leader()).tick(NOW)
+        assert {d.graph_id for d in plan.due} == {"kept"}
+
+    def test_a_rolled_back_task_coalesces_once_then_follows_its_floor(self):
+        from app.modules.task_orchestration.scheduler import apply_transfers
+
+        created = datetime(2026, 1, 1, tzinfo=UTC)
+        floor = datetime(2026, 1, 1, 0, 15, tzinfo=UTC)
+        coalesced = datetime(2026, 1, 1, 0, 5, tzinfo=UTC)
+        tasks = apply_transfers([make_task("back", created_at=created)], [self._transfer(
+            "id_back", owner_scheduler="pg", resume_floor=floor, coalesced_due=coalesced)])
+        due = sorted(d.due_at for d in plan_tick(tasks, [], NOW).due)
+        # 00:05 is the one coalesced time; 00:10 and 00:15 the gateway's
+        # window skipped are not replayed; nothing after the floor is due yet.
+        assert due == [coalesced]
+        later = sorted(d.due_at for d in plan_tick(
+            tasks, [], datetime(2026, 1, 1, 0, 21, tzinfo=UTC)).due)
+        assert later == [coalesced, datetime(2026, 1, 1, 0, 20, tzinfo=UTC)]
+        assert deterministic_run_id("back", coalesced) == deterministic_run_id("back", coalesced)
+
+    def test_an_untransferred_task_is_unchanged(self):
+        from app.modules.task_orchestration.scheduler import apply_transfers
+
+        task = make_task("plain", created_at=datetime(2026, 1, 1, tzinfo=UTC))
+        assert apply_transfers([task], []) == [task]

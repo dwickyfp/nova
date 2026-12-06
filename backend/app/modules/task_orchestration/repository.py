@@ -251,6 +251,11 @@ class TaskOrchestrationRepository:
         async with self._store(read_only=True) as store:
             return [self._task(row) or {} for row in await store.list_tasks(graph_id)]
 
+    async def list_task_transfers(self) -> list[dict[str, Any]]:
+        """The W5 task transfers (R7): which scheduler owns each task."""
+        async with self._store(read_only=True) as store:
+            return await store.list_task_transfers()
+
     async def update_task(self, task_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
         """Apply a definition change at the version read in the same transaction."""
         unknown = sorted(set(data) - _TASK_CHANGES - {"lifecycle_state"})
