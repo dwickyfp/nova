@@ -172,6 +172,30 @@ async def test_create_names_the_schema_and_auto_ingest(engine) -> None:
     )
 
 
+async def test_the_api_creates_a_pipe_without_starrocks_defaults(engine) -> None:
+    """The route passes only what the client sent: the StarRocks properties'
+    defaults are not given, so the gateway's pipe is created."""
+    from app.modules.pipes import router
+    from app.modules.pipes.schemas import PipeCreate
+
+    engine.pipes = [show_row("orders_pipe")]
+    user = {
+        "username": "alice",
+        "encrypted_password": "never-used-on-the-gateway",
+        "session_id": "sid-1",
+        "active_role": "LOADER",
+        "default_role": "LOADER",
+        "roles": ["LOADER"],
+        "assigned_roles": ["LOADER"],
+        "security_context_version": 4,
+    }
+    created = await router.create_pipe(PipeCreate(**create_body()), user)
+    assert created.name == "orders_pipe"
+    assert engine.statements[0][0].startswith('CREATE PIPE "sales"."public"."orders_pipe"')
+    with pytest.raises(GatewayPipeError, match="poll_interval are StarRocks pipe properties"):
+        await router.create_pipe(PipeCreate(**create_body(poll_interval=30)), user)
+
+
 @pytest.mark.parametrize(
     "field,value", [("poll_interval", 30), ("batch_size", "10MB"), ("batch_files", 5)]
 )

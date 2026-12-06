@@ -179,6 +179,10 @@ The `Production Compose` job runs on every change under `deploy/`:
   - The gateway's limits are whole numbers, its query memory and spill fit
     its `mem_limit` and `/tmp`, and its drain ends within its stop grace
     period.
+  - The frontend serves only the built app. It joins only the `front`
+    network and gets no secret, volume, config or setting other than
+    `LAKESPACE_STUDIO_MAPCN_ENABLED`. The edge sends `/` to the frontend and
+    `/api/` to the app, never to the frontend.
 - [`check-startup.sh`](check-startup.sh) runs containers, in CI only:
   - Without secret files, startup is refused.
   - With every secret still `__REQUIRED__`, each infrastructure service and

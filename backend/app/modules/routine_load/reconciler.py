@@ -38,6 +38,7 @@ from .service import (
     engine_job,
     grant_state,
     quote_name,
+    retired,
 )
 
 logger = logging.getLogger(__name__)
@@ -156,7 +157,15 @@ async def run_once_if_leader() -> bool:
 
 
 async def run(stop: asyncio.Event) -> None:
-    """Check on an interval until ``stop`` is set; the first pass runs at once."""
+    """Check on an interval until ``stop`` is set; the first pass runs at once.
+
+    On the LakeSpace engine routine loads are retired (W5 R8): there are no
+    engine jobs to check, so the loop only waits for ``stop``.
+    """
+    if retired():
+        logger.info("Routine loads are retired on the LakeSpace engine; nothing to check")
+        await stop.wait()
+        return
     while not stop.is_set():
         try:
             await run_once_if_leader()

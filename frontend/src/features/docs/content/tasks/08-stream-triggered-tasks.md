@@ -123,6 +123,17 @@ The same is true for a task that runs `AFTER` another task: its stream
 condition is checked when its turn comes. Only a root task with a stream
 condition and no schedule is started by stream changes.
 
+## On the LakeSpace engine
+
+On the LakeSpace engine, write the condition as `WHEN STREAM s HAS DATA`,
+joined with `AND` or `OR` for more than one stream. The LakeSpace engine
+schedules a SQL task with such a condition itself. A Python task, or a task
+that runs after one, keeps the condition too: LakeSpace checks its streams as
+the task's owner under the task's role, starts a run when a stream has new
+changes, and skips a scheduled run when none has. See
+[Python tasks and their graphs on the LakeSpace engine](/docs/tasks/reference)
+for how to name the stream and what happens when it is dropped.
+
 ## Limits
 
 - A stream that is stale or blocked makes its triggered task fail until the

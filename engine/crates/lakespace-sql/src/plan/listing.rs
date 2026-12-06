@@ -59,6 +59,7 @@ impl LakeSpaceSession {
         &self,
         describe: DescribeListing,
     ) -> Result<Vec<ListedTable>> {
+        self.check_stream_trigger_listing()?;
         let role = match (&self.policy, &self.role) {
             (Some(_), None) => {
                 return Err(LakeSpaceError::new(

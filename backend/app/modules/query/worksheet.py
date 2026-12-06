@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 
 from app.common.sql_guard import redact_sql_credentials
 from app.modules.access_control.security_context import SecurityContext
+from app.modules.query.native import retired_syntax
 from app.modules.query.repository import QueryResult
 from app.modules.query.service import _observe_sql_execution
 from app.observability.metrics import SQL_SOURCE
@@ -77,6 +78,9 @@ async def run_worksheet(
 
         if analysis.error:
             command = analysis.error.worksheet_command or "SQL statement"
+            retired = retired_syntax(analysis.error)
+            if retired:
+                return refused(retired, analysis.error.code)
             return refused(
                 f"Worksheet refused {command} at line {analysis.error.line or 1}, "
                 f"column {analysis.error.column or 1}",

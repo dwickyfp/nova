@@ -24,7 +24,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.modules.streams.schemas import StreamError
-from app.modules.task_orchestration import stream_when
+from app.modules.task_orchestration import gateway_streams, stream_when
 from app.modules.task_orchestration.repository import scope_from_graph_id
 from app.modules.task_orchestration.scheduler import (
     DueGraph,
@@ -100,7 +100,15 @@ async def plan_stream_triggers(
                     observed[text] = [bound[text], *state]
                     return pending
 
-                if tree is None or not await stream_when.evaluate(tree, has_data):
+                if gateway_streams.is_gateway_binding(bound):
+                    # LakeSpace (W5 R7): the gateway's streams, read as the
+                    # task's owner in the confined stream trigger check.
+                    allowed = tree is not None and await _gateway_trigger(
+                        task, tree, bound, observed
+                    )
+                else:
+                    allowed = tree is not None and await stream_when.evaluate(tree, has_data)
+                if not allowed:
                     continue
             except (StreamError, stream_when.WhenError) as exc:
                 STREAM_TRIGGER_ERRORS.labels(getattr(exc, "code", "STREAM_WHEN_INVALID")).inc()
@@ -132,6 +140,26 @@ async def plan_stream_triggers(
             )
     STREAM_NOT_CONSUMED.set(not_consuming)
     return due
+
+
+async def _gateway_trigger(
+    task: dict[str, Any], tree: dict[str, Any], bound: dict[str, str],
+    observed: dict[str, list[Any]],
+) -> bool:
+    """A root's ``WHEN`` over gateway streams, with what was observed."""
+    role = str(task.get("owner_role") or "")
+    async with gateway_streams.trigger_check_session(task) as session:
+
+        async def has_data(text: str) -> bool:
+            if text not in bound:
+                raise StreamError("STREAM_DEPENDENCY_INVALID", f"{text} is not bound")
+            pending, state = await gateway_streams.trigger_state(
+                session, role, bound[text], text
+            )
+            observed[text] = [bound[text], *state]
+            return pending
+
+        return await stream_when.evaluate(tree, has_data)
 
 
 async def _acknowledged(repository: Any, graph_id: str, digest: str) -> bool:
