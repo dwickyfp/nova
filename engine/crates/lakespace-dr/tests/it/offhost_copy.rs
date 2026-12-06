@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::{env, fs};
 
+use iceberg::Catalog;
 use lakespace_dr::{Scope, Stack};
 use lakespace_testkit::catalog_stack::CatalogStack;
 use serde_json::{Value, json};
