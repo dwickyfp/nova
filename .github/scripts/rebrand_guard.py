@@ -15,6 +15,12 @@ Names of phases that are not done yet (everything else that still says
 ``nova`` or ``neva``) are allowed, so work in flight keeps using the names
 the code has today; their total is reported for information only.
 
+A phase with ``blocks_when_only = [...]`` is the final, blocking guard (R8).
+It becomes active by itself once every other phase except the listed ones is
+done, without being marked done. Its names then count everywhere except the
+names of the listed phases (still allowed until they land), and every area
+must be at zero: the baseline no longer applies.
+
 The spelling ``Lakespace`` (lowercase ``s``) is refused outright; types use
 ``LakeSpace``.
 
@@ -58,6 +64,10 @@ class Phase:
     names: tuple[re.Pattern[str], ...]
     # Where the names count; empty means everywhere.
     paths: tuple[re.Pattern[str], ...] = ()
+    # For the blocking phase: the phases that may still be pending when it
+    # activates, and their names, which it does not count.
+    blocks_when_only: tuple[str, ...] = ()
+    exempt: tuple[re.Pattern[str], ...] = ()
 
     def applies_to(self, path: str) -> bool:
         return not self.paths or any(p.match(path) for p in self.paths)
@@ -73,6 +83,8 @@ class Allowlist:
     tokens: tuple[re.Pattern[str], ...]
     # Names of finished phases; empty until the first phase is done.
     enforced: tuple[Phase, ...] = ()
+    # True once a blocking phase is active: every count must be zero.
+    blocking: bool = False
 
 
 def glob_regex(glob: str) -> re.Pattern[str]:
@@ -121,11 +133,37 @@ def load_phases(text: str) -> tuple[Phase, ...]:
         paths = entry.get("paths", [])
         if not isinstance(paths, list):
             raise ValueError(f"phase {pid} paths must be a list of globs")
+        pending = entry.get("blocks_when_only", [])
+        if not isinstance(pending, list):
+            raise ValueError(f"phase {pid} blocks_when_only must be a list of phase ids")
         phases.append(Phase(
             pid, entry["done"], tuple(re.compile(n) for n in names),
-            tuple(glob_regex(g) for g in paths),
+            tuple(glob_regex(g) for g in paths), tuple(str(p) for p in pending),
         ))
+    by_id = {p.id: p for p in phases}
+    for index, phase in enumerate(phases):
+        unknown = [p for p in phase.blocks_when_only if p not in by_id or p == phase.id]
+        if unknown:
+            raise ValueError(f"phase {phase.id} blocks_when_only names unknown phases {unknown}")
+        if phase.blocks_when_only:
+            exempt = tuple(n for p in phase.blocks_when_only for n in by_id[p].names)
+            phases[index] = Phase(
+                phase.id, phase.done, phase.names, phase.paths, phase.blocks_when_only, exempt
+            )
     return tuple(phases)
+
+
+def blocking_phases(phases: tuple[Phase, ...]) -> tuple[Phase, ...]:
+    """Blocking phases that are active: every phase but them and the ones they
+    wait for is done."""
+    active = []
+    for phase in phases:
+        if not phase.blocks_when_only:
+            continue
+        waiting = {phase.id, *phase.blocks_when_only}
+        if all(p.done for p in phases if p.id not in waiting):
+            active.append(phase)
+    return tuple(active)
 
 
 def load_allowlist(text: str, phases: tuple[Phase, ...] = ()) -> Allowlist:
@@ -147,10 +185,12 @@ def load_allowlist(text: str, phases: tuple[Phase, ...] = ()) -> Allowlist:
                     f"allowlist {section} entry {entry[key]!r} outlived phase"
                     f" {entry['removed_in']}, which is done: remove it"
                 )
+    blocking = blocking_phases(phases)
     return Allowlist(
         paths=tuple(glob_regex(e["glob"]) for e in data.get("paths", [])),
         tokens=tuple(re.compile(e["pattern"]) for e in data.get("tokens", [])),
-        enforced=tuple(p for p in phases if p.done),
+        enforced=tuple(p for p in phases if p.done and p not in blocking) + blocking,
+        blocking=bool(blocking),
     )
 
 
@@ -182,9 +222,15 @@ def counts_line(line: str, allow: Allowlist, path: str = "") -> bool:
     return any(
         phase.applies_to(path)
         and phase.keep_marker not in line
-        and any(n.search(rest) for n in phase.names)
+        and any(n.search(_without(rest, phase.exempt)) for n in phase.names)
         for phase in allow.enforced
     )
+
+
+def _without(line: str, names: tuple[re.Pattern[str], ...]) -> str:
+    for name in names:
+        line = name.sub("", line)
+    return line
 
 
 def scan_text(path: str, text: str, allow: Allowlist) -> tuple[int, int, list[str]]:
@@ -304,6 +350,9 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             limit = {k: min(v, before.get(k, v)) for k, v in committed.items()}
 
+    if allow.blocking:
+        # The final guard: nothing outside the allowlist may keep an old name.
+        limit = {key: 0 for key in current}
     done = ", ".join(p.id for p in allow.enforced) or "none"
     print(f"names of finished phases ({done}) outside the allowlist: {report}")
     print(f"all old-name lines, for information (later phases are allowed): {total}")
