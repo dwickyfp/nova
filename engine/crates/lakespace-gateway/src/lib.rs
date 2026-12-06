@@ -58,6 +58,7 @@ pub mod spark;
 pub mod stage_vending;
 pub mod static_policy;
 pub mod status;
+pub mod store_grants;
 pub mod tasks;
 
 /// The engine database migrations of this crate, by the name
