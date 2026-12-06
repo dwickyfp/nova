@@ -1,9 +1,11 @@
 import logging
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.deps import get_current_user, get_starrocks_user_connection
+from app.core.metadata_scope import actor_for
+from app.modules.functions import gateway
 from app.modules.functions.schemas import (
     BuiltInFunctionListResponse,
     UDFCreate,
@@ -18,7 +20,19 @@ logger = logging.getLogger(__name__)
 #: ``Depends()`` in an argument default trips ruff B008. UDF DDL runs on the
 #: caller's own connection so StarRocks RBAC is the decision point (NOVA-89).
 CurrentUser = Annotated[dict, Depends(get_current_user)]
-UserConnection = Annotated[Any, Depends(get_starrocks_user_connection)]
+
+
+async def _starrocks_connection(user: CurrentUser):
+    """The caller's StarRocks session; none on LakeSpace, where the gateway
+    module opens the caller's gateway session itself."""
+    if gateway.on_gateway():
+        yield None
+        return
+    async for session in get_starrocks_user_connection(user):
+        yield session
+
+
+UserConnection = Annotated[Any, Depends(_starrocks_connection)]
 
 
 @router.get("", response_model=BuiltInFunctionListResponse)
@@ -41,11 +55,17 @@ async def list_udfs(
     user: CurrentUser,
     database: str | None = None,
 ):
-    """List the user-defined functions the caller may see."""
+    """List user-defined functions: the caller's on LakeSpace, via SHOW FULL
+    FUNCTIONS on StarRocks."""
     try:
-        functions, databases = await function_service.list_udfs_with_databases(
-            database=database, user=user
-        )
+        if gateway.on_gateway():
+            functions, databases = await gateway.list_functions(actor_for(user), database)
+        else:
+            functions, databases = await function_service.list_udfs_with_databases(
+                database=database
+            )
+    except gateway.GatewayFunctionError:
+        raise
     except Exception as e:
         logger.warning("UDF listing failed: %s", type(e).__name__)
         raise HTTPException(
@@ -59,9 +79,13 @@ async def list_udfs(
 @router.post("/udf", response_model=dict, status_code=201)
 async def create_udf(
     data: UDFCreate,
+    user: CurrentUser,
     conn: UserConnection,
 ):
     """Create a new user-defined function as the caller."""
+    if gateway.on_gateway():
+        sql = await gateway.create_function(data, actor_for(user))
+        return {"message": "Function created", "sql": sql}
     try:
         sql = await function_service.create_udf(data, conn)
     except Exception as e:
@@ -73,11 +97,18 @@ async def create_udf(
 async def drop_udf(
     database: str,
     name: str,
+    user: CurrentUser,
     conn: UserConnection,
+    schema: str | None = Query(None),
 ):
     """Drop a user-defined function as the caller."""
     try:
-        sql = await function_service.drop_udf(database, name, conn)
+        if gateway.on_gateway():
+            sql = await gateway.drop_function(database, schema, name, actor_for(user))
+        else:
+            sql = await function_service.drop_udf(database, name, conn)
+    except gateway.GatewayFunctionError:
+        raise
     except LookupError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except ValueError as e:

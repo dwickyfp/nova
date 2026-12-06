@@ -829,3 +829,25 @@ async def test_loads_are_read_in_the_callers_gateway_session(nova) -> None:
         actor=alice, limit=50, offset=0, db_name='nova" OR 1=1'
     ) == {"items": [], "total": 0}
     assert nova.opened == [("alice", "analyst", 3)] * 3
+
+
+async def test_user_functions_are_asked_of_the_gateway_as_the_caller(nova) -> None:
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.functions import gateway as functions
+    from app.modules.functions.schemas import UDFCreate
+
+    alice = SecurityContext.from_session(_studio_user())
+    # This gateway keeps no function store: it refuses the statements itself,
+    # after alice signed in, and the app reports the refusal.
+    with pytest.raises(functions.GatewayFunctionError, match="not served yet"):
+        await functions.list_functions(alice, None)
+    body = UDFCreate(
+        name="net_price", database="nova", args=[{"name": "price", "type": "INT"}],
+        return_type="INT", body="price * 2",
+    )
+    with pytest.raises(functions.GatewayFunctionError, match="not served yet"):
+        await functions.create_function(body, alice)
+    # A Java function has no LakeSpace form: refused before any session.
+    with pytest.raises(functions.GatewayFunctionError, match="SQL functions only"):
+        await functions.create_function(body.model_copy(update={"function_type": "java"}), alice)
+    assert nova.opened == [("alice", "analyst", 3)] * 2
