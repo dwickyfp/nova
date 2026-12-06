@@ -79,11 +79,26 @@ each statement.
 |---|---|
 | The gateway has no `ai_functions` setting | The call is an unknown function (`LAKESPACE_OBJECT_NOT_FOUND`) |
 | No model is selected for the function in LakeStudio | `LAKESPACE_FEATURE_UNSUPPORTED`, with a hint to select one |
+| The function's model alias, its model or its provider is turned off in LakeStudio | `LAKESPACE_PERMISSION_DENIED`, naming which one, with a hint to turn it on |
 | Row cap, token cap or timeout reached; the app or the provider is busy | `LAKESPACE_RESOURCE_EXHAUSTED` |
 | The app or the provider failed | `LAKESPACE_INTERNAL_ERROR` with the HTTP status only |
 
 An error never quotes the app's or the provider's answer, which can echo a
-row.
+row. The only text it repeats is the app's reason for a refusal: one of the
+app's fixed sentences, in the app's own refusal form, at most 160 characters
+on one line.
+
+Turning a model alias, model or provider off takes effect on the next batch:
+the app reads all three for every batch rather than from a cache. A
+per-provider switch for SQL AI functions arrives with the LakeSpace redesign.
+
+## Audit
+
+Every batch is an audit event (`AI_FUNCTION`) under the caller's user and
+active role: the function, the rows in the batch, the time it took, whether
+it was answered, refused (`DENIED`) or failed (`FAILED`), the reason for a
+refusal, and the statement's query ID as its engine query. No argument,
+answer or provider reply is written.
 
 ## Gateway setting
 

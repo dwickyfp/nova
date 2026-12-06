@@ -75,6 +75,11 @@ functions behave a little differently:
   match.
 - A function with no model selected fails with an error that says so,
   instead of returning text that starts with `ERROR:`.
+- A function whose model, model alias or provider an administrator turned
+  off fails with an error that says which one. Ask an administrator to turn
+  it on in **AI Providers**.
+- Each request to the model is recorded in the audit log under your user
+  and role, with the function and the number of rows, never the text.
 - Each statement has limits on how many rows it sends to the model, how many
   tokens it spends and how long one request may take. A statement that goes
   past a limit stops with an error; filter the rows first, or ask an

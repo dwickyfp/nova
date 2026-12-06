@@ -16,9 +16,13 @@
 //! {"total_tokens": n}}` with one result (a string or `null`) per row. A
 //! busy or timed-out app (`408`, `429`, `503`) is
 //! `LAKESPACE_RESOURCE_EXHAUSTED`; a function no administrator configured
-//! (`404`) is `LAKESPACE_FEATURE_UNSUPPORTED`; anything else is
-//! `LAKESPACE_INTERNAL_ERROR`. An error never quotes the app's answer,
-//! which can echo a row.
+//! (`404`) is `LAKESPACE_FEATURE_UNSUPPORTED`; a function whose model alias,
+//! model or provider is turned off (`403`) is `LAKESPACE_PERMISSION_DENIED`;
+//! anything else is `LAKESPACE_INTERNAL_ERROR`. A `403` or `404` carries the
+//! app's reason, one of its fixed messages, in its own refusal form
+//! (`{"error": {"type": "lakespace_ai_function_error", "message": ...}}`),
+//! and the error repeats that reason. Otherwise an error never quotes the
+//! app's answer, which can echo a row.
 
 use std::fmt;
 use std::time::Duration;
@@ -101,6 +105,37 @@ fn failed(code: ErrorCode, message: String) -> LakeSpaceError {
     LakeSpaceError::new(code, message)
 }
 
+/// The refusal form the app answers with.
+#[derive(Deserialize)]
+struct Refusal {
+    error: RefusalError,
+}
+
+#[derive(Deserialize)]
+struct RefusalError {
+    #[serde(rename = "type")]
+    kind: String,
+    message: String,
+}
+
+/// The refusal kind the app's AI function API uses.
+const REFUSAL_KIND: &str = "lakespace_ai_function_error";
+/// The longest reason repeated; the app's reasons are short fixed sentences.
+const MAX_REASON_CHARS: usize = 160;
+
+/// The app's reason for a refusal, when the body is the app's own refusal
+/// form with a short, single-line reason. Anything else (a proxy's page, a
+/// framework error, an echo) gives `None` and is never quoted.
+fn reason(body: &str) -> Option<String> {
+    let refusal: Refusal = serde_json::from_str(body).ok()?;
+    let message = refusal.error.message.trim();
+    (refusal.error.kind == REFUSAL_KIND
+        && !message.is_empty()
+        && message.chars().count() <= MAX_REASON_CHARS
+        && !message.chars().any(char::is_control))
+    .then(|| message.trim_end_matches('.').to_owned())
+}
+
 #[async_trait]
 impl AiProvider for AppAiProvider {
     async fn invoke(&self, request: AiRequest) -> Result<AiAnswer, LakeSpaceError> {
@@ -134,14 +169,29 @@ impl AiProvider for AppAiProvider {
         let status = response.status().as_u16();
         match status {
             200 => {}
-            404 => {
-                return Err(failed(
-                    ErrorCode::FeatureUnsupported,
-                    format!("{name} has no AI model configured"),
-                )
-                .with_hint(
-                    "an administrator selects a model for it in LakeStudio's AI providers",
-                ));
+            403 | 404 => {
+                let why = reason(&response.text().await.unwrap_or_default());
+                return Err(if status == 403 {
+                    failed(
+                        ErrorCode::PermissionDenied,
+                        match why {
+                            Some(why) => format!("{name} was refused: {why}"),
+                            None => format!("{name} was refused by the AI service"),
+                        },
+                    )
+                    .with_hint("an administrator turns it on in LakeStudio's AI Providers")
+                } else {
+                    failed(
+                        ErrorCode::FeatureUnsupported,
+                        match why {
+                            Some(why) => format!("{name} is not set up: {why}"),
+                            None => format!("{name} has no AI model configured"),
+                        },
+                    )
+                    .with_hint(
+                        "an administrator selects a model for it in LakeStudio's AI providers",
+                    )
+                });
             }
             408 | 429 | 503 => {
                 return Err(failed(
@@ -291,5 +341,48 @@ mod tests {
         let (base, _served) = app(200, r#"{"answer": 1}"#).await;
         let err = provider(base).invoke(request()).await.unwrap_err();
         assert_eq!(err.code, ErrorCode::Internal);
+    }
+
+    #[tokio::test]
+    async fn a_turned_off_function_says_why() {
+        let (base, _served) = app(
+            403,
+            r#"{"error": {"type": "lakespace_ai_function_error",
+                          "message": "The AI function's provider is turned off"}}"#,
+        )
+        .await;
+        let err = provider(base).invoke(request()).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::PermissionDenied);
+        assert_eq!(
+            err.message,
+            "AI_CLASSIFY was refused: The AI function's provider is turned off"
+        );
+    }
+
+    #[tokio::test]
+    async fn only_the_apps_own_short_reason_is_repeated() {
+        for (status, body) in [
+            // Another refusal form, for example the internal-channel check.
+            (403, r#"{"detail": "row text great"}"#),
+            // Another kind of error.
+            (
+                403,
+                r#"{"error": {"type": "other", "message": "row text great"}}"#,
+            ),
+            // Too long to be one of the app's reasons.
+            (
+                404,
+                r#"{"error": {"type": "lakespace_ai_function_error", "message": "great great great great great great great great great great great great great great great great great great great great great great great great great great great great great great"}}"#,
+            ),
+            // More than one line.
+            (
+                404,
+                r#"{"error": {"type": "lakespace_ai_function_error", "message": "no\ngreat"}}"#,
+            ),
+        ] {
+            let (base, _served) = app(status, body).await;
+            let err = provider(base).invoke(request()).await.unwrap_err();
+            assert!(!err.message.contains("great"), "{}", err.message);
+        }
     }
 }
