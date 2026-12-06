@@ -668,6 +668,20 @@ fn nsql_task_006_execute_task() {
     assert!(matches!(s[0].statement, Statement::ExecuteTask(_)));
 }
 
+/// W5 R7: `ALTER TASK t RESUME AFTER '<instant>'` and `SET RUN_AS_USER`
+/// parse and print back as written; a pipe takes no `RESUME AFTER`.
+#[test]
+fn task_resume_after_and_run_as_user() {
+    let s = ok("alter task db.s.nightly resume after '2026-12-06T09:00:00Z'");
+    assert_eq!(
+        s[0].statement.to_string(),
+        "ALTER TASK db.s.nightly RESUME AFTER '2026-12-06T09:00:00Z'"
+    );
+    ok("alter task db.s.nightly set run_as_user = scheduler");
+    let e = err("alter pipe db.s.p resume after '2026-12-06T09:00:00Z'");
+    assert_eq!(e.code, ErrorCode::SyntaxError, "{e:?}");
+}
+
 /// NSQL-TASK-008 (frontend half): `BEGIN` inside a task block is rejected.
 #[test]
 fn nsql_task_008_begin_in_a_block() {

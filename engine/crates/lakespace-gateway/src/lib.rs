@@ -78,6 +78,7 @@ pub const MIGRATIONS: &[&str] = &[
     "lakespace-gateway/0028_query_function_calls.sql",
     "lakespace-gateway/0029_pipes.sql",
     "lakespace-gateway/0030_functions.sql",
+    "lakespace-gateway/0031_manual_task_runs.sql",
 ];
 
 pub use auth::{Authenticator, Principal};

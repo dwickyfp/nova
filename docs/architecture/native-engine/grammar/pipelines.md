@@ -356,13 +356,20 @@ task_body ::= statement
             | BEGIN ( statement ';' )+ END
             | dollar_string                                    -- LANGUAGE = PYTHON
 
-task_action ::= RESUME | SUSPEND
+task_action ::= RESUME [ AFTER string_literal ] | SUSPEND
               | SET task_property+ | UNSET list(property_key)
+              | SET RUN_AS_USER '=' user_name
               | ADD AFTER list(object_name) | REMOVE AFTER list(object_name)
 execute_task_stmt ::= EXECUTE TASK object_name
 ```
 
 - A task is created suspended; `ALTER TASK t RESUME` starts it.
+  `RESUME AFTER '<instant>'` (RFC 3339 with an offset, not in the future)
+  starts it at the first schedule time strictly after the instant: when
+  that time has passed, one run is due at once and the schedule then moves
+  to the next future time, so the times between coalesce into one run. It
+  needs `OPERATE`, applies to a suspended graph root, and is what the W5
+  task transfer uses with the app scheduler's last occurrence (R7).
 - A root task has `SCHEDULE`, `WHEN`, or both. A child task has `AFTER` and
   no `SCHEDULE`. The task graph must be acyclic; a cycle is rejected at
   `CREATE` or `ALTER`. All members share one database, one owner role and one root.
@@ -370,23 +377,41 @@ execute_task_stmt ::= EXECUTE TASK object_name
   can be dropped once its dependents have been removed.
 - `WHEN STREAM s HAS DATA` is checked before each scheduled run and skips the
   run when false. Stream names are bound, not strings.
-- A task runs as its owner principal with the execution role persisted at
-  `CREATE`; both are revalidated before every run. There is no
-  `EXECUTE AS USER` and no warehouse property; compute placement is decided by
-  LakeSpace admission.
+- A scheduled or stream-triggered run runs as the task's run-as user (its
+  creator) under the execution role persisted at `CREATE` or given by
+  `GRANT OWNERSHIP ON TASK`; both are revalidated before every run.
+  `ALTER TASK t SET RUN_AS_USER = u` pins the run-as user, alone in its
+  `SET`, under the pipe's rules: `OWNERSHIP` of the task and `IMPERSONATE`
+  on `u`, or `accountadmin`, and `u` must be able to activate the task's
+  role. In `CREATE TASK` it is `LAKESPACE_INVALID_PROPERTY`. Pending runs
+  of the old identity are cancelled. There is no `EXECUTE AS USER` and no
+  warehouse property; compute placement is decided by LakeSpace admission.
+- A manual run (`EXECUTE TASK`) runs as the requesting user under that
+  user's active role, and so does every member of the graph run it starts.
+  It is admitted on `OPERATE` (the owner holds it) of the graph root, which
+  the runner checks again before it runs, and each statement runs with the
+  requester's own privileges: a privilege the requester lacks fails the run
+  as theirs. The run records the requester, their active role and the
+  task's owner role, and the gateway audits it (`execute_task`). A pipe's
+  `REFRESH` stays its run-as user's load.
 - A `BEGIN ... END` body runs its statements in order, each with autocommit,
   and stops at the first error. The block is not a transaction, and
   `BEGIN`, `COMMIT` and `ROLLBACK` statements are rejected inside it in
   v1.x, so a block keyword is never confused with a transaction start. A
   task that needs an atomic write uses one statement (for example `MERGE`).
-- `EXECUTE TASK` queues one root occurrence now, even when suspended, and
+- `EXECUTE TASK` queues one root run now, even when suspended, and
   returns its ID. A graph snapshots its edges and member revisions on admission.
   Each child waits for every predecessor to succeed. A failed or skipped
   predecessor skips dependent tasks. One optional `FINALIZER_OF = root`
   runs after successful completion of the graph. A failed, interrupted or
   cancelled member suppresses it. A skipped root suppresses it as well.
   A graph root controls scheduling and overlap for all its members.
-  Each node runs as its own recorded principal and role.
+  In a scheduled graph run each node runs as its own recorded principal and
+  role; in a manual one each runs as the requester.
+- `SHOW TASKS` and `DESCRIBE TASK` include `last_scheduled_at`, the latest
+  scheduled occurrence the gateway recorded (manual runs and graph members
+  are not occurrences). The W5 rollback resumes the app scheduler strictly
+  after it.
 - In the native gateway, `EVERY` uses elapsed time (at least 10 seconds).
   Five-field `CRON` uses local time in the specified IANA zone or UTC.
   When clocks move forward, a missing wall time fires at the end of the gap.

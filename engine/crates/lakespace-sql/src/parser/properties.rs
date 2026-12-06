@@ -133,6 +133,7 @@ pub(crate) fn table_for(kind: ObjectKind) -> Table {
             ("PACKAGES", ValueKind::StrList),
             ("RETRIES", ValueKind::Int),
             ("TIMEOUT", ValueKind::Duration),
+            ("RUN_AS_USER", ValueKind::Name),
             COMMENT,
         ],
         ObjectKind::Stage => &[
