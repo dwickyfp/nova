@@ -714,6 +714,16 @@ async fn declared_types_refuse_values_beyond_them() {
     .await;
     assert_eq!(code, ErrorCode::ValueTooLong, "{message}");
     assert!(message.contains("column code"), "{message}");
+    query(
+        &mut alice,
+        &format!("ALTER TABLE {t} ALTER COLUMN n SET DATA TYPE SMALLINT"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        declared(catalog.as_ref(), &ident).await.as_deref(),
+        Some(r#"{"2":"SMALLINT","3":"VARCHAR(3)","4":"VARCHAR(2)"}"#)
+    );
     // SET DATA TYPE INT widens n: its declaration goes, the field stays.
     query(
         &mut alice,

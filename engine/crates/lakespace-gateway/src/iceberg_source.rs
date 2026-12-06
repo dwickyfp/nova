@@ -1499,10 +1499,15 @@ fn retention(days: Option<u32>) -> Option<i32> {
 /// wider type: `SMALLINT` as `int`, `VARCHAR(n)` as `string`. The writer
 /// enforces it on every write ([`lakespace_iceberg_write::values`]).
 fn declare(t: &LakeSpaceType, id: i32, declared: &mut DeclaredTypes) -> LakeSpaceResult<()> {
+    if let Some(ty) = declared_type(t)? {
+        declared.insert(id, ty);
+    }
+    Ok(())
+}
+
+fn declared_type(t: &LakeSpaceType) -> LakeSpaceResult<Option<Declared>> {
     match t {
-        LakeSpaceType::SmallInt => {
-            declared.insert(id, Declared::SmallInt);
-        }
+        LakeSpaceType::SmallInt => Ok(Some(Declared::SmallInt)),
         LakeSpaceType::Varchar(Some(n)) => {
             let n = u32::try_from(*n).map_err(|_| {
                 LakeSpaceError::new(
@@ -1511,11 +1516,10 @@ fn declare(t: &LakeSpaceType, id: i32, declared: &mut DeclaredTypes) -> LakeSpac
                 )
                 .with_hint("use VARCHAR without a length")
             })?;
-            declared.insert(id, Declared::Varchar(n));
+            Ok(Some(Declared::Varchar(n)))
         }
-        _ => {}
+        _ => Ok(None),
     }
-    Ok(())
 }
 
 /// The Iceberg type of a LakeSpace type; nested fields get ids from `next`, and
@@ -2181,14 +2185,12 @@ impl TableDdl for IcebergDdl {
                     .as_ref()
                     .map(|v| literal(&c.name, v, &ty))
                     .transpose()?;
-                let mut declared = DeclaredTypes::new();
-                declare(&c.data_type, 0, &mut declared)?;
                 SchemaChange::AddColumn {
                     name: c.name.clone(),
                     ty,
                     doc: c.comment.clone(),
                     default,
-                    declared: declared.remove(&0),
+                    declared: declared_type(&c.data_type)?,
                 }
             }
             TableChange::DropColumn(name) => SchemaChange::DropColumn { name: name.clone() },
@@ -2199,6 +2201,7 @@ impl TableDdl for IcebergDdl {
             TableChange::SetDataType { column, to } => SchemaChange::WidenColumn {
                 name: column.clone(),
                 to: primitive(to)?,
+                declared: declared_type(to)?,
             },
             TableChange::DropNotNull(name) => SchemaChange::MakeOptional { name: name.clone() },
             TableChange::SetProperties(_) => unreachable!("handled above"),

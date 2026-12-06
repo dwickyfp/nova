@@ -733,7 +733,9 @@ pub(crate) fn plan_alter(a: &Alter, current: Option<&LakeSpaceType>) -> Result<P
 /// without a rewrite.
 fn promotable(column: &str, from: &LakeSpaceType, to: &LakeSpaceType) -> Result<()> {
     let ok = match (from, to) {
-        (LakeSpaceType::Int, LakeSpaceType::BigInt)
+        (LakeSpaceType::SmallInt, LakeSpaceType::Int | LakeSpaceType::BigInt)
+        | (LakeSpaceType::Varchar(Some(_)), LakeSpaceType::Varchar(None))
+        | (LakeSpaceType::Int, LakeSpaceType::BigInt)
         | (LakeSpaceType::Real, LakeSpaceType::Double) => true,
         (
             LakeSpaceType::Decimal {
@@ -757,7 +759,7 @@ fn promotable(column: &str, from: &LakeSpaceType, to: &LakeSpaceType) -> Result<
         ErrorCode::TypeMismatch,
         format!("column {column} cannot change from {from} to {to} in place"),
     )
-    .with_hint("only INT to BIGINT, REAL to DOUBLE and wider DECIMAL precision change in place; use CREATE TABLE ... AS SELECT for others"))
+    .with_hint("use a wider integer, DOUBLE for REAL, VARCHAR without a length, or a wider DECIMAL precision at the same scale"))
 }
 
 /// Checks `DROP TABLE | VIEW [CASCADE | RESTRICT]`; RESTRICT is the default.
