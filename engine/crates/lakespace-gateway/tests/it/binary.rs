@@ -5529,8 +5529,10 @@ mod iceberg_stack {
         .await
         .unwrap();
         let visible = lineage(&mut mia, &copied).await;
-        let stage_id = lineage(&mut mia, &stage).await["anchor"]["object_id"].clone();
-        assert!(stage_id.is_string());
+        let stage_id = lineage(&mut mia, &stage).await["anchor"]["object_id"]
+            .as_str()
+            .expect("stage lineage anchor has an object ID")
+            .to_owned();
         for upstream in [true, false] {
             assert!(
                 visible["edges"]
