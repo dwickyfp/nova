@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 
 from app.core.exceptions import LakeSpaceException
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
+from app.modules.query.provenance import current_dataset_query
 from app.modules.workspaces.metadata_sharing import WorkspaceMetadataScope
 
 from .bindings import (
@@ -138,6 +139,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         if revision is not None and not draft:
             # A viewer reads the exact revision a publication pins. Revision row
             # security admits it only through a visible current publication.
+            await self.require_runnable_revision(identity, revision)
             document = await self._definition(identity, revision, head["kind"])
             return {"resource_id": identity, "revision": revision,
                     "metadata_revision": head["metadata_revision"],
@@ -146,6 +148,8 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         if draft:
             await self._permission(identity, "edit")
             revision = head["draft_revision"] if revision is None else revision
+            if current_dataset_query() is not None:
+                await self.require_runnable_revision(identity, revision)
         else:
             cursor = await self.connection.execute(
                 "SELECT revision FROM nova_meta.viz_publications WHERE publication_id=%s",
@@ -155,11 +159,49 @@ class VizDocumentRepository(WorkspaceMetadataScope):
             if publication is None:
                 raise LakeSpaceException("This document has not been published", status_code=404)
             revision = publication["revision"]
+            await self.require_runnable_revision(identity, revision)
         document = await self._definition(identity, revision, head["kind"])
         return {"resource_id": identity, "revision": revision,
                 "metadata_revision": head["metadata_revision"],
                 "grants_revision": head["grants_revision"],
                 "publication_id": head["current_publication_id"], "definition": document}
+
+    async def require_runnable_revision(self, identity: UUID, revision: int) -> None:
+        await self._transaction()
+        cursor = await self.connection.execute(
+            "SELECT 1 FROM nova_meta.viz_archival_publications WHERE resource_id=%s "
+            "AND revision=%s LIMIT 1", (identity,revision),
+        )
+        if await cursor.fetchone():
+            raise LakeSpaceException(
+                "This archived publication needs a reviewed replacement revision", status_code=409,
+            )
+
+    async def rebind_window(self, window: UUID) -> dict[str, Any]:
+        await self._transaction()
+        cursor = await self.connection.execute(
+            "SELECT deadline FROM nova_meta.viz_rebind_windows "
+            "WHERE window_id=%s AND outcome IS NULL AND deadline>clock_timestamp()", (window,),
+        )
+        row = await cursor.fetchone()
+        if not row:
+            raise LakeSpaceException("Review window is unavailable or has ended", status_code=409)
+        return row
+
+    async def approve_rebind(
+        self, window: UUID, identity: UUID, revision: int, metadata_revision: int,
+        digest: str, count: int, fields: list[tuple[int, bool]],
+    ) -> None:
+        await self._transaction()
+        await self.connection.execute(
+            "INSERT INTO nova_meta.viz_rebind_receipts "
+            " (window_id,dataset_id,revision,metadata_revision,proposal_digest,"
+            "field_count,field_index,exact_match) "
+            "SELECT %s,%s,%s,%s,%s,%s,i,e FROM unnest(%s::int[],%s::boolean[]) AS f(i,e) "
+            "ON CONFLICT DO NOTHING",
+            (window, identity, revision, metadata_revision, digest, count,
+             [i for i, _ in fields], [exact for _, exact in fields]),
+        )
 
     async def head(self, identity: UUID) -> dict[str, Any]:
         """The visible resource row (kind, workspace, revisions); row security decides."""
@@ -247,6 +289,8 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         head = await self._head(identity)
         if type(revision) is not int or not 1 <= revision <= 2**53 - 1:
             raise ValueError("Invalid document revision")
+        if current_dataset_query() is not None:
+            await self.require_runnable_revision(identity, revision)
         # Revision RLS admits editors and the exact versions pinned by a current
         # publication visible to this actor. A resource grant alone is not enough.
         return await self._definition(identity, revision, head["kind"])
@@ -802,6 +846,16 @@ class VizDocumentRepository(WorkspaceMetadataScope):
             raise MetadataConflict()
         document = await self._definition(identity, head["draft_revision"], head["kind"])
         references = await self._references(document, head["workspace_id"])
+        await self.require_runnable_revision(identity, head["draft_revision"])
+        if references:
+            archived = await self.connection.execute(
+                "SELECT 1 FROM nova_meta.viz_archival_publications a "
+                "JOIN unnest(%s::uuid[],%s::bigint[]) AS refs(resource_id,revision) "
+                "USING (resource_id,revision) LIMIT 1",
+                ([i for i, _ in references], [r for _, r in references]),
+            )
+            if await archived.fetchone():
+                raise LakeSpaceException("A pinned source needs a reviewed rebind", status_code=409)
         publication_id = uuid4()
         await self.connection.execute(
             "INSERT INTO nova_meta.viz_publications"
@@ -843,6 +897,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         publication = await cursor.fetchone()
         if publication is None:
             raise LakeSpaceException("Publication not found", status_code=404)
+        await self.require_runnable_revision(identity, publication["revision"])
         document = await self._definition(identity, publication["revision"], head["kind"])
         await self._references(document, head["workspace_id"])
         return await self._replace(head, document, request.operation_id, digest, kind="restore")

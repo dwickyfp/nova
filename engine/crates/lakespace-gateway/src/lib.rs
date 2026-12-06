@@ -33,6 +33,7 @@ pub mod config;
 pub mod connection;
 pub mod consume;
 pub mod coordinator;
+mod dataset_query;
 pub mod dynamic_refresh;
 pub mod flight;
 pub mod iceberg_source;

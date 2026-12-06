@@ -52,6 +52,8 @@ from app.sql_frontend.engine.analysis import (
     parse_analysis,
 )
 from app.sql_frontend.engine.assertion import authorization_header
+from app.sql_frontend.engine.dataset import FORMAT as DATASET_FORMAT
+from app.sql_frontend.engine.dataset import DatasetQuery
 
 _SQL = "type.googleapis.com/arrow.flight.protocol.sql."
 #: The ``lakespace-*`` metadata the gateway sets on an error status.
@@ -388,9 +390,11 @@ class GatewaySession:
     def query(self, sql: str) -> GatewayResult:
         """Run a statement with rows and stream its batches."""
         descriptor = flight.FlightDescriptor.for_command(_statement("CommandStatementQuery", sql))
+        return self._query_result(descriptor, first=True)
+
+    def _query_result(self, descriptor: flight.FlightDescriptor, *, first: bool) -> GatewayResult:
         info = self._client._call(
-            lambda: self._client._flight.get_flight_info(descriptor, self._options()),
-            first=True,
+            lambda: self._client._flight.get_flight_info(descriptor, self._options()), first=first
         )
         query_id = _text(info.app_metadata or b"")
         if not info.endpoints:
@@ -410,32 +414,72 @@ class GatewaySession:
             if chunk.data is not None:
                 yield chunk.data
 
-    def describe(self, sql: str) -> pa.Schema:
-        """Ask the session's policy-aware planner for a projection's Arrow schema."""
-        def action(name: str, body: bytes) -> list:
-            request = flight.Action(name, _any("Action" + name + "Request", body))
-            return self._client._call(
-                lambda: list(self._client._flight.do_action(request, self._options()))
-            )
+    def dataset_query(self, sql: str, parameters: list[dict]) -> DatasetQuery:
+        body = json.dumps({"format": DATASET_FORMAT, "sql": sql, "parameters": parameters}).encode()
+        action = flight.Action("PrepareDatasetQuery", body)
+        replies = self._client._call(
+            lambda: list(self._client._flight.do_action(action, self._options())), first=True
+        )
+        try:
+            [reply] = replies
+            return DatasetQuery.read(json.loads(bytes(reply.body)))
+        except (TypeError, ValueError):
+            raise GatewayFailure("Invalid dataset query description") from None
 
-        replies = action("CreatePreparedStatement", _bytes_field(1, sql.encode()))
+    def _prepared_action(self, name: str, body: bytes) -> list:
+        request = flight.Action(name, _any("Action" + name + "Request", body))
+        return self._client._call(
+            lambda: list(self._client._flight.do_action(request, self._options()))
+        )
+
+    @contextlib.contextmanager
+    def _prepared(self, sql: str) -> Iterator[tuple[bytes, dict[int, bytes]]]:
+        replies = self._prepared_action("CreatePreparedStatement", _bytes_field(1, sql.encode()))
         try:
             [reply] = replies
             envelope = _message_fields(bytes(reply.body))
             if envelope[1] != (_SQL + "ActionCreatePreparedStatementResult").encode():
-                raise ValueError("unexpected Flight SQL response")
+                raise ValueError
             prepared = _message_fields(envelope[2])
             handle = prepared[1]
             if not handle:
-                raise ValueError("missing prepared statement handle")
+                raise ValueError
         except (KeyError, ValueError):
             raise GatewayFailure("Invalid projection description") from None
         try:
-            return pa.ipc.read_schema(pa.py_buffer(prepared[2]))
-        except (KeyError, pa.ArrowException):
-            raise GatewayFailure("Invalid projection schema") from None
+            yield handle, prepared
         finally:
-            action("ClosePreparedStatement", _bytes_field(1, handle))
+            self._prepared_action("ClosePreparedStatement", _bytes_field(1, handle))
+
+    def describe(self, sql: str) -> pa.Schema:
+        """Ask the session's policy-aware planner for a projection's Arrow schema."""
+        with self._prepared(sql) as (_, prepared):
+            try:
+                return pa.ipc.read_schema(pa.py_buffer(prepared[2]))
+            except (KeyError, pa.ArrowException):
+                raise GatewayFailure("Invalid projection schema") from None
+
+    def bound_query(self, sql: str, batch: pa.RecordBatch) -> GatewayResult:
+        with self._prepared(sql) as (handle, _):
+            descriptor = flight.FlightDescriptor.for_command(
+                _any("CommandPreparedStatementQuery", _bytes_field(1, handle))
+            )
+
+            def bind() -> None:
+                writer, response = self._client._flight.do_put(
+                    descriptor, batch.schema, self._options()
+                )
+                try:
+                    writer.write_batch(batch)
+                    writer.done_writing()
+                    metadata = response.read()
+                    if metadata is None or _message_fields(bytes(metadata)).get(1) != handle:
+                        raise GatewayFailure("Gateway did not confirm the parameter binding")
+                finally:
+                    writer.close()
+
+            self._client._call(bind)
+            return self._query_result(descriptor, first=False)
 
     def metrics(self) -> str:
         """The gateway's Prometheus exposition; only ``accountadmin`` may read it."""
