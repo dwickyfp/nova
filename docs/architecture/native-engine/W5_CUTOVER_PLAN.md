@@ -96,6 +96,7 @@ must hold before moving on, and how to go back.
 | 1 | **Go.** Confirm R1–R17. Announce the window | Owner | Every readiness gate has evidence | Do not start |
 | 2 | **Freeze writes.** Pause tasks, streams, routine loads and pipes. Refuse writes and DDL in the app. Reads stay open | Operator, Lane C | No write committed on StarRocks after the freeze time (audit log, task and load history) | Lift the freeze |
 | 3 | **Checkpoint.** StarRocks backup by the existing procedure. `lakespace-dr checkpoint` of the engine stack. Backup of `nova_control` | Operator, Lane A | Each backup restores into scratch and verifies (`lakespace-dr restore`) | Nothing changed yet |
+| 3a | **Control metadata.** Follow [W5 control metadata](#w5-control-metadata) on the deployment’s PG database | Metadata operator | The published epoch matches the retained validation digest for the complete source inventory | Keep writes frozen and investigate any refusal |
 | 4 | **Users and policies.** Create the first `accountadmin` (`python -m app.modules.auth.first_admin`, USER_STORE.md), then import users (R5) as that administrator. The import skips the service accounts (task worker, stream writer); they are recreated as service principals through the run grant mechanism (#497), not as users. Apply the Ranger plan (R3) to the policy store, which stays inactive | Lane A, Lane C | User and role-assignment counts match. `ACCOUNTADMIN` is intact. The migration report is empty or decided. Equivalence on this snapshot has no mismatch | Remove the imported rows and grants. The store governs nothing yet |
 | 4a | **External stages.** For each app stage a migrated pipe reads (Migrated pipes), `accountadmin` creates an `S3` connection whose `ENDPOINT` is the app stage's bucket and prefix, then the gateway stage on it (`CREATE STAGE db.schema.s CONNECTION = c`, grammar/pipelines.md §1), and grants `READ` on it to the pipe's owner role. The `stage_vendor` storage user's policy is widened by the owner to read those locations only. Before the tables are imported (step 6), because a pipe's loaded-file keys name the stage's object ID | Operator, Lane B | `LIST @s` as the owner role shows the app stage's files with the same sizes and ETags | Drop the stages and connections. The files are untouched |
 | 5 | **Export and plan tables.** Runbook steps 2–3, one export directory per StarRocks database: `SHOW CREATE TABLE`, counts and Parquet per table, then `lakespace-migrate plan`. A primary key and column defaults are dropped and noted, not decisions (Decisions) | Operator, table owners | Every table is `exact` or has a recorded decision. Tables that stay are listed | Discard the export |
@@ -375,13 +376,35 @@ published it. The November deployment already imported the frozen source and
 opened writes on PG. Preserve that PG database and its epoch at W5. The receipt
 records 163 source entries, including six absent sources. [Activation record](../../reports/production-refactor/importer-agent-cutover/README.md#active-cutover)
 
-For a deployment still serving StarRocks control metadata, install the reviewed
-PG schema with the one-shot migrator, freeze and drain its writers, and use the
-existing metadata export and import tools. Pass the frozen manifest, its SHA-256
-and the freeze operation ID to `python -m app.core.metadata_importer` with a
-private `--validation` path. It copies source-present tables, including archive
-rows, and verifies target counts, key digests and row digests. An unexpected
-source table, including a previously absent helper, requires source review.
-Keep the conflict report and resolve it before publishing an epoch. Use
-`metadata_cutover publish-epoch` with the verified receipt and its digest.
-[Exporter](../../../backend/app/core/metadata_export.py) · [Importer](../../../backend/app/core/metadata_importer.py) · [Epoch publication](../../../backend/app/core/metadata_cutover.py)
+Run the commands from the backend release with the operator's migrator
+configuration. Set `RELEASE_SHA` to the deployed commit and `OPERATOR` to
+the operator identity. For an existing published epoch, use its archived
+validation SHA-256. This read-only command checks the publication journal,
+freeze, original migration ledger, import receipt and table digests. The
+receipt describes the rows at import time. Workloads may have written newer
+rows since publication.
+
+```sh
+python -m app.core.metadata_cutover verify-published --app-version "$RELEASE_SHA" \
+  --operator "$OPERATOR" --manifest-sha256 "$VALIDATION_SHA256"
+```
+
+For a deployment still serving StarRocks control metadata, install the PG
+schema with the one-shot migrator, drain and freeze the source writers, and
+record the PG freeze operation ID. Use the private export directory, reviewed
+source clock binding, and the SHA-256 returned by the exporter. The importer
+verifies counts, keys and row digests within the frozen import before writing
+the validation receipt. If an expected-absent source appears or a digest
+differs, resolve the conflict before publication.
+
+```sh
+python -m app.core.metadata_export --output "$EXPORT_DIR" --clock-binding "$CLOCK_BINDING"
+python -m app.core.metadata_importer --manifest "$EXPORT_DIR/manifest.json" \
+  --manifest-sha256 "$EXPORT_SHA256" --freeze-operation-id "$FREEZE_ID" \
+  --validation "$VALIDATION_FILE"
+```
+
+Keep the validation file and its SHA-256. Publish through
+`python -m app.core.metadata_cutover publish-epoch` with that file, its
+digest, the operator and release. Run `verify-published` above and retain its
+output before proceeding. [Exporter](../../../backend/app/core/metadata_export.py) · [Importer](../../../backend/app/core/metadata_importer.py) · [Epoch publication](../../../backend/app/core/metadata_cutover.py)

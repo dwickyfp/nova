@@ -9,7 +9,13 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 
-from app.core.metadata_cutover import OperatorRequest, decide_freeze, decide_publish, execute
+from app.core.metadata_cutover import (
+    OperatorRequest,
+    decide_freeze,
+    decide_publish,
+    execute,
+    verify_published,
+)
 from app.core.metadata_import_contract import load_contract, load_provenance
 from app.core.metadata_import_manifest import (
     EXPORT_FORMAT,
@@ -289,6 +295,9 @@ async def test_interrupted_import_resumes_exact_chunks_and_preserves_provenance(
         lambda state: decide_publish(state, forged_bytes, sha256_bytes(forged_bytes)),
     )
     assert not refused.committed and refused.refusal == "import_receipt_missing"
+    assert await verify_published(config, sha256_bytes(data)) == {
+        "status": "REFUSED", "error": "epoch_not_published",
+    }
     published = await execute(
         config,
         "publish_epoch",
@@ -296,6 +305,13 @@ async def test_interrupted_import_resumes_exact_chunks_and_preserves_provenance(
         lambda state: decide_publish(state, data, sha256_bytes(data)),
     )
     assert published.committed, published.refusal
+    checked = await verify_published(config, sha256_bytes(data))
+    assert checked["status"] == "VERIFIED"
+    assert checked["metadata_epoch"] == published.state["metadata_epoch"]
+    assert checked["tables"] == len(load_contract().tables)
+    assert await verify_published(config, sha256_bytes(forged_bytes)) == {
+        "status": "REFUSED", "error": "import_receipt_missing",
+    }
     with pytest.raises(ImportRefused, match="freeze_or_epoch"):
         await import_snapshot(
             config,
