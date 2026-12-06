@@ -1334,24 +1334,38 @@ impl FlightSqlService for FlightSqlGateway {
                 })]));
             return Ok(Response::new(output));
         }
-        if request.get_ref().r#type == crate::analyze::ANALYZE_STATEMENTS {
+        let action = request.get_ref().r#type.as_str();
+        if matches!(
+            action,
+            crate::analyze::ANALYZE_STATEMENTS | crate::analyze::AUTOPILOT_STRUCTURE
+        ) {
+            let structural = action == crate::analyze::AUTOPILOT_STRUCTURE;
+            let event = if structural {
+                "autopilot_structure"
+            } else {
+                "analyze_statements"
+            };
             let session = self.session(request.metadata())?;
             let analysed = {
                 let nova = session.nova.lock().await;
-                crate::analyze::analyze_request(&nova, &request.get_ref().body).await
+                if structural {
+                    crate::analyze::autopilot_request(&nova, &request.get_ref().body).await
+                } else {
+                    crate::analyze::analyze_request(&nova, &request.get_ref().body).await
+                }
             };
             let role = active_role(&session).await;
             let (result, digest) = match analysed {
                 Ok(done) => done,
                 Err(e) => {
-                    session_record("analyze_statements", "invalid", &session, &role).emit();
+                    session_record(event, "invalid", &session, &role).emit();
                     return Err(e);
                 }
             };
             AuditRecord {
                 text_sha256: Some(&digest.sha256),
                 statements: Some(digest.statements as u64),
-                ..session_record("analyze_statements", "ok", &session, &role)
+                ..session_record(event, "ok", &session, &role)
             }
             .emit();
             let output: <Self as FlightService>::DoActionStream =
@@ -1431,6 +1445,10 @@ impl FlightSqlService for FlightSqlGateway {
             Ok(ActionType {
                 r#type: METRICS.into(),
                 description: "The gateway's Prometheus metrics, for accountadmin".into(),
+            }),
+            Ok(ActionType {
+                r#type: crate::analyze::AUTOPILOT_STRUCTURE.into(),
+                description: "Bound workload shape and snapshot mapping for the active role".into(),
             }),
             Ok(ActionType {
                 r#type: crate::analyze::ANALYZE_STATEMENTS.into(),

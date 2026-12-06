@@ -110,3 +110,21 @@ current path on StarRocks until the grammar is deleted (W5 step 11).
 - `backend/tests/unit/test_gateway_analysis.py` and
   `test_gateway_client.py`: the golden file read as typed statements, byte
   spans, errors, refused payloads, and the request sent over Flight.
+
+## Autopilot structural analysis
+
+`AnalyzeAutopilotQuery` accepts one read under the session's active role.
+The JSON request has format `lakespace-autopilot-request/1`, the SQL text and,
+for replay, the enrolled mapping and sandbox database. The gateway binds the
+query and derives its output columns. It returns format `lakespace-autopilot/1`,
+a SHA-256 family ID, resolved relations, output ordering keys, grouped aggregate
+eligibility and the rewritten SQL when requested. Audit stores the source digest.
+The app stores a sample only against the same enrollment revision.
+
+A replay requires a single supported SELECT block with named catalog relations
+and deterministic expressions. Each mapped target is a quoted object in the
+sandbox. A two-part enrollment target means database and table in the public
+schema. Ambiguous mappings fail. An unprovable ordering has null keys, an
+unordered result has an empty list, and other results carry zero-based output
+indexes. The app checks observed ties before certifying equivalence. Binding
+failure and unsupported shapes never invoke the app parser.

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any
 from uuid import uuid4
@@ -39,6 +40,9 @@ class ExecutionIdentity:
     fetch_ms: float = 0.0
     scope_checked: bool = False
     policy_revision: str | None = None
+    workload_digest: str | None = None
+    gateway_shape: QueryShape | None = None
+    gateway_sample: tuple[str, int] | None = None
     catalog: str | None = None
     database: str | None = None
 
@@ -76,6 +80,36 @@ class Collector:
         #: True while :meth:`run` flushes this process's queue. Without it an
         #: observation is never persisted, so nothing needs its correlation.
         self.running = False
+
+    async def analyze_workload(self, identity: ExecutionIdentity, session, sql: str) -> None:
+        if identity.workload_digest != hashlib.sha256(sql.encode()).hexdigest():
+            return
+        caller = session.workload_caller
+        if caller is None:
+            return
+        try:
+            shape = await session.autopilot_structure(sql)
+            identity.gateway_shape = QueryShape(
+                shape.family, None, True, True, None, tuple(shape.tables), version=1,
+            )
+            scope = Scope(principal=caller.principal, active_role=caller.active_role,
+                          database=session.workload_database or "",
+                          security_context_version=caller.security_context_version,
+                          policy_revision=identity.policy_revision)
+            for enrollment in self.enrollments:
+                if enrollment.scope == scope and enrollment.enabled and enrollment.replay_opt_in:
+                    mapped = await session.autopilot_structure(
+                        sql, mapping=enrollment.table_mapping, sandbox=enrollment.sandbox_database,
+                    )
+                    if mapped.family == shape.family and mapped.replay:
+                        identity.gateway_shape = replace(identity.gateway_shape,
+                                                         tables=tuple(mapped.enrolled))
+                        identity.gateway_sample = (enrollment.id, enrollment.version)
+                        break
+        except Exception:
+            # Evidence collection must not change the workload's result. A missing
+            # gateway proof leaves the execution ineligible for sample retention.
+            identity.gateway_sample = None
 
     def request_profile(self, identity: ExecutionIdentity, sql: str, arguments: dict) -> bool:
         identity.policy_revision = self.policy_revision
@@ -164,7 +198,12 @@ class Collector:
                 from app.modules.query_autopilot.payloads import eligible_sample
 
                 for enrollment in self.enrollments:
-                    if eligible_sample(sql, scope, enrollment):
+                    if identity.workload_digest is None:
+                        eligible = eligible_sample(sql, scope, enrollment)
+                    else:
+                        eligible = (identity.gateway_sample == (enrollment.id, enrollment.version)
+                                    and enrollment.scope == scope)
+                    if eligible:
                         try:
                             self.samples[item.id] = (
                                 encrypt_password(sql),

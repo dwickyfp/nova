@@ -119,6 +119,8 @@ class AuthorizedSQL:
                 else:
                     connection = self.executor.owner_connection(scope.principal)
                 async with connection as conn:
+                    if current_engine().analyzes_autopilot and not sandbox:
+                        await conn.select_database(scope.database)
                     yield conn
             except CredentialUnavailable:
                 raise AuthorizationUnavailable("delegated_credential_unavailable") from None
