@@ -67,6 +67,15 @@ pub struct Prepared {
 }
 
 impl GatewaySession {
+    /// Whether this is a syntax analysis service session, which may only ask
+    /// for analysis that reads no catalog and no data (W5 R11).
+    pub fn syntax_only(&self) -> bool {
+        self.asserted.as_ref().is_some_and(|a| {
+            a.kind == crate::assertion::Kind::Service
+                && a.purpose.as_deref() == Some(crate::assertion::SYNTAX_ANALYSIS)
+        })
+    }
+
     pub(crate) async fn sql_session(
         self: &Arc<Self>,
         connection: Option<&crate::connection::Connection>,

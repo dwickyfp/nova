@@ -25,7 +25,7 @@ pub const OPS_ADMIN: &str = "ops_admin";
 pub const FUNCTION_CALLS: &str = "function_calls";
 
 /// The columns of `SHOW QUERIES` and `DESCRIBE QUERY`.
-pub const COLUMNS: [&str; 14] = [
+pub const COLUMNS: [&str; 15] = [
     "query_id",
     "user_name",
     "role_name",
@@ -40,6 +40,7 @@ pub const COLUMNS: [&str; 14] = [
     "bytes_read",
     "estimated_rows",
     "peak_memory_bytes",
+    "cpu_time_ms",
 ];
 
 /// One statement's record. Never its text or a value it read.
@@ -78,6 +79,10 @@ pub struct Statistics {
     /// Rows its scans are expected to produce in all, when known.
     pub estimated_rows: Option<i64>,
     pub peak_memory_bytes: i64,
+    /// Milliseconds its operators spent computing
+    /// ([`super::progress::Progress::cpu_time_ns`]); `None` for a record
+    /// written before CPU time was counted.
+    pub cpu_time_ms: Option<i64>,
 }
 
 impl From<super::progress::Progress> for Statistics {
@@ -88,6 +93,7 @@ impl From<super::progress::Progress> for Statistics {
             bytes_read: count(p.bytes_read),
             estimated_rows: p.estimated_rows.map(count),
             peak_memory_bytes: count(p.peak_memory_bytes),
+            cpu_time_ms: Some(count(p.cpu_time_ns / 1_000_000)),
         }
     }
 }
@@ -170,6 +176,7 @@ pub(crate) fn batch(rows: Vec<QueryRow>) -> Result<RecordBatch> {
         read,
         estimated,
         memory,
+        cpu,
     ] = COLUMNS;
     let schema = Schema::new(vec![
         Field::new(id, DataType::Utf8, false),
@@ -186,6 +193,7 @@ pub(crate) fn batch(rows: Vec<QueryRow>) -> Result<RecordBatch> {
         Field::new(read, DataType::Int64, true),
         Field::new(estimated, DataType::Int64, true),
         Field::new(memory, DataType::Int64, true),
+        Field::new(cpu, DataType::Int64, true),
     ]);
     let count = |f: &dyn Fn(&Statistics) -> Option<i64>| -> ArrayRef {
         Arc::new(Int64Array::from_iter(
@@ -219,6 +227,7 @@ pub(crate) fn batch(rows: Vec<QueryRow>) -> Result<RecordBatch> {
         count(&|s| Some(s.bytes_read)),
         count(&|s| s.estimated_rows),
         count(&|s| Some(s.peak_memory_bytes)),
+        count(&|s| s.cpu_time_ms),
     ];
     RecordBatch::try_new(Arc::new(schema), columns).map_err(|e| super::engine_error(e.into()))
 }

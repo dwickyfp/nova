@@ -56,6 +56,10 @@ pub const CLOCK_SKEW: u64 = 5;
 pub const TASK_WORKER_IMPERSONATION: &str = "task_worker_impersonation";
 /// The only service principal that may act as a task's owner.
 pub const TASK_WORKER: &str = "task_worker";
+/// The purpose of the syntax analysis service (W5 R11): its sessions may only
+/// ask for analysis that reads no catalog and no data (`AnalyzeExpressions`)
+/// and close themselves; the gateway refuses and audits anything else.
+pub const SYNTAX_ANALYSIS: &str = "syntax_analysis";
 /// The prefix of the only work reference `act.task` may name.
 pub const TASK_WORK: &str = "task:";
 

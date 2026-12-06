@@ -19,11 +19,26 @@ from typing import Any
 import asyncmy.errors
 
 from app.common.identifiers import check_identifier
+from app.core.exceptions import LakeSpaceException
 from app.core.security import session_password
 from app.sql_frontend.engine import current_engine
 
 #: Engine errors for a database that no longer exists (dropped while listing).
 _MISSING_DATABASE = {1049, 5501}
+
+
+def _starrocks_only() -> None:
+    """Refuse StarRocks metadata statements on an engine that signs in by identity.
+
+    These ``SHOW CREATE``/``SHOW FULL TABLES`` forms and ``SET ROLE`` are
+    StarRocks syntax; the gateway engine's catalog is read through the
+    Explorer, so nothing here is sent to it.
+    """
+    if current_engine().signs_in_by_identity:
+        raise LakeSpaceException(
+            "This object view is not available on LakeSpace; open it in the Explorer",
+            status_code=501,
+        )
 
 
 class ObjectRepository:
@@ -38,6 +53,7 @@ class ObjectRepository:
         database: str | None = None,
         role: str | None = None,
     ) -> dict:
+        _starrocks_only()
         password = session_password(encrypted_password)
         async with (
             current_engine().connect_as_caller(username, password, database=database) as session,
@@ -131,6 +147,7 @@ class ObjectRepository:
         role: str | None = None,
     ) -> dict | None:
         """Get full table detail — columns, indexes, partition, DDL."""
+        _starrocks_only()  # before the lookup that reads any failure as missing
         database = check_identifier(database, field="database")
         table = check_identifier(table, field="table name")
         # Column info via DESC
@@ -241,6 +258,7 @@ class ObjectRepository:
         role: str | None = None,
     ) -> dict | None:
         """Get view detail — definition, columns."""
+        _starrocks_only()  # before the lookup that reads any failure as missing
         database = check_identifier(database, field="database")
         view = check_identifier(view, field="view name")
         try:
@@ -315,6 +333,7 @@ class ObjectRepository:
         self, *, username: str, encrypted_password: str, role: str | None = None,
     ) -> AsyncIterator[Any]:
         """One caller connection, with the requested role set once."""
+        _starrocks_only()
         password = session_password(encrypted_password)
         async with (
             current_engine().connect_as_caller(username, password) as session,

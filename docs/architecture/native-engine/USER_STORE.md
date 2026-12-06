@@ -205,7 +205,10 @@ protocol exchanges. `backend/tests/integration/test_proxy_gateway_e2e.py`
 runs the mysql 8 CLI and MySQL Connector/J over TLS against the store on PG17
 through `nova_meta_proxy` and the `lakespace-gateway` binary in CI's "LakeSpace gateway
 end to end" job, with a refused plaintext client, a wrong password, a
-disabled user, and a notebook token that reads until its runtime stops.
+disabled user, and a notebook token that reads until its runtime stops. The
+same token signs in through the sandbox's own client: the notebook runtime's
+pinned DuckDB and its `mysql` extension, attached by `lakespace_runtime`'s
+`_attach_nova` with the proxy's CA, as a sandbox does.
 `backend/tests/unit/test_proxy_token_tls_login.py` covers the token login's
 refusals. `backend/tests/integration/test_metadata_nova_users.py` covers
 0067's grants and its reversal.
