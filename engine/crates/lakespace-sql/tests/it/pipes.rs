@@ -226,7 +226,7 @@ impl TableDdl for Store {
             .filter(|(id, run)| run.kind == kind && tasks.contains(id))
             .map(|(_, run)| run.clone())
             .collect();
-        runs.sort_by(|a, b| b.scheduled_at.cmp(&a.scheduled_at));
+        runs.sort_by_key(|r| std::cmp::Reverse(r.scheduled_at));
         runs.truncate(limit);
         Ok(runs)
     }
