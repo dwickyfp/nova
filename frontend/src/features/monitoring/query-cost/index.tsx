@@ -86,6 +86,8 @@ type CostHistoryItem = {
   duration_ms: number
   rows_affected: number
   query_id: string
+  /** Engine CPU time in ms; null when the engine does not report it. */
+  cpu_time_ms: number | null
 }
 
 type CostHistoryResponse = {
@@ -104,8 +106,8 @@ type AggregationItem = {
 type SortField = 'event_time' | 'duration_ms' | 'rows_affected'
 type SortDir = 'asc' | 'desc'
 
-/** Seven data columns plus the details toggle. */
-const COLUMN_COUNT = 8
+/** Eight data columns plus the details toggle. */
+const COLUMN_COUNT = 9
 /** Durations above this read as slow in the history table. */
 const SLOW_QUERY_MS = 5000
 
@@ -621,6 +623,7 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
             <TableHead className='text-right' aria-sort={ariaSort('duration_ms')}>
               {sortButton('duration_ms', 'Duration')}
             </TableHead>
+            <TableHead className='text-right'>CPU time</TableHead>
             <TableHead className='text-right' aria-sort={ariaSort('rows_affected')}>
               {sortButton('rows_affected', 'Rows')}
             </TableHead>
@@ -708,6 +711,10 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
                             value: formatDuration(item.duration_ms),
                           },
                           {
+                            label: 'CPU time',
+                            value: formatDuration(item.cpu_time_ms),
+                          },
+                          {
                             label: 'Rows Affected',
                             value: formatNumber(item.rows_affected ?? 0),
                           },
@@ -743,6 +750,9 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
                     )}
                   >
                     {formatDuration(item.duration_ms)}
+                  </TableCell>
+                  <TableCell className='px-4 py-3 text-right text-xs text-muted-foreground'>
+                    {formatDuration(item.cpu_time_ms)}
                   </TableCell>
                   <TableCell className='px-4 py-3 text-right text-xs text-muted-foreground'>
                     {formatNumber(item.rows_affected ?? 0)}

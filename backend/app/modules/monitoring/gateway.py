@@ -212,3 +212,29 @@ async def metrics_summary(actor: SecurityContext) -> dict:
         logger.warning("Failed to read gateway metrics: %s", type(exc).__name__)
         return {}
     return summarize(text)
+
+
+# ── CPU time ───────────────────────────────────────────────────────────
+
+
+async def cpu_times(actor: SecurityContext) -> dict[str, int]:
+    """CPU milliseconds of the statements the caller sees, by query ID.
+
+    One ``SHOW QUERIES`` in the caller's session: their own statements, or
+    everyone's under ``ACCOUNTADMIN``, up to the gateway's SHOW limit. A
+    statement without a count is left out; a refusal or an unreachable
+    gateway leaves every CPU time unknown instead of failing the page.
+    """
+    try:
+        async with _session(actor) as session:
+            result = await session.execute("SHOW QUERIES", role=actor.active_role)
+    except StarRocksError as exc:
+        logger.warning("Failed to read query CPU times: %s", type(exc).__name__)
+        return {}
+    times: dict[str, int] = {}
+    for row in result.rows:
+        record = dict(zip(result.columns, row, strict=False))
+        cpu, query_id = record.get("cpu_time_ms"), record.get("query_id")
+        if isinstance(cpu, int) and query_id:
+            times[str(query_id).lower()] = cpu
+    return times
