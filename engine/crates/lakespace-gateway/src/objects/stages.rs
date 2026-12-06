@@ -102,7 +102,18 @@ pub(super) async fn insert_definition(
     id: &str,
     new: &NewStage,
 ) -> Result<()> {
-    write_definition(tx, stages, id, new.path.as_deref(), new.format.as_ref()).await
+    write_definition(tx, stages, id, new.path.as_deref(), new.format.as_ref()).await?;
+    // The connection of an external stage is fixed at creation: written
+    // once, never by an ALTER.
+    if let Some(connection) = &new.connection {
+        tx.execute(
+            &format!("UPDATE {stages} SET connection_name = $2 WHERE stage_id = $1::text::uuid"),
+            &[&id, connection],
+        )
+        .await
+        .map_err(pg)?;
+    }
+    Ok(())
 }
 
 /// The live stage `old` at its revision, locked.
