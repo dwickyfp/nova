@@ -1951,8 +1951,9 @@ impl LakeSpaceSession {
     }
 
     /// Whether the active role holds `privilege` (or `OWNERSHIP`) on
-    /// `object`, granted or as the object's owner in the provider's
-    /// [`owners`](policy::PolicyProvider::owners); `LAKESPACE_PERMISSION_DENIED`
+    /// `object`: granted by the provider or in its
+    /// [`grants`](policy::PolicyProvider::grants), or as the object's owner
+    /// in its [`owners`](policy::PolicyProvider::owners); `LAKESPACE_PERMISSION_DENIED`
     /// otherwise. A session without a policy provider is not governed.
     async fn authorize(
         &self,
@@ -1983,6 +1984,11 @@ impl LakeSpaceSession {
         );
         if provider.may(role, privilege, object)?
             || (!creating && provider.may(role, policy::Privilege::Ownership, object)?)
+        {
+            return Ok(());
+        }
+        if let Some(grants) = provider.grants()
+            && grants.may(role, privilege, object).await?
         {
             return Ok(());
         }

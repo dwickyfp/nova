@@ -160,6 +160,37 @@ impl Governance {
         &self.revision
     }
 
+    /// The roles and role hierarchy the policy store holds (metadata 0068),
+    /// as `(role, roles it inherits directly)`, at store revision
+    /// `revision`; no user, privilege or policy. `accountadmin` always
+    /// exists. Privileges are added with [`add_privilege`](Self::add_privilege).
+    pub fn from_store(
+        roles: impl IntoIterator<Item = (String, Vec<String>)>,
+        revision: String,
+    ) -> Governance {
+        let mut g = Governance {
+            revision,
+            ..Governance::default()
+        };
+        g.roles.insert(ACCOUNTADMIN.to_owned());
+        for (role, inherits) in roles {
+            g.roles.insert(role.clone());
+            if !inherits.is_empty() {
+                g.inherits.entry(role).or_default().extend(inherits);
+            }
+        }
+        g
+    }
+
+    /// `role` holds `privilege` (upper case, as the store and scripts
+    /// write it) on `object`.
+    pub fn add_privilege(&mut self, role: &str, privilege: &str, object: Object) {
+        self.privileges
+            .entry(role.to_owned())
+            .or_default()
+            .insert((privilege.to_owned(), object));
+    }
+
     fn apply(&mut self, statement: &Statement) -> Result<()> {
         match statement {
             Statement::Create(create) => self.create(create),
