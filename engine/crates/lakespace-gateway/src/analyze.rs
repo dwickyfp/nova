@@ -107,7 +107,11 @@ pub async fn analyze_request(
         Ok(s) => s,
         Err(e) => {
             out.insert("statements".into(), json!([]));
-            out.insert("error".into(), error_json(&e));
+            let mut error = error_json(&e);
+            error["worksheet_command"] = LakeSpaceParser::new()
+                .worksheet_command(&request.sql, e.position.as_ref())
+                .into();
+            out.insert("error".into(), error);
             return Ok((
                 Value::Object(out),
                 AnalysisDigest {
@@ -264,6 +268,33 @@ pub async fn verify_request(
     ))
 }
 
+fn worksheet_refusal(a: &StatementAnalysis) -> Option<&'static str> {
+    use lakespace_sql::analyze::Access;
+    use lakespace_sql::ast::ObjectKind;
+    if let Some(command) = a.worksheet_app_call {
+        return Some(command);
+    }
+    for object in &a.objects {
+        let Some(name) = object.name.last() else {
+            continue;
+        };
+        if object.kind == Some(ObjectKind::Role)
+            && name.eq_ignore_ascii_case("accountadmin")
+            && (matches!(object.access, Access::Drop | Access::Alter | Access::Create)
+                || (a.kind == "revoke" && object.access == Access::Grant))
+        {
+            return Some("ACCOUNTADMIN is a protected role");
+        }
+        if object.kind == Some(ObjectKind::User)
+            && object.access == Access::Drop
+            && name.eq_ignore_ascii_case("root")
+        {
+            return Some("root is a protected user");
+        }
+    }
+    None
+}
+
 /// The `AnalyzeExpressions` action (R11): semantic model expressions, each
 /// parsed on its own by the engine's grammar (`lakespace_sql::expression`).
 ///
@@ -365,6 +396,18 @@ async fn statement_json(
     let mut v = analysis_json(&a);
     if let Some(o) = v.as_object_mut() {
         o.insert("index".into(), stmt.index.into());
+        let role = match &stmt.statement {
+            Statement::Use(lakespace_sql::ast::Use::Role(name)) => Some(name.value.as_str()),
+            _ => None,
+        };
+        o.insert("worksheet".into(), json!({
+            "confirmation": a.effects.deletes_rows || a.effects.updates_rows ||
+                a.effects.drops_objects || a.effects.exports_data || a.effects.replaces_data,
+            "stage_export": a.effects.exports_data,
+            "affected_rows": matches!(stmt.statement, Statement::Dml(_) | Statement::InsertByName { .. }),
+            "switch_role": role,
+                "refusal": worksheet_refusal(&a),
+        }));
         o.insert(
             "span".into(),
             json!({

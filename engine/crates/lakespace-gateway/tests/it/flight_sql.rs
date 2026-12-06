@@ -1729,6 +1729,8 @@ fn analyze_statements_classifies_a_script_without_running_it() {
 
         let d = &statements[1];
         assert_eq!(d["kind"], "delete");
+        assert_eq!(d["worksheet"]["confirmation"], true);
+        assert_eq!(q["worksheet"]["confirmation"], false);
         assert_eq!(d["read_only"], false);
         assert_eq!(d["effects"]["deletes_rows"], true);
         assert_eq!(d["effects"]["writes_data"], true);
@@ -1791,6 +1793,22 @@ fn analyze_statements_reports_errors_and_refuses_bad_requests() {
         );
         assert!(s[1].get("error").is_none(), "{:#}", s[1]);
         assert_eq!(s[1]["columns"][0]["name"], "v");
+
+        let unsupported = analyze(
+            &channel,
+            &token,
+            analysis_request("select 1; CREATE ML_MODEL private_model", false),
+        )
+        .await
+        .unwrap();
+        assert_eq!(unsupported["error"]["worksheet_command"], "CREATE ML_MODEL");
+        let protected = analyze(&channel, &token, analysis_request("DROP USER root", false))
+            .await
+            .unwrap();
+        assert!(
+            protected["error"].is_object()
+                || protected["statements"][0]["worksheet"]["refusal"].is_string()
+        );
 
         let secret = "create connection shared type = postgres \
                       endpoint = 'pg.internal:5432/sales' secret = 'aws://nova/sales-reader'";

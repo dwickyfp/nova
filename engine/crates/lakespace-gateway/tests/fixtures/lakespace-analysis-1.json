@@ -48,6 +48,13 @@
         "parameters": {
           "positional": 1,
           "named": []
+        },
+        "worksheet": {
+          "confirmation": false,
+          "stage_export": false,
+          "affected_rows": false,
+          "switch_role": null,
+          "refusal": null
         }
       },
       {
@@ -93,6 +100,13 @@
         "parameters": {
           "positional": 0,
           "named": []
+        },
+        "worksheet": {
+          "confirmation": true,
+          "stage_export": false,
+          "affected_rows": true,
+          "switch_role": null,
+          "refusal": null
         }
       }
     ]
