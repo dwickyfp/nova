@@ -18,6 +18,7 @@ mod errors;
 mod frontend;
 mod linked;
 mod listing;
+mod ml_functions;
 mod parameters;
 mod pipes;
 mod plan_shape;

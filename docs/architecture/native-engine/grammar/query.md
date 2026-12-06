@@ -83,6 +83,7 @@ table_ref    ::= object_name [ time_travel | changes_clause ] [ sample_clause ] 
                | dynamic_name [ alias ]
                | '(' query ')' alias
                | TABLE '(' table_function_call ')' [ alias ]
+               | TABLE '(' model_function ')' [ alias ]                   -- §2.6
                | stage_ref [ '(' FORMAT '=>' format_spec ')' ] [ alias ]  -- pipelines.md
                | SEMANTIC_VIEW '(' semantic_view_query ')' [ alias ]       -- [P2]
 alias        ::= [ AS ] identifier [ '(' list(identifier) ')' ]
@@ -252,6 +253,71 @@ frame_bound ::= UNBOUNDED PRECEDING | UNBOUNDED FOLLOWING | CURRENT ROW
 `NTH_VALUE`. The implicit frame with `ORDER BY` is
 `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`; Studio suggests writing
 the frame explicitly.
+
+### 2.6 Model functions `[v1]`
+
+```ebnf
+model_function ::= FORECAST '(' MODEL '=>' model_ref ',' HORIZON '=>' integer_literal
+                     [ ',' SERIES '=>' string_literal ] [ ',' LEVEL '=>' integer_literal ] ')'
+                 | PREDICT '(' MODEL '=>' model_ref ',' INPUT '=>' '(' query ')' ')'
+model_ref      ::= identifier | string_literal
+```
+
+Both are used as `TABLE(FORECAST(...))` and `TABLE(PREDICT(...))`, with
+the named arguments in any order.
+
+**What.** `FORECAST` returns the next `HORIZON` periods of a forecast model
+as rows of `timestamp TIMESTAMP`, `series VARCHAR`, `prediction DOUBLE`,
+`lower DOUBLE` and `upper DOUBLE`; `lower` and `upper` bound a `LEVEL`
+percent interval (default 95, from 1 to 99). `SERIES` picks one series of a
+model trained with `SERIES`. `PREDICT` returns every row of its `INPUT`
+query with one more column, `prediction VARIANT`: the model's answer for
+that row, a number for a regression model and the class for a
+classification model. `MODEL` names a model the caller owns in the current
+database (used at its current version) or one of the caller's model aliases
+there; an unquoted name is folded to lower case.
+
+**Why.** Models are trained and stored by the LakeSpace app (`CREATE MODEL`,
+[ddl.md §6](ddl.md)). On StarRocks the app read its own ML syntax
+(`ML_FORECAST`, `ML_PREDICT`) with its own grammar. On
+LakeSpace the gateway owns the syntax: it runs the `INPUT` query as the
+caller, so grants, row filters and masks apply to the rows a model sees,
+and asks the app only for what it owns, the model's answer. The app's ML
+syntax is refused on LakeSpace with a hint to these forms.
+
+**How it behaves.**
+
+- The gateway asks the app's ML service with the caller's user, active
+  role, current database and query ID. Each request is an audit event of
+  the caller with the model and row count, never a row or a prediction.
+- `FORECAST` asks once, when its scan runs; `EXPLAIN` asks nothing.
+- `PREDICT` sends the `INPUT` rows in batches of 1000 by default, a few
+  batches at a time, each row as an object of its columns with `NULL`
+  columns left out. A statement sends at most 1 000 000 rows by default;
+  past that it fails with `LAKESPACE_RESOURCE_EXHAUSTED`. A request that
+  does not finish within the gateway's timeout (120 seconds by default)
+  fails the same way. The operator sets these limits.
+- A column the model cannot read (for example a `VARIANT`) is
+  `LAKESPACE_TYPE_MISMATCH` with a hint to cast it in `INPUT`. An `INPUT`
+  that already has a column named `prediction` is `LAKESPACE_OBJECT_EXISTS`.
+- A model or alias the caller does not have is `LAKESPACE_OBJECT_NOT_FOUND`.
+  Rows the model cannot score, a forecast model given to `PREDICT` or an
+  unknown series is `LAKESPACE_TYPE_MISMATCH`.
+- A missing or repeated argument, an unknown argument, a `HORIZON` that is
+  not a whole number from 1 to 10 000, a `LEVEL` outside 1 to 99, an unquoted
+  `SERIES` or an `INPUT` that is not a query in parentheses is
+  `LAKESPACE_SYNTAX_ERROR` before anything runs.
+- A gateway that is not connected to the app's ML service refuses both with
+  `LAKESPACE_FEATURE_UNSUPPORTED`.
+
+```sql
+SELECT "timestamp", prediction, lower, upper
+FROM TABLE(FORECAST(MODEL => daily_demand, HORIZON => 14, LEVEL => 80));
+
+SELECT id, prediction
+FROM TABLE(PREDICT(MODEL => churn,
+                   INPUT => (SELECT id, visits, spend FROM customers)));
+```
 
 ## 3. Expressions `[v1]`
 
