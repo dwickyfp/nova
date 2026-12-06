@@ -1,6 +1,6 @@
 """Data movement for migrations (11-C) — pure SQL builders + copy plan.
 
-The move is storage-agnostic and uses the **stage** abstraction Nova already has
+The move is storage-agnostic and uses the **stage** abstraction LakeSpace already has
 (``@stage`` → FILES()):
 
 1. **Export** runs on the *source* cluster: ``INSERT INTO FILES(...)`` writes the
@@ -12,7 +12,7 @@ The move is storage-agnostic and uses the **stage** abstraction Nova already has
 3. **Verify** compares a row count and an order-independent digest on both sides.
 
 Both clusters must reach the same object storage. That is the one operator
-precondition; Nova does not invent a path between two isolated clusters.
+precondition; LakeSpace does not invent a path between two isolated clusters.
 
 This module is **pure**: it builds and describes SQL, executes nothing. The
 service runs the statements through the query pipeline (target) and the source

@@ -1,11 +1,11 @@
-"""Nova Stream control metadata in the caller's PostgreSQL transaction.
+"""LakeSpace Stream control metadata in the caller's PostgreSQL transaction.
 
 The prepared replacement for the ``NOVA_SYSTEM`` control paths of
 :class:`ClaimRepository`, :class:`StreamRepository`,
 :class:`StarRocksConsumptionJournal` and the control half of
 :class:`SourceRegistry`, switched in at the all-domain cutover.
 
-What moves here is Nova's own control state: namespace generations and their
+What moves here is LakeSpace's own control state: namespace generations and their
 operation facts, stream definitions, the source registry and commit index,
 arbitration claims, and consumption operations and receipts. What stays in the
 engine: the source-row journal and lineage tables (they commit with the

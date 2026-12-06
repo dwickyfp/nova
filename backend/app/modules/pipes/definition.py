@@ -2,8 +2,8 @@
 
 ``CREATE PIPE`` keeps the StarRocks syntax. Its body is one
 ``INSERT INTO <table> [(columns)] SELECT ... FROM <files>`` where ``<files>`` is
-either ``FILES("path" = "@stage/dir/*.parquet", "format" = ...)`` or the Nova
-shorthand ``@stage/dir/*.csv``. Nova supplies the storage location and the
+either ``FILES("path" = "@stage/dir/*.parquet", "format" = ...)`` or the LakeSpace
+shorthand ``@stage/dir/*.csv``. LakeSpace supplies the storage location and the
 credentials of the stage at each run, so the statement may not carry any.
 
 At each run a batch of files replaces the source: the stored INSERT is parsed
@@ -243,7 +243,7 @@ def _files_source(parsed: Any, node: Any) -> PipeSource:
     for key in found:
         if is_credential_property(key) or key.startswith(("aws.", "azure.", "gcp.", "fs.")):
             raise PipeDefinitionError(
-                f"Remove {key!r}: Nova supplies the stage's storage location and "
+                f"Remove {key!r}: LakeSpace supplies the stage's storage location and "
                 "credentials at each run"
             )
     file_format = found.pop("format", None)

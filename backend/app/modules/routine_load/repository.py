@@ -4,7 +4,7 @@ Two kinds of callers use this repository:
 
 * a person's statement (``CREATE``/``ALTER``/``PAUSE``/``RESUME``/``STOP ROUTINE
   LOAD``) through the web, query or proxy login, as their own actor. Every
-  signed-in actor reads which jobs Nova manages; forced RLS lets only the owner
+  signed-in actor reads which jobs LakeSpace manages; forced RLS lets only the owner
   role and administrators change one;
 * the reconciler in the maintenance worker, as the ``nova-routine-load``
   SERVICE actor, which reads every job and records what it found.
@@ -30,7 +30,7 @@ from app.modules.access_control.security_context import SecurityContext
 #: The SERVICE actor of the reconciler (``routine_load_reconciler()`` in PG).
 RECONCILER = SecurityContext("nova-routine-load", "SECURITYADMIN", principal_type="SERVICE")
 
-#: Nova states of a job that still has (or may have) an engine job.
+#: LakeSpace states of a job that still has (or may have) an engine job.
 LIVE_STATES = ("CREATING", "UNKNOWN", "ACTIVE", "PAUSED_BY_NOVA")
 
 _CREATE = (
@@ -85,7 +85,7 @@ class RoutineLoadRepository:
         return row
 
     async def live_job(self, database: str, job_name: str) -> dict[str, Any] | None:
-        """The job Nova manages under this engine name, if any."""
+        """The job LakeSpace manages under this engine name, if any."""
         await self._bound()
         return await self._one(
             "SELECT * FROM nova_meta.routine_load_jobs WHERE database_name=%s AND job_name=%s "

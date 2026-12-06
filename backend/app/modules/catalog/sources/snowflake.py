@@ -1,4 +1,4 @@
-"""Snowflake as a Nova Catalog source.
+"""Snowflake as a LakeSpace Catalog source.
 
 A connection names one Snowflake database: ``account/DATABASE?warehouse=WH&role=ROLE``.
 It authenticates with a user and a programmatic access token (PAT), entered as
@@ -6,7 +6,7 @@ the connection's password; the engine sends it as the JDBC ``password``, which
 ``SHOW CREATE CATALOG`` never prints.
 
 The catalog's JDBC URI asks for JSON result sets (the BE JVM lacks the
-``--add-opens`` Arrow needs) and pins the session ``TIMEZONE`` to Nova's, or
+``--add-opens`` Arrow needs) and pins the session ``TIMEZONE`` to LakeSpace's, or
 ``TIMESTAMP_LTZ`` comes back in Snowflake's default zone.
 
 Object kinds come from ``SHOW`` commands, which read metadata without a running
@@ -150,7 +150,7 @@ class SnowflakeSource(CatalogSource):
             role=endpoint.options.get("role"),
             login_timeout=self.connect_timeout,
             network_timeout=self.connect_timeout * 4,
-            application="Nova",
+            application="LakeSpace",
             client_session_keep_alive=False,
         )
         try:
@@ -195,7 +195,7 @@ class SnowflakeSource(CatalogSource):
             database=endpoint.database,
             login_timeout=self.connect_timeout,
             network_timeout=self.connect_timeout * 4,
-            application="Nova",
+            application="LakeSpace",
             client_session_keep_alive=False,
             autocommit=False,
         )

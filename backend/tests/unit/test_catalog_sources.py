@@ -1,4 +1,4 @@
-"""Nova Catalog sources: StarRocks, PostgreSQL, Snowflake, Iceberg REST, Kafka.
+"""LakeSpace Catalog sources: StarRocks, PostgreSQL, Snowflake, Iceberg REST, Kafka.
 
 Every source is one ``CatalogSource`` subclass. These tests check what each one
 decides on its own: how its endpoint is written, the engine catalog it builds,
@@ -92,8 +92,8 @@ def test_a_new_source_is_one_subclass():
 @pytest.mark.parametrize(
     ("catalog_type", "source_type", "label", "groups"),
     [
-        ("internal", "internal", "Nova", NATIVE_GROUPS),
-        ("Internal", "internal", "Nova", NATIVE_GROUPS),
+        ("internal", "internal", "LakeSpace", NATIVE_GROUPS),
+        ("Internal", "internal", "LakeSpace", NATIVE_GROUPS),
         ("postgres", "postgres", "PostgreSQL", OBJECT_GROUPS),
         ("snowflake", "snowflake", "Snowflake", OBJECT_GROUPS),
         ("starrocks", "starrocks", "StarRocks", OBJECT_GROUPS),

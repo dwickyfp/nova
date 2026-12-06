@@ -1,4 +1,4 @@
-"""PostgreSQL as a Nova Catalog source."""
+"""PostgreSQL as a LakeSpace Catalog source."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from .base import (
 )
 from .writes import LOAD_TABLE, WriteRefused, WriteRequest, WriteResult, match_columns
 
-#: ``pg_class.relkind`` → what Nova shows. Sequences, indexes, and composite
+#: ``pg_class.relkind`` → what LakeSpace shows. Sequences, indexes, and composite
 #: types are not relations a catalog exposes.
 RELKINDS: dict[str, ObjectKind] = {
     "r": ObjectKind(TABLE, "Table"),

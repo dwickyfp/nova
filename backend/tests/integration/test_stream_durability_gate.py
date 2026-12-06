@@ -1,4 +1,4 @@
-"""Release gate for the engine primitives required by Nova Streams.
+"""Release gate for the engine primitives required by LakeSpace Streams.
 
 These tests own a disposable database on the isolated L3 engine. They do not
 enable Streams or change FE retention settings. An unavailable engine is a

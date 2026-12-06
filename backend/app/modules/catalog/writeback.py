@@ -114,13 +114,13 @@ async def write(
         connection_name = (catalog.get("properties") or {}).get(CONNECTION_PROPERTY)
         if catalog.get("kind") != "foreign" or not connection_name:
             raise WriteRefused(
-                f"{parsed.catalog} is not an external catalog Nova manages; write Nova "
+                f"{parsed.catalog} is not an external catalog LakeSpace manages; write LakeSpace "
                 "tables through the nova catalog"
             )
         connection = await connection_repo.get(connection_name)
         source = SOURCES.get(connection["connector_type"]) if connection else None
         if connection is None or source is None or not source.supports_writeback:
-            raise WriteRefused(f"Nova cannot write to {parsed.catalog}")
+            raise WriteRefused(f"LakeSpace cannot write to {parsed.catalog}")
         await _authorize(username, active_role, parsed, request)
         credentials = await connection_service.write_credentials(connection)
         if credentials is not None:

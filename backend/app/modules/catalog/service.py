@@ -1,4 +1,4 @@
-"""Nova Catalog service: catalogs as the caller sees them, described by the store.
+"""LakeSpace Catalog service: catalogs as the caller sees them, described by the store.
 
 * **Visibility is the engine's.** A catalog is listed only when the caller's own
   session lists it under their active role (:mod:`.visibility`); the store adds
@@ -13,7 +13,7 @@
   ``aws.s3.session_token`` and ``hive.metastore.password`` in full).
 * **Refresh is an admin action**, gated on a security-admin active role and
   audited, including refusals.
-* **Intent before the engine.** Nova's row for an ``ALTER``/``DROP`` is written
+* **Intent before the engine.** LakeSpace's row for an ``ALTER``/``DROP`` is written
   (at the revision read in the same transaction) and committed before the
   engine statement runs. A refusal by the engine restores the row; an unknown
   outcome leaves it for the refresher, which matches the store to the engine's
@@ -115,7 +115,7 @@ class CatalogService:
         if visible is None:
             return None
         if database not in visible["databases"] and database not in (
-            # A database made outside Nova (raw SQL) after the cached listing
+            # A database made outside LakeSpace (raw SQL) after the cached listing
             # was taken: ask the engine again, as the caller, before a 404.
             await visibility.visible_databases(user, visible["name"], fresh=True)
         ):
@@ -237,7 +237,7 @@ class CatalogService:
             raise
         except Exception:
             if written is not None:
-                log.warning("ALTER CATALOG %s has an unknown outcome; its Nova definition "
+                log.warning("ALTER CATALOG %s has an unknown outcome; its LakeSpace definition "
                             "is kept for verification", name)
             raise
         await self._after_change(name, "alter", actor)
@@ -367,7 +367,7 @@ async def _restore(
     actor: SecurityContext, name: str, previous: dict[str, Any], revision: int, *,
     revive: bool = False,
 ) -> None:
-    """Withdraw Nova's intent after the engine refused the statement.
+    """Withdraw LakeSpace's intent after the engine refused the statement.
 
     Only the revision this request wrote is restored; a later edit wins.
     """

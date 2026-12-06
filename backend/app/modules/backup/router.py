@@ -47,7 +47,7 @@ CurrentUser = Annotated[dict, Depends(get_current_user)]
 
 #: Roles that may run a backup/restore/recover. These are the StarRocks system
 #: roles whose privilege sets include ``REPOSITORY ON SYSTEM`` / ``OPERATE``;
-#: ACCOUNTADMIN is the Nova super user that carries them explicitly (AGENTS.md
+#: ACCOUNTADMIN is the LakeSpace super user that carries them explicitly (AGENTS.md
 #: §6). A role not in this set is refused before any SQL is built.
 BACKUP_ADMIN_ROLES = ("ACCOUNTADMIN", "cluster_admin", "db_admin")
 #: Gate on the role the engine will *activate*, not the roles the user was
@@ -162,7 +162,7 @@ async def create_repository(body: RepositoryCreate, user: BackupAdmin):
     response_class=SanitizingJSONResponse,
 )
 async def list_recycle_bin(user: CurrentUser):
-    """Not available to Nova users on the pinned engine (501)."""
+    """Not available to LakeSpace users on the pinned engine (501)."""
     try:
         rows = await backup_service.list_recycle_bin(**_caller(user))
     except BackupUnsupported as exc:

@@ -1,5 +1,5 @@
 """DDL retargeting — turn a source ``SHOW CREATE`` statement into one that can
-be replayed against a Nova target database.
+be replayed against a LakeSpace target database.
 
 StarRocks emits ``SHOW CREATE`` DDL in a shape tied to the *source* cluster:
 

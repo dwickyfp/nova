@@ -1,7 +1,7 @@
 """Migration verdict rules — pure functions, no I/O.
 
 This is the domain core of the connector. It answers one question per object:
-can Nova migrate it as-is (``migratable``), does it move but lose something the
+can LakeSpace migrate it as-is (``migratable``), does it move but lose something the
 operator must be told about (``lossy``), or can it not be migrated at all
 (``skipped``)?
 
@@ -11,7 +11,7 @@ The rules are deliberately conservative and are grounded in the NOVA-84 research
 * ``MASKING POLICY`` / ``ROW ACCESS POLICY`` have **no DDL export** in 4.1.4.
   They are always ``skipped`` with an explicit reason — silently dropping a
   policy is the failure mode the whole report exists to prevent.
-* ``TASK`` / ``PIPE`` have no ``SHOW CREATE``; Nova reconstructs their DDL from
+* ``TASK`` / ``PIPE`` have no ``SHOW CREATE``; LakeSpace reconstructs their DDL from
   ``information_schema``, which is lossy for the original ``SELECT``/properties.
   They are ``lossy``, never ``migratable``.
 * Async materialized views are ``migratable`` via ``SHOW CREATE MATERIALIZED
@@ -64,14 +64,14 @@ def _skipped(reason: str, *notes: str) -> Verdict:
 #: exact wording and a future translation layer has one place to key off.
 REASON_MASKING_NO_DDL = (
     "MASKING POLICY has no DDL export in StarRocks 4.1.4; the policy cannot be "
-    "carried to Nova and would be lost without an explicit skip."
+    "carried to LakeSpace and would be lost without an explicit skip."
 )
 REASON_ROW_ACCESS_NO_DDL = (
     "ROW ACCESS POLICY has no DDL export in StarRocks 4.1.4; the policy cannot "
-    "be carried to Nova and would be lost without an explicit skip."
+    "be carried to LakeSpace and would be lost without an explicit skip."
 )
 REASON_TASK_RECONSTRUCTED = (
-    "TASK has no SHOW CREATE in StarRocks 4.1.4; Nova reconstructs CREATE TASK "
+    "TASK has no SHOW CREATE in StarRocks 4.1.4; LakeSpace reconstructs CREATE TASK "
     "from information_schema.tasks (SCHEDULE + DEFINITION). Properties and the "
     "exact original statement may differ, so the definition is lossy."
 )
@@ -225,7 +225,7 @@ def reconstruct_task_ddl(
     """Rebuild a ``CREATE TASK`` from ``information_schema.tasks``, or ``None``.
 
     ``definition`` is the SQL body and ``schedule`` the cadence. Both are
-    required: a task without a body or a schedule is not reproducible, and Nova
+    required: a task without a body or a schedule is not reproducible, and LakeSpace
     returns ``None`` rather than emitting an invalid statement. ``properties`` is
     carried when present, verbatim.
     """

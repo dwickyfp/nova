@@ -1,6 +1,6 @@
 """L3 integration tests for the Migration Connector (Phase 11 v1, NOVA-85).
 
-These run against a **real** StarRocks 4.1.4 through the Nova API — not a mock —
+These run against a **real** StarRocks 4.1.4 through the LakeSpace API — not a mock —
 because the acceptance criterion is engine behaviour: enumeration must reflect
 what the engine reports, MV DDL must come from
 ``SHOW CREATE MATERIALIZED VIEW`` (not ``SHOW CREATE VIEW``), and no credential
@@ -686,7 +686,7 @@ class TestExecuteGateOnRealEngine:
 
         Requires the source cluster and the target to reach the same object
         storage. Skips when the test MinIO is not engine-reachable, because that
-        is an environment precondition, not a Nova defect.
+        is an environment precondition, not a LakeSpace defect.
         """
         db = namespace["database"]
         table = namespace["table"]

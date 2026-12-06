@@ -67,7 +67,7 @@ class StarRocksClusterSyncAdapter:
                 configured_path=None,
                 resolved_path=None,
                 reason=(
-                    "No starrocks-cluster-sync binary configured. Nova does not "
+                    "No starrocks-cluster-sync binary configured. LakeSpace does not "
                     "bundle it; set MIGRATION_CLUSTER_SYNC_BINARY to the official "
                     "binary installed by the operator."
                 ),

@@ -1,4 +1,4 @@
-"""Routine Load through Nova Kafka connections: planning, refusals, the service's
+"""Routine Load through LakeSpace Kafka connections: planning, refusals, the service's
 owner and connection checks, secret handling, and the reconciler's pause.
 
 The PostgreSQL store, Ranger and the engine are faked here; the PG rules are in
@@ -79,7 +79,10 @@ async def test_create_is_planned_as_a_credential_free_nova_action():
                         '"kafka_topic" = "orders", "property.ssl.key.password" = "x"'),
          "property.ssl.key.password"),
         (CREATE.replace(', "kafka_topic" = "orders"', ""), "kafka_topic"),
-        (CREATE.replace('"kafka_connection" = "events", ', ""), "names a Nova Kafka connection"),
+        (
+            CREATE.replace('"kafka_connection" = "events", ', ""),
+            "names a Nova Kafka connection",  # rebrand-r3f: keep (R3a message)
+        ),
         (CREATE.replace('"format" = "csv"', '"format" = "parquet"'), "csv, json or avro"),
         (CREATE.replace("ON orders", "ON other.orders"), "ON names a table"),
         (CREATE.replace('"events"', '"bad name"'), "letters, digits and underscores"),
@@ -315,7 +318,7 @@ async def test_engine_refusal_marks_the_job_failed_and_redacts(store):
 
 async def test_an_unobserved_outcome_is_recorded_unknown_not_replayed(store):
     engine = Engine(fail=ConnectionResetError("lost"))
-    with pytest.raises(RoutineLoadError, match="Nova will check"):
+    with pytest.raises(RoutineLoadError, match="LakeSpace will check"):
         await routine_load_service.create(request(), ALICE, engine)
     assert next(iter(store.jobs.values()))["state"] == "UNKNOWN"
     assert len([s for s in engine.statements if s.startswith("CREATE")]) == 1
@@ -352,9 +355,9 @@ async def test_only_the_owner_role_or_an_admin_controls_a_managed_job(store):
 
 async def test_resume_and_alter_need_a_job_created_through_nova(store):
     for operation in ("resume", "alter"):
-        with pytest.raises(RoutineLoadError, match="not created through Nova"):
+        with pytest.raises(RoutineLoadError, match="not created through LakeSpace"):
             await routine_load_service.control(operation, "shop", "other", "x", ALICE, Engine())
-    # Pausing or stopping a job made outside Nova is left to the engine.
+    # Pausing or stopping a job made outside LakeSpace is left to the engine.
     engine = Engine()
     await routine_load_service.control("pause", "shop", "other",
                                        "PAUSE ROUTINE LOAD FOR shop.other", ALICE, engine)

@@ -1,12 +1,12 @@
 """Broker Load from stages, backup repositories on stages, and SUBMIT TASK.
 
-Broker Load reads only stage paths: Nova authorizes the active role's read
+Broker Load reads only stage paths: LakeSpace authorizes the active role's read
 access to every stage before any storage secret is resolved, renders the
 physical paths and ``WITH BROKER (<credentials>)`` only at execution, and
 returns, audits and shows (``SHOW LOAD``, ``information_schema.loads``) only
 ``@stage`` paths. A repository lives only in a stage folder and every
 repository, backup and restore statement needs ``ACCOUNTADMIN``. ``SUBMIT TASK``
-becomes a Nova task owned by the caller's active role.
+becomes a LakeSpace task owned by the caller's active role.
 """
 
 from __future__ import annotations
@@ -590,7 +590,7 @@ def test_backup_confirmation(sql, confirm):
     assert analysis.requires_confirmation is confirm
 
 
-# ── SUBMIT TASK: a Nova task of the caller's active role ────────────────────
+# ── SUBMIT TASK: a LakeSpace task of the caller's active role ────────────────────
 
 
 def _lower(sql: str):
@@ -756,7 +756,7 @@ async def test_submit_task_without_a_nova_session_saves_nothing(monkeypatch):
         sql=sql, normalized_sql=sql, username="alice", role="analyst", database="db",
         session_id=None, file_id=None, schema=None, validated_frontend=_lower(sql),
     )
-    assert "Nova sign-in" in result.error
+    assert "Nova sign-in" in result.error  # rebrand-r3f: keep (R3a message)
     assert not any(call.startswith("persist") for call in calls)
 
 

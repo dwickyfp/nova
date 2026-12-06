@@ -113,7 +113,7 @@ async def test_owner_role_and_admins_change_jobs_everyone_reads_them(store):
         with pytest.raises(REFUSED):
             async with store.transaction(store.person()) as (repo, _):
                 await repo.create_job(job(job_name="x_" + uuid4().hex[:6], **changes))
-    # Another role sees the job (so Nova refuses it) but cannot change it.
+    # Another role sees the job (so LakeSpace refuses it) but cannot change it.
     async with store.transaction(store.person("bob", "FINANCE"), workload="query") as (repo, _):
         assert (await repo.live_job("sales", "orders_job"))["owner_role"] == "MARKETING"
         with pytest.raises(MetadataConflict):
