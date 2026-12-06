@@ -175,3 +175,22 @@ async def test_elsewhere_the_grammar_still_decides(monkeypatch):
         await _runner("INSERT INTO log VALUES ({{value}})").classify(_call(), _context())
         == "destructive"
     )
+
+
+async def test_unanswered_execution_preflight_refuses_and_audits(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.modules.query.service import query_service
+
+    engine = _install(monkeypatch, RuntimeError("unreachable"))
+    monkeypatch.setattr(module, "session_can_connect", lambda password: True)
+    audit = AsyncMock()
+    execute = AsyncMock()
+    monkeypatch.setattr(module, "write_audit_log", audit)
+    monkeypatch.setattr(query_service, "execute_statements", execute)
+    result = await _runner("SELECT {{value}}").run(_call(), _context())
+    assert not result.ok
+    assert engine.asked == [("SELECT 'north';", "scratch")]
+    execute.assert_not_awaited()
+    audit.assert_awaited_once()
+    assert audit.await_args.kwargs["decision"] == "DENY"
