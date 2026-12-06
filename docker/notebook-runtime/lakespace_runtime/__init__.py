@@ -1,4 +1,4 @@
-"""Trusted Nova bootstrap that runs inside a notebook kernel.
+"""Trusted LakeSpace bootstrap that runs inside a notebook kernel.
 
 The runtime worker imports this module in the kernel and calls its functions;
 see :mod:`lakespace_runtime.kernel`.

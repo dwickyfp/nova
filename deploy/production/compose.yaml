@@ -805,7 +805,7 @@ services:
     pids_limit: 512
     networks: [catalog]
 
-  # One-shot, idempotent (docker/nova-engine/bootstrap.py, in the app
+  # One-shot, idempotent (docker/lakespace-engine/bootstrap.py, in the app
   # image): the engine database and its migrations, the lake catalog and
   # the engine principals, the engine's TLS and the gateway configuration.
   # Root only to hand each key to its reader: the gateway's to the gateway,
@@ -1107,7 +1107,7 @@ configs:
       echo "lake-init: buckets and storage users ready"
 
   # Users and roles the gateway accepts until the policy store serves them
-  # (docker/nova-engine/README.md). An empty list refuses every identity.
+  # (docker/lakespace-engine/README.md). An empty list refuses every identity.
   lakespace-engine-policy:
     content: |
       {"users": [], "roles": []}

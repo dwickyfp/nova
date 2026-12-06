@@ -1,4 +1,4 @@
-"""The `lakespace-engine` Compose profile's bootstrap (docker/nova-engine/bootstrap.py):
+"""The `lakespace-engine` Compose profile's bootstrap (docker/lakespace-engine/bootstrap.py):
 runtime TLS, the gateway configuration and its fail-closed defaults. The
 database and Polaris steps run against the profile itself in CI."""
 
@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.serialization import (
     PublicFormat,
 )
 
-SCRIPT = Path(__file__).resolve().parents[3] / "docker/nova-engine/bootstrap.py"
+SCRIPT = Path(__file__).resolve().parents[3] / "docker/lakespace-engine/bootstrap.py"
 
 
 @pytest.fixture

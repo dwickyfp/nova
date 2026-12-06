@@ -43,7 +43,7 @@ def kind_of(value: Any) -> str | None:
 
 
 def preview(value: Any, *, limit: int, origin: str = "python_memory") -> dict[str, Any] | None:
-    """A Nova table payload for ``value``, or ``None`` when it is not a table."""
+    """A LakeSpace table payload for ``value``, or ``None`` when it is not a table."""
     kind = kind_of(value)
     if kind is None:
         return None
