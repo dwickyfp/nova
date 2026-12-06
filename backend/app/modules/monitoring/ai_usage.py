@@ -10,14 +10,10 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
 
-from antlr4 import CommonTokenStream
-
 from app.common.metadata_actors import metadata_scope
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.llm_functions.metadata_repository import LLMUsageMetadataRepository
 from app.modules.monitoring.repository import MonitoringRepository
-from app.modules.query.dialect.parser import CaseInsensitiveInputStream, _visible_tokens
-from app.sql_dialect.grammar import StarRocksLexer
 
 logger = logging.getLogger(__name__)
 SOURCE_LIMIT = 10_000
@@ -39,6 +35,16 @@ _FUNCTION_PATTERNS = tuple(f"%{name}%" for name in sorted(FUNCTIONS))
 
 
 def sql_actions(sql: str) -> list[str]:
+    """The ``AI_*`` functions a StarRocks statement calls, read by its lexer.
+
+    StarRocks only: on the LakeSpace engine the calls are measured from the
+    gateway's ``AI_FUNCTION`` audit events instead.
+    """
+    from antlr4 import CommonTokenStream
+
+    from app.modules.query.dialect.parser import CaseInsensitiveInputStream, _visible_tokens
+    from app.sql_dialect.grammar import StarRocksLexer
+
     lexer = StarRocksLexer(CaseInsensitiveInputStream(sql))
     lexer.removeErrorListeners()
     stream = CommonTokenStream(lexer)
@@ -177,6 +183,10 @@ class AIUsageService:
     ) -> tuple[list[dict], bool]:
         if actor is None:
             raise AIUsageUnavailable
+        from app.sql_frontend.engine import current_engine
+
+        if current_engine().analyzes_statements:
+            return await self._gateway_functions(start, end, actor=actor)
         rows = await MonitoringRepository().ai_query_usage(
             actor,
             start,
@@ -203,6 +213,43 @@ class AIUsageService:
                         row["duration_ms"],
                     )
                 )
+        return events, len(rows) > SOURCE_LIMIT
+
+    async def _gateway_functions(
+        self, start: datetime, end: datetime, *, actor: SecurityContext,
+    ) -> tuple[list[dict], bool]:
+        """Statements that called an ``AI_*`` function on the LakeSpace engine.
+
+        The gateway asks the app for every batch of rows and each batch is
+        audited under the caller with the statement's query ID (W5 R9), so
+        the calls are measured, not read back from SQL text (W5 R11). The
+        batches of one statement make one event: its first batch's time, the
+        functions it called, the sum of their durations and, if any batch was
+        refused or failed, that batch's status.
+        """
+        rows = await MonitoringRepository().ai_function_batches(
+            actor, start, end, limit=SOURCE_LIMIT + 1,
+        )
+        statements: dict[str, dict] = {}
+        for row in rows[:SOURCE_LIMIT]:
+            key = row["query_id"] or f"batch:{row['log_id']}"
+            held = statements.setdefault(key, {
+                "at": row["event_time"], "user": row["user_name"], "functions": set(),
+                "status": "SUCCESS", "duration": 0,
+            })
+            held["at"] = min(held["at"], row["event_time"])
+            held["functions"].add(str(row["object_name"]).upper())
+            if str(row["status"]).upper() != "SUCCESS":
+                held["status"] = row["status"]
+            held["duration"] += row["duration_ms"] or 0
+        events = [
+            _event(
+                f"query:{key}", held["at"], held["user"], "functions",
+                " + ".join(sorted(held["functions"])), None, None, None, None,
+                str(held["status"]).lower(), held["duration"],
+            )
+            for key, held in statements.items()
+        ]
         return events, len(rows) > SOURCE_LIMIT
 
     async def _function_tokens(
