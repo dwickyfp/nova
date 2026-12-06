@@ -855,8 +855,10 @@ services:
       LAKESPACE_GATEWAY_DRAIN_SECS: "45"
       LAKESPACE_STAGE_VENDOR_ACCESS_KEY: lakespace-stage-vendor
       LAKESPACE_STAGE_VENDOR_SECRET_FILE: /run/secrets/stage_vendor_secret_key
-      # The name MySQL clients use for port 4406, on the proxy's certificate.
-      LAKESPACE_PROXY_TLS_NAMES: *public-host
+      # The names on the proxy's certificate: the public host name MySQL
+      # clients use for port 4406 (PROXY_PUBLIC_HOST, set it here too) and
+      # host.docker.internal, the name notebook runtimes reach the proxy by.
+      LAKESPACE_PROXY_TLS_NAMES: __REQUIRED__,host.docker.internal
       LAKESPACE_ASSERTION_KEY_ID: *assertion-key-id
       LAKESPACE_ENGINE_POLICY: /lakespace/engine-policy.json
       LAKESPACE_SECRETS: >-

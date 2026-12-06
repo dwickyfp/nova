@@ -117,6 +117,24 @@ def check(config: dict) -> list[str]:
         entrypoint = spec.get("entrypoint") or []
         if wanted and entrypoint[:2] != ["sh", "/lakespace/secret-env.sh"]:
             fail("does not start through secret-env.sh")
+
+    # The proxy's certificate names the public host MySQL clients use and
+    # host.docker.internal, which notebook runtimes reach it by.
+    public_hosts = {str(spec.get("environment", {}).get("PROXY_PUBLIC_HOST"))
+                    for spec in services.values()
+                    if (spec.get("environment") or {}).get("PROXY_PUBLIC_HOST")}
+    notebook_hosts = {str(spec.get("environment", {}).get("NOTEBOOK_PROXY_ADDRESS"))
+                      for spec in services.values()
+                      if (spec.get("environment") or {}).get("NOTEBOOK_PROXY_ADDRESS")}
+    certified = [(name, spec) for name, spec in services.items()
+                 if "LAKESPACE_PROXY_TLS_NAMES" in (spec.get("environment") or {})]
+    if not certified:
+        errors.append("no service sets LAKESPACE_PROXY_TLS_NAMES for the proxy's certificate")
+    for name, spec in certified:
+        names = {n.strip() for n in str(spec["environment"]["LAKESPACE_PROXY_TLS_NAMES"]).split(",")
+                 if n.strip()}
+        for host in sorted((public_hosts | notebook_hosts | {"host.docker.internal"}) - names):
+            errors.append(f"{name}: LAKESPACE_PROXY_TLS_NAMES does not name {host}")
     errors.extend(gateway_sizing(services))
     return errors
 
