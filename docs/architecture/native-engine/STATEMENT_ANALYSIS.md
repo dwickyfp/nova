@@ -146,8 +146,11 @@ Predictions and forecasts run on the gateway: `TABLE(PREDICT(...))` and
 `TABLE(FORECAST(...))` ([query.md §2.6](grammar/query.md)) plan the input
 as the caller and ask the app's internal ML API
 (`modules/ml_engine/engine_api.py`) under the caller's user, role, database
-and query ID, as AI functions ask the app's AI API. The app's ML syntax
-stays on StarRocks until step 11.
+and query ID, as AI functions ask the app's AI API. The query an ML job
+reads (training, batch prediction) is analysed with binding on the caller's
+session and must be exactly one read; an unanswered check refuses, and the
+app grammar parses none of it (`MLEngineService._gateway_read`). The app's ML
+syntax stays on StarRocks until step 11.
 
 ## Autopilot structural analysis
 
