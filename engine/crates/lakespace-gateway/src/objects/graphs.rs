@@ -155,12 +155,14 @@ impl ObjectCatalog {
               ON t.after_ids @> ARRAY[m.id] OR t.finalizer_of=m.id
             JOIN {objects} o ON o.object_id=t.task_id AND o.dropped_at IS NULL
         ) INSERT INTO {runs}(run_id,task_id,task_revision,scheduled_at,owner_principal,run_role,
-                             trigger,state,graph_root_id,graph_run_id,required_tasks,is_finalizer)
-        SELECT gen_random_uuid(),t.task_id,t.revision,root.scheduled_at,t.owner_principal,t.run_role,
+                             trigger,state,graph_root_id,graph_run_id,required_tasks,is_finalizer,run_as_requester)
+        SELECT gen_random_uuid(),t.task_id,t.revision,root.scheduled_at,
+               CASE WHEN root.run_as_requester THEN root.owner_principal ELSE t.owner_principal END,
+               CASE WHEN root.run_as_requester THEN root.run_role ELSE t.run_role END,
                'graph','pending',root.task_id,root.run_id,
                CASE WHEN t.finalizer_of IS NULL THEN t.after_ids
                     ELSE ARRAY(SELECT id FROM members WHERE id<>t.task_id ORDER BY id) END,
-               t.finalizer_of IS NOT NULL
+               t.finalizer_of IS NOT NULL, root.run_as_requester
         FROM root CROSS JOIN members JOIN {tasks} t ON t.task_id=members.id
         WHERE t.task_id<>root.task_id");
         tx.execute(&sql, &[&run]).await.map_err(pg)?;

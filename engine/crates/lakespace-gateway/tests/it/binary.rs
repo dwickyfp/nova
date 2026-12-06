@@ -5592,8 +5592,8 @@ mod iceberg_stack {
     /// a different role and a scheduled run on the gateway's clock:
     /// NSQL-TASK-001 (a new task is suspended, `RESUME` schedules it),
     /// NSQL-TASK-004 (`AFTER` graphs, cycles refused), NSQL-TASK-005 (the
-    /// creator's user and role, a revoked role stops the run), NSQL-TASK-006
-    /// (`EXECUTE TASK` runs once) and NSQL-TASK-008 (a block stops at its
+    /// creator's user and role, a revoked role stops the scheduled run),
+    /// NSQL-TASK-006 (`EXECUTE TASK` runs once, as the requester) and NSQL-TASK-008 (a block stops at its
     /// first error; `BEGIN` inside a block is refused).
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore = "needs the catalog stack (engine/catalog-stack)"]
@@ -5693,12 +5693,21 @@ mod iceberg_stack {
             &format!("SELECT * FROM {db}.information_schema.dynamic_tables"),
         )
         .await;
-        let run = query(&mut operator, &format!("EXECUTE TASK {name}"))
+        // A manual run is the requester's: the owner's passes the body's
+        // identity check, the operator's runs as operator under ops and fails it.
+        let run = query(&mut owner, &format!("EXECUTE TASK {name}"))
             .await
             .unwrap();
         let id = run[0].split('|').next_back().unwrap();
         assert_eq!(await_run(&pg, id).await, ("succeeded".into(), None));
-        // One EXECUTE TASK is one run, and a suspended task has no other.
+        let theirs = query(&mut operator, &format!("EXECUTE TASK {name}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            await_run(&pg, theirs[0].split('|').next_back().unwrap()).await,
+            ("failed".into(), Some("LAKESPACE_INVALID_CAST".into()))
+        );
+        // Each EXECUTE TASK is one run, and a suspended task has no other.
         let runs: i64 = pg
             .query_one(
                 "SELECT count(*) FROM nova_engine.engine_task_runs WHERE task_id=\
@@ -5708,7 +5717,7 @@ mod iceberg_stack {
             .await
             .unwrap()
             .get(0);
-        assert_eq!(runs, 1);
+        assert_eq!(runs, 2);
         assert_eq!(
             lakespace_code(&mut operator, &format!("ALTER TASK {name} SET RETRIES = 2")).await,
             "LAKESPACE_PERMISSION_DENIED"
@@ -5769,7 +5778,7 @@ mod iceberg_stack {
         assert_eq!(position, 1);
 
         // Restart with the creator's recorded role revoked. The operator can
-        // still submit the occurrence; the runner must reject its execution.
+        // still resume the task; the runner must reject its scheduled run.
         drop(child);
         let mut revoked = settings.clone();
         revoked["users"][0]["roles"] = serde_json::json!(["ops"]);
@@ -5783,13 +5792,28 @@ mod iceberg_stack {
             .unwrap();
         let mut operator = FlightSqlServiceClient::new(channel);
         operator.handshake("operator", "operator-pw").await.unwrap();
-        let run = query(&mut operator, &format!("EXECUTE TASK {name}"))
+        query(&mut operator, &format!("ALTER TASK {name} RESUME"))
             .await
             .unwrap();
+        pg.execute("UPDATE nova_engine.engine_tasks SET next_run_at=clock_timestamp() WHERE task_id=(SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid)", &[&failed]).await.unwrap();
+        let denied = tokio::time::timeout(std::time::Duration::from_secs(45), async {
+            loop {
+                let row = pg.query_opt("SELECT state, error_code FROM nova_engine.engine_task_runs WHERE task_id=(SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid) AND trigger='schedule' AND state NOT IN ('pending','running') AND created_at > (SELECT created_at FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid)", &[&failed]).await.unwrap();
+                if let Some(row) = row {
+                    return (row.get::<_, String>(0), row.get::<_, Option<String>>(1));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap();
         assert_eq!(
-            await_run(&pg, run[0].split('|').next_back().unwrap()).await,
+            denied,
             ("failed".into(), Some("LAKESPACE_PERMISSION_DENIED".into()))
         );
+        query(&mut operator, &format!("ALTER TASK {name} SUSPEND"))
+            .await
+            .unwrap();
         drop(child);
 
         std::fs::write(&path, settings.to_string()).unwrap();

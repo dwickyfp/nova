@@ -5,9 +5,13 @@
 //!   privileges and passes a [`NewTask`] or a [`TaskChange`] to its
 //!   [`TableDdl`](super::ddl::TableDdl) hook, which records it. The
 //!   gateway's task runner runs it.
-//! - **Identity.** A task runs as the signed-in user that created it, under
-//!   the role active at `CREATE`; both are checked again before every run.
-//!   There is no `EXECUTE AS` and no warehouse.
+//! - **Identity.** A scheduled or stream-triggered run runs as the task's
+//!   run-as user (its creator, or the user `ALTER TASK ... SET RUN_AS_USER`
+//!   pins), under the role active at `CREATE` or the role `GRANT OWNERSHIP`
+//!   gave it; both are checked again before every run. `EXECUTE TASK` runs
+//!   as the requesting user under that user's active role, which needs
+//!   `OPERATE` (or ownership) of the task; each statement then runs with the
+//!   requester's privileges. There is no `EXECUTE AS` and no warehouse.
 //! - **Body.** One statement, or a `BEGIN ... END` block whose statements
 //!   run in order, each with autocommit, stopping at the first error. The
 //!   statements are recorded as written.
@@ -174,6 +178,10 @@ pub struct TaskSettings {
 pub enum TaskChange {
     /// Starts the schedule; the first run is the next scheduled time.
     Resume,
+    /// Starts the schedule at the first scheduled time strictly after the
+    /// instant: when that time has passed, one run is due at once and the
+    /// schedule then moves to the next future time (W5 R7 cutover).
+    ResumeAfter(SystemTime),
     /// Stops the schedule; a running run finishes.
     Suspend,
     Set(TaskSettings),
@@ -183,8 +191,23 @@ pub enum TaskChange {
     /// catalog's display copy of its owner. The policy store, the
     /// authority, was changed first.
     Owner(String),
-    /// `ALTER PIPE ... SET RUN_AS_USER`: the user it now runs as.
+    /// `ALTER TASK | PIPE ... SET RUN_AS_USER`: the user scheduled runs
+    /// (and a pipe's loads) now run as.
     RunAs(String),
+}
+
+/// Who asked for one run now, and as whom it runs: `EXECUTE TASK` runs as
+/// the requester under the requester's active role; `ALTER PIPE ... REFRESH`
+/// runs as the pipe's run-as user and records the requester.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManualRun {
+    /// The signed-in user who asked.
+    pub user: String,
+    /// That user's active role.
+    pub role: String,
+    /// Whether the run uses `user` and `role` instead of the task's
+    /// recorded run-as user and role.
+    pub as_requester: bool,
 }
 
 /// A task's definition and state, for `SHOW TASKS` and `DESCRIBE TASK`.
@@ -212,6 +235,9 @@ pub struct TaskStatus {
     pub next_run_at: Option<SystemTime>,
     pub last_run_state: Option<String>,
     pub last_run_at: Option<SystemTime>,
+    /// The latest scheduled occurrence the gateway recorded (`EXECUTE TASK`
+    /// and graph members' runs are not occurrences).
+    pub last_scheduled_at: Option<SystemTime>,
 }
 
 /// The text of a schedule, as `SHOW TASKS` prints it.
@@ -243,6 +269,17 @@ fn unsupported(what: &str) -> LakeSpaceError {
 
 fn invalid(msg: impl Into<String>) -> LakeSpaceError {
     LakeSpaceError::new(ErrorCode::InvalidProperty, msg)
+}
+
+/// The instant of `RESUME AFTER`: RFC 3339 with an explicit offset, so the
+/// cutover watermark never depends on a session time zone.
+pub(super) fn resume_instant(text: &str) -> Result<SystemTime> {
+    chrono::DateTime::parse_from_rfc3339(text.trim())
+        .map(SystemTime::from)
+        .map_err(|_| {
+            invalid("RESUME AFTER takes an RFC 3339 instant with an offset")
+                .with_hint("for example RESUME AFTER '2026-12-06T09:00:00Z'")
+        })
 }
 
 pub(super) fn no_ddl(kind: TaskKind, name: &TableReference) -> LakeSpaceError {
@@ -303,6 +340,11 @@ impl LakeSpaceSession {
                 }
                 ("FINALIZER_OF", PropertyValue::Name(name)) => {
                     s.finalizer_of = Some(Some(self.graph_parent(task, name).await?))
+                }
+                ("RUN_AS_USER", _) => {
+                    return Err(invalid(
+                        "RUN_AS_USER is set alone, with ALTER TASK ... SET RUN_AS_USER",
+                    ));
                 }
                 (key, _) => {
                     return Err(invalid(format!(
@@ -386,6 +428,13 @@ impl LakeSpaceSession {
     /// Revalidate the recorded role's ownership before admitting a background run.
     pub async fn authorize_task_run(&self, task: TableReference, kind: TaskKind) -> Result<()> {
         self.authorize(policy::Privilege::Ownership, &kind.securable(task))
+            .await
+    }
+
+    /// Revalidate a manual run's requester before it runs: the active role
+    /// must still hold `OPERATE` (or ownership) of the graph root `root`.
+    pub async fn authorize_manual_run(&self, root: TableReference) -> Result<()> {
+        self.authorize(policy::Privilege::Operate, &policy::Securable::Task(root))
             .await
     }
 
@@ -604,6 +653,15 @@ impl LakeSpaceSession {
         let id = self.task_id(&reference, kind).await?;
         let (privilege, change) = match (&a.action, kind) {
             (AlterAction::Resume, _) => (policy::Privilege::Operate, TaskChange::Resume),
+            (AlterAction::ResumeAfter(instant), TaskKind::Task) => (
+                policy::Privilege::Operate,
+                TaskChange::ResumeAfter(resume_instant(instant)?),
+            ),
+            (AlterAction::Set(props), TaskKind::Task)
+                if props.iter().any(|p| p.key == "RUN_AS_USER") =>
+            {
+                return self.set_run_as(TaskKind::Task, &reference, id, props).await;
+            }
             (AlterAction::Suspend, _) => (policy::Privilege::Operate, TaskChange::Suspend),
             (AlterAction::Refresh(None), TaskKind::Pipe) => {
                 return self.refresh_pipe(&reference, id, a.if_exists).await;
@@ -640,7 +698,7 @@ impl LakeSpaceSession {
                 TaskChange::RemoveAfter(self.graph_parents(&reference, names).await?),
             ),
             (AlterAction::Set(props), TaskKind::Pipe) => {
-                return self.set_pipe_run_as(&reference, id, props).await;
+                return self.set_run_as(TaskKind::Pipe, &reference, id, props).await;
             }
             (_, TaskKind::Task) => return Err(unsupported("this ALTER TASK action")),
             (_, TaskKind::Pipe) => return Err(unsupported("this ALTER PIPE action")),
@@ -690,7 +748,9 @@ impl LakeSpaceSession {
     }
 
     /// Records one run of the task or pipe `reference` due now, after the
-    /// `OPERATE` check; returns the run's ID.
+    /// `OPERATE` check (the owner holds it); returns the run's ID. A task's
+    /// run is the requester's, under the requester's active role; a pipe's
+    /// load stays its run-as user's.
     async fn queue_run(
         &self,
         kind: TaskKind,
@@ -706,12 +766,14 @@ impl LakeSpaceSession {
             .table_ddl
             .clone()
             .ok_or_else(|| not_found(kind, reference))?;
-        hook.execute_task(
-            reference,
-            id.as_deref().unwrap_or_default(),
-            &self.task_identity()?.0,
-        )
-        .await
+        let (user, role) = self.task_identity()?;
+        let request = ManualRun {
+            user,
+            role,
+            as_requester: kind == TaskKind::Task,
+        };
+        hook.execute_task(reference, id.as_deref().unwrap_or_default(), &request)
+            .await
     }
 
     /// `EXECUTE TASK t`: one run now, even while the task is suspended.
@@ -879,6 +941,7 @@ fn status_schema() -> Arc<Schema> {
         time("last_run_at"),
         text("after", true),
         text("finalizer_of", true),
+        time("last_scheduled_at"),
     ]))
 }
 
@@ -923,6 +986,7 @@ fn status_batch(rows: &[TaskStatus]) -> Result<RecordBatch> {
         time(&|r| r.last_run_at),
         text(&|r| r.after.clone()),
         text(&|r| r.finalizer_of.clone()),
+        time(&|r| r.last_scheduled_at),
     ];
     RecordBatch::try_new(status_schema(), columns).map_err(|e| engine_error(e.into()))
 }

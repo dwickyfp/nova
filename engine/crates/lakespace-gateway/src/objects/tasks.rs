@@ -5,7 +5,7 @@ use datafusion::common::TableReference;
 use lakespace_sql::ast::Connective;
 use lakespace_sql::plan::schedule::{Cron, Schedule, WHEN_ONLY_EVERY};
 use lakespace_sql::plan::tasks::{
-    NewTask, Overlap, TaskChange, TaskKind, TaskState, TaskStatus, schedule_text,
+    ManualRun, NewTask, Overlap, TaskChange, TaskKind, TaskState, TaskStatus, schedule_text,
 };
 use std::collections::BTreeMap;
 
@@ -148,6 +148,7 @@ impl ObjectCatalog {
         let sql = format!(
             "SELECT t.*, o.object_id::text AS id, o.object_name, o.schema_name, o.owner_role, o.comment, o.created_at,
                     last.state AS last_state, last.scheduled_at AS last_at,
+                    (SELECT max(scheduled_at) FROM {runs} WHERE task_id=t.task_id AND trigger='schedule') AS last_scheduled_at,
                     (WITH RECURSIVE ancestors(id) AS (
                         SELECT t.task_id UNION SELECT parent.id FROM ancestors a
                         JOIN {tasks} n ON n.task_id=a.id
@@ -243,6 +244,7 @@ impl ObjectCatalog {
                     next_run_at: row.get("next_run_at"),
                     last_run_state: row.get("last_state"),
                     last_run_at: row.get("last_at"),
+                    last_scheduled_at: row.get("last_scheduled_at"),
                 })
             })
             .collect()
@@ -302,6 +304,7 @@ impl ObjectCatalog {
                 let mut next: Option<SystemTime> = row.get("next_run_at");
                 let mut timing = schedule(&row)?;
                 let mut reset = false;
+                let mut resume_after: Option<SystemTime> = None;
                 let mut comment = old.comment;
                 let mut overlap: String = row.get("overlap");
                 let mut retries: i32 = row.get("retries");
@@ -312,7 +315,7 @@ impl ObjectCatalog {
                 let mut principal: String = row.get("owner_principal");
                 let mut owner_role = old.owner_role;
                 match change {
-                    TaskChange::Resume | TaskChange::Suspend if !after.is_empty() || finalizer.is_some() => return Err(graphs::invalid("RESUME and SUSPEND apply to the graph root")),
+                    TaskChange::Resume | TaskChange::ResumeAfter(_) | TaskChange::Suspend if !after.is_empty() || finalizer.is_some() => return Err(graphs::invalid("RESUME and SUSPEND apply to the graph root")),
                     TaskChange::AddAfter(ids) => {
                         for parent in ids {
                             if after.contains(&parent) {return Err(graphs::invalid("the task already has this predecessor"));}
@@ -329,6 +332,21 @@ impl ObjectCatalog {
                     TaskChange::Resume => {
                         started = true;
                         reset = true;
+                    }
+                    // The cutover watermark: the first occurrence strictly
+                    // after it, due at once when it has passed. The
+                    // scheduler records that one occurrence and moves on
+                    // to the next future time, so the window coalesces.
+                    TaskChange::ResumeAfter(_) if started => {
+                        return Err(graphs::invalid("RESUME AFTER applies to a suspended task"));
+                    }
+                    TaskChange::ResumeAfter(watermark) => {
+                        let now: SystemTime = row.get("db_now");
+                        if watermark > now {
+                            return Err(graphs::invalid("RESUME AFTER takes an instant that has passed"));
+                        }
+                        started = true;
+                        resume_after = Some(watermark);
                     }
                     TaskChange::Suspend => {
                         started = false;
@@ -365,7 +383,16 @@ impl ObjectCatalog {
                 }
                 graphs::check_trigger(&after, finalizer.as_deref(), timing.is_some(), row.get::<_, i32>("conditions") > 0)?;
                 if !after.is_empty() || finalizer.is_some() {started=false; next=None;}
-                if reset && started {
+                if let Some(watermark) = resume_after.filter(|_| started) {
+                    next = Some(
+                        timing
+                            .as_ref()
+                            .unwrap_or(&Schedule::Every(WHEN_ONLY_EVERY))
+                            .first_after(watermark.into())
+                            .ok_or_else(unreadable)?
+                            .into(),
+                    );
+                } else if reset && started {
                     let now: SystemTime = row.get("db_now");
                     next = Some(
                         timing
@@ -410,7 +437,10 @@ impl ObjectCatalog {
         .await
     }
 
-    pub async fn execute_task(&self, object: &Object, actor: &str) -> Result<String> {
+    /// One run now, as `request` says. A task's run is the requester's,
+    /// under the requester's active role; the audit record names the
+    /// requester, that role and the task's owner role.
+    pub async fn execute_task(&self, object: &Object, request: &ManualRun) -> Result<String> {
         let mut client = self.client.lock().await;
         let tx = client.transaction().await.map_err(pg)?;
         let task_id = &object.id;
@@ -431,12 +461,32 @@ impl ObjectCatalog {
                 task_id,
                 row.get("scheduled_at"),
                 &row,
-                Some(actor),
+                Some(&Requested {
+                    request,
+                    owner_role: object.owner_role.as_deref(),
+                }),
             )
             .await?;
         tx.commit().await.map_err(pg)?;
+        crate::audit::AuditRecord {
+            event: "execute_task",
+            outcome: "queued",
+            principal: Some(request.user.as_str()),
+            role: Some(request.role.as_str()),
+            owner: object.owner_role.as_deref(),
+            object: Some(object.id.as_str()),
+            task: Some(id.as_str()),
+            ..crate::audit::AuditRecord::default()
+        }
+        .emit();
         Ok(id)
     }
+}
+
+/// A manual request and the task's owner role when it was queued.
+struct Requested<'a> {
+    request: &'a ManualRun,
+    owner_role: Option<&'a str>,
 }
 
 /// The caller locks the task row first. That lock serializes admission to
@@ -449,21 +499,31 @@ impl ObjectCatalog {
         task: &str,
         due: SystemTime,
         definition: &Row,
-        actor: Option<&str>,
+        requested: Option<&Requested<'_>>,
     ) -> Result<String> {
         let id = uuid::Uuid::now_v7().to_string();
         let skip = definition.get::<_, &str>("overlap") == "skip";
-        let trigger = if actor.is_some() {
+        let trigger = if requested.is_some() {
             "execute"
         } else {
             "schedule"
         };
+        let as_requester = requested.is_some_and(|r| r.request.as_requester);
+        let (principal, role) = match requested {
+            Some(r) if r.request.as_requester => (r.request.user.as_str(), r.request.role.as_str()),
+            _ => (
+                definition.get::<_, &str>("owner_principal"),
+                definition.get::<_, &str>("run_role"),
+            ),
+        };
         let sql = format!("INSERT INTO {runs}
-        (run_id, task_id, task_revision, scheduled_at, trigger, state, finished_at, reason, owner_principal, run_role, requested_by, graph_run_id, graph_root_id)
+        (run_id, task_id, task_revision, scheduled_at, trigger, state, finished_at, reason, owner_principal, run_role, requested_by, graph_run_id, graph_root_id,
+         run_as_requester, requested_role, task_owner_role)
         SELECT $1::text::uuid, $2::text::uuid, $3, $4, $5,
                CASE WHEN skip THEN 'skipped' ELSE 'pending' END,
                CASE WHEN skip THEN clock_timestamp() END,
-               CASE WHEN skip THEN 'overlap' END, $6, $7, $8, $1::text::uuid, $2::text::uuid
+               CASE WHEN skip THEN 'overlap' END, $6, $7, $8, $1::text::uuid, $2::text::uuid,
+               $10, $11, $12
         FROM (SELECT $9::bool AND EXISTS(SELECT 1 FROM {runs} WHERE coalesce(graph_root_id,task_id)=$2::text::uuid AND state IN ('pending','running')) AS skip) decision
         ON CONFLICT (task_id, scheduled_at) WHERE trigger='schedule' DO NOTHING");
         tx.execute(
@@ -474,10 +534,13 @@ impl ObjectCatalog {
                 &definition.get::<_, i64>("revision"),
                 &due,
                 &trigger,
-                &definition.get::<_, &str>("owner_principal"),
-                &definition.get::<_, &str>("run_role"),
-                &actor,
+                &principal,
+                &role,
+                &requested.map(|r| r.request.user.as_str()),
                 &skip,
+                &as_requester,
+                &requested.map(|r| r.request.role.as_str()),
+                &requested.and_then(|r| r.owner_role),
             ],
         )
         .await
@@ -518,9 +581,17 @@ pub struct TaskRun {
     pub task_id: String,
     pub id: String,
     pub fence: i64,
+    /// The user the run runs as: the task's run-as user, or for a manual
+    /// run its requester.
     pub owner: String,
     pub service_purpose: Option<String>,
+    /// The role the run runs under: the task's run role, or for a manual
+    /// run the requester's active role.
     pub role: String,
+    /// For a manual run (`EXECUTE TASK` and the members of the graph run it
+    /// started), the graph root's task ID: the runner admits the run on
+    /// `OPERATE` of the root instead of ownership of the task.
+    pub manual_root: Option<String>,
     pub body: Vec<String>,
     pub bindings: BTreeMap<String, String>,
     pub streams: Vec<String>,
@@ -590,7 +661,8 @@ impl ObjectCatalog {
             FROM {tasks} t JOIN {objects} o ON o.object_id=t.task_id WHERE r.task_id=t.task_id AND r.state='pending' AND (r.task_revision<>t.revision OR o.dropped_at IS NOT NULL) AND o.database_name=$1");
         tx.execute(&sql, &[&database]).await.map_err(pg)?;
         self.skip_blocked_children(&tx, database).await?;
-        let sql = format!("SELECT t.*, t.task_id::text AS task_object, t.when_stream_ids::text[] AS streams, r.run_id::text AS id, r.trigger FROM {runs} r
+        let sql = format!("SELECT t.*, t.task_id::text AS task_object, t.when_stream_ids::text[] AS streams, r.run_id::text AS id, r.trigger,
+            r.run_as_requester, r.owner_principal AS requester, r.run_role AS requester_role, r.graph_root_id::text AS root_object FROM {runs} r
             JOIN {tasks} t ON t.task_id=r.task_id JOIN {objects} o ON o.object_id=t.task_id WHERE o.database_name=$1
             AND o.dropped_at IS NULL AND t.revision=r.task_revision AND r.state='pending'
             AND NOT EXISTS (
@@ -608,6 +680,7 @@ impl ObjectCatalog {
             return Ok(None);
         };
         let id: String = row.get("id");
+        let manual: bool = row.get("run_as_requester");
         let overlap: &str = row.get("overlap");
         let sql = format!(
             "SELECT EXISTS(SELECT 1 FROM {runs} a JOIN {runs} b USING(task_id) WHERE a.state='running' AND b.run_id=$1::text::uuid)"
@@ -636,9 +709,18 @@ impl ObjectCatalog {
             fence: grant.get("fence"),
             attempt: grant.get("attempt"),
             retries: row.get("retries"),
-            owner: row.get("owner_principal"),
-            service_purpose: row.get("service_purpose"),
-            role: row.get("run_role"),
+            owner: row.get(if manual {
+                "requester"
+            } else {
+                "owner_principal"
+            }),
+            service_purpose: if manual {
+                None
+            } else {
+                row.get("service_purpose")
+            },
+            role: row.get(if manual { "requester_role" } else { "run_role" }),
+            manual_root: manual.then(|| row.get("root_object")),
             body: row.get("body"),
             bindings: serde_json::from_value(row.get("body_bindings")).map_err(|_| unreadable())?,
             streams: row.get("streams"),
