@@ -47,7 +47,7 @@ Status: object ownership (migration 0066), roles and the role hierarchy (migrati
 
 ### D2: Protocols
 
-1. **MySQL wire.** BI tools, JDBC and the notebook `novaduck` path keep working against port 4406. After cutover the proxy authenticates the client against the LakeSpace user store (D3), opens a gateway session as that user with one active role, and runs statements through the same LakeSpace pipeline (guard, frontend, policy, audit). The relayed-StarRocks-challenge login (`StarRocksLogin`) is retired at cutover.
+1. **MySQL wire.** BI tools, JDBC and the notebook `lakespace` path keep working against port 4406. After cutover the proxy authenticates the client against the LakeSpace user store (D3), opens a gateway session as that user with one active role, and runs statements through the same LakeSpace pipeline (guard, frontend, policy, audit). The relayed-StarRocks-challenge login (`StarRocksLogin`) is retired at cutover.
 2. **Flight SQL.** A Flight SQL endpoint serves Arrow-native clients (ADBC, Python, BI connectors). It authenticates against the same user store, exchanges credentials for a short-lived bearer token, and runs every statement through the same pipeline and policy engine as the other entry points. It is not a privileged side door.
 3. Both protocols are entry points to the same Engine Port session model: caller identity, exactly one active role, and the security context version.
 

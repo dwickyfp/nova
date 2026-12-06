@@ -1,9 +1,9 @@
-"""Run a ``LANGUAGE PYTHON`` task in a one-run sandbox with novaduck.
+"""Run a ``LANGUAGE PYTHON`` task in a one-run sandbox with lakespace.
 
 A Python task is a script, not a procedure: ``CREATE TASK ... LANGUAGE PYTHON
 PACKAGES = ('name==1.2.3') AS $$ ... $$``. Each run gets its own sandbox from
 the notebook runtime image (OpenSandbox), so it has what a notebook kernel
-has: ``novaduck.connect()`` attached to every catalog the run's role sees,
+has: ``lakespace.connect()`` attached to every catalog the run's role sees,
 ``con.write`` / ``con.merge_into`` / ``con.put`` handled by Nova as the run's
 user, and pandas, pyarrow, polars and DuckDB preinstalled.
 
@@ -379,7 +379,7 @@ async def _call(
     heartbeat,
     on_stream: Callable[[KernelEvent], None] | None = None,
 ) -> dict[str, Any]:
-    """A trusted ``nova_runtime`` call; its payload, or ProviderError."""
+    """A trusted ``lakespace_runtime`` call; its payload, or ProviderError."""
     payload: dict[str, Any] = {}
     error: dict[str, Any] = {}
 
@@ -463,7 +463,7 @@ async def _bootstrap(
 
 
 async def _catalogs(identity: _Identity) -> list[dict[str, str]]:
-    """Catalogs novaduck attaches: the ones the run's role sees and that answer."""
+    """Catalogs lakespace attaches: the ones the run's role sees and that answer."""
     if identity.connection is None:
         from app.modules.notebooks.runtime.worker import visible_catalogs
 

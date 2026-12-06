@@ -7,7 +7,7 @@ Status: implemented on `feat/nova-notebook` (2026-11-10). Design source:
 A notebook is a Jupyter document in the user's Workspace whose Python and SQL
 cells run in a governed, isolated runtime: one OpenSandbox container per active
 notebook, a persistent Python kernel, and DuckDB connected natively to LakeSpace.
-`con = novaduck.connect()` is that DuckDB with every catalog the user's role
+`con = lakespace.connect()` is that DuckDB with every catalog the user's role
 sees attached (LakeSpace, Postgres, Snowflake), and it writes back to LakeSpace tables,
 stages and, through governed write-back, Postgres and Snowflake tables.
 
@@ -22,8 +22,8 @@ Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis 
                                   opensandbox-server (compose, only holder of docker.sock)
                                                     │ one container per active runtime
                                                     ▼
-          nova-notebook-runtime: Jupyter kernel + execd + nova_runtime (+ egress sidecar)
-      con = novaduck ── ATTACH nova, pg_shop, sf_… (TYPE mysql) ──► MySQL proxy :4406
+          nova-notebook-runtime: Jupyter kernel + execd + lakespace_runtime (+ egress sidecar)
+      con = lakespace ── ATTACH nova, pg_shop, sf_… (TYPE mysql) ──► MySQL proxy :4406
                          one attach per catalog, notebook data token, as the user's role
       con.write / merge_into / put ── request file + stderr marker ──► worker (as the user)
                          LakeSpace: QueryService · stage: stage service · Postgres/Snowflake: write-back
@@ -35,13 +35,13 @@ Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis 
 | Runtime state | `notebooks/runtime/state.py` | Redis only: live runtime hash, notebook → runtime, queues, leases, in-flight executions, cancel flags, events. |
 | Worker | `notebooks/runtime/worker.py` | Runs inside `nova-worker`. Drains one FIFO queue per runtime under a lease; the only writer of runtime status and execution rows. Idle stop, lifetime cap, reconciliation of orphans and lost sandboxes. |
 | Sandbox seam | `notebooks/runtime/provider.py`, `opensandbox_provider.py` | Only the adapter imports the SDK. It reads execd's raw event stream to keep MIME bundles (the pinned SDK keeps only text). |
-| Kernel side | `docker/notebook-runtime/nova_runtime/` | Bootstrap (DuckDB, `nova` attach, display capture), SQL bridge, `{{name}}` references, bounded table previews, variables, package installs. Tested inside the image. |
+| Kernel side | `docker/notebook-runtime/lakespace_runtime/` | Bootstrap (DuckDB, `nova` attach, display capture), SQL bridge, `{{name}}` references, bounded table previews, variables, package installs. Tested inside the image. |
 | Durable rows | `notebooks/repository.py` | `CONFIG_NOTEBOOK_RUNTIMES`, `CONFIG_NOTEBOOK_EXECUTIONS` (written once per execution), `CONFIG_NOTEBOOK_PACKAGES`. Output payloads are objects beside the Workspace (`.notebook-outputs/`). |
 | Data tokens | `access_control/data_tokens.py` | Session-bound proxy passwords by purpose (`bi`, `notebook`, `task`). |
-| Python tasks | `task_orchestration/python_task.py` | `CREATE TASK … LANGUAGE PYTHON` runs once per task run in its own sandbox from this image, with novaduck and the same write requests ([task manager](08-task-manager.md#script-and-python-tasks)). Its sandboxes (`task-…` runtime ids) are left alone by the notebook reconciler. |
+| Python tasks | `task_orchestration/python_task.py` | `CREATE TASK … LANGUAGE PYTHON` runs once per task run in its own sandbox from this image, with lakespace and the same write requests ([task manager](08-task-manager.md#script-and-python-tasks)). Its sandboxes (`task-…` runtime ids) are left alone by the notebook reconciler. |
 | UI | `frontend/src/features/workspaces/notebook/` | Notebook tab in Workspaces. |
 | Neva | `assistant/tools/notebook.py`, `client_capability.py`, `skill_library/notebook.md` | Reads the open notebook, proposes cells (with a title), runs cells and installs packages only with approval. |
-| Kernel requests | `notebooks/runtime/rpc.py`, `nova_runtime/novaduck.py` | `con.write`, `con.merge_into`, `con.put`: the kernel asks, the worker does it as the user. |
+| Kernel requests | `notebooks/runtime/rpc.py`, `lakespace_runtime/lakespace.py` | `con.write`, `con.merge_into`, `con.put`: the kernel asks, the worker does it as the user. |
 | Write-back | `catalog/writeback.py`, `catalog/sources/writes.py`, `sources/postgres.py`, `sources/snowflake.py` | Governed writes to Postgres and Snowflake catalogs with a separate write credential. |
 
 ## Governance
@@ -80,7 +80,7 @@ Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis 
   and trusted users, not hostile tenants (see Limits).
 - **Audit.** Runtime start/stop, every execution (source revision, not source),
   package installs, notebook proxy logins refused and statements refused.
-- **Kernel names.** `db`, `duckdb` and `novaduck` are in every kernel; the
+- **Kernel names.** `db`, `duckdb` and `lakespace` are in every kernel; the
   image pins `pytz`, which DuckDB needs for TIMESTAMP WITH TIME ZONE values.
 - **Shared notebooks.** A notebook in a shared workspace (see below) is one
   file, but each person who runs it gets their own runtime, queue, events and
@@ -119,7 +119,7 @@ the shared workspaces they own or that are shared with one of their roles.
   view-only workspace open read-only; notebooks there can be run but not
   edited.
 
-## Catalogs and writes (novaduck)
+## Catalogs and writes (lakespace)
 
 - **Attaches.** At runtime start the worker lists the catalogs the role sees
   (`SHOW CATALOGS` as the user) and checks each external one
@@ -228,7 +228,7 @@ DuckDB's `mysql` scanner needed these proxy changes:
   `/workspace` at start and on upload. Files the code writes to
   `/workspace/outputs` are copied back when the runtime stops.
 
-A worked example, `docs/examples/novaduck-tour.ipynb`, reads LakeSpace, Postgres
+A worked example, `docs/examples/lakespace-tour.ipynb`, reads LakeSpace, Postgres
 and Snowflake in one notebook, unions and aggregates them, upserts the result
 into a LakeSpace primary-key table (created with `CALL mysql_execute('nova', ...)`)
 and a Postgres table, and checks both match. Upserting again updates the same

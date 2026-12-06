@@ -1,6 +1,6 @@
 """Requests a notebook kernel makes to Nova while a cell runs.
 
-``novaduck``'s ``con.write``, ``con.merge_into`` and ``con.put`` need Nova to
+``lakespace``'s ``con.write``, ``con.merge_into`` and ``con.put`` need Nova to
 act: load rows into a Nova, Postgres or Snowflake table, or put a file in a
 stage. The sandbox reaches only the MySQL proxy, so the kernel asks the worker
 that runs the cell:
