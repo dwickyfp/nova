@@ -61,6 +61,9 @@ and [migration state](../docs/architecture/production-refactor/TRACEABILITY.md).
 The development Compose files and a successful config check are not a production
 deployment acceptance result.
 
+- The post-W5 template is [`deploy/production/compose.yaml`](../deploy/production/README.md):
+  secrets come from Compose secret files and `__REQUIRED__` values stop
+  startup. Change it, its `init-secrets.sh` and its CI checks together.
 - Deliver one Compose entrypoint with inline environment and reusable anchors
   separated by privilege. Do not require `.env`, an override chain or opt-in
   profiles to start required production roles. Existing development overrides

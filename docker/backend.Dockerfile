@@ -8,11 +8,20 @@ WORKDIR /opt/nova/backend
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv UV_HTTP_TIMEOUT=180 uv sync --frozen --no-dev --no-install-project
 
+# The engine's schema migrations, without the rest of the engine sources, for
+# the engine bootstrap (docker/nova-engine/bootstrap.py) in production.
+FROM python:3.11.13-slim AS engine-migrations
+COPY engine/crates /src/engine/crates
+RUN cd /src && mkdir /out \
+    && find engine/crates -path '*/migrations/*.sql' -type f | tar -cf - -T - | tar -xf - -C /out
+
 FROM python:3.11.13-slim
 WORKDIR /opt/nova/backend
 COPY --from=builder /opt/nova/backend/.venv /opt/nova/backend/.venv
 COPY backend/ ./
 COPY docs/ /opt/nova/docs/
+COPY --from=engine-migrations /out/engine /engine
+COPY docker/nova-engine/bootstrap.py /opt/lakespace-engine/bootstrap.py
 COPY docker/backend-entrypoint.sh /usr/local/bin/nova-backend-entrypoint
 RUN chmod 0555 /usr/local/bin/nova-backend-entrypoint
 ENV PATH="/opt/nova/backend/.venv/bin:${PATH}"
