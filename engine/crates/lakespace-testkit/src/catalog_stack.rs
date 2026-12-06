@@ -97,6 +97,16 @@ impl CatalogStack {
         self.get("LAKESPACE_STAGE_VENDOR_SECRET_KEY")
     }
 
+    /// The lake bucket's own storage user (Polaris's), for a test that
+    /// places files outside the lake root as a producer would. Never print
+    /// the secret.
+    pub fn lake_storage_key(&self) -> (String, String) {
+        (
+            self.get("POLARIS_S3_ACCESS_KEY"),
+            self.get("POLARIS_S3_SECRET_KEY"),
+        )
+    }
+
     /// The catalog as one engine principal (`nova_planner`, ...).
     pub fn catalog_config(&self, principal: &str) -> RestCatalogConfig {
         let key = principal.to_uppercase();

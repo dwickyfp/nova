@@ -36,6 +36,7 @@ jobs:
       backend: ${{ steps.areas.outputs.backend }}
       frontend: ${{ steps.areas.outputs.frontend }}
       notebook: ${{ steps.areas.outputs.notebook }}
+      deploy: ${{ steps.areas.outputs.deploy }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -857,6 +858,31 @@ jobs:
           path: backend/policy-equivalence.json
           retention-days: 7
           if-no-files-found: ignore
+
+  production-compose:
+    # The production Compose template (deploy/production/README.md, W5 R12):
+    # it resolves without .env, passes the static rules (published ports,
+    # internal networks, limits, users, secrets), refuses to start without
+    # secrets or with __REQUIRED__ left in it, and its infrastructure starts
+    # healthy from generated secrets. Its own throwaway Compose project.
+    name: Production Compose
+    needs: [changes]
+    if: needs.changes.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolves without .env
+        working-directory: deploy/production
+        run: |
+          test ! -e .env
+          docker compose version
+          docker compose -f compose.yaml config -q
+      - name: Static rules
+        working-directory: deploy/production
+        run: docker compose -f compose.yaml config --format json | python3 check-compose.py
+      - name: Fails fast without secrets; infrastructure starts with them
+        run: bash deploy/production/check-startup.sh
 
   nova-engine-compose:
     # The `nova-engine` Compose profile (docker/nova-engine/README.md): the
