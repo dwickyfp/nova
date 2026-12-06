@@ -212,3 +212,113 @@ async def metrics_summary(actor: SecurityContext) -> dict:
         logger.warning("Failed to read gateway metrics: %s", type(exc).__name__)
         return {}
     return summarize(text)
+
+
+# ── task runs ──────────────────────────────────────────────────────────
+
+#: A task's plain name, the only text a task-name filter puts in ``LIKE``.
+_TASK_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]{0,254}$")
+
+
+def _text(value: Any) -> str:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return "" if value is None else str(value)
+
+
+def _qualified(record: dict) -> str:
+    parts = (record.get("database_name"), record.get("schema_name"), record.get("name"))
+    return ".".join(str(p) for p in parts if p)
+
+
+def _task_filter(task_name: str | None) -> tuple[str, str | None] | None:
+    """``LIKE`` text and the name to keep exactly; None when nothing can match.
+
+    A filter names a task plainly or as ``database.schema.task``. Only a plain
+    identifier reaches SQL, so the filter never adds a pattern or a quote.
+    """
+    if not task_name:
+        return "", None
+    name = task_name.strip().rsplit(".", 1)[-1]
+    if not _TASK_NAME.match(name):
+        return None
+    return f" LIKE '{name}'", task_name.strip().lower()
+
+
+async def task_runs(
+    actor: SecurityContext,
+    *,
+    limit: int,
+    offset: int,
+    task_name: str | None = None,
+    state: str | None = None,
+) -> dict:
+    """Recorded runs of the tasks and pipes the caller may see, newest first.
+
+    ``SHOW TASK RUNS`` in the caller's session: the gateway lists only the runs
+    of tasks and pipes the active role may monitor or operate. A page is cut
+    from at most the gateway's SHOW limit of the newest runs.
+    """
+    parsed = _task_filter(task_name)
+    if parsed is None:
+        return {"items": [], "total": 0}
+    like, exact = parsed
+    async with _session(actor) as session:
+        result = await session.execute(
+            f"SHOW TASK RUNS{like} IN ACCOUNT", role=actor.active_role
+        )
+    items: list[dict] = []
+    for row in result.rows:
+        record = dict(zip(result.columns, row, strict=False))
+        qualified = _qualified(record)
+        if exact is not None and exact not in (qualified.lower(), str(record.get("name")).lower()):
+            continue
+        run_state = str(record.get("state") or "").upper()
+        if state and run_state != state.upper():
+            continue
+        error = ": ".join(
+            str(part) for part in (record.get("error_code"), record.get("reason")) if part
+        )
+        items.append({
+            "task_name": qualified,
+            "create_time": _text(record.get("scheduled_at")),
+            "finish_time": _text(record.get("finished_at")),
+            "state": run_state,
+            "error_message": error or None,
+            "properties": {
+                "run_id": record.get("run_id"),
+                "kind": record.get("kind"),
+                "trigger": record.get("trigger"),
+                "run_as_user": record.get("run_as_user"),
+                "run_as_role": record.get("run_as_role"),
+                "requested_by": record.get("requested_by"),
+                "started_at": _text(record.get("started_at")) or None,
+                "attempt": record.get("attempt"),
+                "failed_statement": record.get("failed_statement"),
+            },
+        })
+    return {"items": items[offset : offset + limit], "total": len(items)}
+
+
+async def tasks(actor: SecurityContext) -> list[dict]:
+    """The tasks the caller may see, from ``SHOW TASKS`` in their session."""
+    async with _session(actor) as session:
+        result = await session.execute("SHOW TASKS IN ACCOUNT", role=actor.active_role)
+    items: list[dict] = []
+    for row in result.rows:
+        record = dict(zip(result.columns, row, strict=False))
+        items.append({
+            "task_name": _qualified(record),
+            "create_time": _text(record.get("created_at")),
+            "schedule": record.get("schedule"),
+            "database": record.get("database_name"),
+            "definition": record.get("definition"),
+            "properties": {
+                "state": record.get("state"),
+                "run_as_role": record.get("run_as_role"),
+                "next_run_at": _text(record.get("next_run_at")) or None,
+                "last_run_state": record.get("last_run_state"),
+                "last_run_at": _text(record.get("last_run_at")) or None,
+            },
+        })
+    return items
