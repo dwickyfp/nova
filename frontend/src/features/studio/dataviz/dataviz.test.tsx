@@ -1,10 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
-import { userEvent } from "vitest/browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@/styles/index.css";
 import { ApiError } from "@/lib/api-client";
-import { StudioTabs } from "../studio-tabs";
 import { AddToDatavizButton } from "./add-to-dataviz";
 
 const dataviz = vi.hoisted(() => ({ check: vi.fn(), dashboards: vi.fn(), publish: vi.fn() }));
@@ -33,37 +31,6 @@ const SUPPORTED = {
   title: "Units by brand",
   concepts: [{ qualified_name: "Sales.Units", label: "Units sold" }],
 };
-
-describe("Studio's workspace tabs", () => {
-  it("is one tab list that arrow keys move through", async () => {
-    const onSelect = vi.fn();
-    const screen = await render(<StudioTabs tab="agent" onSelect={onSelect} />);
-    const agent = screen.getByRole("tab", { name: "Agent" });
-    await expect.element(agent).toHaveAttribute("aria-selected", "true");
-    await expect.element(screen.getByRole("tab", { name: "Dataviz" })).toHaveAttribute("tabindex", "-1");
-    await userEvent.click(agent);
-    await userEvent.keyboard("{ArrowRight}");
-    expect(onSelect).toHaveBeenLastCalledWith("dataviz");
-  });
-
-  it.each([
-    [700, false],
-    [1200, true],
-  ])("takes its own row above a page header in a %ipx Studio pane (floats: %s)", async (width, floats) => {
-    const screen = await render(
-      <main className="@container/studio relative flex h-96 flex-col" style={{ width }}>
-        <StudioTabs tab="agent" onSelect={vi.fn()} reserveRow />
-        <header className="flex h-14 shrink-0 items-center justify-center">
-          <button type="button">Edit chart</button>
-        </header>
-      </main>,
-    );
-    const tabs = screen.getByRole("tablist").element().getBoundingClientRect();
-    const button = screen.getByRole("button", { name: "Edit chart" }).element().getBoundingClientRect();
-    if (floats) expect(button.top).toBeLessThan(tabs.bottom);
-    else expect(tabs.bottom).toBeLessThanOrEqual(button.top);
-  });
-});
 
 describe("Add to Dataviz", () => {
   beforeEach(() => {
@@ -147,10 +114,10 @@ describe("the Dataviz assistant composer", () => {
       onRemoveAttachment: () => {}, streaming: false, disabled: false,
       agent: DATAVIZ_ASSISTANT, agents: [DATAVIZ_ASSISTANT], onSelectAgent: () => {},
     };
-    const panel = await render(<Composer {...props} agentPicker={false} />);
-    expect(panel.container.textContent).not.toContain("Nova Dataviz assistant");
+    const panel = await render(withQueries(<Composer {...props} agentPicker={false} />));
+    expect(panel.container.textContent).not.toContain("Astro for dashboards");
     await panel.unmount();
-    const agentTab = await render(<Composer {...props} />);
-    await expect.element(agentTab.getByText("Nova Dataviz assistant")).toBeVisible();
+    const agentTab = await render(withQueries(<Composer {...props} />));
+    await expect.element(agentTab.getByText("Astro for dashboards")).toBeVisible();
   });
 });

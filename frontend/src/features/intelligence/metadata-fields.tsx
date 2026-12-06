@@ -36,11 +36,11 @@ export function RelationField({ label, value, onChange }: {
     <div className="grid gap-2 sm:grid-cols-2">
       <SearchableSelect label={`${label} database`} options={databases.data ?? []}
         value={database} allowEmpty={false} emptyLabel="Choose database"
-        className="h-9 w-full justify-start"
+        className="h-7 w-full justify-start"
         onChange={(next) => { setDatabase(next); onChange('') }} />
       <SearchableSelect label={`${label} relation`} options={relations}
         value={selected} allowEmpty={false} emptyLabel="Choose table or view"
-        disabled={!database || objects.isPending} className="h-9 w-full justify-start"
+        disabled={!database || objects.isPending} className="h-7 w-full justify-start"
         onChange={(next) => onChange(`${database}.${next}`)} />
     </div>
     {objects.isError && <p role="alert" className="text-xs text-destructive">Could not load relations.</p>}
@@ -59,7 +59,7 @@ export function ColumnField({ label, value, onChange, options, multiple = false 
       <span>{label}</span>
       <SearchableSelect label={label} value={value} onChange={onChange}
         options={options} allowEmpty={false} emptyLabel="Choose column"
-        disabled={!options.length} className="h-9 w-full justify-start" />
+        disabled={!options.length} className="h-7 w-full justify-start" />
     </div>
   }
   const selected = value.split(',').map((item) => item.trim()).filter(Boolean)
@@ -73,7 +73,7 @@ export function ColumnField({ label, value, onChange, options, multiple = false 
     <Popover>
       <PopoverTrigger asChild>
         <Button type="button" variant="outline" disabled={!options.length}
-          aria-label={label} className="h-9 w-full justify-between font-normal">
+          aria-label={label} className="h-7 w-full justify-between font-normal">
           <span className="truncate">{selected.length ? selected.join(', ') : 'Choose columns'}</span>
           <ChevronDown className="size-4 shrink-0" />
         </Button>

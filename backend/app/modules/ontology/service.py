@@ -22,6 +22,8 @@ from app.modules.ontology.contracts import (
     Actor,
     Concept,
     Domain,
+    DomainIcon,
+    DomainTone,
     OntologyRecord,
     Relation,
     Release,
@@ -43,6 +45,8 @@ class DomainCreate(Contract):
     description: str = Field(default="", max_length=2000)
     steward_roles: list[str] = Field(min_length=1, max_length=16)
     visibility_roles: list[str] = Field(default_factory=list, max_length=64)
+    icon: DomainIcon | None = None
+    tone: DomainTone | None = None
 
 
 class DomainUpdate(Contract):
@@ -51,6 +55,8 @@ class DomainUpdate(Contract):
     visibility_roles: list[str] = Field(default_factory=list, max_length=64)
     status: Literal["ACTIVE", "RETIRED"] = "ACTIVE"
     expected_revision: int = Field(ge=1)
+    icon: DomainIcon | None = None
+    tone: DomainTone | None = None
 
 
 @dataclass
@@ -91,6 +97,8 @@ class OntologyService:
             "steward_roles": domain.steward_roles,
             "visibility_roles": domain.visibility_roles,
             "status": domain.status,
+            "icon": domain.icon,
+            "tone": domain.tone,
             "can_review": access.stewards(domain, user),
             "updated_at": domain.updated_at,
         }

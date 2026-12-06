@@ -12,7 +12,7 @@ import {
   type SetStateAction,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Clock, FileCode, Hash, Table2, ToggleLeft, Type } from "lucide-react";
+import { Clock, FileCode, Hash, Table2, ToggleLeft, Type } from "./icons";
 import { api } from "@/lib/api-client";
 import { useAuthStore } from "@/stores/auth-store";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -62,10 +62,13 @@ export function TableItemWithPopover({
   name,
   database,
   schema,
+  indent,
 }: {
   name: string;
   database: string;
   schema: string;
+  /** Left padding, so the row lines up in the database explorer tree. */
+  indent?: number;
 }) {
   const popovers = useContext(TablePopoverContext);
   if (!popovers)
@@ -112,7 +115,8 @@ export function TableItemWithPopover({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="flex w-full min-w-0 max-w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+          className="flex h-6 w-full min-w-0 max-w-full items-center gap-1.5 rounded-sm pr-2 pl-2 text-left type-body text-ink-secondary outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          style={indent !== undefined ? { paddingLeft: indent } : undefined}
           onPointerEnter={(event) => {
             if (event.pointerType !== "mouse") return;
             openedByHover.current = true;
@@ -130,7 +134,7 @@ export function TableItemWithPopover({
               ?.focus();
           }}
         >
-          <Table2 className="size-3.5 shrink-0 text-brand" />
+          <Table2 className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{name}</span>
         </button>
       </PopoverTrigger>

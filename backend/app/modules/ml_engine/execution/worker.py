@@ -23,6 +23,7 @@ from app.modules.ml_engine.engines.lazy import (
     train_forecast,
     train_tabular,
 )
+from app.modules.ml_engine.execution import progress
 from app.modules.ml_engine.execution.deadline import ExecutionDeadline
 from app.modules.ml_engine.registry.repository import _framework_version
 from app.modules.ml_engine.spec import (
@@ -116,7 +117,9 @@ def execute_worker_job(job: MLWorkerJob) -> MLWorkerResult:
         except TimeoutError as exc:
             raise MLExecutionTimeout("extraction") from exc
 
+    progress.begin("load")
     dataset = asyncio.run(extract())
+    progress.begin("split")
     remaining = deadline.remaining("training", reserve=settings.ML_FINALIZE_RESERVE_SECONDS)
     worker_spec = replace(
         job.spec,
@@ -137,6 +140,7 @@ def execute_worker_job(job: MLWorkerJob) -> MLWorkerResult:
         output = optimize_routes(dataset.table, worker_spec)
     else:  # pragma: no cover - enum validation prevents this
         raise ValueError(f"Unsupported ML task: {worker_spec.task}")
+    progress.begin("register")
     if output.result_table is not None:
         output.metrics.setdefault("result_rows", output.result_table.num_rows)
         output.metrics.setdefault("result_bytes", output.result_table.nbytes)

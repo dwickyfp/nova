@@ -305,3 +305,26 @@ def test_a_shown_as_calculation_from_the_builder_binds_to_its_chart():
         {**definition["table_calculations"][0], "partition_by": []}]}
     with pytest.raises(ValueError, match="cover chart dimensions"):
         validate_chart_binding(ChartDefinition.model_validate(broken), source)
+
+
+def test_tooltip_values_bind_like_measures_but_never_join_an_axis():
+    source = dataset()
+    # An order count beside an IDR amount would need a second axis if plotted;
+    # on hover it is free.
+    document = chart(source, tooltip={"measures": [{"field_id": "count", "aggregation": "sum"}]})
+    validate_chart_binding(document, source)
+    assert document.model_dump(mode="json")["tooltip"]["measures"][0]["field_id"] == "count"
+    for identity, aggregation, message in (("missing", "sum", "absent"),
+                                           ("region", "sum", "numeric"),
+                                           ("amount", "agg", "AGG")):
+        tooltip = {"measures": [{"field_id": identity, "aggregation": aggregation}]}
+        bad = chart(source, tooltip=tooltip)
+        with pytest.raises(ValueError, match=message):
+            validate_chart_binding(bad, source)
+
+
+def test_tooltip_values_are_unique_and_absent_from_charts_without_them():
+    source = dataset()
+    assert "measures" not in chart(source).model_dump(mode="json")["tooltip"]
+    with pytest.raises(ValueError, match="Tooltip values must be unique"):
+        chart(source, tooltip={"measures": [{"field_id": "count", "aggregation": "sum"}] * 2})

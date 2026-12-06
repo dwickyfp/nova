@@ -139,7 +139,7 @@ a user is refused, and the static configuration has no user privileges.
   store revision and writes a `GRANT_IMPERSONATION` or
   `REVOKE_IMPERSONATION` audit record in the same transaction.
 - `policy_store_impersonations()` lists every grant with the store revision,
-  for administrators and the policy reader (`nova-policy` on the
+  for administrators and the policy reader (`lakespace-policy` on the
   `nova_meta_maintenance` login).
 - The grant names one role exactly: it is not inherited through the role
   hierarchy, and `ALL` on a user does not exist.
@@ -236,7 +236,7 @@ a user is refused, and the static configuration has no user privileges.
   able to activate the pipe's role. Grants too old to answer fail the
   statement (`LAKESPACE_STORAGE_UNAVAILABLE`).
 - **Impersonation.** `lakespace_gateway::policy_store::PgImpersonations`
-  reads `policy_store_impersonations()` as the policy reader `nova-policy`,
+  reads `policy_store_impersonations()` as the policy reader `lakespace-policy`,
   under the same transaction protocol, and needs schema version 70 or later.
   A sign-in cannot wait on PostgreSQL, so `lakespace_gateway::impersonation`
   keeps a snapshot that a background task reads at start and every 5

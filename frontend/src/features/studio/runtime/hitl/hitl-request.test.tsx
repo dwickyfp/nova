@@ -160,6 +160,40 @@ describe("form", () => {
     });
   });
 
+  it("draws described values as radio rows with the date as a picker, as L8", async () => {
+    const described = parseHitlRequest({
+      kind: "form", title: "Before I build the slides, two choices change the numbers.",
+      fields: [
+        { name: "revenue", title: "Revenue definition", widget: "select", default: "Net revenue",
+          values: ["Net revenue", "Gross merchandise value"],
+          value_descriptions: ["After discounts and returns", "Before discounts and returns"] },
+        { name: "cutoff", title: "Data up to", widget: "date", default: "2026-12-31" },
+      ],
+      required: ["revenue"],
+    })! as FormRequest;
+    expect(described.fields[0].valueDescriptions).toEqual(["After discounts and returns", "Before discounts and returns"]);
+    const onAnswer = vi.fn().mockResolvedValue(undefined);
+    const screen = await render(<HitlRequest part={part(described)} live onAnswer={onAnswer} />);
+    // The question reads as the agent's words; the card holds the answer only.
+    expect(screen.container.textContent).toContain("Your answer is saved with this chat.");
+    expect(screen.container.textContent).not.toContain("Details needed");
+    const net = screen.getByRole("radio", { name: /Net revenue/ });
+    expect(net.element()).toHaveAttribute("aria-checked", "true");
+    (net.element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(screen.getByRole("radio", { name: /Gross merchandise value/ }).element()).toHaveAttribute("aria-checked", "true");
+    await expect.element(screen.getByRole("button", { name: "Data up to" })).toHaveTextContent("Dec 31, 2026");
+    await screen.getByRole("button", { name: "Continue" }).click();
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      action: "answer",
+      answer: { values: { revenue: "Gross merchandise value", cutoff: "2026-12-31" } },
+    });
+    await screen.unmount();
+    const skipping = await render(<HitlRequest part={part(described)} live onAnswer={onAnswer} />);
+    await skipping.getByRole("button", { name: "Skip" }).click();
+    expect(onAnswer).toHaveBeenLastCalledWith(expect.anything(), { action: "decline" });
+  });
+
   it("mirrors the server's field rules", () => {
     const values = initialValues(form);
     expect(formErrors(form, { ...values, period: { start: "2026-10-31", end: "2026-10-01" } }).period)

@@ -2,14 +2,18 @@ import * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
 
+// SPEC "Callout": radius 10, padding 10 12, gap 8, no border, the tone's soft
+// background, a 16 px icon in the tone colour and Body text in text/secondary.
 const alertVariants = cva(
-  'relative w-full rounded-lg border px-4 py-3 text-sm grid has-[>svg]:grid-cols-[calc(var(--spacing)*4)_1fr] grid-cols-[0_1fr] has-[>svg]:gap-x-3 gap-y-0.5 items-start [&>svg]:size-4 [&>svg]:translate-y-0.5 [&>svg]:text-current',
+  'relative grid w-full grid-cols-[0_1fr] items-start gap-y-0.5 rounded-lg px-3 py-2.5 type-body text-ink-secondary has-[>svg]:grid-cols-[16px_1fr] has-[>svg]:gap-x-2 [&>svg]:size-4 [&>svg]:translate-y-px',
   {
     variants: {
       variant: {
-        default: 'bg-card text-card-foreground',
-        destructive:
-          'text-destructive bg-card [&>svg]:text-current *:data-[slot=alert-description]:text-destructive/90',
+        default: 'bg-status-info-bg [&>svg]:text-status-info',
+        info: 'bg-status-info-bg [&>svg]:text-status-info',
+        success: 'bg-status-success-bg [&>svg]:text-status-success',
+        warning: 'bg-status-warning-bg [&>svg]:text-status-warning',
+        destructive: 'bg-status-danger-bg [&>svg]:text-status-danger',
       },
     },
     defaultVariants: {
@@ -38,7 +42,7 @@ function AlertTitle({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot='alert-title'
       className={cn(
-        'col-start-2 line-clamp-1 min-h-4 font-medium tracking-tight',
+        'col-start-2 line-clamp-1 type-body-medium text-foreground',
         className
       )}
       {...props}
@@ -54,7 +58,7 @@ function AlertDescription({
     <div
       data-slot='alert-description'
       className={cn(
-        'col-start-2 grid justify-items-start gap-1 text-sm text-muted-foreground [&_p]:leading-relaxed',
+        'col-start-2 grid justify-items-start gap-1 type-body text-ink-secondary',
         className
       )}
       {...props}

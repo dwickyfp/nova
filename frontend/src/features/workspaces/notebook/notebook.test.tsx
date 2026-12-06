@@ -8,6 +8,7 @@ import { readToken } from "@/lib/read-token";
 import {
   cellForFile,
   columnKind,
+  controlOwnsKey,
   formatCell,
   formatDuration,
   framePage,
@@ -19,6 +20,7 @@ import { isEditableName, isNotebookName, nextNotebookName } from "./names";
 import { CellOutputs } from "./outputs";
 import { parseSseBlock } from "./stream";
 import type { CellOutput, NotebookCell } from "./types";
+import { insertPoint } from "./insert-point";
 import { isStale, type CellRun } from "./use-notebook";
 import "@/styles/index.css";
 
@@ -84,6 +86,33 @@ describe("stale outputs", () => {
     expect(isStale(cell(), run(), 1, new Set(), "rt-2")).toBe(true);
     expect(isStale(cell(), run(), 1, new Set(["c1"]))).toBe(true);
     expect(isStale(cell(), run({ status: "running" }), 2, new Set())).toBe(false);
+  });
+});
+
+describe("insert row", () => {
+  it("opens in flow after the running cell, else the last run, else the end (frame 03)", () => {
+    const cells = ["a", "b", "c", "d"].map((id) => cell({ id }));
+    expect(
+      insertPoint(cells, {
+        a: run({ executionCount: 1 }),
+        b: run({ executionCount: 4 }),
+        c: run({ status: "running", executionCount: null }),
+      }),
+    ).toBe("c");
+    expect(insertPoint(cells, { a: run({ executionCount: 5 }), b: run({ executionCount: 2 }) })).toBe("a");
+    expect(insertPoint(cells, {})).toBe("d");
+    expect(insertPoint([], {})).toBeNull();
+  });
+});
+
+describe("canvas keys", () => {
+  it("leaves plain keys on a button or link to that control, not the cell shortcuts", () => {
+    const canvas = document.createElement("div");
+    canvas.innerHTML = '<button aria-label="Add a cell here"><span>SQL</span></button><a href="#c1">plan_rates</a><div data-cell-id="c1"></div>';
+    expect(controlOwnsKey(canvas.querySelector("span")!, canvas)).toBe(true);
+    expect(controlOwnsKey(canvas.querySelector("a")!, canvas)).toBe(true);
+    expect(controlOwnsKey(canvas.querySelector("[data-cell-id]")!, canvas)).toBe(false);
+    expect(controlOwnsKey(canvas, canvas)).toBe(false);
   });
 });
 
@@ -182,14 +211,20 @@ describe("cell outputs", () => {
       },
     ];
     const screen = await render(<CellOutputs outputs={outputs} />);
-    const headers = screen.container.querySelectorAll("th");
+    // The first header is the row index; data columns carry their exact type.
+    const headers = screen.container.querySelectorAll("th[title]");
+    expect(headers).toHaveLength(2);
     expect(headers[0].getAttribute("title")).toBe("DATE");
     expect(headers[1].getAttribute("title")).toBe("DOUBLE");
     expect(headers[0].textContent).not.toContain("date ");
     expect(headers[0].querySelector("svg")).not.toBeNull();
-    expect(headers[1].className).toContain("text-right");
+    expect(headers[1].textContent).toContain("#");
     expect(headers[0].className).toContain("border-r");
-    expect(screen.container.querySelector("td")?.className).toContain("border-r");
+    const cells = screen.container.querySelectorAll("tbody td");
+    expect(cells[0].textContent).toBe("1");
+    expect(cells[2].className).toContain("text-right");
+    expect(cells[2].textContent).toBe("1,482,356,955");
+    expect(cells[1].className).toContain("border-r");
   });
 
   it("labels a preview honestly and where it was computed", async () => {
@@ -208,7 +243,7 @@ describe("cell outputs", () => {
     ];
     const screen = await render(<CellOutputs outputs={outputs} />);
     await expect.element(screen.getByText("First 2 rows, total not counted")).toBeVisible();
-    await expect.element(screen.getByText("Computed by Nova")).toBeVisible();
+    await expect.element(screen.getByText("Computed by LakeSpace")).toBeVisible();
   });
 
   it("shows an error with its traceback folded", async () => {
@@ -251,7 +286,8 @@ describe("cell", () => {
             index={1}
             count={3}
             run={run()}
-            active={false}
+            // Selected, as frame 03 draws the cell whose actions show.
+            active
             editing={false}
             canEdit
             canRun
@@ -273,12 +309,27 @@ describe("cell", () => {
   it("marks a saved output out of date instead of showing its run time", async () => {
     const fresh = await renderCell();
     expect(fresh.screen.container.querySelector('[aria-label="Last run duration"]')).not.toBeNull();
-    expect(fresh.screen.container.textContent).not.toContain("Out of date");
+    expect(fresh.screen.container.textContent).not.toContain("Not run since");
     await fresh.screen.unmount();
 
+    const edited = await renderCell({ stale: true, run: run({ sourceRevision: "sha256:old" }) });
+    expect(edited.screen.container.textContent).toContain("Not run since edit");
+    expect(edited.screen.container.querySelector('[aria-label="Last run duration"]')).toBeNull();
+    await edited.screen.unmount();
+
     const { screen } = await renderCell({ stale: true });
-    expect(screen.container.textContent).toContain("Out of date, run again to update");
+    expect(screen.container.textContent).toContain("Not run in this runtime");
     expect(screen.container.querySelector('[aria-label="Last run duration"]')).toBeNull();
+  });
+
+  it("shows the run time with the rows a table returned (frame 03)", async () => {
+    const table: CellOutput = {
+      type: "table",
+      name: "plan_rates",
+      table: { schema: [{ name: "PLAN", type: "VARCHAR" }], rows: [["Starter"], ["Team"], ["Enterprise"]], total_rows: 3, truncated: false, origin: "local_duckdb" },
+    };
+    const { screen } = await renderCell({ run: run({ durationMs: 142, outputs: [table] }) });
+    expect(screen.container.querySelector('[aria-label="Last run duration"]')?.textContent).toBe("142 ms · 3 rows");
   });
 
   it.each(["sql", "python"] as const)("highlights %s before editing and escapes code markup", async (kind) => {
@@ -376,7 +427,9 @@ describe("cell", () => {
     const editor = screen.getByRole("textbox", { name: "Markdown cell editor" });
     await expect.element(editor).toHaveFocus();
     const box = screen.container.querySelector<HTMLElement>("[data-cell-editor]")!;
-    expect(box.getBoundingClientRect().height).toBeGreaterThanOrEqual(4 * 20);
+    // Frame 03: code lines are 18 px with 2 px above and below the editor.
+    const linesHeight = (lines: number) => lines * 18 + 2 * 2;
+    expect(box.getBoundingClientRect().height).toBeGreaterThanOrEqual(linesHeight(4));
     // The cell decides on mousedown. Dispatch it directly: a pointer click waits
     // for the growing editor to stop moving, which timed out under suite load.
     box.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
@@ -384,8 +437,24 @@ describe("cell", () => {
     await expect.element(editor).toHaveFocus();
     await userEvent.keyboard("{End}{Enter}a{Enter}b{Enter}c{Enter}d{Enter}e");
     expect(onSource).toHaveBeenLastCalledWith("c1", "Notes\na\nb\nc\nd\ne");
-    await expect.poll(() => box.getBoundingClientRect().height).toBeGreaterThanOrEqual(6 * 20);
+    await expect.poll(() => box.getBoundingClientRect().height).toBeGreaterThanOrEqual(linesHeight(6));
     await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+
+  it("lays the gutter out as frame 03 draws it: numbers in 36 px, run line at 44, code at 56", async () => {
+    const { screen } = await renderCell({ cell: cell({ source: "SELECT 1\nFROM t" }), run: run() });
+    const source = screen.container.querySelector<HTMLElement>("[data-cell-preview]")!.parentElement!;
+    const left = source.getBoundingClientRect().left;
+    const [numbers, code] = Array.from(
+      screen.container.querySelectorAll<HTMLElement>("[data-cell-preview] > span"),
+    );
+    const line = source.querySelector<HTMLElement>(":scope > span[aria-hidden]")!;
+    const numbersBox = numbers.getBoundingClientRect();
+    expect(numbersBox.right - Number.parseFloat(getComputedStyle(numbers).paddingRight) - left).toBe(36);
+    expect(line.getBoundingClientRect().left - left).toBe(44);
+    expect(line.getBoundingClientRect().width).toBe(2);
+    expect(code.getBoundingClientRect().left - left).toBe(56);
+    expect(getComputedStyle(code.querySelector("*") ?? code).lineHeight).toBe("18px");
   });
 
   it("changes type directly from its labelled dropdown using the keyboard", async () => {
@@ -431,15 +500,16 @@ describe("cell", () => {
     expect(onCommand).toHaveBeenCalledWith("c1", "stop");
   });
 
-  it("offers Ask Neva on a failed cell and shows the execution count", async () => {
+  it("offers Ask Astro on a failed cell and keeps the run number in the status tooltip", async () => {
     const { screen, onCommand } = await renderCell({ run: run({ status: "failed" }) });
-    await expect.element(screen.getByText("[3]")).toBeVisible();
-    await screen.getByRole("button", { name: "Ask Neva" }).click();
+    expect(screen.container.querySelector('[title="Run 3"]')).not.toBeNull();
+    await screen.getByRole("button", { name: "Ask Astro" }).click();
     expect(onCommand).toHaveBeenCalledWith("c1", "ask-neva");
   });
 
   it("runs but cannot be changed in a view-only workspace", async () => {
-    const { screen, onCommand } = await renderCell({ canEdit: false });
+    // The selected cell shows its actions (frame 03); other cells on hover.
+    const { screen, onCommand } = await renderCell({ canEdit: false, active: true });
     await screen.getByRole("button", { name: "Cell actions" }).click();
     await expect.element(page.getByRole("menuitem", { name: /^Move up/ })).toHaveAttribute("aria-disabled", "true");
     await userEvent.keyboard("{Escape}");
@@ -455,6 +525,39 @@ describe("cell", () => {
     await page.getByRole("menuitem", { name: /^Move down/ }).click();
     expect(onCommand).toHaveBeenNthCalledWith(1, "c1", "move-up");
     expect(onCommand).toHaveBeenNthCalledWith(2, "c1", "move-down");
+  });
+
+  it("lists the frame 03a actions and changes a SQL cell to Python", async () => {
+    const onKind = vi.fn();
+    const { screen, onCommand } = await renderCell({ onKind, run: run({ outputs: [{ type: "text", text: "1" }] }) });
+    await screen.getByRole("button", { name: "Cell actions" }).click();
+    const items = Array.from(document.querySelectorAll('[role="menuitem"]')).map((item) => item.textContent);
+    expect(items).toEqual([
+      "Run cell⇧↵", "Run cells above", "Run this and below", "Move up⌥↑", "Move down⌥↓",
+      "Duplicate", "Change to Python", "Collapse output", "Clear output", "Delete cell⌘⌫",
+    ]);
+    await page.getByRole("menuitem", { name: "Change to Python" }).click();
+    expect(onKind).toHaveBeenCalledWith("c1", "python");
+    await screen.getByRole("button", { name: "Cell actions" }).click();
+    await page.getByRole("menuitem", { name: "Collapse output" }).click();
+    expect(onCommand).toHaveBeenCalledWith("c1", "collapse");
+  });
+
+  it("folds a collapsed output to one line that shows it again", async () => {
+    const { screen, onCommand } = await renderCell({ collapsed: true, run: run({ outputs: [{ type: "text", text: "(48210, 31)" }] }) });
+    expect(screen.container.textContent).not.toContain("(48210, 31)");
+    await screen.getByRole("button", { name: "Output hidden, show it" }).click();
+    expect(onCommand).toHaveBeenCalledWith("c1", "collapse");
+  });
+
+  it("puts the byline under a heading Markdown cell", async () => {
+    const { screen } = await renderCell({
+      cell: cell({ kind: "markdown", source: "# Churn features by plan\n\nPlan-level churn features." }),
+      byline: <span>Dwicky F. · edited 2 min ago</span>,
+    });
+    const text = screen.container.textContent ?? "";
+    expect(text.indexOf("Churn features by plan")).toBeLessThan(text.indexOf("edited 2 min ago"));
+    expect(text.indexOf("edited 2 min ago")).toBeLessThan(text.indexOf("Plan-level churn features."));
   });
 
   it("refuses moving beyond the first position", async () => {

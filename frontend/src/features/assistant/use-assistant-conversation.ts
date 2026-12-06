@@ -47,6 +47,7 @@ export type AssistantConversationOptions = {
   }) => void;
   canApproveUiAction?: (action: UiAction) => boolean;
   onUiActionCompleted?: (action: UiAction) => void;
+  onThreadTitle?: (threadId: string, title: string) => void;
 };
 
 type ConversationStore = {
@@ -77,6 +78,7 @@ export function useAssistantConversation({
   onProposedRewrite,
   canApproveUiAction,
   onUiActionCompleted,
+  onThreadTitle,
 }: AssistantConversationOptions) {
   const [store, setStore] = useState<ConversationStore>({
     messages: {},
@@ -168,6 +170,7 @@ export function useAssistantConversation({
     onProposedRewrite,
     canApproveUiAction,
     onUiActionCompleted,
+    onThreadTitle,
     transcript,
   });
   const { snapshot, restore } = assistant;

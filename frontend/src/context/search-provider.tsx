@@ -10,12 +10,15 @@ const SearchContext = createContext<SearchContextType | null>(null)
 
 type SearchProviderProps = {
   children: React.ReactNode
+  /** Binds ⌘K / Ctrl K. LakeStudio keeps ⌘K for New chat and opens search from its button. */
+  shortcut?: boolean
 }
 
-export function SearchProvider({ children }: SearchProviderProps) {
+export function SearchProvider({ children, shortcut = true }: SearchProviderProps) {
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
+    if (!shortcut) return
     const down = (e: KeyboardEvent) => {
       if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {
         e.preventDefault()
@@ -24,7 +27,7 @@ export function SearchProvider({ children }: SearchProviderProps) {
     }
     document.addEventListener('keydown', down)
     return () => document.removeEventListener('keydown', down)
-  }, [])
+  }, [shortcut])
 
   return (
     <SearchContext value={{ open, setOpen }}>

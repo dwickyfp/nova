@@ -226,15 +226,26 @@ async def test_concurrent_reservations_get_distinct_versions_of_one_model(ml):
 
 async def test_publishing_happens_once_and_published_versions_are_immutable(ml):
     reservation = await reserve(ml)
+    async with ml.transaction("ml", read_only=True) as (repo, _):
+        listed = await repo.list_models(owner_name="ml-owner", database_name="sales")
+        assert listed[0]["latest_training_duration_ms"] is None
     ready = asyncio.Barrier(2)
 
     async def attempt():
         async with ml.transaction("ml") as (repo, _):
             await ready.wait()
             return await repo.publish_version(
-                model_id=reservation["model_id"], version=reservation["version"],
-                reservation_token=reservation["reservation_token"], feature_columns=["age"],
-                fields={"artifact_uri": "s3://m/1", "artifact_sha256": SHA, "artifact_size": 1})
+                model_id=reservation["model_id"],
+                version=reservation["version"],
+                reservation_token=reservation["reservation_token"],
+                feature_columns=["age"],
+                fields={
+                    "training_duration_ms": 1080000,
+                    "artifact_uri": "s3://m/1",
+                    "artifact_sha256": SHA,
+                    "artifact_size": 1,
+                },
+            )
 
     results = await asyncio.gather(attempt(), attempt(), return_exceptions=True)
     assert sum(isinstance(r, dict) for r in results) == 1
@@ -246,6 +257,10 @@ async def test_publishing_happens_once_and_published_versions_are_immutable(ml):
         assert listed[0]["current_version"] == 1 and listed[0]["latest_status"] == "READY"
     async with ml.transaction("ml") as (repo, _):
         assert await repo.abort_version(reservation["model_id"], 1) is False
+    await reserve(ml)
+    async with ml.transaction("ml", read_only=True) as (repo, _):
+        listed = await repo.list_models(owner_name="ml-owner", database_name="sales")
+        assert listed[0]["latest_training_duration_ms"] == 1080000
     for change in ("artifact_uri='s3://evil'", "status='FAILED',failure_reason='x'",
                    "metrics='{}'"):
         with pytest.raises(MetadataIntegrityViolation):
@@ -508,3 +523,53 @@ async def test_import_keeps_legacy_rows_only_under_maintenance(ml):
     async with ml.transaction("proxy", read_only=True) as (repo, _):
         legacy = await repo.resolve_alias("old", owner_name="__legacy__", database_name=None)
     assert legacy["model_binary"] == "pickled"
+
+
+async def test_usage_counts_concurrent_calls_and_weights_endpoint_latency(ml):
+    reservation = await reserve(ml)
+    await publish(ml, reservation)
+    model_id, version = reservation["model_id"], reservation["version"]
+
+    async def score(workload, mode, rows, duration_ms):
+        async with ml.transaction(workload) as (repo, _):
+            await repo.record_predictions(model_id, version, mode, rows, duration_ms)
+
+    await asyncio.gather(
+        score("web", "endpoint", 1, 10), score("proxy", "endpoint", 1, 30),
+        score("query", "batch", 100, 400),
+    )
+    async with ml.transaction(read_only=True) as (repo, _):
+        assert await repo.prediction_usage([model_id]) == [{
+            "model_id": model_id, "predictions_7d": 102, "previous_predictions_7d": 0,
+            "endpoint_calls_7d": 2, "batch_calls_7d": 1, "latency_ms": 20,
+        }]
+
+
+async def test_training_display_uses_reserved_version_and_lease(ml):
+    first = await reserve(ml)
+    await publish(ml, first)
+    await queue_job(ml)
+    operation = uuid4()
+    second = await reserve(ml, reservation_token=str(operation))
+    model_id = second["model_id"]
+    async with ml.transaction("ml") as (repo, _):
+        assert await repo.claim_job("job-1") == 1
+        held = await repo.heartbeat_job("job-1", generation=1, operation=operation, progress=64)
+        assert held == (True, False)
+        stale = await repo.heartbeat_job("job-1", generation=2, operation=operation, progress=89)
+        assert stale == (False, False)
+    async with ml.transaction() as (repo, _):
+        assert await repo.training_versions([model_id]) == [
+            {"model_id": model_id, "training_version": 2, "training_percent": 64}]
+        model_row = (await repo.list_models(owner_name="ml-owner"))[0]
+        revision = model_row["metadata_revision"]
+        assert await repo.update_description(model_id, "default", "Customer churn", revision)
+        assert not await repo.update_description(model_id, "default", "stale", revision)
+        assert not await repo.update_description(model_id, "elsewhere", "Wrong scope", revision+1)
+        assert (await repo.list_models(owner_name="ml-owner"))[0]["description"] == "Customer churn"
+    async with ml.transaction(name="other") as (repo, _):
+        assert await repo.training_versions([model_id]) == []
+        assert not await repo.update_description(model_id, "default", "Wrong owner", revision+1)
+    await publish(ml, second)
+    async with ml.transaction() as (repo, _):
+        assert await repo.training_versions([model_id]) == []

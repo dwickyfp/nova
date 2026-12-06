@@ -61,13 +61,16 @@ describe('NDV-CHART-018 a highlighted value has a non-colour cue', () => {
     const box = marker.getBoundingClientRect()
     expect(box.width).toBeGreaterThanOrEqual(5)
     expect(getComputedStyle(marker).backgroundColor).not.toMatch(/rgba\(.*, 0\)|transparent/)
-    expect(Number(getComputedStyle(cell).fontWeight)).toBeGreaterThanOrEqual(600)
     expect(cell.querySelector('[data-highlighted]')?.getAttribute('title')).toBe('Highlighted: above 1,000')
     // A value the rule did not match has none of it.
     const plain = screen.container.querySelectorAll('td')
     const others = [...plain].filter(td => /^(800|200)$/.test(td.textContent ?? ''))
     expect(others).toHaveLength(1)
     expect(others[0].querySelector('[data-highlighted]')).toBeNull()
+    // Heavier than an unmatched value: LakeSpace has two weights, so the cue
+    // is Medium 500 over Regular 400 (RULES.md 1).
+    expect(Number(getComputedStyle(cell).fontWeight)).toBe(500)
+    expect(Number(getComputedStyle(others[0]).fontWeight)).toBe(400)
     expect(Number(getComputedStyle(others[0]).fontWeight)).toBeLessThan(600)
   })
 })

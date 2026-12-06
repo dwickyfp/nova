@@ -6,21 +6,39 @@ Endpoints:
   GET /databases/{db}/tables/{table}     → table detail (columns, partitions, properties)
   GET /databases/{db}/views/{view}       → view detail (definition, definer)
   GET /databases/{db}/mvs/{mv}           → materialized view detail (refresh state)
+  GET /databases/{db}/functions-usage    → statements per function over 30 days
   GET /databases/{db}/functions/{fn}     → function detail (definition)
   GET /databases/{db}/pipes/{pipe}       → pipe detail (state, target table)
+  GET /databases/{db}/usage              → per-table statements, readers, owner, policy badges
+  GET /databases/{db}/tables/{t}/usage   → top statements, roles, people, writes, changes
+  GET /databases/{db}/tables/{t}/access  → role grants and mask/row-filter rules
+  GET /databases/{db}/tables/{t}/history → commits from the Iceberg snapshot log
+  GET /databases/{db}/routine-loads/{n}  → routine load state, counters and partition lag
+  GET /databases/{db}/routine-loads/{n}/load-progress → pipe load history into its table
 """
 
 import logging
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
 
 from app.common.audit import write_audit_log
 from app.common.identifiers import InvalidIdentifierError, check_identifier
 from app.core.deps import get_current_user, get_user_connection
+from app.modules.access_control.service import AccessControlError
 
 from .repository import on_gateway
-from .schemas import CreateDatabaseRequest
+from .schemas import (
+    CreateDatabaseRequest,
+    DatabaseUsageResponse,
+    FunctionInsightsResponse,
+    FunctionsUsageResponse,
+    RoutineLoadDetailResponse,
+    SemanticViewInsightsResponse,
+    TableAccessResponse,
+    TableHistoryResponse,
+    TableUsageResponse,
+)
 from .service import explorer_service
 
 router = APIRouter()
@@ -220,6 +238,16 @@ async def get_mv_detail(
 # ── Function detail ────────────────────────────────────────────
 
 
+@router.get("/databases/{database}/functions-usage", response_model=FunctionsUsageResponse)
+async def get_functions_usage(
+    database: str,
+    user: CurrentUser,
+    days: int = Query(30, ge=1, le=90),
+):
+    """Statements that called each function the caller lists (frame 07)."""
+    return await explorer_service.functions_usage(database, user=user, days=days)
+
+
 @router.get("/databases/{database}/functions/{fn}")
 async def get_function_detail(
     database: str,
@@ -230,6 +258,50 @@ async def get_function_detail(
     result = await explorer_service.get_function_detail(database, fn, user=user)
     if not result:
         raise HTTPException(status_code=404, detail=f"Function {database}.{fn} not found")
+    return result
+
+
+@router.get(
+    "/databases/{database}/functions/{fn}/insights", response_model=FunctionInsightsResponse
+)
+async def get_function_insights(
+    database: str,
+    fn: str,
+    user: CurrentUser,
+    days: int = Query(30, ge=1, le=90),
+):
+    """Statements that called the function, per day, and what calls it (frame 04p)."""
+    result = await explorer_service.function_insights(database, fn, user=user, days=days)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Function {database}.{fn} not found")
+    return result
+
+
+@router.get("/databases/{database}/functions/{fn}/access", response_model=TableAccessResponse)
+async def get_function_access(database: str, fn: str, user: CurrentUser):
+    """Roles that may call the function, from Data Access rules."""
+    result = await explorer_service.function_access(database, fn, user=user)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Function {database}.{fn} not found")
+    return result
+
+
+@router.get(
+    "/databases/{database}/semantic-views/{view_id}/insights",
+    response_model=SemanticViewInsightsResponse,
+)
+async def get_semantic_view_insights(
+    database: str,
+    view_id: str,
+    user: CurrentUser,
+    days: int = Query(30, ge=1, le=90),
+):
+    """A Semantic View the caller may describe, with their most used metrics (frame 04q)."""
+    from .semantic_insights import semantic_view_insights
+
+    result = await semantic_view_insights(user, database, view_id, days=days)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Semantic view not found")
     return result
 
 
@@ -245,6 +317,21 @@ async def get_pipe_detail(
     """Get pipe detail with state and load status."""
     result = await explorer_service.get_pipe_detail(database, pipe, user=user)
     if not result:
+        raise HTTPException(status_code=404, detail=f"Pipe {database}.{pipe} not found")
+    return result
+
+
+@router.get("/databases/{database}/pipes/{pipe}/insights")
+async def get_pipe_insights(
+    database: str,
+    pipe: str,
+    user: CurrentUser,
+    days: int = Query(7, ge=1, le=31),
+    tz: str | None = Query(None, max_length=64),
+):
+    """Files by state, files loaded per day, rows, load time and the last error (frame 04m)."""
+    result = await explorer_service.pipe_insights(database, pipe, user=user, days=days, tz=tz)
+    if result is None:
         raise HTTPException(status_code=404, detail=f"Pipe {database}.{pipe} not found")
     return result
 
@@ -354,3 +441,218 @@ async def delete_stage_file(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"success": True, "filename": filename}
+
+
+# ── Usage, access and loads (frames 04, 04d, 04n, 04r) ─────────
+
+
+@router.get("/databases/{database}/usage", response_model=DatabaseUsageResponse)
+async def get_database_usage(
+    database: str,
+    user: CurrentUser,
+    catalog: str | None = None,
+    days: Annotated[int, Query(ge=1, le=90)] = 30,
+):
+    """Per-table statement counts, readers, owners and policy badges (frame 04r)."""
+    result = await explorer_service.database_usage(database, user=user, catalog=catalog, days=days)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Database {database} not found")
+    return result
+
+
+@router.get("/databases/{database}/access", response_model=TableAccessResponse)
+async def get_database_access(database: str, user: CurrentUser, catalog: str | None = None):
+    """Roles that Data Access rules let use one schema (frame 04h, Access)."""
+    from app.modules.catalog import visibility
+
+    from .catalog_insights import catalog_access
+    from .repository import INTERNAL_CATALOG, caller_metadata
+
+    scoped = catalog or INTERNAL_CATALOG
+    if database not in await visibility.visible_databases(user, scoped, caller_metadata):
+        raise HTTPException(status_code=404, detail=f"Database {database} not found")
+    try:
+        return await catalog_access(user, scoped, database)
+    except AccessControlError as exc:
+        raise HTTPException(status_code=503, detail="Data Access rules are unavailable") from exc
+
+
+@router.get("/databases/{database}/tables/{table}/usage", response_model=TableUsageResponse)
+async def get_table_usage(
+    database: str,
+    table: str,
+    user: CurrentUser,
+    catalog: str | None = None,
+    days: Annotated[int, Query(ge=1, le=90)] = 30,
+):
+    """Top statements, roles, people, writes and changes for one relation (frame 04)."""
+    result = await explorer_service.table_usage(
+        database, table, user=user, catalog=catalog, days=days
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Table {database}.{table} not found")
+    return result
+
+
+@router.get("/databases/{database}/tables/{table}/access", response_model=TableAccessResponse)
+async def get_table_access(
+    database: str,
+    table: str,
+    user: CurrentUser,
+    catalog: str | None = None,
+):
+    """Role grants and mask/row-filter rules covering one relation (frame 04d)."""
+    try:
+        result = await explorer_service.table_access(database, table, user=user, catalog=catalog)
+    except AccessControlError as exc:
+        raise HTTPException(status_code=503, detail="Data Access rules are unavailable") from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Table {database}.{table} not found")
+    return result
+
+
+@router.get("/databases/{database}/tables/{table}/history", response_model=TableHistoryResponse)
+async def get_table_history(
+    database: str, table: str, user: CurrentUser, catalog: str | None = None
+):
+    """Load history and row growth from the table's snapshot log (frame 04)."""
+    try:
+        result = await explorer_service.table_history(database, table, user=user, catalog=catalog)
+    except InvalidIdentifierError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Table {database}.{table} not found")
+    return result
+
+
+@router.get("/databases/{database}/routine-loads/{name}/load-progress")
+async def get_routine_load_progress(
+    database: str, name: str, user: CurrentUser, tz: str | None = Query(None, max_length=64),
+):
+    """Rows per second, rows today and waiting files for the routine load's table.
+
+    Routine load is retired at W5: the history comes from the pipes that load
+    the same table (frame 04n).
+    """
+    result = await explorer_service.routine_load_progress(database, name, user=user, tz=tz)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Routine load {database}.{name} not found")
+    return result
+
+
+@router.get(
+    "/databases/{database}/routine-loads/{name}", response_model=RoutineLoadDetailResponse
+)
+async def get_routine_load_detail(database: str, name: str, user: CurrentUser):
+    """A routine load into a table the caller can see, with the engine's counters (frame 04n)."""
+    result = await explorer_service.get_routine_load_detail(database, name, user=user)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Routine load {database}.{name} not found")
+    return result
+
+
+# ── External catalog and stage insights (frames 04i, 06) ───────
+
+
+@router.get("/catalogs/{catalog}/insights")
+async def get_catalog_insights(
+    catalog: str,
+    user: CurrentUser,
+    days: Annotated[int, Query(ge=1, le=90)] = 30,
+):
+    """Most queried relations of a catalog the caller lists, and whether the
+    caller may refresh its metadata (frame 04i)."""
+    from .catalog_insights import CatalogInsightsResponse, catalog_insights, visible_inventory
+
+    inventory = await visible_inventory(user, catalog)
+    if inventory is None:
+        raise HTTPException(status_code=404, detail=f"Catalog {catalog} not found")
+    result: CatalogInsightsResponse = await catalog_insights(user, catalog, inventory, days)
+    from app.modules.access_control.security_context import (
+        SecurityContext,
+        SecurityContextError,
+    )
+    from app.modules.catalog import refresh_access
+
+    try:
+        security = SecurityContext.from_session(user)
+    except SecurityContextError:
+        return result  # refresh stays unavailable; the refresh route refuses too
+    result.can_refresh = await refresh_access.may_refresh(security, catalog)
+    return result
+
+
+@router.get("/catalogs/{catalog}/access", response_model=TableAccessResponse)
+async def get_catalog_access(catalog: str, user: CurrentUser):
+    """Roles that Data Access rules let use the catalog (frame 04i, Access)."""
+    from app.modules.catalog import visibility
+
+    from .catalog_insights import catalog_access
+    from .repository import caller_metadata
+
+    if catalog not in {item["name"] for item in await visibility.visible_catalogs(
+            user, caller_metadata)}:
+        raise HTTPException(status_code=404, detail=f"Catalog {catalog} not found")
+    try:
+        return await catalog_access(user, catalog)
+    except AccessControlError as exc:
+        raise HTTPException(status_code=503, detail="Data Access rules are unavailable") from exc
+
+
+async def _readable_stage(database: str, stage: str, user: dict) -> dict:
+    """The stage registration after the stage gate allowed the caller to read it."""
+    from app.modules.stages.router import _authorized_stage
+
+    stage_id = await explorer_service.get_stage_id(database, stage, user)
+    if not stage_id:
+        raise HTTPException(status_code=404, detail=f"Stage '{stage}' not found in {database}")
+    return await _authorized_stage(stage_id, user, "read")
+
+
+@router.get("/databases/{database}/stages/{stage}/insights")
+async def get_stage_insights(
+    database: str,
+    stage: str,
+    user: CurrentUser,
+    days: Annotated[int, Query(ge=1, le=90)] = 30,
+):
+    """Files, most read paths, reading roles and loading pipes of a stage (frame 06)."""
+    from .stage_insights import StageInsightsResponse, stage_insights
+
+    stage_row = await _readable_stage(database, stage, user)
+    result: StageInsightsResponse = await stage_insights(user, stage_row, database, stage, days)
+    return result
+
+
+@router.get("/databases/{database}/stages/{stage}/access")
+async def get_stage_access(database: str, stage: str, user: CurrentUser):
+    """Roles that may read or write the stage, from Data Access rules (frame 06)."""
+    from .stage_insights import StageAccessResponse, stage_access
+
+    stage_row = await _readable_stage(database, stage, user)
+    try:
+        result: StageAccessResponse = await stage_access(user, stage_row)
+    except AccessControlError as exc:
+        raise HTTPException(status_code=503, detail="Data Access rules are unavailable") from exc
+    return result
+
+
+@router.get("/databases/{database}/stages/{stage}/inspect")
+async def inspect_stage_file(database: str, stage: str, path: str, user: CurrentUser):
+    """Layout of one file: header, delimiter, rows, Iceberg snapshot (frame 06 inspector)."""
+    from app.modules.stages.service import StagePathError, stage_service
+
+    from .stage_insights import StageFileInspection, inspect_file
+
+    try:
+        path = stage_service._safe_relative_path(path, field="path")
+    except StagePathError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    stage_row = await _readable_stage(database, stage, user)
+    try:
+        result: StageFileInspection = await inspect_file(user, stage_row, database, stage, path)
+    except StagePathError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - a missing or unreadable object
+        raise HTTPException(status_code=404, detail=f"File '{path}' not found") from exc
+    return result

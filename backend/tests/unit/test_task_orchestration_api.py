@@ -47,6 +47,18 @@ class FakeRepository:
         self.edges: list[dict[str, Any]] = []
         self.graph_runs: dict[str, dict[str, Any]] = {}
         self.task_runs: list[dict[str, Any]] = []
+        #: Failure targets and events per graph (0082).
+        self.notification_targets: dict[str, list[dict[str, Any]]] = {}
+        self.failure_rows: dict[str, list[dict[str, Any]]] = {}
+
+    async def notifications(self, graph_id: str) -> list[dict[str, Any]]:
+        return list(self.notification_targets.get(graph_id, []))
+
+    async def failure_events(
+        self, graph_id: str, since: datetime, *, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        rows = [row for row in self.failure_rows.get(graph_id, []) if row["failed_at"] >= since]
+        return sorted(rows, key=lambda row: row["failed_at"], reverse=True)[:limit]
 
     def add_task(
         self,
@@ -468,6 +480,11 @@ class TestRunEndpoints:
         assert states == {"id_a": "success", "id_b": "failed", "id_f": "skipped"}
 
 
+def _counts(graph: dict[str, Any]) -> dict[str, int]:
+    """The three run tallies; the list also carries windows and Avg time."""
+    return {key: graph["run_counts"][key] for key in ("total", "success", "failed")}
+
+
 class TestRunCounts:
     """`GET /graphs` carries run tallies so the task list needs one call."""
 
@@ -480,7 +497,7 @@ class TestRunCounts:
         client = make_client(repo, alice())
 
         graph = client.get("/api/v1/task-orchestration/graphs").json()["graphs"][0]
-        assert graph["run_counts"] == {"total": 3, "success": 2, "failed": 1}
+        assert _counts(graph) == {"total": 3, "success": 2, "failed": 1}
 
     def test_cancelled_is_counted_in_total_but_not_success_or_failed(self) -> None:
         repo = FakeRepository()
@@ -489,7 +506,7 @@ class TestRunCounts:
         client = make_client(repo, alice())
 
         graph = client.get("/api/v1/task-orchestration/graphs").json()["graphs"][0]
-        assert graph["run_counts"] == {"total": 1, "success": 0, "failed": 0}
+        assert _counts(graph) == {"total": 1, "success": 0, "failed": 0}
 
     def test_a_graph_with_no_runs_reports_zeroes(self) -> None:
         repo = FakeRepository()
@@ -497,7 +514,7 @@ class TestRunCounts:
         client = make_client(repo, alice())
 
         graph = client.get("/api/v1/task-orchestration/graphs").json()["graphs"][0]
-        assert graph["run_counts"] == {"total": 0, "success": 0, "failed": 0}
+        assert _counts(graph) == {"total": 0, "success": 0, "failed": 0}
 
 
 class TestRunPagination:
@@ -827,15 +844,23 @@ class TestManualRuns:
         assert "private" not in response.text
         publish.assert_not_awaited()
 
-    def test_only_manual_run_mutation_is_exposed(self):
+    def test_only_governed_task_mutations_are_exposed(self):
         mutations = [
             (route.path, method)
             for route in orch_router.router.routes
             for method in getattr(route, "methods", set())
             if method != "GET"
         ]
-        # Running a graph and resuming/suspending it are the only mutations.
+        # The wizard dispatches one governed CREATE TASK and Delete task sends
+        # governed DROP TASK statements. Ownership changes require separate
+        # administrator initiation and target-role acceptance (0110).
         assert sorted(mutations) == [
+            ("/definitions", "POST"),
+            ("/graphs/{graph_id}/drop", "POST"),
             ("/graphs/{graph_id}/lifecycle", "POST"),
+            ("/graphs/{graph_id}/notifications", "PUT"),
+            ("/graphs/{graph_id}/ownership-transfers", "POST"),
             ("/graphs/{graph_id}/runs", "POST"),
+            ("/ownership-transfers/{transfer_id}/accept", "POST"),
+            ("/ownership-transfers/{transfer_id}/cancel", "POST"),
         ]

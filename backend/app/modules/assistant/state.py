@@ -19,6 +19,7 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Literal
 from uuid import uuid4
 
 from app.modules.assistant.schemas import (
@@ -48,14 +49,41 @@ class AssistantMessage:
 
 @dataclass
 class ConsentPolicy:
-    """Which calls run without asking: read-only ones, and nothing else.
+    """Which calls run without asking in one chat.
 
-    There is no grant to give or take back: a read-only call is governed by the
-    caller's role, and a call of any other class asks every time.
+    Only read-only calls can: by the chat's approval mode, or by an "Allow for
+    this chat" grant for the sources a call reads as one role (P9). A call of
+    any other class asks every time, and the caller's role still governs what
+    a read returns.
     """
 
-    def covers(self, classification: ToolClassification, *, user: dict | None = None) -> bool:
-        return classification == "read_only"
+    #: Tools approved once for this chat under an "Ask once per chat" policy.
+    approved_tools: set[str] = field(default_factory=set)
+
+    #: How this chat treats read-only calls. The Astro panel sends the person's
+    #: choice with each turn: "ask" (Need approval, its default) or "allow"
+    #: (Always allow read-only). Other callers keep "allow". A call of any other
+    #: class asks in both modes, and an admin tool policy (0087) decides on its
+    #: own, so this mode never loosens it.
+    read_only_mode: Literal["ask", "allow"] = "allow"
+
+    #: "Allow for this chat" grants (P9): scope keys from
+    #: :func:`app.modules.assistant.chat_grants.call_scopes`, each a source
+    #: read as one role. Read-only calls only.
+    chat_grants: set[str] = field(default_factory=set)
+
+    def covers(
+        self,
+        classification: ToolClassification,
+        *,
+        user: dict | None = None,
+        scopes: frozenset[str] = frozenset(),
+    ) -> bool:
+        if classification != "read_only":
+            return False
+        if self.read_only_mode == "allow":
+            return True
+        return bool(scopes) and scopes <= self.chat_grants
 
 
 @dataclass

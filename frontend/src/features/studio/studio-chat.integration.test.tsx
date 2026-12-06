@@ -13,6 +13,7 @@ import {
 import type { Agent } from "@/features/agents/api";
 import { signInNavigation } from "@/lib/api-client";
 import { StudioChat } from "./studio-chat";
+import { fileKeys } from "./files/api";
 import { v2Sse } from "./runtime/v2-test-encoder";
 import "@/styles/index.css";
 
@@ -48,6 +49,7 @@ afterAll(() => {
 
 function createTestClient(options?: ConstructorParameters<typeof QueryClient>[0]) {
   const client = new QueryClient(options);
+  client.setQueryData(fileKeys.list, { files: [], total_bytes: 0 });
   clients.push(client);
   return client;
 }
@@ -183,6 +185,9 @@ function mockFetch(
 ) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
+    // No Semantic View questions here, so the welcome falls back to the agent's own.
+    if (url.includes("/search/suggested-questions"))
+      return new Response(JSON.stringify({ questions: [] }), { headers: { "Content-Type": "application/json" } });
     if (url.includes("/studio/settings")) {
       return new Response(
         JSON.stringify({
@@ -286,8 +291,10 @@ function renderStudio(
 
 // A request a test leaves unmocked reaches the dev proxy and comes back 401;
 // opening sign-in would navigate the test page away and lose the whole file.
-beforeEach(() => {
+beforeEach(async () => {
   vi.spyOn(signInNavigation, "open").mockImplementation(() => undefined);
+  // These flows are the desktop chat; the phone welcome (M1) has its own frame checks.
+  await page.viewport(1280, 900);
 });
 
 afterEach(async () => {
@@ -373,7 +380,7 @@ it("remembers Stop before acceptance and cancels the accepted server run", async
     <StudioChat agent={AGENT} agents={[AGENT]} onSelectAgent={() => {}}
       currentRole="ACCOUNTADMIN" activeThreadId={null} onThreadChange={() => {}} />
   </QueryClientProvider>);
-  await screen.getByRole("textbox", { name: "Message Nova" }).fill("Make a calculator");
+  await screen.getByRole("textbox", { name: "Message Astro" }).fill("Make a calculator");
   await screen.getByRole("button", { name: "Send", exact: true }).click();
   await vi.waitFor(() => expect(accept).toBeTypeOf("function"));
   await screen.getByRole("button", { name: "Stop", exact: true }).click();
@@ -432,7 +439,7 @@ it("shows a storage interruption beside the partial answer and removes consent",
     }
     return fallback(input, init);
   });
-  await screen.getByRole("textbox", { name: "Message Nova" }).fill("Read the synthetic result");
+  await screen.getByRole("textbox", { name: "Message Astro" }).fill("Read the synthetic result");
   await screen.getByRole("button", { name: "Send", exact: true }).click();
   await expect.element(screen.getByRole("button", { name: "Net revenue" })).toBeVisible();
   stream!.enqueue(new TextEncoder().encode(sse(
@@ -463,7 +470,7 @@ it("preserves the draft when the user switches agents", async () => {
     </QueryClientProvider>;
   }
   const screen = await render(<PickerHarness />);
-  const draft = screen.getByRole("textbox", { name: "Message Nova" });
+  const draft = screen.getByRole("textbox", { name: "Message Astro" });
   await userEvent.fill(draft, "Keep this draft");
   await screen.getByRole("button", { name: "Revenue Analyst" }).click();
   await page.getByRole("menuitem", { name: "Field Ops" }).click();
@@ -479,7 +486,7 @@ it("preserves the draft when the user switches agents", async () => {
 it("remembers the agent a message was sent with", async () => {
   window.localStorage.removeItem("nova.studio.lastAgent");
   const screen = await renderStudio();
-  await userEvent.fill(screen.getByRole("textbox", { name: "Message Nova" }), "Top SKUs");
+  await userEvent.fill(screen.getByRole("textbox", { name: "Message Astro" }), "Top SKUs");
   await screen.getByRole("button", { name: "Send", exact: true }).click();
   await expect.element(screen.getByText("Omzet tertinggi ada di", { exact: false })).toBeVisible();
   expect(window.localStorage.getItem("nova.studio.lastAgent")).toBe("a1");
@@ -503,12 +510,71 @@ it("explains that Studio needs an agent when the user has none", async () => {
   const screen = await render(<RouterProvider router={router} />);
   await expect.element(screen.getByRole("heading", { name: "You have no agent yet" })).toBeVisible();
   await expect.element(screen.getByRole("link", { name: "Go to Agents" })).toHaveAttribute("href", "/agents");
-  await expect.element(screen.getByRole("textbox", { name: "Message Nova" })).toBeDisabled();
+  await expect.element(screen.getByRole("textbox", { name: "Message Astro" })).toBeDisabled();
+});
+
+it("welcomes by first name, notes a role switch and mixes artifacts into Continue (L1)", async () => {
+  window.localStorage.setItem("lakespace.studio.last-role", "PUBLIC");
+  const fetch = mockFetch();
+  const fallback = fetch.getMockImplementation()!;
+  const hour = 3_600_000;
+  fetch.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.includes("/search/suggested-questions"))
+      return Response.json({ questions: [
+        { question: "Compare same-store sales across Java cities", view: "sales_semantic", metric: "stores" },
+      ] });
+    if (url.endsWith("/studio/artifacts"))
+      return Response.json({ artifacts: [{
+        artifact_id: "art-1", kind: "slides", title: "Q4 revenue deck", subtitle: null,
+        owner: { principal: "nova", display_name: "Nova" }, revision: 1,
+        updated_at: new Date(Date.now() - hour).toISOString(),
+        updated_by: { type: "person", person: { principal: "nova", display_name: "Nova" } },
+        thread_id: null, access: "owner", pending_changes: 0, shared_with: [], general: "restricted", thumbnail: {},
+      }] });
+    return fallback(input, init);
+  });
+  const older = { thread_id: "t-old", title: "Churn drivers for Gold members", workspace_file_id: null,
+    agent_id: "a1", created_at: "", updated_at: new Date(Date.now() - 50 * hour).toISOString(), message_count: 2 };
+  const client = createTestClient({ defaultOptions: { queries: { retry: false } } });
+  const opened: string[] = [];
+  const root = createRootRoute({
+    component: () => (
+      <QueryClientProvider client={client}>
+        <div className="flex h-svh">
+          <StudioChat agent={AGENT} agents={[AGENT]} onSelectAgent={() => {}} currentRole="ANALYST"
+            displayName="Dwicky F." activeThreadId={null} onThreadChange={() => {}}
+            recentChats={[older]} onOpenThread={(id) => opened.push(id)} />
+        </div>
+      </QueryClientProvider>
+    ),
+  });
+  const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/studio"] }) });
+  const screen = await render(<RouterProvider router={router} />);
+
+  await expect.element(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/, Dwicky$/);
+  const notice = screen.getByRole("status").filter({ hasText: "You switched to ANALYST" });
+  await expect.element(notice).toHaveTextContent("Answers and suggestions now use the data ANALYST can see.");
+  // The notice stays until it is dismissed or a question is asked in the new role.
+  expect(window.localStorage.getItem("lakespace.studio.last-role")).toBe("PUBLIC");
+
+  await expect.element(screen.getByRole("button", { name: /Compare same-store sales/ })).toHaveTextContent("sales_semantic · stores");
+  const cards = screen.getByRole("region", { name: "Continue where you left off" }).getByRole("button");
+  await expect.element(cards.first()).toHaveTextContent("Q4 revenue deck");
+  await expect.element(cards.first()).toHaveTextContent("Slides · edited 1 h ago");
+  await expect.element(cards.nth(1)).toHaveTextContent("Churn drivers for Gold members");
+  await cards.nth(1).click();
+  expect(opened).toEqual(["t-old"]);
+
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await expect.element(screen.getByText("You switched to ANALYST", { exact: false })).not.toBeInTheDocument();
+  expect(window.localStorage.getItem("lakespace.studio.last-role")).toBe("ANALYST");
+  window.localStorage.removeItem("lakespace.studio.last-role");
 });
 
 it("sends once when Enter is pressed twice", async () => {
   const screen = await renderStudio();
-  await userEvent.fill(screen.getByRole("textbox", { name: "Message Nova" }), "Review results");
+  await userEvent.fill(screen.getByRole("textbox", { name: "Message Astro" }), "Review results");
   await userEvent.keyboard("{Enter}{Enter}");
   await expect.element(screen.getByText("Omzet tertinggi ada di", { exact: false })).toBeVisible();
   const sent = vi.mocked(globalThis.fetch).mock.calls.filter(([input, init]) =>
@@ -616,7 +682,7 @@ describe("studio transcript click-through", () => {
 
     const selected = new File(["The answer is 42."], "facts.txt", { type: "text/plain" });
     await userEvent.upload(chooser, selected);
-    await userEvent.fill(page.getByRole("textbox", { name: "Message Nova" }), "Read the attachment");
+    await userEvent.fill(page.getByRole("textbox", { name: "Message Astro" }), "Read the attachment");
     await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
     await expect.element(page.getByText("facts.txt")).toBeVisible();
     await expect.element(page.getByText(/Omzet tertinggi/)).toBeVisible();
@@ -647,11 +713,11 @@ describe("studio transcript click-through", () => {
       page.getByLabelText("Choose files"),
       new File(["The answer is 42."], "facts.txt", { type: "text/plain" }),
     );
-    await userEvent.fill(page.getByRole("textbox", { name: "Message Nova" }), "Read the attachment");
+    await userEvent.fill(page.getByRole("textbox", { name: "Message Astro" }), "Read the attachment");
     await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
     await expect.element(page.getByText("The model provider is unavailable.")).toBeVisible();
     // The unsent draft returns to the composer; Retry does not take it.
-    await expect.element(page.getByRole("textbox", { name: "Message Nova" })).toHaveValue("Read the attachment");
+    await expect.element(page.getByRole("textbox", { name: "Message Astro" })).toHaveValue("Read the attachment");
 
     await userEvent.click(page.getByRole("button", { name: "Retry", exact: true }));
     await expect.element(page.getByText(/Omzet tertinggi/)).toBeVisible();
@@ -666,7 +732,7 @@ describe("studio transcript click-through", () => {
     // Both turns stay in the transcript; only the latest failed turn offers Retry.
     await expect.element(page.getByText("The model provider is unavailable.")).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Retry", exact: true })).not.toBeInTheDocument();
-    await expect.element(page.getByRole("textbox", { name: "Message Nova" })).toHaveValue("Read the attachment");
+    await expect.element(page.getByRole("textbox", { name: "Message Astro" })).toHaveValue("Read the attachment");
   });
 
   it("retries a stopped turn", async () => {
@@ -686,10 +752,11 @@ describe("studio transcript click-through", () => {
       }
       return fallback(input, init);
     });
-    await userEvent.fill(page.getByRole("textbox", { name: "Message Nova" }), "Top SKUs");
+    await userEvent.fill(page.getByRole("textbox", { name: "Message Astro" }), "Top SKUs");
     await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
     await expect.element(page.getByText("Stopped before the answer finished.")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Retry", exact: true }));
+    // L9: a stopped answer offers Continue, which asks the same question again.
+    await userEvent.click(page.getByRole("button", { name: "Continue", exact: true }));
     await expect.element(page.getByText(/Omzet tertinggi/)).toBeVisible();
     const bodies = fetch.mock.calls
       .filter(([url, init]) => String(url).endsWith("/messages") && init?.method === "POST")
@@ -723,7 +790,7 @@ describe("studio transcript click-through", () => {
     await userEvent.upload(page.getByLabelText("Choose files"), [pdf, image]);
     await expect.element(page.getByRole("button", { name: "Remove facts.pdf" })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Remove photo.png" })).toBeVisible();
-    await userEvent.fill(page.getByRole("textbox", { name: "Message Nova" }), "Read both files");
+    await userEvent.fill(page.getByRole("textbox", { name: "Message Astro" }), "Read both files");
     await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
     const messageCall = vi.mocked(globalThis.fetch).mock.calls.find(([url]) =>
       String(url).includes("/threads/") && String(url).endsWith("/messages"),
@@ -775,17 +842,17 @@ describe("studio transcript click-through", () => {
       </QueryClientProvider>,
     );
     await userEvent.fill(
-      page.getByRole("textbox", { name: "Message Nova" }),
-      "/",
+      page.getByRole("textbox", { name: "Message Astro" }),
+      "/create",
     );
     await userEvent.click(
       page.getByRole("option", { name: /^\/create-skill-with-chat/ }),
     );
     await expect
-      .element(page.getByRole("textbox", { name: "Message Nova" }))
+      .element(page.getByRole("textbox", { name: "Message Astro" }))
       .toHaveValue("/create-skill-with-chat ");
     await userEvent.fill(
-      page.getByRole("textbox", { name: "Message Nova" }),
+      page.getByRole("textbox", { name: "Message Astro" }),
       "/create-skill-with-chat Summarize weekly reports",
     );
     await userEvent.click(
@@ -839,10 +906,10 @@ describe("studio transcript click-through", () => {
       </QueryClientProvider>,
     );
     await expect
-      .element(page.getByRole("textbox", { name: "Message Nova" }))
+      .element(page.getByRole("textbox", { name: "Message Astro" }))
       .toHaveValue("/create-skill-with-chat ");
     await expect
-      .element(page.getByRole("heading", { name: "Create a skill with Nova" }))
+      .element(page.getByRole("heading", { name: "Create a skill with Astro" }))
       .toBeVisible();
   });
 
@@ -864,38 +931,37 @@ describe("studio transcript click-through", () => {
       .not.toBeInTheDocument();
   });
 
-  it("keeps welcome suggestions above a stationary composer across the first send", async () => {
+  it("puts the composer under the greeting, then pins it to the bottom after the first send", async () => {
     await renderStudio();
     const greetingLocator = page.getByRole("heading", {
       name: /Good (morning|afternoon|evening), Dwicky/,
     });
     await expect.element(greetingLocator).toBeVisible();
     const greeting = greetingLocator.element();
-    const composer = page.getByTestId("studio-composer").element();
-    const textarea = page.getByRole("textbox", { name: "Message Nova" }).element();
+    const welcomeComposer = page.getByTestId("studio-composer").element();
     const suggestion = page.getByRole("button", { name: "Top SKUs last quarter" }).element();
 
+    // Frame L1: greeting, then the composer, then the suggested questions.
     expect(greeting.getBoundingClientRect().bottom).toBeLessThan(
-      composer.getBoundingClientRect().top,
+      welcomeComposer.getBoundingClientRect().top,
     );
-    expect(suggestion.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-      composer.getBoundingClientRect().top,
+    expect(suggestion.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      welcomeComposer.getBoundingClientRect().bottom,
     );
-    const welcomeTop = composer.getBoundingClientRect().top;
+    expect(welcomeComposer.getBoundingClientRect().top).toBeLessThan(window.innerHeight / 2);
 
     await userEvent.fill(
-      page.getByRole("textbox", { name: "Message Nova" }),
+      page.getByRole("textbox", { name: "Message Astro" }),
       "Top SKUs",
     );
     await page.getByRole("button", { name: "Send" }).click();
     await expect.element(page.getByText("Revenue per SKU")).toBeVisible();
-    await Promise.all(composer.getAnimations().map((animation) => animation.finished));
 
-    expect(page.getByRole("textbox", { name: "Message Nova" }).element()).toBe(
-      textarea,
-    );
-    expect(composer.getBoundingClientRect().top).toBeCloseTo(welcomeTop, 0);
+    const composer = page.getByTestId("studio-composer").element();
+    await Promise.all(composer.getAnimations().map((animation) => animation.finished));
+    expect(composer.getBoundingClientRect().top).toBeGreaterThan(window.innerHeight / 2);
     expect(composer.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
+    await expect.element(page.getByRole("textbox", { name: "Message Astro" })).toHaveValue("");
     await expect
       .element(page.getByRole("button", { name: "Top SKUs last quarter" }))
       .not.toBeInTheDocument();
@@ -913,16 +979,16 @@ describe("studio transcript click-through", () => {
       return respond(input, init);
     });
 
-    const textbox = page.getByRole("textbox", { name: "Message Nova" });
+    const textbox = page.getByRole("textbox", { name: "Message Astro" });
     await expect.element(textbox).toBeVisible();
     await userEvent.fill(textbox, "Top SKUs");
     await page.getByRole("button", { name: "Send" }).click();
 
     await expect.element(textbox).toHaveValue("");
-    // A live run opens onto its steps, so the placeholder row is visible
-    // before the conversation exists.
-    await expect.element(page.getByTestId("process-rail-toggle")).toHaveAttribute("data-state", "open");
-    await expect.element(page.getByText("Starting the agent…")).toBeVisible();
+    // L4: a live run shows its Thinking block at once, before the
+    // conversation exists.
+    await expect.element(page.getByTestId("run-thought")).toHaveTextContent(/Thinking/);
+    await expect.element(page.getByTestId("agent-run-meta")).toHaveTextContent(/Working/);
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/messages"))).toBe(false);
 
     releaseCreate();
@@ -941,7 +1007,7 @@ describe("studio transcript click-through", () => {
       return respond(input, init);
     });
 
-    const textbox = page.getByRole("textbox", { name: "Message Nova" });
+    const textbox = page.getByRole("textbox", { name: "Message Astro" });
     await expect.element(textbox).toBeVisible();
     await userEvent.fill(textbox, "Top SKUs");
     await page.getByRole("button", { name: "Send" }).click();
@@ -956,20 +1022,22 @@ describe("studio transcript click-through", () => {
     const questions = Array.from({ length: 8 }, (_, index) => `Question ${index + 1} about sales performance`);
     await renderStudio("read_only", false, null, questions);
 
-    await expect.element(page.getByRole("textbox", { name: "Message Nova" })).toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: "Message Astro" })).toBeVisible();
     const composer = page.getByTestId("studio-composer").element();
     const composerRect = composer.getBoundingClientRect();
-    expect(composerRect.top).toBeGreaterThan(window.innerHeight / 2);
+    expect(composerRect.top).toBeGreaterThan(0);
     expect(composerRect.bottom).toBeLessThanOrEqual(window.innerHeight);
+    // Four questions show as cards; the rest are one click away.
+    await expect.element(page.getByRole("button", { name: questions[3] })).toBeVisible();
     await expect.element(page.getByRole("button", { name: questions[4] })).not.toBeInTheDocument();
 
-    await page.getByRole("button", { name: "View all (8)" }).click();
+    await page.getByRole("button", { name: "See all (8)" }).click();
     await expect.element(page.getByRole("button", { name: questions[7] })).toBeVisible();
     await page.getByRole("button", { name: questions[7] }).click();
     await expect.element(page.getByText(questions[7])).toBeVisible();
   });
 
-  it("uses a white composer and a bordered text-only agent badge", async () => {
+  it("uses a white composer and a bordered agent pill", async () => {
     await renderStudio();
     await expect
       .element(page.getByPlaceholder("Ask a question about your data"))
@@ -978,7 +1046,9 @@ describe("studio transcript click-through", () => {
     const textarea = document.querySelector<HTMLTextAreaElement>(
       'textarea[placeholder="Ask a question about your data"]',
     );
-    expect(textarea?.parentElement?.classList.contains("bg-card")).toBe(true);
+    const box = textarea?.closest<HTMLElement>(".rounded-3xl");
+    expect(box?.classList.contains("bg-surface")).toBe(true);
+    expect(box?.classList.contains("border-input")).toBe(true);
 
     const agentButton = [...document.querySelectorAll("button")].find(
       (button) => button.textContent?.includes("Revenue Analyst"),
@@ -1003,11 +1073,16 @@ describe("studio transcript click-through", () => {
     const rail = page.getByTestId("process-rail-toggle");
     await expect.element(rail).toBeVisible();
     await expect.element(rail).toHaveAttribute("data-state", "closed");
-    await rail.click();
-    await expect.element(rail).toHaveAttribute("data-state", "open");
+    // L5: the settled run folds its calls into one line that names them, and
+    // its reasoning (here, the skill it loaded) into "Thought".
+    await expect.element(rail).toHaveTextContent(/Ran 1 query/);
+    await page.getByTestId("run-thought").getByRole("button").click();
     await expect
       .element(page.getByText("Loaded skill: revenue-playbook"))
       .toBeVisible();
+    await rail.click();
+    await expect.element(rail).toHaveAttribute("data-state", "open");
+    const steps = page.getByRole("list", { name: "Run steps" });
 
     // The statement is behind the step, not behind a second control: opening
     // the step is the reader saying "show me what this did". The disclosure
@@ -1016,23 +1091,20 @@ describe("studio transcript click-through", () => {
     await expect
       .element(page.getByText(/SUM\(total_netto\)/))
       .not.toBeInTheDocument();
-    // The summary names the query too; the step itself is the last match.
-    await page.getByRole("button", { name: /Ran a SQL query/ }).last().click();
+    await steps.getByRole("button", { name: /Query data/ }).click();
     await expect.element(page.getByText(/SUM\(total_netto\)/)).toBeVisible();
 
     // The turn has settled: the tool row and its statement are present, and no
     // step is still spinning. A leftover spinner was the visible symptom of a
     // phase the loop never closed.
-    await expect
-      .element(page.getByText("Ran a SQL query", { exact: false }))
-      .toBeVisible();
+    await expect.element(steps.getByText("Query data")).toBeVisible();
     expect(document.querySelectorAll(".animate-spin")).toHaveLength(0);
 
     // Collapsing the rail hides the work without removing the answer.
     await rail.click();
     await expect.element(rail).toHaveAttribute("data-state", "closed");
     await expect
-      .element(page.getByText("Loaded skill: revenue-playbook"))
+      .element(page.getByRole("list", { name: "Run steps" }))
       .not.toBeInTheDocument();
     await expect.element(page.getByText("Revenue per SKU")).toBeVisible();
 
@@ -1091,7 +1163,8 @@ describe("studio transcript click-through", () => {
 
     // The tool step's detail is what the tool returned, and it is only shown
     // once the step is opened.
-    const toolStep = page.getByRole("button", { name: /Ran a SQL query/ });
+    const steps = page.getByRole("list", { name: "Run steps" });
+    const toolStep = steps.getByRole("button", { name: /Query data/ });
     await expect.element(toolStep).toBeVisible();
     await expect
       .element(page.getByText("1 row returned"))
@@ -1099,13 +1172,11 @@ describe("studio transcript click-through", () => {
     await toolStep.click();
     await expect.element(page.getByText("1 row returned")).toBeVisible();
 
-    // A short factual step has no duplicate disclosure. Only tool evidence or
-    // genuinely additional narration is expandable.
-    const planStep = page.getByRole("button", {
-      name: /Understanding the request and choosing a skill/,
-    });
-    await expect.element(planStep).toBeVisible();
-    await expect.element(planStep).toBeDisabled();
+    // A short factual step has no duplicate disclosure: the plan is a line
+    // of the reasoning, not a control of its own.
+    await expect
+      .element(page.getByRole("button", { name: /Understanding the request and choosing a skill/ }))
+      .not.toBeInTheDocument();
   });
 
   it("offers a reconsider pass that streams as a labelled continuation", async () => {
@@ -1193,17 +1264,14 @@ describe("studio transcript click-through", () => {
     // The live rail folds once the turn settles; open it from there.
     await expect.element(page.getByTestId("process-rail-toggle")).toHaveAttribute("data-state", "closed");
     await page.getByTestId("process-rail-toggle").click();
-    await expect
-      .element(
-        page.getByText("Loaded skill: revenue-playbook", { exact: false }),
-      )
-      .not.toBeInTheDocument();
+    const steps = page.getByRole("list", { name: "Run steps" });
+    await steps.getByRole("button", { name: /Query data/ }).click();
+    await expect.element(page.getByText(/SUM\(total_netto\)/)).toBeVisible();
+    // The recorded reasoning comes back folded; opening it shows its rows.
+    await page.getByTestId("run-thought").getByRole("button").click();
     await expect
       .element(page.getByText("Loading skill: revenue"))
       .toBeVisible();
-    // The summary names the query too; the step itself is the last match.
-    await page.getByRole("button", { name: /Ran a SQL query/ }).last().click();
-    await expect.element(page.getByText(/SUM\(total_netto\)/)).toBeVisible();
 
     await expect.element(page.getByText("Omzet per SKU").first()).toBeVisible();
     await expect
@@ -1224,13 +1292,25 @@ describe("studio transcript click-through", () => {
     const call = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith("/feedback"));
     expect(String(call?.[0])).toContain("/threads/t-past/messages/m-assistant/feedback");
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ feedback: "dislike" });
+    // SPEC "User turn": primary text on a muted bubble, in both themes.
     const question = page.getByText("Omzet per SKU 3 bulan ke belakang").element();
-    expect(getComputedStyle(question).color).toBe("rgb(255, 255, 255)");
-    document.documentElement.classList.add("dark");
-    try {
-      expect(getComputedStyle(question).color).toBe("rgb(255, 255, 255)");
-    } finally {
-      document.documentElement.classList.remove("dark");
+    const bubble = question.parentElement!;
+    const token = (className: string, property: "color" | "backgroundColor") => {
+      const probe = document.createElement("span");
+      probe.className = className;
+      document.body.append(probe);
+      const value = getComputedStyle(probe)[property];
+      probe.remove();
+      return value;
+    };
+    for (const dark of [false, true]) {
+      document.documentElement.classList.toggle("dark", dark);
+      try {
+        expect(getComputedStyle(question).color).toBe(token("text-foreground", "color"));
+        expect(getComputedStyle(bubble).backgroundColor).toBe(token("bg-muted", "backgroundColor"));
+      } finally {
+        document.documentElement.classList.remove("dark");
+      }
     }
   });
 

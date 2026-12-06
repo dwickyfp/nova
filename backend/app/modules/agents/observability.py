@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -58,19 +58,28 @@ async def usage_summary(
     }
 
 
+# Security administrators read other people's conversations (decision B, 0090).
+AUDITOR_ROLES = frozenset({"ACCOUNTADMIN", "SECURITYADMIN", "security_admin"})
+
+
 async def list_sessions(
     *,
     owner_name: str,
-    agent_id: str | None = None,
+    agent_id: str,
     limit: int = 100,
 ) -> list[dict[str, Any]]:
+    """Conversations with the agent: the caller's own, or everyone's for an auditor."""
     async with _store(owner_name) as store:
-        rows = await store.observed_sessions(agent_id, limit=limit)
+        rows = await store.agent_conversations(agent_id, limit=limit)
     return [
         {
             **row,
             "message_count": int(row["message_count"]),
+            "turns": int(row["turns"]),
+            "tool_calls": int(row["tool_calls"]),
             "total_tokens": int(row["total_tokens"]),
+            "attachments": int(row["attachments"]),
+            "duration_ms": None if row["duration_ms"] is None else int(row["duration_ms"]),
         }
         for row in rows
     ]
@@ -81,42 +90,72 @@ async def thread_trace(
     owner_name: str,
     agent_id: str,
     thread_id: str,
+    audit: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any] | None:
+    """One conversation with its turns.
+
+    Another person's conversation is returned only after ``audit`` has recorded
+    the open; if the audit fails, nothing is returned.
+    """
     async with _store(owner_name) as store:
-        thread = await store.get_thread(thread_id)
-        if thread is None or thread["agent_id"] != agent_id:
+        rows = await store.agent_conversation(thread_id)
+    if not rows or rows[0]["agent_id"] != agent_id:
+        return None
+    thread = rows[0]
+    if thread["user_name"] != owner_name:
+        if audit is None:
             return None
-        messages = await store.list_messages(thread_id)
+        await audit(thread)
     turns = []
-    for row in messages:
+    for row in rows:
+        if row["message_id"] is None:
+            continue
         steps = row["steps"]
         if isinstance(steps, str):
             steps = json.loads(steps)
+        attachments = row.get("attachments")
+        if isinstance(attachments, str):
+            attachments = json.loads(attachments)
         turns.append(
             {
-                key: row[key]
-                for key in (
-                    "message_id",
-                    "seq",
-                    "role",
-                    "model_name",
-                    "prompt_tokens",
-                    "completion_tokens",
-                    "total_tokens",
-                    "created_at",
-                    "instructions",
-                )
+                "message_id": row["message_id"],
+                "seq": row["seq"],
+                "role": row["role"],
+                "model_name": row["model_name"],
+                "prompt_tokens": row["prompt_tokens"],
+                "completion_tokens": row["completion_tokens"],
+                "total_tokens": row["total_tokens"],
+                "created_at": row["message_created_at"],
+                "instructions": row["instructions"],
+                "active_role": row["active_role"],
+                "content": row["content"] or "",
+                "steps": steps or [],
+                # Only validated attachment metadata may leave the trace boundary.
+                "attachments": [
+                    {
+                        "name": item["name"],
+                        "size_bytes": item["size_bytes"],
+                        "media_type": item.get("media_type", "text/plain"),
+                        **{
+                            key: item[key]
+                            for key, minimum in (
+                                ("table_rows", 0),
+                                ("width_pixels", 1),
+                                ("height_pixels", 1),
+                            )
+                            if type(item.get(key)) is int and item[key] >= minimum
+                        },
+                    }
+                    for item in attachments or []
+                    if isinstance(item, dict) and "name" in item and "size_bytes" in item
+                ],
             }
-            | {"content": row["content"] or "", "steps": steps or []}
         )
     return {
         key: thread[key]
-        for key in (
-            "thread_id",
-            "title",
-            "user_name",
-            "agent_id",
-            "created_at",
-            "updated_at",
-        )
-    } | {"total_tokens": sum(turn["total_tokens"] or 0 for turn in turns), "turns": turns}
+        for key in ("thread_id", "title", "user_name", "agent_id", "created_at", "updated_at")
+    } | {
+        "total_tokens": sum(turn["total_tokens"] or 0 for turn in turns),
+        "turns": turns,
+        "read_only": thread["user_name"] != owner_name,
+    }

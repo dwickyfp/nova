@@ -11,61 +11,79 @@ tabs:
 | Tab | What it shows |
 | --- | --- |
 | **Running now** | Statements the engine is running at this moment. |
-| **History** | Statements that already ran through Nova, newest first. |
+| **History** | Statements that already ran through LakeSpace, newest first. |
 | **Cost** | Query counts, errors, slow queries, and duration over time. |
-| **Autopilot** | Workload changes Nova has noticed, and suggested improvements. |
+| **Autopilot** | Workload changes LakeSpace has noticed, and suggested improvements. |
 
 ## Before you start
 
-Use an administrator role, such as `ACCOUNTADMIN`.
+Select `OPS_ADMIN` to inspect activity across users and stop a running query. Audit records the person who requested the stop and their active role.
 
 ## Open the page
 
-In the left menu, under **Operations** > **Monitoring**, click **Queries**.
+In the sidebar, under **Monitor**, click **Queries**.
 
 ## Running now
 
-The table lists each connection's **User**, **Database**, **Command**,
-**Query**, **State**, and **Time** (seconds). It refreshes every 5 seconds.
+A strip at the top counts queries **Running**, those **Slower than 30 s**, and
+open **Connections**. The table lists each connection's **User**, **Database**,
+**Query**, **State** (**Running**, **Slow**, or the engine's command), and
+**Time**. It refreshes every 5 seconds.
 
-- Filter with **Search query, host, state...** and the **User** and
-  **Database** filters.
-- Click a row to see the **Full Query**, **Connection ID**, **Host**,
-  **Query ID**, and **Current State**.
+- Filter with **Search SQL** and the **User** and **Database** filters (choose
+  one or more, then **Apply**).
+- Click a row to open its details: **User**, **Database**, **State**,
+  **Command**, **Host**, **Connection**, and the full **SQL**. **Copy SQL**
+  copies the statement, and **Stop query** stops it.
 
 ### Stop a query
 
-1. In the query's row, click **Kill**.
-2. Read the **Kill Query** confirmation, which shows the connection, user, and
-   query.
-3. Confirm with **Kill**.
+1. In the query's row, click **Stop** (or **Stop query** in its details).
+2. Read the confirmation. It names the user, the database, how long the query
+   has run, and the start of its SQL. For a query that only reads data, it
+   says nothing needs to be undone. Stopping is recorded in Audit as you, with
+   your active role.
+3. Confirm with **Stop query**.
 
-Nova shows *Query killed successfully*. This cannot be undone; the person who
-ran the query gets an error.
+LakeSpace shows *Query stopped*. This cannot be undone; the person who ran the
+query gets an error.
 
-> **Note:** The list also shows the connections Nova itself uses for its own
-> bookkeeping. Kill only queries you recognize.
+> **Note:** The list also shows the connections LakeSpace itself uses for its own
+> bookkeeping. Stop only queries you recognize.
 
 ## History
 
-The table lists each statement's **Time**, **User**, **Database**, **SQL**,
-**Status**, **Duration**, and **Rows**.
+The table lists each statement's **Started**, **User**, **Database**,
+**Query**, **Status** (**Finished** or **Failed**), **Duration**, and **Rows**.
 
-- Filter with **Search SQL...**, **Status** (**SUCCESS** or **ERROR**),
-  **User**, and **Database**. **Clear filters** removes them.
-- Scroll down to load older statements.
-- Click a row for the **Full SQL Query**, the **Error Message**, the **Query
-  ID**, **Schema**, **Session**, and **File ID** (the worksheet it came from).
+- Filter with **Search SQL or query ID**, **Status**, **User**, and
+  **Database**. **Status** takes **Finished**, **Failed** or both.
+- **Export** downloads the filtered history as a CSV file, newest first, up to
+  500 statements.
+- **View all** under a table's **Top queries** in Database Explorer opens this
+  tab with a **Table** filter: only statements that name that table. Remove the
+  filter to see every statement.
+- Move between pages at the bottom of the table.
+- Click a row to open its details: the error for a failed query, **User**,
+  **Database**, **Schema**, **Started**, **Rows**, **Session**, **File** (the
+  worksheet it came from), and the full **SQL**.
+- The **...** menu on a row offers **View details**, **Copy SQL**, and **Copy
+  query ID**.
 
-**Ask Neva** opens the assistant, for example to explain why a query failed.
+**Ask Astro**, at the top of the page, opens the assistant on the open tab,
+for example to explain why a query failed.
 
 ## Cost
 
-The top of the tab shows **Total Queries**, **Success Rate**, **Error Count**,
-**Slow Queries**, and **Active Connections**. The chart **Query Volume &
-Duration Over Time** groups queries **By Hour** or **By Day**. Below it, a table
-lists queries with **User**, **Database**, **SQL**, **Status**, **Duration**,
-and rows affected; click a row for the full SQL.
+The top of the tab shows **Queries**, **Success rate**, **Failed**, **Slow
+queries**, and **Connections**. The chart **Queries by hour** (or **Queries by
+day**, using the **Hour** and **Day** switch) counts queries over time, and
+**Slowest periods** ranks the periods with the longest average duration.
+
+Below them, **Query costs** lists queries with **Query**, **User**,
+**Database**, **Duration**, **Rows**, **Started**, and **Status**. Filter by
+**User** or **Database**, sort by **Duration**, **Rows**, or **Started**, and
+click a row for its details and full SQL.
 
 ## Autopilot
 

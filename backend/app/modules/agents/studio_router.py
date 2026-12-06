@@ -30,14 +30,24 @@ import json
 import logging
 import re
 from datetime import datetime
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.common.audit import write_audit_log
 from app.common.crypto import EncryptionError, encrypt
 from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
-from app.modules.agents import mcp_client, observability, tool_catalog
+from app.core.metadata_db import MetadataPermissionDenied
+from app.core.metadata_scope import metadata_transaction
+from app.modules.agents import (
+    capability_center,
+    mcp_client,
+    mcp_oauth,
+    observability,
+    tool_catalog,
+)
 from app.modules.agents.access import access_fingerprint, has_verified_access
 from app.modules.agents.artifact_repository import artifact_repository
 from app.modules.agents.personal_skills import (
@@ -58,10 +68,17 @@ from app.modules.agents.schemas import (
     CustomToolUpdateRequest,
     CustomToolView,
     McpDiscoverResponse,
+    McpOAuthCallbackRequest,
+    McpOAuthCallbackResponse,
+    McpOAuthConnection,
+    McpOAuthProbeRequest,
+    McpOAuthProbeResponse,
+    McpOAuthStartResponse,
     McpServerCreateRequest,
     McpServerListResponse,
     McpServerUpdateRequest,
     McpServerView,
+    McpSignInRequest,
     SkillListResponse,
     SkillView,
     ToolCreateRequest,
@@ -107,7 +124,16 @@ async def update_studio_settings(
     body: StudioPreferencesUpdate,
     user: dict = Depends(get_current_user),
 ):
-    return await studio_service.update_preferences(user, body.model_dump(exclude_unset=True))
+    try:
+        return await studio_service.update_preferences(
+            user, body.model_dump(exclude_unset=True)
+        )
+    except MetadataPermissionDenied as exc:
+        # The Capabilities switches are new preference keys; until the metadata
+        # update that admits them is applied, saving one is refused by RLS.
+        raise HTTPException(
+            503, "This setting cannot be saved yet. Ask your administrator to update Nova."
+        ) from exc
 
 
 async def _verified_agents(agents: list[dict], *, role: str, user: dict) -> list[dict]:
@@ -195,21 +221,26 @@ async def ensure_skill_author(user: dict = Depends(get_current_user)):
 
 @router.post("/studio/skills", response_model=SkillView, status_code=201)
 async def upload_personal_skill(body: SkillDocumentRequest, user: dict = Depends(get_current_user)):
+    from app.modules.agents.personal_skills import check_files
+
     try:
         fields = parse_skill_document(body.document)
+        files = check_files(body.document, body.files)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    return SkillView(**await save_skill(fields, user=user))
+    return SkillView(**await save_skill(fields, user=user, files=files))
 
 
 @router.post("/studio/skills/verify")
 async def verify_personal_skill(
     body: SkillDocumentRequest, user: dict = Depends(get_current_user)
-) -> dict[str, str]:
+) -> dict[str, object]:
+    from app.modules.agents.personal_skills import check_files
     from app.modules.assistant.skill_registry import skill_library
 
     try:
         fields = parse_skill_document(body.document)
+        check_files(body.document, body.files)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     if skill_library.get(fields["name"]):
@@ -217,18 +248,113 @@ async def verify_personal_skill(
     existing = await agent_repository.list_skills(owner_name=user["username"])
     if any(row["name"] == fields["name"] for row in existing):
         raise HTTPException(409, "You already have a skill with this name.")
-    return {"name": fields["name"], "description": fields["description"]}
+    from app.modules.agents.personal_skills import verify_checks
+
+    role = session_security(user).active_role
+    return {
+        "name": fields["name"],
+        "description": fields["description"],
+        "checks": await verify_checks(fields, user, role),
+    }
 
 
 @router.put("/studio/skills/{skill_id}", response_model=SkillView)
 async def update_personal_skill(
     skill_id: str, body: SkillDocumentRequest, user: dict = Depends(get_current_user)
 ):
+    from app.modules.agents.personal_skills import check_files
+
     try:
         fields = parse_skill_document(body.document)
+        files = check_files(body.document, body.files)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    return SkillView(**await save_skill(fields, user=user, skill_id=skill_id))
+    return SkillView(**await save_skill(fields, user=user, skill_id=skill_id, files=files))
+
+
+# ── Studio Capabilities (C1–C4): skills, connectors, memory ───────────────
+
+
+@router.get("/studio/capabilities/skills", response_model=capability_center.SkillCatalog)
+async def capability_skills(user: dict = Depends(get_current_user)):
+    """The caller's skills and the built-in skills, with their switch and 30-day use."""
+    return await capability_center.skill_catalog(user, session_security(user).active_role)
+
+
+@router.get(
+    "/studio/capabilities/connectors", response_model=capability_center.ConnectorCatalog
+)
+async def capability_connectors(user: dict = Depends(get_current_user)):
+    """Administrator-registered connectors, their tools and the caller's switches."""
+    return await capability_center.connector_catalog(user)
+
+
+@router.get("/studio/memories", response_model=capability_center.MemoryPage)
+async def list_studio_memories(
+    offset: int = 0, limit: int = 50, user: dict = Depends(get_current_user)
+):
+    """Every memory the caller keeps under the active role, across agents."""
+    return await capability_center.memory_page(
+        user, session_security(user).active_role, offset=offset, limit=limit
+    )
+
+
+@router.get("/studio/memories/summary", response_model=capability_center.MemorySummary)
+async def studio_memory_summary(user: dict = Depends(get_current_user)):
+    """How many things Astro remembers, and whether chats use memory."""
+    return await capability_center.memory_summary(user, session_security(user).active_role)
+
+
+@router.post("/studio/memories", status_code=201)
+async def add_studio_memory(
+    body: capability_center.MemoryCreate, user: dict = Depends(get_current_user)
+) -> dict[str, str]:
+    memory_id = await capability_center.add_memory(
+        user, session_security(user).active_role, body
+    )
+    await _audit_memory(user, "CREATE", memory_id)
+    return {"memory_id": memory_id}
+
+
+@router.patch("/studio/memories/{memory_id}", status_code=204)
+async def edit_studio_memory(
+    memory_id: str,
+    body: capability_center.MemoryUpdate,
+    user: dict = Depends(get_current_user),
+) -> None:
+    await capability_center.edit_memory(user, session_security(user).active_role, memory_id, body)
+    await _audit_memory(user, "UPDATE", memory_id)
+
+
+@router.delete("/studio/memories/{memory_id}", status_code=204)
+async def delete_studio_memory(memory_id: str, user: dict = Depends(get_current_user)) -> None:
+    if not await capability_center.delete_memory(
+        user, session_security(user).active_role, memory_id
+    ):
+        raise HTTPException(404, "Memory not found")
+    await _audit_memory(user, "DELETE", memory_id)
+
+
+@router.delete("/studio/memories")
+async def clear_studio_memories(user: dict = Depends(get_current_user)) -> dict[str, int]:
+    """Clear all memory: every memory under the active role, in every chat and agent."""
+    role = session_security(user).active_role
+    removed = await capability_center.clear_memory(user, role)
+    await _audit_memory(user, "DELETE_ALL", role)
+    return {"removed": removed}
+
+
+async def _audit_memory(user: dict, action: str, object_name: str) -> None:
+    await write_audit_log(
+        event_type="AGENT_MEMORY",
+        user_name=user["username"],
+        action=action,
+        object_type="AGENT_MEMORY",
+        object_name=object_name,
+        status="SUCCESS",
+        session_id=user.get("session_id"),
+        active_role=user.get("active_role"),
+    )
 
 
 def _current_role(user: dict) -> str | None:
@@ -274,6 +400,62 @@ async def list_tools(user: dict = Depends(get_current_user)):
     tools = await _visible_registry_tools(user["username"])
     views = [ToolView(**t) for t in tools]
     return ToolListResponse(tools=views, count=len(views))
+
+
+class ToolPolicyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    allowed: bool = True
+    ask_mode: Literal["every_time", "once_per_chat", "never"] = "every_time"
+    approver_roles: list[Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")]] = (
+        Field(default_factory=list, max_length=16))
+
+
+_TOOL_KEY = re.compile(r"^(builtin:[a-z_][a-z0-9_]{0,63}|mcp:[A-Za-z0-9_-]{1,64})$")
+
+
+@router.get("/tool-policies")
+async def list_tool_policies(user: dict = Depends(get_current_user)):
+    """Every tool's approval policy, each built-in tool's effect, and for a
+    security admin the calls, errors and selecting agents of the last 7 days."""
+    from app.modules.agents.tool_policy import WRITE_BUILTINS
+    from app.modules.catalog.access import is_security_admin
+
+    async with metadata_transaction(session_security(user), read_only=True):
+        policies = await agent_repository.tool_policies()
+        stats = await agent_repository.tool_usage_stats() if is_security_admin(user) else None
+    builtins = [
+        {"name": row["name"], "description": row["description"],
+         "effect": "write" if row["name"] in WRITE_BUILTINS else "read"}
+        for row in tool_catalog.builtin_rows()
+    ]
+    return {"policies": policies, "builtins": builtins, "stats": stats}
+
+
+@router.put("/tool-policies/{tool_key}")
+async def set_tool_policy(tool_key: str, body: ToolPolicyRequest,
+                          user: dict = Depends(get_current_user)):
+    """Set one tool's policy: security admins only, audited."""
+    if not _TOOL_KEY.fullmatch(tool_key):
+        raise HTTPException(422, "Unknown tool")
+    try:
+        async with metadata_transaction(session_security(user)):
+            saved = await agent_repository.set_tool_policy(
+                tool_key, allowed=body.allowed, ask_mode=body.ask_mode,
+                approver_roles=list(dict.fromkeys(body.approver_roles)))
+    except MetadataPermissionDenied:
+        await write_audit_log(event_type="TOOL_POLICY", user_name=user["username"],
+                              action="set", object_type="TOOL", object_name=tool_key,
+                              status="DENIED", decision="denied",
+                              active_role=user.get("active_role"))
+        raise HTTPException(403, "Only a security admin sets tool policies") from None
+    await write_audit_log(
+        event_type="TOOL_POLICY", user_name=user["username"],
+        action="allow" if body.allowed else "disallow",
+        object_type="TOOL", object_name=tool_key, status="SUCCESS",
+        active_role=user.get("active_role"),
+        decision=f"{body.ask_mode}; approvers: {', '.join(body.approver_roles) or 'any'}"[:256],
+    )
+    return saved
 
 
 async def _visible_registry_tools(owner: str) -> list[dict]:
@@ -437,15 +619,36 @@ def _encrypted_auth_headers(headers: dict[str, str]) -> dict[str, object]:
     return {"auth_headers": ciphertext, "auth_header_names": sorted(clean, key=str.lower)}
 
 
+async def _signed_in_servers() -> set[str]:
+    try:
+        return {row["server_id"] for row in await agent_repository.mcp_oauth_connections()}
+    except Exception:  # noqa: BLE001 - status only; a call still checks the sign-in
+        logger.warning("Could not read MCP sign-ins")
+        return set()
+
+
+def _server_view(server: dict, user: dict, signed_in: set[str] | None = None) -> McpServerView:
+    """The view of a server: administrators see its setup, everyone their own sign-in."""
+    admin = user.get("active_role") == "ACCOUNTADMIN"
+    shown = dict(server)
+    if not admin:
+        shown.update(endpoint=None, command=None, args=[], auth_header_names=[])
+    shown["oauth"] = mcp_oauth.public_config(server) if admin else None
+    shown["signed_in"] = (
+        server["server_id"] in signed_in
+        if server.get("auth_mode") == "oauth" and signed_in is not None else None
+    )
+    return McpServerView(**shown)
+
+
 @router.get("/mcp-servers", response_model=McpServerListResponse)
 async def list_mcp_servers(user: dict = Depends(get_current_user)):
     servers = await agent_repository.list_mcp_servers(owner_name=INTERNAL_CONNECTOR_OWNER)
-    if user.get("active_role") != "ACCOUNTADMIN":
-        servers = [
-            {**s, "endpoint": None, "command": None, "args": [], "auth_header_names": []}
-            for s in servers
-        ]
-    views = [McpServerView(**s) for s in servers]
+    signed_in = (
+        await _signed_in_servers() if any(s.get("auth_mode") == "oauth" for s in servers)
+        else set()
+    )
+    views = [_server_view(s, user, signed_in) for s in servers]
     return McpServerListResponse(servers=views, count=len(views))
 
 
@@ -463,7 +666,7 @@ async def create_mcp_server(
         owner_name=INTERNAL_CONNECTOR_OWNER, fields=fields
     )
     await _audit_connector(user, "CREATE", created["server_id"])
-    return McpServerView(**created)
+    return _server_view(created, user)
 
 
 async def _require_server(server_id: str, owner: str) -> dict:
@@ -495,7 +698,7 @@ async def update_mcp_server(
     if updated is None:
         raise HTTPException(status_code=404, detail="MCP server not found")
     await _audit_connector(user, "UPDATE", server_id)
-    return McpServerView(**updated)
+    return _server_view(updated, user)
 
 
 @router.delete("/mcp-servers/{server_id}", status_code=204)
@@ -522,7 +725,13 @@ async def discover_mcp_server(
     server = await _require_server(server_id, owner)
 
     try:
-        discovered = await mcp_client.list_tools(server)
+        person_auth = None
+        if server.get("auth_mode") == "oauth":
+            try:
+                person_auth = await mcp_oauth.authorization(server, agent_repository)
+            except mcp_oauth.OAuthError as exc:
+                raise mcp_client.McpError(str(exc)) from None
+        discovered = await mcp_client.list_tools(server, person_auth=person_auth)
     except mcp_client.McpError as exc:
         await agent_repository.update_mcp_server(
             server_id, owner_name=owner, fields={"last_status": "error"}
@@ -563,6 +772,132 @@ async def discover_mcp_server(
     )
     await _audit_connector(user, "DISCOVER", server_id)
     return McpDiscoverResponse(ok=True, status="connected", tools_discovered=len(discovered))
+
+
+# ── MCP sign-in (0089) ─────────────────────────────────────────
+#
+# Administrators choose how each server is signed in to. With OAuth each person
+# signs in for themselves; tokens stay encrypted in the metadata store and are
+# never part of a response, a log line or an error.
+
+
+async def _audit_sign_in(user: dict, action: str, server_id: str, status: str = "SUCCESS",
+                         detail: str | None = None) -> None:
+    await write_audit_log(
+        event_type="MCP_SIGN_IN",
+        user_name=user["username"],
+        action=action,
+        object_type="MCP_CONNECTOR",
+        object_name=server_id,
+        status=status,
+        session_id=user.get("session_id"),
+        active_role=user.get("active_role"),
+        error_message=detail if status == "FAILED" else None,
+        decision=detail if status != "FAILED" else None,
+    )
+
+
+@router.post("/mcp-servers/oauth/probe", response_model=McpOAuthProbeResponse)
+async def probe_mcp_oauth(body: McpOAuthProbeRequest, user: dict = Depends(get_current_user)):
+    """Whether an endpoint offers OAuth sign-in, and whether LakeSpace can register itself."""
+    _require_connector_admin(user)
+    _check_registration("http", body.endpoint, None)
+    try:
+        found = await mcp_oauth.discover(body.endpoint)
+    except mcp_oauth.OAuthError as exc:
+        return McpOAuthProbeResponse(ok=False, error=str(exc))
+    return McpOAuthProbeResponse(
+        ok=True, issuer=found["issuer"],
+        dynamic_registration=bool(found.get("registration_endpoint")),
+        scopes_supported=found.get("scopes_supported") or [])
+
+
+@router.put("/mcp-servers/{server_id}/sign-in", response_model=McpServerView)
+async def set_mcp_sign_in(
+    server_id: str, body: McpSignInRequest, request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """Choose no sign-in, one shared token, or OAuth for each person."""
+    _require_connector_admin(user)
+    server = await _require_server(server_id, INTERNAL_CONNECTOR_OWNER)
+    fields: dict[str, object] = {"auth_mode": body.mode}
+    if body.mode == "token":
+        if body.auth_headers is not None:
+            fields.update(_encrypted_auth_headers(body.auth_headers))
+        fields.update(oauth_config=None, oauth_client_secret=None)
+    elif body.mode == "none":
+        fields.update(auth_headers=None, auth_header_names=[], oauth_config=None,
+                      oauth_client_secret=None)
+    else:
+        if (server.get("transport") or "http") != "http":
+            raise HTTPException(422, "OAuth sign-in needs an HTTP (Streamable) server.")
+        try:
+            redirect_uri = mcp_oauth.check_redirect_uri(
+                body.redirect_uri or "", request.headers.get("origin"))
+            fields.update(await mcp_oauth.configure(
+                server, redirect_uri=redirect_uri, client_id=body.client_id,
+                client_secret=body.client_secret, scopes=body.scopes,
+                authorization_endpoint=body.authorization_endpoint,
+                token_endpoint=body.token_endpoint))
+        except mcp_oauth.OAuthError as exc:
+            await _audit_sign_in(user, "CONFIGURE", server_id, "FAILED", str(exc))
+            raise HTTPException(422, str(exc)) from None
+        # One way in: a server on OAuth keeps no shared token.
+        fields.update(auth_headers=None, auth_header_names=[])
+    updated = await agent_repository.update_mcp_server(
+        server_id, owner_name=INTERNAL_CONNECTOR_OWNER, fields=fields)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="MCP server not found")
+    await _audit_sign_in(user, "CONFIGURE", server_id, detail=f"mode {body.mode}")
+    return _server_view(updated, user, await _signed_in_servers())
+
+
+@router.post("/mcp-servers/{server_id}/oauth/start", response_model=McpOAuthStartResponse)
+async def start_mcp_oauth(server_id: str, user: dict = Depends(get_current_user)):
+    """Begin the caller's own sign-in; the browser goes to the returned address."""
+    server = await _require_server(server_id, INTERNAL_CONNECTOR_OWNER)
+    if not server.get("is_active"):
+        raise HTTPException(409, "This server is turned off.")
+    try:
+        url = await mcp_oauth.start(server, agent_repository)
+    except mcp_oauth.OAuthError as exc:
+        raise HTTPException(422, str(exc)) from None
+    await _audit_sign_in(user, "START", server_id)
+    return McpOAuthStartResponse(authorization_url=url)
+
+
+@router.post("/mcp-servers/oauth/callback", response_model=McpOAuthCallbackResponse)
+async def finish_mcp_oauth(
+    body: McpOAuthCallbackRequest, user: dict = Depends(get_current_user)
+):
+    """Finish the caller's sign-in with the code the authorization server returned."""
+
+    async def server_of(server_id: str) -> dict | None:
+        return await agent_repository.get_mcp_server(server_id,
+                                                     owner_name=INTERNAL_CONNECTOR_OWNER)
+
+    try:
+        server = await mcp_oauth.complete(body.state, body.code, agent_repository,
+                                          servers=server_of, issuer=body.iss)
+    except mcp_oauth.OAuthError as exc:
+        await _audit_sign_in(user, "FINISH", "unknown", "FAILED", str(exc))
+        raise HTTPException(422, str(exc)) from None
+    await _audit_sign_in(user, "FINISH", server["server_id"])
+    return McpOAuthCallbackResponse(server_id=server["server_id"], name=server["name"])
+
+
+@router.get("/mcp-servers/oauth/connections", response_model=list[McpOAuthConnection])
+async def list_mcp_sign_ins(user: dict = Depends(get_current_user)):
+    """The servers the caller is signed in to (never a token)."""
+    return [McpOAuthConnection(**row) for row in await agent_repository.mcp_oauth_connections()]
+
+
+@router.delete("/mcp-servers/{server_id}/oauth", status_code=204)
+async def sign_out_of_mcp(server_id: str, user: dict = Depends(get_current_user)):
+    """Forget the caller's own sign-in to one server."""
+    removed = await agent_repository.mcp_oauth_disconnect(server_id)
+    await _audit_sign_in(user, "SIGN_OUT", server_id, detail=f"{removed} sign-in")
+    return None
 
 
 # ── Available roles (for the Access dropdown) ──────────────────
@@ -843,7 +1178,7 @@ async def agent_usage(agent_id: str, days: int = 7, user: dict = Depends(get_cur
 
 @router.get("/{agent_id}/observability/sessions", response_model=SessionListResponse)
 async def agent_sessions(agent_id: str, limit: int = 100, user: dict = Depends(get_current_user)):
-    await _require_agent(agent_id, user["username"])
+    await _require_observable_agent(agent_id, user)
     sessions = await observability.list_sessions(
         owner_name=user["username"], agent_id=agent_id, limit=min(max(limit, 1), 500)
     )
@@ -855,13 +1190,38 @@ async def agent_sessions(agent_id: str, limit: int = 100, user: dict = Depends(g
     response_model=ThreadTraceResponse,
 )
 async def agent_thread_trace(agent_id: str, thread_id: str, user: dict = Depends(get_current_user)):
-    await _require_agent(agent_id, user["username"])
+    await _require_observable_agent(agent_id, user)
+
+    async def audit(thread: dict) -> None:
+        # Recorded before any content leaves; a failed audit refuses the read.
+        await write_audit_log(
+            event_type="AGENT_CONVERSATION_VIEW",
+            user_name=user["username"],
+            action="READ",
+            object_type="AGENT_CONVERSATION",
+            object_name=f"{agent_id}/{thread['thread_id']}",
+            status="SUCCESS",
+            decision=f"owner={thread['user_name']}",
+            session_id=user.get("session_id"),
+            active_role=user.get("active_role"),
+        )
+
     trace = await observability.thread_trace(
-        owner_name=user["username"], agent_id=agent_id, thread_id=thread_id
+        owner_name=user["username"],
+        agent_id=agent_id,
+        thread_id=thread_id,
+        audit=audit if user.get("active_role") in observability.AUDITOR_ROLES else None,
     )
     if trace is None:
         raise HTTPException(status_code=404, detail="Thread not found")
     return ThreadTraceResponse(**trace)
+
+
+async def _require_observable_agent(agent_id: str, user: dict) -> None:
+    """The agent's owner, or a security administrator auditing any agent (0090)."""
+    if user.get("active_role") in observability.AUDITOR_ROLES:
+        return
+    await _require_agent(agent_id, user["username"])
 
 
 async def _require_agent(agent_id: str, owner: str) -> dict:

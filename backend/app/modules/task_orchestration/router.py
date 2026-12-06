@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import UTC, datetime
 from typing import Any, get_args
+from uuid import UUID
 
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -206,6 +208,83 @@ class _GraphAccess:
         return self._tasks_for(graph_id)
 
 
+@router.get("/ownership-transfers")
+async def list_ownership_transfers(user: dict = current_user):
+    from . import transfers
+
+    await verify_active_role(user)
+    return await transfers.list_pending(user)
+
+
+@router.post("/graphs/{graph_id}/ownership-transfers", status_code=201)
+async def start_ownership_transfer(
+    graph_id: str, body: schemas.StartOwnershipTransfer, user: dict = current_user
+):
+    from . import transfers
+
+    return await transfers.initiate(graph_id, body.target_role, user)
+
+
+@router.get("/ownership-transfers/{transfer_id}")
+async def review_ownership_transfer(transfer_id: UUID, user: dict = current_user):
+    from . import transfers
+
+    return await transfers.review(transfer_id, user)
+
+
+@router.post("/ownership-transfers/{transfer_id}/accept")
+async def accept_ownership_transfer(transfer_id: UUID, user: dict = current_user):
+    from . import transfers
+
+    return await transfers.decide(transfer_id, True, user)
+
+
+@router.post("/ownership-transfers/{transfer_id}/cancel")
+async def cancel_ownership_transfer(transfer_id: UUID, user: dict = current_user):
+    from . import transfers
+
+    return await transfers.decide(transfer_id, False, user)
+
+
+@router.get("/schedule-preview")
+def schedule_preview(cron: str, timezone: str, user: dict = current_user) -> list[datetime]:
+    """Preview the next three instants using the scheduler's DST policy."""
+    from .schedule import ScheduleError, next_fire
+
+    if len(cron) > 128 or len(timezone) > 64:
+        raise HTTPException(422, "Schedule or time zone is too long.")
+    dates = []
+    after = datetime.now(UTC)
+    try:
+        for _ in range(3):
+            instant = next_fire("cron", cron, timezone, after)
+            if instant is None:
+                break
+            dates.append(instant)
+            after = instant
+    except ScheduleError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return dates
+
+
+@router.post("/definitions", status_code=201)
+async def create_task_definition(req: schemas.CreateTaskDefinition, user: dict = current_user):
+    from app.common.sql_guard import split_sql_statements
+    from app.modules.query.router import QueryRequest, execute_query
+    from app.modules.task_orchestration.access import verify_active_role
+    from app.modules.task_orchestration.ddl import is_create_task
+
+    if req.role != user.get("active_role") or req.security_context_version != user.get(
+        "security_context_version"
+    ):
+        raise HTTPException(409, "Your active role changed. Review the task before creating it.")
+    statements = split_sql_statements(req.sql)
+    if len(statements) != 1 or not is_create_task(statements[0]):
+        raise HTTPException(422, "Create one task at a time.")
+    await verify_active_role(user)
+    return await execute_query(QueryRequest(sql=statements[0]), user)
+
+
 @router.get("/tasks", response_model=schemas.TaskListResponse)
 async def list_tasks(
     database: str | None = None,
@@ -268,12 +347,54 @@ def _task_graph_id(task: dict[str, Any]) -> str:
     return ".".join(parts)
 
 
+async def failed_graph_runs(user: dict[str, Any], start: datetime, end: datetime) -> int:
+    """Failed runs in ``[start, end)`` of the graphs ``user`` may see (Home figure).
+
+    Visibility is the graph rule of every endpoint here, so the count never
+    includes a graph the caller could not open.
+    """
+    access = _GraphAccess(_repository, user)
+    failed = 0
+    page = 100
+    for graph_id in await access.visible_graph_ids():
+        offset = 0
+        while True:
+            runs = await _repository.list_graph_runs_page(graph_id, limit=page, offset=offset)
+            older = False
+            for run in runs:
+                started = _as_instant(run.get("started_at"))
+                if started is None:
+                    continue
+                if started < start:
+                    older = True
+                    break
+                if started < end and str(run.get("state") or "").lower() == "failed":
+                    failed += 1
+            if older or len(runs) < page:
+                break
+            offset += page
+    return failed
+
+
+def _as_instant(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if isinstance(value, str) and value:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return None
+
+
 @router.get("/graphs", response_model=schemas.GraphListResponse)
 async def list_graphs(user: dict = current_user) -> schemas.GraphListResponse:
     """List the graphs the caller may see, with each graph's last run and tallies."""
     access = _GraphAccess(_repository, user)
     tallies = await _repository.count_graph_runs_by_graph()
     latest_runs = await _repository.latest_graph_runs()
+    now = datetime.now(UTC)
     summaries: list[schemas.GraphSummary] = []
     for graph_id in await access.visible_graph_ids():
         graph_tasks = await access.require(graph_id)
@@ -302,9 +423,82 @@ async def list_graphs(user: dict = current_user) -> schemas.GraphListResponse:
                 lifecycle_state=_narrow(
                     (root or {}).get("lifecycle_state"), ("STARTED", "SUSPENDED"), "STARTED"
                 ),
+                next_run_at=_next_run(root, last_run, now),
             )
         )
     return schemas.GraphListResponse(graphs=summaries, count=len(summaries))
+
+
+def _drop_order(
+    graph_tasks: list[dict[str, Any]], edges: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Tasks ordered children first, since DROP TASK refuses a parent with dependents."""
+    remaining = {str(task["name"]): task for task in graph_tasks}
+    links = [(str(edge["parent_task"]), str(edge["child_task"])) for edge in edges]
+    order: list[dict[str, Any]] = []
+    while remaining:
+        parents = {parent for parent, child in links if child in remaining and parent in remaining}
+        leaves = sorted(name for name in remaining if name not in parents)
+        if not leaves:  # A cycle cannot be stored; drop the rest by name.
+            leaves = sorted(remaining)
+        for name in leaves:
+            order.append(remaining.pop(name))
+    return order
+
+
+def _quoted_task(task: dict[str, Any]) -> str:
+    parts = [task.get("database_name"), task.get("schema_name"), task.get("name")]
+    return ".".join("`" + str(part).replace("`", "``") + "`" for part in parts if part)
+
+
+def _statement_failure(results: Any) -> str | None:
+    """The refusal of a governed statement, or ``None`` when it ran.
+
+    A statement that still needs confirmation did not run, so it counts as a
+    refusal rather than a drop.
+    """
+    if not results:
+        return "No result was returned"
+    for result in results:
+        if isinstance(result, dict):
+            read = result.get
+        else:
+            read = lambda key, r=result: getattr(r, key, None)  # noqa: E731
+        if read("error"):
+            return str(read("error"))
+        if read("needs_confirmation"):
+            return "The statement was not confirmed"
+    return None
+
+
+@router.post("/graphs/{graph_id}/drop", response_model=schemas.GraphDropResponse)
+async def drop_graph(graph_id: str, user: dict = current_user) -> schemas.GraphDropResponse:
+    """Drop every task of a graph, children first, as the caller's active role.
+
+    Each ``DROP TASK`` goes through the governed SQL path, so the engine and the
+    task ownership rule decide; this endpoint adds only the order. It stops at
+    the first refusal and reports the tasks it already dropped.
+    """
+    from app.modules.query.router import QueryRequest, execute_query
+
+    access = _GraphAccess(_repository, user)
+    graph_tasks = await access.require(graph_id)
+    await verify_active_role(user)
+    dropped: list[str] = []
+    for task in _drop_order(graph_tasks, access.edges_for(graph_id)):
+        # The person confirmed Delete task in the UI, which is the confirmation
+        # the query path asks for before a destructive statement.
+        results = await execute_query(
+            QueryRequest(sql=f"DROP TASK {_quoted_task(task)}", confirm_destructive=True), user,
+        )
+        failure = _statement_failure(results)
+        if failure:
+            detail = f"Could not drop {task['name']}: {failure}"
+            if dropped:
+                detail += f" Already dropped: {', '.join(dropped)}."
+            raise HTTPException(409, detail)
+        dropped.append(str(task["name"]))
+    return schemas.GraphDropResponse(graph_id=graph_id, dropped=dropped)
 
 
 @router.get("/graphs/{graph_id}", response_model=schemas.GraphDetailResponse)
@@ -662,17 +856,56 @@ _TASK_RUN_STATES = get_args(schemas.TaskRunState)
 _EDGE_KINDS = get_args(schemas.EdgeKind)
 
 
-def _run_counts(tally: dict[str, int] | None) -> schemas.RunCounts:
+def _run_counts(tally: dict[str, int | None] | None) -> schemas.RunCounts:
     """Fold a repository tally (or its absence) into the response model.
 
     A graph with no runs has no row in the tally map, so ``None`` is a valid
     input and means ``{0, 0, 0}`` rather than an error.
     """
+    tally = tally or {}
+    average = tally.get("avg_duration_ms")
     return schemas.RunCounts(
-        total=int((tally or {}).get("total") or 0),
-        success=int((tally or {}).get("success") or 0),
-        failed=int((tally or {}).get("failed") or 0),
+        total=int(tally.get("total") or 0),
+        success=int(tally.get("success") or 0),
+        failed=int(tally.get("failed") or 0),
+        avg_duration_ms=None if average is None else int(average),
+        **{key: int(tally.get(key) or 0) for key in _RUN_WINDOWS},
     )
+
+
+_RUN_WINDOWS = (
+    "runs_day", "runs_prev_day", "failed_day", "failed_prev_day",
+    "success_30d", "finished_30d", "success_prev_30d", "finished_prev_30d",
+)
+
+
+def _next_run(
+    root: dict[str, Any] | None, last_run: dict[str, Any] | None, now: datetime,
+) -> datetime | None:
+    """The next start of a started, scheduled graph; ``None`` when it has none.
+
+    A cron fires at its next match after now. An interval counts from the
+    graph's latest run; with no run yet it is due now.
+    """
+    if not root or (root.get("lifecycle_state") or "STARTED") != "STARTED":
+        return None
+    kind = str(root.get("schedule_kind") or "")
+    expr = root.get("schedule_expr")
+    if kind not in {"cron", "interval"} or not expr:
+        return None
+    from .schedule import ScheduleError, next_fire
+
+    after = now
+    if kind == "interval":
+        previous = _as_instant((last_run or {}).get("started_at"))
+        if previous is None:
+            return now
+        after = previous
+    try:
+        fire = next_fire(kind, str(expr), str(root.get("timezone") or "UTC"), after)
+    except ScheduleError:
+        return None
+    return max(fire, now) if fire is not None else None
 
 
 def _run_summary(run: dict[str, Any] | None) -> schemas.GraphRunSummary | None:
@@ -720,3 +953,188 @@ def _node_run_response(node: dict[str, Any]) -> schemas.NodeRunResponse:
         heartbeat_at=node.get("heartbeat_at"),
         finished_at=node.get("finished_at"),
     )
+
+
+def _sql_statements(task: dict[str, Any]) -> list[str]:
+    """The SQL statements a node runs: its script's statements, or its one body."""
+    handler = task.get("handler") or "sql"
+    if handler == "python":
+        return []
+    raw = task.get("handler_config")
+    try:
+        config = json.loads(raw) if isinstance(raw, str) else (raw or {})
+    except ValueError:
+        config = {}
+    if handler == "sql_script" and isinstance(config, dict):
+        return [str(item) for item in config.get("statements") or [] if item]
+    body = task.get("definition")
+    return [str(body)] if body else []
+
+
+def _table_uses(
+    tasks: list[dict[str, Any]],
+) -> tuple[list[schemas.TableUse], list[schemas.TableUse]]:
+    """Tables the graph's SQL reads and writes, from the statements' own lineage."""
+    from app.sql_frontend.analysis.lineage import statement_lineage
+
+    reads: dict[tuple[str, str], schemas.TableUse] = {}
+    writes: dict[tuple[str, str], schemas.TableUse] = {}
+    for task in tasks:
+        for sql in _sql_statements(task):
+            found = statement_lineage(sql, database=task.get("database_name"))
+            if found is None:
+                continue
+            uses = [(found.target, writes), *((source, reads) for source in found.sources)]
+            for ref, into in uses:
+                name = f"{ref.database}.{ref.name}"
+                into.setdefault(
+                    (ref.catalog, name), schemas.TableUse(name=name, catalog=ref.catalog)
+                )
+    return list(reads.values()), list(writes.values())
+
+
+@router.get("/graphs/{graph_id}/insights", response_model=schemas.GraphInsightsResponse)
+async def graph_insights(graph_id: str, user: dict = current_user) -> schemas.GraphInsightsResponse:
+    """The next scheduled run and the tables the graph reads and writes (Explorer 04o).
+
+    Names only: never the SQL text, which can name a stage whose credentials
+    Nova injects at execution time.
+    """
+    from .schedule import ScheduleError, next_fire
+
+    access = _GraphAccess(_repository, user)
+    tasks = await access.require(graph_id)
+    root = _root_task(access.edges_for(graph_id), tasks)
+    next_run_at = None
+    if root and root.get("lifecycle_state", "STARTED") != "SUSPENDED" and root.get("schedule_expr"):
+        try:
+            next_run_at = next_fire(
+                str(root.get("schedule_kind") or "manual"), str(root["schedule_expr"]),
+                str(root.get("timezone") or "UTC"), datetime.now(UTC),
+            )
+        except (ScheduleError, ValueError):
+            next_run_at = None
+    reads, writes = _table_uses(tasks)
+    notifications, failures = await _notifications(graph_id)
+    return schemas.GraphInsightsResponse(
+        graph_id=graph_id, next_run_at=next_run_at, reads=reads, writes=writes,
+        notifications=notifications, failures=failures,
+    )
+
+
+#: How far back the failure events of a graph are shown.
+FAILURE_EVENT_DAYS = 30
+
+
+async def _notifications(
+    graph_id: str,
+) -> tuple[list[schemas.TaskNotification], list[schemas.TaskFailureEvent]]:
+    """A visible graph's failure targets and recent failure events (0082)."""
+    from datetime import timedelta
+
+    targets = await _repository.notifications(graph_id)
+    events = await _repository.failure_events(
+        graph_id, datetime.now(UTC) - timedelta(days=FAILURE_EVENT_DAYS)
+    )
+    return (
+        [schemas.TaskNotification(**row) for row in targets],
+        [schemas.TaskFailureEvent(**row) for row in events],
+    )
+
+
+@router.get("/graphs/{graph_id}/notifications", response_model=schemas.NotificationsResponse)
+async def get_notifications(
+    graph_id: str, user: dict = current_user
+) -> schemas.NotificationsResponse:
+    """Who the graph notifies when a run fails, and the failures kept for them."""
+    await _GraphAccess(_repository, user).require(graph_id)
+    notifications, failures = await _notifications(graph_id)
+    return schemas.NotificationsResponse(
+        graph_id=graph_id, notifications=notifications, failures=failures
+    )
+
+
+@router.put("/graphs/{graph_id}/notifications", response_model=schemas.NotificationsResponse)
+async def put_notifications(
+    graph_id: str, body: schemas.NotificationsRequest, user: dict = current_user
+) -> schemas.NotificationsResponse:
+    """Replace the graph's failure targets, as the graph's owner role or an administrator.
+
+    LakeSpace records each failed run for these targets and shows it here and
+    in the Database Explorer; nothing is sent to Slack or email.
+    """
+    from app.core.metadata_db import MetadataIntegrityViolation
+    from app.modules.access_control.security_context import SecurityContext
+
+    tasks = await _GraphAccess(_repository, user).require(graph_id)
+    owner_role = graph_role(tasks)
+    if not _is_admin(user) and (owner_role is None or user.get("active_role") != owner_role):
+        raise HTTPException(403, "Activate the task owner role to change its notifications")
+    targets = list(dict.fromkeys(item.strip() for item in body.targets if item.strip()))
+    try:
+        actor = SecurityContext.from_session(user)
+    except (TypeError, ValueError):
+        raise HTTPException(403, "A valid active role is required") from None
+    try:
+        await TaskOrchestrationRepository(actor).replace_notifications(graph_id, targets)
+    except MetadataIntegrityViolation:
+        raise HTTPException(
+            422, "Each target is a #channel or an email address"
+        ) from None
+    await write_audit_log(
+        event_type="task", user_name=user["username"], action="SET_TASK_NOTIFICATIONS",
+        object_type="TASK_GRAPH", object_name=graph_id, status="SUCCESS",
+        session_id=user.get("session_id"), active_role=user.get("active_role"),
+    )
+    notifications, failures = await _notifications(graph_id)
+    return schemas.NotificationsResponse(
+        graph_id=graph_id, notifications=notifications, failures=failures
+    )
+
+
+@router.get("/stream-consumers", response_model=schemas.StreamConsumerListResponse)
+async def stream_consumers(
+    database: str, name: str, tz: str | None = None, user: dict = current_user
+) -> schemas.StreamConsumerListResponse:
+    """Visible graphs whose root condition reads the stream ``database.name``."""
+    from zoneinfo import ZoneInfo
+
+    from app.core.timezones import zone_name_or_utc
+
+    from . import stream_when
+
+    wanted = f"{database}.{name}"
+    access = _GraphAccess(_repository, user)
+    midnight = datetime.now(ZoneInfo(zone_name_or_utc(tz))).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    consumers: list[schemas.StreamConsumer] = []
+    for graph_id in await access.visible_graph_ids():
+        tasks = await access.require(graph_id)
+        root = _root_task(access.edges_for(graph_id), tasks)
+        if not root or not root.get("when_ast"):
+            continue
+        try:
+            tree = stream_when.load(root["when_ast"])
+        except stream_when.WhenError:
+            continue
+        if tree is None or wanted not in stream_when.streams_in(tree):
+            continue
+        runs = await _repository.list_graph_runs_page(graph_id, limit=200, offset=0)
+        today = [run for run in runs if (_as_instant(run.get("started_at")) or midnight) >= midnight
+                 and run.get("started_at")]
+        consumers.append(
+            schemas.StreamConsumer(
+                graph_id=graph_id,
+                task=str(root["name"]),
+                schedule_kind=_narrow(
+                    root.get("schedule_kind"), get_args(schemas.ScheduleKind), "manual"
+                ),
+                schedule_expr=root.get("schedule_expr"),
+                timezone=root.get("timezone"),
+                on_data=stream_when.triggers_on_data(tree),
+                runs_today=len(today),
+                last_run=_run_summary(runs[0]) if runs else None,
+            )
+        )
+    return schemas.StreamConsumerListResponse(consumers=consumers)

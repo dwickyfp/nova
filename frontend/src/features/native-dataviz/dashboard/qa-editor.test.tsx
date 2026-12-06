@@ -9,6 +9,8 @@ import type { ChartDefinition, DashboardDefinitionV2, DatasetField, Geometry } f
 import { initialState, toChart } from '../charts/builder-model'
 import { DashboardEditor } from './editor'
 import { NATIVE_DASHBOARD_ACTIVITY, NATIVE_DASHBOARD_CHANGED, NATIVE_DASHBOARD_OPEN, type LinkedSelection, type NativeDashboardActivity, type NativeDashboardOpen } from './events'
+import { smartSnap } from './authoring'
+import { frameGrid, pageSize, SNAP_DISTANCE } from './frame'
 import { cellOf, upcastDashboard } from './layout'
 import '@/styles/index.css'
 
@@ -263,6 +265,9 @@ async function clickBar(widgetId: string, index: number, value: number) {
   await userEvent.click(page.elementLocator(host), { position: { x, y } })
 }
 
+const barColor = (chart: Instance) =>
+  ((chart.getOption() as { series: { data: ({ itemStyle?: { color?: string } } | number)[] }[] }).series[0].data)
+    .map(datum => typeof datum === 'object' && datum ? datum.itemStyle?.color : undefined)
 const barOpacity = (chart: Instance) =>
   ((chart.getOption() as { series: { data: ({ itemStyle?: { opacity?: number } } | number)[] }[] }).series[0].data)
     .map(datum => typeof datum === 'object' && datum ? datum.itemStyle?.opacity ?? 1 : 1)
@@ -327,11 +332,14 @@ describe('QA grid', { timeout: 30_000 }, () => {
     await expect.element(screen.getByTestId('kpi-value')).toHaveTextContent('15,257')
     const { host, chart } = await echartsIn(BAR_WIDGET)
     const before = queries().length
+    // Selecting the chart docks its Format pane, which rescales the page; measure once that settles.
+    await screen.getByRole('heading', { name: 'Revenue by region' }).click()
+    await expect.poll(() => Math.abs(chart.getWidth() - host.clientWidth)).toBeLessThanOrEqual(1)
+    await wait(200)
     const width = chart.getWidth()
     const height = chart.getHeight()
 
     // A committed resize of the bar chart: one column wider, then one baseline row taller.
-    await screen.getByRole('heading', { name: 'Revenue by region' }).click()
     await userEvent.keyboard('{Alt>}{Shift>}{ArrowRight}{/Shift}{/Alt}')
     await userEvent.keyboard('{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}')
     await expect.poll(() => operations.length).toBe(2)
@@ -364,10 +372,12 @@ describe('QA grid', { timeout: 30_000 }, () => {
     frame(screen).style.width = '400px'
     await expect.poll(() => document.querySelector('[data-layout="phone"]')).not.toBeNull()
     await expect.element(screen.getByText('Widen the window to move or resize items.', { exact: false })).toBeVisible()
-    // One column: both items start at the same left edge and are as wide.
+    // Phone layout (M11): the quarter-page KPI takes half the row, the wide text the whole row below it.
     const kpiBox = item(KPI_WIDGET).getBoundingClientRect()
     const textBox = item(TEXT_WIDGET).getBoundingClientRect()
-    expect([Math.round(kpiBox.left), Math.round(kpiBox.width)]).toEqual([Math.round(textBox.left), Math.round(textBox.width)])
+    expect(Math.round(kpiBox.left)).toBe(Math.round(textBox.left))
+    expect(Math.abs(kpiBox.width - (textBox.width - 8) / 2)).toBeLessThanOrEqual(1)
+    expect(Math.round(kpiBox.height)).toBe(84)
     expect(textBox.top).toBeGreaterThanOrEqual(kpiBox.bottom - 1)
     frame(screen).style.width = '1200px'
     await expect.poll(() => document.querySelector('[data-layout="frame"]')).not.toBeNull()
@@ -559,9 +569,15 @@ describe('QA grid', { timeout: 30_000 }, () => {
     await expect.poll(() => operations.length).toBe(1)
     expect(operations[0]).toMatchObject({ changes: [{ op: 'elements.arrange', placements: [{ element_id: KPI_WIDGET }] }] })
     expect(geometry(KPI_WIDGET).x).toBeGreaterThan(0)
-    // Snapping kept the move on the page grid's 8-pixel baseline, measured from its margin.
+    // Snapping kept the move on a snap line: a column edge, the other item's edges or centre, the page centre
+    // or margins, else the 8-pixel baseline. A snapped box is a fixed point of the same snap, and keeps its size.
     const saved = (operations[0].changes as { placements: { geometry: Geometry }[] }[])[0].placements[0].geometry
-    expect([(saved.x - 6) % 8, (saved.y - 6) % 8, saved.w, saved.h]).toEqual([0, 0, 288, 132])
+    const sheet = upcastDashboard(definition as unknown as DashboardDefinitionV2).pages[0]
+    const { width, height } = pageSize(sheet)
+    const others = (sheet.elements ?? []).filter(element => element.element_id !== KPI_WIDGET).map(element => element.geometry)
+    const box = { x: saved.x, y: saved.y, w: saved.w, h: saved.h }
+    expect(smartSnap(box, { grid: frameGrid(sheet), width, height, others, snapGrid: true, snapElements: true, threshold: SNAP_DISTANCE }, 'move').box).toEqual(box)
+    expect([(saved.y - frameGrid(sheet).margin) % frameGrid(sheet).baseline, saved.w, saved.h]).toEqual([0, 288, 132])
 
     // Back in View mode nothing can be dragged again.
     await screen.getByRole('button', { name: 'Done' }).click()
@@ -607,7 +623,7 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
     expect(chart.getDom()).toBe(host)
     expect(barQueries()).toHaveLength(before)
     await expect.element(screen.getByRole('button', { name: 'Clear selection East' })).toBeVisible()
-    await expect.poll(() => barOpacity(chart)).toEqual([1, 0.3])
+    await expect.poll(() => barOpacity(chart)).toEqual([1, 0.25])
   })
 
   it('NDV-INTER-011: the keyboard reaches a mark and Enter does what a click does', async () => {
@@ -633,7 +649,7 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
     // The same result as clicking the East bar: one selection, the KPI re-queried with it, the source dimmed.
     await expect.element(screen.getByRole('button', { name: 'Clear selection East' })).toBeVisible()
     await expect.element(screen.getByTestId('kpi-value')).toHaveTextContent('4,000')
-    await expect.poll(() => barOpacity(chart)).toEqual([1, 0.3])
+    await expect.poll(() => barOpacity(chart)).toEqual([1, 0.25])
     // Escape leaves the mark; a chart that cannot filter is not a keyboard stop.
     ;(group.element() as HTMLElement).focus()
     await userEvent.keyboard('{ArrowRight}{Escape}')
@@ -667,7 +683,9 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
     expect(filtered).toHaveLength(1)
     expect(filtered[0].body).toMatchObject({ filters: { expression: { type: 'predicate', op: 'eq', field: { field_id: 'region' }, values: [{ type: 'string', value: 'East' }] } } })
     // Highlight only on the source: no new query, unselected marks dimmed.
-    await expect.poll(() => barOpacity(chart)).toEqual([1, 0.3])
+    await expect.poll(() => barOpacity(chart)).toEqual([1, 0.25])
+    // D2: the selected mark is drawn in the ink colour, the rest keep the series colour.
+    expect(barColor(chart)).toEqual([expect.any(String), undefined])
     expect(barQueries()).toHaveLength(1)
     expect(JSON.stringify(barQueries()[0].body)).not.toContain('East')
 
@@ -724,7 +742,9 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
     await clickBar(BAR_WIDGET, 0, 10) // filter the dashboard to East
     await expect.element(screen.getByRole('button', { name: 'Clear selection East' })).toBeVisible()
     await expect.poll(() => item(UNITS_WIDGET).querySelector('[data-updating]')).not.toBeNull()
-    await screen.getByRole('button', { name: 'Download Units by region' }).click()
+    // D9: Export data sits in the visual's ⋯ menu.
+    await screen.getByRole('button', { name: 'Units by region actions' }).click()
+    await page.getByRole('menuitem', { name: 'Download Units by region' }).click()
     await page.getByRole('menuitem', { name: 'Image (PNG)' }).click()
     // While the filtered result is still on its way, nothing is checked or saved.
     await wait(600)
@@ -892,8 +912,10 @@ describe('QA query cache', () => {
   it('NDV-CACHE-005: four widgets of one chart send one query and each renders the value', async () => {
     setWidgets([0, 1, 2, 3].map(index => chartWidget(`ffffffff-0000-4000-8000-00000000010${index}`, KPI_CHART, { x: index * 3, y: 0, w: 3, h: 2 })))
     const screen = await mount()
-    await expect.poll(() => [...screen.container.querySelectorAll('[data-testid="kpi-value"]')].map(node => node.textContent))
-      .toEqual(['15,257', '15,257', '15,257', '15,257'])
+    // Each card draws the compact value and keeps the exact one for screen readers and the hover title.
+    const shown = (node: Element) => [node.querySelector('[aria-hidden]')?.textContent, node.querySelector('.sr-only')?.textContent, node.getAttribute('title')]
+    await expect.poll(() => [...screen.container.querySelectorAll('[data-testid="kpi-value"]')].map(shown))
+      .toEqual(Array.from({ length: 4 }, () => ['15.3K', '15,257', '15,257']))
     await wait(300)
     expect(queries()).toHaveLength(1)
   })
@@ -1062,6 +1084,12 @@ describe('QA multiple tabs', { timeout: 40_000 }, () => {
     await expect.poll(() => document.querySelectorAll('[data-testid="kpi-value"]').length).toBe(2)
     await A.getByRole('button', { name: 'Edit' }).click()
     await B.getByRole('button', { name: 'Edit' }).click()
+    // Hold event delivery at the revision B loaded while A commits.
+    // A slow click must not turn this case into the convergence scenario above.
+    const staleEvents = { events: [], through: revision, next_sequence: revision }
+    const requests = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((url: string, options?: RequestInit) =>
+      url.includes('/events') ? Promise.resolve(json(staleEvents)) : requests(url, options))
     await A.getByRole('button', { name: 'Widget actions' }).click()
     await page.getByRole('menuitem', { name: 'Remove' }).click()
     await expect.poll(() => operations.length).toBe(1)
@@ -1108,7 +1136,9 @@ describe('QA scale', { timeout: 90_000 }, () => {
     const drawn = () => screen.container.querySelectorAll('[data-testid="kpi-value"]').length
     const waiting = () => screen.container.querySelectorAll('[data-waiting-chart]').length
     await expect.poll(drawn, { timeout: 15_000 }).toBeGreaterThan(0)
-    await wait(800)
+    // Settled: the rows near the screen have answered and nothing is in flight. Waiting for this
+    // condition instead of a fixed time keeps the test about the behaviour, not the machine's speed.
+    await expect.poll(() => open === 0 && drawn() + waiting() === 150, { timeout: 15_000 }).toBe(true)
     // Every widget is laid out; only the rows near the screen draw and query.
     expect(screen.container.querySelectorAll('.nova-dataviz-canvas > [data-element-id]')).toHaveLength(150)
     const first = drawn()
@@ -1119,8 +1149,11 @@ describe('QA scale', { timeout: 90_000 }, () => {
 
     // Scrolling to the end draws the last widgets; each chart is still asked once.
     const scroller = screen.container.querySelector<HTMLElement>('[data-canvas-scroll]')!
-    for (let step = 0; step < 60 && waiting(); step += 1) {
-      scroller.scrollTop += 600
+    // A chart still being asked when it scrolls away is neither drawn nor waiting, so scroll
+    // until every chart has drawn, going round from the top when the end is reached.
+    for (let step = 0; step < 120 && drawn() < 150; step += 1) {
+      const end = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+      scroller.scrollTop = end ? 0 : scroller.scrollTop + 600
       await wait(150)
     }
     await expect.poll(drawn, { timeout: 30_000 }).toBe(150)
@@ -1242,21 +1275,21 @@ describe('QA assistant pointer', { timeout: 30_000 }, () => {
     expect(item(BAR_WIDGET).dataset.nevaTarget).toBe('saving')
     expect(item(KPI_WIDGET).dataset.nevaTarget).toBeUndefined()
     // The assistant acts without asking: no approval wait, it is saving at once.
-    expect(pointer()!.textContent).toBe('Assistant · Saving…')
+    expect(pointer()!.textContent).toBe('Astro · Saving…')
     expect(pointer()!.getAttribute('aria-hidden')).toBe('true')
-    expect(nevaStatus(screen)).toBe('The assistant is saving: change “Revenue by region”.')
+    expect(nevaStatus(screen)).toBe('Astro is saving: change “Revenue by region”.')
     expect(screen.container.textContent).not.toContain('approval')
     // Saved: the label follows, and the pointer leaves after the save.
     neva({ kind: 'status', tool_call_id: 'call-1', state: 'saved' })
-    await expect.poll(() => pointer()?.textContent).toBe('Assistant · Saved')
-    expect(nevaStatus(screen)).toBe('The assistant saved its change: change “Revenue by region”.')
+    await expect.poll(() => pointer()?.textContent).toBe('Astro · Saved')
+    expect(nevaStatus(screen)).toBe('Astro saved its change: change “Revenue by region”.')
     await expect.poll(() => pointer(), { timeout: 4000 }).toBeNull()
     // A new chart has no widget yet: the pointer goes below what is there.
     propose([], { tool_call_id: 'call-2', action: 'add' } as Partial<NativeDashboardActivity>)
     await expect.poll(() => pointer()?.dataset.arrived).toBe('true')
     await wait(800)
     expect(pointer()!.getBoundingClientRect().top).toBeGreaterThan(item(BAR_WIDGET).getBoundingClientRect().bottom - 16)
-    expect(nevaStatus(screen)).toBe('The assistant is saving: add a chart.')
+    expect(nevaStatus(screen)).toBe('Astro is saving: add a chart.')
   })
 
   it('NDV-AGENT-014: a save that fails shows Not saved, never Saved, and changes nothing', async () => {
@@ -1264,24 +1297,24 @@ describe('QA assistant pointer', { timeout: 30_000 }, () => {
     await expect.element(screen.getByText('Units sold')).toBeVisible()
     const before = calls.length
     propose([KPI_WIDGET])
-    await expect.poll(() => pointer()?.textContent).toBe('Assistant · Saving…')
+    await expect.poll(() => pointer()?.textContent).toBe('Astro · Saving…')
     neva({ kind: 'status', tool_call_id: 'call-1', state: 'failed' })
     await expect.poll(() => pointer()?.dataset.nevaPointer).toBe('failed')
-    expect(pointer()!.textContent).toBe('Assistant · Not saved')
+    expect(pointer()!.textContent).toBe('Astro · Not saved')
     expect(item(KPI_WIDGET).dataset.nevaTarget).toBe('failed')
-    expect(nevaStatus(screen)).toBe('The assistant could not save its change (change “Units sold”). Nothing was changed.')
+    expect(nevaStatus(screen)).toBe('Astro could not save its change (change “Units sold”). Nothing was changed.')
     // A late "saved" for the same call cannot turn a failure into a success.
     neva({ kind: 'status', tool_call_id: 'call-1', state: 'saved' })
     await wait(200)
-    expect(pointer()!.textContent).toBe('Assistant · Not saved')
-    expect(screen.container.textContent).not.toContain('Assistant · Saved')
+    expect(pointer()!.textContent).toBe('Astro · Not saved')
+    expect(screen.container.textContent).not.toContain('Astro · Saved')
     // Nothing was written by the page for the assistant's attempt.
     expect(calls.slice(before).filter(call => call.method !== 'GET' && !call.url.endsWith('/query'))).toEqual([])
     // A stopped change says so too.
     propose([KPI_WIDGET], { tool_call_id: 'call-2' })
     neva({ kind: 'status', tool_call_id: 'call-2', state: 'stopped' })
-    await expect.poll(() => pointer()?.textContent).toBe('Assistant · Stopped')
-    expect(nevaStatus(screen)).toBe("The assistant's change was not made (change “Units sold”). Nothing was changed.")
+    await expect.poll(() => pointer()?.textContent).toBe('Astro · Stopped')
+    expect(nevaStatus(screen)).toBe("Astro's change was not made (change “Units sold”). Nothing was changed.")
   })
 
   it('NDV-AGENT-016 / NDV-A11Y-003: with reduced motion the pointer appears in place and its state is still announced', async () => {
@@ -1297,7 +1330,7 @@ describe('QA assistant pointer', { timeout: 30_000 }, () => {
     expect(pointer()!.style.opacity).toBe('')
     const target = item(KPI_WIDGET).getBoundingClientRect()
     expect(pointer()!.getBoundingClientRect().right).toBeLessThanOrEqual(target.right)
-    expect(nevaStatus(screen)).toContain('The assistant is saving: change “Units sold”')
+    expect(nevaStatus(screen)).toContain('Astro is saving: change “Units sold”')
     expect(screen.getByTestId('neva-status').element().getAttribute('role')).toBe('status')
     // Without the preference the same pointer glides in from the side.
     await motion('')
@@ -1322,7 +1355,7 @@ describe('QA assistant pointer', { timeout: 30_000 }, () => {
     propose([BAR_WIDGET])
     neva({ kind: 'status', tool_call_id: 'call-1', state: 'saving' })
     await userEvent.keyboard(' sales')
-    await expect.poll(() => pointer()?.textContent).toBe('Assistant · Saving…')
+    await expect.poll(() => pointer()?.textContent).toBe('Astro · Saving…')
     propose([KPI_WIDGET], { tool_call_id: 'call-2' })
     await userEvent.keyboard(' review')
     expect(document.activeElement).toBe(field)

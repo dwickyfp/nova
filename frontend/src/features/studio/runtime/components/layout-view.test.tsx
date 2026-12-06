@@ -67,7 +67,9 @@ describe("LayoutView", () => {
     expect(july.textContent).toContain("vs. June");
     expect(tile(screen.container, "Orders").textContent).toContain("Held constant");
     await expect.element(screen.getByRole("heading", { name: "Detail" })).toBeVisible();
-    await expect.element(screen.getByText("Revenue by month")).toBeVisible();
+    // Inside a chat answer the table has no title bar (L5); its title names the table.
+    await expect.element(screen.getByRole("table", { name: "Revenue by month" })).toBeVisible();
+    expect(screen.container.querySelector('[aria-label="Download results as CSV"]')?.checkVisibility()).toBe(false);
     await expect.element(screen.getByText("Revenue rose")).toBeVisible();
     expect(screen.container.querySelector('[aria-label="Composing the page"]')).toBeNull();
   });
@@ -235,6 +237,38 @@ describe("maps and pictures on a page", () => {
     const program = 'root = Page([m])\nm = GeoMap({title: "Revenue by city", evidence_id: "evidence_c", latitude: "lat", longitude: "lon", label: "city", rows: [{lat: -6.2, lon: 106.85, city: "Jakarta", revenue: 900}], options: {popupFields: ["revenue"]}})';
     const screen = await show(view(program));
     await expect.poll(() => screen.container.querySelector("[data-component=GeoMap]")).not.toBeNull();
+  });
+
+  it("shows a rate's change in points and a rise in red where lower is better (L5)", async () => {
+    const program = 'root = Page([k])\nk = KpiTiles([Metric("Refund rate", 0.062, "percent", 0.031, "since Oct 27", null, null, "points", "down"), Metric("Orders", 120, "number", 0.25, "vs. June")])';
+    const screen = await show(view(program));
+    await expect.poll(() => screen.container.querySelectorAll("[data-figure]").length).toBe(2);
+    const rate = tile(screen.container, "Refund rate").querySelector<HTMLElement>("dd:last-child span")!;
+    expect(rate.textContent).toBe("+3.1 pts");
+    expect(rate.classList.contains("text-destructive")).toBe(true);
+    const orders = tile(screen.container, "Orders").querySelector<HTMLElement>("dd:last-child span")!;
+    expect(orders.textContent).toBe("+25%");
+    expect(orders.classList.contains("text-success-strong")).toBe(true);
+  });
+
+  it("draws a Status column as badges and leaves out the row filter on a short table (L5)", async () => {
+    const program = 'root = Page([t])\nt = ResultTable("By city", ["city", "refund_rate", "status"], [["Surabaya", 6.2, "Above"], ["Malang", 4.1, "Watch"], ["Jakarta", 3.1, "Normal"]])';
+    const screen = await show(view(program));
+    await expect.poll(() => screen.container.querySelectorAll('[data-slot="status-badge"]').length).toBe(3);
+    const badges = [...screen.container.querySelectorAll('[data-slot="status-badge"]')].map((item) => item.textContent);
+    expect(badges).toEqual(["Above", "Watch", "Normal"]);
+    const filter = screen.container.querySelector<HTMLElement>('input[aria-label="Filter rows"]');
+    expect(filter?.checkVisibility()).toBe(false);
+  });
+
+  it("draws a map beside a table as a compact frame without its own title row (L5)", async () => {
+    const map = 'GeoMap({title: "Refund rate by city", evidence_id: "evidence_c", latitude: "lat", longitude: "lon", label: "city", rows: [{lat: -7.25, lon: 112.75, city: "Surabaya"}]})';
+    const program = `root = Page([r])\nr = Row([t, m])\nt = ResultTable("By city", ["city"], [["Surabaya"]])\nm = ${map}`;
+    const screen = await show(view(program));
+    await expect.poll(() => screen.container.querySelector("[data-component=GeoMap] section")).not.toBeNull();
+    const section = screen.container.querySelector<HTMLElement>("[data-component=GeoMap] section")!;
+    expect(section.firstElementChild?.classList.contains("sr-only")).toBe(true);
+    expect(section.querySelector<HTMLElement>(".h-\\[142px\\]")?.getBoundingClientRect().height).toBe(142);
   });
 
   it("shows a Wikimedia picture with its credit and nothing from another host", async () => {

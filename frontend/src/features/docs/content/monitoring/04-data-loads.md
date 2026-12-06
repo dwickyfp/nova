@@ -1,6 +1,6 @@
 ---
 title: Data Loads
-description: Follow load jobs into Nova tables, see their progress, and find out why a load failed.
+description: Follow load jobs into LakeSpace tables, see their progress, and find out why a load failed.
 ---
 
 ## What it is
@@ -15,7 +15,7 @@ Use an administrator role, such as `ACCOUNTADMIN`.
 
 ## Open the page
 
-In the left menu, under **Operations** > **Monitoring**, click **Data Loads**.
+In the sidebar, under **Monitor**, click **Data Loads**.
 
 ## Read the list
 
@@ -24,19 +24,33 @@ Each row is one load:
 | Column | Meaning |
 | --- | --- |
 | **Label** | The load's unique name. |
-| **Database** and **Table** | Where the rows went. |
+| **Target** | The database and table the rows went to. |
 | **Type** | How the rows came in, such as `INSERT`. |
-| **Status** | `FINISHED`, `LOADING`, or `CANCELLED`. |
-| **Progress** | How far the load got, for example `ETL:100%; LOAD:100%`. |
-| **Scan Rows** and **Sink Rows** | Rows read, and rows written to the table. |
-| **Created** and **Duration** | When it started and how long it took. |
-| **Error** | A short error, if the load failed. |
+| **Status** | **Finished**, **Loading**, or **Failed**. |
+| **Progress** | How far the load got, as a bar and a percentage. |
+| **Rows** | Rows written to the table. Counts of a million or more are shortened (for example `30.8M`); point at one for the exact number. |
+| **Duration** | How long it took. For a load that is still running, the time since it started. |
+
+When a load on the page failed, its row is highlighted and a red note below
+the list says where it stopped and shows the error. **Retry load** queues it
+again when it can be retried (see below). **Fix with Astro** opens Astro with
+the error so it can explain the cause and propose a fix for you to review.
 
 ## Find a load
 
-1. Type in **Search label, table, error...**.
-2. Use the **State** filter (**FINISHED**, **CANCELLED**, **LOADING**), the
-   **Database** filter, and the **Type** filter. **Clear filters** removes
-   them.
-3. Click a row for the **Full Label**, the **Load Start**, **Commit Time**, and
-   **Finish Time**, and the full **Error Message**.
+1. Type in **Search label or table**.
+2. Choose **Loading**, **Finished**, or **Failed** to show one state; **All**
+   shows every load. Each choice shows how many loads are in that state.
+3. Click a row to open the load beside the list. It shows the error, if the
+   load stopped, then its **Target**, **Status**, **Created**, **Started**,
+   **Committed**, **Finished**, **Duration**, **Progress**, **Rows scanned**,
+   and **Rows loaded**. **Copy load label** copies its label.
+
+
+## Recover a failed load
+
+Open the failed load to inspect the reported error. Load history omits rejected cell values. Inspect the source file using a role with access to it.
+
+For a reported column-width error, **Widen column** creates a personal worksheet containing a proposed alteration. Review the type, width, nullability and defaults before executing it with your active role.
+
+**Retry load** appears for a failed file tracked by a managed pipe when the pipe’s owner role is active. It queues that file through the pipe’s normal retry checks.

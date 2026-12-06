@@ -4,6 +4,9 @@ Thin wrapper that delegates to the repository layer.
 Add data transformation or cross-cutting concerns here as the module evolves.
 """
 
+from uuid import UUID
+
+from app.common.audit import write_audit_log
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.monitoring.repository import monitoring_repo
 from app.modules.monitoring.runtime_health import RuntimeHealthResponse, runtime_health_probe
@@ -32,19 +35,42 @@ class MonitoringService:
 
         if gateway.on_nova():
             return await gateway.active_queries(actor)
-        return await monitoring_repo.get_active_queries()
+        return await monitoring_repo.get_active_queries(actor=actor)
 
     async def kill_query(self, connection_id: int | str, *, actor: SecurityContext) -> bool:
         """Stop a statement: a StarRocks connection ID, or a LakeSpace query ID."""
         from app.modules.monitoring import gateway
 
-        if gateway.on_nova():
-            return await gateway.cancel_query(actor, str(connection_id))
+
+        native = gateway.on_nova()
         try:
-            connection = int(connection_id)
+            target = str(UUID(str(connection_id))) if native else str(int(connection_id))
         except (TypeError, ValueError):
             return False
-        return await monitoring_repo.kill_query(connection)
+        if native and target != str(connection_id).lower():
+            return False
+        if not native and int(target) <= 0:
+            return False
+
+        async def audit(status: str, request_id: str | None = None) -> str:
+            return await write_audit_log(
+                event_type="monitoring", action="STOP_QUERY", object_type="QUERY",
+                object_name=target, status=status, user_name=actor.principal,
+                active_role=actor.active_role, session_id=actor.session_id,
+                security_context_version=actor.security_context_version, query_id=request_id,
+            )
+
+        request_id = await audit("STARTED")
+        try:
+            stopped = (
+                await gateway.cancel_query(actor, target) if native
+                else await monitoring_repo.kill_query(int(target), actor=actor)
+            )
+        except Exception:
+            await audit("UNKNOWN", request_id)
+            raise
+        await audit("SUCCESS" if stopped else "UNCONFIRMED", request_id)
+        return stopped
 
     # ── Tasks ────────────────────────────────────────────────────────
 
@@ -76,23 +102,33 @@ class MonitoringService:
     # ── Data Loads ───────────────────────────────────────────────────
 
     async def get_data_loads(self, **kwargs) -> dict:
-        return await monitoring_repo.get_data_loads(**kwargs)
+        from .load_recovery import diagnostic
+
+        page = await monitoring_repo.get_data_loads(**kwargs)
+        return {
+            **page,
+            "items": [{**item, **diagnostic(item.get("error_msg"))} for item in page["items"]],
+        }
 
     async def get_load_stats(self) -> dict:
         return await monitoring_repo.get_load_stats()
 
     # ── Alerts ───────────────────────────────────────────────────────
 
-    async def get_alerts(self) -> dict:
+    async def get_alerts(self, *, actor: SecurityContext) -> dict:
         """Evaluate production alert rules against live engine state."""
+        from app.modules.monitoring import operational_rules
         from app.modules.monitoring.alerts import evaluate_rules, summarize
 
         metrics = await monitoring_repo.collect_alert_metrics()
         results = evaluate_rules(metrics)
+        rules = await operational_rules.list_rules(actor)
+        results.extend(operational_rules.evaluate_rule(row, metrics) for row in rules)
+        definitions = {str(row["rule_id"]): row for row in rules}
         summary = summarize(results, engine_reachable=metrics.engine_reachable)
         return {
             "summary": summary,
-            "alerts": [r.as_dict() for r in results],
+            "alerts": [{**r.as_dict(), "rule": definitions.get(r.id)} for r in results],
         }
 
     # ── Production readiness audit ───────────────────────────────────

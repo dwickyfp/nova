@@ -76,6 +76,33 @@ class FeaturePreprocessor:
         self.transformer = ColumnTransformer(transformers, remainder="drop", sparse_threshold=1.0)
         return self.transformer.fit_transform(frame)
 
+    def feature_importances(self, weights: np.ndarray) -> dict[str, float]:
+        """Combine tree split importance across the encoded columns of each input."""
+        if self.transformer is None:
+            return {}
+        dimensions: list[str] = []
+        datetime_inputs = {
+            expanded: item.name for item in self.profiles if item.kind == "datetime"
+            for expanded in self._datetime_columns([item.name])
+        }
+        for kind, pipeline, columns in self.transformer.transformers_:
+            if kind == "remainder":
+                continue
+            names = pipeline.named_steps["impute"].get_feature_names_out(columns)
+            if kind == "numeric":
+                dimensions.extend(datetime_inputs.get(name, name) for name in names)
+            else:
+                encoder = pipeline.named_steps["encode"]
+                for name, categories, rare in zip(
+                    names, encoder.categories_, encoder.infrequent_categories_, strict=True
+                ):
+                    count = len(categories) - (len(rare) - 1 if rare is not None else 0)
+                    dimensions.extend([name] * count)
+        scores: dict[str, float] = {}
+        for name, weight in zip(dimensions, weights, strict=True):
+            scores[name] = scores.get(name, 0.0) + float(weight)
+        return dict(sorted(scores.items(), key=lambda item: -item[1]))
+
     def transform(self, table: pa.Table):
         self._validate_columns(table)
         if self.transformer is None:

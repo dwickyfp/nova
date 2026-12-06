@@ -59,6 +59,8 @@ export type FormField = {
   description?: string;
   widget: "text" | "select" | "date" | "date_range" | "number" | "integer" | "toggle";
   values?: string[];
+  /** One sentence per value, in the same order; a described select is drawn as radio rows. */
+  valueDescriptions?: string[];
   minimum?: number;
   maximum?: number;
   maxLength?: number;

@@ -1,3 +1,4 @@
+import type { AccessRefusal } from "../access-denied-card";
 /**
  * One Studio turn as an ordered list of typed parts.
  *
@@ -10,6 +11,7 @@
  * stream (replayed from any earlier cursor) idempotent.
  */
 import type {
+  AssistantEvent,
   ChartBlock,
   CitationBlock,
   TableBlock,
@@ -70,6 +72,8 @@ export type ToolPart = PartBase & {
   detail?: string;
   /** Why the call failed, short and redacted. */
   reason?: string;
+  /** The table the active role could not read (L9). */
+  access?: AccessRefusal;
   /** How long the call ran, once it finished. */
   durationMs?: number;
   /** The run broke off while the call ran: its result is not confirmed. */
@@ -126,6 +130,16 @@ const utf8 = new TextEncoder();
  */
 export type ArtifactPart = PartBase & { type: "artifact_preview"; draft: ArtifactDraft; saved?: ArtifactSaved };
 
+/**
+ * A Studio artifact the assistant made or changed in this turn
+ * (`studio_artifact`), shown as a card where it happened. A later change to the
+ * same artifact in the turn updates the card.
+ */
+export type StudioArtifactPart = PartBase & {
+  type: "studio_artifact";
+  artifact: Extract<AssistantEvent, { type: "studio_artifact" }>;
+};
+
 /** The turn's one suggestion to save its drafts, or the reason the role cannot. */
 export type SaveSuggestionPart = PartBase & {
   type: "save_suggestion";
@@ -149,7 +163,14 @@ export type LegacyStepPart = PartBase & { type: "legacy_step"; step: RailStep };
 export type ContentPart =
   | TextPart | TablePart | ChartPart | ComponentPart | CitationPart | DashboardPart | UiPart;
 export type WorkPart = ReasoningPart | ToolPart | GuardPart | LegacyStepPart;
-export type TurnPart = ContentPart | WorkPart | RoleChangePart | HitlPart | ArtifactPart | SaveSuggestionPart;
+export type TurnPart =
+  | ContentPart
+  | WorkPart
+  | RoleChangePart
+  | HitlPart
+  | ArtifactPart
+  | SaveSuggestionPart
+  | StudioArtifactPart;
 
 export type TurnRunState = {
   parts: TurnPart[];
@@ -166,6 +187,8 @@ export type TurnRunState = {
   suggestions?: string[];
   /** Set once a `role.changed` arrived in this turn. */
   roleChangedTo?: string;
+  /** The role the run started as (`run.started.role`). */
+  role?: string;
   /** What the turn ended as (`run.finished.outcome`), when the server sent it. */
   outcome?: TurnOutcome;
 };
@@ -283,7 +306,7 @@ export function turnReducer(state: TurnRunState, event: StudioEvent): TurnRunSta
 function reduce(state: TurnRunState, event: StudioEvent): TurnRunState {
   switch (event.type) {
     case "run.started":
-      return { ...state, status: "streaming" };
+      return { ...state, status: "streaming", ...(event.role ? { role: event.role } : {}) };
     case "part.start": {
       if (state.parts.some((part) => part.id === event.partId)) return state;
       const opened = openPart(event);
@@ -333,6 +356,7 @@ function reduce(state: TurnRunState, event: StudioEvent): TurnRunState {
               ...(event.progress ? { progress: [...part.progress, event.progress] } : {}),
               ...(event.detail !== undefined ? { detail: event.detail } : {}),
               ...(event.reason ? { reason: event.reason } : {}),
+              ...(event.access ? { access: event.access } : {}),
               ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
             },
       );
@@ -435,8 +459,19 @@ function reduce(state: TurnRunState, event: StudioEvent): TurnRunState {
         ...(event.outcome ? { outcome: event.outcome } : {}),
       };
     }
-    case "aux":
-      return event.event.type === "suggestions" ? { ...state, suggestions: event.event.suggestions } : state;
+    case "aux": {
+      const aux = event.event;
+      if (aux.type === "suggestions") return { ...state, suggestions: aux.suggestions };
+      if (aux.type !== "studio_artifact") return state;
+      const id = `studio-artifact-${aux.artifact_id}`;
+      if (state.parts.some((part) => part.id === id)) {
+        return patchPart(state, id, (part) =>
+          part.type === "studio_artifact" && aux.revision >= part.artifact.revision ? { ...part, artifact: aux } : part,
+        );
+      }
+      const part: StudioArtifactPart = { id, seq: event.seq, state: "done", type: "studio_artifact", artifact: aux };
+      return { ...state, parts: insertBySeq(state.parts, part) };
+    }
     case "ping":
       return state;
     default:

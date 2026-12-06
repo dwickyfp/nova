@@ -1030,8 +1030,9 @@ def _validated(
 ) -> Operation:
     """The operation for ``changes``, checked against ``dashboard`` before it is sent."""
     try:
+        # Astro drafts this change; Version history lists it under "By Astro" (D10b).
         operation = Operation(operation_id=operation_id, expected_revision=revision,
-                              changes=tuple(changes))
+                              changes=tuple(changes), origin="astro")
     except ValidationError as exc:
         reason = exc.errors(include_input=False)[0].get("msg", "invalid change")
         raise Refusal(

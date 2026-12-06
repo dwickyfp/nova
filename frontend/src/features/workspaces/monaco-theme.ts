@@ -20,11 +20,9 @@ const TOKEN_COLORS: Record<string, string> = {
   predefined: '--code-keyword',
 }
 
-const FONT_STYLES: Record<string, string> = {
-  keyword: 'bold',
-  'keyword.sql': 'bold',
-  comment: 'italic',
-}
+// LakeSpace has two weights and no italic style (RULES.md 2): syntax roles
+// differ by colour only.
+const FONT_STYLES: Record<string, string> = {}
 
 type Rule = { token: string; foreground: string; fontStyle?: string }
 
@@ -35,6 +33,32 @@ function syntaxRules(read: (name: string) => string): Rule[] {
     foreground: read(name).replace(/^#/, ''),
     ...(FONT_STYLES[token] ? { fontStyle: FONT_STYLES[token] } : {}),
   }))
+}
+
+/**
+ * Editor chrome from the LakeSpace roles: every line number in text/disabled
+ * (the current one too), and the suggest, hover and find widgets as
+ * floating layers (bg/surface, border/default, the selected row bg/selected).
+ */
+function chromeColors(mode: 'light' | 'dark'): Record<string, string> {
+  return {
+    'editorLineNumber.foreground': readModeToken('--text-disabled', mode, '#A1A1AA'),
+    // The current line keeps the same number colour; only its band is tinted (frame 02).
+    'editorLineNumber.activeForeground': readModeToken('--text-disabled', mode, '#A1A1AA'),
+    'editor.lineHighlightBorder': readModeToken('--accent', mode, '#EAF1FC'),
+    'editorWidget.background': readModeToken('--popover', mode, '#FFFFFF'),
+    'editorWidget.border': readModeToken('--border-default', mode, '#E8E8EB'),
+    'editorSuggestWidget.background': readModeToken('--popover', mode, '#FFFFFF'),
+    'editorSuggestWidget.border': readModeToken('--border-default', mode, '#E8E8EB'),
+    'editorSuggestWidget.foreground': readModeToken('--foreground', mode, '#18181B'),
+    'editorSuggestWidget.selectedBackground': readModeToken('--bg-selected', mode, '#EAF1FC'),
+    'editorSuggestWidget.selectedForeground': readModeToken('--foreground', mode, '#18181B'),
+    'editorSuggestWidget.highlightForeground': readModeToken('--accent-lake', mode, '#1A66CC'),
+    'editorSuggestWidget.focusHighlightForeground': readModeToken('--accent-lake', mode, '#1A66CC'),
+    'editorHoverWidget.background': readModeToken('--popover', mode, '#FFFFFF'),
+    'editorHoverWidget.border': readModeToken('--border-default', mode, '#E8E8EB'),
+    'list.hoverBackground': readModeToken('--bg-muted', mode, '#F3F3F5'),
+  }
 }
 
 /**
@@ -60,9 +84,10 @@ export function applyNovaSqlTheme(monaco: Monaco, dark: boolean) {
     colors: {
       'editor.background': readModeToken('--card', 'light', '#ffffff'),
       'editor.foreground': lightForeground,
-      'editor.lineHighlightBackground': readModeToken('--muted', 'light', '#f8f9fa'),
+      'editor.lineHighlightBackground': readModeToken('--accent', 'light', '#EAF1FC'),
       'editor.selectionBackground': readModeToken('--editor-selection', 'light', '#cfe0f1'),
       'editorCursor.foreground': readModeToken('--brand', 'light', '#2f6fb0'),
+      ...chromeColors('light'),
     },
   })
   monaco.editor.defineTheme('nova-dark', {
@@ -72,9 +97,10 @@ export function applyNovaSqlTheme(monaco: Monaco, dark: boolean) {
     colors: {
       'editor.background': readModeToken('--card', 'dark', '#0f1117'),
       'editor.foreground': darkForeground,
-      'editor.lineHighlightBackground': readModeToken('--muted', 'dark', '#1a1d2e'),
+      'editor.lineHighlightBackground': readModeToken('--accent', 'dark', '#13233D'),
       'editor.selectionBackground': readModeToken('--editor-selection', 'dark', '#24405f'),
       'editorCursor.foreground': readModeToken('--brand', 'dark', '#6aa5e0'),
+      ...chromeColors('dark'),
     },
   })
   monaco.editor.setTheme(dark ? 'nova-dark' : 'nova-light')
@@ -106,8 +132,8 @@ export function applyNovaCellTheme(monaco: Monaco, dark: boolean): string {
       'editorGutter.background': clear,
       'editor.lineHighlightBackground': clear,
       'editor.lineHighlightBorder': clear,
-      'editorLineNumber.foreground': readToken('--muted-foreground', '#6b7685'),
-      'editorLineNumber.activeForeground': readToken('--foreground', '#2c3e50'),
+      'editorLineNumber.foreground': readToken('--text-disabled', '#9aa1ab'),
+      'editorLineNumber.activeForeground': readToken('--text-secondary', '#4b5563'),
       'editor.foreground': readToken('--foreground', '#2c3e50'),
     },
   })

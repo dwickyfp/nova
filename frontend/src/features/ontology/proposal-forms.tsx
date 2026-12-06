@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Shapes } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -122,7 +123,7 @@ type ConceptDialogProps = {
 export function ConceptDialog(props: ConceptDialogProps) {
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-2xl'>
+      <DialogContent placement='top' className='flex max-h-[calc(100vh-144px)] flex-col sm:max-w-[640px]'>
         {props.open ? <ConceptForm {...props} /> : null}
       </DialogContent>
     </Dialog>
@@ -144,6 +145,11 @@ function ConceptForm({ concept, onOpenChange, onProposed }: ConceptDialogProps) 
     time_semantics: concept?.time_semantics ?? null,
     exclusions: concept?.exclusions ?? [],
     classification: concept?.classification ?? 'INTERNAL',
+    // Fields this form does not show are kept as they are.
+    stands_for: concept?.stands_for ?? null,
+    headline_label: concept?.headline_label ?? null,
+    icon: concept?.icon ?? null,
+    summary: concept?.summary ?? null,
   }))
   const [aliases, setAliases] = useState((concept?.aliases ?? []).join(', '))
   const [exclusions, setExclusions] = useState((concept?.exclusions ?? []).join('\n'))
@@ -174,6 +180,7 @@ function ConceptForm({ concept, onOpenChange, onProposed }: ConceptDialogProps) 
       unit: body.unit?.trim() || null,
       grain: body.grain?.trim() || null,
       time_semantics: body.time_semantics?.trim() || null,
+      summary: body.summary?.trim() || null,
     }
     const changes: Change[] = concept
       ? [
@@ -206,14 +213,23 @@ function ConceptForm({ concept, onOpenChange, onProposed }: ConceptDialogProps) 
 
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{concept ? `Revise ${concept.qualified_name}` : 'Propose a concept'}</DialogTitle>
-        <DialogDescription>
-          A steward of the domain reviews the definition before it becomes official. It is used
-          by Studio after the next release is published.
-        </DialogDescription>
+      {/* 16a: icon tile, title and caption; the form scrolls between a fixed header and footer. */}
+      <DialogHeader className='shrink-0 flex-row items-center gap-2.5'>
+        <span
+          aria-hidden='true'
+          className='flex size-7 shrink-0 items-center justify-center rounded-md bg-tile-amber-bg text-tile-amber [&>svg]:size-4'
+        >
+          <Shapes />
+        </span>
+        <div className='flex min-w-0 flex-col gap-0.5'>
+          <DialogTitle>{concept ? `Revise ${concept.qualified_name}` : 'Propose a concept'}</DialogTitle>
+          <DialogDescription>
+            A steward of the domain reviews the definition before it becomes official. It is used
+            by Studio after the next release is published.
+          </DialogDescription>
+        </div>
       </DialogHeader>
-      <div className='grid gap-4 sm:grid-cols-2'>
+      <div className='-mx-5 grid min-h-0 flex-1 gap-3.5 overflow-y-auto px-5 pt-1 pb-1 sm:grid-cols-2'>
         <Field id='concept-domain' label='Domain'>
           <Select
             value={body.domain_id}
@@ -280,6 +296,16 @@ function ConceptForm({ concept, onOpenChange, onProposed }: ConceptDialogProps) 
               rows={4}
               value={body.definition}
               onChange={(event) => set('definition', event.target.value)}
+            />
+          </Field>
+        </div>
+        <div className='sm:col-span-2'>
+          <Field id='concept-summary' label='Card line' hint='Optional. A shorter line the graph shows on the card; the definition stays in full.'>
+            <Input
+              id='concept-summary'
+              maxLength={120}
+              value={body.summary ?? ''}
+              onChange={(event) => set('summary', event.target.value)}
             />
           </Field>
         </div>
@@ -403,8 +429,11 @@ function ConceptForm({ concept, onOpenChange, onProposed }: ConceptDialogProps) 
           </Field>
         </div>
       </div>
-      <DialogFooter>
-        <Button variant='outline' onClick={() => onOpenChange(false)}>
+      <DialogFooter className='shrink-0'>
+        <span className='me-auto hidden type-caption text-muted-foreground sm:block'>
+          Domain stewards review it before the next release
+        </span>
+        <Button variant='ghost' onClick={() => onOpenChange(false)}>
           Cancel
         </Button>
         <Button onClick={send} disabled={!ready || submit.isPending}>

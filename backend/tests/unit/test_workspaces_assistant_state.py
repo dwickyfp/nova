@@ -64,3 +64,40 @@ async def test_get_tree_reports_the_persisted_assistant_preference(monkeypatch, 
 
 USER = {"username": "alice", "session_id": "s1", "active_role": "ANALYST",
         "assigned_roles": ["ANALYST"]}
+
+
+async def test_pinned_tabs_are_kept_only_for_open_tabs(monkeypatch, fake_metadata_db):
+    from unittest.mock import AsyncMock
+
+    from app.modules.workspaces import service as module
+    from app.modules.workspaces.actor import acting_as
+
+    repo = AsyncMock()
+    repo.read.return_value = {}
+    monkeypatch.setattr(module, "PreferenceRepository", lambda connection: repo)
+    with acting_as(USER):
+        await module.WorkspaceService().save_state(
+            "alice", open_tabs=["a", "b"], pinned_tabs=["b", "gone", "b"], active_tab="a",
+            sidebar_collapsed=False, assistant_collapsed=False,
+            last_database=None, last_schema=None, last_role=None,
+        )
+    _, changes = repo.change.call_args.args
+    assert changes[module.WorkspaceService.PREF_PINNED_TABS].value == '["b"]'
+
+
+async def test_state_without_pins_leaves_the_stored_pins_alone(monkeypatch, fake_metadata_db):
+    from unittest.mock import AsyncMock
+
+    from app.modules.workspaces import service as module
+    from app.modules.workspaces.actor import acting_as
+
+    repo = AsyncMock()
+    repo.read.return_value = {}
+    monkeypatch.setattr(module, "PreferenceRepository", lambda connection: repo)
+    with acting_as(USER):
+        await module.WorkspaceService().save_state(
+            "alice", open_tabs=["a"], active_tab="a", sidebar_collapsed=False,
+            assistant_collapsed=False, last_database=None, last_schema=None, last_role=None,
+        )
+    _, changes = repo.change.call_args.args
+    assert module.WorkspaceService.PREF_PINNED_TABS not in changes

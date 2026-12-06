@@ -145,6 +145,25 @@ class FieldMapping(Contract):
     transform: Literal["identity"] = "identity"
 
 
+class FilterPageSync(Contract):
+    """How one page treats a dashboard filter (D15 "Sync across pages").
+
+    ``sync`` applies the filter's value on that page; ``show`` places its
+    control in the page's filter pane. A page that is not listed follows the
+    filter's scope.
+    """
+
+    page_id: UUID
+    sync: bool = True
+    show: bool = True
+
+    @model_validator(mode="after")
+    def shown_means_synced(self) -> Self:
+        if self.show and not self.sync:
+            raise ValueError("A filter shown on a page must also apply there")
+        return self
+
+
 class FilterDefinition(Contract):
     filter_id: UUID
     title: Name
@@ -162,9 +181,15 @@ class FilterDefinition(Contract):
     include_null: bool = False
     searchable: bool = True
     depends_on: tuple[UUID, ...] = Field(default=(), max_length=63)
+    #: Per-page sync; omitted when empty so earlier revisions keep their bytes.
+    pages: tuple[FilterPageSync, ...] = Field(
+        default=(), max_length=15, exclude_if=lambda value: not value,
+    )
 
     @model_validator(mode="after")
     def control_shape(self) -> Self:
+        if len({item.page_id for item in self.pages}) != len(self.pages):
+            raise ValueError("A filter lists each page's sync once")
         is_parameter = self.kind == "parameter_control"
         if (is_parameter != (self.parameter is not None)
                 or is_parameter == (self.field is not None)):

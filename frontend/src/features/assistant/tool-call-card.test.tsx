@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { userEvent } from "vitest/browser";
 import { ToolCallCard } from "./tool-call-card";
@@ -18,6 +19,9 @@ const destructive: ToolCallView = {
 };
 
 describe("ToolCallCard", () => {
+  // The desktop card (A3); a phone draws PhoneToolCard (P8).
+  beforeEach(() => page.viewport(1280, 800));
+
   it("shows the SQL preview and a textual status label", async () => {
     const { getByText } = await render(
       <ToolCallCard
@@ -141,12 +145,13 @@ describe("ToolCallCard", () => {
         onDecide={() => {}}
       />,
     );
-    expect(container.textContent).toContain("42 rows");
     expect(container.textContent).not.toContain("Deny");
     expect(container.textContent).not.toContain(readOnly.sql_preview);
     getByRole("button", { name: "Show Run query details" }).element().focus();
     await userEvent.keyboard("{Enter}");
+    // A3: opening the card shows Input (the SQL) and Output.
     expect(container.textContent).toContain(readOnly.sql_preview);
+    expect(container.textContent).toContain("Output42 rows");
   });
 
   it("does not offer a decision while the tool call has no server id", async () => {
@@ -154,6 +159,26 @@ describe("ToolCallCard", () => {
       <ToolCallCard toolCall={readOnly} onDecide={() => {}} />,
     );
     expect(container.textContent).not.toContain("Deny");
+  });
+
+  it("shows a call waiting behind the running one as queued", async () => {
+    const { getByText, getByRole } = await render(
+      <ToolCallCard toolCall={{ ...readOnly, status: "queued" }} toolCallId="tc-q" onDecide={() => {}} />,
+    );
+    await expect.element(getByText("Queued")).toBeInTheDocument();
+    expect(getByRole("button", { name: "Allow" }).query()).toBeNull();
+  });
+
+  it("says under a failed call that Astro retried it", async () => {
+    const { getByText } = await render(
+      <ToolCallCard
+        toolCall={{ ...readOnly, status: "failed", error: "Stopped after 30 s." }}
+        toolCallId="tc-f"
+        retried={{ purpose: "a date filter on returned_at" }}
+      />,
+    );
+    await expect.element(getByText("Stopped after 30 s.")).toBeInTheDocument();
+    await expect.element(getByText("Astro retried with a date filter on returned_at.")).toBeInTheDocument();
   });
 
   it("surfaces a tool error with alert semantics", async () => {

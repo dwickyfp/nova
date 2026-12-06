@@ -83,6 +83,8 @@ export function tabOrder(page: Page, { includeHidden = false } = {}): Element[] 
  */
 export function mobileOrder(page: Page): Element[] {
   const hidden = new Set(page.mobile?.hidden ?? [])
+  // M16: any other shape shows only when it was put on the phone, so it is listed.
+  const chosen = new Set(page.mobile?.order ?? [])
   const readable: { element: Element; geometry: Geometry }[] = []
   const walk = (elements: readonly Element[], origin: { x: number; y: number }) => {
     for (const item of elements) {
@@ -90,7 +92,8 @@ export function mobileOrder(page: Page): Element[] {
       const geometry = { ...item.geometry, x: origin.x + item.geometry.x, y: origin.y + item.geometry.y }
       if (item.kind === 'group') walk(item.children, geometry)
       else if (item.kind === 'visual' || item.kind === 'text' || item.kind === 'filter' || item.kind === 'image'
-        || (item.kind === 'icon' && !item.decorative && Boolean(item.label))) readable.push({ element: item, geometry })
+        || (item.kind === 'icon' && !item.decorative && Boolean(item.label))
+        || (item.kind === 'shape' && (phoneArrow(item) !== null || chosen.has(item.element_id)))) readable.push({ element: item, geometry })
     }
   }
   walk(page.elements ?? [], { x: 0, y: 0 })
@@ -100,9 +103,39 @@ export function mobileOrder(page: Page): Element[] {
   return [...first, ...readingOrder(readable).map(item => item.element).filter(item => !listed.includes(item.element_id))]
 }
 
+/**
+ * M12: a block arrow between cards stays in the phone column. The column runs
+ * top to bottom, so an arrow that points along the reading order (right, left,
+ * down, or a chevron) turns to point down; an up arrow keeps pointing up.
+ */
+const FLOW_ARROWS = new Set(['arrow-right', 'arrow-left', 'arrow-down', 'arrow-chevron', 'arrow-pentagon', 'arrow-notched', 'arrow-striped'])
+export function phoneArrow(element: { shape?: string | null }): 'down' | 'up' | null {
+  if (!element.shape) return null
+  if (element.shape === 'arrow-up') return 'up'
+  return FLOW_ARROWS.has(element.shape) ? 'down' : null
+}
+/** M12: the turned arrow is 52 × 48, with its words beside it. */
+export const PHONE_ARROW = { w: 52, h: 48 } as const
+
 /** A phone row's height: the element's own height, kept readable. */
 export function mobileHeight(element: { geometry: Geometry }): number {
   return Math.round(Math.min(640, Math.max(120, element.geometry.h)))
+}
+
+/** M11: on a phone a quarter-page item (a KPI) takes half the row, 84 high; anything wider takes the row. */
+export const PHONE_HALF_HEIGHT = 84
+export function phoneSpan(element: { geometry: Geometry }, pageWidth: number): 1 | 2 {
+  return reflowSpan(element, pageWidth) === 1 ? 1 : 2
+}
+
+/**
+ * Columns an element takes when a Medium screen reads the page in four
+ * columns: a quarter-page item (a KPI) takes one, anything up to three
+ * quarters takes half the row, wider items the whole row.
+ */
+export function reflowSpan(element: { geometry: Geometry }, pageWidth: number): 1 | 2 | 4 {
+  const share = pageWidth > 0 ? element.geometry.w / pageWidth : 1
+  return share <= 0.3 ? 1 : share <= 0.75 ? 2 : 4
 }
 
 /** Every element's box in page pixels, group children included (they are stored relative to the group). */

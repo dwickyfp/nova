@@ -119,6 +119,9 @@ def _field(name: str, schema: Any) -> dict[str, Any]:
             if len(set(values)) != len(values):
                 raise HumanInputError(f"Field {name} repeats a value.")
             out.update(widget="select", values=values)
+            described = _value_descriptions(name, schema.get("x-value-descriptions"), len(values))
+            if described:
+                out["value_descriptions"] = described
         elif schema.get("format") == "date":
             out["widget"] = "date"
         else:
@@ -149,6 +152,21 @@ def _field(name: str, schema: Any) -> dict[str, Any]:
             "format date), number, integer, boolean, or object with format date-range."
         )
     return out
+
+
+def _value_descriptions(name: str, raw: Any, count: int) -> list[str]:
+    """One sentence per select value, in order; the card draws them as radio rows.
+
+    Absent, empty (strict providers fill unused keys) or entirely blank means
+    none. A list that does not pair with the values goes back to the model for
+    one repair rather than being guessed at.
+    """
+    if raw is None or raw == []:
+        return []
+    if not isinstance(raw, list) or len(raw) != count:
+        raise HumanInputError(f"Field {name} needs one value description per value.")
+    described = [_text(item, MAX_CHOICE_TEXT, name="value description") for item in raw]
+    return described if any(described) else []
 
 
 #: The field types the tool lists, and the JSON Schema each one stands for.
@@ -187,6 +205,8 @@ def _listed_fields(items: list[Any]) -> dict[str, Any]:
                 spec[key] = item[key]
         if kind == "select":
             spec["enum"] = item.get("values") or []
+            if item.get("value_descriptions") is not None:
+                spec["x-value-descriptions"] = item["value_descriptions"]
         for bound in ("minimum", "maximum"):
             if isinstance(item.get(bound), (int, float)) and not isinstance(item[bound], bool):
                 spec[bound] = item[bound]
@@ -571,6 +591,14 @@ _PARAMETERS: dict[str, Any] = {
                     "values": {
                         "type": "array", "items": {"type": "string"},
                         "description": "select: the values to choose from.",
+                    },
+                    "value_descriptions": {
+                        "type": "array", "items": {"type": "string"},
+                        "description": (
+                            "select: optional, one short sentence per value in the same "
+                            "order, saying what picking it means; the user then sees "
+                            "the values as described options."
+                        ),
                     },
                     "minimum": {"type": "number"},
                     "maximum": {"type": "number"},

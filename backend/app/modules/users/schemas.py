@@ -1,8 +1,9 @@
 """User management API schemas for StarRocks-backed administration."""
 
+from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, SecretStr, model_validator
 
 DefaultRoleMode = Literal["explicit", "all", "none"]
 PrivilegeScope = Literal[
@@ -21,6 +22,9 @@ class UserCreate(BaseModel):
     """Request body for creating a StarRocks user."""
 
     username: str
+    display_name: str = Field(default="", max_length=200)
+    require_password_change: bool = False
+    news_enabled: bool = False
     password: str
     host: str = "%"
     granted_roles: list[str] = Field(default_factory=list)
@@ -87,6 +91,10 @@ class UserResponse(BaseModel):
     host: str
     identity: str
     is_protected: bool
+    display_name: str | None = None
+    is_service: bool = False
+    locked: bool | None = None
+    lock_revision: int | None = None
     roles: list[str] = Field(default_factory=list)
     default_roles: list[str] = Field(default_factory=list)
     default_role_mode: DefaultRoleMode = "none"
@@ -111,12 +119,17 @@ class UserRoleAssign(BaseModel):
     host: str = "%"
 
 
+class UserPasswordReset(BaseModel):
+    password: SecretStr
+    require_password_change: bool = True
+
+
 class UserResetPasswordResponse(BaseModel):
     """Response payload for an admin-triggered password reset."""
 
     username: str
     host: str
-    password: str
+    password: str | None = None
     message: str
 
 
@@ -153,6 +166,16 @@ class UserGrantRow(BaseModel):
     grant_type: str
 
 
+class MembershipGrant(BaseModel):
+    granted_at: datetime
+    granted_by: str
+
+
+class AccountActivity(BaseModel):
+    label: str
+    event_time: datetime
+
+
 class UserDetailResponse(BaseModel):
     """Aggregate user detail payload for the admin detail page."""
 
@@ -160,6 +183,13 @@ class UserDetailResponse(BaseModel):
     host: str
     identity: str
     is_protected: bool
+    display_name: str | None = None
+    is_service: bool = False
+    locked: bool | None = None
+    lock_revision: int | None = None
+    created_at: datetime | None = None
+    recent_activity: list[AccountActivity] = Field(default_factory=list)
+    membership_grants: dict[str, MembershipGrant] = Field(default_factory=dict)
     roles: list[str] = Field(default_factory=list)
     default_roles: list[str] = Field(default_factory=list)
     default_role_mode: DefaultRoleMode = "none"
@@ -176,6 +206,8 @@ class RoleCreate(BaseModel):
     """Request body for creating a role."""
 
     role_name: str
+    description: str = Field(default="", max_length=1024)
+    copy_from: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class RoleMemberChange(BaseModel):
@@ -238,3 +270,8 @@ class RolePrivilegeChange(BaseModel):
             raise ValueError("all_databases cannot include database/object_name")
 
         return self
+
+
+class UserLockChange(BaseModel):
+    locked: bool
+    expected_revision: int = Field(ge=1)

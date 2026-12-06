@@ -2,6 +2,29 @@ import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { AssistantComposer } from "./assistant-composer";
 
+type UploadOptions = { onProgress?: (share: number) => void; signal?: AbortSignal };
+const upload = vi.hoisted(() => ({
+  calls: [] as { file: File; options: UploadOptions; resolve: (id: string) => void; reject: (e: Error) => void }[],
+}));
+vi.mock("./upload-client", () => ({
+  uploadAttachment: (file: File, options: UploadOptions) =>
+    new Promise((resolve, reject) => {
+      upload.calls.push({
+        file,
+        options,
+        resolve: (id) => resolve({ upload_id: id, name: file.name, media_type: "text/plain", size_bytes: file.size }),
+        reject,
+      });
+    }),
+}));
+
+function pick(input: HTMLInputElement, file: File) {
+  const transfer = new DataTransfer();
+  transfer.items.add(file);
+  input.files = transfer.files;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 describe("AssistantComposer", () => {
   it("submits a trimmed message and clears the field", async () => {
     const onSendMessage = vi.fn();
@@ -63,24 +86,52 @@ describe("AssistantComposer", () => {
     expect(container.querySelector('[aria-label^="Approval mode"]')).toBeNull();
   });
 
-  it("attaches a file, shows it, and sends it with the message", async () => {
+  it("uploads a picked file, shows its progress, and sends its id with the message", async () => {
+    upload.calls.length = 0;
     const onSendMessage = vi.fn();
     const { getByPlaceholder, getByRole, getByLabelText, getByText } = await render(
       <AssistantComposer onSendMessage={onSendMessage} />,
     );
-    const input = getByLabelText("Choose files to attach").element() as HTMLInputElement;
-    const transfer = new DataTransfer();
-    transfer.items.add(new File(["city,orders\nJakarta,12\n"], "orders.csv", { type: "text/csv" }));
-    input.files = transfer.files;
-    input.dispatchEvent(new Event("change", { bubbles: true }));
+    pick(
+      getByLabelText("Choose files to attach").element() as HTMLInputElement,
+      new File(["city,orders\nJakarta,12\n"], "orders.csv", { type: "text/csv" }),
+    );
     await expect.element(getByText("orders.csv")).toBeVisible();
-
+    await expect.element(getByText("Uploading 0%")).toBeVisible();
     await getByPlaceholder("Ask a question or describe a query").fill("How many orders?");
+    upload.calls[0].options.onProgress?.(0.62);
+    await expect.element(getByText("Uploading 62%")).toBeVisible();
+
+    // Send stays on while the file uploads; the message waits for it.
     await getByRole("button", { name: "Send message" }).click();
+    expect(onSendMessage).not.toHaveBeenCalled();
+    await expect.element(getByRole("button", { name: "Sending when the upload finishes" })).toBeDisabled();
+    upload.calls[0].resolve("up_1");
+
+    await expect.poll(() => onSendMessage.mock.calls.length).toBe(1);
     expect(onSendMessage).toHaveBeenCalledWith("How many orders?", [
-      { name: "orders.csv", content: "city,orders\nJakarta,12\n", mediaType: "text/plain" },
+      { name: "orders.csv", mediaType: "text/plain", uploadId: "up_1" },
     ]);
     expect(getByText("orders.csv").query()).toBeNull();
+  });
+
+  it("marks a failed upload and cancels one that is removed", async () => {
+    upload.calls.length = 0;
+    const { getByRole, getByLabelText, getByText } = await render(
+      <AssistantComposer onSendMessage={() => {}} />,
+    );
+    const input = getByLabelText("Choose files to attach").element() as HTMLInputElement;
+    pick(input, new File(["a"], "a.txt", { type: "text/plain" }));
+    await expect.element(getByText("a.txt")).toBeVisible();
+    upload.calls[0].reject(new Error("The file could not be uploaded."));
+    await expect.element(getByText("Upload failed")).toBeVisible();
+    // A failed file keeps the message here until it is removed.
+    await expect.element(getByRole("button", { name: "Send message" })).toBeDisabled();
+
+    pick(input, new File(["b"], "b.txt", { type: "text/plain" }));
+    await expect.element(getByText("b.txt")).toBeVisible();
+    await getByRole("button", { name: "Remove b.txt" }).click();
+    expect(upload.calls[1].options.signal?.aborted).toBe(true);
   });
 
   it("refuses a file type Neva cannot read and says why", async () => {

@@ -144,6 +144,9 @@ async def validate_publication_dependencies(fields: dict, owner: str) -> None:
     if personal:
         available = {item["name"] for item in await agent_repository.list_skills(owner_name=owner)}
         if personal - available:
+            # Skills shared with the active role (0086) may be attached too.
+            available |= {item["name"] for item in await agent_repository.list_shared_skills()}
+        if personal - available:
             raise HTTPException(422, "A configured skill is unavailable")
     provider_id, model = fields.get("model_provider_id"), fields.get("model_name")
     if provider_id:

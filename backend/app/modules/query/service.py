@@ -416,6 +416,19 @@ async def _engine_capabilities() -> EngineCapabilities:
 
     return await current_engine().capabilities()
 
+
+def _object_kind(table_type: object) -> str | None:
+    """`SHOW FULL TABLES` names a view "VIEW" and a table "BASE TABLE"."""
+    if not table_type:
+        return None
+    text = str(table_type).upper()
+    if "MATERIALIZED" in text:
+        return "materialized view"
+    if "VIEW" in text:
+        return "view"
+    return "table"
+
+
 class QueryService:
     """Orchestrates SQL execution with @stage dialect support."""
 
@@ -1195,7 +1208,7 @@ class QueryService:
         columns = (
             "log_id", "query_id", "event_time", "user_name", "object_name", "action",
             "sql_text", "status", "duration_ms", "rows_affected", "error_message",
-            "file_id", "database_name", "schema_name", "session_id",
+            "file_id", "database_name", "schema_name", "session_id", "active_role",
         )
         async with scoped_transaction(read_only=True) as scope:
             reader = AuditReader(scope.connection)
@@ -1353,7 +1366,7 @@ class QueryService:
             return {"items": self._filter_strings(items, prefix, "schema")}
         if kind == "column" and table and database:
             columns = await self._list_columns(username, password, database, table, role)
-            return {"items": self._filter_strings(columns, prefix, "column")}
+            return {"items": self._filter_described(columns, prefix, "column")}
         if kind == "stage":
             if not database:
                 return {"items": []}
@@ -1376,7 +1389,7 @@ class QueryService:
             return {"items": self._stage_file_completion_items(rows, prefix)}
 
         objects = await self._list_objects(username, password, database, role)
-        return {"items": self._filter_strings(objects, prefix, "object")}
+        return {"items": self._filter_described(objects, prefix, "object")}
 
     async def list_schemas(
         self,
@@ -1445,17 +1458,28 @@ class QueryService:
         password: str,
         database: str | None,
         role: str | None,
-    ) -> list[str]:
+    ) -> list[tuple[str, str | None]]:
+        """Each object the role can see, with "table" or "view" as its detail."""
         if not database:
             return []
-        tables = await self._repo.execute_as_user(
-            sql=f"SHOW TABLES FROM `{database}`",
-            username=username,
-            password=password,
-            role=role,
-            database=database,
-        )
-        return [row[0] for row in tables.rows]
+        try:
+            tables = await self._repo.execute_as_user(
+                sql=f"SHOW FULL TABLES FROM `{database}`",
+                username=username,
+                password=password,
+                role=role,
+                database=database,
+            )
+        except Exception:
+            # A catalog without the table type: names only, as before.
+            tables = await self._repo.execute_as_user(
+                sql=f"SHOW TABLES FROM `{database}`",
+                username=username,
+                password=password,
+                role=role,
+                database=database,
+            )
+        return [(row[0], _object_kind(row[1] if len(row) > 1 else None)) for row in tables.rows]
 
     async def _list_columns(
         self,
@@ -1464,7 +1488,8 @@ class QueryService:
         database: str,
         table: str,
         role: str | None,
-    ) -> list[str]:
+    ) -> list[tuple[str, str | None]]:
+        """Each column with its SQL type (`DECIMAL(18,2)`) as its detail."""
         result = await self._repo.execute_as_user(
             sql=f"DESC `{database}`.`{table}`",
             username=username,
@@ -1472,7 +1497,10 @@ class QueryService:
             role=role,
             database=database,
         )
-        return [row[0] for row in result.rows]
+        return [
+            (row[0], str(row[1]).upper() if len(row) > 1 and row[1] else None)
+            for row in result.rows
+        ]
 
     async def _list_stages(
         self,
@@ -1543,6 +1571,17 @@ class QueryService:
         lowered = prefix.lower()
         filtered = [item for item in items if item.lower().startswith(lowered)]
         return [{"label": item, "type": item_type} for item in filtered[:50]]
+
+    @staticmethod
+    def _filter_described(
+        items: list[tuple[str, str | None]], prefix: str, item_type: str
+    ) -> list[dict]:
+        lowered = prefix.lower()
+        filtered = [item for item in items if item[0].lower().startswith(lowered)]
+        return [
+            {"label": label, "type": item_type, **({"detail": detail} if detail else {})}
+            for label, detail in filtered[:50]
+        ]
 
     @staticmethod
     def _stage_completion_items(items: list[str], prefix: str) -> list[dict]:
@@ -1690,3 +1729,4 @@ async def _stage_identities(
     except StageAccessDenied:
         return []
     return await discover_stages(actor, database=database, schema=schema, name=name)
+

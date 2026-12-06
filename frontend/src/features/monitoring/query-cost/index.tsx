@@ -2,27 +2,21 @@ import { useEffect, useMemo, useState } from 'react'
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
-  TrendingUp,
-  Clock,
   AlertTriangle,
-  CheckCircle,
-  Database,
-  SearchX,
-  Users,
-  Activity,
-  ArrowUpDown,
-  ArrowUp,
   ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  SearchX,
+  TrendingUp,
 } from 'lucide-react'
 import {
-  ComposedChart,
   Bar,
-  Line,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
 } from 'recharts'
 import { api } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
@@ -35,42 +29,36 @@ import {
 import { readToken } from '@/lib/read-token'
 import { fetchFeMetrics, successRate } from '@/features/cluster/api'
 import { useTheme } from '@/context/theme-provider'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
-import {
-  LoadingLines,
-  LoadingOverlay,
-} from '@/components/ui/loading-overlay'
-import { MetricCard } from '@/components/ui/metric-card'
-import { MonitoringHeader } from '../components/monitoring-header'
 import { StatusBadge } from '@/components/ui/status-badge'
-import { statusLabel, statusTone } from '@/components/ui/status-tone'
+import { statusTone } from '@/components/ui/status-tone'
 import {
   Table,
   TableBody,
   TableCell,
   TableHead,
+  TableHeader,
+  TableRow,
 } from '@/components/ui/table'
+import { MonitoringHeader } from '../components/monitoring-header'
 import {
-  SimpleTablePagination,
-  SimpleTableToolbar,
-} from '@/components/data-table/simple-table-controls'
-import {
-  DetailBlock,
-  DetailFields,
-  ExpandableRow,
-  MonitoringTableHeader,
   MonitoringTableViewport,
   TableMessageRow,
 } from '../components/expandable-row'
+import {
+  Callout,
+  FilterPopover,
+  InitialsAvatar,
+  LakeCard,
+  SectionHeading,
+  Segmented,
+  SkeletonRows,
+  StatsStrip,
+  TableFooterBar,
+} from '../components/lake-kit'
+import { QueryDetailSheet } from '../components/query-detail-sheet'
+import { formatStarted, queryStatusLabel } from '../components/query-format'
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -104,8 +92,8 @@ type AggregationItem = {
 type SortField = 'event_time' | 'duration_ms' | 'rows_affected'
 type SortDir = 'asc' | 'desc'
 
-/** Seven data columns plus the details toggle. */
-const COLUMN_COUNT = 8
+/** Seven data columns. */
+const COLUMN_COUNT = 7
 /** Durations above this read as slow in the history table. */
 const SLOW_QUERY_MS = 5000
 
@@ -136,16 +124,10 @@ function formatPeriodLabel(period: string, groupBy: 'hour' | 'day') {
 
 function getChartColors() {
   return {
-    barTop: readToken('--chart-1', '#2f6fb0'),
-    barBottom: readToken('--chart-4', '#7a5bd0'),
-    line: readToken('--chart-2', '#12897d'),
-    dotFill: readToken('--card', '#ffffff'),
-    dotStroke: readToken('--chart-2', '#12897d'),
-    activeDotStroke: readToken('--foreground', '#0f172a'),
-    axis: readToken('--muted-foreground', '#64748b'),
-    grid: readToken('--border', '#d9e2ec'),
-    tooltipBg: readToken('--popover', '#ffffff'),
-    tooltipBorder: readToken('--border', '#d9e2ec'),
+    bar: readToken('--chart-1', '#1a66cc'),
+    axis: readToken('--muted-foreground', '#71717a'),
+    grid: readToken('--border', '#e4e4e7'),
+    cursor: readToken('--muted', '#f4f4f5'),
   }
 }
 
@@ -157,30 +139,29 @@ function ChartTooltipContent({
   active,
   payload,
   label,
+  groupBy,
 }: {
   active?: boolean
-  payload?: Array<{ name: string; value: number; color: string }>
+  payload?: Array<{ payload: AggregationItem }>
   label?: string
+  groupBy: 'hour' | 'day'
 }) {
   if (!active || !payload?.length) return null
+  const item = payload[0].payload
   return (
-    <div className='rounded-md border border-border bg-popover p-3 shadow-md'>
-      <p className='mb-1.5 text-xs font-medium text-muted-foreground'>
-        {label}
+    <div className='flex flex-col gap-1 rounded-lg border border-border bg-popover px-2.5 py-2 shadow-md'>
+      <p className='type-caption text-muted-foreground'>
+        {formatPeriodLabel(label ?? item.period, groupBy)}
       </p>
-      {payload.map((entry) => (
-        <div key={entry.name} className='flex items-center gap-2 text-xs'>
-          <span
-            className='h-2 w-2 rounded-full'
-            style={{ backgroundColor: entry.color }}
-          />
-          <span className='text-muted-foreground'>{entry.name}:</span>
-          <span className='font-medium'>
-            {entry.name === 'Avg Duration (ms)'
-              ? formatDuration(entry.value)
-              : compact(entry.value)}
-          </span>
-        </div>
+      {[
+        ['Queries', formatNumber(item.query_count)],
+        ['Average duration', formatDuration(item.avg_duration_ms)],
+        ['Failed', formatNumber(item.error_count)],
+      ].map(([name, value]) => (
+        <p key={name} className='flex items-center justify-between gap-4 type-caption'>
+          <span className='text-ink-secondary'>{name}</span>
+          <span className='text-foreground tabular-nums'>{value}</span>
+        </p>
       ))}
     </div>
   )
@@ -343,15 +324,16 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
 
   // A render helper, not a nested component: a component defined here would
   // remount on every sort and drop keyboard focus from the header button.
-  const sortButton = (field: SortField, label: string) => {
+  const sortButton = (field: SortField, label: string, end = false) => {
     const Icon =
       sortField !== field ? ArrowUpDown : sortDir === 'asc' ? ArrowUp : ArrowDown
     return (
-      <Button
+      <button
         type='button'
-        variant='ghost'
-        size='sm'
-        className='-mx-2 h-7 px-2 text-xs font-medium text-muted-foreground'
+        className={cn(
+          'inline-flex items-center gap-1 rounded-xs type-caption text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+          end && 'flex-row-reverse'
+        )}
         onClick={() => toggleSort(field)}
       >
         {label}
@@ -359,118 +341,92 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
           aria-hidden='true'
           className={cn('size-3', sortField !== field && 'opacity-50')}
         />
-      </Button>
+      </button>
     )
   }
+
+  const selected = items.find((item) => item.log_id === expandedRow)
+  const slowest = [...aggregation]
+    .sort((a, b) => b.avg_duration_ms - a.avg_duration_ms)
+    .slice(0, 5)
+  const slowestMax = slowest[0]?.avg_duration_ms || 1
+  const hasFilters = Boolean(userFilter || databaseFilter)
 
   /* ---- render ---- */
 
   return (
-    <div className='flex flex-col gap-6'>
+    <div className='flex flex-col gap-4'>
       <MonitoringHeader
         embedded={embedded}
-        title='Query Cost'
-        description='How much CPU, memory and data each query used.'
+        title='Query cost'
+        description='How many queries ran, how long they took and which ones cost the most.'
       />
 
       {metricsQuery.isError ? (
-        <EmptyState
-          variant='error'
-          icon={AlertTriangle}
+        <Callout
+          tone='danger'
           title='Could not load query metrics'
-          description='The monitoring API did not respond. Check the connection and retry.'
           action={
-            <Button
-              variant='outline'
-              size='sm'
-              onClick={() => void metricsQuery.refetch()}
-            >
+            <Button variant='outline' size='sm' onClick={() => void metricsQuery.refetch()}>
               Retry
             </Button>
           }
-        />
+        >
+          The monitoring API did not respond. Check the connection and retry.
+        </Callout>
       ) : (
-        /*
-         * Weight follows the decision: errors and slow queries are what you
-         * act on, totals and connections are context. Six equal cards read as
-         * "nothing here matters".
-         */
-        <div className='grid gap-4 lg:grid-cols-3'>
-          <MetricCard
-            weight='primary'
-            label='Error Count'
-            value={compact(metrics?.query_err)}
-            icon={AlertTriangle}
-            tone='danger'
-            hint='Queries that failed in this window'
-          />
-          <MetricCard
-            weight='primary'
-            label='Slow Queries'
-            value={compact(metrics?.slow_query)}
-            icon={Clock}
-            tone='warning'
-            hint='Above the slow-query threshold'
-          />
-          <MetricCard
-            weight='primary'
-            label='Success Rate'
-            value={rate == null ? '—' : `${(rate * 100).toFixed(1)}%`}
-            icon={CheckCircle}
-            tone='success'
-            hint={`${compact(metrics?.query_success)} of ${compact(metrics?.query_total)} succeeded`}
-          />
-          <MetricCard
-            weight='compact'
-            label='Total Queries'
-            value={compact(metrics?.query_total)}
-            icon={Activity}
-            tone='info'
-          />
-          <MetricCard
-            weight='compact'
-            label='Active Connections'
-            value={compact(metrics?.connection_total)}
-            icon={Users}
-          />
-        </div>
+        <StatsStrip
+          items={[
+            { label: 'Queries', value: compact(metrics?.query_total) },
+            {
+              label: 'Success rate',
+              value: rate == null ? '—' : `${(rate * 100).toFixed(1)}%`,
+              note:
+                metrics?.query_total != null
+                  ? `${compact(metrics?.query_success)} of ${compact(metrics?.query_total)}`
+                  : undefined,
+            },
+            {
+              label: 'Failed',
+              value: compact(metrics?.query_err),
+              tone: metrics?.query_err ? 'danger' : undefined,
+            },
+            {
+              label: 'Slow queries',
+              value: compact(metrics?.slow_query),
+              note: metrics?.slow_query ? 'above the slow-query threshold' : undefined,
+              tone: metrics?.slow_query ? 'warning' : undefined,
+            },
+            { label: 'Connections', value: compact(metrics?.connection_total) },
+          ]}
+        />
       )}
 
-      <Card className='rounded-2xl shadow-sm'>
-        <CardContent className='p-6 sm:p-7'>
-          <div className='mb-5 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between'>
-            <div className='flex items-center gap-2'>
-              <TrendingUp className='h-4 w-4 text-muted-foreground' />
-              <h4 className='text-sm font-medium'>
-                Query Volume &amp; Duration Over Time
-              </h4>
-            </div>
-            <Select
+      <div className='flex flex-col gap-4 lg:flex-row lg:items-start'>
+        <LakeCard
+          className='min-w-0 flex-1'
+          title={groupBy === 'hour' ? 'Queries by hour' : 'Queries by day'}
+          description='Hover a bar for its average duration and failures'
+          right={
+            <Segmented
+              label='Group by'
               value={groupBy}
-              onValueChange={(v: string) => setGroupBy(v as 'hour' | 'day')}
-            >
-              <SelectTrigger className='h-10 w-[132px] rounded-xl'>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value='hour'>By Hour</SelectItem>
-                <SelectItem value='day'>By Day</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {aggregationQuery.isLoading ? (
-            <LoadingOverlay
-              label='Loading chart data'
-              className='min-h-[340px] '
+              onChange={setGroupBy}
+              items={[
+                { value: 'hour', label: 'Hour' },
+                { value: 'day', label: 'Day' },
+              ]}
             />
+          }
+        >
+          {aggregationQuery.isLoading ? (
+            <SkeletonRows rows={4} height={40} label='Loading chart data' />
           ) : aggregationQuery.isError ? (
             <EmptyState
               variant='error'
               icon={AlertTriangle}
               title='Could not load chart data'
               description='The aggregation endpoint did not respond. Check the connection and retry.'
-              className='min-h-[340px] justify-center'
               action={
                 <Button
                   variant='outline'
@@ -485,151 +441,132 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
             <EmptyState
               icon={TrendingUp}
               title='No activity in this range'
-              description='Nothing ran in the selected hour or day buckets. Widen the grouping or run a query.'
-              className='min-h-[340px] justify-center'
+              description='Nothing ran in these hour or day buckets. Switch the grouping or run a query.'
             />
           ) : (
-            <div className='rounded-2xl border border-border bg-background p-3 sm:p-4'>
-              <ResponsiveContainer width='100%' height={340}>
-                <ComposedChart
-                  data={aggregation}
-                  margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
-                >
-                  <defs>
-                    <linearGradient
-                      id='query-cost-bar'
-                      x1='0'
-                      y1='0'
-                      x2='0'
-                      y2='1'
-                    >
-                      <stop
-                        offset='0%'
-                        stopColor={chartColors.barTop}
-                        stopOpacity={0.95}
-                      />
-                      <stop
-                        offset='100%'
-                        stopColor={chartColors.barBottom}
-                        stopOpacity={0.78}
-                      />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid
-                    stroke={chartColors.grid}
-                    strokeDasharray='4 6'
-                    vertical={false}
-                  />
-                  <XAxis
-                    dataKey='period'
-                    stroke={chartColors.axis}
-                    fontSize={11}
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={(value: string) =>
-                      formatPeriodLabel(value, groupBy)
-                    }
-                  />
-                  <YAxis
-                    yAxisId='left'
-                    stroke={chartColors.axis}
-                    fontSize={11}
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={(value: number) => compact(value)}
-                  />
-                  <YAxis
-                    yAxisId='right'
-                    orientation='right'
-                    stroke={chartColors.axis}
-                    fontSize={11}
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={(value: number) => formatDuration(value)}
-                  />
-                  <Tooltip content={<ChartTooltipContent />} />
-                  <Bar
-                    yAxisId='left'
-                    dataKey='query_count'
-                    name='Query Count'
-                    fill='url(#query-cost-bar)'
-                    radius={[8, 8, 0, 0]}
-                    barSize={aggregation.length > 30 ? 8 : 18}
-                  />
-                  <Line
-                    yAxisId='right'
-                    type='monotone'
-                    dataKey='avg_duration_ms'
-                    name='Avg Duration (ms)'
-                    stroke={chartColors.line}
-                    strokeWidth={3}
-                    dot={{
-                      r: aggregation.length <= 18 ? 4 : 0,
-                      fill: chartColors.dotFill,
-                      stroke: chartColors.dotStroke,
-                      strokeWidth: 2,
-                    }}
-                    activeDot={{
-                      r: 5,
-                      fill: chartColors.line,
-                      stroke: chartColors.activeDotStroke,
-                      strokeWidth: 2,
-                    }}
-                  />
-                </ComposedChart>
-              </ResponsiveContainer>
-            </div>
+            <ResponsiveContainer width='100%' height={160}>
+              <BarChart data={aggregation} margin={{ top: 4, right: 0, left: -12, bottom: 0 }}>
+                <CartesianGrid stroke={chartColors.grid} vertical={false} />
+                <XAxis
+                  dataKey='period'
+                  stroke={chartColors.axis}
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  minTickGap={24}
+                  tickFormatter={(value: string) => formatPeriodLabel(value, groupBy)}
+                />
+                <YAxis
+                  stroke={chartColors.axis}
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  width={44}
+                  tickFormatter={(value: number) => compact(value)}
+                />
+                <Tooltip
+                  cursor={{ fill: chartColors.cursor }}
+                  content={<ChartTooltipContent groupBy={groupBy} />}
+                />
+                <Bar
+                  dataKey='query_count'
+                  name='Queries'
+                  fill={chartColors.bar}
+                  radius={[2, 2, 0, 0]}
+                  maxBarSize={28}
+                />
+              </BarChart>
+            </ResponsiveContainer>
           )}
-        </CardContent>
-      </Card>
+        </LakeCard>
 
-      {/* ── Filter Bar ── */}
-      <SimpleTableToolbar
-        resultLabel={`${total} ${total === 1 ? 'query' : 'queries'}`}
-        filters={[
-          {
-            label: 'User',
-            value: userFilter,
-            options: userOptions,
-            onChange: (value) => {
-              setUserFilter(value)
-              setPage(1)
-            },
-          },
-          {
-            label: 'Database',
-            value: databaseFilter,
-            options: databaseOptions,
-            onChange: (value) => {
-              setDatabaseFilter(value)
-              setPage(1)
-            },
-          },
-        ]}
+        <LakeCard
+          className='lg:w-[340px] lg:shrink-0'
+          title='Slowest periods'
+          description={groupBy === 'hour' ? 'Average duration per hour' : 'Average duration per day'}
+        >
+          {aggregationQuery.isLoading ? (
+            <SkeletonRows rows={4} height={28} label='Loading slowest periods' />
+          ) : slowest.length === 0 ? (
+            <p className='type-caption text-muted-foreground'>No periods to compare yet.</p>
+          ) : (
+            <ul className='flex flex-col gap-3'>
+              {slowest.map((item) => (
+                <li key={item.period} className='flex flex-col gap-1'>
+                  <div className='flex items-center gap-2'>
+                    <span className='min-w-0 flex-1 truncate type-body text-foreground'>
+                      {formatPeriodLabel(item.period, groupBy)}
+                    </span>
+                    <span className='type-body text-foreground tabular-nums'>
+                      {formatDuration(item.avg_duration_ms)}
+                    </span>
+                  </div>
+                  <span className='h-1.5 overflow-hidden rounded-[3px] bg-muted'>
+                    <span
+                      className='block h-full rounded-[3px] bg-chart-1'
+                      style={{ width: `${Math.max(2, (item.avg_duration_ms / slowestMax) * 100)}%` }}
+                    />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </LakeCard>
+      </div>
+
+      <SectionHeading
+        title='Query costs'
+        description='Duration and rows for each query. Sort a column to find the most expensive ones on this page.'
+        right={
+          <>
+            <FilterPopover
+              label='User'
+              single
+              options={userOptions.map((value) => ({ value }))}
+              value={userFilter ? [userFilter] : []}
+              onChange={(value) => {
+                setUserFilter(value[0] ?? '')
+                setPage(1)
+              }}
+            />
+            <FilterPopover
+              label='Database'
+              single
+              mono
+              options={databaseOptions.map((value) => ({ value }))}
+              value={databaseFilter ? [databaseFilter] : []}
+              onChange={(value) => {
+                setDatabaseFilter(value[0] ?? '')
+                setPage(1)
+              }}
+            />
+          </>
+        }
       />
 
-      {/* ── Cost History Table ── */}
-      <MonitoringTableViewport className='min-h-[320px] shrink-0'>
-        <Table>
-          <MonitoringTableHeader>
-            <TableHead aria-sort={ariaSort('event_time')}>
-              {sortButton('event_time', 'Time')}
-            </TableHead>
-            <TableHead>User</TableHead>
-            <TableHead>Database</TableHead>
-            <TableHead>SQL</TableHead>
-            <TableHead className='text-right' aria-sort={ariaSort('duration_ms')}>
-              {sortButton('duration_ms', 'Duration')}
-            </TableHead>
-            <TableHead className='text-right' aria-sort={ariaSort('rows_affected')}>
-              {sortButton('rows_affected', 'Rows')}
-            </TableHead>
-            <TableHead>Status</TableHead>
-          </MonitoringTableHeader>
+      <MonitoringTableViewport>
+        <Table className='min-w-[860px] table-fixed'>
+          <TableHeader>
+            <TableRow className='hover:bg-transparent'>
+              <TableHead className='ps-2.5'>Query</TableHead>
+              <TableHead className='w-[160px]'>User</TableHead>
+              <TableHead className='w-[120px]'>Database</TableHead>
+              <TableHead className='w-[100px] text-right' aria-sort={ariaSort('duration_ms')}>
+                {sortButton('duration_ms', 'Duration', true)}
+              </TableHead>
+              <TableHead className='w-[90px] text-right' aria-sort={ariaSort('rows_affected')}>
+                {sortButton('rows_affected', 'Rows', true)}
+              </TableHead>
+              <TableHead className='w-[120px]' aria-sort={ariaSort('event_time')}>
+                {sortButton('event_time', 'Started')}
+              </TableHead>
+              <TableHead className='w-[100px] pe-2.5'>Status</TableHead>
+            </TableRow>
+          </TableHeader>
           <TableBody>
             {historyQuery.isLoading ? (
               <TableMessageRow colSpan={COLUMN_COUNT}>
-                <LoadingLines rows={5} />
+                <SkeletonRows rows={5} label='Loading query costs' />
               </TableMessageRow>
             ) : historyQuery.isError ? (
               <TableMessageRow colSpan={COLUMN_COUNT}>
@@ -653,18 +590,14 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
               <TableMessageRow colSpan={COLUMN_COUNT}>
                 <EmptyState
                   icon={SearchX}
-                  title={
-                    userFilter || databaseFilter
-                      ? 'No queries match these filters'
-                      : 'No cost history yet'
-                  }
+                  title={hasFilters ? 'No queries match these filters' : 'No cost history yet'}
                   description={
-                    userFilter || databaseFilter
+                    hasFilters
                       ? 'Clear the user or database filter to widen the search.'
                       : 'Cost history builds from executed queries. Run SQL to populate it.'
                   }
                   action={
-                    userFilter || databaseFilter ? (
+                    hasFilters ? (
                       <Button
                         variant='outline'
                         size='sm'
@@ -682,95 +615,101 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
               </TableMessageRow>
             ) : (
               sortedItems.map((item) => (
-                <ExpandableRow
+                <TableRow
                   key={item.log_id}
-                  expanded={expandedRow === item.log_id}
-                  onToggle={() =>
-                    setExpandedRow(
-                      expandedRow === item.log_id ? null : item.log_id
-                    )
-                  }
-                  label={`query ${item.query_id || item.log_id}`}
-                  colSpan={COLUMN_COUNT}
-                  detail={
-                    <>
-                      <DetailBlock label='Full SQL Query'>
-                        {item.sql_text}
-                      </DetailBlock>
-                      <DetailFields
-                        fields={[
-                          { label: 'Query ID', value: item.query_id, mono: true },
-                          { label: 'Log ID', value: item.log_id, mono: true },
-                          { label: 'User', value: item.user_name },
-                          { label: 'Database', value: item.database_name },
-                          {
-                            label: 'Duration',
-                            value: formatDuration(item.duration_ms),
-                          },
-                          {
-                            label: 'Rows Affected',
-                            value: formatNumber(item.rows_affected ?? 0),
-                          },
-                        ]}
-                      />
-                    </>
-                  }
+                  data-state={expandedRow === item.log_id ? 'selected' : undefined}
+                  className='cursor-pointer'
+                  onClick={() => setExpandedRow(item.log_id)}
                 >
-                  <TableCell className='px-4 py-3 text-xs text-muted-foreground'>
-                    {formatDateTime(item.event_time)}
+                  <TableCell className='truncate ps-2.5'>
+                    <button
+                      type='button'
+                      aria-label={`Details for query ${item.query_id || item.log_id}`}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        setExpandedRow(item.log_id)
+                      }}
+                      className='max-w-full truncate rounded-xs text-start type-mono text-ink-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring'
+                    >
+                      {truncate(item.sql_text, 120)}
+                    </button>
                   </TableCell>
-                  <TableCell className='px-4 py-3'>
-                    <div className='flex items-center gap-1.5'>
-                      <Users className='size-3 text-muted-foreground' />
-                      <span className='text-xs'>{item.user_name}</span>
-                    </div>
+                  <TableCell>
+                    <span className='flex min-w-0 items-center gap-2'>
+                      <InitialsAvatar name={item.user_name || '?'} />
+                      <span className='truncate'>{item.user_name || '—'}</span>
+                    </span>
                   </TableCell>
-                  <TableCell className='px-4 py-3'>
-                    <div className='flex items-center gap-1.5'>
-                      <Database className='size-3 text-muted-foreground' />
-                      <span className='text-xs'>{item.database_name}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell className='px-4 py-3'>
-                    <code className='rounded bg-muted px-1.5 py-0.5 font-mono text-xs'>
-                      {truncate(item.sql_text)}
-                    </code>
+                  <TableCell className='truncate'>
+                    <span className='type-mono text-ink-secondary'>
+                      {item.database_name || '—'}
+                    </span>
                   </TableCell>
                   <TableCell
                     className={cn(
-                      'px-4 py-3 text-right text-xs font-medium',
-                      item.duration_ms > SLOW_QUERY_MS && 'text-warning-strong'
+                      'text-right tabular-nums',
+                      item.duration_ms > SLOW_QUERY_MS && 'text-status-warning'
                     )}
                   >
                     {formatDuration(item.duration_ms)}
                   </TableCell>
-                  <TableCell className='px-4 py-3 text-right text-xs text-muted-foreground'>
-                    {formatNumber(item.rows_affected ?? 0)}
+                  <TableCell className='text-right tabular-nums'>
+                    {formatNumber(item.rows_affected ?? 0, { compact: true })}
                   </TableCell>
-                  <TableCell className='px-4 py-3'>
+                  <TableCell className='type-mono text-ink-secondary tabular-nums'>
+                    {formatStarted(item.event_time)}
+                  </TableCell>
+                  <TableCell className='pe-2.5'>
                     <StatusBadge tone={statusTone(item.status)}>
-                      {statusLabel(item.status)}
+                      {queryStatusLabel(item.status)}
                     </StatusBadge>
                   </TableCell>
-                </ExpandableRow>
+                </TableRow>
               ))
             )}
           </TableBody>
         </Table>
+        {total > 0 ? (
+          <TableFooterBar
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            onPageChange={handlePageChange}
+            onPageSizeChange={(value) => {
+              setPageSize(value)
+              setPage(1)
+              setExpandedRow(null)
+            }}
+          />
+        ) : null}
       </MonitoringTableViewport>
 
-      {/* ── Pagination ── */}
-      <SimpleTablePagination
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        onPageChange={handlePageChange}
-        onPageSizeChange={(value) => {
-          setPageSize(value)
-          setPage(1)
-          setExpandedRow(null)
-        }}
-      />
+      {selected ? (
+        <QueryDetailSheet
+          open
+          onOpenChange={(open) => (open ? null : setExpandedRow(null))}
+          queryId={selected.query_id || selected.log_id}
+          eyebrow={`${queryStatusLabel(selected.status)} · ${formatDuration(selected.duration_ms)}`}
+          tone={statusTone(selected.status) === 'danger' ? 'rose' : selected.duration_ms > SLOW_QUERY_MS ? 'amber' : 'slate'}
+          sql={selected.sql_text}
+          properties={[
+            {
+              label: 'User',
+              value: selected.user_name ? (
+                <>
+                  <InitialsAvatar name={selected.user_name} />
+                  {selected.user_name}
+                </>
+              ) : null,
+            },
+            { label: 'Database', value: selected.database_name, mono: true },
+            { label: 'Started', value: formatDateTime(selected.event_time, { seconds: true }) },
+            { label: 'Duration', value: formatDuration(selected.duration_ms) },
+            { label: 'Rows', value: formatNumber(selected.rows_affected ?? 0) },
+            { label: 'Log ID', value: selected.log_id, mono: true },
+          ]}
+        />
+      ) : null}
     </div>
   )
 }

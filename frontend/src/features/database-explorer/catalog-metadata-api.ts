@@ -25,6 +25,8 @@ export interface SecurableSummary {
   owner_name: string | null
   owner_type: string | null
   classification: string | null
+  /** When the classification was last set; null when it never was. */
+  classified_at?: string | null
   tags: CatalogTag[]
 }
 
@@ -106,8 +108,9 @@ export function searchCatalog(params: { q?: string; tag?: string; limit?: number
   return api.get<SearchResponse>(`${BASE}/search?${query.toString()}`, signal)
 }
 
-export function resolveSecurable(catalog: string, database: string, object: string) {
-  const query = new URLSearchParams({ catalog, database, object })
+/** A relation's securable, or the database's own when `object` is left out. */
+export function resolveSecurable(catalog: string, database: string, object?: string) {
+  const query = new URLSearchParams({ catalog, database, ...(object ? { object } : {}) })
   return api.get<SecurableDetail>(`${BASE}/objects/resolve?${query.toString()}`)
 }
 
@@ -131,7 +134,9 @@ export function annotateSecurable(
   return api.patch<SecurableDetail>(`${BASE}/objects/${id}/annotations`, changes)
 }
 
-export function getLineage(id: string, catalog: string, database: string, object: string) {
+/** Lineage by id; with the relation's name the server also resolves its catalog identity. */
+export function getLineage(id: string, catalog?: string, database?: string, object?: string) {
+  if (!catalog || !database || !object) return api.get<LineageResponse>(`${BASE}/objects/${id}/lineage`)
   const params = new URLSearchParams({ catalog, database, object })
   return api.get<LineageResponse>(`${BASE}/objects/${id}/lineage?${params}`)
 }

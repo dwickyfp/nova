@@ -8,7 +8,7 @@ description: The syntax of every task and stream statement, with a short example
 - Words in capitals are typed as shown.
 - `[ ... ]` is optional. `a | b` means one or the other.
 - `name` can be a plain name (the selected database is used) or
-  `database.schema.name`. Nova databases have one schema, `default`.
+  `database.schema.name`. LakeSpace databases have one schema, `default`.
 
 ## CREATE TASK
 
@@ -65,19 +65,19 @@ SUBMIT [/*+ SET_VAR(variable = value, ...) */] TASK [name]
 AS CREATE TABLE ... AS SELECT ... | INSERT ... | CACHE SELECT ...
 ```
 
-The StarRocks way to run one statement in the background. In Nova it creates
-a Nova task owned by your active role, exactly like `CREATE TASK`:
+The StarRocks way to run one statement in the background. In LakeSpace it creates
+a LakeSpace task owned by your active role, exactly like `CREATE TASK`:
 
-- **Without `SCHEDULE`** the task runs **once, now**, as you: Nova saves it and
+- **Without `SCHEDULE`** the task runs **once, now**, as you: LakeSpace saves it and
   queues one run, as `EXECUTE TASK` does. The result has one row:
   `TaskName` (`database.default.name`), `Status` (`SUBMITTED`), `task_id`,
   `run_id`, `run_state` and `owner_role`.
 - **With `SCHEDULE EVERY`** the task is saved suspended with that schedule,
   like `CREATE TASK`. Start it with `ALTER TASK name RESUME`.
-- Without a name, Nova names the task `submit_task_<date and time>_<code>`.
+- Without a name, LakeSpace names the task `submit_task_<date and time>_<code>`.
   `database.name` puts it in that database.
 - `PROPERTIES` take only session variables, written `"session.<variable>"`,
-  for example `"session.insert_timeout" = "10000"`. Nova adds them, and a
+  for example `"session.insert_timeout" = "10000"`. LakeSpace adds them, and a
   `SET_VAR` hint written between `SUBMIT` and `TASK`, to the statement as a
   `/*+ SET_VAR(...) */` hint. Write them one way or the other, not both.
 
@@ -89,10 +89,10 @@ AS INSERT INTO tbl2 SELECT * FROM src_tbl;
 
 Follow the run with `DESCRIBE TASK etl1` (`last_run_state` becomes `success`
 or `failed`), `SHOW TASKS`, or on the **Tasks** page. The engine's
-`information_schema.tasks` and `task_runs` do not list Nova tasks by their
+`information_schema.tasks` and `task_runs` do not list LakeSpace tasks by their
 names. The task stays after its run; remove it with `DROP TASK etl1`.
 
-Because the run uses your Nova sign-in, `SUBMIT TASK` works in the SQL
+Because the run uses your LakeSpace sign-in, `SUBMIT TASK` works in the SQL
 worksheet and not from MySQL clients
 (`SUBMIT TASK runs under your Nova sign-in; run it from a Workspace`). Like
 `CREATE TASK`, the statement may not read a stage or hold credentials, and

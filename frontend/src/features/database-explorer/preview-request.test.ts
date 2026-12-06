@@ -17,6 +17,25 @@ describe('previewRequest', () => {
     })
   })
 
+  it('adds filters and a row limit', () => {
+    const request = previewRequest('default_catalog', 'sales_db', 'orders', {
+      limit: 100,
+      filters: [
+        { column: 'order_date', kind: 'last_days', days: 7 },
+        { column: 'channel', kind: 'equals', value: "it's" },
+      ],
+    })
+    expect(request.sql).toBe(
+      "SELECT * FROM `sales_db`.`orders` WHERE `order_date` >= DATE_SUB(CURRENT_DATE(), INTERVAL 7 DAY) AND `channel` = 'it''s' LIMIT 100",
+    )
+    expect(request.max_rows).toBe(100)
+  })
+
+  it('escapes backslashes in filter values and bounds the limit', () => {
+    const request = previewRequest('default_catalog', 'd', 't', { limit: 5000, filters: [{ column: 'a', kind: 'equals', value: 'x\\' }] })
+    expect(request.sql).toBe("SELECT * FROM `d`.`t` WHERE `a` = 'x\\\\' LIMIT 1000")
+  })
+
   it('escapes backticks in identifiers', () => {
     expect(previewRequest('pg', 'public', 'odd`name').sql).toBe(
       'SELECT * FROM `pg`.`public`.`odd``name` LIMIT 10',

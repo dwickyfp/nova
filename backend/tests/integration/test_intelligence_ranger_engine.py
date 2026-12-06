@@ -374,3 +374,74 @@ async def test_lifecycle_rechecks_same_role_principals_masks_and_revocation(
         await db.execute_system(f"DROP TABLE IF EXISTS analytics.{table}")
         await session_store.close()
         await db.close_system_pool()
+
+
+async def test_access_rules_intersect_scopes_and_keep_exceptions_local():
+    from contextlib import AsyncExitStack
+
+    from asyncmy.errors import OperationalError, ProgrammingError
+
+    from app.integrations.ranger.compiler import compile_access_policy, compile_named_mask
+    from tests.integration.test_access_rule_publication import scoped_condition
+
+    database = f"access_{uuid4().hex[:12]}"
+    ranger = RangerClient()
+    await db.init_system_pool()
+    async with AsyncExitStack() as cleanup:
+        cleanup.push_async_callback(db.close_system_pool)
+        await db.execute_system(f"CREATE DATABASE {database}")
+        cleanup.push_async_callback(db.execute_system, f"DROP DATABASE {database}")
+        await db.execute_system(
+            f"CREATE TABLE {database}.orders (id INT, city VARCHAR(32), email VARCHAR(64)) "
+            "DUPLICATE KEY(id) DISTRIBUTED BY HASH(id) BUCKETS 1 "
+            "PROPERTIES('replication_num'='1')"
+        )
+        await db.execute_system(
+            f"INSERT INTO {database}.orders VALUES "
+            "(1,'Jakarta','a@example.com'),(2,'Bandung','b@example.com'),"
+            "(3,'Jakarta','c@example.com'),(1,'__nova_no_scope__','sentinel@example.com')"
+        )
+
+        async def publish(policy):
+            stored = await ranger.put_policy(policy)
+            cleanup.push_async_callback(ranger.delete_policy, stored["id"])
+
+        async def expect_rows(role, expected):
+            async with asyncio.timeout(90):
+                while True:
+                    try:
+                        async with (
+                            db.user_conn("alice", "NovaAlice2026!") as conn,
+                            conn.cursor() as cursor,
+                        ):
+                            await cursor.execute(f"SET ROLE {role}")
+                            await cursor.execute(f"SELECT id,email FROM {database}.orders")
+                            if sorted(await cursor.fetchall(), key=repr) == expected:
+                                return
+                    except (OperationalError, ProgrammingError) as exc:
+                        if exc.args[0] not in (1044, 1142, 1227):
+                            raise
+                    await asyncio.sleep(1)
+
+        grant = compile_access_policy(role="marketing", catalog="default_catalog",
+                                      database=database, table="orders", accesses=["select"])
+        grant.policy_items[0].roles.append("finance")
+        await publish(grant)
+        scope = scoped_condition("marketing", database, "orders", "city")
+        await publish(scope)
+        resource = dict(database=database, table="orders", column="email", mask_type="MASK_NULL")
+        mask = compile_named_mask(name=f"first_{database}", roles=["marketing", "finance"],
+                                  except_roles=["marketing"], **resource)
+        await publish(mask)
+        await expect_rows("finance", [(1, None), (1, None), (2, None), (3, None)])
+        await expect_rows("marketing", [(1, "a@example.com")])
+
+        # Use a distinct resource specification; Ranger rejects duplicate resources.
+        other = compile_named_mask(name=f"other_{database}", roles=["marketing"],
+                                   except_roles=[], **resource)
+        other.resources["table"].values = ["ord*"]
+        await publish(other)
+        await expect_rows("marketing", [(1, None)])
+        missing = scoped_condition("marketing", database, "orders", "absent_attribute")
+        await ranger.put_policy(missing)
+        await expect_rows("marketing", [])

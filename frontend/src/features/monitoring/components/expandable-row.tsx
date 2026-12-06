@@ -3,7 +3,6 @@ import { AlertCircle, ChevronDown, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { SimpleTableViewport } from '@/components/data-table/simple-table-controls'
 
 /**
  * The monitoring pages list records that open into a detail panel. These
@@ -23,14 +22,15 @@ export function MonitoringTableViewport({
   children: React.ReactNode
 }) {
   return (
-    <SimpleTableViewport
+    <div
+      data-slot='table-card'
       className={cn(
-        '[&>[data-slot=table-container]]:overflow-visible',
+        'relative overflow-hidden rounded-xl border border-border bg-surface [&_tbody_tr:last-child]:border-b-0',
         className
       )}
     >
       {children}
-    </SimpleTableViewport>
+    </div>
   )
 }
 
@@ -44,10 +44,10 @@ export function MonitoringTableHeader({
   expandable?: boolean
 }) {
   return (
-    <TableHeader className='sticky top-0 z-20 bg-muted [&_th]:px-4 [&_th]:text-xs [&_th]:text-muted-foreground'>
+    <TableHeader>
       <TableRow className='hover:bg-transparent'>
         {expandable ? (
-          <TableHead className='w-10'>
+          <TableHead className='w-9 ps-2.5 pe-0'>
             <span className='sr-only'>Details</span>
           </TableHead>
         ) : null}
@@ -67,7 +67,7 @@ export function TableMessageRow({
 }) {
   return (
     <TableRow className='hover:bg-transparent'>
-      <TableCell colSpan={colSpan} className='px-4 py-6 whitespace-normal'>
+      <TableCell colSpan={colSpan} className='h-auto px-2.5 py-0 whitespace-normal'>
         {children}
       </TableCell>
     </TableRow>
@@ -100,14 +100,15 @@ export function ExpandableRow({
     <>
       <TableRow
         onClick={onToggle}
-        className={cn('cursor-pointer', expanded && 'bg-muted/30')}
+        data-state={expanded ? 'selected' : undefined}
+        className='cursor-pointer'
       >
-        <TableCell className='w-10 py-3 ps-3 pe-0'>
+        <TableCell className='w-9 ps-2.5 pe-0'>
           <Button
             type='button'
             variant='ghost'
-            size='icon'
-            className='size-7 text-muted-foreground'
+            size='icon-sm'
+            className='text-muted-foreground'
             aria-expanded={expanded}
             aria-controls={expanded ? detailId : undefined}
             aria-label={`Details for ${label}`}
@@ -117,17 +118,17 @@ export function ExpandableRow({
             }}
           >
             {expanded ? (
-              <ChevronDown className='size-4' />
+              <ChevronDown />
             ) : (
-              <ChevronRight className='size-4' />
+              <ChevronRight />
             )}
           </Button>
         </TableCell>
         {children}
       </TableRow>
       {expanded ? (
-        <TableRow id={detailId} className='bg-muted/20 hover:bg-muted/20'>
-          <TableCell colSpan={colSpan} className='px-4 py-4 whitespace-normal'>
+        <TableRow id={detailId} className='bg-subtle hover:bg-subtle'>
+          <TableCell colSpan={colSpan} className='h-auto px-3 py-3 whitespace-normal'>
             <div className='space-y-3'>{detail}</div>
           </TableCell>
         </TableRow>
@@ -145,11 +146,11 @@ export type DetailField = {
 /** The "label: value" metadata line under an expanded row. */
 export function DetailFields({ fields }: { fields: DetailField[] }) {
   return (
-    <dl className='flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted-foreground'>
+    <dl className='flex flex-wrap gap-x-4 gap-y-1.5 type-caption text-muted-foreground'>
       {fields.map((field) => (
         <div key={field.label} className='flex gap-1'>
-          <dt className='font-medium'>{field.label}:</dt>
-          <dd className={cn('break-all', field.mono && 'font-mono')}>
+          <dt>{field.label}:</dt>
+          <dd className={cn('break-all text-foreground', field.mono && 'type-mono')}>
             {field.value === null ||
             field.value === undefined ||
             field.value === ''
@@ -178,7 +179,7 @@ export function DetailBlock({
     <div>
       <p
         className={cn(
-          'mb-1.5 flex items-center gap-1.5 text-xs font-medium',
+          'mb-1.5 flex items-center gap-1.5 type-caption',
           isError ? 'text-destructive' : 'text-muted-foreground'
         )}
       >
@@ -187,8 +188,8 @@ export function DetailBlock({
       </p>
       <pre
         className={cn(
-          'max-h-64 overflow-auto rounded-md p-3 font-mono text-xs whitespace-pre-wrap break-all',
-          isError ? 'bg-destructive/10 text-destructive' : 'bg-muted'
+          'max-h-64 overflow-auto rounded-md border border-border p-2.5 type-mono whitespace-pre-wrap break-all',
+          isError ? 'border-transparent bg-status-danger-bg text-status-danger' : 'bg-surface text-foreground'
         )}
       >
         {children}

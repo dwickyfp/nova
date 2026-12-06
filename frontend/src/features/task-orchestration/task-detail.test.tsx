@@ -156,10 +156,25 @@ async function renderDetail(
   );
 }
 
+/** Run history opens from the selected step's Runs tab (frame 09b). */
+async function openHistory(screen: RenderResult) {
+  const inspector = screen.getByRole("complementary", { name: /^Step / });
+  await userEvent.click(inspector.getByRole("tab", { name: "Runs" }));
+  await userEvent.click(
+    inspector.getByRole("button", { name: "Open all runs" }),
+  );
+  await expect.element(screen.getByText("Run history")).toBeInTheDocument();
+}
+
+/** A step on the canvas; the open inspector repeats the selected name. */
+const stepNode = (screen: RenderResult, name: string) =>
+  screen.getByText(name, { exact: true }).first();
+
 describe("TaskDetail", () => {
   it("shows the persisted execution identity when a run is expanded", async () => {
     totalRuns = 2;
     const screen = await renderDetail();
+    await openHistory(screen);
     // The table scrolls sideways inside a narrow drawer, so the row's center
     // can sit outside the visible area. Click its first cell, as a user would.
     await userEvent.click(
@@ -183,87 +198,99 @@ describe("TaskDetail", () => {
     await expect.element(failedNode).not.toHaveTextContent("id_load");
   });
 
-  it("keeps the SQL modal open when a node run state refreshes", async () => {
+  it("keeps the step SQL open when a node run state refreshes", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     totalRuns = 0;
     const screen = await renderDetail(client);
-    await userEvent.click(screen.getByText("extract", { exact: true }));
-    await userEvent.click(
-      screen.getByRole("button", { name: "View SQL for extract" }),
-    );
-    const sql = page
-      .getByRole("dialog")
-      .getByText("INSERT INTO extract_target SELECT * FROM source_table");
+    // The page opens on the first step.
+    const sql = screen.getByLabelText("Task SQL syntax highlighted code");
     await expect.element(sql).toBeVisible();
+    await expect.element(sql).toHaveTextContent(/INSERT INTO\s+extract_target/);
+    await expect.element(sql).toHaveTextContent(/FROM\s+source_table/);
     client.setQueryData(["task-orchestration", "graph", detail.graph_id], {
       ...detail,
       nodes: detail.nodes.map((node) => ({ ...node, last_state: "running" })),
     });
     await expect
-      .element(screen.getByText("running", { exact: true }).first())
+      .element(screen.getByText("SQL · Running").first())
       .toBeVisible();
     await expect.element(sql).toBeVisible();
-    await userEvent.keyboard("{Escape}");
+    await expect.element(sql).toHaveTextContent(/extract_target/);
   });
 
   it.each([1280, 320])(
-    "shows the selected node SQL in a modal at %ipx",
+    "shows the selected step SQL in the inspector at %ipx",
     async (width) => {
       await page.viewport(width, 800);
       totalRuns = 0;
       const screen = await renderDetail();
-      await expect
-        .element(screen.getByRole("button", { name: /View SQL/ }))
-        .not.toBeInTheDocument();
-      await userEvent.click(screen.getByText("extract", { exact: true }));
-      const sqlButton = screen.getByRole("button", {
-        name: "View SQL for extract",
+      // The page opens on the first step, as frame 09 does.
+      const inspector = screen.getByRole("complementary", {
+        name: "Step extract",
       });
-      await expect.element(sqlButton).toBeVisible();
-      const pane = screen.container
-        .querySelector(".react-flow")!
-        .getBoundingClientRect();
-      expect(sqlButton.element().getBoundingClientRect().right).toBeGreaterThan(
-        pane.left + pane.width / 2,
-      );
-      await userEvent.click(sqlButton);
+      await expect.element(inspector).toBeVisible();
+      const bounds = inspector.element().getBoundingClientRect();
+      expect(bounds.left).toBeGreaterThanOrEqual(0);
+      expect(bounds.right).toBeLessThanOrEqual(width);
+      if (width >= 1024) {
+        // Beside the canvas on a wide screen, not over it.
+        const pane = screen.container
+          .querySelector(".react-flow")!
+          .getBoundingClientRect();
+        expect(bounds.left).toBeGreaterThanOrEqual(pane.right - 1);
+      }
       await expect
-        .element(
-          page
-            .getByRole("dialog", { name: "Task SQL" })
-            .getByText("INSERT INTO extract_target SELECT * FROM source_table"),
-        )
-        .toBeVisible();
-      await userEvent.keyboard("{Escape}");
-      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-      await expect.element(sqlButton).toHaveFocus();
-      await userEvent.click(screen.getByText("load", { exact: true }));
+        .element(inspector.getByLabelText("Task SQL syntax highlighted code"))
+        .toHaveTextContent(/INSERT INTO\s+extract_target/);
       await userEvent.click(
-        screen.getByRole("button", { name: "View SQL for load" }),
+        inspector.getByRole("button", { name: "Close step" }),
       );
+      await expect.element(inspector).not.toBeInTheDocument();
+      await userEvent.click(stepNode(screen, "load"));
+      const load = screen.getByRole("complementary", { name: "Step load" });
       await expect
-        .element(
-          page
-            .getByRole("dialog")
-            .getByText("INSERT INTO load_target SELECT * FROM source_table"),
-        )
-        .toBeVisible();
-      await vi.waitFor(() => {
-        expect(
-          getComputedStyle(page.getByRole("dialog").element()).opacity,
-        ).toBe("1");
-      });
+        .element(load.getByLabelText("Task SQL syntax highlighted code"))
+        .toHaveTextContent(/INSERT INTO\s+load_target/);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
       await page.screenshot();
-      await userEvent.keyboard("{Escape}");
       await page.viewport(1280, 800);
     },
   );
 
+  it("shows what the selected step did in its latest run", async () => {
+    totalRuns = 2;
+    const screen = await renderDetail();
+    await userEvent.click(stepNode(screen, "load"));
+    const inspector = screen.getByRole("complementary", { name: "Step load" });
+    await userEvent.click(inspector.getByRole("tab", { name: "Runs" }));
+    await expect
+      .element(inspector.getByText("1 succeeded · 1 failed"))
+      .toBeVisible();
+    // A run opens when it is chosen.
+    await userEvent.click(
+      inspector
+        .getByRole("list", { name: "Recent runs" })
+        .getByRole("button")
+        .first(),
+    );
+    await expect
+      .element(
+        inspector
+          .getByRole("alert")
+          .getByText("INSERT failed: target table does not exist"),
+      )
+      .toBeVisible();
+    await userEvent.click(inspector.getByRole("tab", { name: "Settings" }));
+    await expect.element(inspector.getByText("Manual")).toBeVisible();
+    await expect.element(inspector.getByText("alice")).toBeVisible();
+  });
+
   it("opens an error directly from a failed run in history", async () => {
     totalRuns = 2;
     const screen = await renderDetail();
+    await openHistory(screen);
     await userEvent.click(screen.getByRole("button", { name: "View error" }));
     await expect
       .element(
@@ -282,29 +309,39 @@ describe("TaskDetail", () => {
     [320, "light", 12],
     [320, "dark", 0],
   ] as const)(
-    "centres the graph above history at %ipx in %s with %i runs",
+    "keeps the graph centred across and above history at %ipx in %s with %i runs",
     async (width, theme, count) => {
       await page.viewport(width, 800);
       document.documentElement.classList.toggle("dark", theme === "dark");
       totalRuns = count;
       const screen = await renderDetail();
-      await expect.element(screen.getByText("extract")).toBeInTheDocument();
+      await expect.element(stepNode(screen, "extract")).toBeInTheDocument();
+      if (count > 0) await openHistory(screen);
+      await userEvent.click(screen.getByRole("button", { name: "Close step" }));
       const checkCentre = async () => {
         await vi.waitFor(() => {
           const pane = screen.container
             .querySelector(".react-flow")!
             .getBoundingClientRect();
-          const drawer = screen
-            .getByText("Run history")
-            .element()
-            .parentElement!.parentElement!.getBoundingClientRect();
+          // Without runs there is no history to open, so the whole pane counts.
+          const drawer =
+            count > 0
+              ? screen
+                  .getByText("Run history")
+                  .element()
+                  .parentElement!.parentElement!.getBoundingClientRect()
+              : { top: pane.bottom };
           const nodes = [
             ...screen.container.querySelectorAll(".react-flow__node"),
           ].map((node) => node.getBoundingClientRect());
           const top = Math.min(...nodes.map((node) => node.top));
           const bottom = Math.max(...nodes.map((node) => node.bottom));
+          const left = Math.min(...nodes.map((node) => node.left));
+          const right = Math.max(...nodes.map((node) => node.right));
+          // Centred across; it hangs from the top when it fits at 100% and
+          // zooms out to fit above history when it does not (frame 09).
           expect(
-            Math.abs((top + bottom) / 2 - (pane.top + drawer.top) / 2),
+            Math.abs((left + right) / 2 - (pane.left + pane.right) / 2),
           ).toBeLessThan(3);
           expect(top).toBeGreaterThan(pane.top);
           expect(bottom).toBeLessThan(drawer.top);
@@ -317,14 +354,16 @@ describe("TaskDetail", () => {
         });
       };
       await checkCentre();
-      await userEvent.click(
-        screen.getByRole("button", { name: "Collapse run history" }),
-      );
-      await checkCentre();
-      await userEvent.click(
-        screen.getByRole("button", { name: "Expand run history" }),
-      );
-      await checkCentre();
+      if (count > 0) {
+        await userEvent.click(
+          screen.getByRole("button", { name: "Collapse run history" }),
+        );
+        await checkCentre();
+        await userEvent.click(
+          screen.getByRole("button", { name: "Expand run history" }),
+        );
+        await checkCentre();
+      }
       await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));
       await userEvent.click(screen.getByRole("button", { name: "Fit view" }));
       await checkCentre();
@@ -339,9 +378,14 @@ describe("TaskDetail", () => {
     totalRuns = 12;
     const screen = await renderDetail();
 
-    // The flow renders both nodes.
-    await expect.element(screen.getByText("extract")).toBeInTheDocument();
-    await expect.element(screen.getByText("load")).toBeInTheDocument();
+    // The flow renders the schedule and both steps; history waits to be opened.
+    await expect.element(screen.getByText("Daily 02:00")).toBeInTheDocument();
+    await expect.element(stepNode(screen, "extract")).toBeInTheDocument();
+    await expect.element(stepNode(screen, "load")).toBeInTheDocument();
+    await expect
+      .element(screen.getByText("Run history"))
+      .not.toBeInTheDocument();
+    await openHistory(screen);
     // The drawer's resize handle and heading.
     await expect
       .element(screen.getByRole("separator", { name: "Resize run history" }))
@@ -353,6 +397,7 @@ describe("TaskDetail", () => {
     requestedUrls.length = 0;
     totalRuns = 12;
     const screen = await renderDetail();
+    await openHistory(screen);
 
     await userEvent.click(
       screen.getByRole("button", { name: "Collapse run history" }),
@@ -371,6 +416,7 @@ describe("TaskDetail", () => {
     requestedUrls.length = 0;
     totalRuns = 12;
     const screen = await renderDetail();
+    await openHistory(screen);
 
     await expect.element(screen.getByText("run9")).not.toBeInTheDocument();
     expect(
@@ -385,6 +431,7 @@ describe("TaskDetail", () => {
     totalRuns = 12;
     const screen = await renderDetail();
 
+    await openHistory(screen);
     await vi.waitFor(() =>
       expect(requestedUrls.some((url) => url.includes("offset=0"))).toBe(true),
     );
@@ -397,13 +444,18 @@ describe("TaskDetail", () => {
     );
   });
 
-  it("shows an empty state when the task has no runs", async () => {
+  it("says when the task has not run, with no history to open", async () => {
     requestedUrls.length = 0;
     totalRuns = 0;
     const screen = await renderDetail();
+    const inspector = screen.getByRole("complementary", { name: /^Step / });
+    await userEvent.click(inspector.getByRole("tab", { name: "Runs" }));
 
     await expect
-      .element(screen.getByText("No runs recorded yet"))
-      .toBeInTheDocument();
+      .element(inspector.getByText("This task has not run yet."))
+      .toBeVisible();
+    expect(
+      inspector.getByRole("button", { name: "Open all runs" }).query(),
+    ).toBeNull();
   });
 });

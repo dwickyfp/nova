@@ -58,6 +58,7 @@ from app.modules.assistant.schemas import (
     AttachmentView,
     ConsentDecisionRequest,
     ConsentDecisionResponse,
+    MessageFeedbackRequest,
     MessageRequest,
     MessageView,
     ThreadCreateRequest,
@@ -187,6 +188,70 @@ def _title_from(question: str, limit: int = 80) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+async def _summary_title(
+    thread_id: str, question: str, *, user_name: str,
+    provider_id: str | None, model: str | None,
+) -> str | None:
+    """Name the conversation with the model's short summary of the first question (A2).
+
+    Uses the model the person chose for this turn, through the same title call
+    LakeStudio makes. When that call fails it returns ``_title_from``'s title,
+    which is already stored, so nothing changes. Returns the stored title, or
+    ``None`` when the summary could not be saved.
+    """
+    from app.modules.agents.router import _generate_thread_title
+
+    title = await _generate_thread_title(question, provider_id=provider_id, model=model)
+    if not title or title == _title_from(question):
+        return None
+    try:
+        await assistant_repository.rename_thread(thread_id, title, user_name=user_name)
+    except Exception:  # noqa: BLE001 - a title is not worth failing a turn
+        logger.info("Could not save the conversation's summary title")
+        return None
+    return title
+
+
+#: How long the end of a first turn waits for its summary title.
+_TITLE_WAIT_SECONDS = 10.0
+
+
+async def _with_retries(frames: AsyncIterator[str]) -> AsyncIterator[str]:
+    """Pass frames on, saying when a failed call is run again (A3b).
+
+    A call to the tool that just failed, later in the same turn, is the retry:
+    after its card is announced a ``tool_retry`` frame points the failed card
+    at it, with the new call's redacted reason.
+    """
+    names: dict[str, str] = {}
+    failed: dict[str, str] = {}
+    async for frame in frames:
+        yield frame
+        if frame.startswith(f"event: {events.EVENT_TOOL_CALL}\n"):
+            data = _frame_data(frame)
+            call_id = str(data.get("tool_call_id") or "")
+            name = str(data.get("tool_name") or "")
+            status = str(data.get("status") or "")
+            if not call_id or not name:
+                continue
+            names[call_id] = name
+            if status == "failed":
+                failed[name] = call_id
+            elif status in {"pending", "approved", "running"}:
+                earlier = failed.get(name)
+                if earlier and earlier != call_id:
+                    del failed[name]
+                    purpose = data.get("purpose")
+                    yield events.tool_retry(
+                        earlier, call_id, purpose if isinstance(purpose, str) else None,
+                    )
+        elif frame.startswith(f"event: {events.EVENT_TOOL_STATUS}\n"):
+            data = _frame_data(frame)
+            call_id = str(data.get("tool_call_id") or "")
+            if data.get("status") == "failed" and call_id in names:
+                failed[names[call_id]] = call_id
+
+
 #: Turns that explain, help or ask back: Studio's fast limits are enough.
 _QUICK_INTENTS = frozenset({"direct_answer", "capability_help", "agent_catalog", "clarification"})
 #: Background learning tasks, kept so they are not collected mid-flight.
@@ -249,6 +314,7 @@ def _message_view(row: dict, user: dict | None = None) -> MessageView:
         completion_tokens=row.get("completion_tokens"),
         total_tokens=row.get("total_tokens"),
         model_name=row.get("model_name"),
+        feedback=row.get("feedback") if row.get("feedback") in ("like", "dislike") else None,
         attachments=[
             AttachmentView(
                 name=item["name"],
@@ -429,6 +495,36 @@ async def rename_thread(
     return _thread_view(thread)
 
 
+@router.put(
+    "/threads/{thread_id}/messages/{message_id}/feedback",
+    response_model=MessageFeedbackRequest,
+)
+async def set_message_feedback(
+    thread_id: str,
+    message_id: str,
+    body: MessageFeedbackRequest,
+    user: dict = Depends(get_current_user),
+) -> MessageFeedbackRequest:
+    """Like, dislike or clear one of Astro's answers in the caller's own thread (P8b)."""
+    await _require_thread(thread_id, user["username"])
+    if not await assistant_repository.set_feedback(
+        thread_id, message_id, body.feedback, user_name=user["username"]
+    ):
+        raise HTTPException(status_code=404, detail="Message not found")
+    await write_audit_log(
+        event_type="ASSISTANT",
+        user_name=user["username"],
+        action="FEEDBACK",
+        object_type="ASSISTANT_MESSAGE",
+        object_name=message_id,
+        status="SUCCESS",
+        decision=body.feedback or "clear",
+        session_id=user.get("session_id"),
+        active_role=user.get("active_role"),
+    )
+    return MessageFeedbackRequest(feedback=body.feedback)
+
+
 @router.delete("/threads/{thread_id}", status_code=204)
 async def delete_thread(
     thread_id: str,
@@ -511,17 +607,28 @@ async def send_message(
         title=thread_row["title"],
         workspace_file_id=thread_row.get("workspace_file_id"),
     )
+    # The person's approval mode for this chat (A6c): read-only calls ask
+    # unless they chose "Always allow read-only". Writes ask in both modes.
+    runtime.consent.read_only_mode = (
+        "allow" if body.approval_mode == "always_allow_read_only" else "ask"
+    )
     history = await assistant_repository.list_messages(thread_id, user_name=user_name)
+    title_task: asyncio.Task[str | None] | None = None
     if thread_row.get("title") == "New conversation" and body.content.strip() and not any(
         row["role"] == "user" for row in history
     ):
-        # The first question names the conversation, so history can be found.
+        # The first question names the conversation at once, so history can
+        # be found; the model's summary title replaces it while the turn runs.
         try:
             await assistant_repository.rename_thread(
                 thread_id, _title_from(body.content), user_name=user_name,
             )
         except Exception:  # noqa: BLE001 - a title is not worth failing a turn
             logger.info("Could not name the conversation")
+        title_task = asyncio.create_task(_summary_title(
+            thread_id, body.content, user_name=user_name,
+            provider_id=body.provider_id, model=body.model,
+        ))
     runtime.messages = [
         AssistantMessage(
             message_id=row["message_id"],
@@ -540,6 +647,21 @@ async def send_message(
     # Store the user's message before the stream starts, so a disconnect still
     # leaves a coherent transcript.
     attachments = body.prepared_attachments
+    if body.attachment_ids:
+        # Files uploaded ahead of the message (A7) join the ones sent inline and
+        # are checked together, so the message limits hold across both.
+        from app.modules.assistant.attachments import validate_attachments
+        from app.modules.assistant.uploads import take_uploads
+
+        try:
+            uploaded = await take_uploads(
+                body.attachment_ids, session_id=user.get("session_id"), user_name=user_name,
+            )
+            attachments = validate_attachments(
+                [item.model_dump() for item in body.attachments] + uploaded
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     prompt = attachment_prompt(body.content, attachments)
     await assistant_repository.append_message(
         thread_id, user_name=user_name, role="user", content=body.content,
@@ -595,11 +717,23 @@ async def send_message(
     ) -> asyncio.Future[Decision]:
         # Registration precedes publication so an immediate decision can resolve.
         approval_user = dict(context.user or user)
+        from app.modules.assistant.chat_grants import call_scopes
+
         future = consent_broker.open(
             invocation.tool_call_id,
             thread_id=thread_id,
             user=approval_user,
             classification=classification,
+            chat_scopes=(
+                call_scopes(
+                    invocation.tool_name, invocation.arguments,
+                    database=str(
+                        invocation.arguments.get("database") or context.database or ""
+                    ) or None,
+                    role=str(context.role or ""),
+                )
+                if classification == "read_only" else frozenset()
+            ),
             secure_fields=(
                 ("password",)
                 if invocation.tool_name == "provision_user"
@@ -679,7 +813,7 @@ async def send_message(
         # Neva speaks to people who look after Nova: internal names never reach
         # the screen or the stored transcript.
         plain = plain_frames()
-        frames = _within_turn_budget(_astro_loop(memory).run(
+        frames = _with_retries(_within_turn_budget(_astro_loop(memory).run(
             thread=runtime,
             user_content=prompt,
             context=context,
@@ -687,11 +821,18 @@ async def send_message(
             cancelled=lambda: False,
             model=body.model,
             provider_id=body.provider_id,
-        ), context)
+        ), context))
+        title_sent = title_task is None
         try:
             async for raw in frames:
                 if await request.is_disconnected():
                     break
+                if not title_sent and title_task is not None and title_task.done():
+                    title_sent = True
+                    if not title_task.cancelled() and title_task.exception() is None:
+                        title = title_task.result()
+                        if title:
+                            yield events.thread_title(thread_id, title)
                 for frame in plain(raw):
                     if frame.startswith(f"event: {events.EVENT_TEXT_DELTA}"):
                         reply_parts.append(_text_from_frame(frame))
@@ -723,6 +864,14 @@ async def send_message(
         finally:
             # Runs on a disconnect too: the reply is kept either way.
             await persist()
+        if not title_sent and title_task is not None:
+            # A short turn: the title is settled before the turn ends.
+            try:
+                title = await asyncio.wait_for(asyncio.shield(title_task), _TITLE_WAIT_SECONDS)
+            except Exception:  # noqa: BLE001 - a title is not worth failing a turn
+                title = None
+            if title:
+                yield events.thread_title(thread_id, title)
         if done_frame is not None:
             yield done_frame
 
@@ -754,8 +903,10 @@ async def resolve_tool_call(
     Without this, any authenticated user who learned a ``tool_call_id`` could
     approve another user's call (NOVA-70).
 
-    A decision covers this one call: there is no conversation-wide grant, and
-    read-only calls never wait for one.
+    A decision covers this one call, unless the person picks "Allow for this
+    chat" (P9): then later read-only calls that read the same sources as the
+    same role run without asking. Writes always ask, and an admin's "ask every
+    time" policy still asks.
     """
     owner = consent_broker.owner_of(tool_call_id, user=user)
     if owner is None or owner[1] != user["username"]:
@@ -785,6 +936,19 @@ async def resolve_tool_call(
             raise HTTPException(status_code=400, detail="Invalid secure input")
     elif secure_fields and body.decision == "allow_once":
         raise HTTPException(status_code=400, detail="Secure input is required")
+    if body.always_allow_read_only:
+        # A3b checkbox: later read-only calls in this chat run without asking.
+        runtime = thread_store.get(owner[0], user_name=user["username"])
+        if runtime is not None:
+            runtime.consent.read_only_mode = "allow"
+    if body.scope == "chat":
+        # P9 "Allow for this chat": the sources this read-only call reads, as
+        # this role. The broker recorded them from the loop's own view of the
+        # call; a write or an unscoped call has none, so this is "Allow once".
+        scopes = consent_broker.chat_scopes_of(tool_call_id)
+        runtime = thread_store.get(owner[0], user_name=user["username"])
+        if scopes and runtime is not None:
+            runtime.consent.chat_grants |= scopes
     resolved = consent_broker.resolve(
         tool_call_id,
         ConsentApproval(body.secure_input) if body.secure_input is not None else True,
@@ -794,6 +958,36 @@ async def resolve_tool_call(
         tool_call_id=tool_call_id,
         status="approved" if resolved else "cancelled",
     )
+
+
+@router.post("/attachments", status_code=201)
+async def upload_attachment(
+    file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Keep one file for the caller's next Astro message (A7).
+
+    The panel uploads a file as soon as it is picked and shows the upload's
+    progress; the message then names the returned ``upload_id``. The file is
+    checked with the same rules as a file sent inside a message.
+    """
+    from app.modules.assistant.uploads import MAX_UPLOAD_BYTES, UploadError, stage_upload
+
+    session_id = user.get("session_id")
+    if not session_id:
+        raise HTTPException(status_code=400, detail="Sign in again to attach files.")
+    data = bytearray()
+    while chunk := await file.read(256 * 1024):
+        data.extend(chunk)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="The file must be 2 MB or smaller.")
+    try:
+        return await stage_upload(
+            session_id=session_id, user_name=user["username"],
+            name=file.filename or "", data=bytes(data),
+        )
+    except UploadError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post(

@@ -16,25 +16,26 @@ Your active role must be able to manage security, such as `ACCOUNTADMIN`.
 
 ## The Roles page
 
-In the left menu, under **Access Control**, click **Roles**. The table lists
-every role with:
+In the sidebar, under **Governance**, click **Roles**. Each role is a row
+with:
 
-| Column | Meaning |
+| Part | Meaning |
 | --- | --- |
-| **Role** | The role name. **Protected** marks `ACCOUNTADMIN`. |
-| **Type** | **Built-in** roles come with the engine. **Custom** roles were created by your team. |
-| **Members** | How many users and roles belong to it. |
-| **Privileges** | How many permissions it has. |
-| **Actions** | **View Detail** and **Delete**. |
+| Name and note | The role name, with a short note on what it is. |
+| **Type** | **Protected** for `ACCOUNTADMIN`, **Built-in** for roles that come with the engine, or **Custom** for roles your team created. |
+| **Members**, **Privileges**, **Nested** | How many users have it, how many permissions it has, and how many roles it includes. |
+| Status | **Built-in**, **In use** when someone has it, or **Unused**. |
 
-Filter with **Search roles...** or the **Type** filter (**Built-in** or
-**Custom**). **Ask Neva** opens the assistant with a question about roles.
+Filter with **Search roles**, or choose **Custom** or **Built-in**. **Ask
+Astro** opens the assistant with a question about roles.
 
 ## Create a role
 
-1. Click **Create Role**.
-2. Type the **Role name**, for example `analyst_readonly`.
-3. Click **Create**.
+1. Click **Create role**.
+2. Type the **Name**, for example `ANALYST_READONLY`: uppercase letters,
+   numbers, and underscores.
+3. Choose **Empty role**, or choose **Inherit from a role** and select the role to nest. Each role needs its own data privileges while Ranger serves access. **Copy privileges from a role** is unavailable until the W5 policy cutover.
+4. Click **Create role**.
 
 You can also create a role with a description on the **Data Access** page
 (**Roles** tab, **Create a role**), or in SQL:
@@ -48,15 +49,29 @@ A new role has no data. Give it data next: see
 
 ## See what a role has
 
-Click a role's row, or **View Detail** in its **...** menu. The detail page
-shows:
+Click a role's name, or **Open** in its **...** menu. The detail page shows the
+role's type and member count under its name, and three tabs:
 
-- **About**: **Role Name**, **Type**, **Status** (**Protected** or **Not
-  Protected**), **Members**, and **Privileges**.
-- **Privileges**: every permission, with **Privilege Type**, **Scope (Object
-  Type)**, **Catalog**, **Database**, **Object Name**, and **Grantable**. Filter
-  by **Scope** or **Grantability**.
-- **Members**: the users who have the role.
+- **Privileges**: every permission, with its **Object**, **Kind**,
+  **Privilege**, **Catalog**, and whether it **Can grant** it on. Search with
+  **Search objects**, choose an object kind, or choose **Can grant** or
+  **Cannot grant**. **Add privilege** lets the role use a table: choose the
+  **Database**, the **Table**, and the **Privileges**, then click **Add
+  privilege**. **Revoke privilege** in a row's **...** menu takes one away.
+- **Members**: the users who have the role, whether they use it as their
+  **Default role** or **Can switch to** it, their **Host**, and their last
+  sign-in. **Add members** gives the role to more users; **Remove from role**
+  in a row's **...** menu takes it away.
+- **Nested roles**: the roles nested in this one and the roles it is granted
+  to, with a diagram of the chain. **Nest a role** nests another role in this
+  one. **Nested by** shows who recorded each grant and when. A dash means there is no
+  recorded grant. Nesting does not pass on data access; see **Limits** below.
+
+In **Add privilege**, choose **Table**, **Database** or **Catalog** to grant access to one named object. **Stage** and **Semantic view** show why individual grants are unavailable. Only security administrators can grant privileges. The **Members can grant this to others** switch is disabled.
+
+`ACCOUNTADMIN` and built-in roles cannot be changed here.
+
+**Ask Astro** opens the assistant to explain the role's access.
 
 In SQL, list a role's permissions with:
 
@@ -78,11 +93,11 @@ Give roles from the **Users** page (**Grant role**), or in SQL with
 
 ## Delete a role
 
-1. In the role's **...** menu, click **Delete**.
-2. Confirm with **Delete Role**.
+1. In the role's **...** menu, click **Drop role**.
+2. Confirm with **Drop role**.
 
 Deleting a role removes it from everyone who had it. This cannot be undone.
-**Delete** is turned off for built-in and protected roles.
+Built-in and protected roles have no **...** menu, so they cannot be dropped.
 
 In SQL, the worksheet asks you to confirm before it runs:
 
@@ -92,7 +107,7 @@ DROP ROLE DOCS_QA_ACL_VIEWER;
 
 ## The protected ACCOUNTADMIN role
 
-Nova refuses every attempt to change `ACCOUNTADMIN`, whether from the console
+LakeSpace refuses every attempt to change `ACCOUNTADMIN`, whether from the console
 or from SQL. These were run in a worksheet as an administrator:
 
 ```sql
@@ -133,3 +148,8 @@ a transfer are unavailable.
   under `role_b` do not get `role_a`'s tables. Give each role its own access.
 - A role you create is ready to use at once, but data you give it takes a few
   seconds to apply.
+
+
+The **Description** in **Create role** appears in the roles list.
+
+The Members tab shows who granted each membership and when a successful query last used the role. Select members to copy their account identities.

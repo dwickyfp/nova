@@ -20,11 +20,11 @@ function formatLongSeconds(totalSeconds: number): string {
   return remainingMinutes > 0 ? `${hours}h ${remainingMinutes}m` : `${hours}h`
 }
 
-/** A duration in milliseconds: `850ms`, `2.35s`, `1m 15s`, `1h 2m`. */
+/** A duration in milliseconds: `850ms`, `2.35s`, `48s`, `1m 15s`, `1h 2m`. */
 export function formatDuration(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms)) return EMPTY
   if (ms < 1000) return `${Math.round(ms)}ms`
-  if (ms < 60_000) return `${(ms / 1000).toFixed(2)}s`
+  if (ms < 60_000) return `${Number((ms / 1000).toFixed(2))}s`
   return formatLongSeconds(ms / 1000)
 }
 

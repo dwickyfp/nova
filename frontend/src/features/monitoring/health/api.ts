@@ -4,6 +4,7 @@ export type AlertStatus = "firing" | "ok" | "unknown";
 export type AlertSeverity = "critical" | "warning" | "info";
 
 export type Alert = {
+  rule?: RuleRevision | null;
   id: string;
   title: string;
   category: string;
@@ -70,21 +71,18 @@ export const SEVERITY_RANK: Record<AlertSeverity, number> = {
  * (unproven) sits between firing and ok — it is not a pass.
  */
 export function sortAlerts(alerts: Alert[]): Alert[] {
-  const statusRank: Record<AlertStatus, number> = {
-    firing: 0,
-    unknown: 1,
-    ok: 2,
-  };
-  return [...alerts].sort((a, b) => {
-    if (statusRank[a.status] !== statusRank[b.status]) {
-      return statusRank[a.status] - statusRank[b.status];
-    }
-    if (SEVERITY_RANK[a.severity] !== SEVERITY_RANK[b.severity]) {
-      return SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity];
-    }
-    if (a.category !== b.category) return a.category.localeCompare(b.category);
-    return a.title.localeCompare(b.title);
-  });
+  // Frame 54: firing rules lead, most severe first; the rest keep the order
+  // the API returns them in.
+  const firing = alerts
+    .map((alert, index) => ({ alert, index }))
+    .filter(({ alert }) => alert.status === "firing")
+    .sort(
+      (a, b) =>
+        SEVERITY_RANK[a.alert.severity] - SEVERITY_RANK[b.alert.severity] ||
+        a.index - b.index,
+    )
+    .map(({ alert }) => alert);
+  return [...firing, ...alerts.filter((alert) => alert.status !== "firing")];
 }
 
 /** Only firing alerts; used by the summary strip. */
@@ -121,44 +119,53 @@ export const FINDING_TONE: Record<
   REVIEW: "neutral",
 };
 
-/** Human label for the overall audit verdict. */
-export function verdictLabel(result: string): string {
-  switch (result) {
-    case "PRODUCTION_ACCEPTANCE_PASSED":
-      return "Production ready";
-    case "PRODUCTION_ACCEPTANCE_PENDING":
-      return "Pending review";
-    case "PRODUCTION_ACCEPTANCE_NEEDS_CHANGE":
-      return "Needs change";
-    case "PRODUCTION_ACCEPTANCE_BLOCKED":
-      return "Blocked";
-    default:
-      return result;
-  }
+export type RuleDefinition = {
+  name: string;
+  signal:
+    | "be.disk_used_pct"
+    | "query.latency_p95_ms"
+    | "query.error_ratio"
+    | "job.compaction_failures";
+  direction: "above" | "below";
+  duration_minutes?: number;
+  threshold: number;
+  severity: "warning" | "critical";
+};
+export type RuleRevision = {
+  rule_id: string;
+  revision: number;
+  definition: RuleDefinition | null;
+  previous_definition: RuleDefinition | null;
+};
+export function saveRule(
+  id: string,
+  revision: number,
+  definition: RuleDefinition,
+) {
+  return api.put<RuleRevision>(`/monitoring/alerts/rules/${id}`, {
+    revision,
+    definition,
+  });
+}
+export function deleteRule(rule: RuleRevision) {
+  return api.delete<RuleRevision>(
+    `/monitoring/alerts/rules/${rule.rule_id}?revision=${rule.revision}`,
+  );
+}
+export function restoreRule(rule: RuleRevision) {
+  return api.post<RuleRevision>(
+    `/monitoring/alerts/rules/${rule.rule_id}/restore?revision=${rule.revision}`,
+  );
+}
+export function deletedRules() {
+  return api.get<RuleRevision[]>("/monitoring/alerts/rules?deleted=true");
 }
 
-export const VERDICT_TONE: Record<
-  string,
-  "success" | "warning" | "danger" | "neutral"
-> = {
-  PRODUCTION_ACCEPTANCE_PASSED: "success",
-  PRODUCTION_ACCEPTANCE_PENDING: "neutral",
-  PRODUCTION_ACCEPTANCE_NEEDS_CHANGE: "warning",
-  PRODUCTION_ACCEPTANCE_BLOCKED: "danger",
-};
-
-/** Findings ordered worst-first, then by category for stable rendering. */
-export function sortFindings(findings: Finding[]): Finding[] {
-  const rank: Record<FindingStatus, number> = {
-    BLOCKED: 0,
-    NEEDS_CHANGE: 1,
-    REVIEW: 2,
-    PASS: 3,
-  };
-  return [...findings].sort((a, b) => {
-    if (rank[a.status] !== rank[b.status])
-      return rank[a.status] - rank[b.status];
-    if (a.category !== b.category) return a.category.localeCompare(b.category);
-    return a.name.localeCompare(b.name);
-  });
+export function previewRule(definition: RuleDefinition) {
+  return api.post<{
+    samples: number;
+    warnings: number;
+    longest_minutes: number;
+    value: number | null;
+  }>("/monitoring/alerts/rules/preview", definition);
 }

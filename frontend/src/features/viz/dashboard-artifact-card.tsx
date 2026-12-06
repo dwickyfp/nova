@@ -17,8 +17,8 @@ export function DashboardArtifactCard({ block }: { block: DashboardArtifactBlock
             <LayoutDashboard aria-hidden="true" className="size-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-semibold">{block.title}</h3>
-            <p className="mt-0.5 text-xs text-muted-foreground">
+            <h3 className="type-body-medium">{block.title}</h3>
+            <p className="mt-0.5 type-caption text-muted-foreground">
               {block.charts.length} chart{block.charts.length === 1 ? "" : "s"}
               {block.charts.length
                 ? `: ${block.charts.map((chart) => chart.title).join(", ")}`
@@ -33,7 +33,7 @@ export function DashboardArtifactCard({ block }: { block: DashboardArtifactBlock
                 search: { view: "artifacts", item: block.artifact_id },
               })
             }
-            className="rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+            className="rounded-md border px-3 py-1.5 type-caption-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
           >
             Open dashboard
           </button>

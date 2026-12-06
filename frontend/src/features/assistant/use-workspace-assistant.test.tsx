@@ -9,6 +9,7 @@ const createThread = vi.fn();
 const streamAssistantTurn = vi.fn();
 
 vi.mock("./thread-client", () => ({
+  setMessageFeedback: vi.fn(),
   createThread: (...args: unknown[]) => createThread(...args),
   getThread: vi.fn(),
   listThreads: vi.fn(async () => ({ threads: [], count: 0 })),

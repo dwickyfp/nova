@@ -5,15 +5,15 @@ description: Understand drafts, publications, permissions and change receipts in
 
 ## What is available
 
-Nova stores dataset, chart and dashboard definitions with a history of their
+LakeSpace stores dataset, chart and dashboard definitions with a history of their
 changes. The [native dashboard editor](/docs/dataviz/native-dashboards) in
-Dataviz and the Dataviz assistant both use these records; integrations can use them too.
+Dataviz and Astro on a dashboard both use these records; integrations can use them too.
 Dashboards from the earlier BI tool were not converted.
 
 ## Table and view datasets
 
 Integrations can inspect a table or view, select columns, and save a native
-dataset in an accessible workspace. Nova checks the source identity, column
+dataset in an accessible workspace. LakeSpace checks the source identity, column
 types and permission to read those columns before saving. Inspection returns
 schema information without sampling data rows. Your active role needs both
 schema-inspection and data-read permission.
@@ -29,7 +29,7 @@ a source also contains other types. Unsupported types are refused explicitly.
 ## SQL datasets
 
 Integrations can also inspect and save a dataset from one read-only `SELECT`
-or `WITH ... SELECT` query over governed tables and views. Nova validates the
+or `WITH ... SELECT` query over governed tables and views. LakeSpace validates the
 query, resolves its source identities and obtains output types and nullability
 from the SQL analyzer. It does not guess types from a sample of rows.
 
@@ -47,7 +47,7 @@ A SQL dataset can use named parameters such as `:cities` or `:min_amount`.
 Declare every parameter when you inspect and save the query. A declaration
 names the parameter and its type: text, Boolean, integer, decimal, date,
 timestamp or a fixed list of allowed text values. It can also allow several
-values, NULL, a default, allowed values, and a minimum or maximum. Nova refuses
+values, NULL, a default, allowed values, and a minimum or maximum. LakeSpace refuses
 a query that uses an undeclared name.
 
 ```sql
@@ -61,7 +61,7 @@ decimal with a default of 0. The analyzer derives output types from the
 declarations without reading data rows. Changing a declaration changes the
 inspected schema, so inspect again before saving.
 
-Supply values when you preview the dataset. Nova sends them to the engine as
+Supply values when you preview the dataset. LakeSpace sends them to the engine as
 typed values, never as SQL text, and checks each value against its declaration
 first. A missing required value, a wrong type, a value outside the allowed range
 or an unknown parameter name is refused before the query runs. An omitted value
@@ -69,13 +69,13 @@ uses its default. Values never widen access: row filters and masks for your
 active role still apply. Preview values are not saved with the dataset and do
 not appear in query history.
 
-Parameters marked sensitive cannot be previewed yet. Nova refuses them until
+Parameters marked sensitive cannot be previewed yet. LakeSpace refuses them until
 the engine can keep their values out of its own logs.
 
 ## Semantic datasets
 
 Integrations can select dimensions, metrics and named filters from a published
-Semantic View. The dataset pins that model version and its definition. Nova uses
+Semantic View. The dataset pins that model version and its definition. LakeSpace uses
 the model's declared relationships and calculation rules, checks your source and
 entity access, and derives output types from the analyzer.
 
@@ -88,7 +88,7 @@ access still permits it.
 ### Metrics at the chart's level of detail
 
 A semantic dataset keeps one row for each combination of its dimensions. When a
-chart shows fewer of those dimensions, Nova asks the Semantic View for each
+chart shows fewer of those dimensions, LakeSpace asks the Semantic View for each
 metric again at the chart's own grouping. A margin defined as
 `SUM(profit) / SUM(revenue)` per region is therefore the ratio for the whole
 region, not the sum of each day's margin. A chart with no dimensions shows one
@@ -115,7 +115,7 @@ Creating a dataset this way requires permission to create resources in the
 workspace as well as permission to edit the dashboard.
 
 Removing a dataset reference from a draft does not release a reference held by
-an earlier publication. Nova refuses to delete a dataset while a live dashboard's
+an earlier publication. LakeSpace refuses to delete a dataset while a live dashboard's
 draft or retained publication depends on it.
 
 ## Preview dataset rows
@@ -124,7 +124,7 @@ Integrations can preview a saved table, view, SQL or semantic dataset. A preview
 revision you last read and permission to read its data with your current role.
 Draft previews require edit permission and can use an exact saved revision even
 after a newer draft is saved. Publication previews use the published
-revision. Nova checks the source and your access again before returning rows.
+revision. LakeSpace checks the source and your access again before returning rows.
 If either changes during the request, reload and inspect the source again.
 
 Each page contains at most 200 rows and one MiB of data and schema. The response
@@ -164,7 +164,7 @@ the limit allowed. Sums of whole numbers and decimals keep their exact values.
 
 An editor can inspect a new table, view, SQL query or semantic selection and explicitly save that
 source as a new dataset revision. Submit the source identity and schema from
-the new inspection together with the draft revision you last read. Nova checks
+the new inspection together with the draft revision you last read. LakeSpace checks
 the source and permission again before saving. A conflicting edit requires a
 reload and review.
 
@@ -203,11 +203,11 @@ result are not shown yet: such a note and line are hidden, and such a value
 shows a dash. On a phone, the page shows its charts, filters, text, images and
 labelled icons in one column, in its phone order, then in reading order.
 
-Dashboards saved before canvases existed used a grid of 12 columns. Nova keeps
+Dashboards saved before canvases existed used a grid of 12 columns. LakeSpace keeps
 those saved versions exactly as they are and reads them as canvas pages 1,200
 pixels wide that scroll down; every chart keeps its place and size. Integrations
 written for the grid can still create a dashboard in the grid form and still
-send grid changes to move, add, replace or remove a widget. Nova applies them to
+send grid changes to move, add, replace or remove a widget. LakeSpace applies them to
 the canvas. Sending an earlier change again with its original operation ID
 returns its original receipt.
 
@@ -252,7 +252,7 @@ retain the execution outcome without displaying the generated source query.
 ## Safe changes
 
 Every change needs an operation ID. Edits also need the revision the client
-last read. If another edit has changed that revision, Nova refuses the stale
+last read. If another edit has changed that revision, LakeSpace refuses the stale
 change with a conflict; the client must reload before deciding what to submit.
 
 If a response is lost, the client can look up the operation receipt to determine
@@ -269,7 +269,7 @@ publishing requires **publish** and **edit**. Export permission is separate.
 
 > **Note:** Document permission never grants access to the data behind a chart.
 
-Only the document owner can delete it. Nova blocks deletion when another live
+Only the document owner can delete it. LakeSpace blocks deletion when another live
 document's draft or retained publication depends on it, including dependencies
 through an older chart revision. Deletion hides the document and retains its
 definitions, change receipts and audit history. There is no permanent-purge or

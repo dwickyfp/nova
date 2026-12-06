@@ -82,7 +82,7 @@ export function fetchAIUsage(filters: UsageFilters, signal?: AbortSignal) {
 }
 
 export const sourceLabels: Record<UsageSource, string> = {
-  assistant: "Nova Studio / Assistant",
+  assistant: "Studio / Astro",
   functions: "AI Functions",
   function_tokens: "Measured AI function tokens",
 };

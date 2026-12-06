@@ -4,7 +4,7 @@ import type { ProposedRewrite } from "@/features/assistant/query-attach";
 import { rewriteBlocks } from "./rewrite-blocks";
 
 /**
- * Neva's suggested SQL, floating over the editor as one unified diff: the
+ * Astro's suggested SQL, floating over the editor as one unified diff: the
  * current lines on top, the suggested lines below them.
  */
 export function RewriteReview({
@@ -25,13 +25,13 @@ export function RewriteReview({
 
   return (
     <section
-      aria-label="Suggested change from Neva"
-      className="pointer-events-auto flex max-h-[min(60%,26rem)] flex-col overflow-hidden rounded-xl bg-background/95 supports-[backdrop-filter]:bg-background/75 shadow-[0_12px_40px_-16px_rgb(0_0_0/0.35)] backdrop-blur-xl backdrop-saturate-150"
+      aria-label="Suggested change from Astro"
+      className="pointer-events-auto flex max-h-[min(60%,26rem)] flex-col overflow-hidden rounded-lg border border-border bg-popover shadow-lg"
     >
-      <header className="flex items-center gap-3 px-4 pt-3 pb-2">
-        <p className="text-sm font-medium">Suggested change</p>
-        <p className="text-xs text-muted-foreground">from Neva</p>
-        <p className="ml-auto font-mono text-xs tabular-nums">
+      <header className="flex h-10 items-center gap-2 border-b border-divider px-3">
+        <p className="type-body-medium text-foreground">Suggested change</p>
+        <p className="type-caption text-muted-foreground">from Astro</p>
+        <p className="ml-auto type-mono tabular-nums">
           <span className={added ? "text-success-strong" : "text-muted-foreground"}>
             +{added}
           </span>{" "}
@@ -45,11 +45,11 @@ export function RewriteReview({
         {blocks.map((block) => (
           <div key={block.key} className="py-1">
             {blocks.length > 1 ? (
-              <p className="px-2 pb-1 font-mono text-xs text-muted-foreground">
+              <p className="px-2 pb-1 type-mono text-muted-foreground">
                 Line {block.line}
               </p>
             ) : null}
-            <ol className="overflow-x-auto rounded-lg font-mono text-xs leading-5">
+            <ol className="overflow-x-auto rounded-md type-mono leading-5">
               {block.rows.map((row, index) => (
                 <li
                   key={`${row.kind}-${row.old ?? ""}-${row.new ?? ""}-${index}`}
@@ -62,13 +62,13 @@ export function RewriteReview({
                 >
                   <span
                     aria-hidden="true"
-                    className="select-none pr-2 text-right text-muted-foreground tabular-nums"
+                    className="select-none pr-2 text-right text-disabled tabular-nums"
                   >
                     {row.old}
                   </span>
                   <span
                     aria-hidden="true"
-                    className="select-none pr-2 text-right text-muted-foreground tabular-nums"
+                    className="select-none pr-2 text-right text-disabled tabular-nums"
                   >
                     {row.new}
                   </span>
@@ -97,7 +97,7 @@ export function RewriteReview({
         ))}
       </div>
 
-      <footer className="flex items-center justify-end gap-2 px-4 pt-2 pb-3">
+      <footer className="flex h-11 items-center justify-end gap-1.5 border-t border-divider px-3">
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
@@ -105,7 +105,7 @@ export function RewriteReview({
           Apply
         </Button>
         <Button type="button" size="sm" onClick={onApplyAndRun}>
-          Apply &amp; Run
+          Apply and run
         </Button>
       </footer>
     </section>

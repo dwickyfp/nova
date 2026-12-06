@@ -86,20 +86,20 @@ export function CommentsPanel({ open, onOpenChange, dashboardId, definition, pag
         <SheetDescription>Notes for people working on this dashboard. They never change its data.</SheetDescription>
       </SheetHeader>
       <div className='min-h-0 flex-1 space-y-3 overflow-y-auto p-4'>
-        {comments.isPending ? <p className='text-sm text-muted-foreground'>Loading comments…</p>
-          : comments.isError ? <p className='text-sm text-muted-foreground'>Comments could not be loaded.</p>
-            : !shown.length ? <p className='text-sm text-muted-foreground'>{all.length ? 'Every comment is resolved.' : 'No comments yet.'}</p>
+        {comments.isPending ? <p className='type-body text-muted-foreground'>Loading comments…</p>
+          : comments.isError ? <p className='type-body text-muted-foreground'>Comments could not be loaded.</p>
+            : !shown.length ? <p className='type-body text-muted-foreground'>{all.length ? 'Every comment is resolved.' : 'No comments yet.'}</p>
               : <ul className='space-y-3'>{shown.map(comment => <li key={comment.comment_id}
                 className='space-y-1.5 rounded-md border p-3' data-resolved={comment.resolved_at ? 'true' : undefined}>
                 <div className='flex items-baseline gap-2'>
-                  <span className='text-sm font-medium'>{comment.author}</span>
-                  <span className='truncate text-xs text-muted-foreground'>{when(comment.created_at)}</span>
+                  <span className='type-body-medium'>{comment.author}</span>
+                  <span className='truncate type-caption text-muted-foreground'>{when(comment.created_at)}</span>
                 </div>
-                <p className='text-xs text-muted-foreground'>{place(comment)}</p>
-                <p className='text-sm whitespace-pre-wrap break-words'>{comment.body}</p>
+                <p className='type-caption text-muted-foreground'>{place(comment)}</p>
+                <p className='type-body whitespace-pre-wrap break-words'>{comment.body}</p>
                 <div className='flex items-center gap-1'>
-                  {comment.resolved_at && <span className='mr-auto text-xs text-muted-foreground'>Resolved by {comment.resolved_by}</span>}
-                  {canComment && <Button variant='ghost' size='sm' className='h-7 px-2 text-xs' disabled={resolve.isPending}
+                  {comment.resolved_at && <span className='mr-auto type-caption text-muted-foreground'>Resolved by {comment.resolved_by}</span>}
+                  {canComment && <Button variant='ghost' size='sm' className='h-7 px-2 type-caption' disabled={resolve.isPending}
                     onClick={() => resolve.mutate(comment)}>
                     {comment.resolved_at ? <><RotateCcw />Reopen</> : <><Check />Resolve</>}
                   </Button>}
@@ -108,15 +108,15 @@ export function CommentsPanel({ open, onOpenChange, dashboardId, definition, pag
                     onClick={() => remove.mutate(comment)}><Trash2 /></Button>}
                 </div>
               </li>)}</ul>}
-        {resolvedCount > 0 && <Button variant='link' size='sm' className='h-auto p-0 text-xs' onClick={() => setShowResolved(!showResolved)}>
+        {resolvedCount > 0 && <Button variant='link' size='sm' className='h-auto p-0 type-caption' onClick={() => setShowResolved(!showResolved)}>
           {showResolved ? 'Hide resolved' : `Show resolved (${resolvedCount})`}
         </Button>}
       </div>
       {canComment ? <form className='space-y-2 border-t p-4' onSubmit={event => { event.preventDefault(); if (body.trim()) post.mutate() }}>
         <div className='flex items-center gap-2'>
-          <Label htmlFor='comment-about' className='shrink-0 text-xs text-muted-foreground'>About</Label>
+          <Label htmlFor='comment-about' className='shrink-0 type-caption text-muted-foreground'>About</Label>
           <Select value={about} onValueChange={value => setAbout(value as typeof about)}>
-            <SelectTrigger id='comment-about' className='h-8 w-full'><SelectValue /></SelectTrigger>
+            <SelectTrigger id='comment-about' className='w-full'><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value='dashboard'>The whole dashboard</SelectItem>
               <SelectItem value='page'>This page</SelectItem>
@@ -127,10 +127,10 @@ export function CommentsPanel({ open, onOpenChange, dashboardId, definition, pag
         <Textarea aria-label='Comment' value={body} maxLength={MAX_COMMENT} rows={3} placeholder='Write a comment'
           onChange={event => setBody(event.target.value)} />
         <div className='flex items-center justify-between'>
-          <span className='text-xs text-muted-foreground'>{body.length > MAX_COMMENT - 200 ? `${MAX_COMMENT - body.length} characters left` : ''}</span>
+          <span className='type-caption text-muted-foreground'>{body.length > MAX_COMMENT - 200 ? `${MAX_COMMENT - body.length} characters left` : ''}</span>
           <Button type='submit' size='sm' disabled={!body.trim() || post.isPending}>{post.isPending ? 'Posting…' : 'Post'}</Button>
         </div>
-      </form> : <p className='border-t p-4 text-xs text-muted-foreground'>Your access lets you read comments but not write them.</p>}
+      </form> : <p className='border-t p-4 type-caption text-muted-foreground'>Your access lets you read comments but not write them.</p>}
     </SheetContent>
   </Sheet>
 }

@@ -1,16 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  ASSISTANT_DEFAULT_OFFSET_Y,
   ASSISTANT_DEFAULT_WIDTH,
   ASSISTANT_MAX_WIDTH,
   ASSISTANT_MIN_WIDTH,
-  ASSISTANT_OFFSET_Y_MARGIN,
-  ASSISTANT_TOGGLE_REST_BOTTOM,
   assistantCollapsedToPersist,
-  clampAssistantOffsetY,
   clampAssistantWidth,
-  assistantRestOffsetY,
-  parseAssistantOffsetY,
   parseAssistantWidth,
 } from "./assistant-panel-state";
 
@@ -53,55 +47,5 @@ describe("assistant panel width bounds", () => {
     expect(parseAssistantWidth("10")).toBe(ASSISTANT_MIN_WIDTH);
     expect(parseAssistantWidth(undefined)).toBe(ASSISTANT_DEFAULT_WIDTH);
     expect(parseAssistantWidth("not-a-number")).toBe(ASSISTANT_DEFAULT_WIDTH);
-  });
-});
-
-describe("assistant toggle vertical offset", () => {
-  // A resting button in an 800px viewport: 48px tall, 16px from the bottom.
-  const restRect = {
-    top: 800 - ASSISTANT_TOGGLE_REST_BOTTOM - 48,
-    bottom: 800 - ASSISTANT_TOGGLE_REST_BOTTOM,
-  };
-  const viewport = 800;
-
-  it("defaults to zero and parses a persisted value as an integer", () => {
-    expect(parseAssistantOffsetY(undefined)).toBe(ASSISTANT_DEFAULT_OFFSET_Y);
-    expect(parseAssistantOffsetY("120")).toBe(120);
-    expect(parseAssistantOffsetY("-40")).toBe(-40);
-    expect(parseAssistantOffsetY("not-a-number")).toBe(
-      ASSISTANT_DEFAULT_OFFSET_Y,
-    );
-  });
-
-  it("allows moving up until the margin below the top edge", () => {
-    const maxUp = clampAssistantOffsetY(viewport, restRect, viewport);
-    expect(maxUp).toBe(restRect.top - ASSISTANT_OFFSET_Y_MARGIN);
-  });
-
-  it("allows moving down only as far as the bottom margin", () => {
-    const maxDown = clampAssistantOffsetY(-viewport, restRect, viewport);
-    // The resting rect sits `ASSISTANT_TOGGLE_REST_BOTTOM` from the edge, so
-    // there is exactly the difference to the margin left to move down.
-    expect(maxDown).toBe(
-      -(ASSISTANT_TOGGLE_REST_BOTTOM - ASSISTANT_OFFSET_Y_MARGIN),
-    );
-  });
-
-  it("keeps an in-range offset untouched", () => {
-    expect(clampAssistantOffsetY(60, restRect, viewport)).toBe(60);
-    expect(clampAssistantOffsetY(-0, restRect, viewport)).toBe(0);
-  });
-
-  it("falls back to zero for a non-finite offset", () => {
-    expect(clampAssistantOffsetY(Number.NaN, restRect, viewport)).toBe(
-      ASSISTANT_DEFAULT_OFFSET_Y,
-    );
-  });
-
-  it("rests the toggle three quarters of the way down the window", () => {
-    // 900px window: centre at 675px, so bottom edge 205px up, offset 189px.
-    expect(assistantRestOffsetY(900)).toBe(189);
-    expect(assistantRestOffsetY(100)).toBe(0);
-    expect(assistantRestOffsetY(0)).toBe(ASSISTANT_DEFAULT_OFFSET_Y);
   });
 });

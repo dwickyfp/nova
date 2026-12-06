@@ -64,3 +64,46 @@ def test_authenticated_non_admin_can_read_aliases_and_registration_status(monkey
         assert response.status_code == 200
         assert response.json()["aliases"][0]["id"] == ALIAS["id"]
         assert client.get("/aliases/udf-status").status_code == 200
+
+
+@pytest.mark.parametrize("active_role", ["ANALYST", "ACCOUNTADMIN"])
+def test_function_call_counts_are_for_an_active_admin(monkeypatch, active_role):
+    from contextlib import asynccontextmanager
+
+    seen: dict = {}
+
+    @asynccontextmanager
+    async def scope(actor, read_only=False):
+        seen["read_only"] = read_only
+        yield object()
+
+    class Usage:
+        def __init__(self, connection, actor):
+            seen["principal"] = actor.principal
+
+        async def function_calls(self, start, end):
+            seen["span"] = end - start
+            return {"AI_COMPLETE": 4120}
+
+    monkeypatch.setattr(aliases, "metadata_scope", scope)
+    monkeypatch.setattr(aliases, "LLMUsageMetadataRepository", Usage)
+    monkeypatch.setattr(
+        aliases, "session_actor", lambda user: type("A", (), {"principal": user["username"]})()
+    )
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(aliases.router)
+    app.dependency_overrides[get_current_user] = lambda: {
+        "username": "fixture-user", "roles": [active_role], "assigned_roles": [active_role],
+        "active_role": active_role,
+    }
+    with TestClient(app) as client:
+        response = client.get("/aliases/usage")
+    if active_role != "ACCOUNTADMIN":
+        assert response.status_code == 403
+        assert seen == {}
+        return
+    assert response.status_code == 200
+    assert response.json() == {"days": 7, "calls": {"AI_COMPLETE": 4120}}
+    assert seen["read_only"] is True and seen["principal"] == "fixture-user"
+    assert seen["span"].days == 7

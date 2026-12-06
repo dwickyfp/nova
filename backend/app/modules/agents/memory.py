@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import json
 import logging
 import math
@@ -76,6 +77,13 @@ _STOP = {
     "how",
     "our",
 }
+
+
+#: The agent scope of a memory that applies in every chat ("All chats").
+#: Real agent IDs are generated UUID-style keys, so this never collides.
+ALL_CHATS_AGENT = "__all_chats__"
+#: The thread marker of a memory the owner added by hand.
+MANUAL_SOURCE = "manual"
 
 
 def _now() -> datetime:
@@ -182,31 +190,98 @@ class AgentMemoryRepository:
             history = await repo.memory_heads(
                 [row["memory_id"] for row in memories], user_name, agent_id, role_name
             )
-        if any(row["branches"] != 1 for row in history):
-            raise HTTPException(
-                status_code=409, detail="Concurrent knowledge revisions need review"
+        return _with_knowledge(memories, history)
+
+    async def list_all(
+        self, *, user_name: str, role_name: str, limit: int = 100, offset: int = 0
+    ) -> tuple[builtins.list[dict], int]:
+        """Every memory the caller keeps under the active role, across agents.
+
+        Returns the page and the total. "All chats" memories use the
+        ``ALL_CHATS`` agent scope; the rest belong to one agent.
+        """
+        async with agent_metadata(read_only=True) as repo:
+            stored = await repo.list_role_memories(
+                user_name, role_name, min(max(limit, 1), 500), max(offset, 0)
             )
-        by_id = {
-            row["memory_id"]: KnowledgeRevision.model_validate_json(row["payload"])
-            for row in history
-        }
-        for memory in memories:
-            knowledge = by_id.get(memory["memory_id"])
-            if knowledge:
-                memory["fact"] = knowledge.fact
-            memory["knowledge"] = (
-                knowledge.model_dump(mode="json")
-                if knowledge
-                else {
-                    "state": "HYPOTHESIS",
-                    "visibility": "PRIVATE",
-                    "revision": 0,
+            total = await repo.count_role_memories(user_name, role_name)
+            memories = [_row(row) for row in stored]
+            history: list[dict] = []
+            for scope_agent in sorted({row["agent_id"] for row in memories}):
+                history.extend(await repo.memory_heads(
+                    [row["memory_id"] for row in memories if row["agent_id"] == scope_agent],
+                    user_name, scope_agent, role_name,
+                ))
+        return _with_knowledge(memories, history), total
+
+    async def count_all(self, *, user_name: str, role_name: str) -> int:
+        async with agent_metadata(read_only=True) as repo:
+            return await repo.count_role_memories(user_name, role_name)
+
+    async def find(self, memory_id: str, *, user_name: str, role_name: str) -> dict | None:
+        """A memory of the caller under the active role, whichever agent holds it."""
+        async with agent_metadata(read_only=True) as repo:
+            row = await repo.get_role_memory(memory_id, user_name, role_name)
+        return _row(row) if row else None
+
+    async def edit(
+        self, memory_id: str, *, user_name: str, agent_id: str, role_name: str, fact: str
+    ) -> None:
+        """The owner rewrites a private memory. Shared definitions need review instead."""
+        fact = " ".join(fact.split())
+        if not fact or len(fact) > 500 or not admissible_statement(fact):
+            raise HTTPException(status_code=422, detail="Write the memory as one plain statement.")
+        if _sensitive(fact):
+            raise HTTPException(
+                status_code=422, detail="Memory never stores passwords, keys or tokens."
+            )
+        async with self._write(memory_id, user_name, role_name):
+            original = await self.get(
+                memory_id, user_name=user_name, agent_id=agent_id, role_name=role_name
+            )
+            if original is None:
+                raise HTTPException(status_code=404, detail="Memory not found")
+            rows = await self._revisions(memory_id, user_name, agent_id, role_name)
+            latest = (
+                rows[0]
+                if rows
+                else KnowledgeRevision(memory_id=memory_id, revision=1, fact=original["fact"])
+            )
+            if latest.visibility != "PRIVATE":
+                raise HTTPException(
+                    status_code=409,
+                    detail="This memory is a shared definition. Review it to change it.",
+                )
+            if not rows:
+                await self._append_revision(latest, user_name, agent_id, role_name)
+            if latest.fact == fact:
+                return
+            await self._append_revision(
+                latest.model_copy(update={
+                    "revision": latest.revision + 1,
+                    "fact": fact,
+                    "state": KnowledgeState.HYPOTHESIS,
                     "authority": "user_statement",
                     "alternatives": [],
-                    "evidence_ids": [],
-                }
+                    "needs_revalidation": False,
+                    "review_note": "Edited by its owner",
+                    "review_operation_id": None,
+                    "review_request_hash": None,
+                    "recorded_at": utc_now(),
+                }),
+                user_name, agent_id, role_name,
             )
-        return memories
+            await self._write_projection(
+                memory_id=memory_id,
+                user_name=user_name,
+                agent_id=agent_id,
+                role_name=role_name,
+                fact_key=original["fact_key"],
+                fact=fact,
+                source_quote=original["source_quote"],
+                source_thread_id=original["source_thread_id"],
+                existing_id=memory_id,
+            )
 
     async def review(self, memory_id, *, agent_id, user, request):
         from app.modules.agents.semantic.ir import SemanticModelIR
@@ -670,6 +745,34 @@ class AgentMemoryRepository:
     async def delete_agent(self, *, user_name: str, agent_id: str) -> None:
         async with agent_metadata(user_name) as repo:
             await repo.delete_agent_memories(agent_id)
+
+
+def _with_knowledge(memories: list[dict], history: list[dict]) -> list[dict]:
+    if any(row["branches"] != 1 for row in history):
+        raise HTTPException(
+            status_code=409, detail="Concurrent knowledge revisions need review"
+        )
+    by_id = {
+        row["memory_id"]: KnowledgeRevision.model_validate_json(row["payload"])
+        for row in history
+    }
+    for memory in memories:
+        knowledge = by_id.get(memory["memory_id"])
+        if knowledge:
+            memory["fact"] = knowledge.fact
+        memory["knowledge"] = (
+            knowledge.model_dump(mode="json")
+            if knowledge
+            else {
+                "state": "HYPOTHESIS",
+                "visibility": "PRIVATE",
+                "revision": 0,
+                "authority": "user_statement",
+                "alternatives": [],
+                "evidence_ids": [],
+            }
+        )
+    return memories
 
 
 memory_repository = AgentMemoryRepository()

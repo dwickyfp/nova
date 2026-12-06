@@ -36,8 +36,8 @@ export function DropCatalogDialog({
       title='Drop external catalog'
       desc={
         <span>
-          Drop <span className='font-semibold'>{catalog?.name}</span>? Tables in
-          this catalog become unreachable through Nova. The underlying data is
+          Drop <span className='font-medium'>{catalog?.name}</span>? Tables in
+          this catalog become unreachable through LakeSpace. The underlying data is
           not deleted.
         </span>
       }

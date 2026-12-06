@@ -107,7 +107,7 @@ describe('NDV-CHART-012 KPI delta', () => {
     respond({ status: 200, body: kpiBody('80', '100') })
     const down = await show(kpi)
     await expect.element(down.getByTestId('kpi-value')).toHaveTextContent('80')
-    await expect.element(down.getByText('-20.0%')).toBeVisible()
+    await expect.element(down.getByText('\u221220.0%')).toBeVisible()
     await cleanup()
 
     // A negative prior period: the change is measured against its magnitude.
@@ -180,22 +180,23 @@ describe('NDV-CHART-014 theme switch', () => {
 const NO_CATEGORY = 'This chart shows totals only, so clicking it cannot filter other charts.'
 
 describe('NDV-INTER-003 measure-only charts', () => {
-  it('shows a KPI value that does not fit in its compact form, never cut short', async () => {
+  it('shows a KPI value in its compact form, as the card design does, never cut short', async () => {
     respond({ status: 200, body: body([REVENUE], [[d('175184000')]]) })
     const kpi = definition('kpi', { kind: 'single_measure', measure: { field_id: 'revenue', aggregation: 'sum' } }, 'Revenue')
     const narrow = await show(kpi, undefined, 150)
     const value = narrow.getByTestId('kpi-value')
     await expect.element(value).toBeVisible()
-    await expect.poll(() => value.element().querySelector('[aria-hidden="true"]')?.textContent).toBe('175.2M')
+    await expect.poll(() => value.element().querySelector('[aria-hidden="true"]')?.textContent).toBe('175M')
     // Screen readers and the tooltip keep the full value; nothing is clipped.
     expect(value.element().querySelector('.sr-only')?.textContent).toBe('175,184,000')
     expect(value.element().getAttribute('title')).toBe('175,184,000')
     expect(value.element().scrollWidth).toBeLessThanOrEqual(value.element().clientWidth)
     await cleanup()
     respond({ status: 200, body: body([REVENUE], [[d('175184000')]]) })
+    // A wide card shows the same compact value (LakeSpace D2: "Rp 48.2B"), with the full value kept for screen readers.
     const wide = await show(kpi)
-    await expect.element(wide.getByTestId('kpi-value')).toHaveTextContent('175,184,000')
-    expect(wide.getByTestId('kpi-value').element().textContent).toBe('175,184,000')
+    await expect.poll(() => wide.getByTestId('kpi-value').element().querySelector('[aria-hidden="true"]')?.textContent).toBe('175M')
+    expect(wide.getByTestId('kpi-value').element().querySelector('.sr-only')?.textContent).toBe('175,184,000')
   })
 
   it('emits no selection when a KPI is clicked', async () => {

@@ -1,9 +1,8 @@
 import * as React from 'react'
-import { CheckIcon, PlusCircledIcon } from '@radix-ui/react-icons'
+import { CheckIcon } from '@radix-ui/react-icons'
+import { PlusIcon } from 'lucide-react'
 import { type Column } from '@tanstack/react-table'
 import { cn } from '@/lib/utils'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import {
   Command,
   CommandEmpty,
@@ -18,7 +17,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
-import { Separator } from '@/components/ui/separator'
 
 type DataTableFacetedFilterProps<TData, TValue> = {
   column?: Column<TData, TValue>
@@ -41,43 +39,35 @@ export function DataTableFacetedFilter<TData, TValue>({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant='outline' size='sm' className='h-8 border-dashed'>
-          <PlusCircledIcon className='size-4' />
-          {title}
-          {selectedValues?.size > 0 && (
-            <>
-              <Separator orientation='vertical' className='mx-2 h-4' />
-              <Badge
-                variant='secondary'
-                className='rounded-sm px-1 font-normal lg:hidden'
-              >
-                {selectedValues.size}
-              </Badge>
-              <div className='hidden space-x-1 lg:flex'>
-                {selectedValues.size > 2 ? (
-                  <Badge
-                    variant='secondary'
-                    className='rounded-sm px-1 font-normal'
-                  >
-                    {selectedValues.size} selected
-                  </Badge>
-                ) : (
-                  options
-                    .filter((option) => selectedValues.has(option.value))
-                    .map((option) => (
-                      <Badge
-                        variant='secondary'
-                        key={option.value}
-                        className='rounded-sm px-1 font-normal'
-                      >
-                        {option.label}
-                      </Badge>
-                    ))
-                )}
-              </div>
-            </>
+        {/* SPEC "Filter chip": 22 high, dashed border/strong, padding 0 8 0 6,
+            gap 4, a 12 px plus and a Caption label. Once values are chosen
+            it reads as "Filter chip / applied": key muted, values primary. */}
+        <button
+          type='button'
+          className={cn(
+            'inline-flex h-[22px] shrink-0 items-center gap-1 rounded-sm border bg-surface type-caption outline-none hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring',
+            selectedValues.size > 0
+              ? 'border-border ps-2 pe-2'
+              : 'border-dashed border-input ps-1.5 pe-2 text-ink-secondary'
           )}
-        </Button>
+        >
+          {selectedValues.size === 0 ? (
+            <PlusIcon aria-hidden='true' className='size-3 text-muted-foreground' />
+          ) : null}
+          <span className={selectedValues.size > 0 ? 'text-muted-foreground' : undefined}>
+            {title}
+          </span>
+          {selectedValues.size > 0 && (
+            <span className='text-foreground'>
+              {selectedValues.size > 2
+                ? `${selectedValues.size} selected`
+                : options
+                    .filter((option) => selectedValues.has(option.value))
+                    .map((option) => option.label)
+                    .join(', ')}
+            </span>
+          )}
+        </button>
       </PopoverTrigger>
       <PopoverContent className='w-50 p-0' align='start'>
         <Command>
@@ -104,20 +94,21 @@ export function DataTableFacetedFilter<TData, TValue>({
                   >
                     <div
                       className={cn(
-                        'flex size-4 items-center justify-center rounded-sm border border-brand',
+                        // SPEC "Checkbox": 16, radius 4, border/strong off, primary on.
+                        'flex size-4 items-center justify-center rounded-xs border',
                         isSelected
-                          ? 'bg-brand text-brand-foreground'
-                          : 'opacity-50 [&_svg]:invisible'
+                          ? 'border-primary bg-primary text-primary-foreground'
+                          : 'border-input bg-surface [&_svg]:invisible'
                       )}
                     >
-                      <CheckIcon className={cn('h-4 w-4 text-background')} />
+                      <CheckIcon className='size-3' />
                     </div>
                     {option.icon && (
-                      <option.icon className='size-4 text-muted-foreground' />
+                      <option.icon className='size-3.5 text-muted-foreground' />
                     )}
                     <span>{option.label}</span>
                     {facets?.get(option.value) && (
-                      <span className='ms-auto flex h-4 w-4 items-center justify-center font-mono text-xs'>
+                      <span className='ms-auto type-caption text-muted-foreground tabular-nums'>
                         {facets.get(option.value)}
                       </span>
                     )}

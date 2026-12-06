@@ -18,7 +18,7 @@ import {
   useStateField,
 } from "@openuidev/react-lang";
 import type { ParseResult } from "@openuidev/react-lang";
-import { ImageOff } from "lucide-react";
+import { CircleCheck, ImageOff, LayoutGrid } from "lucide-react";
 import { Markdown } from "@/features/assistant/markdown";
 import { cn } from "@/lib/utils";
 import type { DatavizLocator } from "../../dataviz/api";
@@ -48,16 +48,42 @@ const number = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 
 
+/** A Header with a title only: the page names itself in the card's head (O2). */
+function headTitle(node: unknown): string | null {
+  const element = node as { type?: unknown; typeName?: unknown; props?: Props } | null;
+  if (element?.type !== "element" || element.typeName !== "Header") return null;
+  return text(element.props?.title) && !text(element.props?.subtitle) ? text(element.props?.title) : null;
+}
+
 function Page({ props, renderNode }: { props: Props; renderNode: (value: unknown) => ReactNode }) {
   const streaming = useIsStreaming();
+  const { ready } = useContext(PageRuntime);
+  const children = list(props.children);
+  const title = headTitle(children[0]);
   return (
-    <article className="nova-layout min-w-0 space-y-6" data-component="Page" aria-busy={streaming}>
-      {renderNode(props.children)}
+    <article
+      className="nova-layout flex min-w-0 flex-col gap-3 rounded-xl border bg-card px-3.5 py-3"
+      data-component="Page"
+      aria-busy={streaming}
+      aria-label={title ?? undefined}
+    >
+      <div className="flex min-w-0 items-center gap-1.5">
+        <LayoutGrid aria-hidden="true" className="size-3.25 shrink-0 text-muted-foreground" />
+        <h2 className="min-w-0 flex-1 truncate type-caption-medium text-ink-secondary">{title ?? "Interactive answer"}</h2>
+        {ready && !streaming ? (
+          // The page is part of the stored turn, so a reload draws it again.
+          <span className="flex shrink-0 items-center gap-1 type-caption text-muted-foreground">
+            <CircleCheck aria-hidden="true" className="size-3 text-status-success" />
+            Saved
+          </span>
+        ) : null}
+      </div>
+      {renderNode(title ? children.slice(1) : props.children)}
       {streaming ? (
         <div
           role="status"
           aria-label="Composing the page"
-          className="h-20 rounded-xl bg-muted/50 motion-safe:animate-pulse"
+          className="h-20 rounded-lg bg-muted motion-safe:animate-pulse"
         />
       ) : null}
     </article>
@@ -66,12 +92,12 @@ function Page({ props, renderNode }: { props: Props; renderNode: (value: unknown
 
 function Header({ props }: { props: Props }) {
   return (
-    <header className="min-w-0 space-y-1" data-component="Header">
-      <h2 className="text-xl font-semibold leading-tight tracking-tight text-balance">
+    <header className="flex min-w-0 flex-col gap-0.5" data-component="Header">
+      <h2 className="type-title-page text-balance">
         {text(props.title)}
       </h2>
       {text(props.subtitle) ? (
-        <p className="text-sm text-muted-foreground text-pretty">{text(props.subtitle)}</p>
+        <p className="type-caption text-muted-foreground text-pretty">{text(props.subtitle)}</p>
       ) : null}
     </header>
   );
@@ -82,32 +108,35 @@ function Section({ props, renderNode }: { props: Props; renderNode: (value: unkn
   const title = text(props.title);
   return (
     <section
-      className="min-w-0 space-y-3"
+      className="flex min-w-0 flex-col gap-2"
       aria-labelledby={title ? id : undefined}
       data-component="Section"
     >
       {title ? (
-        <h3 id={id} className="text-base font-semibold">
+        <h3 id={id} className="type-body-medium">
           {title}
         </h3>
       ) : null}
-      <div className="min-w-0 space-y-4">{renderNode(props.children)}</div>
-      {text(props.note) ? <p className="text-xs text-muted-foreground">{text(props.note)}</p> : null}
+      <div className="flex min-w-0 flex-col gap-3">{renderNode(props.children)}</div>
+      {text(props.note) ? <p className="type-caption text-muted-foreground">{text(props.note)}</p> : null}
     </section>
   );
 }
+
+/** Blocks side by side: a map there is compact (L5). */
+const InRow = createContext(false);
 
 function Row({ props, renderNode }: { props: Props; renderNode: (value: unknown) => ReactNode }) {
   const count = list(props.children).filter(Boolean).length;
   return (
     <div
       className={cn(
-        "grid min-w-0 grid-cols-1 gap-4",
+        "grid min-w-0 grid-cols-1 gap-2.5",
         count >= 3 ? "lg:grid-cols-3" : count === 2 ? "lg:grid-cols-2" : "",
       )}
       data-component="Row"
     >
-      {renderNode(props.children)}
+      <InRow.Provider value>{renderNode(props.children)}</InRow.Provider>
     </div>
   );
 }
@@ -118,7 +147,7 @@ function KpiTiles({ props, renderNode }: { props: Props; renderNode: (value: unk
   if (!list(props.items).some(Boolean)) return null;
   return (
     <section className="min-w-0" aria-label={title || "Key figures"} data-component="KpiTiles">
-      {title ? <h3 className="mb-2 text-sm font-medium">{title}</h3> : null}
+      {title ? <h3 className="mb-2 type-body-medium">{title}</h3> : null}
       <dl className={FIGURE_GRID}>
         {renderNode(props.items)}
       </dl>
@@ -136,6 +165,8 @@ function Metric({ props }: { props: Props }) {
     badge: text(props.badge) || undefined,
     currency: text(props.currency) || undefined,
     decimals: number(props.decimals) ?? undefined,
+    deltaUnit: text(props.delta_unit) === "points" ? "points" : undefined,
+    better: text(props.better) === "down" ? "down" : undefined,
   };
   return <FigureTile figure={figure} />;
 }
@@ -156,6 +187,7 @@ function Chart({ props }: { props: Props }) {
       }}
       ready={ready}
       dataviz={locator}
+      inline
     />
   );
 }
@@ -171,6 +203,10 @@ function Table({ props }: { props: Props }) {
           rows: list(props.rows).map((row) => list(row).map(cellOf)),
         }}
         note={null}
+        // A short table reads at a glance; filtering starts to help past ten rows (L5).
+        filterable={list(props.rows).length > 10}
+        badges
+        titleBar={false}
       />
     </div>
   );
@@ -181,14 +217,16 @@ const PlaceMapView = lazy(() => import("../../intelligent-ui/place-map"));
 /** A map of verified rows: the shared GeoMap, its rows read by the server. */
 function GeoMap({ props }: { props: Props }) {
   const map = props.map as GeoMapProps | undefined;
-  return map ? <RegistryGeoMap props={map} /> : null;
+  // Inside a Row (beside a table, L5) the map is compact.
+  const inRow = useContext(InRow);
+  return map ? <RegistryGeoMap props={map} compact={inRow} /> : null;
 }
 
 /** Public places and road routes, fetched and checked when the page was written. */
 function PlaceMap({ props }: { props: Props }) {
   return (
     <div className="nova-chat-item min-w-0">
-      <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Loading map…</p>}>
+      <Suspense fallback={<p role="status" className="type-body text-muted-foreground">Loading map…</p>}>
         <PlaceMapView {...(props as unknown as PlaceMapProps)} />
       </Suspense>
     </div>
@@ -205,7 +243,7 @@ function Picture({ props }: { props: Props }) {
   // No image when Commons found none, refused or did not answer, or the file did not load.
   const shown = url.startsWith("https://upload.wikimedia.org/") && !failed;
   return (
-    <figure className="min-w-0 space-y-1.5" data-component="Picture">
+    <figure className="flex min-w-0 flex-col gap-1.5" data-component="Picture">
       {shown ? (
         <img
           src={url}
@@ -213,15 +251,15 @@ function Picture({ props }: { props: Props }) {
           loading="lazy"
           referrerPolicy="no-referrer"
           onError={() => setFailed(true)}
-          className="max-h-96 w-full rounded-lg bg-muted object-cover"
+          className="max-h-96 w-full rounded-lg border border-divider bg-muted object-cover"
         />
       ) : (
-        <div className="flex flex-col items-center gap-1 rounded-lg border border-dashed px-3 py-8 text-center text-sm text-muted-foreground">
+        <div className="flex flex-col items-center gap-1 rounded-lg border border-dashed px-3 py-8 text-center type-body text-muted-foreground">
           <ImageOff aria-hidden="true" className="size-5" />
           <p>Image unavailable</p>
         </div>
       )}
-      <figcaption className="text-xs text-muted-foreground">
+      <figcaption className="type-caption text-muted-foreground">
         {alt} ·{" "}
         <a href={link} target="_blank" rel="noopener noreferrer nofollow" className="underline-offset-2 hover:underline">
           {shown ? "Wikimedia Commons" : "Search Wikimedia Commons"}
@@ -233,7 +271,7 @@ function Picture({ props }: { props: Props }) {
 
 function Text({ props }: { props: Props }) {
   return (
-    <div className="min-w-0 text-sm leading-relaxed" data-component="Text">
+    <div className="min-w-0 type-body-prose" data-component="Text">
       <Markdown offline>{text(props.markdown)}</Markdown>
     </div>
   );
@@ -242,24 +280,27 @@ function Text({ props }: { props: Props }) {
 function Controls({ props, renderNode }: { props: Props; renderNode: (value: unknown) => ReactNode }) {
   const id = useId();
   return (
+    // L5: on a wide answer the title and its controls sit in one row; narrower, they stack.
     <section
-      className="min-w-0 rounded-xl border bg-muted/30 p-4"
+      className="@container/controls min-w-0 rounded-lg bg-subtle px-3 py-2.5"
       aria-labelledby={id}
       data-component="Controls"
     >
-      <h3 id={id} className="text-sm font-semibold">
-        {text(props.title)}
-      </h3>
-      <div
-        className={cn(
-          "mt-3 grid min-w-0 grid-cols-1 gap-4",
-          list(props.children).filter(Boolean).length > 1 && "sm:grid-cols-2",
-        )}
-      >
-        {renderNode(props.children)}
+      <div className="flex min-w-0 flex-col gap-2.5 @xl/controls:flex-row @xl/controls:items-center @xl/controls:gap-3">
+        <h3 id={id} className="shrink-0 type-body-medium">
+          {text(props.title)}
+        </h3>
+        <div
+          className={cn(
+            "grid min-w-0 grid-cols-1 gap-x-6 gap-y-3 @xl/controls:flex @xl/controls:flex-1 @xl/controls:flex-wrap @xl/controls:items-center @xl/controls:justify-between @xl/controls:gap-x-4 @xl/controls:gap-y-2",
+            list(props.children).filter(Boolean).length > 1 && "sm:grid-cols-2",
+          )}
+        >
+          {renderNode(props.children)}
+        </div>
       </div>
       {text(props.note) ? (
-        <p className="mt-3 text-xs text-muted-foreground">{text(props.note)}</p>
+        <p className="mt-2.5 type-caption text-muted-foreground">{text(props.note)}</p>
       ) : null}
     </section>
   );
@@ -280,12 +321,12 @@ function Slider({ props }: { props: Props }) {
   const value = number(field.value) ?? min;
   const format = text(props.format);
   return (
-    <div className="min-w-0" data-component="Slider">
-      <div className="flex items-baseline justify-between gap-3">
-        <label htmlFor={id} className="text-sm">
+    <div className="min-w-0 @xl/controls:flex @xl/controls:items-center @xl/controls:gap-2" data-component="Slider">
+      <div className="flex items-baseline justify-between gap-3 @xl/controls:contents">
+        <label htmlFor={id} className="type-caption text-ink-secondary">
           {text(props.label)}
         </label>
-        <output htmlFor={id} className="text-sm font-semibold tabular-nums">
+        <output htmlFor={id} className="type-caption-medium tabular-nums @xl/controls:order-3">
           {sliderText(value, format)}
         </output>
       </div>
@@ -299,9 +340,9 @@ function Slider({ props }: { props: Props }) {
         disabled={streaming}
         aria-valuetext={sliderText(value, format)}
         onChange={(event) => field.setValue(Number(event.target.value))}
-        className="mt-2 h-11 w-full cursor-pointer accent-brand disabled:cursor-default"
+        className="mt-1 h-4 w-full cursor-pointer accent-primary disabled:cursor-default pointer-coarse:h-11 @xl/controls:order-2 @xl/controls:mt-0 @xl/controls:w-[120px]"
       />
-      <div className="flex justify-between text-xs text-muted-foreground tabular-nums" aria-hidden="true">
+      <div className="flex justify-between type-caption text-muted-foreground tabular-nums @xl/controls:hidden" aria-hidden="true">
         <span>{sliderText(min, format)}</span>
         <span>{sliderText(max, format)}</span>
       </div>
@@ -330,13 +371,13 @@ function Segmented({ props }: { props: Props }) {
   const choices = options(props.options);
   return (
     <div className="min-w-0" data-component="Segmented">
-      <p id={id} className="text-sm">
+      <p id={id} className="type-caption text-ink-secondary @xl/controls:sr-only">
         {text(props.label)}
       </p>
       <div
         role="radiogroup"
         aria-labelledby={id}
-        className="mt-2 inline-flex max-w-full flex-wrap gap-1 rounded-lg border bg-background p-1"
+        className="mt-1.5 @xl/controls:mt-0 inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-(--radius-nav) bg-muted p-0.5"
       >
         {choices.map((choice) => {
           const selected = field.value === choice.value;
@@ -349,8 +390,10 @@ function Segmented({ props }: { props: Props }) {
               disabled={streaming}
               onClick={() => field.setValue(choice.value)}
               className={cn(
-                "min-h-9 rounded-md px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring",
-                selected ? "bg-brand text-brand-foreground" : "text-muted-foreground hover:bg-muted",
+                "inline-flex h-5.5 items-center rounded-sm px-2 focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:h-11",
+                selected
+                  ? "bg-surface type-caption-medium text-foreground shadow-[0_1px_2px_rgba(24,24,27,0.08)]"
+                  : "type-caption text-ink-secondary hover:text-foreground",
               )}
             >
               {choice.label}
@@ -368,8 +411,8 @@ function Toggle({ props }: { props: Props }) {
   const streaming = useIsStreaming();
   const on = field.value === true;
   return (
-    <div className="flex min-h-11 min-w-0 items-center justify-between gap-3" data-component="Toggle">
-      <label htmlFor={id} className="text-sm">
+    <div className="flex min-h-7 min-w-0 items-center justify-between gap-3 pointer-coarse:min-h-11" data-component="Toggle">
+      <label htmlFor={id} className="type-body">
         {text(props.label)}
       </label>
       <button
@@ -453,7 +496,7 @@ export function LayoutView({
   const runtime = useMemo(() => ({ ready, dataviz }), [ready, dataviz]);
   if (!streaming && (!program.trim() || empty) && block.fallback) {
     return (
-      <div className="text-sm" data-component="LayoutFallback">
+      <div className="type-body-prose" data-component="LayoutFallback">
         <Markdown offline>{block.fallback}</Markdown>
       </div>
     );
@@ -471,7 +514,7 @@ export function LayoutView({
           publishObservability={false}
         />
         {block.provenance?.legacy ? (
-          <p className="mt-3 text-xs text-muted-foreground">
+          <p className="mt-3 type-caption text-muted-foreground">
             An earlier interactive answer, shown read-only.
           </p>
         ) : null}

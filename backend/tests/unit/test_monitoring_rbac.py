@@ -131,7 +131,7 @@ class _SpyService:
         self.read_calls.append("load_stats")
         return {}
 
-    async def get_alerts(self) -> dict[str, Any]:
+    async def get_alerts(self, *, actor) -> dict[str, Any]:
         self.read_calls.append("alerts")
         return {"summary": {}, "alerts": []}
 
@@ -293,19 +293,40 @@ class TestReadEndpointsRequirePrivilegedRole:
         assert resp.status_code == 401, resp.text
 
 
+def test_ops_admin_activity_excludes_security_audit_and_user_administration(app, spy):
+    from app.modules.users.router import router as users_router
+
+    app.include_router(users_router, prefix="/users")
+    user = {**ADMIN_USER, "roles": ["OPS_ADMIN"], "active_role": "OPS_ADMIN"}
+    with _as(app, user) as client:
+        assert client.get(f"{PREFIX}/queries/active").status_code == 200
+        assert client.get(f"{PREFIX}/audit").status_code == 403
+        assert client.get("/users").status_code == 403
+    assert spy.read_calls == ["active"]
+
+
+def test_an_inactive_ops_role_cannot_terminate_another_query(app, spy):
+    user = {**ANALYST_USER, "roles": ["test_analyst", "OPS_ADMIN"]}
+    with _as(app, user) as client:
+        assert client.post(f"{PREFIX}/queries/kill", json={"connection_id": 7}).status_code == 403
+    assert not spy.kill_calls
+
+
 class TestRoleSets:
     """The chosen role set is the repo's existing admin set, not a new one."""
 
     def test_read_roles_is_the_users_admin_set(self):
         from app.modules.users.router import ADMIN_ROLES
 
-        assert READ_ROLES == ADMIN_ROLES
+        assert (*ADMIN_ROLES, "OPS_ADMIN") == READ_ROLES
+        assert "OPS_ADMIN" not in ADMIN_ROLES
 
     def test_kill_roles_does_not_include_plain_analyst_roles(self):
         assert "test_analyst" not in KILL_ROLES
 
     def test_admin_roles_include_ranger_securityadmin(self):
         assert set(READ_ROLES) == {
+            "OPS_ADMIN",
             "ACCOUNTADMIN",
             "SECURITYADMIN",
             "user_admin",

@@ -1,0 +1,5 @@
+DROP FUNCTION nova_meta.operations_assistant_usage(timestamptz,timestamptz,integer);
+DROP POLICY operations_counter_threads ON nova_meta.config_assistant_threads;
+DROP POLICY operations_counter_messages ON nova_meta.config_assistant_messages;
+DROP POLICY operations_function_usage ON nova_meta.usage_llm_functions;
+DROP POLICY audit_operations_query_history ON nova_meta.audit_log;

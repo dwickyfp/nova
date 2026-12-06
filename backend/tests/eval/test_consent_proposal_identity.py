@@ -107,8 +107,15 @@ async def test_prefetched_calls_with_reused_wire_ids_run_once_and_keep_public_id
     )
     assert result.finish_reason == "stop"
     assert sorted(run.arguments["sql"] for run in tool.runs) == ["SELECT 1", "SELECT 2"]
-    ids = _public_ids(result)
-    assert len(ids) == len(set(ids)) == 2
+    # A3: the second call is announced as queued while the first runs, then
+    # again when it runs, under the same public identity.
+    announced = _public_ids(result)
+    ids = list(dict.fromkeys(announced))
+    assert len(ids) == 2
+    statuses = [json.loads(frame.split("data: ", 1)[1])["status"]
+                for frame in result.frames if frame.startswith("event: tool_call\n")]
+    assert statuses.count("queued") == 1
+    assert announced.count(announced[statuses.index("queued")]) == 2
     assert set(ids) == {run.tool_call_id for run in tool.runs}
     assert all(UUID(identity).version == 4 for identity in ids)
     replies = [m for m in provider.requests[-1] if m.get("role") == "tool"]

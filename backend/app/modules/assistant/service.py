@@ -77,6 +77,7 @@ from app.modules.assistant.messages import say
 from app.modules.assistant.plain_language import tool_phrases
 from app.modules.assistant.planning import TurnPlan, TurnPlanningError, plan_turn
 from app.modules.assistant.provider import (
+    AgentProviderRefused,
     AssistantProviderClient,
     normalize_tool_schema_for_provider,
 )
@@ -207,6 +208,9 @@ class LoopContext:
     #: The Dataviz page a Studio turn was asked from (the native dashboard on
     #: screen). Hints only; Dataviz tools verify them as the caller.
     dataviz: dict[str, Any] | None = None
+    #: The Studio artifact open beside the chat and the area the person marked.
+    #: Hints only; the artifact tools read it again as the caller.
+    studio_artifact: dict[str, Any] | None = None
     #: Required tools whose verified output the server already put in this
     #: turn's context (for example the native dashboard brief, which is the
     #: output of ``native_dashboard_read`` for the caller). Set by the router only.
@@ -751,11 +755,13 @@ class AssistantLoop:
                             + "</TOOL_RESULT_DATA>",
                         }
                     )
+        attachments_started = _trace_now_ms(context) if context is not None else 0.0
         messages.append(
             {"role": "user", "content": provider_user_content(
                 user_content, (context.attachments or []) if context is not None else []
             )}
         )
+        _record_attachments_step(context, attachments_started)
 
         curation_started_offset_ms = _trace_now_ms(context) if context is not None else 0.0
         curation_started = time.perf_counter()
@@ -1091,9 +1097,14 @@ class AssistantLoop:
         yield _thinking_step(context, "plan", _planning_status(context, self._registry))
 
         try:
-            provider = await self._provider.resolve(provider_id=provider_id, model=model)
+            agent_turn = {"for_agent": True} if context.agent_id else {}
+            provider = await self._provider.resolve(
+                provider_id=provider_id, model=model, **agent_turn,
+            )
         except Exception as exc:  # noqa: BLE001 - surfaced as a redacted frame
             logger.warning("Assistant provider resolution failed: %s", type(exc).__name__)
+            if isinstance(exc, AgentProviderRefused):
+                await _audit_agent_provider_refusal(context, provider_id)
             yield events.error("provider_unavailable", str(exc))
             yield events.done(str(uuid4()), finish_reason="error")
             return
@@ -1264,6 +1275,15 @@ class AssistantLoop:
                     name for name in context.dashboard_tools
                     if self._registry.get(name) is not None
                 ),
+            )))
+            context.selected_tools = list(selected_tools)
+        if context.studio_artifact and route.intent != TurnIntent.CLARIFICATION:
+            # An artifact is open beside the chat: reading it and proposing
+            # changes stay in reach whatever the planner chose.
+            selected_tools = tuple(dict.fromkeys((
+                *selected_tools,
+                *(name for name in ("studio_artifact_read", "studio_artifact_propose")
+                  if self._registry.get(name) is not None),
             )))
             context.selected_tools = list(selected_tools)
         # The rail names the chosen tools in plain words; a turn that needs no
@@ -1759,10 +1779,15 @@ class AssistantLoop:
                     tool_calls = [structured_call]
             if provider_step is not None:
                 provider_step["purpose"] = "planning" if tool_calls else "response"
+                provider_step.update(_provider_call_record(context, decision, tool_calls))
                 _finish_step(context, provider_step, "done", None)
             if len(tool_calls) > 1:
-                deferred_calls.extend(tool_calls[1:])
+                waiting = tool_calls[1:]
+                deferred_calls.extend(waiting)
                 tool_calls = tool_calls[:1]
+                # The calls after the first wait their turn: show them as queued (A3).
+                for frame in self._queued_frames(waiting, parse_proposal, selected_tools):
+                    yield frame
                 if self._iterative:
                     first = parse_proposal(tool_calls[0])
                     started = {self._call_fingerprint(first)} if first else set()
@@ -2485,6 +2510,7 @@ class AssistantLoop:
                 sql_preview=preview,
                 classification=classification,
                 status="pending",
+                purpose=_call_purpose(invocation),
             )
             if classification == "denied":
                 view.status = "denied"
@@ -2588,11 +2614,50 @@ class AssistantLoop:
                 yield events.done(str(uuid4()), finish_reason="denied")
                 return
 
-            from app.modules.assistant.tool_gate import needs_tool_consent, resolve_tool_consent
-
-            needs_prompt = self._approval_gate and needs_tool_consent(
-                tool, classification, thread, user=context.user
+            from app.modules.assistant.tool_gate import (
+                approver_refusal,
+                needs_tool_consent,
+                remember_approval,
+                resolve_tool_consent,
             )
+
+            # The admin's tool policy (0087): how this tool's calls are approved
+            # and by which roles. Tools an admin turned off never reach here.
+            tool_policy = (getattr(self._registry, "tool_policies", None) or {}).get(tool.name)
+            shared_agent = bool(getattr(self._registry, "shared_agent", False))
+            from app.modules.assistant.chat_grants import call_scopes, source_names
+
+            # What "Allow for this chat" covers for this call (P9).
+            scopes = call_scopes(
+                invocation.tool_name, invocation.arguments,
+                database=str(
+                    invocation.arguments.get("database") or context.database or ""
+                ) or None,
+                role=str(context.role or ""),
+            )
+            needs_prompt = self._approval_gate and needs_tool_consent(
+                tool, classification, thread, user=context.user,
+                policy=tool_policy, shared_agent=shared_agent, scopes=scopes,
+            )
+            refusal = approver_refusal(tool_policy, context.user) if needs_prompt else None
+            if refusal is not None:
+                tool_uses[usage_key] = tool_uses.get(usage_key, 0) + 1
+                view.status = "denied"
+                view.error = refusal
+                context.outcome_ledger.denied = context.outcome_ledger.denied or "consent"
+                yield events.tool_call(view)
+                messages.append(
+                    _tool_message(
+                        provider_capabilities.supports_tool_role_messages,
+                        invocation,
+                        {
+                            "ok": False, "tool": invocation.tool_name,
+                            "error_class": "APPROVER_ROLE_REQUIRED", "recoverable": True,
+                            "safe_detail": refusal + " Tell the person which role approves it.",
+                        },
+                    )
+                )
+                continue
 
             # Register consent before publishing the card: a stream consumer can
             # await journal I/O before advancing this generator again.
@@ -2609,6 +2674,14 @@ class AssistantLoop:
                     role=str(context.role or ""),
                     reason=human_input.approval_reason(classification),
                 )
+                # "Allow for this chat" is offered for a read-only call that can be
+                # scoped, unless the admin set the tool to ask every time.
+                if (
+                    classification == "read_only" and scopes
+                    and getattr(tool_policy, "ask_mode", None) in (None, "once_per_chat")
+                ):
+                    approval["chat_sources"] = source_names(scopes)
+                    view.chat_sources = approval["chat_sources"]
             try:
                 yield events.tool_call(view)
                 if approval is not None:
@@ -2631,6 +2704,8 @@ class AssistantLoop:
                             lambda *_, pending=pending_consent: pending,
                             timeout_seconds=CONSENT_TIMEOUT_SECONDS,
                             user=context.user,
+                            policy=tool_policy,
+                            shared_agent=shared_agent,
                         ),
                         timeout=CONSENT_TIMEOUT_SECONDS,
                     )
@@ -2665,6 +2740,8 @@ class AssistantLoop:
                 yield events.tool_status(invocation.tool_call_id, "cancelled")
                 yield events.done(str(uuid4()), finish_reason="cancelled")
                 return
+            if allowed and approval is not None:
+                remember_approval(tool, thread, tool_policy)
             if approval is not None:
                 status = human_input.ALLOWED if allowed else human_input.DENIED
                 yield events.input_resolved(
@@ -2977,8 +3054,12 @@ class AssistantLoop:
                 yield events.tool_status(
                     invocation.tool_call_id, "failed",
                     reason=failure_reason(outcome.error, outcome.error_class),
+                    access_denied=outcome.metadata.get("access_denied"),
                 )
-                _finish_tool_step(context, "failed", outcome.error)
+                _finish_tool_step(
+                    context, "failed", outcome.error,
+                    access_denied=outcome.metadata.get("access_denied"),
+                )
                 _record_tool_result(context, invocation, classification, outcome)
                 failed_capabilities.add(invocation.tool_name)
                 failure_reasons[invocation.tool_name] = failure_reason(
@@ -3081,6 +3162,11 @@ class AssistantLoop:
                 # revision: the page reloads it.
                 dashboard_receipts.append(dashboard_change)
                 yield events.dashboard_changed(invocation.tool_call_id, dashboard_change)
+            artifact_change = outcome.metadata.get("studio_artifact_change")
+            if isinstance(artifact_change, dict):
+                # A saved artifact revision (created, or changes waiting for
+                # review): the transcript shows its card and the panel reloads.
+                yield events.studio_artifact(invocation.tool_call_id, artifact_change)
             client_action = outcome.metadata.get("client_action")
             if (
                 invocation.tool_name == "invoke_client_capability"
@@ -3096,6 +3182,11 @@ class AssistantLoop:
                 security = session_security(context.user or {})
                 thread = secured_thread(thread, security)
                 seen_calls.clear()
+                # Calls planned under the old role do not run under the new one.
+                for call in deferred_calls:
+                    dropped = parse_proposal(call)
+                    if dropped is not None:
+                        yield events.tool_status(dropped.tool_call_id, "cancelled")
                 deferred_calls.clear()
                 pending_artifacts.clear()
                 evidence = EvidenceTracker()
@@ -3634,6 +3725,41 @@ class AssistantLoop:
             )
         return schemas
 
+    def _queued_frames(
+        self,
+        calls: list[dict[str, Any]],
+        parse: Callable[[dict[str, Any]], ToolInvocation | None],
+        selected_tools: Iterable[str],
+    ) -> list[str]:
+        """``tool_call`` frames for calls that wait behind the one running now.
+
+        Only calls that will reach the normal path are shown: an unknown or
+        unoffered tool is refused there and never had a card. Each queued call
+        keeps its identity, so its card turns into the running one in place.
+        The card carries no preview: the statement is shown, redacted, when the
+        call is announced for consent.
+        """
+        offered = set(selected_tools)
+        frames: list[str] = []
+        for call in calls:
+            invocation = parse(call)
+            if invocation is None or invocation.tool_name not in offered:
+                continue
+            tool = self._registry.get(invocation.tool_name)
+            if tool is None:
+                continue
+            from app.modules.assistant.tools import invocation_classification
+
+            frames.append(events.tool_call(ToolCallView(
+                tool_call_id=invocation.tool_call_id,
+                tool_name=invocation.tool_name,
+                display_name=getattr(tool, "display_name", None),
+                classification=invocation_classification(tool, invocation),
+                status="queued",
+                purpose=_call_purpose(invocation),
+            )))
+        return frames
+
     @staticmethod
     def _parse_tool_call(call: dict[str, Any]) -> ToolInvocation | None:
         """Parse one provider tool-call object into an invocation."""
@@ -3757,6 +3883,18 @@ async def _ask_human(
         answer=answer.value if answer.status == human_input.ANSWERED else None,
     )
     outcome.result = human_input.tool_result(answer.status, answer)
+
+
+
+def _call_purpose(invocation: ToolInvocation) -> str | None:
+    """The model's one-line reason for a call, redacted and cut to 80 characters."""
+    from app.modules.assistant.tools.query_execute import _safe_redact
+
+    raw = invocation.arguments.get("purpose") if isinstance(invocation.arguments, dict) else None
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = " ".join(_safe_redact(raw).split())
+    return text if len(text) <= 80 else text[:79].rstrip() + "…"
 
 
 def _tool_message(
@@ -5333,6 +5471,75 @@ def _redacted_arguments(arguments: dict[str, Any]) -> dict[str, str]:
     return out
 
 
+def _record_attachments_step(context: Any, started_offset_ms: float) -> None:
+    """Frame O2's Attachments step: the files sent with the question, once per turn.
+
+    Name, type and size only; the content stays in the model request.
+    """
+    files = [
+        {
+            "name": str(item["name"]),
+            "media_type": str(item.get("media_type") or "text/plain"),
+            "size_bytes": int(item.get("size_bytes") or 0),
+        }
+        for item in (getattr(context, "attachments", None) or [])
+        if isinstance(item, dict) and item.get("name")
+    ]
+    steps = getattr(context, "steps", None) or []
+    recorded = any(isinstance(step, dict) and step.get("kind") == "attachments" for step in steps)
+    if not files or recorded:
+        return
+    _record_step(context, {
+        "kind": "attachments",
+        "files": files,
+        "status": "done",
+        "started_offset_ms": started_offset_ms,
+        "duration_ms": max(0.0, round(_trace_now_ms(context) - started_offset_ms, 3)),
+    })
+
+
+_TRACE_PICKED_TOOLS = 8
+
+
+def _provider_call_record(
+    context: Any, decision: AssistantDecision, tool_calls: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """What one model call decided, for the trace (frame O2's Model call and Usage).
+
+    The model, the tools it picked with their redacted arguments and the call's
+    own token usage. Never the model's text or reasoning: narration has its own
+    figure-free, screened step.
+    """
+    record: dict[str, Any] = {}
+    model = getattr(context, "model_name", None)
+    if model:
+        record["model"] = str(model)
+    picked: list[dict[str, Any]] = []
+    for call in tool_calls[:_TRACE_PICKED_TOOLS]:
+        function = call.get("function") if isinstance(call, dict) else None
+        if not isinstance(function, dict) or not function.get("name"):
+            continue
+        raw = function.get("arguments")
+        try:
+            arguments = json.loads(raw) if isinstance(raw, str) else raw
+        except ValueError:
+            arguments = None
+        picked.append({
+            "name": str(function["name"]),
+            "arguments": _redacted_arguments(arguments if isinstance(arguments, dict) else {}),
+        })
+    if picked:
+        record["tool_calls"] = picked
+    usage = {
+        key: value
+        for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+        if isinstance(value := (decision.usage or {}).get(key), int) and value >= 0
+    }
+    if usage:
+        record["usage"] = usage
+    return record
+
+
 _REASON_LIMIT = 160
 _INTERNAL_DETAIL = re.compile(
     r"traceback|exception|\bselect\b.+\bfrom\b|https?://|\b\w+\.py\b"
@@ -5366,8 +5573,15 @@ def failure_reason(error: str | None, error_class: str | None = None) -> str | N
     return text
 
 
-def _finish_tool_step(context: Any, status: str, error: str | None) -> None:
-    """Mark the most recent tool step's outcome. Best-effort."""
+def _finish_tool_step(
+    context: Any, status: str, error: str | None,
+    *, access_denied: dict[str, Any] | None = None,
+) -> None:
+    """Mark the most recent tool step's outcome. Best-effort.
+
+    ``access_denied`` is the refused table, the active role and the caller's
+    own roles that can read it, for the access card (frame L9).
+    """
     steps = getattr(context, "steps", None)
     if not isinstance(steps, list):
         return
@@ -5388,7 +5602,32 @@ def _finish_tool_step(context: Any, status: str, error: str | None) -> None:
                         )
             if error:
                 step["error"] = error
+            if isinstance(access_denied, dict):
+                step["access_denied"] = access_denied
             return
+
+
+async def _audit_agent_provider_refusal(
+    context: LoopContext, provider_id: str | None,
+) -> None:
+    """Record that an agent turn was refused its provider by the Agents switch."""
+    from app.common.audit import write_audit_log
+
+    try:
+        await write_audit_log(
+            event_type="AGENT",
+            user_name=context.user_name,
+            action="PROVIDER",
+            object_type="AI_PROVIDER",
+            object_name=(provider_id or "default")[:128],
+            status="REFUSED",
+            error_message="agents_disabled",
+            session_id=context.audit_session_id,
+            active_role=context.role,
+            decision="deny",
+        )
+    except Exception:  # noqa: BLE001 - an audit outage must not hide the refusal
+        logger.warning("Provider refusal audit write failed", exc_info=True)
 
 
 async def _guard_frames(

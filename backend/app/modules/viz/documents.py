@@ -23,6 +23,7 @@ from .bindings import (
     validate_relationship_binding,
     validate_widget_bindings,
 )
+from .calculated import validate_dashboard_calculations
 from .canvas import current as current_dashboard
 from .canvas import dashboard_definition
 from .contracts.authoring import DashboardDatasetCreate, DatasetCreate, DatasetUpdate
@@ -101,6 +102,17 @@ def _current(document: Submitted) -> Document:
         return current_dashboard(document)
     return document
 
+
+
+#: Visuals on every page of ``v.definition``, groups included (schema 3), plus
+#: the widgets of an older schema 2 revision. Strict paths do not unwrap arrays,
+#: so each element counts once; silent mode skips pages without the field.
+WIDGET_COUNT_SQL = (
+    "((SELECT count(*) FROM jsonb_path_query(v.definition,"
+    "'strict $.pages[*].**.kind ? (@ == \"visual\")','{}',true))+("
+    "SELECT count(*) FROM jsonb_path_query(v.definition,"
+    "'strict $.pages[*].widgets[*]','{}',true)))::int"
+)
 
 class VizDocumentRepository(WorkspaceMetadataScope):
     """No connection owner, commit, external data query or retry lives here."""
@@ -256,7 +268,8 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         cursor = await self.connection.execute(
             "SELECT r.resource_id,r.kind,r.owner_name,r.workspace_id,r.updated_at,"
             "r.metadata_revision,r.grants_revision,r.current_publication_id,"
-            "v.revision,v.definition->>'title' AS title "
+            "v.revision,v.definition->>'title' AS title,"
+            "CASE WHEN r.kind='dashboard' THEN " + WIDGET_COUNT_SQL + " END AS widget_count "
             "FROM nova_meta.viz_resources r "
             "LEFT JOIN nova_meta.viz_publications p ON p.publication_id=r.current_publication_id "
             "JOIN nova_meta.viz_revisions v ON v.resource_id=r.resource_id AND "
@@ -276,12 +289,19 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         self._page_limit(limit)
         if before is not None and (type(before) is not int or not 1 <= before <= 2**53 - 1):
             raise ValueError("Invalid revision cursor")
-        cursor_filter = " AND revision<%s" if before is not None else ""
+        cursor_filter = " AND r.revision<%s" if before is not None else ""
         parameters = (identity, before, limit) if before is not None else (identity, limit)
+        # Each revision carries its newest publication, so Version history can
+        # mark and restore published versions and show their release notes.
         cursor = await self.connection.execute(
-            "SELECT revision,schema_version,digest,author_name,created_at "
-            "FROM nova_meta.viz_revisions WHERE resource_id=%s"
-            + cursor_filter + " ORDER BY revision DESC LIMIT %s", parameters,
+            "SELECT r.revision,r.schema_version,r.digest,r.author_name,r.author_kind,r.created_at,"
+            "p.publication_id,p.published_at,coalesce(p.release_notes,'') AS release_notes "
+            "FROM nova_meta.viz_revisions r LEFT JOIN LATERAL ("
+            "SELECT publication_id,published_at,release_notes FROM nova_meta.viz_publications "
+            "WHERE resource_id=r.resource_id AND revision=r.revision "
+            "ORDER BY published_at DESC,publication_id LIMIT 1) p ON true "
+            "WHERE r.resource_id=%s"
+            + cursor_filter + " ORDER BY r.revision DESC LIMIT %s", parameters,
         )
         return await cursor.fetchall()
 
@@ -593,15 +613,18 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         )
         return self._receipt(row)
 
-    async def _insert_revision(self, document: Document, revision: int) -> None:
+    async def _insert_revision(
+        self, document: Document, revision: int, *, author_kind: str = "person",
+    ) -> None:
         kind, identity = document_identity(document)
         document = parse_document(kind, document.model_dump(mode="json"))
         payload = canonical(document)
         await self.connection.execute(
             "INSERT INTO nova_meta.viz_revisions "
-            "(resource_id,revision,schema_version,definition,digest) VALUES (%s,%s,%s,%s,%s)",
+            "(resource_id,revision,schema_version,definition,digest,author_kind) "
+            "VALUES (%s,%s,%s,%s,%s,%s)",
             (identity, revision, 3 if kind == "dashboard" else 2,
-             Jsonb(json.loads(payload)), hashlib.sha256(payload).hexdigest()),
+             Jsonb(json.loads(payload)), hashlib.sha256(payload).hexdigest(), author_kind),
         )
 
     async def _references(
@@ -688,10 +711,13 @@ class VizDocumentRepository(WorkspaceMetadataScope):
                 if isinstance(value, DatasetDefinition)
             })
             if isinstance(current_document, DashboardDefinition):
-                validate_widget_bindings(current_document, {
+                charts = {key: value for key, value in resolved.items()
+                          if isinstance(value, ChartDefinition)}
+                validate_widget_bindings(current_document, charts)
+                validate_dashboard_calculations(current_document, {
                     key: value for key, value in resolved.items()
-                    if isinstance(value, ChartDefinition)
-                })
+                    if isinstance(value, DatasetDefinition)
+                }, charts)
             return frozenset(refs), height
 
         references, _ = await visit(document, frozenset())
@@ -801,10 +827,10 @@ class VizDocumentRepository(WorkspaceMetadataScope):
 
     async def _replace(
         self, head: dict[str, Any], document: Document, operation_id: UUID, digest: str,
-        *, kind: str = "edit",
+        *, kind: str = "edit", author_kind: str = "person",
     ) -> dict[str, Any]:
         base = head["draft_revision"]
-        await self._insert_revision(document, base + 1)
+        await self._insert_revision(document, base + 1, author_kind=author_kind)
         cursor = await self.connection.execute(
             "UPDATE nova_meta.viz_resources SET draft_revision=draft_revision+1,"
             "metadata_revision=metadata_revision+1 WHERE resource_id=%s AND draft_revision=%s "
@@ -816,9 +842,12 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         return await self._record(operation_id, updated, digest, kind, base)
 
     async def apply(self, identity: UUID, operation: Operation) -> dict[str, Any]:
+        # A person's own operation keeps the payload it had before ``origin``
+        # existed, so a retry across the upgrade still matches its receipt.
+        dumped = operation.model_dump(
+            mode="json", exclude={"origin"} if operation.origin == "person" else None)
         digest, prior = await self._prior(operation.operation_id, identity, {
-            "command": "apply", "resource_id": str(identity),
-            "operation": operation.model_dump(mode="json"),
+            "command": "apply", "resource_id": str(identity), "operation": dumped,
         })
         if prior is not None:
             return prior
@@ -831,7 +860,8 @@ class VizDocumentRepository(WorkspaceMetadataScope):
             raise ValueError("Dashboard operations require a dashboard")
         updated = apply_operation(document, operation)
         await self._references(updated, head["workspace_id"])
-        return await self._replace(head, updated, operation.operation_id, digest)
+        return await self._replace(head, updated, operation.operation_id, digest,
+                                   author_kind=operation.origin)
 
     async def publish(self, identity: UUID, request: PublicationRequest) -> dict[str, Any]:
         digest, prior = await self._prior(request.operation_id, identity, {

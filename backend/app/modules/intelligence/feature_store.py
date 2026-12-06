@@ -25,6 +25,7 @@ from app.core.config import settings
 from app.core.deps import get_current_user, require_role
 from app.core.metadata_db import MetadataConflict, MetadataIntegrityViolation
 from app.core.security import session_password
+from app.modules.access_control.security_context import SecurityContext
 from app.modules.agents.semantic.expressions import quote_identifier, quote_source
 from app.modules.intelligence.access import can_manage
 from app.modules.intelligence.entities import entity_registry
@@ -45,6 +46,10 @@ def _admin():
     return current_engine().admin("system_metadata")
 
 
+class FeatureRunRefused(Exception):
+    """A run that would serve nothing; serving keeps the previous values."""
+
+
 router = APIRouter()
 CurrentUser = Annotated[dict, Depends(get_current_user)]
 AdminUser = Annotated[dict, Depends(require_role(*ADMIN_ROLES))]
@@ -60,6 +65,31 @@ def _feature_value(value: Any) -> Any:
     return value
 
 
+class FeatureSchedule(BaseModel):
+    """When the maintenance worker refreshes a view (frame 19b): every N minutes or daily."""
+
+    every_minutes: int | None = None
+    daily_at: str | None = Field(default=None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+
+    @model_validator(mode="after")
+    def one_kind(self) -> FeatureSchedule:
+        if (self.every_minutes is None) == (self.daily_at is None):
+            raise ValueError("Choose an interval or a daily time")
+        if self.every_minutes is not None and self.every_minutes not in SCHEDULE_MINUTES:
+            raise ValueError("Refresh every 15 or 30 minutes, or every 1, 6 or 12 hours")
+        return self
+
+    def stored(self) -> dict[str, Any]:
+        return (
+            {"every_minutes": self.every_minutes}
+            if self.every_minutes is not None
+            else {"daily_at": self.daily_at}
+        )
+
+
+SCHEDULE_MINUTES = (15, 30, 60, 360, 720)
+
+
 class FeatureViewDefinition(BaseModel):
     name: str = Field(pattern=_NAME.pattern)
     entity_id: str
@@ -68,6 +98,7 @@ class FeatureViewDefinition(BaseModel):
     feature_columns: list[str] = Field(min_length=1, max_length=128)
     freshness_seconds: int = Field(default=3600, ge=1, le=2_592_000)
     ttl_seconds: int = Field(default=86400, ge=1, le=2_592_000)
+    schedule: FeatureSchedule | None = None
 
     @model_validator(mode="after")
     def validate_columns(self) -> FeatureViewDefinition:
@@ -132,11 +163,11 @@ class FeatureTrainRequest(TrainingSetCreate):
 VIEW_FIELDS = (
     "name", "id", "entity_id", "source_relation", "entity_keys", "event_timestamp",
     "feature_columns", "freshness_seconds", "ttl_seconds", "owner_name", "active_version",
-    "status", "created_at", "updated_at",
+    "status", "created_at", "updated_at", "owner_role", "schedule",
 )
 VIEW_VERSION_FIELDS = (
     "view_name", "version", "relation_name", "definition", "status", "row_count", "created_at",
-    "completed_at",
+    "completed_at", "run_trigger", "error", "column_stats",
 )
 GROUP_FIELDS = (
     "name", "id", "entity_id", "owner_name", "active_version", "status", "created_at",
@@ -214,6 +245,29 @@ class FeatureStoreService:
                 visible.append(view)
         return visible
 
+    async def entity_usage(self, user: dict) -> list[dict]:
+        """Per entity: the Feature Views, features and models the caller can see (frame 18).
+
+        Only views whose source columns the caller's role can read are counted.
+        """
+        views = await self.list_views(user)
+        async with intelligence_metadata(user_actor(user), read_only=True) as repo:
+            models = await repo.entity_model_counts()
+        usage: dict[str, dict[str, Any]] = {}
+        for view in views:
+            if view["status"] == "DEPRECATED":
+                continue
+            item = usage.setdefault(
+                view["entity_id"],
+                {"entity_id": view["entity_id"], "views": 0, "features": 0, "models": 0},
+            )
+            item["views"] += 1
+            item["features"] += len(view["feature_columns"])
+        for entity_id, count in models.items():
+            if entity_id in usage:
+                usage[entity_id]["models"] = count
+        return list(usage.values())
+
     async def list_groups(self, user: dict) -> list[dict]:
         async with intelligence_metadata(user_actor(user), read_only=True) as repo:
             names = [row["name"] for row in await repo.list_feature_groups()]
@@ -278,7 +332,8 @@ class FeatureStoreService:
 
     async def create_view(self, body: FeatureViewDefinition, user: dict) -> dict:
         entity = await entity_registry.get(body.entity_id, user)
-        if not entity or entity.relation != body.source_relation:
+        # A sourceless entity (0095) takes any source that has its keys.
+        if not entity or (entity.relation is not None and entity.relation != body.source_relation):
             raise HTTPException(status_code=422, detail="Feature entity does not match source")
         keys = entity.key_columns
         if any(
@@ -290,7 +345,11 @@ class FeatureStoreService:
         ):
             raise HTTPException(status_code=403, detail="Feature source is unavailable")
         view_id = str(uuid4())
-        definition = {**body.model_dump(), "entity_keys": keys}
+        definition = {
+            **body.model_dump(exclude={"schedule"}),
+            "entity_keys": keys,
+            "schedule": body.schedule.stored() if body.schedule else None,
+        }
         relation = self._physical(view_id, 1)
         try:
             # The building view and its first building version are the persisted
@@ -312,19 +371,33 @@ class FeatureStoreService:
         return public
 
     async def _materialize(
-        self, name: str, view_id: str, version: int, definition: dict, user: dict
+        self, name: str, view_id: str, version: int, definition: dict, user: dict, *,
+        actor: SecurityContext | None = None, activate: bool = False,
+        refuse_empty: str | None = None,
     ) -> dict:
         """Build the engine table of a committed BUILDING version and record the outcome.
 
-        A failed build is recorded as terminal ``FAILED``: the version number and
-        its physical table are never reused, so nothing is replayed. When the
-        outcome cannot be recorded, the version stays ``BUILDING`` (the intent)
-        for verification against the engine instead of a blind rebuild.
+        A failed build is recorded as terminal ``FAILED`` with a value-free
+        reason: the version number and its physical table are never reused, so
+        nothing is replayed. When the outcome cannot be recorded, the version
+        stays ``BUILDING`` (the intent) for verification against the engine
+        instead of a blind rebuild. A refresh that would serve no rows is refused,
+        so serving keeps the previous values. ``refuse_empty`` is the reason a
+        scheduled daily run gives when its source has no rows for the day before.
         """
+        actor = actor or user_actor(user)
         relation = self._physical(view_id, version)
         keys = definition["entity_keys"]
         timestamp = definition["event_timestamp"]
-        columns = [*keys, timestamp, *definition["feature_columns"]]
+        features = definition["feature_columns"]
+        columns = [*keys, timestamp, *features]
+        source = definition["source_relation"]
+        if refuse_empty:
+            async with intelligence_metadata(actor) as repo:
+                await repo.finish_feature_view_version(
+                    name, version, row_count=None, error=refuse_empty
+                )
+            raise FeatureRunRefused(refuse_empty)
         try:
             await _admin().execute("CREATE DATABASE IF NOT EXISTS `_NOVA_FEATURES`")
             await _admin().execute(f"DROP TABLE IF EXISTS {relation}")
@@ -335,18 +408,34 @@ class FeatureStoreService:
                 + ",".join(quote_identifier(column) for column in keys)
                 + ') BUCKETS 1 PROPERTIES("replication_num"="1") AS SELECT '
                 + ",".join(quote_identifier(column) for column in columns)
-                + f" FROM {quote_source(definition['source_relation'])}"
+                + f" FROM {quote_source(source)}"
             )
-            result = await _admin().execute(f"SELECT COUNT(*) FROM {relation}")
-            count = int(result["rows"][0][0])
+            measured = await _admin().execute(
+                "SELECT COUNT(*)"
+                + "".join(f",COUNT({quote_identifier(column)})" for column in features)
+                + f" FROM {relation}"
+            )
+            counts = [int(value or 0) for value in measured["rows"][0]]
+            count = counts[0]
+            stats = await self._column_stats(view_id, version, features, counts)
         except Exception:
             await self._discard(relation)
-            async with intelligence_metadata(user_actor(user)) as repo:
-                await repo.finish_feature_view_version(name, version, row_count=None)
+            async with intelligence_metadata(actor) as repo:
+                await repo.finish_feature_view_version(
+                    name, version, row_count=None, error="The engine could not build the table."
+                )
             raise
-        async with intelligence_metadata(user_actor(user)) as repo:
-            finished = await repo.finish_feature_view_version(name, version, row_count=count)
-            if finished and version == 1:
+        if count == 0 and version > 1:
+            await self._discard(relation)
+            reason = f"The source table {source} had no rows."
+            async with intelligence_metadata(actor) as repo:
+                await repo.finish_feature_view_version(name, version, row_count=None, error=reason)
+            raise FeatureRunRefused(reason)
+        async with intelligence_metadata(actor) as repo:
+            finished = await repo.finish_feature_view_version(
+                name, version, row_count=count, column_stats=stats
+            )
+            if finished and (version == 1 or activate):
                 view = await repo.get_feature_view(name)
                 assert view is not None
                 await repo.activate_feature_view(
@@ -358,6 +447,26 @@ class FeatureStoreService:
             await self._discard(relation)
             raise HTTPException(status_code=409, detail="Feature View changed during the build")
         return row
+
+    @staticmethod
+    async def _column_stats(
+        view_id: str, version: int, features: list[str], counts: list[int]
+    ) -> dict[str, Any]:
+        """Each feature column's engine type and share of nulls in the built table (frame 19a)."""
+        table = f"FV_{view_id.replace('-', '')}_V{version}"
+        described = await _admin().execute(
+            "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.columns "
+            f"WHERE TABLE_SCHEMA='_NOVA_FEATURES' AND TABLE_NAME={_literal(table)}"
+        )
+        types = {str(row[0]).casefold(): str(row[1]).upper() for row in described["rows"]}
+        total = counts[0]
+        return {
+            column: {
+                "type": types.get(column.casefold()),
+                "nulls": round(1 - counts[index + 1] / total, 4) if total else None,
+            }
+            for index, column in enumerate(features)
+        }
 
     @staticmethod
     async def _discard(relation: str) -> None:
@@ -382,7 +491,8 @@ class FeatureStoreService:
         assert public is not None
         return public
 
-    async def refresh_view(self, name: str, user: dict) -> dict:
+    async def refresh_view(self, name: str, user: dict, *, activate: bool = False) -> dict:
+        """Build the next version; ``activate`` serves it at once ("Run again", frame 19b)."""
         view = await self._authorized_view(name, user)
         if not can_manage(view["owner_name"], user):
             raise HTTPException(status_code=404, detail="Feature View not found")
@@ -405,7 +515,13 @@ class FeatureStoreService:
             await repo.add_feature_view_version(
                 name, self._physical(view["id"], number), definition, expected_latest=latest
             )
-        created = await self._materialize(name, view["id"], number, definition, user)
+        try:
+            created = await self._materialize(
+                name, view["id"], number, definition, user, activate=activate
+            )
+        except FeatureRunRefused as exc:
+            await _audit("REFRESH_VIEW_REFUSED", name, user)
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         await _audit("REFRESH_VIEW", name, user)
         public = _fields(created, VIEW_VERSION_FIELDS)
         assert public is not None
@@ -716,6 +832,7 @@ class FeatureStoreService:
                 for member in members
             ],
             "label_relation": body.label_relation,
+            "label_entity_keys": body.entity_keys,
             "label_columns": body.label_columns,
             "label_event_timestamp": body.event_timestamp,
             "training_event_range": event_range,
@@ -756,6 +873,39 @@ class FeatureStoreService:
             ) from exc
         await _audit("CREATE_TRAINING_SET", name, user)
         return {"id": training_id, "sql": sql, "lineage": lineage, "preview": preview}
+
+    async def model_lineage(self, model_id: str, version: int, user: dict) -> dict | None:
+        async with intelligence_metadata(user_actor(user)) as repo:
+            link = await repo.model_training_link(model_id, version, user.get("tenant", "default"))
+        if not link:
+            return None
+        lineage = link["lineage"]
+        try:
+            group, _, members = await self._authorized_group(
+                link["group_name"], user, link["group_version"],
+            )
+        except HTTPException as exc:
+            if exc.status_code in {403, 404, 422}:
+                return None
+            raise
+        keys = lineage.get("label_entity_keys")
+        if not keys:
+            entity = await entity_registry.get(group["entity_id"], user)
+            if not entity:
+                return None
+            keys = entity.key_columns
+        if not await _source_access(
+            lineage["label_relation"],
+            [*keys, lineage["label_event_timestamp"], *lineage["label_columns"]], user,
+        ):
+            return None
+        dates = lineage.get("training_event_range") or []
+        try:
+            through = date.fromisoformat(dates[1][:10]).isoformat()
+        except (IndexError, TypeError, ValueError):
+            through = None
+        return {"views": [f"{item['view_name']}_v{item['version']}" for item in members],
+                "label_data_through": through}
 
     async def train(self, name: str, body: FeatureTrainRequest, user: dict) -> dict:
         from app.modules.ml_engine.service import ml_engine_service
@@ -799,6 +949,7 @@ class FeatureStoreService:
                 role=user.get("active_role"),
                 security_context_version=user.get("security_context_version", 1),
                 session_id=user.get("session_id"),
+                **({"tenant": user["tenant"]} if user.get("tenant") else {}),
             )
         except TrainingTimeout as exc:
             # A spent ML budget is the caller's answer, not an unexpected server fault.
@@ -833,6 +984,11 @@ class FeatureStoreService:
 feature_store = FeatureStoreService()
 
 
+@router.get("/entity-usage", response_class=SanitizingJSONResponse)
+async def feature_entity_usage(user: CurrentUser):
+    return await feature_store.entity_usage(user)
+
+
 @router.get("/views", response_class=SanitizingJSONResponse)
 async def list_feature_views(user: CurrentUser):
     return await feature_store.list_views(user)
@@ -849,8 +1005,8 @@ async def describe_feature_view(name: str, user: CurrentUser):
 
 
 @router.post("/views/{name}/refresh", response_class=SanitizingJSONResponse)
-async def refresh_feature_view(name: str, user: AdminUser):
-    return await feature_store.refresh_view(name, user)
+async def refresh_feature_view(name: str, user: AdminUser, activate: bool = False):
+    return await feature_store.refresh_view(name, user, activate=activate)
 
 
 @router.post("/views/{name}/versions/{version}/activate", response_class=SanitizingJSONResponse)

@@ -7,6 +7,7 @@ import { StudioChat } from "./studio-chat";
 import { workflowApi, type Mission } from "./workflow-api";
 import "@/styles/index.css";
 import { v2Sse } from "./runtime/v2-test-encoder";
+import { fileKeys } from "./files/api";
 
 const mission: Mission = {
   mission_id: "revenue", thread_id: "routing-thread", objective: "Revenue decline", work_intent: "INVESTIGATE",
@@ -31,11 +32,15 @@ async function host() {
   await render(<QueryClientProvider client={client}><div className="flex h-dvh min-w-0 overflow-hidden">
     <StudioChat agent={agent} agents={[agent]} onSelectAgent={vi.fn()} currentRole="ANALYST" activeThreadId={mission.thread_id} onThreadChange={vi.fn()} />
   </div></QueryClientProvider>);
-  await expect.element(page.getByRole("textbox", { name: "Message Nova" })).toBeEnabled();
+  await expect.element(page.getByRole("textbox", { name: "Message Astro" })).toBeEnabled();
 }
 beforeEach(async () => {
   await page.viewport(1280, 720);
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  // The composer's model list and My files count: loaded, so the fetch spies
+  // below see only the chat's own requests.
+  client.setQueryData(["assistant-model-options"], []);
+  client.setQueryData(fileKeys.list, { files: [] });
   vi.spyOn(studioApi, "settings").mockResolvedValue({ preferences: {} } as never);
   vi.spyOn(agentsApi, "getThread").mockResolvedValue({ thread: { thread_id: mission.thread_id } as never, messages: [] });
   vi.spyOn(workflowApi, "list").mockResolvedValue({ missions: [mission] });
@@ -55,7 +60,7 @@ describe("automatic chat routing", () => {
     await render(<QueryClientProvider client={client}><div className="flex h-dvh min-w-0 overflow-hidden">
       <StudioChat agent={agent} agents={[agent]} onSelectAgent={vi.fn()} currentRole="ANALYST" activeThreadId={mission.thread_id} onThreadChange={vi.fn()} handoff={handoff} />
     </div></QueryClientProvider>);
-    const input = page.getByRole("textbox", { name: "Message Nova" });
+    const input = page.getByRole("textbox", { name: "Message Astro" });
     await expect.element(input).toHaveValue("Investigate this News incident");
     await expect.element(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -68,7 +73,7 @@ describe("automatic chat routing", () => {
       <StudioChat agent={agent} agents={[agent]} onSelectAgent={vi.fn()} currentRole="ANALYST" activeThreadId={mission.thread_id} onThreadChange={vi.fn()}
         handoff={{ threadId: "another-thread", missionId: "news-mission", prompt: "Investigate this News incident" }} />
     </div></QueryClientProvider>);
-    await expect.element(page.getByRole("textbox", { name: "Message Nova" })).toHaveValue("");
+    await expect.element(page.getByRole("textbox", { name: "Message Astro" })).toHaveValue("");
   });
 
   it("retains a typed prompt until the selected conversation has loaded", async () => {
@@ -78,7 +83,7 @@ describe("automatic chat routing", () => {
     await render(<QueryClientProvider client={client}><div className="flex h-dvh min-w-0 overflow-hidden">
       <StudioChat agent={agent} agents={[agent]} onSelectAgent={vi.fn()} currentRole="ANALYST" activeThreadId={mission.thread_id} onThreadChange={vi.fn()} />
     </div></QueryClientProvider>);
-    const input = page.getByRole("textbox", { name: "Message Nova" });
+    const input = page.getByRole("textbox", { name: "Message Astro" });
     await input.fill("Create a city revenue report filtered to Jakarta");
     await expect.element(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
     await userEvent.keyboard("{Enter}");
@@ -101,7 +106,7 @@ describe("automatic chat routing", () => {
     }
     expect(workflowApi.resumable).not.toHaveBeenCalled();
     for (const content of ["Break that down by region", "Evaluate opening operations in Singapore"]) {
-      await page.getByRole("textbox", { name: "Message Nova" }).fill(content);
+      await page.getByRole("textbox", { name: "Message Astro" }).fill(content);
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await expect.element(page.getByRole("button", { name: "Stop", exact: true })).not.toBeInTheDocument();
     }
@@ -120,10 +125,10 @@ describe("automatic chat routing", () => {
       }))
       .mockResolvedValueOnce(accepted());
     await host();
-    await page.getByRole("textbox", { name: "Message Nova" }).fill("Inspect regional revenue");
+    await page.getByRole("textbox", { name: "Message Astro" }).fill("Inspect regional revenue");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.element(page.getByRole("alert")).toHaveTextContent("Mission access unavailable");
-    await expect.element(page.getByRole("textbox", { name: "Message Nova" })).toHaveValue("Inspect regional revenue");
+    await expect.element(page.getByRole("textbox", { name: "Message Astro" })).toHaveValue("Inspect regional revenue");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => fetch.mock.calls.length).toBe(2);
     expect(fetch.mock.calls[1][1]?.body).toBe(fetch.mock.calls[0][1]?.body);

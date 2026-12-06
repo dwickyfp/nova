@@ -5,29 +5,22 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
   RefreshCw,
   Settings2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { LoadingLines } from "@/components/ui/loading-overlay";
-import { MetricCard } from "@/components/ui/metric-card";
-import { MonitoringHeader } from "../components/monitoring-header";
 import {
   Select,
   SelectContent,
@@ -50,6 +43,21 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { MonitoringHeader } from "../components/monitoring-header";
+import {
+  Callout,
+  IconTile,
+  InlineStat,
+  SectionHeading,
+  SkeletonRows,
+  StatsStrip,
+  TableCard,
+} from "../components/lake-kit";
+import {
+  DialogTitleRow,
+  PropertyList,
+  SqlBox,
+} from "../components/lake-overlays";
 import {
   autopilot,
   type Collection,
@@ -107,6 +115,26 @@ function useScope() {
   };
 }
 
+/** A titled card (RULES 5: r12, 1 px border); the body sets its own layout. */
+function Panel({
+  title,
+  className,
+  children,
+}: {
+  title: React.ReactNode;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5">
+      <h3 className="type-title-section text-foreground">{title}</h3>
+      <div className={cn("flex min-w-0 flex-col type-body text-foreground", className)}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
 export function QueryAutopilot({ embedded = false }: { embedded?: boolean } = {}) {
   const scope = useScope();
   const [view, setView] = useState("overview");
@@ -117,87 +145,111 @@ export function QueryAutopilot({ embedded = false }: { embedded?: boolean } = {}
     refetchInterval: 30000,
     retry: false,
   });
+  const actions = (
+    <>
+      <Button
+        variant="outline"
+        size="icon"
+        aria-label="Refresh Autopilot"
+        onClick={() => void overview.refetch()}
+        disabled={overview.isFetching}
+      >
+        <RefreshCw />
+      </Button>
+      {scope.admin && (
+        <Button variant="outline" onClick={() => setSettings(true)}>
+          <Settings2 />
+          Policies
+        </Button>
+      )}
+    </>
+  );
   return (
-    <div className="min-w-0 space-y-6">
-      <MonitoringHeader
-        embedded={embedded}
-        title="Query Autopilot"
-        description="Observe workload changes, test improvements, and review governed actions."
-        actions={
-          <>
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Refresh Autopilot"
-              onClick={() => void overview.refetch()}
-              disabled={overview.isFetching}
-            >
-              <RefreshCw className="size-4" />
-            </Button>
-            {scope.admin && (
-              <Button variant="outline" onClick={() => setSettings(true)}>
-                <Settings2 className="size-4" />
-                Policies
-              </Button>
-            )}
-          </>
-        }
-      />
+    <div className="flex min-w-0 flex-col gap-4">
+      {embedded ? null : (
+        <MonitoringHeader
+          title="Query Autopilot"
+          description="Observe workload changes, test improvements and review governed actions."
+          actions={actions}
+        />
+      )}
       {overview.isPending ? (
-        <LoadingLines aria-label="Loading workload observations" />
+        <SkeletonRows rows={4} label="Loading workload observations" />
       ) : overview.isError ? (
         <EmptyState
           variant="error"
+          icon={AlertTriangle}
           title="Autopilot is unavailable"
           description={overview.error.message}
           action={
-            <Button variant="outline" onClick={() => void overview.refetch()}>
+            <Button variant="outline" size="sm" onClick={() => void overview.refetch()}>
               Retry
             </Button>
           }
         />
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-3 text-sm">
-            <Status value={overview.data.policy.mode} />
-            <span className="text-muted-foreground">
-              Policy version {overview.data.policy.version}
-            </span>
-            <span>
-              {overview.data.collection.enabled
-                ? "Collection enabled"
-                : "Collection paused"}
-            </span>
-          </div>
-          <Tabs value={view} onValueChange={setView}>
-            <div className="min-w-0 overflow-x-auto">
-              <TabsList aria-label="Autopilot views" className="w-max">
-                {views.map(([id, label]) => (
-                  <TabsTrigger key={id} value={id}>
-                    {label}
-                  </TabsTrigger>
-                ))}
+          <Callout tone="info">
+            Autopilot studies the queries that run through LakeSpace and suggests
+            changes. Nothing is applied until someone with the right role reviews
+            and applies it.
+          </Callout>
+          <Tabs value={view} onValueChange={setView} className="gap-4">
+            <SectionHeading
+              title="Workload"
+              description={
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <Status value={overview.data.policy.mode} />
+                  <span>Policy version {overview.data.policy.version}</span>
+                  <span>
+                    {overview.data.collection.enabled
+                      ? "Collection on"
+                      : "Collection paused"}
+                  </span>
+                </span>
+              }
+              right={embedded ? actions : undefined}
+            />
+            <div className="min-w-0 overflow-x-auto no-scrollbar">
+              <TabsList
+                indicatorVariant="pill"
+                aria-label="Autopilot views"
+                className="w-max"
+              >
+                {views.map(([id, label]) => {
+                  const count =
+                    id === "overview" ? undefined : overview.data.counts[id];
+                  return (
+                    <TabsTrigger key={id} value={id} aria-label={label}>
+                      {label}
+                      {count !== undefined ? (
+                        <span className="type-caption font-normal text-muted-foreground tabular-nums">
+                          {count.toLocaleString()}
+                        </span>
+                      ) : null}
+                    </TabsTrigger>
+                  );
+                })}
               </TabsList>
             </div>
-            <TabsContent value="overview">
+            <TabsContent value="overview" className="mt-0">
               <OverviewPanel data={overview.data} onView={setView} />
             </TabsContent>
             {views
               .filter(([id]) => id !== "overview")
               .map(([id, label]) => (
-                <TabsContent key={id} value={id}>
+                <TabsContent key={id} value={id} className="mt-0">
                   <RecordList collection={id as Collection} label={label} />
                 </TabsContent>
               ))}
           </Tabs>
           <Dialog open={settings} onOpenChange={setSettings}>
             <DialogContent className="max-h-full overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>Autopilot policies</DialogTitle>
-                <DialogDescription>
-                  Changes invalidate approvals bound to the previous policy.
-                </DialogDescription>
-              </DialogHeader>
+              <DialogTitleRow
+                tile={<IconTile icon={Settings2} tone="slate" />}
+                title="Autopilot policies"
+                description="Changes invalidate approvals bound to the previous policy."
+              />
               <PolicyForm
                 policy={overview.data.policy}
                 onSaved={() => {
@@ -220,67 +272,109 @@ function OverviewPanel({
   onView: (view: string) => void;
 }) {
   return (
-    <div className="space-y-6 pt-4">
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        {[
+    <div className="flex flex-col gap-4">
+      <StatsStrip
+        items={[
           ["families", "Observed families"],
-          ["incidents", "Detected incidents"],
+          ["incidents", "Detected regressions"],
           ["opportunities", "Proposed improvements"],
           ["experiments", "Experiments"],
-        ].map(([key, label]) => (
-          <MetricCard
-            key={key}
-            weight="compact"
-            label={label}
-            value={data.counts[key]?.toLocaleString() ?? "Unavailable"}
-          />
-        ))}
-      </div>
-      <Card>
-        <CardHeader>
-          <CardTitle role="heading" aria-level={3}>
-            Workload evidence
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3 text-sm">
-          <p>
-            Latency includes the Nova query lifecycle. Engine time is available
-            only when a query profile supplies it.
-          </p>
-          <p className="text-muted-foreground">
-            Regressions compare 30-minute windows with up to 14 days of history.
-            At least 100 historical executions across three complete windows and
-            20 recent executions are required.
-          </p>
-          <dl className="grid gap-3 sm:grid-cols-3">
-            <div>
-              <dt className="text-muted-foreground">Queued on this backend</dt>
-              <dd>
-                {data.collection.queued} / {data.collection.capacity}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">
-                Persisted on this backend
-              </dt>
-              <dd>{data.collection.persisted.toLocaleString()}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">Dropped observations</dt>
-              <dd>{data.collection.dropped.toLocaleString()}</dd>
-            </div>
-          </dl>
+        ].map(([key, label]) => ({
+          label,
+          value: data.counts[key]?.toLocaleString() ?? "—",
+        }))}
+      />
+      <Panel title="Workload evidence" className="gap-3">
+        <p className="text-ink-secondary">
+          Latency includes the LakeSpace query lifecycle. Engine time is available
+          only when a query profile supplies it. Regressions compare 30-minute
+          windows with up to 14 days of history. At least 100 historical
+          executions across three complete windows and 20 recent executions are
+          required.
+        </p>
+        <PropertyList
+          keyWidth={180}
+          items={[
+            {
+              label: "Queued on this backend",
+              value: `${data.collection.queued.toLocaleString()} / ${data.collection.capacity.toLocaleString()}`,
+            },
+            {
+              label: "Persisted on this backend",
+              value: data.collection.persisted.toLocaleString(),
+            },
+            {
+              label: "Dropped observations",
+              value: data.collection.dropped.toLocaleString(),
+            },
+          ]}
+        />
+        <div>
           <Button variant="outline" onClick={() => onView("families")}>
             Inspect families
-            <ArrowRight className="size-4" />
+            <ArrowRight />
           </Button>
-        </CardContent>
-      </Card>
-      <p className="text-sm text-muted-foreground">
+        </div>
+      </Panel>
+      <p className="type-caption text-muted-foreground">
         Replay requires an enrolled snapshot and explicit sample retention.
         Samples expire after {data.policy.payload_hours} hours. Approvals and
         outcomes remain in Activity.
       </p>
+    </div>
+  );
+}
+/** Opportunity card (frame 51c advice card): tile, name, scope, state, stats, Review. */
+function OpportunityCard({
+  row,
+  onOpen,
+}: {
+  row: RecordItem;
+  onOpen: () => void;
+}) {
+  const tone = AUTOPILOT_TONES[row.state ?? ""];
+  return (
+    <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-surface px-4 py-3.5">
+      <div className="flex items-center gap-2.5">
+        <IconTile
+          icon={Layers}
+          tone={tone === "warning" ? "amber" : tone === "danger" ? "rose" : tone === "success" ? "green" : "lake"}
+        />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <button
+            type="button"
+            onClick={onOpen}
+            className="w-fit max-w-full truncate rounded-xs text-start type-body-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {human(row.kind ?? row.detector ?? row.state)}
+            <span className="sr-only"> {row.id}</span>
+          </button>
+          <span className="truncate type-caption text-muted-foreground">
+            {[
+              row.targets?.length ? row.targets.join(", ") : null,
+              row.scope
+                ? `${row.scope.principal} as ${row.scope.active_role ?? "an unknown role"}`
+                : row.id.slice(0, 16),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        </div>
+        <Status value={row.state} />
+      </div>
+      <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
+        <InlineStat className="w-40" label="Historical P95" value={row.baseline ? ms(row.baseline.historical_p95) : "—"} />
+        <InlineStat className="w-40" label="Current P95" value={row.baseline ? ms(row.baseline.current_p95) : "—"} />
+        <InlineStat
+          className="w-40"
+          label="Expected gain (estimate)"
+          value={row.priority ? pct(row.priority.estimated_gain) : "—"}
+        />
+        <div className="flex-1" />
+        <Button variant="outline" size="sm" onClick={onOpen}>
+          Review change
+        </Button>
+      </div>
     </div>
   );
 }
@@ -311,19 +405,19 @@ function RecordList({
       />
     );
   if (query.isPending)
-    return (
-      <LoadingLines
-        className="pt-4"
-        aria-label={`Loading ${label.toLowerCase()}`}
-      />
-    );
+    return <SkeletonRows rows={4} label={`Loading ${label.toLowerCase()}`} />;
   if (query.isError)
     return (
       <EmptyState
         variant="error"
+        icon={AlertTriangle}
         title={`Unable to load ${label.toLowerCase()}`}
         description={query.error.message}
-        action={<Button onClick={() => void query.refetch()}>Retry</Button>}
+        action={
+          <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
+            Retry
+          </Button>
+        }
       />
     );
   if (!query.data.items.length)
@@ -333,38 +427,74 @@ function RecordList({
         title={`No ${label.toLowerCase()} yet`}
         description={
           collection === "families"
-            ? "Run queries through Nova to collect workload evidence."
+            ? "Run queries through LakeSpace to collect workload evidence."
             : "Records appear when sufficient evidence is collected and scheduled work runs."
         }
       />
     );
+  const pager = (
+    <div className="flex h-9 items-center justify-end gap-2 border-t border-border ps-3 pe-2.5">
+      <span className="me-auto type-caption text-muted-foreground tabular-nums">
+        Page {cursors.length}
+      </span>
+      <Button
+        variant="outline"
+        size="icon-sm"
+        aria-label="Previous"
+        disabled={cursors.length === 1}
+        onClick={() => setCursors((v) => v.slice(0, -1))}
+      >
+        <ChevronLeft />
+      </Button>
+      <Button
+        variant="outline"
+        size="icon-sm"
+        aria-label="Next"
+        disabled={!query.data.next_cursor}
+        onClick={() => setCursors((v) => [...v, query.data.next_cursor!])}
+      >
+        <ChevronRight />
+      </Button>
+    </div>
+  );
+  if (collection === "opportunities")
+    return (
+      <div className="flex flex-col gap-2.5">
+        {query.data.items.map((row) => (
+          <OpportunityCard key={row.id} row={row} onOpen={() => setSelected(row.id)} />
+        ))}
+        {cursors.length > 1 || query.data.next_cursor ? (
+          <TableCard>{pager}</TableCard>
+        ) : null}
+      </div>
+    );
   return (
-    <div className="space-y-3 pt-4">
-      <div className="overflow-x-auto rounded-lg border">
-        <Table>
+    <TableCard>
+      <div className="overflow-x-auto">
+        <Table className="min-w-[640px]">
           <TableHeader>
-            <TableRow>
-              <TableHead>Workload / operation</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Historical P95</TableHead>
-              <TableHead>Current P95</TableHead>
-              <TableHead>Priority</TableHead>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="ps-2.5">Workload or operation</TableHead>
+              <TableHead className="w-[130px]">Status</TableHead>
+              <TableHead className="w-[120px] text-right">Historical P95</TableHead>
+              <TableHead className="w-[120px] text-right">Current P95</TableHead>
+              <TableHead className="w-[90px] pe-2.5 text-right">Priority</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {query.data.items.map((row) => (
               <TableRow key={row.id}>
-                <TableCell>
-                  <Button
-                    variant="link"
-                    className="h-auto max-w-sm justify-start whitespace-normal p-0 text-start"
+                <TableCell className="max-w-0 ps-2.5">
+                  <button
+                    type="button"
+                    className="block max-w-full truncate rounded-xs text-start type-mono text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() => setSelected(row.id)}
                   >
                     {row.canonical ??
                       human(row.kind ?? row.detector ?? row.state)}
                     <span className="sr-only"> {row.id}</span>
-                  </Button>
-                  <div className="mt-1 text-xs text-muted-foreground">
+                  </button>
+                  <div className="truncate type-caption text-muted-foreground">
                     {row.scope
                       ? `${row.scope.principal} · ${row.scope.active_role ?? "Active role unavailable"} · ${row.scope.database}`
                       : row.id.slice(0, 16)}
@@ -378,35 +508,22 @@ function RecordList({
                     }
                   />
                 </TableCell>
-                <TableCell className="tabular-nums">
+                <TableCell className="text-right tabular-nums">
                   {ms(row.baseline?.historical_p95)}
                 </TableCell>
-                <TableCell className="tabular-nums">
+                <TableCell className="text-right tabular-nums">
                   {ms(row.baseline?.current_p95)}
                 </TableCell>
-                <TableCell>{row.priority?.score ?? "Unavailable"}</TableCell>
+                <TableCell className="pe-2.5 text-right tabular-nums">
+                  {row.priority?.score ?? "—"}
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       </div>
-      <div className="flex justify-between gap-3">
-        <Button
-          variant="outline"
-          disabled={cursors.length === 1}
-          onClick={() => setCursors((v) => v.slice(0, -1))}
-        >
-          Previous
-        </Button>
-        <Button
-          variant="outline"
-          disabled={!query.data.next_cursor}
-          onClick={() => setCursors((v) => [...v, query.data.next_cursor!])}
-        >
-          Next
-        </Button>
-      </div>
-    </div>
+      {pager}
+    </TableCard>
   );
 }
 function RecordDetail({
@@ -442,13 +559,15 @@ function RecordDetail({
     (!row.approval_expires_at ||
       Date.parse(row.approval_expires_at) <= Date.now());
   return (
-    <section className="space-y-4 pt-4" aria-label="Autopilot record detail">
-      <Button variant="ghost" onClick={onClose}>
-        <ArrowLeft className="size-4" />
-        Back to list
-      </Button>
+    <section className="flex flex-col gap-4" aria-label="Autopilot record detail">
+      <div>
+        <Button variant="ghost" size="sm" onClick={onClose}>
+          <ArrowLeft />
+          Back to list
+        </Button>
+      </div>
       {query.isPending ? (
-        <LoadingLines rows={3} aria-label="Loading record" />
+        <SkeletonRows rows={3} label="Loading record" />
       ) : query.isError ? (
         <EmptyState
           variant="error"
@@ -459,36 +578,22 @@ function RecordDetail({
       ) : (
         row && (
           <>
-            <div className="flex flex-wrap items-center gap-3">
-              <h2 className="text-base font-medium">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="type-title-section text-foreground">
                 {human(row.kind ?? row.detector ?? collection)}
               </h2>
               <Status value={row.state ?? row.availability ?? "observing"} />
             </div>
             {row.canonical && (
-              <pre className="overflow-x-auto rounded-md border bg-muted p-3 text-xs">
-                {row.canonical}
-              </pre>
+              <SqlBox sql={row.canonical} />
             )}
             {row.reason && (
-              <Alert
-                role="status"
-                className="border-warning/30 bg-warning/10 text-warning-strong"
-              >
-                <AlertTriangle />
-                <AlertDescription className="text-foreground">
-                  {human(row.reason)}
-                </AlertDescription>
-              </Alert>
+              <Callout tone="warning" role="status">
+                {human(row.reason)}
+              </Callout>
             )}
             {row.baseline && (
-              <Card>
-                <CardHeader>
-                  <CardTitle role="heading" aria-level={3}>
-                    Latency baseline
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 text-sm">
+              <Panel title={"Latency baseline"} className="gap-1.5">
                   <p>
                     {row.baseline.historical_count} historical executions ·{" "}
                     {row.baseline.current_count} current executions
@@ -507,17 +612,10 @@ function RecordDetail({
                       : human(row.baseline.reason)}
                     {row.baseline.seasonal ? " · Weekday and hour matched" : ""}
                   </p>
-                </CardContent>
-              </Card>
+                </Panel>
             )}
             {row.diagnosis?.map((diagnosis, i) => (
-              <Card key={i}>
-                <CardHeader>
-                  <CardTitle role="heading" aria-level={3}>
-                    {human(diagnosis.category)}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 text-sm">
+              <Panel key={i} title={human(diagnosis.category)} className="gap-1.5">
                   <p>{diagnosis.explanation}</p>
                   <p>Deterministic confidence: {pct(diagnosis.confidence)}</p>
                   {diagnosis.counterevidence.length > 0 && (
@@ -525,34 +623,20 @@ function RecordDetail({
                       Counterevidence: {diagnosis.counterevidence.join(", ")}
                     </p>
                   )}
-                </CardContent>
-              </Card>
+                </Panel>
             ))}
             {!!row.next_steps?.length && (
-              <Card>
-                <CardHeader>
-                  <CardTitle role="heading" aria-level={3}>
-                    Next steps
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <ul className="list-disc space-y-2 pl-5 text-sm">
+              <Panel title={"Next steps"}>
+                  <ul className="list-disc space-y-1.5 ps-5">
                     {row.next_steps.map((step) => (
                       <li key={step}>{step}</li>
                     ))}
                   </ul>
-                </CardContent>
-              </Card>
+                </Panel>
             )}
             {row.priority && (
-              <Card>
-                <CardHeader>
-                  <CardTitle role="heading" aria-level={3}>
-                    Priority contributions
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <dl className="grid gap-2 text-sm sm:grid-cols-2">
+              <Panel title={"Priority contributions"}>
+                  <dl className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
                     {Object.entries(row.priority.contributions).map(
                       ([key, value]) => (
                         <div className="flex justify-between gap-4" key={key}>
@@ -562,23 +646,16 @@ function RecordDetail({
                       ),
                     )}
                   </dl>
-                  <p className="mt-4 text-xs text-muted-foreground">
+                  <p className="mt-3 type-caption text-muted-foreground">
                     Expected gain is an estimate:{" "}
                     {pct(row.priority.estimated_gain)}. Source:{" "}
                     {human(row.priority.estimate_source)} (
                     {row.priority.historical_outcomes} recorded outcomes).
                   </p>
-                </CardContent>
-              </Card>
+                </Panel>
             )}
             {row.targets && (
-              <Card>
-                <CardHeader>
-                  <CardTitle role="heading" aria-level={3}>
-                    Proposed change
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 text-sm">
+              <Panel title={"Proposed change"} className="gap-1.5">
                   <p>
                     {human(row.kind)} on {row.targets.join(", ")}
                   </p>
@@ -655,21 +732,14 @@ function RecordDetail({
                     </div>
                   )}
                   {mutation.isError && (
-                    <p role="alert" className="text-destructive">
+                    <p role="alert" className="text-status-danger">
                       {mutation.error.message}
                     </p>
                   )}
-                </CardContent>
-              </Card>
+                </Panel>
             )}
             {row.result && (
-              <Card>
-                <CardHeader>
-                  <CardTitle role="heading" aria-level={3}>
-                    Measured experiment
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 text-sm">
+              <Panel title={"Measured experiment"} className="gap-1.5">
                   <p>
                     Correctness: {human(row.result.correctness)} ·{" "}
                     {row.result.repetitions} measured repetitions
@@ -688,37 +758,30 @@ function RecordDetail({
                     {ms(row.result.controls.after.mean_ms)}
                   </p>
                   {row.result.reason && <p>{human(row.result.reason)}</p>}
-                </CardContent>
-              </Card>
+                </Panel>
             )}
             {row.plans && (
-              <Card>
-                <CardHeader>
-                  <CardTitle role="heading" aria-level={3}>
-                    Plan comparison
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="grid gap-4 sm:grid-cols-2">
+              <Panel title="Plan comparison" className="grid gap-4 sm:grid-cols-2">
                   {row.plan_diff && (
-                    <p className="text-sm text-muted-foreground sm:col-span-2">
+                    <p className="type-caption text-muted-foreground sm:col-span-2">
                       {row.plan_diff.length} operator positions changed. Costs
                       and row counts below are planner estimates.
                     </p>
                   )}
                   {(["before", "after"] as const).map((phase) => (
                     <div key={phase}>
-                      <h3 className="mb-2 text-sm font-medium">
+                      <h4 className="mb-2 type-body-medium">
                         {phase === "before" ? "Before" : "After"}
-                      </h3>
+                      </h4>
                       {row.plans?.[phase]?.operators?.length ? (
-                        <ol className="space-y-2 text-xs">
+                        <ol className="space-y-1.5 type-caption">
                           {row.plans[phase]!.operators!.map((operator) => (
                             <li key={operator.ordinal}>
-                              <strong>{operator.operator}</strong>
+                              <span className="type-mono text-foreground">{operator.operator}</span>
                               {row.plan_diff?.some(
                                 (change) => change.ordinal === operator.ordinal,
                               ) && (
-                                <Badge variant="outline" className="ms-2">
+                                <Badge variant="outline" className="ms-1.5">
                                   Changed
                                 </Badge>
                               )}
@@ -743,14 +806,13 @@ function RecordDetail({
                           ))}
                         </ol>
                       ) : (
-                        <p className="text-sm text-muted-foreground">
+                        <p className="type-caption text-muted-foreground">
                           Plan evidence unavailable
                         </p>
                       )}
                     </div>
                   ))}
-                </CardContent>
-              </Card>
+                </Panel>
             )}
             {row.family_id && row.cohort_id && (
               <EvidenceList family={row.family_id} cohort={row.cohort_id} />
@@ -773,15 +835,9 @@ function EvidenceList({ family, cohort }: { family: string; cohort: string }) {
     retry: false,
   });
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle role="heading" aria-level={3}>
-          Evidence availability
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
+    <Panel title={"Evidence availability"}>
         {query.isPending ? (
-          <LoadingLines rows={2} aria-label="Loading evidence" />
+          <SkeletonRows rows={2} label="Loading evidence" />
         ) : query.isError ? (
           <EmptyState
             variant="error"
@@ -794,15 +850,15 @@ function EvidenceList({ family, cohort }: { family: string; cohort: string }) {
             description="No scoped evidence has been captured for this workload."
           />
         ) : (
-          <ul className="space-y-3">
+          <ul className="flex flex-col gap-2.5">
             {query.data.items.map((item) => (
               <li
                 key={item.id}
-                className="flex flex-wrap items-center justify-between gap-2 text-sm"
+                className="flex flex-wrap items-center justify-between gap-2"
               >
                 <div>
                   {human(item.kind)}
-                  <p className="text-xs text-muted-foreground">
+                  <p className="type-caption text-muted-foreground">
                     {item.reason
                       ? human(item.reason)
                       : item.expires_at
@@ -815,8 +871,7 @@ function EvidenceList({ family, cohort }: { family: string; cohort: string }) {
             ))}
           </ul>
         )}
-      </CardContent>
-    </Card>
+      </Panel>
   );
 }
 function PolicyForm({
@@ -854,7 +909,7 @@ function PolicyForm({
           </SelectContent>
         </Select>
       </div>
-      <p className="text-sm text-muted-foreground">
+      <p className="type-body text-ink-secondary">
         Observe records workload only. Governed and Autonomous allow validated,
         enrolled basic statistics maintenance. Higher-risk changes require
         approval in every mode.
@@ -870,7 +925,7 @@ function PolicyForm({
         </Label>
       </div>
       {mutation.isError && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="type-body text-status-danger">
           {mutation.error.message}
         </p>
       )}
@@ -929,13 +984,7 @@ function EnrollmentForm({ row }: { row: RecordItem }) {
     },
   });
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle role="heading" aria-level={3}>
-          Snapshot enrollment
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
+    <Panel title={"Snapshot enrollment"}>
         {!open ? (
           <Button variant="outline" onClick={() => setOpen(true)}>
             Enroll this workload
@@ -948,7 +997,7 @@ function EnrollmentForm({ row }: { row: RecordItem }) {
               mutation.mutate();
             }}
           >
-            <p className="text-sm text-muted-foreground">
+            <p className="type-body text-ink-secondary">
               Register an existing immutable snapshot. The execution identity
               must already have access and a bounded resource group.
             </p>
@@ -1035,7 +1084,7 @@ function EnrollmentForm({ row }: { row: RecordItem }) {
               </div>
             ))}
             {mutation.isError && (
-              <p role="alert" className="text-sm text-destructive">
+              <p role="alert" className="type-body text-status-danger">
                 {mutation.error.message}
               </p>
             )}
@@ -1053,7 +1102,6 @@ function EnrollmentForm({ row }: { row: RecordItem }) {
             </div>
           </form>
         )}
-      </CardContent>
-    </Card>
+      </Panel>
   );
 }

@@ -336,6 +336,20 @@ class Journal:
         ]
         return deepcopy(max(editions, key=lambda row: row.edition_date)) if editions else None
 
+    async def editions_between(self, view_id, scope, start, end, model, *, actor=None):
+        if actor is not None:
+            assert actor.principal and actor.active_role
+        return sorted(
+            (
+                deepcopy(row) for (kind, _), row in self.rows.items()
+                if kind == "editions" and row.semantic.view_id == view_id
+                and start <= row.edition_date <= end
+                and (row.scope.principal, row.scope.active_role)
+                == (scope.principal, scope.active_role)
+            ),
+            key=lambda row: row.edition_date,
+        )
+
     async def edition_stories(self, story_ids, scope, model, *, actor=None):
         if actor is not None:
             assert actor.principal and actor.active_role

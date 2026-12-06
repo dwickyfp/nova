@@ -11,6 +11,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.responses import Response
 from starlette.routing import Match
 
+from app.common.audit_origin import AUDIT_CLIENT
 from app.observability.metrics import (
     HTTP_IN_FLIGHT,
     HTTP_REQUEST_DURATION,
@@ -54,6 +55,8 @@ class HTTPMetricsMiddleware:
         status = 500
         HTTP_IN_FLIGHT.inc()
         source_token = SQL_SOURCE.set("web")
+        surface = dict(scope.get("headers", ())).get(b"x-lakespace-client", b"")
+        client_token = AUDIT_CLIENT.set({b"console": "console", b"studio": "studio"}.get(surface))
 
         async def send_with_status(message: dict) -> None:
             nonlocal status
@@ -73,6 +76,7 @@ class HTTPMetricsMiddleware:
                 time.perf_counter() - started
             )
             HTTP_IN_FLIGHT.dec()
+            AUDIT_CLIENT.reset(client_token)
             SQL_SOURCE.reset(source_token)
 
 

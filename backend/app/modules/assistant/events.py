@@ -18,6 +18,8 @@ Wire format: ``event: <name>\\ndata: <json>\\n\\n``. Payloads are JSON objects.
  * ``tool_progress`` — a live, redacted stage inside one tool execution
  * ``tool_status`` — ``{"tool_call_id", "status", "reason"?}`` (reason: failed only)
  * ``dashboard_changed`` — ``{"tool_call_id", "dashboard_id", "revision"}``
+ * ``studio_artifact`` — a Studio artifact made or changed by a tool (see
+   :data:`EVENT_STUDIO_ARTIFACT`)
    after a tool committed a native Dataviz dashboard revision
  * ``content_block_done`` — closes one ordered response content block
  * ``done``        — ``{"message_id", "finish_reason"}``
@@ -76,12 +78,24 @@ EVENT_DASHBOARD_CHANGED = "dashboard_changed"
 #: "action", "widget_ids", "page_id"}``. Whether it was saved comes from
 #: ``tool_status`` and ``dashboard_changed`` for the same call.
 EVENT_DASHBOARD_ACTIVITY = "dashboard_activity"
+#: A Studio artifact (sheet, doc, deck) was made or got changes waiting for
+#: review through a tool: the transcript shows its card and an open artifact
+#: reloads. ``{"tool_call_id", "artifact_id", "kind", "title", "revision",
+#: "pending_changes", "action": "created"|"proposed", "run_id"?}``.
+EVENT_STUDIO_ARTIFACT = "studio_artifact"
 #: Human in the loop: the turn waits for its user. ``input_required`` carries
 #: ``{"request_id", "kind", "request", "expires_at", "tool_call_id"?}``;
 #: ``input_resolved`` carries ``{"request_id", "status", "summary", "answer"?}``.
 #: An approval's request id is its tool call id.
 EVENT_INPUT_REQUIRED = "input_required"
 EVENT_INPUT_RESOLVED = "input_resolved"
+#: A call ran again after the same tool failed in this turn (A3b): the failed
+#: card says the step was retried. ``{"failed_tool_call_id", "tool_call_id",
+#: "purpose"?}``; ``purpose`` is the new call's redacted, bounded reason.
+EVENT_TOOL_RETRY = "tool_retry"
+#: The conversation got its summary title while the turn ran (A2).
+#: ``{"thread_id", "title"}``.
+EVENT_THREAD_TITLE = "thread_title"
 
 #: Media type the route must set on the response.
 SSE_MEDIA_TYPE = "text/event-stream"
@@ -198,11 +212,20 @@ def tool_call(view: ToolCallView) -> str:
     return format_sse(EVENT_TOOL_CALL, view.model_dump(mode="json"))
 
 
-def tool_status(tool_call_id: str, status: str, *, reason: str | None = None) -> str:
-    """A tool call's state. ``reason`` is a short, redacted line for a failure."""
+def tool_status(
+    tool_call_id: str, status: str, *, reason: str | None = None,
+    access_denied: dict[str, Any] | None = None,
+) -> str:
+    """A tool call's state. ``reason`` is a short, redacted line for a failure.
+
+    ``access_denied`` names the table the active role could not read and the
+    caller's own roles that can (frame L9's access card).
+    """
     payload: dict[str, Any] = {"tool_call_id": tool_call_id, "status": status}
     if reason:
         payload["reason"] = reason
+    if access_denied:
+        payload["access_denied"] = access_denied
     return format_sse(EVENT_TOOL_STATUS, payload)
 
 
@@ -362,6 +385,22 @@ def content_block_done(content_index: int, content_id: str) -> str:
     )
 
 
+def studio_artifact(tool_call_id: str, change: dict[str, Any]) -> str:
+    """A saved Studio artifact revision, as the transcript card shows it."""
+    payload: dict[str, Any] = {
+        "tool_call_id": tool_call_id,
+        "artifact_id": str(change["artifact_id"]),
+        "kind": str(change["kind"]),
+        "title": str(change["title"])[:200],
+        "revision": int(change["revision"]),
+        "pending_changes": int(change.get("pending_changes") or 0),
+        "action": "created" if change.get("action") == "created" else "proposed",
+    }
+    if change.get("run_id"):
+        payload["run_id"] = str(change["run_id"])[:128]
+    return format_sse(EVENT_STUDIO_ARTIFACT, payload)
+
+
 def dashboard_changed(tool_call_id: str, change: dict[str, Any]) -> str:
     """A committed native dashboard revision, confirmed by its operation receipt."""
     payload: dict[str, Any] = {
@@ -391,6 +430,22 @@ def dashboard_activity(tool_call_id: str, target: dict[str, Any]) -> str | None:
     if target.get("page_id"):
         payload["page_id"] = str(target["page_id"])
     return format_sse(EVENT_DASHBOARD_ACTIVITY, payload)
+
+
+def tool_retry(failed_tool_call_id: str, tool_call_id: str, purpose: str | None = None) -> str:
+    """The failed call ``failed_tool_call_id`` was retried as ``tool_call_id``."""
+    payload: dict[str, Any] = {
+        "failed_tool_call_id": failed_tool_call_id,
+        "tool_call_id": tool_call_id,
+    }
+    if purpose:
+        payload["purpose"] = purpose
+    return format_sse(EVENT_TOOL_RETRY, payload)
+
+
+def thread_title(thread_id: str, title: str) -> str:
+    """The conversation's summary title, written while the turn ran."""
+    return format_sse(EVENT_THREAD_TITLE, {"thread_id": thread_id, "title": title})
 
 
 def tool_detail(tool_call_id: str, text: str) -> str:

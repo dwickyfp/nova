@@ -141,7 +141,7 @@ describe('Multi-value filter list', () => {
     await screen.getByRole('combobox', { name: 'Values follow' }).click()
     await page.getByRole('option', { name: 'Region' }).click()
     await screen.getByRole('button', { name: /^Add multiple values filter/ }).click()
-    await expect.element(screen.getByText('· follows Region', { exact: false })).toBeVisible()
+    await expect.element(screen.getByText('Depends on Region', { exact: false })).toBeVisible()
     await screen.getByRole('button', { name: 'Apply filters' }).click()
     expect((applied[0][1] as { depends_on: string[] }).depends_on).toEqual(['aaaaaaaa-0000-4000-8000-0000000000c4'])
     await screen.getByRole('button', { name: 'Remove Region', exact: true }).click()

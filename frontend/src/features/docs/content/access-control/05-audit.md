@@ -1,12 +1,12 @@
 ---
 title: Audit trail
-description: Find out who did what in Nova, including sign-ins, queries, refused statements, and access changes.
+description: Find out who did what in LakeSpace, including sign-ins, queries, refused statements, and access changes.
 ---
 
 ## What it is
 
-The **audit trail** is Nova's record of what happened: every sign-in, every
-SQL statement (including ones Nova refused), every change to users, roles, and
+The **audit trail** is LakeSpace's record of what happened: every sign-in, every
+SQL statement (including ones LakeSpace refused), every change to users, roles, and
 data access, and actions in other areas such as tasks and notebooks. Each entry
 says who did it, when, and whether it succeeded.
 
@@ -18,30 +18,28 @@ Reading the audit trail needs an administrator role, such as `ACCOUNTADMIN`.
 
 ## Open the audit trail
 
-In the left menu, click **Audit** under **Access Control**, or **Audit Trail**
-under **Operations** > **Monitoring**. Both open the same **Audit Trail** page.
+In the sidebar, under **Governance**, click **Audit**.
 
 Each row shows:
 
 | Column | Meaning |
 | --- | --- |
-| **Time** | When it happened. |
-| **Event** | The kind of event, such as `query`, `login`, or `security_admin`. |
+| **Time** | When it happened: the time of day for today's events, otherwise the date. Point at it for the full time. |
 | **User** | Who did it. |
-| **Action** | What they did, such as `execute`, `LOGIN`, `GRANT_ROLE`, or `PUT_MASK`. |
-| **Status** | `SUCCESS`, or `ERROR` with the reason. |
-| **Duration** and **Rows** | For queries: how long it took and how many rows it touched. |
+| **Role** | The active role recorded for the event. |
+| **Action** | The statement with its literals hidden, or the recorded action and object. |
+| **Result** | The recorded outcome. A successful query shows **Succeeded** unless an explicit decision records more detail. |
+| **Rows** | How many rows the event affected, when recorded. |
 
-Click a row to see the details: the **SQL Text**, the **Error Message**, and
-the **Log ID**, **Session**, **IP Address**, **Database**, and **Schema**.
+Open an event to see the session, source, client, duration and policy information available for that event. **Copy event ID** copies the identifier. **Check access** opens the [Data access](/docs/access-control/data-access) page. **Export** saves the displayed rows as CSV. Audit and its export hide statement literals. Your own Query History retains query values. Credentials are redacted throughout.
 
 ## Find an event
 
-1. Use the **Event Type** filter: **query**, **workspace**, **login**, or
-   **security_admin** (changes to users, roles, and data access).
-2. Use **Status** to show only **SUCCESS** or **ERROR**.
-3. Use **User** to show one person's events.
-4. Type in **Search action, object, SQL...** to narrow the rows on the current
+1. Open **Audit** to see the last 24 hours of events.
+2. Choose **Allowed**, **Masked** or **Refused** to filter by the recorded decision. **Masked** requires evidence from that execution that a mask was applied. **All** also includes ordinary successes and failures.
+3. Click **Period** to choose a preset or a custom date range.
+4. Click **User**, select one or more people, agents or services, then **Apply**. The count beside each name is the number of matching events before the user filter.
+5. Type in **Search SQL, user or object** to narrow the rows on the current
    page.
 
 > **Note:** The search box filters only the page you are looking at. Use the
@@ -65,7 +63,6 @@ appear as `security_admin` events. For example, after the steps in
 
 ## Refused statements are recorded too
 
-A statement Nova refuses before it reaches the engine still leaves an `ERROR`
-entry. For example, `DROP ROLE ACCOUNTADMIN` appears with the message
-*ACCOUNTADMIN role cannot be dropped*. Queries refused for missing permissions
-appear with the engine's *Access denied* message.
+Events with an explicit denial appear as **Refused**. An execution error without a recorded denial appears as **Failed**. The event drawer shows the recorded decision details when available.
+
+The event drawer shows the client category recorded at the time of the request. It also shows a refusal reason when the authority supplied one. Older events and missing reasons show **Not recorded**.

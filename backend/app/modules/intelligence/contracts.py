@@ -250,6 +250,29 @@ class Monitor(Record, MonitorConfiguration):
     pass
 
 
+#: The six steps of an alert's lifecycle, in order; ``open`` precedes triage and
+#: ``dismissed`` closes an alert without action.
+NEWS_LIFECYCLE = (
+    "triaged",
+    "investigating",
+    "decision_pending",
+    "acting",
+    "observing",
+    "resolved",
+)
+
+
+class NewsMeasure(Contract):
+    """One measured number of an alert: the monitor's own or a related monitor's."""
+
+    monitor_id: str = Field(min_length=1, max_length=64)
+    label: str = Field(min_length=1, max_length=256)
+    unit: str | None = Field(default=None, max_length=32)
+    before: float
+    after: float
+    change: float
+
+
 class NewsItem(Record):
     monitor_id: str
     monitor_revision: int = Field(default=1, ge=1)
@@ -262,7 +285,24 @@ class NewsItem(Record):
     change: float
     relative_change: float | None = None
     severity: Literal["info", "warning", "critical"]
-    status: Literal["open", "investigating", "resolved", "dismissed"] = "open"
+    status: Literal[
+        "open",
+        "triaged",
+        "investigating",
+        "decision_pending",
+        "acting",
+        "observing",
+        "resolved",
+        "dismissed",
+    ] = "open"
+    #: The monitored metric's unit, so a rate reads in points.
+    unit: str | None = Field(default=None, max_length=32)
+    #: The monitor's measure first, then related monitors' for the same window.
+    measures: list[NewsMeasure] = Field(default_factory=list, max_length=4)
+    #: The role that owns the monitor and answers for the alert.
+    owner: str | None = Field(default=None, max_length=128)
+    #: The News story this alert was linked to, once a reader who can read both links it.
+    story_id: str | None = Field(default=None, max_length=64)
     dedup_key: str
     confidence: Confidence
     evidence: list[EvidenceRef] = Field(min_length=1, max_length=100)

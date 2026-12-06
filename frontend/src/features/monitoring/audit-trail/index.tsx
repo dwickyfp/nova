@@ -1,46 +1,47 @@
 import { useEffect, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { Link } from '@tanstack/react-router'
 import {
-  Activity,
   AlertCircle,
-  CheckCircle2,
-  Code,
-  Database,
-  FolderOpen,
-  LogIn,
+  Copy,
+  Download,
   SearchX,
-  User,
+  Shield,
+  ShieldCheck,
 } from 'lucide-react'
 import { api } from '@/lib/api-client'
 import { formatDateTime, formatDuration, formatNumber, truncate } from '@/lib/format'
 import { Button } from '@/components/ui/button'
-import { EmptyState } from '@/components/ui/empty-state'
-import { LoadingLines, RefreshBanner } from '@/components/ui/loading-overlay'
-import { PageHeader } from '@/components/ui/page-header'
+import { RefreshBanner } from '@/components/ui/loading-overlay'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { statusLabel, statusTone } from '@/components/ui/status-tone'
+import { Sheet, SheetContent, SheetFooter } from '@/components/ui/sheet'
+import { Table, TableBody, TableCell, TableHead, TableRow } from '@/components/ui/table'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-} from '@/components/ui/table'
+  Callout,
+  FilterPopover,
+  IconTile,
+  InitialsAvatar,
+  LakeEmpty,
+  LakePage,
+  Segmented,
+  SkeletonRows,
+  TableFooterBar,
+  Toolbar,
+  ToolbarSearch,
+  ToolbarSpacer,
+} from '../components/lake-kit'
 import {
-  SimpleTablePagination,
-  SimpleTableToolbar,
-} from '@/components/data-table/simple-table-controls'
-import {
-  DetailBlock,
-  DetailFields,
-  ExpandableRow,
   MonitoringTableHeader,
   MonitoringTableViewport,
   TableMessageRow,
 } from '../components/expandable-row'
+import { DateRangeFilter, presetRange, type PeriodValue } from '../components/date-range-filter'
+import { DrawerTitleRow, PropertyList, SqlBox } from '../components/lake-overlays'
 
-interface AuditItem {
-  log_id: string
+export interface AuditItem {
+  log_id: string | number
   event_type: string
   event_time: string
   user_name: string
@@ -50,28 +51,33 @@ interface AuditItem {
   action: string
   sql_text: string
   status: string
-  error_message: string
   duration_ms: number
   rows_affected: number
   session_id: string
   database_name: string
   schema_name: string
+  active_role?: string
+  result?: string
+  source_label?: string
+  change_summary?: string
+  deny_reason?: string
+  client_label?: string
+  ranger_policy_ids?: string | null
 }
 
 interface AuditResponse {
   items: AuditItem[]
   total: number
+  people?: {user_name: string; principal_type: string; count: number}[]
 }
 
-const EVENT_TYPE_OPTIONS = ['query', 'workspace', 'login', 'security_admin']
-const STATUS_OPTIONS = ['SUCCESS', 'ERROR']
-/** Seven data columns plus the details toggle. */
-const COLUMN_COUNT = 8
+const COLUMN_COUNT = 6
 
-const EVENT_ICON: Record<string, React.ElementType> = {
-  query: Code,
-  workspace: FolderOpen,
-  login: LogIn,
+function resultBadge(item: AuditItem) {
+  const label = item.result ?? statusLabel(item.status)
+  const tone = label === 'Masked' ? 'warning' : label === 'Refused' ? 'danger' :
+    label === 'Allowed' || label === 'Succeeded' ? 'success' : statusTone(item.status)
+  return <StatusBadge tone={tone}>{label}</StatusBadge>
 }
 
 function buildQueryString(params: Record<string, string | number>) {
@@ -86,40 +92,45 @@ function buildQueryString(params: Record<string, string | number>) {
   return queryString.toString()
 }
 
-/** Event type is a category, not a health state, so it stays informational. */
-function eventTone(eventType: string) {
-  const normalized = eventType.toLowerCase()
-  if (normalized === 'query') return 'info' as const
-  if (normalized === 'workspace') return 'primary' as const
-  return 'neutral' as const
+
+/** Time of day for today's events, otherwise the date and minute. */
+function eventClock(value: string) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value || '—'
+  const today = new Date()
+  const sameDay = date.toDateString() === today.toDateString()
+  return sameDay
+    ? date.toLocaleTimeString('en-GB', { hour12: false })
+    : `${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })}`
 }
 
 export function MonitoringAuditTrail() {
-  const [eventType, setEventType] = useState('')
   const [status, setStatus] = useState('')
-  const [userName, setUserName] = useState('')
+  const [users, setUsers] = useState<string[]>([])
   const [searchQuery, setSearchQuery] = useState('')
-  const [expandedRow, setExpandedRow] = useState<string | null>(null)
+  const [period, setPeriod] = useState<PeriodValue | null>(() => presetRange('day'))
+  const [openEvent, setOpenEvent] = useState<AuditItem | null>(null)
   const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(5)
+  const [pageSize, setPageSize] = useState(6)
 
   const offset = (page - 1) * pageSize
 
   const queryString = buildQueryString({
     limit: pageSize,
     offset,
-    event_type: eventType,
-    user_name: userName,
-    status,
-  })
+    result: status,
+    date_from: period ? period.from.toISOString() : '',
+    date_to: period ? period.to.toISOString() : '',
+  }) + users.map(user => '&users=' + encodeURIComponent(user)).join('')
 
   const auditQuery = useQuery<AuditResponse>({
     queryKey: [
       'monitoring',
       'audit',
-      eventType,
       status,
-      userName,
+      users,
+      period?.from.toISOString() ?? '',
+      period?.to.toISOString() ?? '',
       page,
       pageSize,
     ],
@@ -157,18 +168,18 @@ export function MonitoringAuditTrail() {
   }, [queryItems, searchQuery])
 
   const total = auditQuery.data?.total ?? 0
-  const hasFilters = Boolean(searchQuery || eventType || status || userName)
+  const hasFilters = Boolean(searchQuery || status || users.length || period)
   // Search runs over the page already loaded, so while it is active the
   // label counts matches on this page instead of the server total.
   const resultLabel = searchQuery.trim()
     ? `${filteredItems.length} of ${queryItems.length} on this page`
-    : `${total} ${total === 1 ? 'event' : 'events'}`
+    : `${total.toLocaleString('en-US')} ${total === 1 ? 'event' : 'events'}`
 
-  const userOptions = useMemo(() => {
-    return [
-      ...new Set(queryItems.map((item) => item.user_name).filter(Boolean)),
-    ] as string[]
-  }, [queryItems])
+  const userOptions = (auditQuery.data?.people ?? []).map(person => ({
+    value: person.user_name,
+    count: person.count,
+    group: person.principal_type === 'USER' ? 'People' : 'Agents and services',
+  })).sort((a,b) => Number(b.group === 'People') - Number(a.group === 'People') || a.value.localeCompare(b.value))
 
   const handleFilterChange = (
     setter: (value: string) => void,
@@ -176,87 +187,118 @@ export function MonitoringAuditTrail() {
   ) => {
     setter(value)
     setPage(1)
-    setExpandedRow(null)
   }
 
   const handlePageChange = (newPage: number) => {
     setPage(newPage)
-    setExpandedRow(null)
+  }
+
+  const handleExport = () => {
+    const header = ['time', 'user', 'role', 'action', 'result', 'rows']
+    const lines = filteredItems.map((item) =>
+      [
+        item.event_time,
+        item.user_name,
+        item.active_role,
+        item.sql_text || item.action,
+        item.result || item.status,
+        item.rows_affected,
+      ]
+        .map((value) => {
+          const text = String(value ?? '')
+          const safe = /^[=+@\-\t\r]/.test(text) ? "'" + text : text
+          return `"${safe.replace(/"/g, '""')}"`
+        })
+        .join(',')
+    )
+    const blob = new Blob([[header.join(','), ...lines].join('\n')], { type: 'text/csv' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'audit-events.csv'
+    link.click()
+    URL.revokeObjectURL(url)
   }
 
   return (
-    <div className='space-y-6'>
-      <PageHeader
-        title='Audit Trail'
-        description='Track user actions, schema changes, and access events.'
-      />
-
-      <SimpleTableToolbar
-        search={searchQuery}
-        onSearchChange={(value) => {
-          setSearchQuery(value)
-          setExpandedRow(null)
-        }}
-        searchPlaceholder='Search action, object, SQL...'
-        resultLabel={resultLabel}
-        filters={[
-          {
-            label: 'Event Type',
-            value: eventType,
-            options: EVENT_TYPE_OPTIONS,
-            onChange: (value) => handleFilterChange(setEventType, value),
-            icon: <Activity size={14} />,
-          },
-          {
-            label: 'Status',
-            value: status,
-            options: STATUS_OPTIONS,
-            onChange: (value) => handleFilterChange(setStatus, value),
-            icon: <CheckCircle2 size={14} />,
-          },
-          {
-            label: 'User',
-            value: userName,
-            options: userOptions,
-            onChange: (value) => handleFilterChange(setUserName, value),
-            icon: <User size={14} />,
-          },
-        ]}
-      />
+    <LakePage
+      title='Audit'
+      description='Every governed action and refusal, with who ran it and as which role.'
+      actions={
+        <Button
+          variant='outline'
+          onClick={handleExport}
+          disabled={filteredItems.length === 0}
+        >
+          <Download />
+          Export
+        </Button>
+      }
+    >
+      <Toolbar>
+        <ToolbarSearch
+          value={searchQuery}
+          onChange={setSearchQuery}
+          placeholder='Search SQL, user or object'
+        />
+        <Segmented
+          label='Result'
+          items={[
+            { value: '', label: 'All' },
+            { value: 'Allowed', label: 'Allowed' },
+            { value: 'Masked', label: 'Masked' },
+            { value: 'Refused', label: 'Refused' },
+          ]}
+          value={status}
+          onChange={(value) => handleFilterChange(setStatus, value)}
+        />
+        <DateRangeFilter
+          value={period}
+          onChange={(value) => {
+            setPeriod(value)
+            setPage(1)
+          }}
+        />
+        <FilterPopover
+          label='User'
+          avatar
+          width={270}
+          options={userOptions}
+          value={users}
+          onChange={(values) => { setUsers(values); setPage(1) }}
+          searchPlaceholder='Search people, agents and services'
+        />
+        <ToolbarSpacer />
+        <span className='type-caption text-muted-foreground'>{resultLabel}</span>
+      </Toolbar>
 
       <MonitoringTableViewport>
         {auditQuery.isFetching && !auditQuery.isLoading ? (
-          <RefreshBanner label='Loading audit events...' />
+          <RefreshBanner label='Loading audit events…' />
         ) : null}
 
         <Table>
-          <MonitoringTableHeader>
-            <TableHead>Time</TableHead>
-            <TableHead>User</TableHead>
-            <TableHead>Event</TableHead>
+          <MonitoringTableHeader expandable={false}>
+            <TableHead className='w-[130px] ps-2.5'>Time</TableHead>
+            <TableHead className='w-[170px]'>User</TableHead>
+            <TableHead className='hidden w-[130px] md:table-cell'>Role</TableHead>
             <TableHead>Action</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead className='text-right'>Duration</TableHead>
-            <TableHead className='text-right'>Rows</TableHead>
+            <TableHead className='w-[110px]'>Result</TableHead>
+            <TableHead className='w-[80px] pe-2.5 text-right'>Rows</TableHead>
           </MonitoringTableHeader>
           <TableBody>
             {auditQuery.isLoading ? (
               <TableMessageRow colSpan={COLUMN_COUNT}>
-                <LoadingLines rows={5} />
+                <SkeletonRows rows={5} label='Loading audit events' />
               </TableMessageRow>
             ) : auditQuery.isError ? (
               <TableMessageRow colSpan={COLUMN_COUNT}>
-                <EmptyState
-                  variant='error'
+                <LakeEmpty
                   icon={AlertCircle}
                   title='Could not load the audit trail'
                   description='The monitoring API did not respond. Check the connection and retry.'
                   action={
-                    <Button
-                      variant='outline'
-                      size='sm'
-                      onClick={() => void auditQuery.refetch()}
-                    >
+                    <Button variant='outline' onClick={() => void auditQuery.refetch()}>
                       Retry
                     </Button>
                   }
@@ -264,28 +306,23 @@ export function MonitoringAuditTrail() {
               </TableMessageRow>
             ) : filteredItems.length === 0 ? (
               <TableMessageRow colSpan={COLUMN_COUNT}>
-                <EmptyState
+                <LakeEmpty
                   icon={SearchX}
-                  title={
-                    hasFilters
-                      ? 'No events match these filters'
-                      : 'No audit events recorded yet'
-                  }
+                  title={hasFilters ? 'No events match these filters' : 'No audit events yet'}
                   description={
                     hasFilters
-                      ? 'Clear the event type, status, or user filter to widen the search.'
-                      : 'Events appear here as soon as someone queries, logs in, or changes a workspace.'
+                      ? 'Clear the filters to widen the search.'
+                      : 'Events appear here as soon as someone queries, signs in or changes a workspace.'
                   }
                   action={
                     hasFilters ? (
                       <Button
                         variant='outline'
-                        size='sm'
                         onClick={() => {
                           setSearchQuery('')
-                          setEventType('')
                           setStatus('')
-                          setUserName('')
+                          setUsers([])
+                          setPeriod(null)
                           setPage(1)
                         }}
                       >
@@ -297,108 +334,175 @@ export function MonitoringAuditTrail() {
               </TableMessageRow>
             ) : (
               filteredItems.map((item) => {
-                const EventIcon = EVENT_ICON[item.event_type] ?? Activity
-
+                const object = item.object_name
+                  ? `${item.object_type} ${truncate(item.object_name, 40)}`
+                  : item.object_type
+                const selected = openEvent?.log_id === item.log_id
                 return (
-                  <ExpandableRow
+                  <TableRow
                     key={item.log_id}
-                    expanded={expandedRow === item.log_id}
-                    onToggle={() =>
-                      setExpandedRow(
-                        expandedRow === item.log_id ? null : item.log_id
-                      )
-                    }
-                    label={`${item.event_type} event ${item.log_id}`}
-                    colSpan={COLUMN_COUNT}
-                    detail={
-                      <>
-                        {item.sql_text ? (
-                          <DetailBlock label='SQL Text'>
-                            {item.sql_text}
-                          </DetailBlock>
-                        ) : null}
-                        {item.error_message ? (
-                          <DetailBlock label='Error Message' tone='error'>
-                            {item.error_message}
-                          </DetailBlock>
-                        ) : null}
-                        <DetailFields
-                          fields={[
-                            { label: 'Log ID', value: item.log_id },
-                            { label: 'Session', value: item.session_id },
-                            { label: 'IP Address', value: item.ip_address },
-                            { label: 'Database', value: item.database_name },
-                            { label: 'Schema', value: item.schema_name },
-                          ]}
-                        />
-                        {item.database_name || item.schema_name ? (
-                          <div className='flex items-center gap-1.5 text-xs text-muted-foreground'>
-                            <Database className='size-3' />
-                            <span>
-                              {item.database_name || '—'}
-                              {item.schema_name ? `.${item.schema_name}` : ''}
-                            </span>
-                          </div>
-                        ) : null}
-                      </>
-                    }
+                    data-state={selected ? 'selected' : undefined}
+                    className='cursor-pointer'
+                    onClick={() => setOpenEvent(item)}
                   >
-                    <TableCell className='px-4 py-3 text-xs text-muted-foreground'>
-                      {formatDateTime(item.event_time, { seconds: true })}
+                    <TableCell>
+                      <span
+                        className='type-mono text-ink-secondary'
+                        title={formatDateTime(item.event_time, { seconds: true })}
+                      >
+                        {eventClock(item.event_time)}
+                      </span>
                     </TableCell>
-                    <TableCell className='px-4 py-3'>
-                      <div className='flex items-center gap-1.5'>
-                        <User className='size-3 text-muted-foreground' />
-                        <span className='text-xs'>{item.user_name || '—'}</span>
-                      </div>
+                    <TableCell className='max-w-0'>
+                      <span className='flex min-w-0 items-center gap-2'>
+                        {item.user_name ? <InitialsAvatar name={item.user_name} /> : null}
+                        <span className='truncate'>{item.user_name || '—'}</span>
+                      </span>
                     </TableCell>
-                    <TableCell className='px-4 py-3'>
-                      <StatusBadge tone={eventTone(item.event_type)}>
-                        <EventIcon className='size-3' />
-                        {item.event_type}
-                      </StatusBadge>
+                    <TableCell className='hidden md:table-cell'>
+                      {item.active_role || '—'}
                     </TableCell>
-                    <TableCell className='px-4 py-3'>
-                      <div className='space-y-1'>
-                        <p className='text-xs font-medium'>{item.action}</p>
-                        <p className='text-xs text-muted-foreground'>
-                          {item.object_name
-                            ? `${item.object_type} ${truncate(item.object_name, 32)}`
-                            : item.object_type || '—'}
-                        </p>
-                      </div>
+                    <TableCell className='max-w-0'>
+                      <button
+                        type='button'
+                        aria-label={`Open ${item.event_type} event ${item.log_id}`}
+                        className='block max-w-full truncate text-start type-mono text-ink-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring'
+                        title={item.sql_text || undefined}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          setOpenEvent(item)
+                        }}
+                      >
+                        {item.sql_text || item.action}
+                        {!item.sql_text && object ? (
+                          <span className='text-muted-foreground'> · {object}</span>
+                        ) : null}
+                      </button>
                     </TableCell>
-                    <TableCell className='px-4 py-3'>
-                      <StatusBadge tone={statusTone(item.status)}>
-                        {statusLabel(item.status)}
-                      </StatusBadge>
+                    <TableCell>
+                      {resultBadge(item)}
                     </TableCell>
-                    <TableCell className='px-4 py-3 text-right text-xs font-medium'>
-                      {formatDuration(item.duration_ms)}
+                    <TableCell className='pe-2.5 text-right tabular-nums'>
+                      {item.rows_affected != null ? formatNumber(item.rows_affected) : '—'}
                     </TableCell>
-                    <TableCell className='px-4 py-3 text-right text-xs text-muted-foreground'>
-                      {formatNumber(item.rows_affected ?? 0)}
-                    </TableCell>
-                  </ExpandableRow>
+                  </TableRow>
                 )
               })
             )}
           </TableBody>
         </Table>
+        <TableFooterBar
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          pageSizes={[6, 10, 25, 50, 100]}
+          onPageChange={handlePageChange}
+          onPageSizeChange={(value) => {
+            setPageSize(value)
+            setPage(1)
+          }}
+        />
       </MonitoringTableViewport>
+      <AuditEventSheet event={openEvent} onClose={() => setOpenEvent(null)} />
+    </LakePage>
+  )
+}
 
-      <SimpleTablePagination
-        page={page}
-        pageSize={pageSize}
-        total={total}
-        pageSizes={[5, 10, 25, 50]}
-        onPageChange={handlePageChange}
-        onPageSizeChange={(value) => {
-          setPageSize(value)
-          setPage(1)
-          setExpandedRow(null)
-        }}
-      />
-    </div>
+
+/**
+ * Event detail drawer (frame 45a): it does not dim the page, so the list
+ * stays readable. The header names the action and its result.
+ */
+export function AuditEventSheet({
+  event,
+  onClose,
+}: {
+  event: AuditItem | null
+  onClose: () => void
+}) {
+  const refused = event?.result === 'Refused' || event?.result === 'Failed'
+  const copyId = () => {
+    if (!event) return
+    void navigator.clipboard
+      ?.writeText(String(event.log_id))
+      .then(() => toast.success('Event ID copied'))
+      .catch(() => toast.error('Could not copy the event ID'))
+  }
+  return (
+    <Sheet open={Boolean(event)} onOpenChange={(open) => !open && onClose()} modal={false}>
+      <SheetContent
+        className='sm:max-w-[460px]'
+        onInteractOutside={(interaction) => interaction.preventDefault()}
+      >
+        {event ? (
+          <>
+            <DrawerTitleRow
+              tile={
+                <IconTile icon={Shield} tone={refused ? 'rose' : 'slate'} />
+              }
+              eyebrow={`Audit event · ${formatDateTime(event.event_time, { seconds: true })}`}
+              title={`${event.action || event.event_type} ${(event.result ?? statusLabel(event.status)).toLowerCase()}`}
+            />
+            <div className='flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-[18px] py-4'>
+              {event.result === 'Refused' && (
+                <Callout tone='danger'>{event.deny_reason || 'Refusal reason: Not recorded'}</Callout>
+              )}
+              <PropertyList
+                keyWidth={96}
+                items={[
+                  {
+                    label: 'User',
+                    value: event.user_name ? (
+                      <>
+                        <InitialsAvatar name={event.user_name} />
+                        {event.user_name}
+                      </>
+                    ) : null,
+                  },
+                  { label: 'Role', value: event.active_role },
+                  { label: 'Source', value: event.source_label || 'Not recorded' },
+                  { label: 'Client', value: event.client_label || 'Not recorded' },
+                  { label: 'Session', value: event.session_id, mono: true },
+                  { label: 'Event ID', value: event.log_id, mono: true },
+                  {
+                    label: 'Result',
+                    value: resultBadge(event),
+                  },
+                  {
+                    label: 'Rows',
+                    value: event.rows_affected != null ? formatNumber(event.rows_affected) : null,
+                  },
+                ]}
+              />
+              {event.sql_text ? (
+                <div className='flex flex-col gap-1.5'>
+                  <h3 className='type-caption text-ink-secondary'>Statement</h3>
+                  <SqlBox sql={event.sql_text} />
+                  <p className='type-caption text-muted-foreground'>Literals are hidden here</p>
+                </div>
+              ) : null}
+              <h3 className="type-caption text-ink-secondary">Decision</h3>
+              <PropertyList keyWidth={96} items={[
+                {label: 'Result', value: event.result ?? statusLabel(event.status)},
+                {label: 'Policy', value: event.ranger_policy_ids && event.ranger_policy_ids !== '[]' ? event.ranger_policy_ids : 'Not recorded'},
+                {label: 'Took', value: event.duration_ms != null ? formatDuration(event.duration_ms) : null},
+              ]} />
+            </div>
+            <SheetFooter className='justify-between'>
+              <Button variant='ghost' size='sm' onClick={copyId}>
+                <Copy />
+                Copy event ID
+              </Button>
+              <Button variant='outline' size='sm' asChild>
+                <Link to='/access-control'>
+                  <ShieldCheck />
+                  Check access
+                </Link>
+              </Button>
+            </SheetFooter>
+          </>
+        ) : null}
+      </SheetContent>
+    </Sheet>
   )
 }

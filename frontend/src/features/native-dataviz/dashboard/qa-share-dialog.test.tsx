@@ -38,7 +38,7 @@ describe('NDV-ACL-017 sharing with a role outside the workspace', () => {
     await expect.element(screen.getByText('They also need access to its workspace.', { exact: false })).toBeVisible()
     // A role added in the dialog is checked the same way before saving.
     await screen.getByRole('textbox', { name: 'Role name' }).fill('STRANGERS')
-    await screen.getByRole('button', { name: 'Add' }).click()
+    await screen.getByRole('button', { name: 'Share', exact: true }).click()
     await expect.element(list.getByText('STRANGERS can’t open this dashboard yet', { exact: false })).toBeVisible()
     expect(requests.some(url => url.includes(`/workspaces/spaces/${WORKSPACE}/shares`))).toBe(true)
   })
@@ -52,7 +52,8 @@ describe('NDV-ACL-017 sharing with a role outside the workspace', () => {
     const screen = await render(<QueryClientProvider client={new QueryClient()}>
       <ShareDialog open onOpenChange={() => undefined} dashboardId={DASHBOARD} workspaceId={WORKSPACE} definition={definition} />
     </QueryClientProvider>)
-    await expect.element(screen.getByRole('button', { name: 'Remove OUTSIDERS' })).toBeVisible()
+    await screen.getByRole('button', { name: 'Access for OUTSIDERS' }).click()
+    await expect.element(screen.getByRole('menuitem', { name: 'Remove OUTSIDERS' })).toBeVisible()
     expect(screen.getByText('can’t open this dashboard yet', { exact: false }).elements()).toHaveLength(0)
   })
 })

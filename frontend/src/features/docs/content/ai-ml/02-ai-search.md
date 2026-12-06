@@ -17,36 +17,48 @@ embedding model: a model that turns text into values used to compare meaning.
 
 ## Search an existing index
 
-1. Open **AI & ML → AI Search**.
-2. Under **Available indexes**, select an index marked **ACTIVE**.
-3. Enter words in **Search query**, such as `billing`.
-4. Choose **Text match** in **Mode**, then click **Search**.
-5. Read **Search results**. The key beside each result identifies its record
-   in the source table. If no records match, try a word present in the indexed columns.
+1. Open **AI → AI Search**.
+2. Enter words or a question in the search bar at the top, such as `billing`.
+3. Open the index picker and type in **Find an index**. Choose a ready index or **Search all indexes**, then click **Search** or press Enter. Searching all indexes groups matches by source index.
+4. Read the results. Each result shows its first text column as a title, the
+   other text columns below it, the source record's key and a **Match** score.
+   The line above the results says how many records matched and how long the
+   search took. If no records match, try a word present in the indexed columns.
 
-An index without an embedding model offers **Text match**. **Meaning match**
-and **Hybrid (text + meaning)** are unavailable for that index.
+An index with an embedding model searches by text and meaning together. An index
+without one searches by text only.
+
+## Read the index list
+
+**Indexes** lists every index your role can read: its **Source**, the number
+of records in the version in use (**Chunks**), when that version finished
+(**Refreshed**) and its **Status**. **Ready** means it can be searched.
+**Indexing** means a version is still building; an index with no finished
+version shows **Building** and cannot be searched yet.
 
 ## Create an index
 
-1. Expand **Create a search index**.
-2. Enter **Index name** using letters, numbers and underscores.
-3. Choose a database and table in **Source relation**.
-4. Select **Key columns** that uniquely identify a source row.
-5. Select **Search text columns**. These columns supply the text in results.
-6. Optionally select **Filter columns** and an **Embedding model**.
-7. Click **Create search index** and wait for the build to become **ACTIVE**.
+1. Click **New index** and enter a **Name**.
+2. For **Files in a stage**, choose the **Stage**, optional **Folder**, **File types**, **Refresh** and **Run as role**. Scheduled runs check that you still hold the role and that it can read the stage.
+3. For **A table column**, choose the **Source relation**, **Key columns** and **Search text columns**. Optionally select **Filter columns**.
+4. Select an **Embedding model** for meaning-based search or leave it at **Lexical only** for text search. Stage file embeddings require an administrator to allow the selected role to use that provider.
+5. Click **Create index**. If a stage run shows **Paused**, read its reason, restore the necessary access, and retry the failed version from the index menu.
 
-A newly created index can show **BUILDING** before its first version is ready.
-Do not treat an accepted build request as a completed index.
+Stage search reads selectable text from PDFs, Markdown and Word documents. Search checks the viewer’s current stage access and verifies that the matched passage still exists.
+
+A newly created index shows **Indexing** until its first version is ready.
+When you choose a stage folder, the dialog counts matching files your active role can list. If you have built the same source with the same role and embedding model before, it also shows how long the last first build took.
+
+While a stage index is building, the index picker shows the percentage of matching files processed once the first batch finishes.
 
 ## Refresh and remove
 
-Use **Rebuild** to request a new version from the source. Review its build
-status; when the new version is **READY**, click **Activate** beside it.
-The previous version remains in use until you activate the replacement.
-Removing an index with **Delete** removes the search resource, not the source
-table.
+Point to an index row and open its **⋯** menu. **Rebuild** requests a new
+version from the source. A version built with the same embedding model
+replaces the one in use when it is ready. A version built with another model
+waits until you choose **Use version N** in the same menu, and a failed build
+offers **Retry version N**. **Delete index** removes the search resource, not
+the source table.
 
 ## Limits and errors
 

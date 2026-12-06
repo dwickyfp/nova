@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import builtins
 import hashlib
 import json
 import logging
 import re
 import time
+from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime
+from pathlib import PurePosixPath
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
+from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
@@ -26,6 +31,7 @@ from app.core.metadata_db import (
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.agents.semantic.expressions import quote_identifier, quote_source
 from app.modules.ai_ml.embeddings import ResolvedEmbeddingModel, embedding_service
+from app.modules.intelligence import stage_search
 from app.modules.intelligence.access import can_manage
 from app.modules.intelligence.entities import entity_registry
 from app.modules.intelligence.metadata_repository import (
@@ -34,8 +40,10 @@ from app.modules.intelligence.metadata_repository import (
     user_actor,
 )
 from app.modules.intelligence.retrieval import SearchCandidate, evaluate_relevance, fuse_results
+from app.modules.intelligence.stage_search import StageSearchSource
 from app.modules.intelligence.vector_backend import SearchProjection, vector_backend
 from app.modules.query.service import query_service
+from app.modules.task_orchestration.delegation import DelegationError, owner_session
 from app.modules.users.router import ADMIN_ROLES
 from app.observability.metrics import (
     SEARCH_BUILD_DURATION,
@@ -69,6 +77,7 @@ logger = logging.getLogger(__name__)
 
 
 class SearchIndexCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(pattern=_NAME.pattern)
     source_relation: str = Field(min_length=3, max_length=512)
     key_columns: list[str] = Field(min_length=1, max_length=8)
@@ -144,6 +153,12 @@ _VERSION_FIELDS = (
     "created_at",
     "completed_at",
 )
+_PAUSE_REASONS = {
+    "StageRoleUnavailable": "The owner can no longer run under the selected role.",
+    "StageAccessUnavailable": "The selected role cannot read the stage.",
+    "StageProviderUnavailable": "The selected role cannot send file text to the provider.",
+    "StageClaimExpired": "The previous run lost its claim. Review the run before retrying.",
+}
 _CLAIMABLE = frozenset({"PENDING", "BUILDING", "AUTO_PENDING", "AUTO_BUILDING"})
 _SERVABLE = frozenset({"READY", "ACTIVE", "DEPRECATED"})
 _EMBEDDING = ("model_id", "model_revision", "dimensions", "metric")
@@ -164,6 +179,8 @@ def _timestamp(value: Any) -> str | None:
 def _definition(row: dict) -> dict[str, Any]:
     """The API shape of an index row."""
     definition = {key: row[key] for key in _INDEX_FIELDS}
+    if row.get("stage_source") is not None:
+        definition["stage_source"] = _json(row["stage_source"])
     for key in ("key_columns", "content_columns", "filter_columns"):
         definition[key] = _json(definition[key])
     for key in ("created_at", "updated_at"):
@@ -177,6 +194,26 @@ def _version_record(row: dict) -> dict[str, Any]:
     record["created_at"] = str(record["created_at"])
     record["completed_at"] = _timestamp(record["completed_at"])
     return record
+
+
+def _list_summary(definition: dict[str, Any], versions: list[dict]) -> dict[str, Any]:
+    """What the index list shows: chunks and refresh time of the served version.
+
+    ``building`` is true while a newer version is queued or building, so the
+    list can say the index is indexing without reading every version.
+    """
+    served = next((row for row in versions if row["version"] == definition["active_version"]), None)
+    paused = next((v.get("failure_code") for v in versions[:1]
+                   if v.get("failure_code") in _PAUSE_REASONS), None)
+    building = next((row for row in versions if row["build_status"] in _CLAIMABLE), None)
+    return {
+        **definition,
+        **({"status": "PAUSED", "pause_reason": _PAUSE_REASONS[paused]} if paused else {}),
+        "indexed_rows": served["indexed_rows"] if served else None,
+        "refreshed_at": _timestamp(served["completed_at"]) if served else None,
+        "building": building is not None,
+        "build_percent": building.get("files_processed_percent") if building else None,
+    }
 
 
 def _model_fields(model: ResolvedEmbeddingModel | None) -> dict[str, Any]:
@@ -215,7 +252,7 @@ def _promotion_target(index: dict, versions: list[dict]) -> int | None:
     return None
 
 
-def _source_key(values: list[Any]) -> str:
+def _source_key(values: Sequence[Any]) -> str:
     key = json.dumps(values, ensure_ascii=False, separators=(",", ":"), default=str)
     if any(value is None for value in values) or len(key.encode()) > 512:
         raise ValueError("Source key is null or exceeds 512 bytes")
@@ -247,6 +284,15 @@ class SearchService:
 
     @staticmethod
     async def _source_access(definition: dict, user: dict) -> bool:
+        if definition.get("stage_source"):
+            try:
+                await stage_search.registration(
+                    StageSearchSource.model_validate(definition["stage_source"]),
+                    user_actor(user),
+                )
+                return True
+            except stage_search.StageSearchPaused:
+                return False
         columns = (
             *definition["key_columns"],
             *definition["content_columns"],
@@ -299,14 +345,17 @@ class SearchService:
             # the API may) or writes are paused: the caller reads current state.
             return False
 
-    async def _visible(self, name: str, user: dict, actor: SecurityContext) -> tuple[dict, list]:
+    async def _visible(
+        self, name: str, user: dict, actor: SecurityContext, *, owner_metadata: bool = False,
+    ) -> tuple[dict, list]:
         """A live index the caller can read, with newly built versions served first."""
         row, versions = await self._snapshot(name, actor)
-        if (
-            not row
-            or row["status"] == "DEPRECATED"
-            or not await self._source_access(_definition(row), user)
-        ):
+        if not row or row["status"] == "DEPRECATED":
+            raise HTTPException(status_code=404, detail="Search index not found")
+        owns_stage = (
+            owner_metadata and row.get("stage_source") and row["owner_name"] == actor.principal
+        )
+        if not owns_stage and not await self._source_access(_definition(row), user):
             raise HTTPException(status_code=404, detail="Search index not found")
         if _promotion_target(row, versions) is not None and await self._promote(name, actor):
             row, versions = await self._snapshot(name, actor)
@@ -323,6 +372,9 @@ class SearchService:
         for row in rows:
             definition = _definition(row)
             if not await self._source_access(definition, user):
+                summary = _list_summary(definition, versions[row["name"]])
+                if summary["status"] == "PAUSED" and row["owner_name"] == actor.principal:
+                    visible.append(summary)
                 continue
             if _promotion_target(row, versions[row["name"]]) is not None and await self._promote(
                 row["name"], actor
@@ -331,27 +383,39 @@ class SearchService:
                 if not refreshed or refreshed["status"] == "DEPRECATED":
                     continue
                 definition = _definition(refreshed)
-            visible.append(definition)
+                async with intelligence_metadata(actor, read_only=True) as repo:
+                    versions[row["name"]] = await repo.list_search_versions(row["name"])
+            visible.append(_list_summary(definition, versions[row["name"]]))
         return visible
 
     async def describe(self, name: str, user: dict) -> dict:
-        row, versions = await self._visible(name, user, user_actor(user))
-        return {**_definition(row), "versions": [_version_record(item) for item in versions]}
+        row, versions = await self._visible(name, user, user_actor(user), owner_metadata=True)
+        return {
+            **_list_summary(_definition(row), versions),
+            "versions": [_version_record(item) for item in versions],
+        }
 
-    async def create(self, body: SearchIndexCreate, user: dict) -> dict:
-        definition = body.model_dump()
-        if not await self._source_access(definition, user):
-            raise HTTPException(status_code=403, detail="Search source is unavailable")
-        if body.entity_id:
-            entity = await entity_registry.get(body.entity_id, user)
-            if (
-                not entity
-                or entity.relation != body.source_relation
-                or entity.key_columns != body.key_columns
-            ):
-                raise HTTPException(
-                    status_code=422, detail="Entity identity does not match search source"
-                )
+    async def create(
+        self, body: SearchIndexCreate | stage_search.StageSearchCreate, user: dict,
+    ) -> dict:
+        if isinstance(body, stage_search.StageSearchCreate):
+            definition = await stage_search.create_definition(
+                body, user_actor(user), user.get("assigned_roles", user.get("roles")) or [],
+            )
+        else:
+            definition = body.model_dump()
+            if not await self._source_access(definition, user):
+                raise HTTPException(status_code=403, detail="Search source is unavailable")
+            if body.entity_id:
+                entity = await entity_registry.get(body.entity_id, user)
+                if (
+                    not entity
+                    or (entity.relation is not None and entity.relation != body.source_relation)
+                    or entity.key_columns != body.key_columns
+                ):
+                    raise HTTPException(
+                        status_code=422, detail="Entity identity does not match search source"
+                    )
         capabilities = await vector_backend.health()
         if not capabilities["full_text"] or (body.model_alias and not capabilities["vector"]):
             raise HTTPException(
@@ -362,6 +426,12 @@ class SearchService:
             if body.model_alias
             else None
         )
+        if isinstance(body, stage_search.StageSearchCreate) and model:
+            actor = user_actor(user).switched(body.stage_source.execution_role)
+            try:
+                await stage_search.check_provider(model.provider_id, actor)
+            except stage_search.StageSearchPaused:
+                raise HTTPException(403, "Provider not allowed for this role") from None
         if model and model.dimensions > 4096:
             raise HTTPException(
                 status_code=422, detail="Embedding dimensions exceed vector backend limit"
@@ -486,8 +556,15 @@ class SearchService:
                     state = await repo.get_sync_state(name, active_version)
                 if not state or not state["last_watermark"]:
                     continue
-                current = await self._source_fingerprint(definition)
-                if current == state["last_watermark"]:
+                if definition.get("stage_source"):
+                    from app.modules.intelligence.feature_runs import next_run
+
+                    schedule = definition["stage_source"].get("schedule")
+                    now = datetime.now(UTC)
+                    due = next_run(schedule, state["updated_at"], now)
+                    if due is None or due > now:
+                        continue
+                elif await self._source_fingerprint(definition) == state["last_watermark"]:
                     continue
                 async with intelligence_metadata(actor, read_only=True) as repo:
                     latest = await repo.latest_search_version(name)
@@ -575,14 +652,16 @@ class SearchService:
         )
 
     async def _heartbeat(
-        self, name: str, version: int, generation: int, rows: int, projection: SearchProjection
+        self, name: str, version: int, generation: int, rows: int, projection: SearchProjection,
+        files_processed_percent: int | None = None,
     ) -> None:
         """Record progress under the claim, or stop a build that may no longer finish."""
         async with intelligence_metadata(self._builder()) as repo:
             index = await repo.get_index(name)
             dropped = not index or index["status"] == "DEPRECATED"
             recorded = not dropped and await repo.record_build_progress(
-                name, version, generation=generation, source_rows=rows, indexed_rows=rows
+                name, version, generation=generation, source_rows=rows, indexed_rows=rows,
+                files_processed_percent=files_processed_percent,
             )
         if dropped:
             # The drop may have run before this build created its projection.
@@ -595,6 +674,39 @@ class SearchService:
     async def _finish(self, name: str, version: int, generation: int, **result: Any) -> bool:
         async with intelligence_metadata(self._builder()) as repo:
             return await repo.finish_build(name, version, generation=generation, **result)
+
+    async def _source_batches(
+        self,
+        definition: dict,
+        source_actor: SecurityContext | None,
+        progress: stage_search.FileProgress,
+    ) -> AsyncIterator[builtins.list[tuple]]:
+        if source_actor:
+            source_config = StageSearchSource.model_validate(definition["stage_source"])
+            batches = stage_search.batches(source_config, source_actor, _BATCH_SIZE, progress)
+            while True:
+                async with owner_session(source_actor.principal, source_actor.active_role):
+                    rows = await anext(batches, None)
+                if rows is None:
+                    break
+                yield rows
+            return
+        source = quote_source(definition["source_relation"])
+        columns = (*definition["key_columns"], *definition["content_columns"],
+                   *definition["filter_columns"])
+        select = ",".join(quote_identifier(column) for column in columns)
+        ordering = ",".join(quote_identifier(column) for column in definition["key_columns"])
+        for offset in range(0, _MAX_SOURCE_ROWS + 1, _BATCH_SIZE):
+            result = await _admin().execute(
+                f"SELECT {select} FROM {source} ORDER BY {ordering} LIMIT {offset},{_BATCH_SIZE}"
+            )
+            rows = result["rows"]
+            if not rows:
+                return
+            yield rows
+            if len(rows) < _BATCH_SIZE:
+                return
+        raise ValueError("Search build budget exceeded")
 
     async def _build_claimed(
         self, definition: dict, version: dict, generation: int, previous: dict | None
@@ -611,21 +723,36 @@ class SearchService:
             lexical_only=version["model_id"] is None,
         )
         started = time.monotonic()
+        source_actor = None
+        if definition.get("stage_source"):
+            source_actor = SecurityContext(
+                principal=definition["owner_name"],
+                active_role=definition["stage_source"]["execution_role"],
+                session_id=f"stage-index:{definition['id']}:{number}:{generation}",
+            )
         try:
             if version["model_id"]:
                 model = await embedding_service.resolve_model(
                     model_id=version["model_id"], revision=version["model_revision"]
                 )
+            if source_actor:
+                if generation > 1:
+                    await self._finish(name, number, generation, failure_code="StageClaimExpired")
+                    return False
+                await write_audit_log(
+                    event_type="AI_SEARCH", user_name=source_actor.principal,
+                    action="BUILD", object_type="STAGE_SEARCH_INDEX",
+                    object_name=f"{name}/v{number}/{model.provider_id if model else 'lexical'}",
+                    active_role=source_actor.active_role, session_id=source_actor.session_id,
+                    status="STARTED",
+                )
+                async with owner_session(source_actor.principal, source_actor.active_role):
+                    config = StageSearchSource.model_validate(definition["stage_source"])
+                    await stage_search.registration(config, source_actor)
+                    if model:
+                        await stage_search.check_provider(model.provider_id, source_actor)
             await vector_backend.drop_index(projection)
             await vector_backend.create_index(projection)
-            source = quote_source(definition["source_relation"])
-            columns = (
-                *definition["key_columns"],
-                *definition["content_columns"],
-                *definition["filter_columns"],
-            )
-            select = ",".join(quote_identifier(column) for column in columns)
-            ordering = ",".join(quote_identifier(column) for column in definition["key_columns"])
             previous_table = (
                 SearchProjection(
                     definition["id"],
@@ -643,15 +770,11 @@ class SearchService:
             count = 0
             seen = set()
             digest = hashlib.sha256()
-            while True:
-                if count > _MAX_SOURCE_ROWS or time.monotonic() - started > _BUILD_TIMEOUT_SECONDS:
+            file_progress = stage_search.FileProgress()
+            async for rows in self._source_batches(definition, source_actor, file_progress):
+                if (count + len(rows) > _MAX_SOURCE_ROWS
+                        or time.monotonic() - started > _BUILD_TIMEOUT_SECONDS):
                     raise ValueError("Search build budget exceeded")
-                result = await _admin().execute(
-                    f"SELECT {select} FROM {source} ORDER BY {ordering} LIMIT {count},{_BATCH_SIZE}"
-                )
-                rows = result["rows"]
-                if not rows:
-                    break
                 for row in rows:
                     digest.update(json.dumps(row, default=str, ensure_ascii=False).encode())
                     digest.update(b"\n")
@@ -691,9 +814,16 @@ class SearchService:
                     for key, content in zip(source_keys, texts, strict=True)
                     if key not in reusable
                 ]
-                embedded = iter(
-                    await embedding_service.embed_batch(missing, model) if model and missing else []
-                )
+                vectors: builtins.list[builtins.list[float]] = []
+                if source_actor and model and missing:
+                    async with owner_session(source_actor.principal, source_actor.active_role):
+                        config = StageSearchSource.model_validate(definition["stage_source"])
+                        await stage_search.registration(config, source_actor)
+                        await stage_search.check_provider(model.provider_id, source_actor)
+                        vectors = await embedding_service.embed_batch(missing, model)
+                elif model and missing:
+                    vectors = await embedding_service.embed_batch(missing, model)
+                embedded = iter(vectors)
                 for row, content, source_key, content_hash in zip(
                     rows, texts, source_keys, hashes, strict=True
                 ):
@@ -741,7 +871,9 @@ class SearchService:
                         ],
                     )
                 count += len(rows)
-                await self._heartbeat(name, number, generation, count, projection)
+                await self._heartbeat(
+                    name, number, generation, count, projection, file_progress.percent
+                )
             finished = await self._finish(
                 name, number, generation, indexed_rows=count, watermark=digest.hexdigest()
             )
@@ -751,6 +883,13 @@ class SearchService:
             raise
         except _BuildStopped:
             return None
+        except DelegationError:
+            await self._finish(name, number, generation, failure_code="StageRoleUnavailable")
+            return False
+        except stage_search.StageSearchPaused as exc:
+            code = exc.code
+            await self._finish(name, number, generation, failure_code=code)
+            return False
         except Exception as exc:
             try:
                 await self._finish(name, number, generation, failure_code=type(exc).__name__[:64])
@@ -949,6 +1088,32 @@ class SearchService:
             key = json.loads(hit.source_key)
             if not isinstance(key, list) or len(key) != len(definition["key_columns"]):
                 continue
+            if definition.get("stage_source"):
+                source_config = StageSearchSource.model_validate(definition["stage_source"])
+                path, ordinal = key
+                if not isinstance(path, str) or type(ordinal) is not int or ordinal < 0:
+                    continue
+                if not stage_search.includes(source_config, path):
+                    continue
+                try:
+                    stage = await stage_search.registration(source_config, actor)
+                    chunks = await stage_search.read_chunks(stage, path)
+                except stage_search.StageSearchPaused:
+                    raise HTTPException(404, "Search index not found") from None
+                except ClientError as exc:
+                    code = exc.response.get("Error", {}).get("Code")
+                    if code in {"404", "NoSuchKey", "NotFound"}:
+                        continue
+                    raise
+                if ordinal >= len(chunks):
+                    continue
+                columns_now = {"title": PurePosixPath(path).name, "body": chunks[ordinal]}
+                if " ".join(columns_now.values()) != hit.content:
+                    continue
+                hits.append({**hit.__dict__, "columns": columns_now, "rank": len(hits) + 1})
+                if len(hits) >= body.top_k:
+                    break
+                continue
             predicate = " AND ".join(
                 f"{quote_identifier(column)}=FROM_BASE64('{base64.b64encode(str(value).encode()).decode()}')"
                 for column, value in zip(definition["key_columns"], key, strict=True)
@@ -982,6 +1147,10 @@ class SearchService:
                 str(value) for value in current[:content_count] if value is not None
             )
             current_hit["metadata"] = metadata
+            # Each content column on its own, so a result can show a title and a snippet.
+            current_hit["columns"] = dict(
+                zip(definition["content_columns"], current[:content_count], strict=True)
+            )
             current_hit["rank"] = len(hits) + 1
             hits.append(current_hit)
             if len(hits) >= body.top_k:
@@ -1078,8 +1247,31 @@ async def list_indexes(user: CurrentUser):
 
 
 @router.post("", status_code=201, response_class=SanitizingJSONResponse)
-async def create_index(body: SearchIndexCreate, user: AdminUser):
+async def create_index(body: SearchIndexCreate | stage_search.StageSearchCreate, user: AdminUser):
     return await search_service.create(body, user)
+
+
+@router.post("/stage-estimate", response_class=SanitizingJSONResponse)
+async def estimate_stage_index(body: stage_search.StageSourceRequest, user: AdminUser):
+    actor = user_actor(user)
+    source = body.stage_source
+    if source.execution_role not in (user.get("assigned_roles", user.get("roles")) or []):
+        raise HTTPException(403, "Choose a role assigned to your account")
+    try:
+        stage = await stage_search.registration(source, actor)
+    except stage_search.StageSearchPaused:
+        raise HTTPException(403, "The active role cannot estimate this stage") from None
+    files, truncated = await stage_search.stage_service.scan_files(
+        stage, stage_search.MAX_FILES, prefix=source.prefix,
+    )
+    if truncated:
+        return {"too_many_files": True}
+    count = sum(stage_search.includes(source, item["name"]) for item in files)
+    async with intelligence_metadata(actor, read_only=True) as repo:
+        seconds = await repo.stage_build_seconds(
+            source.model_dump(mode="json", exclude={"schedule"}), body.model_alias,
+        )
+    return {"files": count, "previous_build_seconds": seconds}
 
 
 @router.get("/{name}", response_class=SanitizingJSONResponse)

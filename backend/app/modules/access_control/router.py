@@ -13,6 +13,9 @@ from .schemas import (
     DataScopeRequest,
     EffectiveAccessRequest,
     MaskPolicyRequest,
+    NamedMaskRequest,
+    NamedRowConditionRequest,
+    PreviewRowsRequest,
     RoleCreateRequest,
     RoleMemberRequest,
 )
@@ -47,8 +50,14 @@ async def health(user: CurrentUser):
 @router.get("/policies")
 async def list_policies(user: CurrentUser):
     _require_security_admin(user)
-    policies = await access_control_service.list_managed_policies()
-    return {"policies": policies, "count": len(policies), "provider": "Ranger"}
+    policies = await access_control_service.list_rule_definitions(_security(user))
+    return {
+        "policies": policies, "count": len(policies), "provider": "Ranger",
+        "synthetic_examples": {
+            "id_label": "example_id",
+            "rows": [[1, "example A"], [2, "example B"], [3, "example C"]],
+        },
+    }
 
 
 @router.get("/roles")
@@ -141,7 +150,40 @@ async def put_mask(body: MaskPolicyRequest, user: CurrentUser):
     return {"policy": policy, "provider": "Ranger", "status": "PROPAGATING"}
 
 
+@router.post("/named-masks")
+async def save_named_mask(body: NamedMaskRequest, user: CurrentUser):
+    _require_security_admin(user)
+    try:
+        return await access_control_service.save_named_mask(_security(user), body)
+    except AccessControlError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @router.post("/effective-access")
 async def effective_access(body: EffectiveAccessRequest, user: CurrentUser):
     _require_security_admin(user)
     return await access_control_service.effective_access(**body.model_dump())
+
+
+@router.post("/preview-rows")
+async def preview_rows(body: PreviewRowsRequest, user: CurrentUser, response: Response):
+    from .preview import live_rows
+
+    _require_security_admin(user)
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return {"preview": await live_rows(user, **body.model_dump())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid preview condition") from exc
+
+
+@router.post("/row-conditions", status_code=201)
+async def add_row_condition(body: NamedRowConditionRequest, user: CurrentUser):
+    _require_security_admin(user)
+    try:
+        policy = await access_control_service.add_row_condition(
+            _security(user), **body.model_dump()
+        )
+    except AccessControlError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"policy": policy, "status": "PROPAGATING"}

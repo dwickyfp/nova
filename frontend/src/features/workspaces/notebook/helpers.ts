@@ -134,6 +134,15 @@ export function columnKind(type: string): ColumnKind {
   return "other";
 }
 
+/**
+ * Whether a plain key press (Enter, j, k, a, b …) belongs to the control that
+ * has focus rather than to the notebook's cell shortcuts: a button or link
+ * inside the canvas, such as Cell actions, the insert row or the outline.
+ */
+export function controlOwnsKey(target: HTMLElement, canvas: EventTarget): boolean {
+  return target !== canvas && Boolean(target.closest('button, a[href], [role="button"]'));
+}
+
 /** The page a notebook output frame shows: the markup under its policy, with
  * the storage stand-ins and the height reporter for interactive output. */
 export function framePage(

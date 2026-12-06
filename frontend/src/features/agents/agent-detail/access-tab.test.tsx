@@ -88,7 +88,7 @@ describe("AgentAccessTab verification", () => {
     expect(document.querySelector(".fixed.inset-x-0.bottom-0")).toBeNull();
 
     const askNeva = screen.getByRole("button", {
-      name: "Ask Neva to grant missing access",
+      name: "Ask Astro to grant missing access",
     });
     expect(askNeva.element().nextElementSibling).toBe(
       screen
@@ -149,7 +149,7 @@ describe("AgentAccessTab verification", () => {
     await screen.getByRole("button", { name: "Verify" }).click();
 
     const button = screen.getByRole("button", {
-      name: "Ask Neva to grant missing access",
+      name: "Ask Astro to grant missing access",
     });
     await expect.element(button).toBeVisible();
     expect(

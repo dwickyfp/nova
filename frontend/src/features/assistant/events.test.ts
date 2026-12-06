@@ -98,8 +98,23 @@ describe("parseAssistantEvent", () => {
         status: "pending",
         result_summary: null,
         error: null,
+        purpose: null,
       },
     });
+  });
+
+  it("keeps what 'Allow for this chat' covers, and the run states A2 to A3b add", () => {
+    const call = { tool_call_id: "c1", tool_name: "query_execute", sql_preview: "SELECT 1", classification: "read_only" };
+    expect(parseAssistantEvent("tool_call", JSON.stringify({ ...call, status: "pending", chat_sources: ["finance_db"] })))
+      .toMatchObject({ payload: { chat_sources: ["finance_db"] } });
+    expect(parseAssistantEvent("tool_call", JSON.stringify({ ...call, status: "pending", chat_sources: [1] })))
+      .not.toHaveProperty("payload.chat_sources");
+    expect(parseAssistantEvent("tool_call", JSON.stringify({ ...call, status: "queued" })))
+      .toMatchObject({ payload: { status: "queued" } });
+    expect(parseAssistantEvent("tool_retry", JSON.stringify({ failed_tool_call_id: "c1", tool_call_id: "c2", purpose: "Q3 only" })))
+      .toMatchObject({ type: "tool_retry", failed_tool_call_id: "c1", tool_call_id: "c2", purpose: "Q3 only" });
+    expect(parseAssistantEvent("thread_title", JSON.stringify({ thread_id: "t1", title: "Q3 gap" })))
+      .toMatchObject({ type: "thread_title", thread_id: "t1", title: "Q3 gap" });
   });
 
   it("parses a thinking frame", () => {

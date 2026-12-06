@@ -1,0 +1,222 @@
+{
+  "actions": [],
+  "bookmarks": [
+    {
+      "bookmark_id": "00000000-0000-4000-8000-0000000000b1",
+      "data": true,
+      "display": true,
+      "filters": [
+        {
+          "filter_id": "00000000-0000-4000-8000-0000000000f1",
+          "relative": null,
+          "values": [
+            {
+              "type": "string",
+              "value": "Online"
+            }
+          ]
+        }
+      ],
+      "hidden": [
+        "00000000-0000-4000-8000-000000000004"
+      ],
+      "name": "Revenue view",
+      "page_id": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "bookmark_id": "00000000-0000-4000-8000-0000000000b2",
+      "data": false,
+      "display": true,
+      "filters": [],
+      "hidden": [
+        "00000000-0000-4000-8000-000000000003"
+      ],
+      "name": "Refund view",
+      "page_id": "00000000-0000-4000-8000-000000000002"
+    }
+  ],
+  "dashboard_id": "00000000-0000-4000-8000-000000000001",
+  "datasets": [],
+  "description": "",
+  "filters": [
+    {
+      "allow_all": true,
+      "defaults": [],
+      "depends_on": [],
+      "field": {
+        "dataset_id": "00000000-0000-4000-8000-000000000006",
+        "dataset_revision": 1,
+        "field_id": "region"
+      },
+      "filter_id": "00000000-0000-4000-8000-0000000000f1",
+      "include_null": false,
+      "kind": "multi_value",
+      "mappings": [],
+      "parameter": null,
+      "relative": null,
+      "scope": {
+        "kind": "global",
+        "page_id": null,
+        "widget_ids": []
+      },
+      "searchable": true,
+      "title": "Channel"
+    }
+  ],
+  "pages": [
+    {
+      "canvas": {
+        "background": null,
+        "fit": "width",
+        "grid": {
+          "baseline": 8,
+          "columns": 12,
+          "gutter": 12,
+          "margin": 6,
+          "show": true,
+          "snap": true,
+          "snap_to_elements": true
+        },
+        "height": 720,
+        "size": "custom",
+        "width": 1200
+      },
+      "elements": [
+        {
+          "chart_ref": {
+            "chart_id": "00000000-0000-4000-8000-000000000005",
+            "revision": 7
+          },
+          "decorative": false,
+          "element_id": "00000000-0000-4000-8000-000000000003",
+          "filters": null,
+          "geometry": {
+            "h": 276,
+            "rotation": 0,
+            "w": 588,
+            "x": 6,
+            "y": 6
+          },
+          "hidden": false,
+          "kind": "visual",
+          "locked": false,
+          "name": "",
+          "overrides": {
+            "palette": null,
+            "show_labels": null,
+            "show_legend": null,
+            "show_title": null
+          },
+          "style": {
+            "fill": {
+              "kind": "solid",
+              "opacity": 100,
+              "token": "card"
+            },
+            "opacity": 100,
+            "padding": 12,
+            "radius": 8,
+            "shadow": "none",
+            "stroke": {
+              "dash": "solid",
+              "token": "surface-border",
+              "width": 1
+            }
+          },
+          "title": ""
+        },
+        {
+          "chart_ref": {
+            "chart_id": "00000000-0000-4000-8000-000000000005",
+            "revision": 7
+          },
+          "decorative": false,
+          "element_id": "00000000-0000-4000-8000-000000000004",
+          "filters": null,
+          "geometry": {
+            "h": 276,
+            "rotation": 0,
+            "w": 588,
+            "x": 606,
+            "y": 6
+          },
+          "hidden": false,
+          "kind": "visual",
+          "locked": false,
+          "name": "",
+          "overrides": {
+            "palette": null,
+            "show_labels": null,
+            "show_legend": null,
+            "show_title": null
+          },
+          "style": {
+            "fill": {
+              "kind": "solid",
+              "opacity": 100,
+              "token": "card"
+            },
+            "opacity": 100,
+            "padding": 12,
+            "radius": 8,
+            "shadow": "none",
+            "stroke": {
+              "dash": "solid",
+              "token": "surface-border",
+              "width": 1
+            }
+          },
+          "title": ""
+        },
+        {
+          "action": "bookmark",
+          "decorative": false,
+          "element_id": "00000000-0000-4000-8000-0000000000c1",
+          "geometry": {
+            "h": 28,
+            "rotation": 0,
+            "w": 220,
+            "x": 24,
+            "y": 16
+          },
+          "hidden": false,
+          "kind": "button",
+          "locked": false,
+          "name": "Revenue or refunds",
+          "selected_fill": "card",
+          "selected_text": "foreground",
+          "states": [
+            {
+              "bookmark_id": "00000000-0000-4000-8000-0000000000b1",
+              "icon": "receipt",
+              "label": "Revenue"
+            },
+            {
+              "bookmark_id": "00000000-0000-4000-8000-0000000000b2",
+              "icon": "rotate-ccw",
+              "label": "Refunds"
+            }
+          ],
+          "style": {
+            "fill": null,
+            "opacity": 100,
+            "padding": 0,
+            "radius": 0,
+            "shadow": "none",
+            "stroke": null
+          },
+          "tooltip": "Switch between revenue and refunds"
+        }
+      ],
+      "mobile": {
+        "hidden": [],
+        "order": []
+      },
+      "page_id": "00000000-0000-4000-8000-000000000002",
+      "tab_order": [],
+      "title": "Page 1"
+    }
+  ],
+  "schema_version": 3,
+  "title": "Sales"
+}

@@ -813,7 +813,8 @@ impl LakeSpaceSession {
                 .with_hint("use AT (SNAPSHOT => n), AT (TIMESTAMP => ...) or AT (OFFSET => ...)"));
             }
             let at = if let crate::ast::Point::Query(id) = &t.point {
-                let (user, admin) = self.inspector_caller()?;
+                let (user, _) = self.inspector_caller()?;
+                let admin = self.role.as_deref() == Some(queries::ACCOUNTADMIN);
                 let whose = if admin {
                     queries::Whose::Everyone
                 } else {
@@ -2263,7 +2264,10 @@ impl LakeSpaceSession {
                 "the session has no signed-in user",
             )
         })?;
-        let admin = self.role.as_deref() == Some(queries::ACCOUNTADMIN);
+        let admin = matches!(
+            self.role.as_deref(),
+            Some(queries::ACCOUNTADMIN | queries::OPS_ADMIN)
+        );
         Ok((user, admin))
     }
 
@@ -2293,7 +2297,7 @@ impl LakeSpaceSession {
             Some(crate::ast::Scope::Account) | Some(crate::ast::Scope::User(_)) => {
                 return Err(LakeSpaceError::new(
                     ErrorCode::PermissionDenied,
-                    "only accountadmin sees other users' queries",
+                    "cross-user query inspection requires accountadmin or ops_admin",
                 ));
             }
             Some(_) => {
@@ -2355,7 +2359,7 @@ impl LakeSpaceSession {
         } else {
             queries::Whose::User(me)
         };
-        if !hook.cancel(&id, whose, me).await? {
+        if !hook.cancel(&id, whose, me, self.role.as_deref()).await? {
             return Err(queries::not_found());
         }
         let schema = Arc::new(arrow::datatypes::Schema::new(vec![

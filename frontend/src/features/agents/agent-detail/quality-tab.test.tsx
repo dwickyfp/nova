@@ -753,7 +753,7 @@ describe("Agent Quality", () => {
     );
     await expect
       .element(
-        screen.getByText("This version was saved before Nova recorded what it uses."),
+        screen.getByText("This version was saved before LakeSpace recorded what it uses."),
       )
       .toBeVisible();
     await screen.getByRole("button", { name: "Run tests" }).click();

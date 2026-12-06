@@ -113,7 +113,7 @@ afterEach(async () => {
 })
 
 describe('QA accessibility', { timeout: 30_000 }, () => {
-  it('NDV-A11Y-006: a 390px phone shows a readable single-column viewer without horizontal overflow', async () => {
+  it('NDV-A11Y-006: a 390px phone shows the readable phone layout (M11) without horizontal overflow', async () => {
     permissionList = ['view', 'interact']
     publicationId = '99999999-0000-4000-8000-000000000001'
     await page.viewport(390, 844)
@@ -121,21 +121,30 @@ describe('QA accessibility', { timeout: 30_000 }, () => {
     await expect.poll(() => screen.container.querySelectorAll('[data-testid="kpi-value"]').length).toBe(4)
     await expect.poll(() => screen.container.querySelector('[data-layout="phone"]')).not.toBeNull()
     const measure = () => [...WIDGETS, TEXT_WIDGET].map(id => screen.container.querySelector<HTMLElement>(`[data-element-id="${id}"]`)!.getBoundingClientRect())
-    // One column: every widget starts at the same left edge, is as wide as the others and sits below the previous one.
-    await expect.poll(() => new Set(measure().map(box => Math.round(box.left))).size).toBe(1)
-    await expect.poll(() => new Set(measure().map(box => Math.round(box.width))).size).toBe(1)
+    // Phone layout (M11): the four quarter-page KPIs pair up, two per row and equally wide;
+    // the full-width text takes the whole row below them. Nothing overlaps.
+    await expect.poll(() => new Set(measure().slice(0, 4).map(box => Math.round(box.left))).size).toBe(2)
     await new Promise(resolve => setTimeout(resolve, 500))
     const boxes = measure()
-    expect(new Set(boxes.map(box => Math.round(box.left))).size).toBe(1)
-    const ordered = [...boxes].sort((a, b) => a.top - b.top)
-    for (let index = 1; index < ordered.length; index += 1) expect(ordered[index].top).toBeGreaterThanOrEqual(ordered[index - 1].bottom - 1)
+    const kpis = boxes.slice(0, 4), text = boxes[4]
+    expect(new Set(kpis.map(box => Math.round(box.width))).size).toBe(1)
+    expect(Math.abs(kpis[0].width - (text.width - 8) / 2)).toBeLessThanOrEqual(1)
+    expect(Math.round(kpis[0].top)).toBe(Math.round(kpis[1].top))
+    expect(kpis[2].top).toBeGreaterThanOrEqual(kpis[0].bottom - 1)
+    expect(text.top).toBeGreaterThanOrEqual(Math.max(...kpis.map(box => box.bottom)) - 1)
+    for (const [index, box] of boxes.entries()) for (const other of boxes.slice(index + 1)) {
+      const overlaps = box.left < other.right - 1 && other.left < box.right - 1 && box.top < other.bottom - 1 && other.top < box.bottom - 1
+      expect(overlaps).toBe(false)
+    }
     for (const box of boxes) {
       expect(box.left).toBeGreaterThanOrEqual(0)
       expect(box.right).toBeLessThanOrEqual(390)
     }
     // Values stay readable: not clipped to nothing and not smaller than body text.
     for (const value of screen.container.querySelectorAll<HTMLElement>('[data-testid="kpi-value"]')) {
-      expect(value.textContent).toBe('15,257')
+      // Compact as cards show it, with the full value for screen readers.
+      expect(value.querySelector('[aria-hidden]')?.textContent).toBe('15.3K')
+      expect(value.querySelector('.sr-only')?.textContent).toBe('15,257')
       expect(value.scrollWidth).toBeLessThanOrEqual(value.clientWidth)
       expect(parseFloat(getComputedStyle(value).fontSize)).toBeGreaterThanOrEqual(16)
     }
@@ -151,11 +160,20 @@ describe('QA accessibility', { timeout: 30_000 }, () => {
     await page.viewport(768, 1024)
     const screen = await mount(768, 1024)
     await expect.poll(() => screen.container.querySelectorAll('[data-testid="kpi-value"]').length).toBe(4)
-    const canvas = screen.container.querySelector<HTMLElement>('[data-canvas-frame]')!
+    // Viewing on a Medium screen reads the page in columns (RULES §5b): the four quarter-page KPIs share one row.
+    await expect.poll(() => screen.container.querySelector('[data-layout="columns"]')).not.toBeNull()
+    const kpis = WIDGETS.map(id => screen.container.querySelector<HTMLElement>(`[data-element-id="${id}"]`)!.getBoundingClientRect())
+    expect(new Set(kpis.map(box => Math.round(box.top))).size).toBe(1)
+    expect(new Set(kpis.map(box => Math.round(box.width))).size).toBe(1)
+    const notes = screen.container.querySelector<HTMLElement>(`[data-element-id="${TEXT_WIDGET}"]`)!.getBoundingClientRect()
+    expect(notes.top).toBeGreaterThanOrEqual(kpis[0].bottom - 1)
     await tabTo(screen.getByRole('button', { name: 'Edit' }).element() as HTMLElement)
     await userEvent.keyboard('{Enter}')
     const toolbar = screen.getByRole('toolbar', { name: 'Add to dashboard' })
     await expect.element(toolbar).toBeVisible()
+    // Editing keeps the page itself, scaled to fit.
+    await expect.poll(() => screen.container.querySelector('[data-canvas-frame]')).not.toBeNull()
+    const canvas = screen.container.querySelector<HTMLElement>('[data-canvas-frame]')!
     const width = canvas.getBoundingClientRect().width
     await tabTo(toolbar.getByRole('button', { name: 'KPI' }).element() as HTMLElement)
     await userEvent.keyboard('{Enter}')
@@ -169,27 +187,46 @@ describe('QA accessibility', { timeout: 30_000 }, () => {
     expect(drawer.getBoundingClientRect().right).toBeLessThanOrEqual(768)
     // Its own actions are reachable from the keyboard, including closing it.
     const close = inspector.getByRole('button', { name: 'Close inspector' }).element() as HTMLElement
+    // D4 draws only the segments in the head: Close is hidden until the keyboard reaches it.
+    // Its clipping box is one pixel until focus, then the whole 22 px button.
+    const shown = () => close.parentElement!.getBoundingClientRect().width
+    expect(shown()).toBeLessThanOrEqual(1)
+    expect(close.getAttribute('aria-keyshortcuts')).toBe('Escape')
     await tabTo(close)
+    expect(shown()).toBe(22)
+    // D4 names the chart on Format. The Build and Format tabs lead the pane's head, before Close.
+    await tabBackTo(inspector.getByRole('tab', { name: 'Build' }).element() as HTMLElement, 3)
+    await userEvent.keyboard('{ArrowRight}')
     await tabTo(inspector.getByRole('textbox', { name: 'Chart name' }).element() as HTMLElement)
     await userEvent.keyboard('Units sold by tablet')
     await tabTo(inspector.getByRole('button', { name: 'Add to dashboard' }).element() as HTMLElement, 150)
     await tabBackTo(close, 150)
     await userEvent.keyboard('{Enter}')
     await expect.element(inspector).not.toBeInTheDocument()
+    // Escape closes the pane from any of its fields, as Close does.
+    await tabTo(toolbar.getByRole('button', { name: 'KPI' }).element() as HTMLElement)
+    await userEvent.keyboard('{Enter}')
+    await expect.element(inspector).toBeVisible()
+    await tabTo(inspector.getByRole('tab', { name: 'Build' }).element() as HTMLElement, 40)
+    await userEvent.keyboard('{Escape}')
+    await expect.element(inspector).not.toBeInTheDocument()
 
     // The page actions are named buttons reachable from the keyboard at this width.
-    for (const name of ['Chart', 'Text', 'Filters']) await tabTo(toolbar.getByRole('button', { name }).element() as HTMLElement)
+    for (const name of ['Chart', 'Text', 'Filter', 'Parameters']) await tabTo(toolbar.getByRole('button', { name, exact: true }).element() as HTMLElement)
     await tabBackTo(screen.getByRole('button', { name: 'Publish' }).element() as HTMLElement)
     await userEvent.keyboard('{Enter}')
-    await expect.element(page.getByRole('dialog', { name: 'Publish dashboard' })).toBeVisible()
+    await expect.element(page.getByRole('dialog', { name: 'Publish changes' })).toBeVisible()
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(768)
   })
 
   it('NDV-A11Y-009: every control reached by Tab is named and visibly focused, also in forced colours', async () => {
     const screen = await mount(1200)
     await expect.element(screen.getByRole('button', { name: 'Edit' })).toBeVisible()
+    // The accessible name, in the order the spec gives: aria-label, aria-labelledby, a <label for>, then the content.
+    const labelled = (element: Element) => [...((element as HTMLInputElement).labels ?? [])].map(label => label.textContent ?? '').join(' ').trim() || null
     const nameOf = (element: Element) => (element.getAttribute('aria-label')
       ?? (element.getAttribute('aria-labelledby') ? document.getElementById(element.getAttribute('aria-labelledby')!)?.textContent : null)
+      ?? labelled(element)
       ?? element.textContent ?? '').trim()
     const indicator = (element: Element) => {
       const style = getComputedStyle(element)

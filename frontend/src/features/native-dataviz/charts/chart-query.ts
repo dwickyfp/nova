@@ -25,21 +25,35 @@ function dimension(item: ChartDimension) {
 }
 
 function measure(item: ChartMeasure) {
+  // A calculated field whose formula aggregates on its own is read as written ("agg").
+  if (item.aggregation === 'agg' && item.field_id.startsWith('calc:')) return { field_id: item.field_id, aggregation: 'agg' as const }
   if (!(SUPPORTED_AGGREGATIONS as readonly string[]).includes(item.aggregation)) {
     throw new ChartQueryError('This aggregation is not available for native charts yet.')
   }
   return { field_id: item.field_id, aggregation: item.aggregation as SupportedAggregation }
 }
 
+/**
+ * The values a cartesian chart adds to its hover card (D4 Tooltips well): the
+ * chart's tooltip values that are not already plotted. They are queried after
+ * the plotted measures and never drawn.
+ */
+export function hoverMeasures(chart: Pick<ChartDefinition, 'encoding'> & { tooltip?: ChartDefinition['tooltip'] }) {
+  const encoding = chart.encoding
+  if (encoding.kind !== 'cartesian' || hasSplit(encoding)) return []
+  const plotted = new Set(encoding.measures.map(item => `${item.field_id}\u0000${item.aggregation}`))
+  return (chart.tooltip?.measures ?? []).filter(item => !plotted.has(`${item.field_id}\u0000${item.aggregation}`))
+}
+
 /** The query a chart needs: field IDs and aggregations only, never SQL. */
-export function chartQueryShape(chart: Pick<ChartDefinition, 'encoding' | 'sort' | 'row_limit' | 'visual'>): QueryShape {
+export function chartQueryShape(chart: Pick<ChartDefinition, 'encoding' | 'sort' | 'row_limit' | 'visual'> & { tooltip?: ChartDefinition['tooltip'] }): QueryShape {
   const encoding: Encoding = chart.encoding
   let dimensions: ChartDimension[] = []
   let measures: ChartMeasure[] = []
   switch (encoding.kind) {
     case 'cartesian':
       dimensions = [...encoding.dimensions, ...(hasSplit(encoding) ? [encoding.color!] : [])]
-      measures = [...encoding.measures]
+      measures = [...encoding.measures, ...hoverMeasures(chart)]
       break
     case 'single_measure':
       measures = [encoding.measure, ...(encoding.comparison ? [encoding.comparison] : [])]

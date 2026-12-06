@@ -9,6 +9,7 @@ from typing import Protocol
 
 import pyarrow as pa
 
+from app.modules.ml_engine.execution.progress import rows_read
 from app.modules.ml_engine.spec import DataBudgetExceeded, ExecutionBudget, MLSecurityContext
 
 
@@ -60,6 +61,7 @@ async def collect_bounded(
                 "or select a larger execution mode"
             )
         batches.append(batch)
+        rows_read(metrics.rows_read)
     metrics.queue_wait_seconds = float(getattr(source, "queue_wait_seconds", 0.0))
     metrics.transport = getattr(source, "transport_used", metrics.transport)
     if not batches:

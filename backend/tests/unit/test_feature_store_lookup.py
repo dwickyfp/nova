@@ -58,3 +58,39 @@ async def test_lookup_queries_the_source_as_the_caller(monkeypatch):
     assert call["username"] == "alice" and call["role"] == "analyst"
     assert call["database"] == "sales"
     assert "`sales`.`orders`" in call["sql"]
+
+
+async def test_model_lineage_checks_frozen_views_and_label_columns_as_current_actor(monkeypatch):
+    import importlib
+    from contextlib import asynccontextmanager
+
+    module = importlib.import_module("app.modules.intelligence.feature_store")
+    repo = AsyncMock()
+    repo.model_training_link.return_value = {
+        "group_name": "customers", "group_version": 7, "lineage": {
+            "label_relation": "sales.labels", "label_event_timestamp": "occurred",
+            "label_columns": ["churned"], "label_entity_keys": ["customer"],
+            "training_event_range": [None, "2026-11-29T15:00:00"],
+        },
+    }
+
+    @asynccontextmanager
+    async def metadata(actor):
+        assert actor.principal == "sara" and actor.active_role == "ANALYST"
+        yield repo
+
+    user = {"username": "sara", "active_role": "ANALYST", "assigned_roles": ["ANALYST"],
+            "tenant": "west",
+            "security_context_version": 1, "session_id": "s1"}
+    sources = AsyncMock(side_effect=[True, False])
+    group = AsyncMock(return_value=({}, {}, [{"view_name": "orders", "version": 3}]))
+    monkeypatch.setattr(module, "intelligence_metadata", metadata)
+    monkeypatch.setattr(module, "_source_access", sources)
+    monkeypatch.setattr(feature_store, "_authorized_group", group)
+    assert await feature_store.model_lineage("model", 5, user) == {
+        "views": ["orders_v3"], "label_data_through": "2026-11-29",
+    }
+    assert await feature_store.model_lineage("model", 5, user) is None
+    repo.model_training_link.assert_awaited_with("model", 5, "west")
+    group.assert_awaited_with("customers", user, 7)
+    sources.assert_awaited_with("sales.labels", ["customer", "occurred", "churned"], user)

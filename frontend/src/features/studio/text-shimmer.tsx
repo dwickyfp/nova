@@ -1,11 +1,8 @@
 import { cn } from "@/lib/utils";
 
 /**
- * A text label with an animated sheen, used for a live "thinking" state.
- *
- * Implemented with a CSS background animation rather than a motion library, so
- * Nova takes no new dependency for one effect. It honours reduced-motion by
- * falling back to a static muted colour.
+ * The label of a live "thinking" state. LakeSpace draws it as plain muted
+ * text beside the spinner (RULES §10d), with no gradient or sheen.
  */
 export function TextShimmer({
   children,
@@ -15,12 +12,7 @@ export function TextShimmer({
   className?: string;
 }) {
   return (
-    <span
-      className={cn(
-        "nova-shimmer inline-block bg-clip-text text-sm text-transparent motion-reduce:animate-none motion-reduce:bg-none motion-reduce:text-muted-foreground",
-        className,
-      )}
-    >
+    <span className={cn("inline-block type-body text-muted-foreground", className)}>
       {children}
     </span>
   );

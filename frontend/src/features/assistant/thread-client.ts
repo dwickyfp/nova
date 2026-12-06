@@ -26,6 +26,8 @@ export type ThreadMessageView = {
   /** The public trace of the turn: result tables, charts, citations, blocks. */
   steps?: Record<string, unknown>[];
   attachments?: { name: string; size_bytes: number; media_type: string }[];
+  /** The caller's like or dislike of an answer. */
+  feedback?: "like" | "dislike" | null;
 };
 
 export type ThreadDetailResponse = {
@@ -74,6 +76,18 @@ export async function renameThread(
   return api.patch<ThreadView>(
     `/assistant/threads/${encodeURIComponent(threadId)}`,
     { title },
+  );
+}
+
+/** Like, dislike or clear (null) one of Astro's answers in the caller's thread. */
+export async function setMessageFeedback(
+  threadId: string,
+  messageId: string,
+  feedback: "like" | "dislike" | null,
+): Promise<{ feedback: "like" | "dislike" | null }> {
+  return api.put<{ feedback: "like" | "dislike" | null }>(
+    `/assistant/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/feedback`,
+    { feedback },
   );
 }
 

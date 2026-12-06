@@ -88,9 +88,10 @@ describe('drag performance', () => {
   it('keeps each frame within 8 ms dragging all 60 items together', { timeout: 90_000 }, async ({ annotate }) => {
     const elements = sixty()
     await mount(elements)
-    // Select all 60 with a marquee, then drag them.
+    // Select all 60 with a marquee from the page's bottom-right corner, then drag them.
+    // The page draws a little under its saved width when the canvas shows a scroll bar.
     const origin = frameOrigin()
-    await mouse('down', { x: origin.left + 1199, y: origin.top + 710 })
+    await mouse('down', { x: origin.right - 1, y: origin.top + 710 })
     await mouse('move', { x: origin.left + 600, y: origin.top + 400 })
     await mouse('move', { x: origin.left + 1, y: origin.top + 1 })
     await mouse('up', { x: origin.left + 1, y: origin.top + 1 })

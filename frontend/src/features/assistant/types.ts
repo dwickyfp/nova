@@ -6,6 +6,8 @@
  */
 
 export type ToolCallStatus =
+  /** Proposed with the call before it; it runs next (A3). */
+  | "queued"
   | "pending"
   | "approved"
   | "denied"
@@ -28,6 +30,10 @@ export type ToolCallView = {
   /** Row count / affected / error text. Never rows. */
   result_summary?: string | null;
   error?: string | null;
+  /** The model's short reason for the call ("gross and discounts"), redacted. */
+  purpose?: string | null;
+  /** What "Allow for this chat" would cover for this pending call (P9), when it is offered. */
+  chat_sources?: string[] | null;
 };
 
 export type AssistantMessage = {
@@ -170,6 +176,21 @@ export type AssistantEvent = (
       published?: boolean;
     }
   | {
+      /**
+       * A Studio artifact (sheet, doc, deck) the assistant made, or changed
+       * with changes waiting for review. Shown as a card in the answer.
+       */
+      type: "studio_artifact";
+      tool_call_id: string;
+      artifact_id: string;
+      kind: "sheet" | "doc" | "slides" | "canvas" | "whiteboard" | "chart";
+      title: string;
+      revision: number;
+      pending_changes: number;
+      action: "created" | "proposed";
+      run_id?: string;
+    }
+  | {
       /** A native dashboard change Neva proposes; saved only on dashboard_changed. */
       type: "dashboard_activity";
       tool_call_id: string;
@@ -177,6 +198,19 @@ export type AssistantEvent = (
       action: "add" | "change" | "move" | "remove" | "arrange" | "filter" | "data" | "publish";
       widget_ids: string[];
       page_id?: string;
+    }
+  | {
+      /** A failed call ran again (A3b); the failed card says so. */
+      type: "tool_retry";
+      failed_tool_call_id: string;
+      tool_call_id: string;
+      purpose?: string;
+    }
+  | {
+      /** The conversation got its summary title while the turn ran (A2). */
+      type: "thread_title";
+      thread_id: string;
+      title: string;
     }
   | {
       type: "tool_detail";

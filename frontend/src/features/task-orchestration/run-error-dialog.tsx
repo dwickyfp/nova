@@ -15,14 +15,28 @@ import { LoadingLines } from "@/components/ui/loading-overlay";
 import { fetchGraphRun } from "./api";
 import { formatTimestamp, isAccessError } from "./presentation";
 
+/**
+ * The failed steps of one run. Uncontrolled, it renders its own "View error"
+ * button; controlled (`open` + `onOpenChange`), it opens from a row menu.
+ */
 export function RunErrorDialog({
   runId,
   taskName,
+  open: openProp,
+  onOpenChange,
 }: {
   runId: string;
   taskName: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
+  const controlled = openProp !== undefined;
+  const open = controlled ? openProp : openState;
+  const setOpen = (next: boolean) => {
+    if (!controlled) setOpenState(next);
+    onOpenChange?.(next);
+  };
   const runQuery = useQuery({
     queryKey: ["task-orchestration", "run", runId],
     queryFn: ({ signal }) => fetchGraphRun(runId, signal),
@@ -38,17 +52,19 @@ export function RunErrorDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-destructive"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <AlertCircle aria-hidden="true" className="size-3.5" />
-          View error
-        </Button>
-      </DialogTrigger>
+      {controlled ? null : (
+        <DialogTrigger asChild>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-status-danger"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <AlertCircle aria-hidden="true" className="size-3.5" />
+            View error
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent
         className="flex max-h-[calc(100%-2rem)] min-w-0 flex-col overflow-hidden sm:max-w-2xl"
         onClick={(event) => event.stopPropagation()}
@@ -89,23 +105,23 @@ export function RunErrorDialog({
             />
           ) : (
             <div className="space-y-4">
-              <p className="text-xs text-muted-foreground">
+              <p className="type-caption text-muted-foreground tabular-nums">
                 Started {formatTimestamp(runQuery.data?.run.started_at)}
               </p>
               {failures.length ? (
                 failures.map((node) => (
                   <section key={node.id} className="space-y-2">
-                    <h3 className="break-all text-sm font-medium">
+                    <h3 className="break-all type-body-medium text-foreground">
                       {node.task_id ?? node.id} · Attempt {node.attempt}
                     </h3>
-                    <pre className="whitespace-pre-wrap break-all rounded-md bg-destructive/10 p-3 font-mono text-xs text-destructive">
+                    <pre className="rounded-lg bg-status-danger-bg px-3 py-2.5 type-mono break-all whitespace-pre-wrap text-status-danger">
                       {node.error_message ||
                         "This step failed without a recorded error message."}
                     </pre>
                   </section>
                 ))
               ) : (
-                <p className="text-sm text-muted-foreground">
+                <p className="type-body text-muted-foreground">
                   This run failed without a recorded error message. Check the
                   task worker logs for more details.
                 </p>

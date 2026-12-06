@@ -136,7 +136,7 @@ export default function GeoMap({ p }: { p: Record<string, unknown> }) {
     <p role="status" className="text-xs text-muted-foreground">
       {error ? "Map unavailable. Verified locations remain in the table. " : !loaded ? "Loading map. " : ""}
       {data.collection.features.length} mapped; {data.invalid} invalid; {data.omitted} omitted by display limits.
-      {" "}Overview basemap. Locations stay in Nova.
+      {" "}Overview basemap. Locations stay in LakeSpace.
     </p>
     {selectedFeature && <p className="text-sm" role="status">Selected: {String(selectedFeature.properties?.label)}</p>}
     <details open={tableExpanded} onToggle={(event) => setTableExpanded(event.currentTarget.open)}>

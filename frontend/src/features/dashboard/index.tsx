@@ -1,143 +1,101 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
-  AlertCircle,
-  Bot,
-  ChevronRight,
-  Clock3,
-  Database,
-  FileCode2,
-  FileSearch,
-  FileSpreadsheet,
+  FileCode,
+  LayoutDashboard,
+  MessageSquare,
   NotebookPen,
   Plus,
-  Search,
-  ShieldCheck,
-  Sparkles,
-  Table2,
   Upload,
-  Users,
-  WandSparkles,
   Workflow,
 } from "lucide-react";
+import { toast } from "sonner";
 import { api } from "@/lib/api-client";
-import { Badge } from "@/components/ui/badge";
+import { useAuthStore } from "@/stores/auth-store";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PageHeader } from "@/components/ui/page-header";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
+import { PhoneLargeTitle, phoneTapIconClass, useOwnPhoneHeader } from "@/components/layout/phone-header";
+import { Search } from "@/components/search";
+import { useAssistant } from "@/features/assistant/assistant-provider";
+import { useDashboards } from "@/features/native-dataviz/dashboard/hooks";
 import {
-  isEditableName,
-  isNotebookName,
-} from "@/features/workspaces/notebook/names";
-import { starterTemplates } from "@/features/workspaces/starter-templates";
-import { DocsMatches } from "./docs-matches";
+  RECENT_WORK_LIMIT,
+  buildRecentAgentItems,
+  buildRecentWorkItems,
+  greeting,
+  type QueryHistoryResponse,
+  type QueryRun,
+  type RecentWorkItem,
+  type WorkspaceTreeResponse,
+} from "./home-data";
+import { DEFAULT_LAYOUT, useHomeLayout, useSaveLayout, type Compare, type MetricId, type SectionId } from "./home-api";
+import { ActivityCard } from "./home-activity";
+import { CustomizeHome } from "./home-customize";
+import { HomeMetrics } from "./home-metrics";
+import { PinnedCard } from "./home-pins";
+import { AstroSuggestionsCard } from "./home-suggestions";
+import { usePinnables } from "./home-pinnables";
+import { QueryVolumeCard } from "./query-volume";
+import { QueryRunsTable, RecentWorkList, RecentWorkTable } from "./recent-work";
+import { useIsMobile, useMediaQuery } from "@/hooks/use-mobile";
+import { TasksTodayCard } from "./home-tasks-today";
+import { agentsApi } from "@/features/agents/api";
 
-type RecentType = "query" | "notebook" | "file";
-type RecentTab = "all" | "query";
-
-type RecentWorkItem = {
-  id: string;
-  title: string;
-  type: RecentType;
-  location: string;
-  viewed: string;
-  updated: string;
-  sortTime: number;
-  fileId: string | null;
-  sql: string | null;
-};
-
-type QueryHistoryResponse = {
-  items: {
-    log_id: string;
-    query_id: string;
-    event_time: string;
-    sql_text: string;
-    database_name: string | null;
-    schema_name: string | null;
-    file_id: string | null;
-  }[];
-  total: number;
-};
-
-type WorkspaceTreeResponse = {
-  entries: {
-    id: string;
-    name: string;
-    path: string;
-    entry_type: string;
-    created_at: string | null;
-    updated_at: string | null;
-  }[];
-};
-
-const RECENT_WORK_LIMIT = 10;
-
-const quickActions = [
-  {
-    title: "New SQL query",
-    description: "Open a worksheet and start querying your data.",
-    href: "/workspaces",
-    icon: FileCode2,
-  },
-  {
-    title: "Upload files to stage",
-    description: "Load local data through a governed stage.",
-    href: "/workspaces",
-    icon: Upload,
-  },
-  {
-    title: "Browse databases",
-    description: "Explore schemas, tables, views, and columns.",
-    href: "/database-explorer",
-    icon: Database,
-  },
-  {
-    title: "Manage users",
-    description: "Review identities, roles, and privileges.",
-    href: "/users",
-    icon: Users,
-  },
-];
-
-const starterTemplateIcons = {
-  "query-stage": FileSearch,
-  "demo-sales": Table2,
-  "profile-sales": Clock3,
-  "demo-order-anomalies": WandSparkles,
-  "classify-products": Bot,
-  "daily-sales-task": Workflow,
-};
-
+type RecentTab = "all" | "query" | "notebook" | "dashboard" | "agent";
 const recentTabs: { value: RecentTab; label: string }[] = [
   { value: "all", label: "All" },
   { value: "query", label: "Queries" },
+  { value: "notebook", label: "Notebooks" },
+  { value: "dashboard", label: "Dashboards" },
 ];
+/** P1b: the phone strip scrolls on to a fifth tab, the agents you can open. */
+const phoneRecentTabs: { value: RecentTab; label: string }[] = [...recentTabs, { value: "agent", label: "Agents" }];
+/** P1b: the phone card shows the latest four; View all opens the rest. */
+const PHONE_RECENT_ROWS = 4;
 
-const recentTypeMeta: Record<
-  RecentType,
-  { label: string; icon: typeof FileCode2 }
-> = {
-  query: { label: "SQL query", icon: FileCode2 },
-  notebook: { label: "Notebook", icon: NotebookPen },
-  file: { label: "Data file", icon: FileSpreadsheet },
+const emptyText: Record<RecentTab, string> = {
+  all: "Files you open, queries you save and dashboards show here.",
+  query: "You have not run a query yet.",
+  notebook: "You have no notebooks yet.",
+  dashboard: "No dashboards for your role yet.",
+  agent: "No agents you can open yet.",
 };
+
+/** Sections in the wide left column; the rest sit in the 360 px right column. */
+const MAIN_SECTIONS: SectionId[] = ["query_volume", "recent_work"];
+
+/** RULES §5b Medium: the tablet Home (frame T1) adds Tasks today. */
+const MEDIUM_QUERY = "(min-width: 640px) and (max-width: 1023px)";
 
 export function Dashboard() {
   const navigate = useNavigate();
-  const [searchQuery, setSearchQuery] = useState("");
-  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const username = useAuthStore((state) => state.auth.user?.username);
+  const activeRole = useAuthStore((state) => state.auth.user?.activeRole);
+  // P1: the phone draws the large "Home" title in place of the shell top bar.
+  useOwnPhoneHeader();
+  const phone = useIsMobile();
+  const tablet = useMediaQuery(MEDIUM_QUERY);
+  // One clock per visit, so every figure on the page uses the same windows.
+  const [now] = useState(() => new Date());
+  const [tab, setTab] = useState<RecentTab>("all");
+  const [compare, setCompare] = useState<Compare>("previous");
+  const recentRef = useRef<HTMLElement>(null);
+  const layoutQuery = useHomeLayout();
+  const layout = layoutQuery.data ?? DEFAULT_LAYOUT;
+  const saveLayout = useSaveLayout();
 
   const workspaceQuery = useQuery<WorkspaceTreeResponse>({
     queryKey: ["dashboard", "workspace-tree"],
@@ -146,401 +104,301 @@ export function Dashboard() {
 
   const queryHistoryQuery = useQuery<QueryHistoryResponse>({
     queryKey: ["dashboard", "query-history"],
-    queryFn: () => api.get<QueryHistoryResponse>("/query/history?limit=10&files_only=true"),
+    queryFn: () => api.get<QueryHistoryResponse>(`/query/history?limit=${RECENT_WORK_LIMIT}&files_only=true`),
   });
+
+  const runsQuery = useQuery<QueryHistoryResponse>({
+    queryKey: ["dashboard", "recent-runs"],
+    queryFn: () => api.get<QueryHistoryResponse>(`/query/history?limit=${RECENT_WORK_LIMIT}`),
+    enabled: tab === "query",
+  });
+
+  const dashboards = useDashboards();
+  // Studio's own agent list, so the tab shows exactly the agents Studio opens.
+  const agentsQuery = useQuery({
+    queryKey: ["studio", "agents", "list"],
+    queryFn: () => agentsApi.listStudio(),
+    enabled: phone && tab === "agent",
+  });
+  const recentAgents = useMemo(() => buildRecentAgentItems(agentsQuery.data?.agents ?? []), [agentsQuery.data]);
+  const pinnables = usePinnables(workspaceQuery.data);
 
   const recentWork = useMemo(
     () =>
       buildRecentWorkItems({
         workspace: workspaceQuery.data,
         queryHistory: queryHistoryQuery.data,
+        dashboards: dashboards.entries.map((entry) => ({
+          id: entry.resource_id,
+          title: entry.title,
+          updatedAt: entry.updated_at,
+          space: { id: entry.space.id, name: entry.space.name },
+        })),
       }),
-    [queryHistoryQuery.data, workspaceQuery.data],
+    [dashboards.entries, queryHistoryQuery.data, workspaceQuery.data],
   );
-
-  const recentWorkLoading =
-    workspaceQuery.isLoading || queryHistoryQuery.isLoading;
-
-  const recentWorkHasError =
-    workspaceQuery.isError || queryHistoryQuery.isError;
 
   const openRecentWork = (item: RecentWorkItem) => {
-    void navigate({
-      to: "/workspaces",
-      search: {
-        file: item.fileId ?? undefined,
-        q: item.sql ?? undefined,
-      },
-    });
+    if (item.agent) {
+      void navigate({ to: "/studio", search: { agent: item.agent } });
+      return;
+    }
+    if (item.dashboard) {
+      void navigate({
+        to: "/studio",
+        search: { tab: "dataviz", dashboard: item.dashboard.id, space: item.dashboard.space },
+      });
+      return;
+    }
+    void navigate({ to: "/workspaces", search: { file: item.fileId ?? undefined, q: item.sql ?? undefined } });
+  };
+  const openRun = (run: QueryRun) => {
+    void navigate({ to: "/workspaces", search: { file: run.file_id ?? undefined, q: run.sql_text } });
+  };
+  const viewQueries = () => {
+    setTab("query");
+    recentRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  };
+  const hideMetric = (id: MetricId) =>
+    saveLayout.mutate(
+      { ...layout, hidden_metrics: [...new Set([...layout.hidden_metrics, id])] },
+      { onError: () => toast.error("Your Home layout could not be saved. Try again later.") },
+    );
+
+  const shown = (id: SectionId) => !layout.hidden.includes(id);
+  const main = layout.order.filter((id) => MAIN_SECTIONS.includes(id) && shown(id));
+  const side = layout.order.filter((id) => id !== "metrics" && !MAIN_SECTIONS.includes(id) && shown(id));
+  const rows = Array.from({ length: Math.max(main.length, side.length) }, (_, index) => [main[index], side[index]]);
+
+  const recentWorkSection = phone ? (
+    // P1b: a card with a link to every file and a touch list of recent work.
+    <section
+      ref={recentRef}
+      aria-labelledby="recent-work-title"
+      className="flex min-w-0 flex-1 scroll-mt-14 flex-col rounded-xl border border-border bg-surface px-3.5 pb-3.5"
+    >
+      <div className="flex min-h-11 items-center gap-2">
+        <h2 id="recent-work-title" className="me-auto type-body-medium text-foreground">
+          Recent work
+        </h2>
+        <Link to="/workspaces" className="type-caption-medium text-lake hover:underline">
+          View all
+        </Link>
+      </div>
+      <Tabs value={tab} onValueChange={(value) => setTab(value as RecentTab)} className="mt-1.75">
+        <TabsList aria-label="Recent work type" className="h-11 w-full justify-start gap-px overflow-x-auto border-b border-divider no-scrollbar [&>[data-slot=tabs-indicator]]:bg-lake">
+          {phoneRecentTabs.map((item) => (
+            <TabsTrigger key={item.value} value={item.value} className="px-3 group-data-[variant=underline]/tabs:h-11">
+              {item.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+      {tab === "query" ? (
+        <QueryRunsTable runs={runsQuery.data?.items ?? []} loading={runsQuery.isLoading} hasError={runsQuery.isError} onSelect={openRun} />
+      ) : tab === "agent" ? (
+        <RecentWorkList
+          items={recentAgents.slice(0, PHONE_RECENT_ROWS)}
+          loading={agentsQuery.isLoading}
+          hasError={agentsQuery.isError}
+          emptyText={emptyText.agent}
+          onSelect={openRecentWork}
+        />
+      ) : (
+        <RecentWorkList
+          items={recentWork.filter((item) => tab === "all" || item.type === tab).slice(0, PHONE_RECENT_ROWS)}
+          loading={workspaceQuery.isLoading || queryHistoryQuery.isLoading || (tab === "dashboard" && dashboards.pending)}
+          hasError={workspaceQuery.isError || queryHistoryQuery.isError || (tab === "dashboard" && dashboards.error)}
+          emptyText={emptyText[tab]}
+          onSelect={openRecentWork}
+        />
+      )}
+    </section>
+  ) : (
+    <section
+      ref={recentRef}
+      aria-labelledby="recent-work-title"
+      // T1: on a tablet, Recent work is a card of the latest four, without type tabs.
+      className="flex min-w-0 flex-1 scroll-mt-4 flex-col gap-2.5 sm:max-lg:gap-1 sm:max-lg:rounded-xl sm:max-lg:border sm:max-lg:border-border sm:max-lg:bg-surface sm:max-lg:px-4 sm:max-lg:pt-3.5 sm:max-lg:pb-2 sm:max-lg:[&>div:last-child]:rounded-none sm:max-lg:[&>div:last-child]:border-0"
+    >
+      <div className="flex min-h-7 flex-wrap items-center gap-2">
+        <h2 id="recent-work-title" className="me-auto type-title-section text-foreground">
+          Recent work
+        </h2>
+        <Tabs value={tab} onValueChange={(value) => setTab(value as RecentTab)} className="sm:max-lg:hidden">
+          <TabsList indicatorVariant="pill" aria-label="Recent work type">
+            {recentTabs.map((item) => (
+              <TabsTrigger key={item.value} value={item.value}>
+                {item.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      </div>
+      {tab === "query" ? (
+        <QueryRunsTable runs={runsQuery.data?.items ?? []} loading={runsQuery.isLoading} hasError={runsQuery.isError} onSelect={openRun} />
+      ) : (
+        <RecentWorkTable
+          items={recentWork.filter((item) => tab === "all" || item.type === tab).slice(0, tablet ? 4 : undefined)}
+          loading={workspaceQuery.isLoading || queryHistoryQuery.isLoading || (tab === "dashboard" && dashboards.pending)}
+          hasError={workspaceQuery.isError || queryHistoryQuery.isError || (tab === "dashboard" && dashboards.error)}
+          emptyText={emptyText[tab]}
+          onSelect={openRecentWork}
+        />
+      )}
+    </section>
+  );
+
+  const render = (id: SectionId | undefined) => {
+    switch (id) {
+      case "query_volume":
+        return <QueryVolumeCard key={id} now={now} />;
+      case "recent_work":
+        return <div key={id} className="flex min-w-0 flex-1">{recentWorkSection}</div>;
+      case "pinned":
+        return <PinnedCard key={id} pinnables={pinnables.items} loading={pinnables.loading} />;
+      case "activity":
+        return <ActivityCard key={id} />;
+      case "suggestions":
+        return <AstroSuggestionsCard key={id} />;
+      default:
+        return null;
+    }
   };
 
-  const filteredRecentWork = useMemo(
-    () =>
-      recentWork.filter((item) => {
-        if (!normalizedQuery) return true;
-        return [item.title, item.type, item.location]
-          .join(" ")
-          .toLowerCase()
-          .includes(normalizedQuery);
-      }),
-    [normalizedQuery, recentWork],
-  );
+  const name = username ? username.charAt(0).toUpperCase() + username.slice(1) : "";
 
-  const filteredTemplates = useMemo(
-    () =>
-      starterTemplates.filter((item) => {
-        if (!normalizedQuery) return true;
-        return [item.title, item.category, item.topic]
-          .join(" ")
-          .toLowerCase()
-          .includes(normalizedQuery);
-      }),
-    [normalizedQuery],
-  );
+  const phoneGreeting = [name ? `${greeting(now)}, ${name}` : greeting(now), activeRole].filter(Boolean).join(" · ");
 
   return (
     <>
-      <Header>
-        <div className="me-auto" />
-        <Button asChild>
-          <Link to="/workspaces">
-            <Plus className="size-4" />
-            New query
-          </Link>
-        </Button>
+      <Header className="max-sm:hidden">
+        <PageHeader
+          className="flex-1"
+          title={name ? `${greeting(now)}, ${name}` : greeting(now)}
+          description="Here is what changed in your data since yesterday."
+          actions={
+            // P1: the phone layout has no page actions; the tab bar covers them.
+            <div className="hidden items-center gap-2 sm:flex">
+              <CustomizeHome layout={layout} />
+              <NewMenu />
+            </div>
+          }
+        />
       </Header>
 
-      <Main fixed fluid className="min-h-0 p-0">
-        <div className="minimal-scrollbar min-h-0 w-full flex-1 overflow-y-auto">
-          <div className="space-y-10 px-4 py-6 pb-12 @7xl/content:mx-auto @7xl/content:w-full @7xl/content:max-w-7xl">
-            <section className="space-y-6">
-              <div className="flex flex-col gap-3">
-                <h1 className="text-2xl leading-8 font-normal">Home</h1>
-              </div>
+      <Main fluid className="flex flex-col gap-4 max-sm:pt-3! max-sm:type-compact">
+        <PhoneLargeTitle
+          title="Home"
+          subtitle={phoneGreeting}
+          actions={
+            <>
+              <Search aria-label="Search" className={`${phoneTapIconClass} h-11 w-11 gap-0 rounded-[10px] border-transparent bg-transparent ps-0 pe-0 [&>kbd]:hidden [&>span]:sr-only [&_svg]:text-ink-secondary`} />
+            </>
+          }
+        />
+        {shown("metrics") ? (
+          <HomeMetrics
+            period={layout.period}
+            compare={compare}
+            hidden={layout.hidden_metrics}
+            onCompare={setCompare}
+            onHide={hideMetric}
+            onViewQueries={viewQueries}
+          />
+        ) : null}
 
-              <div className="relative max-w-5xl">
-                <Search className="pointer-events-none absolute start-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  className="h-11 rounded-md border-border/80 bg-background ps-11 text-sm shadow-none"
-                  placeholder="Search Nova objects and docs"
-                />
-              </div>
-              <DocsMatches query={searchQuery} />
-            </section>
-
-            <section className="space-y-4">
-              <h2 className="text-lg font-heading">Quick actions</h2>
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                {quickActions.map((action) => (
-                  <Link
-                    key={action.title}
-                    to={action.href}
-                    className="group flex min-h-28 rounded-lg border border-border/75 bg-card p-4 transition-colors hover:border-brand/35 hover:bg-brand/3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <div className="flex min-w-0 flex-col gap-3">
-                      <action.icon className="size-4 text-brand" />
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-medium">
-                            {action.title}
-                          </span>
-                          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-                        </div>
-                        <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">
-                          {action.description}
-                        </p>
-                      </div>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </section>
-
-            <section className="space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-lg font-heading">Recent work</h2>
-                <Button variant="ghost" size="sm" asChild>
-                  <Link to="/workspaces">View all</Link>
-                </Button>
-              </div>
-
-              <Tabs defaultValue="all" className="gap-4">
-                <div className="w-full overflow-x-auto border-b border-border/80">
-                  <TabsList indicatorVariant="underline" className="h-10 rounded-none bg-transparent p-0">
-                    {recentTabs.map((tab) => (
-                      <TabsTrigger
-                        key={tab.value}
-                        value={tab.value}
-                        className="rounded-none border-0 bg-transparent px-0 me-7 text-muted-foreground shadow-none data-[state=active]:bg-transparent data-[state=active]:text-brand data-[state=active]:shadow-none"
-                      >
-                        {tab.label}
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
-                </div>
-
-                {recentTabs.map((tab) => (
-                  <TabsContent key={tab.value} value={tab.value}>
-                    <RecentWorkTable
-                      items={filteredRecentWork.filter(
-                        (item) =>
-                          tab.value === "all" || item.type === tab.value,
-                      )}
-                      hasError={recentWorkHasError}
-                      loading={recentWorkLoading}
-                      onSelect={openRecentWork}
-                    />
-                  </TabsContent>
-                ))}
-              </Tabs>
-            </section>
-
-            <section id="starter-templates" className="space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <h2 className="text-lg font-heading">
-                    Start with a template
-                  </h2>
-                  <p className="text-sm text-muted-foreground">
-                    Explore Nova features with editable SQL and sample data.
-                  </p>
-                </div>
-                <Button variant="ghost" size="sm" asChild>
-                  <a href="#starter-templates">Browse templates</a>
-                </Button>
-              </div>
-
-              <div className="grid gap-3 lg:grid-cols-2 xl:grid-cols-3">
-                {filteredTemplates.map((template) => {
-                  const Icon = starterTemplateIcons[template.id];
-                  return (
-                    <Link
-                      key={template.id}
-                      to="/workspaces"
-                      search={{ template: template.id }}
-                      className="group flex min-h-20 items-center justify-between gap-4 rounded-lg border border-border/75 bg-card px-4 py-3 transition-colors hover:border-brand/35 hover:bg-brand/3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <div className="flex min-w-0 items-start gap-3">
-                        <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground group-hover:text-brand" />
-                        <div className="min-w-0 space-y-2">
-                          <p className="truncate text-sm font-medium">
-                            {template.title}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                            <span>{template.category}</span>
-                            <span aria-hidden="true">-</span>
-                            <span>{template.topic}</span>
-                          </div>
-                        </div>
-                      </div>
-                      <Plus className="size-4 shrink-0 text-muted-foreground group-hover:text-brand" />
-                    </Link>
-                  );
-                })}
-              </div>
-            </section>
+        {rows.map(([left, right], index) => (
+          <div key={`${left ?? ""}:${right ?? ""}:${index}`} className="flex flex-col gap-4 md:flex-row md:items-start md:gap-3 lg:gap-4">
+            {left ? render(left) : <div className="hidden min-w-0 flex-1 md:block" />}
+            {render(right)}
           </div>
-        </div>
+        ))}
+
+        {tablet ? (
+          // T1: Tasks today sits under the left column. The frame's Freshness
+          // card beside it is not built: no expected write cadence per table.
+          <div className="flex items-start gap-3">
+            <TasksTodayCard now={now} />
+            <div aria-hidden="true" className="w-[296px] shrink-0" />
+          </div>
+        ) : null}
       </Main>
     </>
   );
 }
 
-function buildRecentWorkItems({
-  workspace,
-  queryHistory,
-}: {
-  workspace?: WorkspaceTreeResponse;
-  queryHistory?: QueryHistoryResponse;
-}): RecentWorkItem[] {
-  const workspaceItems =
-    workspace?.entries
-      .filter((entry) => entry.entry_type === "file")
-      .map((entry) => {
-        const updatedAt = entry.updated_at ?? entry.created_at;
-        return {
-          id: `workspace:${entry.id}`,
-          title: entry.name,
-          type: workspaceEntryType(entry.name),
-          location: entry.path || "WORKSHEETS",
-          viewed: formatRelativeTime(updatedAt),
-          updated: formatRelativeTime(updatedAt),
-          sortTime: toTime(updatedAt),
-          fileId: entry.id,
-          sql: null,
-        };
-      }) ?? [];
-
-  const queryItems =
-    queryHistory?.items.map((item) => {
-      const title = compactSql(item.sql_text);
-      const location = [item.database_name, item.schema_name]
-        .filter(Boolean)
-        .join(".");
-      return {
-        id: `query:${item.log_id || item.query_id}`,
-        title,
-        type: "query" as const,
-        location: location || "QUERY HISTORY",
-        viewed: formatRelativeTime(item.event_time),
-        updated: formatRelativeTime(item.event_time),
-        sortTime: toTime(item.event_time),
-        fileId: item.file_id,
-        sql: item.sql_text,
-      };
-    }) ?? [];
-
-  return [...workspaceItems, ...queryItems]
-    .sort((a, b) => b.sortTime - a.sortTime || a.title.localeCompare(b.title))
-    .slice(0, RECENT_WORK_LIMIT);
-}
-
-/** Notebooks and uploaded data are not queries; label them as what they are. */
-function workspaceEntryType(name: string): RecentType {
-  if (isNotebookName(name)) return "notebook";
-  return isEditableName(name) ? "query" : "file";
-}
-
-function toTime(value: string | null | undefined) {
-  if (!value) return 0;
-  const time = new Date(value).getTime();
-  return Number.isNaN(time) ? 0 : time;
-}
-
-function formatRelativeTime(value: string | null | undefined) {
-  const time = toTime(value);
-  if (!time) return "-";
-
-  const diffMs = Date.now() - time;
-  if (diffMs < 0) return "Just now";
-
-  const minute = 60 * 1000;
-  const hour = 60 * minute;
-  const day = 24 * hour;
-
-  if (diffMs < minute) return "Just now";
-  if (diffMs < hour) return `${Math.floor(diffMs / minute)}m ago`;
-  if (diffMs < day) return `${Math.floor(diffMs / hour)}h ago`;
-  if (diffMs < 7 * day) return `${Math.floor(diffMs / day)}d ago`;
-
-  return new Date(time).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year:
-      new Date(time).getFullYear() === new Date().getFullYear()
-        ? undefined
-        : "numeric",
-  });
-}
-
-function compactSql(sql: string) {
-  const compact = sql.replace(/\s+/g, " ").trim();
-  if (!compact) return "Untitled query";
-  return compact.length > 72 ? `${compact.slice(0, 72).trim()}...` : compact;
-}
-
-function RecentWorkTable({
-  items,
-  loading,
-  hasError,
-  onSelect,
-}: {
-  items: RecentWorkItem[];
-  loading: boolean;
-  hasError: boolean;
-  onSelect: (item: RecentWorkItem) => void;
-}) {
-  if (loading && items.length === 0) {
-    return (
-      <div className="space-y-3 py-2">
-        {Array.from({ length: 5 }).map((_, index) => (
-          <div
-            key={index}
-            className="h-11 animate-pulse rounded-md bg-muted/70"
-          />
-        ))}
-      </div>
-    );
-  }
-
-  if (items.length === 0) {
-    return (
-      <div className="flex min-h-44 flex-col items-center justify-center rounded-lg border border-dashed border-border/80 text-center">
-        <Sparkles className="mb-3 size-5 text-muted-foreground" />
-        <p className="text-sm font-medium">No matching work found</p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Try another search term or switch tabs.
-        </p>
-      </div>
-    );
-  }
-
+/**
+ * The primary "New query" button opens the Create menu (frame 01a). On Home,
+ * ⌥N starts a SQL file and ⌘J (Ctrl+J) opens Astro, as the menu shows.
+ */
+function NewMenu() {
+  const { toggle, open } = useAssistant();
+  const navigate = useNavigate();
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable=true]")) return;
+      if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.code === "KeyN") {
+        event.preventDefault();
+        void navigate({ to: "/workspaces" });
+      } else if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.code === "KeyJ") {
+        event.preventDefault();
+        if (!open) toggle();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [navigate, open, toggle]);
   return (
-    <div className="space-y-3 overflow-x-auto">
-      {hasError && (
-        <div className="flex items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning-strong">
-          <AlertCircle className="size-3.5 shrink-0" />
-          Some recent work sources could not be loaded.
-        </div>
-      )}
-      <Table>
-        <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            <TableHead className="min-w-[260px]">Title</TableHead>
-            <TableHead className="min-w-[150px]">Type</TableHead>
-            <TableHead className="min-w-[220px]">Location</TableHead>
-            <TableHead className="min-w-[130px]">Viewed</TableHead>
-            <TableHead className="min-w-[130px] text-right">Updated</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {items.map((item) => {
-            const meta = recentTypeMeta[item.type];
-            return (
-              <TableRow
-                key={item.id}
-                role="button"
-                tabIndex={0}
-                className="cursor-pointer focus-visible:bg-muted/60 focus-visible:outline-none"
-                onClick={() => onSelect(item)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    onSelect(item);
-                  }
-                }}
-              >
-                <TableCell>
-                  <div className="flex min-w-0 items-center gap-3">
-                    <meta.icon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate font-medium">{item.title}</span>
-                  </div>
-                </TableCell>
-                <TableCell>
-                  <Badge variant="secondary" className="font-normal">
-                    {meta.label}
-                  </Badge>
-                </TableCell>
-                <TableCell className="font-mono text-xs text-muted-foreground">
-                  {item.location}
-                </TableCell>
-                <TableCell className="text-muted-foreground">
-                  {item.viewed}
-                </TableCell>
-                <TableCell className="text-right text-muted-foreground">
-                  {item.updated}
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
-      <div className="mt-4 flex items-center gap-2 text-xs text-muted-foreground">
-        <ShieldCheck className="size-3.5" />
-        Stage access follows schema privileges and never exposes credentials.
-      </div>
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        {/* T1: 44 px touch buttons on a tablet. */}
+        <Button className="sm:max-lg:h-11 sm:max-lg:rounded-[10px] sm:max-lg:px-4 sm:max-lg:text-[14px] sm:max-lg:[&_svg]:size-[18px]">
+          <Plus />
+          New query
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-[236px]">
+        <DropdownMenuLabel>Create</DropdownMenuLabel>
+        <DropdownMenuItem asChild>
+          <Link to="/workspaces">
+            <FileCode />
+            SQL file
+            <DropdownMenuShortcut>⌥N</DropdownMenuShortcut>
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link to="/workspaces">
+            <NotebookPen />
+            Notebook
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link to="/studio" search={{ tab: "dataviz" }}>
+            <LayoutDashboard />
+            Dashboard
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link to="/tasks">
+            <Workflow />
+            Task
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link to="/stages">
+            <Upload />
+            Upload to a stage
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => (open ? undefined : toggle())}>
+          <MessageSquare />
+          Ask Astro
+          <DropdownMenuShortcut>⌘J</DropdownMenuShortcut>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

@@ -419,10 +419,14 @@ async def test_publication_revalidates_deleted_dependencies(monkeypatch):
         repository.agent_repository, "list_custom_tools", AsyncMock(return_value=[])
     )
     monkeypatch.setattr(repository.agent_repository, "list_skills", AsyncMock(return_value=[]))
+    shared = AsyncMock(return_value=[{"name": "shared-skill"}])
+    monkeypatch.setattr(repository.agent_repository, "list_shared_skills", shared)
     for fields in [{"default_tools": ["custom:deleted"]}, {"default_skills": ["deleted-skill"]}]:
         with pytest.raises(HTTPException) as error:
             await versions.validate_publication_dependencies(fields, "alice")
         assert error.value.status_code == 422
+    # A skill shared with the active role (0086) may be attached.
+    await versions.validate_publication_dependencies({"default_skills": ["shared-skill"]}, "alice")
 
 
 @pytest.mark.asyncio

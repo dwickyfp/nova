@@ -118,6 +118,10 @@ async def test_planned_ml_prediction_reaches_inference_with_the_caller_context(m
         ("GRANT reader TO ROLE parent", "grant_role_to_role"),
         ("GRANT SELECT ON TABLE db.t TO ROLE reader", "grant_access"),
         ("REVOKE INSERT ON db.t FROM ROLE reader", "revoke_access"),
+        ("GRANT USAGE ON FUNCTION sales_db.fiscal_week(DATE, VARCHAR(10)) TO ROLE reader",
+         "grant_function"),
+        ("REVOKE USAGE ON FUNCTION sales_db.fiscal_week(DATE) FROM ROLE reader",
+         "revoke_function"),
         ("SHOW AVAILABLE ROLES", "available_roles"),
         ("SHOW ROLES", "list_roles"),
         ("SHOW CURRENT ACCESS", "current_access"),
@@ -139,6 +143,11 @@ async def test_security_statements_are_always_typed_ranger_actions(sql, operatio
         "GRANT SELECT,INSERT ON db.t TO ROLE reader",
         "CREATE ROLE IF NOT EXISTS reader",
         "GRANT SELECT ON SYSTEM TO ROLE reader",
+        "GRANT USAGE ON FUNCTION fiscal_week(DATE) TO ROLE reader",
+        "GRANT USAGE ON GLOBAL FUNCTION sales_db.fiscal_week(DATE) TO ROLE reader",
+        "GRANT DROP ON FUNCTION sales_db.fiscal_week(DATE) TO ROLE reader",
+        "GRANT USAGE ON FUNCTION sales_db.fiscal_week(DATE) TO ROLE reader WITH GRANT OPTION",
+        "GRANT USAGE ON FUNCTION sales_db.fiscal_week(DATE) TO USER alice",
     ],
 )
 async def test_strict_ranger_rejects_unsupported_governance(sql):

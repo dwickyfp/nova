@@ -1,7 +1,8 @@
 import type { EChartsCoreOption } from 'echarts/core'
 import type { ChartDefinition, DatasetQueryResult } from '../contracts'
-import { cellLabel, cellNumber, columnLabel, formatNumber, hasSplit, humanize, periodEnd } from './chart-query'
+import { cellLabel, cellNumber, columnLabel, formatNumber, hasSplit, hoverMeasures, humanize, periodEnd } from './chart-query'
 import type { VizTokens } from './echart-host'
+import { formatMeasure, measureFormat } from './number-format'
 
 type Result = DatasetQueryResult
 type Style = ChartDefinition['style']
@@ -65,31 +66,56 @@ function stableColors(names: readonly string[], colors: readonly string[]): stri
   return names.map(name => chosen.get(name)!)
 }
 
+/** Axis labels in Caption (11 px) muted text, quiet gridlines and no ticks, as the dashboard design draws them. */
 function axisBase(tokens: VizTokens) {
   return {
-    axisLine: { lineStyle: { color: tokens.axis } },
+    axisLine: { lineStyle: { color: tokens.grid } },
     axisTick: { show: false },
-    axisLabel: { color: tokens.muted, hideOverlap: true },
+    axisLabel: { color: tokens.muted, hideOverlap: true, fontSize: 11, lineHeight: 14 },
     splitLine: { lineStyle: { color: tokens.grid } },
-    nameTextStyle: { color: tokens.muted },
+    nameTextStyle: { color: tokens.muted, fontSize: 11 },
   }
 }
 
-/** Tooltips take the theme's surface and text, so a dark page has a dark tooltip. */
-function tooltipTheme(tokens: VizTokens) {
-  return { backgroundColor: tokens.surface, borderColor: tokens.grid, textStyle: { color: tokens.text } }
+function escapeHtml(text: string) {
+  return text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`)
 }
 
-function common(tokens: VizTokens, style: Style | undefined, legend: boolean) {
+/**
+ * The dashboard tooltip: a dark card (r 8, padding 10 by 12) with the mark's
+ * name in Body/Medium and one row per value, its label muted on the left and
+ * the value on the right. Text is escaped: names come from data.
+ */
+export function tooltipCard(title: string, rows: { label: string; value: string; color?: string }[]): string {
+  const row = (item: { label: string; value: string; color?: string }) => `<div style="display:flex;align-items:center;gap:16px;font-size:11px;line-height:18px">`
+    + `<span style="flex:1;opacity:.64;display:flex;align-items:center;gap:6px">${item.color ? `<span style="width:8px;height:8px;border-radius:2px;background:${item.color}"></span>` : ''}${escapeHtml(item.label)}</span>`
+    + `<span style="font-weight:500;font-variant-numeric:tabular-nums">${escapeHtml(item.value)}</span></div>`
+  return `<div style="min-width:160px"><div style="font-size:12px;line-height:18px;font-weight:500;margin-bottom:4px">${escapeHtml(title)}</div>${rows.map(row).join('')}</div>`
+}
+
+/** Tooltips are a dark card on both themes: the page's text colour as the fill, its surface as the text. */
+function tooltipTheme(tokens: VizTokens) {
+  return { backgroundColor: tokens.text, borderColor: tokens.text, borderWidth: 0, padding: [10, 12],
+    extraCssText: 'border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18)',
+    textStyle: { color: tokens.surface, fontSize: 11 } }
+}
+
+function common(tokens: VizTokens, style: Style | undefined, legend: boolean, place: 'top' | 'bottom' = 'bottom') {
   return {
     animationDuration: 300,
     textStyle: { color: tokens.text, fontFamily: 'inherit' },
     tooltip: { ...tooltipTheme(tokens), trigger: 'item', confine: true, valueFormatter: (value: unknown) =>
       typeof value === 'number' ? formatNumber(value) : String(value ?? '') },
     legend: legend && style?.show_legend !== false
-      ? { type: 'scroll', bottom: 0, textStyle: { color: tokens.muted }, icon: 'roundRect', itemWidth: 10, itemHeight: 10 }
+      ? { type: 'scroll', ...(place === 'top' ? { top: 0, right: 0 } : { bottom: 0 }), textStyle: { color: tokens.muted, fontSize: 11 }, icon: 'roundRect',
+        itemWidth: 8, itemHeight: 8, itemGap: 12, itemStyle: { borderRadius: 2 } }
       : { show: false },
   }
+}
+
+function lastIndex(data: readonly (number | null)[]): number {
+  for (let index = data.length - 1; index >= 0; index--) if (data[index] !== null) return index
+  return -1
 }
 
 /** Build one ECharts option from a governed query result. Values are never invented. */
@@ -125,7 +151,17 @@ export function buildChartOption(chart: ChartDefinition, result: Result, tokens:
       const key = encoding.dimensions.map((_, i) => cellLabel(row[i], columns[i])).join(' · ')
       if (!seen.has(key)) { seen.set(key, categories.length); categories.push(key) }
     }
-    const measureColumns = columns.slice(dimensionCount)
+    const measureColumns = columns.slice(dimensionCount, dimensionCount + encoding.measures.length)
+    // Tooltip-only values, read per category for the hover card.
+    const hover = hoverMeasures(chart)
+    const hoverValues = categories.map(() => hover.map(() => null as number | null))
+    if (hover.length) {
+      for (const row of rows) {
+        const key = encoding.dimensions.map((_, i) => cellLabel(row[i], columns[i])).join(' · ')
+        hover.forEach((_, index) => { hoverValues[seen.get(key)!][index] = cellNumber(row[dimensionCount + encoding.measures.length + index]) })
+      }
+    }
+    const hoverLabels = hover.map((_, index) => columnLabel(columns[dimensionCount + encoding.measures.length + index]))
     type Series = { name: string; data: (number | null)[]; type: string; axis: number; area: boolean }
     const series: Series[] = []
     if (colorIndex >= 0) {
@@ -196,7 +232,17 @@ export function buildChartOption(chart: ChartDefinition, result: Result, tokens:
       // Vertical: above the axis, aligned to it. Horizontal: centred under it.
       ...(horizontal ? { nameLocation: 'middle', nameGap: 28 }
         : { nameTextStyle: { align: index === 0 ? 'left' : 'right' } }),
-      axisLabel: { ...axisBase(tokens).axisLabel, formatter: (value: number) => encoding.stack === 'percent' ? `${value}%` : formatNumber(value, 'compact') } })
+      axisLabel: { ...axisBase(tokens).axisLabel, formatter: (value: number) => encoding.stack === 'percent' ? `${value}%`
+        : formatMeasure(value, axisFormat(index), true) },
+      axisLine: { show: false } })
+    // An axis reads in its measures' format when they share one: 2%, 3% for shares;
+    // amounts stay bare (5B, 10B), the currency is named in the tooltip.
+    const axisFormat = (index: number) => {
+      const formats = colorIndex >= 0 ? [measureFormat(chart, 0)]
+        : series.flatMap((item, position) => item.axis === index ? [measureFormat(chart, position)] : [])
+      const shared = formats.every(format => format?.kind === formats[0]?.kind) ? formats[0] : undefined
+      return shared?.kind === 'percent' ? shared : undefined
+    }
     const hasRight = series.some(item => item.axis === 1)
     const valueAxes = hasRight ? [valueAxis(0), { ...valueAxis(1), splitLine: { show: false } }] : [valueAxis(0)]
     const valueTitled = valueAxes.some(axis => axis.name)
@@ -204,8 +250,21 @@ export function buildChartOption(chart: ChartDefinition, result: Result, tokens:
     return {
       ...common(tokens, style, series.length > 1),
       color: colors,
-      tooltip: { ...tooltipTheme(tokens), trigger: 'axis', confine: true, axisPointer: { type: horizontal ? 'shadow' : 'line' },
-        valueFormatter: (value: unknown) => typeof value === 'number' ? formatNumber(value) : '–' },
+      tooltip: { ...tooltipTheme(tokens), trigger: 'axis', confine: true,
+        axisPointer: { type: horizontal ? 'shadow' : 'line', lineStyle: { color: tokens.axis }, shadowStyle: { color: tokens.grid, opacity: 0.5 } },
+        formatter: (params: { axisValueLabel?: string; name?: string; seriesName?: string; seriesIndex?: number; dataIndex?: number; value?: unknown; color?: string }[]) => {
+          const list = Array.isArray(params) ? params : [params]
+          const at = list[0]?.dataIndex
+          return tooltipCard(list[0]?.axisValueLabel ?? list[0]?.name ?? '', [...list.map(item => {
+            const raw = typeof item.value === 'object' && item.value !== null ? (item.value as { value?: unknown }).value : item.value
+            const format = colorIndex >= 0 ? measureFormat(chart, 0) : measureFormat(chart, item.seriesIndex ?? 0)
+            return { label: item.seriesName ?? '', value: typeof raw === 'number'
+              ? (encoding.stack === 'percent' ? `${raw.toFixed(1)}%` : formatMeasure(raw, format, true)) : '–' }
+          }), ...hover.map((item, index) => {
+            const raw = at === undefined ? null : hoverValues[at]?.[index] ?? null
+            return { label: hoverLabels[index], value: raw === null ? '–' : formatMeasure(raw, item.format, true) }
+          })])
+        } },
       grid: { left: 8, right: 16, top: valueTitled && !horizontal ? 32 : 24,
         bottom: (series.length > 1 ? 36 : 8) + (categoryAxis.name && !horizontal ? 20 : 0) + (valueTitled && horizontal ? 20 : 0), outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
       xAxis: horizontal ? valueAxes : categoryAxis,
@@ -214,19 +273,25 @@ export function buildChartOption(chart: ChartDefinition, result: Result, tokens:
       series: series.map(item => ({
         name: item.name, type: item.type,
         // A legend selection picks whole series; a mark selection picks categories.
+        // The selected mark is drawn dark and the rest light, so the selection reads at a glance.
         data: chosen === null || bySeries ? item.data : item.data.map((value, index) => ({
-          value, itemStyle: { opacity: chosen.has(categories[index]) ? 1 : 0.3 },
+          value, itemStyle: chosen.has(categories[index]) ? { color: tokens.text, opacity: 1 } : { opacity: 0.25 },
         })),
-        ...(bySeries ? { itemStyle: { ...(item.type === 'bar' ? { borderRadius: horizontal ? [0, 3, 3, 0] : [3, 3, 0, 0] } : {}),
-          opacity: chosen!.has(item.name) ? 1 : 0.3 }, lineStyle: { opacity: chosen!.has(item.name) ? 1 : 0.3 } } : {}),
+        // A line marks only its latest point: a ring in the line's colour.
+        ...(item.type === 'line' && lastIndex(item.data) >= 0 ? { markPoint: { symbol: 'circle', symbolSize: 8, silent: true, animation: false,
+          label: { show: false }, itemStyle: { color: tokens.surface, borderWidth: 2, borderColor: colors[series.indexOf(item) % colors.length] },
+          data: [{ coord: [lastIndex(item.data), item.data[lastIndex(item.data)]] }] } } : {}),
         stack: encoding.stack && encoding.stack !== 'none' ? 'total' : undefined,
         [horizontal ? 'xAxisIndex' : 'yAxisIndex']: item.axis,
         smooth: encoding.interpolation === 'smooth', step: encoding.interpolation === 'step' ? 'middle' : undefined,
         connectNulls: encoding.nulls === 'connect',
         areaStyle: item.area ? { opacity: 0.18 } : undefined,
-        showSymbol: categories.length <= 40,
+        symbol: 'none',
         barMaxWidth: 48,
-        itemStyle: item.type === 'bar' ? { borderRadius: horizontal ? [0, 3, 3, 0] : [3, 3, 0, 0] } : undefined,
+        barCategoryGap: '44%',
+        itemStyle: { ...(item.type === 'bar' ? { borderRadius: horizontal ? [0, 3, 3, 0] : [3, 3, 0, 0] } : {}),
+          ...(bySeries ? { opacity: chosen!.has(item.name) ? 1 : 0.3 } : {}) },
+        lineStyle: { ...(item.type === 'line' ? { width: 2 } : {}), ...(bySeries ? { opacity: chosen!.has(item.name) ? 1 : 0.3 } : {}) },
         label: { show: labels, position: horizontal ? 'right' : 'top', color: tokens.muted,
           formatter: (params: { value: number }) => formatNumber(params.value, 'compact') },
         emphasis: { focus: 'series' },

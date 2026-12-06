@@ -3,15 +3,11 @@ import {
   FINDING_TONE,
   OVERALL_LABEL,
   OVERALL_TONE,
-  VERDICT_TONE,
   fetchAlerts,
   fetchReadiness,
   firingAlerts,
   sortAlerts,
-  sortFindings,
-  verdictLabel,
   type Alert,
-  type Finding,
 } from "./api";
 
 const fetchMock = vi.fn();
@@ -60,13 +56,14 @@ describe("monitoring health API", () => {
 });
 
 describe("sortAlerts", () => {
-  it("orders firing first, then unknown, then ok", () => {
+  it("puts firing rules first and keeps the API order for the rest", () => {
     const sorted = sortAlerts([
       alert({ id: "ok", status: "ok" }),
       alert({ id: "unknown", status: "unknown" }),
       alert({ id: "firing", status: "firing" }),
+      alert({ id: "ok2", status: "ok" }),
     ]);
-    expect(sorted.map((a) => a.id)).toEqual(["firing", "unknown", "ok"]);
+    expect(sorted.map((a) => a.id)).toEqual(["firing", "ok", "unknown", "ok2"]);
   });
 
   it("orders critical before warning within firing", () => {
@@ -75,14 +72,6 @@ describe("sortAlerts", () => {
       alert({ id: "crit", status: "firing", severity: "critical" }),
     ]);
     expect(sorted.map((a) => a.id)).toEqual(["crit", "warn"]);
-  });
-
-  it("is stable by category then title", () => {
-    const sorted = sortAlerts([
-      alert({ id: "b", category: "z", title: "b" }),
-      alert({ id: "a", category: "a", title: "a" }),
-    ]);
-    expect(sorted.map((a) => a.id)).toEqual(["a", "b"]);
   });
 
   it("does not mutate the input", () => {
@@ -119,32 +108,9 @@ describe("overall tone and label maps", () => {
       expect(OVERALL_LABEL[state]).toBeTruthy();
     }
   });
-
-  it("matches the backend verdict strings", () => {
-    expect(verdictLabel("PRODUCTION_ACCEPTANCE_PASSED")).toBe(
-      "Production ready",
-    );
-    expect(verdictLabel("PRODUCTION_ACCEPTANCE_BLOCKED")).toBe("Blocked");
-    expect(VERDICT_TONE.PRODUCTION_ACCEPTANCE_BLOCKED).toBe("danger");
-  });
 });
 
-describe("sortFindings", () => {
-  it("orders worst-first: BLOCKED, NEEDS_CHANGE, REVIEW, PASS", () => {
-    const findings: Finding[] = [
-      { category: "c", name: "pass", status: "PASS", detail: "" },
-      { category: "c", name: "review", status: "REVIEW", detail: "" },
-      { category: "c", name: "blocked", status: "BLOCKED", detail: "" },
-      { category: "c", name: "change", status: "NEEDS_CHANGE", detail: "" },
-    ];
-    expect(sortFindings(findings).map((f) => f.status)).toEqual([
-      "BLOCKED",
-      "NEEDS_CHANGE",
-      "REVIEW",
-      "PASS",
-    ]);
-  });
-
+describe("finding tones", () => {
   it("every finding status has a tone", () => {
     expect(FINDING_TONE.BLOCKED).toBe("danger");
     expect(FINDING_TONE.PASS).toBe("success");

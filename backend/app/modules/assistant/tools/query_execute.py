@@ -375,10 +375,17 @@ class QueryExecuteTool:
                 rows_affected=0,
             )
             if privileged:
+                from app.modules.assistant.access_denied import access_denied_detail
+
+                refusal = await access_denied_detail(
+                    user, failed, sql, _context_value(context, "database"),
+                )
                 return ToolOutcome(
                     ok=False,
                     summary="",
                     error="The database denied this query for your user.",
+                    error_class="ACCESS_DENIED" if refusal else None,
+                    metadata={"access_denied": refusal} if refusal else {},
                 )
             return ToolOutcome(ok=False, summary="", error=redacted_error)
 

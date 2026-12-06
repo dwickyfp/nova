@@ -71,6 +71,8 @@ async def _impersonated(username: str) -> AsyncIterator[Any]:
 async def owner_session(username: str, role: str) -> AsyncIterator[Any]:
     """An engine session as ``username`` with exactly ``role`` active."""
     check_principal(username)
+    if not role or role.strip().upper() in {"", "DEFAULT", "NONE", "ALL"} or "," in role:
+        raise DelegationError("Delegated work requires one named role")
     async with _impersonated(username) as connection:
         try:
             active, _assignments = await role_activation_service.activate(
@@ -79,5 +81,5 @@ async def owner_session(username: str, role: str) -> AsyncIterator[Any]:
         except RoleActivationError as exc:
             raise DelegationError(str(exc)) from None
         if active != role:
-            raise DelegationError("The owner's default role could not be activated")
+            raise DelegationError("The selected role could not be activated")
         yield connection

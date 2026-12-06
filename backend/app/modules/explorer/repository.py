@@ -105,6 +105,29 @@ class CallerMetadata:
             if not str(row[0]).startswith("__nova_stream_")
         }
 
+    async def snapshots(
+        self, catalog: str, database: str, table: str, limit: int = 200
+    ) -> list[tuple] | None:
+        """The table's Iceberg snapshot log, newest first, as the caller reads it.
+
+        ``None`` when the engine has no snapshot table for this relation (a
+        native table, or an engine without Iceberg metadata tables) or refuses
+        it; the caller then sees "no load history" rather than an error.
+        """
+        catalog = check_identifier(catalog, field="catalog")
+        database = check_identifier(database, field="database")
+        table = check_identifier(table, field="table")
+        try:
+            await self._cursor.execute(
+                f"SELECT committed_at, operation, summary FROM "
+                f"`{catalog}`.`{database}`.`{table}$snapshots` "
+                f"ORDER BY committed_at DESC LIMIT {int(limit)}"
+            )
+            return list(await self._cursor.fetchall())
+        except Exception as exc:  # noqa: BLE001 - no snapshot table: no history
+            log.info("Caller snapshot log unavailable: %s", exc)
+            return None
+
     async def function_names(self, database: str) -> set[str]:
         database = check_identifier(database, field="database")
         rows = await self._rows(f"SHOW FULL FUNCTIONS FROM `{database}`")
@@ -217,7 +240,7 @@ class ExplorerRepository:
 
         # Also get row counts and sizes from information_schema.tables
         stats_sql = (
-            "SELECT TABLE_NAME, ENGINE, TABLE_ROWS, DATA_LENGTH, CREATE_TIME "
+            "SELECT TABLE_NAME, ENGINE, TABLE_ROWS, DATA_LENGTH, CREATE_TIME, UPDATE_TIME "
             "FROM information_schema.tables "
             "WHERE TABLE_SCHEMA = %s AND TABLE_TYPE = 'BASE TABLE'"
         )
@@ -229,6 +252,7 @@ class ExplorerRepository:
                 "row_count": row[2],
                 "data_size": row[3],
                 "create_time": row[4],
+                "update_time": row[5] if len(row) > 5 else None,
             }
 
         tables = []
@@ -248,6 +272,7 @@ class ExplorerRepository:
                 "row_count": stat.get("row_count"),
                 "data_size": stat.get("data_size"),
                 "create_time": stat.get("create_time"),
+                "update_time": stat.get("update_time"),
                 "primary_key": row[2],
                 "partition_key": None,  # not in tables_config
                 "distribute_key": row[3],
@@ -311,6 +336,7 @@ class ExplorerRepository:
                     "definer": None,
                     "created": None,
                     "return_type": row[1],
+                    "properties": row[4] if len(row) > 4 else None,
                 }
                 for row in result["rows"]
             ]
@@ -334,7 +360,10 @@ class ExplorerRepository:
         from app.modules.task_orchestration.repository import TaskOrchestrationRepository
 
         tasks = await TaskOrchestrationRepository(current_actor()).list_tasks()
-        columns = ("name", "schedule_kind", "schedule_expr", "timezone", "overlap_policy")
+        columns = (
+            "name", "schedule_kind", "schedule_expr", "timezone", "overlap_policy",
+            "lifecycle_state",
+        )
         return [
             {column: task.get(column) for column in columns}
             for task in tasks if task["database_name"] == database
@@ -453,9 +482,10 @@ class ExplorerRepository:
         # Stats
         row_count = None
         data_size = None
+        update_time = None
         try:
             stats_sql = (
-                "SELECT TABLE_ROWS, DATA_LENGTH "
+                "SELECT TABLE_ROWS, DATA_LENGTH, UPDATE_TIME "
                 "FROM information_schema.tables "
                 "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s"
             )
@@ -463,6 +493,8 @@ class ExplorerRepository:
             if stats_result["rows"]:
                 row_count = stats_result["rows"][0][0]
                 data_size = stats_result["rows"][0][1]
+                if len(stats_result["rows"][0]) > 2:
+                    update_time = stats_result["rows"][0][2]
         except Exception:
             pass
 
@@ -474,7 +506,52 @@ class ExplorerRepository:
             "partitions": partitions,
             "row_count": row_count,
             "data_size": data_size,
+            "update_time": update_time,
             "create_ddl": create_ddl,
+        }
+
+    async def routine_load_status(self, database: str, name: str) -> dict:
+        """The engine's view of one routine load: state, counters and partition lag.
+
+        Only called for a job whose target table the caller's session listed.
+        An unreachable engine answers with no figures rather than an error.
+        """
+        from app.modules.routine_load.service import quote_name
+
+        database = check_identifier(database, field="database")
+        try:
+            result = await _admin().execute(
+                f"SHOW ALL ROUTINE LOAD FOR {quote_name(database, name)}"
+            )
+        except Exception:  # noqa: BLE001
+            log.info("Routine load %s.%s: engine status unavailable", database, name)
+            return {}
+        columns = result.get("columns") or []
+        jobs = [dict(zip(columns, row, strict=False)) for row in result.get("rows") or []]
+        if not jobs:
+            return {}
+        job = max(jobs, key=lambda item: int(str(item.get("Id") or 0)))
+        statistic = _json(job.get("Statistic"))
+        progress = _json(job.get("Progress"))
+        latest = _json(job.get("LatestSourcePosition"))
+        lag = _json(job.get("Lag"))
+        partitions = []
+        for partition in sorted(set(progress) | set(latest) | set(lag), key=_partition_key):
+            value = _int(lag.get(partition))
+            head, done = _int(latest.get(partition)), _int(progress.get(partition))
+            if value is None and head is not None and done is not None:
+                value = max(0, head - done)
+            partitions.append({"partition": str(partition), "lag": value})
+        urls = str(job.get("ErrorLogUrls") or "").split(",")
+        return {
+            "engine_state": job.get("State"),
+            "loaded_rows": _int(statistic.get("loadedRows")),
+            "error_rows": _int(statistic.get("errorRows")),
+            "received_bytes": _int(statistic.get("receivedBytes")),
+            "rows_per_second": _int(statistic.get("loadRowsRate")),
+            "partitions": partitions,
+            "error_urls": [url.strip() for url in urls if url.strip()],
+            "reason_of_state_changed": job.get("ReasonOfStateChanged") or None,
         }
 
     async def get_view_detail(self, database: str, view: str) -> dict | None:
@@ -585,3 +662,27 @@ class ExplorerRepository:
 
 
 explorer_repo = ExplorerRepository()
+
+
+def _json(value: Any) -> dict:
+    if isinstance(value, dict):
+        return value
+    if not value:
+        return {}
+    try:
+        parsed = json.loads(str(value))
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _int(value: Any) -> int | None:
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _partition_key(value: Any) -> tuple[int, str]:
+    number = _int(value)
+    return (number if number is not None else 1 << 30, str(value))

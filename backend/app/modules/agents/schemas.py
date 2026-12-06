@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 from app.modules.agents.harness import HarnessPolicy
 from app.modules.agents.resources import ResourceBindings
@@ -45,6 +45,81 @@ def _as_utc(value: datetime) -> datetime:
 UtcDatetime = Annotated[datetime, AfterValidator(_as_utc)]
 
 
+class AgentUsageDay(BaseModel):
+    date: str
+    answered: int = 0
+    unanswered: int = 0
+
+
+class AgentUsageRole(BaseModel):
+    role: str
+    questions: int = 0
+
+
+class AgentAskedQuestion(BaseModel):
+    question: str
+    times: int = 0
+    rated: int = 0
+    helpful: int = 0
+    last_asked: str | None = None
+
+
+class AgentUsageDetail(BaseModel):
+    """One agent's usage over a window, for its owner or a security admin."""
+
+    days: int
+    questions: int = 0
+    questions_prior: int = 0
+    people: int = 0
+    rated: int = 0
+    helpful: int = 0
+    avg_seconds: float | None = None
+    tokens: int = 0
+    #: What the tokens cost at the prices an admin set; None when no price is set.
+    cost: float | None = None
+    per_day: list[AgentUsageDay] = Field(default_factory=list)
+    by_role: list[AgentUsageRole] = Field(default_factory=list)
+    most_asked: list[AgentAskedQuestion] = Field(default_factory=list)
+
+
+class AgentViewAccess(BaseModel):
+    id: str
+    name: str
+    description: str = ""
+    metrics: int = 0
+    readable_metrics: int = 0
+    available: bool = True
+
+
+class AgentTableAccess(BaseModel):
+    table: str
+    columns: list[str] = Field(default_factory=list)
+    #: Bound columns the viewer's active role sees masked.
+    masked: list[str] = Field(default_factory=list)
+
+
+class AgentDataAccess(BaseModel):
+    """An agent's bound data as the viewer's active role reads it (frame 11a)."""
+
+    role: str
+    views: list[AgentViewAccess] = Field(default_factory=list)
+    tables: list[AgentTableAccess] = Field(default_factory=list)
+
+
+class AgentUsage(BaseModel):
+    """How an agent is used: counts only, never a question or a person."""
+
+    questions: int = 0
+    questions_prior: int = 0
+    rated: int = 0
+    helpful: int = 0
+    rated_prior: int = 0
+    helpful_prior: int = 0
+    #: Median completed answer time in seconds, last 7 days and the 7 before.
+    p50_seconds: float | None = None
+    p50_seconds_prior: float | None = None
+
+
 class AgentView(BaseModel):
     agent_id: str
     owner_name: str
@@ -60,6 +135,15 @@ class AgentView(BaseModel):
     instructions_orchestration: str = ""
     response_style: str | None = None
     sample_questions: list[str] = Field(default_factory=list)
+    #: Questions the caller has asked this agent (their own runs; run rows are
+    #: personal). Home pin captions read "Agent · 312 questions" (frame 01e).
+    question_count: int | None = None
+    #: A paused agent stays configured but takes no new questions.
+    paused: bool = False
+    #: Draft: no data source chosen yet, so it cannot answer (frame 10).
+    lifecycle: Literal["active", "paused", "draft"] = "active"
+    #: Counts for the Agents page, for agents the caller may open (frame 10).
+    usage: AgentUsage | None = None
     budget_seconds: int | None = None
     budget_tokens: int | None = None
     tool_not_accessible: str = "accept"
@@ -99,6 +183,8 @@ class AgentListResponse(BaseModel):
     count: int
     #: The caller's own agents Studio leaves out until the active role's access is verified.
     needs_access: list[AgentAccessGap] = Field(default_factory=list)
+    #: The listed agents' figures together (frame 10 metric cards).
+    usage_total: AgentUsage | None = None
 
 
 class AgentCreateRequest(BaseModel):
@@ -135,6 +221,7 @@ class AgentUpdateRequest(BaseModel):
     """Every field optional — a PATCH semantics update."""
 
     resource_bindings: ResourceBindings | None = None
+    paused: bool | None = None
 
     name: str | None = Field(default=None, min_length=1, max_length=128)
     description: str | None = None
@@ -325,6 +412,12 @@ class RuleProposalPreviewResponse(BaseModel):
     model_fingerprint: str
 
 
+class SkillFileView(BaseModel):
+    name: str
+    media_type: str
+    size_bytes: int
+
+
 class SkillView(BaseModel):
     skill_id: str
     owner_name: str
@@ -337,6 +430,19 @@ class SkillView(BaseModel):
     #: Whether Studio agents may select it; platform skills for the Console
     #: assistant only (SQL authoring, administration) are False.
     for_agents: bool = True
+    #: Reference files kept beside SKILL.md: name, type and size, never content.
+    files: list[SkillFileView] = Field(default_factory=list)
+    #: Frame 12: agents you can open that load it, your uses in the last 30
+    #: days, and how many numbered steps (or bulleted rules) its body has.
+    used_by: int | None = None
+    uses_30d: int | None = None
+    body_kind: Literal["steps", "rules"] | None = None
+    body_count: int | None = None
+    #: Roles the skill is shared with (0086). The owner sees them all; someone
+    #: it is shared with sees the role it reaches them through.
+    shared_roles: list[str] = Field(default_factory=list)
+    #: How many times it was saved; an import over it adds the next version.
+    version: int | None = None
     created_at: UtcDatetime
     updated_at: UtcDatetime
 
@@ -347,15 +453,97 @@ class SkillListResponse(BaseModel):
 
 
 class SkillCreateRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=128, pattern=r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
+    name: str = Field(min_length=1, max_length=128, pattern=r"^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*$")
     description: str = Field(default="", max_length=1024)
-    body: str = Field(min_length=1, max_length=25 * 1024 * 1024)
+    body: str = Field(min_length=1, max_length=5 * 1024 * 1024)
     scope: Literal["user", "global"] = "user"
+    #: Roles to share the new skill with; roles you hold (0086).
+    shared_roles: list[str] = Field(default_factory=list, max_length=32)
+
+
+class SkillSharingRequest(BaseModel):
+    roles: list[str] = Field(default_factory=list, max_length=32)
+    #: A security admin names the owner of someone else's skill.
+    owner_name: str | None = Field(default=None, max_length=128)
+
+
+class SkillSharingResponse(BaseModel):
+    skill_id: str
+    roles: list[str]
 
 
 # ── MCP servers and tools (Tools Registry) ─────────────────────
 
 McpTransport = Literal["http", "sse", "stdio"]
+McpAuthMode = Literal["none", "token", "oauth"]
+
+
+class McpOAuthView(BaseModel):
+    issuer: str | None = None
+    client_id: str | None = None
+    #: ``dynamic`` (RFC 7591) or ``manual``.
+    registration: str | None = None
+    scopes: list[str] = Field(default_factory=list)
+    #: A client secret is stored (write-only).
+    confidential: bool = False
+
+
+class McpSignInRequest(BaseModel):
+    """How an MCP server is signed in to (administrators)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: McpAuthMode
+    #: For ``token``: replaces the shared auth headers (write-only).
+    auth_headers: dict[str, str] | None = None
+    #: For ``oauth``: this page's callback address on the administrator's origin.
+    redirect_uri: str | None = Field(default=None, max_length=1024)
+    client_id: str | None = Field(default=None, max_length=256)
+    #: Write-only; stored encrypted.
+    client_secret: str | None = Field(default=None, max_length=4096)
+    scopes: list[str] = Field(default_factory=list, max_length=32)
+    #: Only when the server publishes no OAuth metadata.
+    authorization_endpoint: str | None = Field(default=None, max_length=1024)
+    token_endpoint: str | None = Field(default=None, max_length=1024)
+
+
+class McpOAuthProbeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    endpoint: str = Field(min_length=1, max_length=1024)
+
+
+class McpOAuthProbeResponse(BaseModel):
+    ok: bool
+    issuer: str | None = None
+    #: LakeSpace can register itself, so no client ID is needed.
+    dynamic_registration: bool = False
+    scopes_supported: list[str] = Field(default_factory=list)
+    error: str | None = None
+
+
+class McpOAuthStartResponse(BaseModel):
+    authorization_url: str
+
+
+class McpOAuthCallbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    state: str = Field(min_length=32, max_length=128)
+    code: str = Field(min_length=1, max_length=2048)
+    iss: str | None = Field(default=None, max_length=1024)
+
+
+class McpOAuthCallbackResponse(BaseModel):
+    server_id: str
+    name: str
+
+
+class McpOAuthConnection(BaseModel):
+    server_id: str
+    expires_at: UtcDatetime | None = None
+    #: The sign-in renews itself (a refresh token is stored).
+    renews: bool = False
 
 
 class McpServerView(BaseModel):
@@ -371,6 +559,12 @@ class McpServerView(BaseModel):
     last_status: str | None = None
     #: Names of the auth headers that are set. Values are write-only.
     auth_header_names: list[str] = Field(default_factory=list)
+    #: How the server is signed in to: nothing, one shared token, or each person's OAuth.
+    auth_mode: McpAuthMode = "token"
+    #: The OAuth setup an administrator sees (never a secret).
+    oauth: McpOAuthView | None = None
+    #: Whether the person reading has signed in (OAuth servers only).
+    signed_in: bool | None = None
     created_at: UtcDatetime
     updated_at: UtcDatetime
 

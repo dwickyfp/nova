@@ -125,6 +125,20 @@ def hinted_read_only(annotations: dict[str, Any] | None) -> bool:
     return hints.get("readOnlyHint") is True and hints.get("destructiveHint") is not True
 
 
+async def _person_auth(server: dict[str, Any]) -> dict[str, str] | None:
+    """For a server set to OAuth, the Authorization header of the person the
+    run acts as (their own sign-in, refreshed when due); otherwise None."""
+    if server.get("auth_mode") != "oauth":
+        return None
+    from app.modules.agents import mcp_oauth
+    from app.modules.agents.repository import agent_repository
+
+    try:
+        return await mcp_oauth.authorization(server, agent_repository)
+    except mcp_oauth.OAuthError as exc:
+        raise mcp_client.McpError(str(exc)) from None
+
+
 class McpToolRunner:
     # A Studio agent runs every MCP tool without asking; the loop audits each
     # call. The classification matters when nobody is present: a scheduled
@@ -204,7 +218,9 @@ class McpToolRunner:
         if not username:
             return ToolOutcome(ok=False, summary="", error="No authorized user is available.")
         try:
-            result = await mcp_client.call_tool(self.server, str(self.tool["name"]), args)
+            person_auth = await _person_auth(self.server)
+            result = await mcp_client.call_tool(
+                self.server, str(self.tool["name"]), args, person_auth=person_auth)
             content = result.get("content") or []
             if not isinstance(content, list):
                 raise mcp_client.McpError("The external tool returned invalid content.")

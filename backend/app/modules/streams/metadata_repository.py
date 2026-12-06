@@ -24,11 +24,13 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 
 import psycopg
 from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
+from psycopg.types.numeric import Int8
 
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.access_control.security_context import SecurityContext
@@ -359,6 +361,31 @@ class StreamMetadataRepository:
         )
         assert row is not None
         return row
+
+    async def hourly_changes(self, source_id: str, since: datetime) -> list[dict[str, Any]]:
+        """Captured row changes per hour since ``since`` (hours with none are absent)."""
+        await self._bound()
+        return await self._all(
+            "SELECT date_trunc('hour',recorded_at) AS hour,coalesce(sum(row_count),0) AS changes "
+            "FROM nova_meta.audit_stream_source_commits WHERE source_id=%s AND recorded_at>=%s "
+            "GROUP BY 1 ORDER BY 1",
+            (source_id, since),
+        )
+
+    async def changes_in_ranges(self, source_id: str, ranges: list[tuple[int, int]]) -> int:
+        """Row changes in the commits of every ``(after, through]`` range, each counted once."""
+        await self._bound()
+        if not ranges:
+            return 0
+        row = await self._one(
+            "SELECT coalesce(sum(row_count),0) AS changes "
+            "FROM nova_meta.audit_stream_source_commits c WHERE c.source_id=%s AND EXISTS ("
+            "SELECT 1 FROM unnest(%s,%s) AS r(after_seq,through_seq) "
+            "WHERE c.commit_seq>r.after_seq AND c.commit_seq<=r.through_seq)",
+            # Typed in Python as bigint arrays, so no server-side cast of bound values.
+            (source_id, [Int8(a) for a, _ in ranges], [Int8(b) for _, b in ranges]),
+        )
+        return int((row or {}).get("changes") or 0)
 
     # ── Consumption operations and receipts ──────────────────────────────
 

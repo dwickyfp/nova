@@ -322,6 +322,23 @@ menggunakan sesi wajib memakai `SECRET_KEY`, `FERNET_KEY`, dan Redis deployment
 yang sama. Consent/cancel Agent masih lokal pada proses web; pemisahan Agent
 interaktif dan recovery lintas replika belum selesai.
 
+### Backfill sekali jalan setelah migrasi 0092
+
+Migrasi 0092 mengindeks referensi metrik dari agent dan dashboard yang
+definisinya ada di PG. Isi file SQL di Workspaces tersimpan di object storage
+yang tidak dibaca migrasi, jadi file yang disimpan sebelum 0092 diindeks satu
+kali oleh operator. File yang disimpan sesudahnya diindeks saat disimpan.
+Jalankan di luar proses aplikasi, dengan login migrator dan metadata dalam
+keadaan freeze untuk maintenance:
+
+```bash
+cd backend
+LAKESPACE_METADATA_MIGRATOR_DSN=... python -m app.modules.intelligence.metric_reference_backfill
+```
+
+Setiap file diindeks ulang dari awal, jadi menjalankannya lagi aman. File yang
+object-nya tidak terbaca dilaporkan menurut ID entry dan dibiarkan tanpa indeks.
+
 `GET /ready` menjawab 200 hanya setelah startup selesai dan dependency serta
 authority metadata yang diperiksa role tersebut siap; `GET /health` hanya menyatakan proses hidup. Gunakan `/ready` untuk
 healthcheck dan load balancer.

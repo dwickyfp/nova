@@ -1,6 +1,14 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { PackageCheck } from 'lucide-react'
+import {
+  CircleCheck,
+  CirclePlus,
+  CircleX,
+  PackageCheck,
+  PenLine,
+  TriangleAlert,
+  type LucideIcon,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -17,8 +25,9 @@ import { Label } from '@/components/ui/label'
 import { LoadingLines } from '@/components/ui/loading-overlay'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
 import { ontologyApi, type ReleaseSummary } from './api'
-import { RELEASE_TONE, formatDate, useIsAdmin, useOntologyKey } from './model'
+import { formatDate, useIsAdmin, useOntologyKey } from './model'
 
 const STATUS_LABEL: Record<ReleaseSummary['status'], string> = {
   PREPARED: 'Ready to publish',
@@ -95,28 +104,33 @@ export function ReleasesTab() {
   })
 
   const currentId = current.data?.release?.id ?? null
+  const drafts = (releases.data ?? []).filter((release) => release.status !== 'PUBLISHED')
+  const published = (releases.data ?? []).filter((release) => release.status === 'PUBLISHED')
+  // One primary button per view: the newest draft that can still be published.
+  const primaryDraft = drafts.find(
+    (release) => release.status === 'PREPARED' && release.base_release_id === currentId
+  )
 
   return (
-    <div className='flex flex-col gap-4'>
-      <section className='rounded-lg border bg-card p-4'>
-        <h3 className='text-sm font-medium'>In use by Studio</h3>
+    <div className='flex max-w-[760px] flex-col gap-3.5'>
+      <section aria-label='Live release' className='flex flex-col gap-0.5'>
         {current.isLoading ? (
-          <LoadingLines rows={2} className='mt-2' />
+          <LoadingLines rows={2} />
         ) : current.data?.release ? (
-          <div className='mt-1 text-sm'>
-            <p>
-              <span className='font-medium'>{current.data.release.id}</span>, published{' '}
-              {formatDate(current.data.release.published_at)}
+          <>
+            <p className='type-body text-foreground'>
+              Studio uses <span className='type-body-medium'>{current.data.release.id}</span>,
+              published {formatDate(current.data.release.published_at)}
             </p>
-            <p className='text-muted-foreground'>{counts(current.data.release)}</p>
+            <p className='type-caption text-muted-foreground'>{counts(current.data.release)}</p>
             {current.data.reason && current.data.previous_release_id ? (
-              <p className='mt-1 text-xs text-muted-foreground'>
+              <p className='type-caption text-muted-foreground'>
                 Replaced {current.data.previous_release_id}: {current.data.reason}
               </p>
             ) : null}
-          </div>
+          </>
         ) : (
-          <p className='mt-1 text-sm text-muted-foreground'>
+          <p className='type-body text-muted-foreground'>
             No release is published, so Studio answers metric questions without business
             definitions.
           </p>
@@ -134,15 +148,15 @@ export function ReleasesTab() {
               onChange={(event) => setNote(event.target.value)}
             />
           </div>
-          <Button disabled={prepare.isPending} onClick={() => prepare.mutate()}>
+          <Button variant='outline' disabled={prepare.isPending} onClick={() => prepare.mutate()}>
             {prepare.isPending ? 'Preparing' : 'Prepare a release'}
           </Button>
-          <Button variant='outline' disabled={exportOsi.isPending} onClick={() => exportOsi.mutate()}>
+          <Button variant='ghost' disabled={exportOsi.isPending} onClick={() => exportOsi.mutate()}>
             {exportOsi.isPending ? 'Exporting' : 'Export as OSI'}
           </Button>
         </div>
       ) : (
-        <p className='text-sm text-muted-foreground'>
+        <p className='type-caption text-muted-foreground'>
           ACCOUNTADMIN prepares and publishes releases after the stewards approve the changes.
         </p>
       )}
@@ -164,77 +178,137 @@ export function ReleasesTab() {
           description='A release freezes the approved definitions so every answer can be traced to them.'
         />
       ) : (
-        <ul className='grid gap-3'>
-          {releases.data.map((release) => {
+        <>
+          {drafts.map((release) => {
             const stale = release.status === 'PREPARED' && release.base_release_id !== currentId
+            const isPrimary = release === primaryDraft
             return (
-              <li key={release.id} className='rounded-lg border bg-card p-4'>
-                <div className='flex flex-wrap items-start justify-between gap-2'>
-                  <div className='min-w-0'>
-                    <p className='font-medium'>
-                      {release.id}
-                      {release.id === currentId ? (
-                        <span className='ml-2 text-xs font-normal text-muted-foreground'>in use</span>
-                      ) : null}
-                    </p>
-                    <p className='text-xs text-muted-foreground'>
-                      Prepared by {release.actor.principal}, {formatDate(release.created_at)}
-                    </p>
-                  </div>
-                  <StatusBadge tone={RELEASE_TONE[release.status]}>
-                    {STATUS_LABEL[release.status]}
+              <article
+                key={release.id}
+                aria-label={`${release.id} draft`}
+                className={cn(
+                  'flex flex-col gap-2 rounded-xl px-4 py-3.5',
+                  isPrimary ? 'border-[1.5px] border-lake' : 'border border-border'
+                )}
+              >
+                <div className='flex items-center gap-2'>
+                  <p className='min-w-0 flex-1 truncate type-body-medium text-foreground'>
+                    {release.id} · draft
+                  </p>
+                  <StatusBadge tone={release.status === 'BLOCKED' ? 'danger' : 'info'}>
+                    {release.status === 'BLOCKED' ? STATUS_LABEL.BLOCKED : 'Not published'}
                   </StatusBadge>
                 </div>
-                {release.note ? <p className='mt-2 text-sm'>{release.note}</p> : null}
-                <p className='mt-2 text-sm text-muted-foreground'>{counts(release)}</p>
-                {release.issues?.length ? (
-                  <ul className='mt-2 grid gap-1 text-sm text-destructive'>
-                    {release.issues.map((issue) => (
-                      <li key={issue}>{issue}</li>
-                    ))}
-                  </ul>
+                {release.note ? (
+                  <ReleaseLine icon={PenLine}>{release.note}</ReleaseLine>
                 ) : null}
-                {release.warnings?.length ? (
-                  <ul className='mt-2 grid gap-1 text-sm text-warning-strong'>
-                    {release.warnings.map((warning) => (
-                      <li key={warning}>{warning}</li>
-                    ))}
-                  </ul>
+                <ReleaseLine icon={CirclePlus} tone='success'>
+                  {counts(release)}
+                </ReleaseLine>
+                {release.issues?.map((issue) => (
+                  <ReleaseLine key={issue} icon={CircleX} tone='danger'>
+                    {issue}
+                  </ReleaseLine>
+                ))}
+                {release.warnings?.map((warning) => (
+                  <ReleaseLine key={warning} icon={TriangleAlert} tone='warning'>
+                    {warning}
+                  </ReleaseLine>
+                ))}
+                {release.status === 'PREPARED' && !release.issues?.length ? (
+                  <p className='flex items-center gap-2 type-caption text-ink-secondary'>
+                    <CircleCheck aria-hidden='true' className='size-3.5 shrink-0 text-status-success' />
+                    Checks passed · prepared by {release.actor.principal},{' '}
+                    {formatDate(release.created_at)}
+                  </p>
                 ) : null}
-                {isAdmin ? (
-                  <div className='mt-3 flex flex-wrap items-center gap-2'>
-                    {release.status === 'PREPARED' ? (
-                      <>
-                        <Button
-                          size='sm'
-                          disabled={stale || publish.isPending}
-                          onClick={() => publish.mutate(release.id)}
-                        >
-                          Publish
-                        </Button>
-                        {stale ? (
-                          <span className='text-xs text-muted-foreground'>
-                            Another release was published after this one was prepared. Prepare
-                            again.
-                          </span>
-                        ) : null}
-                      </>
-                    ) : null}
-                    {release.status === 'PUBLISHED' && release.id !== currentId ? (
-                      <Button size='sm' variant='outline' onClick={() => setRollbackTo(release)}>
-                        Use this release again
-                      </Button>
+                {isAdmin && release.status === 'PREPARED' ? (
+                  <div className='flex flex-wrap items-center gap-2 pt-1'>
+                    <Button
+                      size='sm'
+                      variant={isPrimary ? 'default' : 'outline'}
+                      disabled={stale || publish.isPending}
+                      onClick={() => publish.mutate(release.id)}
+                    >
+                      Publish
+                    </Button>
+                    {stale ? (
+                      <span className='type-caption text-muted-foreground'>
+                        Another release was published after this one was prepared. Prepare again.
+                      </span>
                     ) : null}
                   </div>
                 ) : null}
-              </li>
+              </article>
             )
           })}
-        </ul>
+
+          {published.length > 0 ? (
+            <section aria-labelledby='published-releases' className='flex flex-col gap-2'>
+              <h3 id='published-releases' className='type-title-section text-foreground'>
+                Published
+              </h3>
+              <ul className='overflow-hidden rounded-xl border border-border'>
+                {published.map((release) => (
+                  <li
+                    key={release.id}
+                    className='flex min-h-[52px] items-center gap-3 border-b border-divider px-3.5 py-2 last:border-0'
+                  >
+                    <span className='w-8 shrink-0 type-body text-ink-secondary tabular-nums'>
+                      v{release.sequence}
+                    </span>
+                    <div className='flex min-w-0 flex-1 flex-col'>
+                      <span className='truncate type-body text-foreground'>
+                        {release.note || release.id}
+                      </span>
+                      <span className='truncate type-caption text-muted-foreground'>
+                        {release.id} · {counts(release)} · {release.actor.principal},{' '}
+                        {formatDate(release.published_at)}
+                      </span>
+                    </div>
+                    {release.id === currentId ? (
+                      <StatusBadge tone='success'>Live</StatusBadge>
+                    ) : isAdmin ? (
+                      <Button size='sm' variant='ghost' onClick={() => setRollbackTo(release)}>
+                        Roll back
+                      </Button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </>
       )}
 
       <RollbackDialog release={rollbackTo} onClose={() => setRollbackTo(null)} onDone={refresh} />
     </div>
+  )
+}
+
+function ReleaseLine({
+  icon: Icon,
+  tone,
+  children,
+}: {
+  icon: LucideIcon
+  tone?: 'success' | 'danger' | 'warning'
+  children: React.ReactNode
+}) {
+  return (
+    <p className='flex items-start gap-2 type-body text-foreground'>
+      <Icon
+        aria-hidden='true'
+        className={cn(
+          'mt-px size-3.5 shrink-0',
+          tone === 'success' && 'text-status-success',
+          tone === 'danger' && 'text-status-danger',
+          tone === 'warning' && 'text-status-warning',
+          !tone && 'text-ink-secondary'
+        )}
+      />
+      <span className='min-w-0'>{children}</span>
+    </p>
   )
 }
 

@@ -167,6 +167,16 @@ class LakeSpaceUserRepository:
 
     # ── reading ──────────────────────────────────────────────────────
 
+    async def user_inventory(self) -> list[dict[str, Any]]:
+        await self._bound()
+        cursor = await self.connection.execute(
+            "SELECT u.user_name,u.has_password,u.locked,u.default_role,u.revision,"
+            "array(SELECT r.role_name FROM nova_meta.nova_user_roles r "
+            "WHERE r.user_name=u.user_name ORDER BY r.role_name) AS roles "
+            "FROM nova_meta.nova_users u ORDER BY u.user_name"
+        )
+        return await cursor.fetchall()
+
     async def known_roles(self) -> set[str]:
         """The roles the policy store has (0068), by their stored names; a
         user is granted only these (0069). Administrators only."""

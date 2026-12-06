@@ -10,14 +10,14 @@ A **routine load** is a job that keeps reading new messages from one topic and
 adds them to a table, every few seconds, until you stop it. Messages can be
 CSV lines, JSON objects or Avro records.
 
-Nova runs routine loads in the query engine with three additions:
+LakeSpace runs routine loads in the query engine with three additions:
 
-- The Kafka cluster is a Nova **connection**. You name the connection in SQL;
+- The Kafka cluster is a LakeSpace **connection**. You name the connection in SQL;
   broker addresses and passwords never appear in SQL, history or audit.
 - The job belongs to the **role** you created it with. Only that role and
   administrators can pause, resume, change or stop it.
-- About once a minute Nova checks that the owner role may still write to the
-  table and use the connection. If not, Nova pauses the job.
+- About once a minute LakeSpace checks that the owner role may still write to the
+  table and use the connection. If not, LakeSpace pauses the job.
 
 ## Before you start
 
@@ -25,14 +25,14 @@ Nova runs routine loads in the query engine with three additions:
   that may load from it.
 - Your active role needs `INSERT` on the target table (see
   [Data access](/docs/access-control/data-access)).
-- The table must exist in a Nova database. Routine loads cannot write to an
+- The table must exist in a LakeSpace database. Routine loads cannot write to an
   external catalog.
 
 ## Add a Kafka connection
 
 1. Open **Database Explorer**, click the **...** button (**Explorer actions**)
    and choose **Manage connections**.
-2. Click **Add connection** and choose **Kafka**.
+2. Click **New connection**, choose **Kafka**, and click **Continue**.
 3. Fill in:
    - **Name**, for example `events_kafka`;
    - **Brokers**: `host:port` of one or more brokers, separated by commas, as
@@ -211,7 +211,7 @@ order_id  customer  amount_cents
 
 | Property | Meaning |
 | --- | --- |
-| `kafka_connection` | **Required in Nova.** The Kafka connection's name. Nova adds the brokers and sign-in. |
+| `kafka_connection` | **Required in LakeSpace.** The Kafka connection's name. LakeSpace adds the brokers and sign-in. |
 | `kafka_topic` | **Required.** The one topic the job reads. |
 | `kafka_partitions` | Partitions to read, such as `"0,1,2"`. Default: all. |
 | `kafka_offsets` | Start offset for each partition in `kafka_partitions`: a number, `OFFSET_BEGINNING` or `OFFSET_END`. |
@@ -220,7 +220,7 @@ order_id  customer  amount_cents
 | `property.group.id`, `property.client.id` and other `property.<name>` | Kafka consumer settings, passed to the consumer. |
 | `confluent.schema.registry.url` | Avro: the schema registry address. It cannot carry a user or password. |
 
-Nova refuses `kafka_broker_list` and every `property.security.*`,
+LakeSpace refuses `kafka_broker_list` and every `property.security.*`,
 `property.sasl.*` and `property.ssl.*` setting: they come from the connection.
 
 ## Watch a load
@@ -243,7 +243,7 @@ SHOW CREATE ROUTINE LOAD kafka_demo.orders_csv;
 - `DataSourceProperties` shows the topic and the Kafka connection's name as
   `kafkaConnection`, not the broker addresses. `SHOW CREATE ROUTINE LOAD`
   shows `"kafka_connection" = "<connection>"` the same way. A job that was not
-  created through Nova shows `hidden`.
+  created through LakeSpace shows `hidden`.
 - `CustomProperties` shows the sign-in user, never the password (`***`).
 - `SHOW ROUTINE LOAD TASK` lists the running tasks and their progress.
 
@@ -262,25 +262,25 @@ STOP ROUTINE LOAD FOR kafka_demo.orders_csv;
 - `ALTER` works on a paused job. It can change job properties, `COLUMNS`,
   `WHERE`, `kafka_partitions`, `kafka_offsets` and `property.*` settings, but
   not the topic or connection: create a new job for those.
-- `STOP` ends the job for good. Nova asks you to confirm it. The rows already
+- `STOP` ends the job for good. LakeSpace asks you to confirm it. The rows already
   loaded stay. To load again, create a new job (it may reuse the name).
 
-## What Nova checks
+## What LakeSpace checks
 
 | When | Check | If it fails |
 | --- | --- | --- |
 | `CREATE ROUTINE LOAD` | The connection exists and is Kafka; your role may load from it; your role may insert into the table; no running or paused job has the name | The statement is refused; nothing is created |
 | `PAUSE`, `ALTER`, `RESUME`, `STOP` | Your role is the job's owner role, or an administrator role | Refused |
 | `RESUME` | The owner still has the owner role, may load from the connection and may insert into the table | Refused with the reason |
-| About every minute | The same as `RESUME`, for every running job | Nova pauses the job |
+| About every minute | The same as `RESUME`, for every running job | LakeSpace pauses the job |
 
-A job Nova paused shows `PAUSED` with the reason
-`User root pauses routine load job` (the engine's name for Nova's control
+A job LakeSpace paused shows `PAUSED` with the reason
+`User root pauses routine load job` (the engine's name for LakeSpace's control
 session). `RESUME` tells you what is still missing. Once access is restored,
-the owner role or an administrator resumes it; Nova never resumes a job by
+the owner role or an administrator resumes it; LakeSpace never resumes a job by
 itself.
 
-Jobs made outside Nova (for example directly on the engine) can be paused and
+Jobs made outside LakeSpace (for example directly on the engine) can be paused and
 stopped here, but not resumed or changed.
 
 ## Errors
@@ -292,9 +292,9 @@ stopped here, but not resumed or changed.
 | `Role marketing may not load from Kafka connection 'events_kafka'` | Ask a security administrator to add your role under **Roles that can load**. |
 | `Role marketing may not write to kafka_demo.orders` | Your role needs `INSERT` on the table. |
 | `Routine load ... belongs to role marketing; only that role or an administrator can change it` | Switch to the owner role. |
-| `Routine load ... cannot resume: Role marketing may no longer write to ...` | Nova paused it because access was removed. |
+| `Routine load ... cannot resume: Role marketing may no longer write to ...` | LakeSpace paused it because access was removed. |
 | `Routine load ... is stopped; a stopped job cannot be resumed or changed` | Create a new job. |
-| `Routine load ... was not created through Nova` | `RESUME` and `ALTER` work only on jobs created through Nova. |
+| `Routine load ... was not created through Nova` | `RESUME` and `ALTER` work only on jobs created through LakeSpace. |
 | `Nova loads routine loads from Kafka connections only` | Pulsar is not supported. |
 
 ## Limits
@@ -302,5 +302,5 @@ stopped here, but not resumed or changed.
 - Kafka only (no Pulsar). SASL `PLAIN` and `SCRAM`; no Kerberos, client
   certificates or custom certificate files.
 - After access is removed, the job may load for up to about a minute before
-  Nova pauses it. Rows already loaded stay.
+  LakeSpace pauses it. Rows already loaded stay.
 - One job reads one topic into one table.

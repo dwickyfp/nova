@@ -22,7 +22,7 @@ want any of these:
 
 Every file path is a stage path in quotes, such as
 `"@compat_w4_stage/w4/input/file1.csv"`. You never type storage addresses or
-keys: the stage supplies them, and Nova checks your access to every stage
+keys: the stage supplies them, and LakeSpace checks your access to every stage
 before the job starts.
 
 ## Before you start
@@ -38,7 +38,7 @@ before the job starts.
   worksheet asks you to confirm it.
 - Run `LOAD LABEL` in the SQL worksheet.
 
-The examples on this page were run in Nova in the database `compat_w4_load`
+The examples on this page were run in LakeSpace in the database `compat_w4_load`
 with the stage `compat_w4_stage`, and each loaded table was compared with the
 expected rows. A label can be used once, so the test run added a suffix to
 each label.
@@ -75,7 +75,7 @@ The parts of the statement:
 | --- | --- | --- |
 | `LOAD LABEL [<database>.]<label>` | Yes | The job's name. It must be unique in the database: a label whose job **FINISHED** cannot be used again, so running the same statement twice never loads the same files twice. A label of a **CANCELLED** job can be used again. Without a database, the worksheet's database is used. |
 | `( <data description> [, ...] )` | Yes | One or more descriptions of files and their target table, separated by commas. |
-| `WITH BROKER` | No | Kept for compatibility with StarRocks. Write it alone or leave it out; Nova adds the stage's credentials itself. |
+| `WITH BROKER` | No | Kept for compatibility with StarRocks. Write it alone or leave it out; LakeSpace adds the stage's credentials itself. |
 | `PROPERTIES (...)` | No | Job settings. See [Job properties](#job-properties). |
 
 ## Data description clauses
@@ -132,7 +132,7 @@ endpoints, users or brokers are refused without repeating their values.
 
 ## Write file paths
 
-| You write | Nova reads |
+| You write | LakeSpace reads |
 | --- | --- |
 | `"@compat_w4_stage/w4/input/file1.csv"` | One file. |
 | `"@compat_w4_stage/w4/all/*"` | Every file in the folder `w4/all`. |
@@ -208,7 +208,7 @@ WITH BROKER;
 
 `table6` is an aggregate table whose value column `col3` uses `SUM`. Loading
 the same file again with `NEGATIVE` subtracts its values, so after both loads
-`col3` is `0` for every row the file touched. Nova asks you to confirm.
+`col3` is `0` for every row the file touched. LakeSpace asks you to confirm.
 
 ```sql
 CREATE TABLE table6 (col1 INT, col2 STRING, col3 INT SUM)

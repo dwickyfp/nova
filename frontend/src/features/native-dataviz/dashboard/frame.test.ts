@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ConnectorElement, DashboardDefinition } from '../contracts'
 import {
   absoluteBoxes, boxStyle, clampBox, columnEdges, connectorPath, countElements, fillCss, findElement, frameGrid, mobileHeight,
-  mobileOrder, nudgeBox, pageSize, readingOrder, resizeBox, scaleFor, snapBox, tabOrder, themeRadius, toGeometry,
+  mobileOrder, nudgeBox, phoneArrow, pageSize, readingOrder, reflowSpan, resizeBox, scaleFor, snapBox, tabOrder, themeRadius, toGeometry,
 } from './frame'
 import { applyLocal, inverse } from './operations'
 import { cellOf, cellRect, LEGACY_GRID, upcastPage, type Element, type Page } from './layout'
@@ -58,6 +58,23 @@ describe('page frame', () => {
     expect(order({ mobile: { order: ['icon', 'b'], hidden: ['gone', 'a'] } })).toEqual(['icon', 'b', 'inner'])
     expect(mobileHeight(text('short', 0, 0, { geometry: box(0, 0, 100, 40) }))).toBe(120)
     expect(mobileHeight(text('tall', 0, 0, { geometry: box(0, 0, 100, 2000) }))).toBe(640)
+  })
+
+  it('keeps block arrows between cards in the phone column, turned down; other shapes and hidden ones stay out (M12)', () => {
+    const shape = (id: string, shapeKind: string, y: number) => ({ kind: 'shape', element_id: id, shape: shapeKind, geometry: box(300, y, 80, 40) }) as Element
+    const items = [text('orders', 0, 0), shape('step', 'arrow-right', 60), text('revenue', 0, 120), shape('back', 'rect', 0),
+      shape('rise', 'arrow-up', 180), shape('callout', 'arrow-down', 240), text('margin', 0, 300)]
+    const order = (extra: Partial<Page> = {}) => mobileOrder(page(items, extra)).map(item => item.element_id)
+    expect(order()).toEqual(['orders', 'step', 'revenue', 'rise', 'callout', 'margin'])
+    expect(order({ mobile: { order: [], hidden: ['callout'] } })).toEqual(['orders', 'step', 'revenue', 'rise', 'margin'])
+    expect(['arrow-right', 'arrow-left', 'arrow-down', 'arrow-chevron', 'arrow-up', 'rect', 'arrow-u-turn', null].map(kind => phoneArrow({ shape: kind })))
+      .toEqual(['down', 'down', 'down', 'down', 'up', null, null, null])
+  })
+
+  it('reflows a page for Medium screens: quarter-page items one column of four, wider items half or the whole row', () => {
+    const span = (w: number) => reflowSpan({ geometry: box(0, 0, w) }, 1200)
+    expect([span(289), span(589), span(689), span(1188)]).toEqual([1, 2, 2, 4])
+    expect(reflowSpan({ geometry: box(0, 0, 300) }, 0)).toBe(4)
   })
 
   it('places group children relative to their group and counts every item', () => {

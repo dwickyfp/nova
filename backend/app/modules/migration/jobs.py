@@ -111,6 +111,11 @@ class MigrationJobRepository:
         async with self._repository(actor, read_only=True) as repository:
             return await repository.get_job(job_id)
 
+    async def cancel(self, actor: SecurityContext, job_id: str) -> dict[str, Any] | None:
+        async with self._repository(actor) as repository:
+            updated = await repository.request_cancel(job_id)
+            return updated or await repository.get_job(job_id)
+
     async def delete(self, actor: SecurityContext, job_id: str) -> bool:
         async with self._repository(actor) as repository:
             return await repository.delete_finished_job(job_id)
@@ -281,14 +286,22 @@ def public_status(job: dict[str, Any]) -> MigrationJobStatus:
     databases = request.get("databases")
     if databases is None:
         databases = [request["database"]] if request.get("database") else []
+    results = list(payload.get("results", []))
+    cancelled = job["status"] == "interrupted" and job["error_code"] == "cancelled"
+    if cancelled:
+        finished = {item["database"] for item in results}
+        results.extend(
+            {"database": db, "status": "skipped"} for db in databases if db not in finished
+        )
     return MigrationJobStatus(
         job_id=job["id"],
         source=job["source_name"],
         databases=databases,
-        status=job["status"],
+        status="cancelled" if cancelled else job["status"],
+        cancel_requested=bool(job.get("cancel_requested_at")),
         error_code=job["error_code"],
         current_database=job["current_database"],
-        results=payload.get("results", []),
+        results=results,
         created_at=_date(job["created_at"]),
         started_at=_date(job["started_at"]),
         finished_at=_date(job["finished_at"]),

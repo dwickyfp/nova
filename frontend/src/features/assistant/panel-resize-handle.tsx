@@ -77,7 +77,7 @@ export function PanelResizeHandle({
       <span
         aria-hidden="true"
         className={cn(
-          "absolute inset-y-0 left-0 w-px bg-border transition-colors",
+          "absolute inset-y-0 left-0 w-px bg-border transition-colors after:absolute after:start-0 after:top-[45%] after:h-10 after:w-1 after:rounded-full after:bg-[var(--border-strong)] group-hover:after:bg-ring",
           "group-hover:bg-ring group-focus-visible:bg-ring",
           dragging && "bg-ring",
         )}

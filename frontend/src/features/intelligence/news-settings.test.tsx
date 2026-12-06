@@ -29,7 +29,7 @@ const defaults: NewsDefaults = {
   time_dimension: "sale_date",
   available: {
     metrics: ["revenue", "order_count"],
-    dimensions: ["city", "channel", "category"],
+    dimensions: ["city", "channel", "category", "courier"],
     time_dimensions: ["sale_date"],
   },
 };
@@ -57,6 +57,8 @@ it("switches News on with the coverage a manager reviews", async () => {
   await screen.getByRole("switch", { name: "Publish News from this view" }).click();
   await expect.element(screen.getByRole("checkbox", { name: "revenue" })).toBeChecked();
   await screen.getByRole("checkbox", { name: "category" }).click();
+  await screen.getByRole("textbox", { name: /Paper name/ }).fill("  Toko Nusantara Daily ");
+  await screen.getByRole("combobox", { name: /Mark business events from/ }).selectOptions("courier");
   await screen.getByRole("button", { name: "Save and switch on" }).click();
 
   await expect.poll(() => onChanged.mock.calls.length).toBe(1);
@@ -71,6 +73,8 @@ it("switches News on with the coverage a manager reviews", async () => {
       relative_threshold: 0.1,
       cadence_minutes: 60,
       narrative: "model",
+      paper_name: "Toko Nusantara Daily",
+      event_dimension: "courier",
     },
   });
 });

@@ -18,11 +18,11 @@ administrator to manage the definitions.
 
 ## Create a Feature View
 
-1. Open **AI & ML → Feature Store**.
-2. Under **Create Feature View**, enter a name and choose **Entity for new view**.
+1. Open **Machine learning → Feature Store**.
+2. Click **New feature view**. In the dialog, enter **Feature View name** and choose **Entity for new view**.
 3. Choose **Event timestamp column**: the time when the feature values were observed.
-4. Select **Feature columns**, then click **Create Feature View**.
-5. Wait for the view to appear as **ACTIVE · v1**.
+4. Select **Feature columns**, then click **Create Feature View**. The dialog closes once the view is created.
+5. Wait for the view to appear as **Active** with **Version 1**.
 
 Use **Refresh** to build a new version. When it is ready, use **Activate v…**
 to select it. A group names specific view versions; refreshing a view does
@@ -30,10 +30,10 @@ not silently replace the versions already selected by a group.
 
 ## Create a group and look up values
 
-1. Choose **Entity for group**.
+1. Expand **Create a Feature Group** and choose **Entity for group**.
 2. Enter **Feature Group name** and select **Active Feature View**.
 3. Click **Create Feature Group**.
-4. Select the group in the list.
+4. Select the group under **Feature groups**.
 5. Under **Lookup**, enter the entity key, such as a customer id, and click **Lookup**.
 
 The result includes `values`, the group `version`, and `as_of`, the observation

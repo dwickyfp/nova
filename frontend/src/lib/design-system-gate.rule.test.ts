@@ -157,3 +157,59 @@ describe('design-system gate: the A2 fallback exemption survives', () => {
     ).toHaveLength(0)
   })
 })
+
+describe('design-system gate: A4 LakeSpace type scale', () => {
+  const typeConfig: LinterTypes.Config[] = [
+    {
+      files: ['**/*.{ts,tsx}'],
+      plugins: { nova: novaPlugin },
+      rules: { 'nova/type-scale': 'error' },
+    },
+  ]
+  const typeErrors = (code: string) =>
+    linter
+      .verify(code, typeConfig, 'src/components/probe.ts')
+      .filter((message) => message.ruleId === 'nova/type-scale')
+
+  it.each([
+    'font-semibold',
+    'font-bold',
+    'md:font-bold',
+    'uppercase',
+    'tracking-wider',
+    'tracking-[0.12em]',
+    'text-[10px]',
+    'text-[9.5px]',
+  ])('catches %s in a class string', (token) => {
+    const messages = typeErrors(`export const a = 'text-sm ${token} text-muted-foreground'`)
+    expect(messages).toHaveLength(1)
+    expect(messages[0].message).toContain('A4')
+  })
+
+  it('catches a heavy weight built by concatenation', () => {
+    expect(typeErrors(`export const a = 'font-' + 'bold'`)).toHaveLength(1)
+  })
+
+  it.each([
+    'font-medium',
+    'font-normal',
+    'tracking-tight',
+    'tracking-[-0.02em]',
+    'text-[11px]',
+    'text-xs',
+    'font-semibolder',
+  ])('allows %s', (token) => {
+    expect(typeErrors(`export const a = '${token}'`)).toHaveLength(0)
+  })
+
+  it('has no baseline: a grandfathered A1/A2 file is still checked', () => {
+    const messages = linter
+      .verify(
+        `export const a = 'uppercase'`,
+        typeConfig,
+        'src/components/theme-switch.tsx'
+      )
+      .filter((message) => message.ruleId === 'nova/type-scale')
+    expect(messages).toHaveLength(1)
+  })
+})

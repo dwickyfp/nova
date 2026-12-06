@@ -10,7 +10,6 @@ import {
   type ReactNode,
 } from "react";
 import { ChevronRight, File, Folder, FolderOpen } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 
@@ -97,7 +96,7 @@ export function FileTree({
         ref={ref}
         role="tree"
         onKeyDown={onKeyDown}
-        className={cn("flex min-w-0 flex-col text-sm", className)}
+        className={cn("flex min-w-0 flex-col gap-px", className)}
         {...props}
       >
         {children}
@@ -106,8 +105,14 @@ export function FileTree({
   );
 }
 
+// LakeSpace tree row (kit `tree`): 24 high, radius 6, gap 6, padding 0 8 0
+// 6 + 14 per level, a 12 px chevron and a 14 px icon, Body in the secondary
+// colour. The open file is painted by the caller (bg-selected).
+// A touch layout (frame T3) sets --tree-row-h, --tree-pad, --tree-indent and
+// --tree-file-shift on an ancestor: 44 px rows, 8 + 18 px per level.
 const rowClass =
-  "h-8 w-full min-w-0 justify-start gap-2 rounded-md px-2 font-normal text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
+  "flex h-[var(--tree-row-h,24px)] w-full min-w-0 items-center justify-start gap-1.5 rounded-sm pr-2 text-left type-body text-ink-secondary outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
+const INDENT = 14;
 
 export function FileTreeFolder({
   path,
@@ -134,13 +139,11 @@ export function FileTreeFolder({
       <div role="treeitem" aria-expanded={open} aria-selected={selectedPath === path}
            className="group/row relative flex items-center">
         <CollapsibleTrigger asChild>
-          <Button
+          <button
             type="button"
-            variant="ghost"
-            size="sm"
             data-file-tree-row=""
-            className={cn(rowClass, actions && "pr-9")}
-            style={{ paddingLeft: 8 + depth * 16 }}
+            className={cn(rowClass, actions && RESERVE_ACTIONS)}
+            style={{ paddingLeft: `calc(var(--tree-pad, 6px) + ${depth} * var(--tree-indent, ${INDENT}px))` }}
             onClick={() => select(path)}
             onKeyDown={(event) => {
               if (event.key === "ArrowRight" && !open) {
@@ -155,16 +158,17 @@ export function FileTreeFolder({
           >
             <ChevronRight
               aria-hidden
-              className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform",
+              className={cn("size-3 shrink-0 text-muted-foreground transition-transform",
                 open && "rotate-90")}
             />
             {icon ?? <FileTreeIcon>{open ? <FolderOpen /> : <Folder />}</FileTreeIcon>}
             <FileTreeName>{name}</FileTreeName>
-          </Button>
+          </button>
         </CollapsibleTrigger>
         {actions ? <FileTreeActions>{actions}</FileTreeActions> : null}
       </div>
-      <CollapsibleContent role="group">
+      {/* The kit tree is one list with 1 px between every row, nested or not. */}
+      <CollapsibleContent role="group" className="flex flex-col gap-px pt-px">
         <DepthContext.Provider value={depth + 1}>{children}</DepthContext.Provider>
       </CollapsibleContent>
     </Collapsible>
@@ -176,6 +180,7 @@ export function FileTreeFile({
   name,
   icon,
   actions,
+  trailing,
   onOpen,
   className,
   rowProps,
@@ -184,6 +189,8 @@ export function FileTreeFile({
   name: ReactNode;
   icon?: ReactNode;
   actions?: ReactNode;
+  /** A short label at the row's end, such as a count; the actions replace it on hover. */
+  trailing?: ReactNode;
   onOpen?: () => void;
   className?: string;
   rowProps?: HTMLAttributes<HTMLButtonElement>;
@@ -194,14 +201,12 @@ export function FileTreeFile({
   return (
     <div role="treeitem" aria-selected={selected}
          className={cn("group/row relative flex items-center", className)}>
-      <Button
+      <button
         type="button"
-        variant="ghost"
-        size="sm"
         data-file-tree-row=""
-        className={cn(rowClass, actions && "pr-9")}
-        // Files line up with folder names: chevron (14) + gap (8).
-        style={{ paddingLeft: 8 + depth * 16 + 22 }}
+        className={cn(rowClass, actions && RESERVE_ACTIONS)}
+        // Files line up with folder names: chevron (12) + gap (6).
+        style={{ paddingLeft: `calc(var(--tree-pad, 6px) + ${depth} * var(--tree-indent, ${INDENT}px) + var(--tree-file-shift, 18px))` }}
         onClick={() => {
           select(path);
           onOpen?.();
@@ -214,7 +219,12 @@ export function FileTreeFile({
           </FileTreeIcon>
         )}
         <FileTreeName>{name}</FileTreeName>
-      </Button>
+        {trailing ? (
+          <span className={cn("ml-auto shrink-0 pl-1.5 type-caption text-muted-foreground tabular-nums", actions && "group-focus-within/row:opacity-0 group-hover/row:opacity-0")}>
+            {trailing}
+          </span>
+        ) : null}
+      </button>
       {actions ? <FileTreeActions>{actions}</FileTreeActions> : null}
     </div>
   );
@@ -224,7 +234,7 @@ export function FileTreeIcon({ children, className }: { children: ReactNode; cla
   return (
     <span
       aria-hidden
-      className={cn("flex size-4 shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-4",
+      className={cn("flex size-3.5 shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-3.5",
         className)}
     >
       {children}
@@ -236,10 +246,14 @@ export function FileTreeName({ children }: { children: ReactNode }) {
   return <span className="min-w-0 truncate">{children}</span>;
 }
 
+// The row names use the full width (frame 02y: "orders_by_region.sql" in a
+// 220 px panel); room for the actions opens only while they show.
+const RESERVE_ACTIONS = "group-focus-within/row:pr-8 group-hover/row:pr-8";
+
 /** Row actions: shown on hover or keyboard focus, aligned to the row's end. */
 export function FileTreeActions({ children }: { children: ReactNode }) {
   return (
-    <span className="absolute right-1 flex items-center opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100">
+    <span className="absolute right-0.5 flex items-center opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100">
       {children}
     </span>
   );

@@ -1,5 +1,4 @@
 export { AssistantPanel, type AssistantPanelProps } from "./assistant-panel";
-export { AssistantToggle, type AssistantToggleProps } from "./assistant-toggle";
 export { AssistantDock } from "./assistant-dock";
 export {
   AssistantComposer,
@@ -42,12 +41,6 @@ export {
   ASSISTANT_MAX_WIDTH,
   ASSISTANT_DEFAULT_WIDTH,
   ASSISTANT_WIDTH_COOKIE,
-  clampAssistantOffsetY,
-  parseAssistantOffsetY,
-  ASSISTANT_DEFAULT_OFFSET_Y,
-  ASSISTANT_OFFSET_Y_COOKIE,
-  ASSISTANT_OFFSET_Y_STEP,
-  ASSISTANT_TOGGLE_REST_BOTTOM,
 } from "./assistant-panel-state";
 export {
   useAssistantConversation,

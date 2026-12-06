@@ -99,7 +99,7 @@ describe("UserAuthForm", () => {
       securityContextVersion: 1,
     });
     await expect
-      .element(screen.getByRole("status", { name: "Opening Nova" }))
+      .element(screen.getByRole("status", { name: "Opening LakeSpace" }))
       .toBeVisible();
     expect(navigate).not.toHaveBeenCalled();
     await vi.waitFor(
@@ -134,7 +134,7 @@ describe("UserAuthForm", () => {
       .toBeInTheDocument();
     await expect
       .element(
-        screen.getByRole("button", { name: /Change Password & Continue/i }),
+        screen.getByRole("button", { name: /^Change password$/i }),
       )
       .toBeInTheDocument();
     expect(setAccessTokenMock).not.toHaveBeenCalled();
@@ -178,14 +178,14 @@ describe("UserAuthForm", () => {
 
     await userEvent.fill(
       screen.getByLabelText(/^New Password$/i),
-      "NewPass123!",
+      "NewPass1234!",
     );
     await userEvent.fill(
       screen.getByLabelText(/^Confirm Password$/i),
-      "NewPass123!",
+      "NewPass1234!",
     );
     await userEvent.click(
-      screen.getByRole("button", { name: /Change Password & Continue/i }),
+      screen.getByRole("button", { name: /^Change password$/i }),
     );
 
     await vi.waitFor(() =>
@@ -198,7 +198,7 @@ describe("UserAuthForm", () => {
       expect(setAccessTokenMock).toHaveBeenCalledWith("new-token"),
     );
     await expect
-      .element(screen.getByRole("status", { name: "Opening Nova" }))
+      .element(screen.getByRole("status", { name: "Opening LakeSpace" }))
       .toBeVisible();
     expect(navigate).not.toHaveBeenCalled();
   });
@@ -266,17 +266,17 @@ describe("UserAuthForm", () => {
     await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
     await userEvent.fill(
       screen.getByLabelText(/^New Password$/i),
-      "NewPass123!",
+      "NewPass1234!",
     );
     await userEvent.fill(
       screen.getByLabelText(/^Confirm Password$/i),
-      "NewPass123!",
+      "NewPass1234!",
     );
     await userEvent.click(
-      screen.getByRole("button", { name: /Set Password & Continue/i }),
+      screen.getByRole("button", { name: /^Set password$/i }),
     );
     await expect
-      .element(screen.getByRole("status", { name: "Opening Nova" }))
+      .element(screen.getByRole("status", { name: "Opening LakeSpace" }))
       .toBeVisible();
     expect(setAccessTokenMock).toHaveBeenCalledWith("mock-access-token");
     expect(navigate).not.toHaveBeenCalled();

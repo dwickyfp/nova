@@ -139,6 +139,8 @@ def validate_chart_binding(chart: ChartDefinition, dataset: DatasetDefinition) -
     }
 
     measures: dict[str, set[tuple[str | None, str | None]]] = {}
+    # Tooltip values are shown on hover, never on an axis, so their units are free.
+    hover_only = {id(node) for node in chart.tooltip.measures}
     for node in _nodes(chart):
         if isinstance(node, Dimension):
             source = resolve(node.field_id)
@@ -146,6 +148,14 @@ def validate_chart_binding(chart: ChartDefinition, dataset: DatasetDefinition) -
                 raise ValueError("A dimension requires a scalar dataset field")
             if node.date_grain and source.logical_type not in {"date", "timestamp"}:
                 raise ValueError("Date bucketing requires a temporal field")
+        elif isinstance(node, Measure) and node.field_id.startswith("calc:"):
+            # A dashboard calculated field: the dashboard that shows the chart
+            # checks the formula and that the field exists (calculated.py).
+            if node.aggregation not in {"agg", "sum", "avg", "min", "max", "count",
+                                        "count_distinct"}:
+                raise ValueError("A calculated field takes its own or a basic aggregation")
+            if node.format.kind == "currency" and node.format.currency is None:
+                raise ValueError("Currency formatting requires an explicit currency")
         elif isinstance(node, Measure):
             source = resolve(node.field_id)
             if isinstance(source, Metric):
@@ -163,7 +173,8 @@ def validate_chart_binding(chart: ChartDefinition, dataset: DatasetDefinition) -
             )
             if node.format.kind == "currency" and node.format.currency != unit[1]:
                 raise ValueError("Currency formatting must match the measure's declared currency")
-            measures.setdefault(node.axis, set()).add(unit)
+            if id(node) not in hover_only:
+                measures.setdefault(node.axis, set()).add(unit)
         elif isinstance(node, FieldBinding):
             if (node.dataset_id != chart.dataset_id
                     or node.dataset_revision != chart.dataset_revision):
@@ -194,7 +205,8 @@ def validate_chart_binding(chart: ChartDefinition, dataset: DatasetDefinition) -
     for item in chart.sort:
         resolve(item.field_id)
     for identity in chart.tooltip.fields:
-        resolve(identity)
+        if not identity.startswith("calc:"):
+            resolve(identity)
     if chart.encoding.kind == "cartesian" and any(len(units) > 1 for units in measures.values()):
         raise ValueError("Measures with different units require separate axes")
 
