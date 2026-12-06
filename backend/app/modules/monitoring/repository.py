@@ -407,7 +407,8 @@ class MonitoringRepository:
             rows = await reader.events(
                 selection,
                 ("log_id", "query_id", "event_time", "user_name", "database_name",
-                 "sql_text", "duration_ms", "rows_affected", "status", "error_message"),
+                 "sql_text", "duration_ms", "rows_affected", "status", "error_message",
+                 "engine_query_ids"),
                 limit=limit, offset=offset,
             )
         items = [
@@ -422,6 +423,8 @@ class MonitoringRepository:
                 "rows_affected": row["rows_affected"] or 0,
                 "status": row["status"] or "",
                 "error_message": row["error_message"],
+                # The engine statements the event ran, for their CPU time.
+                "engine_query_ids": list(row.get("engine_query_ids") or ()),
             }
             for row in rows
         ]

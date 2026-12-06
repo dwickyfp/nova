@@ -191,7 +191,7 @@ _READ_COLUMNS = frozenset(
     {"log_id", "record_id", "query_id", "event_type", "event_time", "user_name",
      "object_type", "object_name", "action", "sql_text", "status", "error_message",
      "duration_ms", "rows_affected", "session_id", "file_id", "database_name",
-     "schema_name", "active_role"}
+     "schema_name", "active_role", "engine_query_ids"}
 )
 _MAX_READ_ROWS = 10_000
 
