@@ -138,10 +138,14 @@ names = [
 
 [[phases]]
 id = "R1a"
-done = false
-scope = "Remaining client-facing proxy and gateway contract wording."
+done = true
+scope = "Remaining client-facing proxy contract wording: the MySQL proxy's connection attribute nova_role becomes lakespace_role, and a login that still sends nova_role is refused with a message naming the new attribute (no alias). The proxy's internal column aliases follow. The engine name nova and the StarRocks NOVA_SYSTEM database wait for R3a and W5."
 paths = ["backend/app/proxy/**"]
-names = ['Nova MySQL']
+names = [
+  'Nova MySQL',
+  '\bnova_role\b',
+  '\bnova_(?:prepare_describe|user_variable)\b',
+]
 
 [[phases]]
 id = "R2a"

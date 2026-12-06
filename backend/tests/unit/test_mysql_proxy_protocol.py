@@ -294,6 +294,26 @@ class TestHandshakeResponseParsing:
             "program_name": "mysql",
         }
 
+    def _with_attrs(self, attrs: dict[str, str]):
+        return p.parse_handshake_response(
+            self._response(
+                capabilities=p.CLIENT_PROTOCOL_41
+                | p.CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA
+                | p.CLIENT_CONNECT_ATTRS,
+                auth_response=b"q" * 20,
+                attrs=self._attrs_blob(attrs),
+            )
+        )
+
+    def test_lakespace_role_attribute_is_the_requested_role(self):
+        assert self._with_attrs({"lakespace_role": "ANALYST"}).requested_role == "ANALYST"
+        assert self._with_attrs({"lakespace_role": ""}).requested_role is None
+        assert self._with_attrs({"program_name": "mysql"}).requested_role is None
+
+    def test_old_role_attribute_is_refused_and_names_its_replacement(self):
+        with pytest.raises(p.ProtocolError, match="lakespace_role"):
+            self._with_attrs({"nova_role": "ANALYST"})  # rebrand-r1a: keep
+
     def test_without_protocol_41_is_refused(self):
         payload = struct.pack("<IIB", 0, 16 * 1024 * 1024, 45) + b"\x00" * 23
         with pytest.raises(p.ProtocolError):

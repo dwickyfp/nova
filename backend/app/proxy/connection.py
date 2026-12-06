@@ -414,7 +414,7 @@ class ProxyConnection:
         if connection is not None and getattr(connection, "is_engine_session", False) is True:
             connection.pin_to_client()
 
-        requested_role = response.connect_attrs.get("nova_role") or None
+        requested_role = response.requested_role
         if self._ctx.token_binding is not None:
             requested_role = self._ctx.token_binding.active_role
         try:
@@ -552,7 +552,7 @@ class ProxyConnection:
             self._ctx.connection, identity = await engine_login.open_engine_session(
                 self._sessions,
                 user,
-                requested_role=response.connect_attrs.get("nova_role") or None,
+                requested_role=response.requested_role,
                 session_id=session_id,
             )
         except engine_login.LoginRefused as refused:

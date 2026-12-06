@@ -114,7 +114,7 @@ async def test_unsupported_frontend_capability_has_a_mysql_refusal_code(monkeypa
 
 
 async def test_user_variable_expression_is_evaluated_once_as_the_authenticated_caller(monkeypatch):
-    fake = FakeQueryService([QueryResult(columns=["nova_user_variable"], rows=[[2]])])
+    fake = FakeQueryService([QueryResult(columns=["lakespace_user_variable"], rows=[[2]])])
     _patch_service(monkeypatch, fake)
     session = SessionState(
         database="db", active_role="reader", security_context_version=7, user_variables={"x": "1"}
@@ -126,7 +126,7 @@ async def test_user_variable_expression_is_evaluated_once_as_the_authenticated_c
     )
     assert result.is_ok and session.user_variables["x"] == "2"
     assigned = fake.calls[0]
-    assert assigned["sql"] == "SELECT (1+1) AS nova_user_variable"
+    assert assigned["sql"] == "SELECT (1+1) AS lakespace_user_variable"
     assert assigned["username"] == "alice" and assigned["connection"] is connection
     assert assigned["role"] == "reader" and assigned["security_context_version"] == 7
     assert assigned["session_id"] == "session"
@@ -963,7 +963,9 @@ class TestTypedUserVariables:
 
     async def test_complex_value_is_kept_on_the_engine_session(self, monkeypatch):
         evaluated = QueryResult(
-            columns=["nova_user_variable"], rows=[["[1,2,3]"]], column_types=("(254, None, 60)",)
+            columns=["lakespace_user_variable"],
+            rows=[["[1,2,3]"]],
+            column_types=("(254, None, 60)",),
         )
 
         class Sequenced(FakeQueryService):
@@ -980,7 +982,7 @@ class TestTypedUserVariables:
 
         assert result.error is None
         assert [call["sql"] for call in fake.calls] == [
-            "SELECT ([1,2,3]) AS nova_user_variable",
+            "SELECT ([1,2,3]) AS lakespace_user_variable",
             "SET @a = [1,2,3]",
             "SELECT array_length(@a)",
         ]
@@ -988,7 +990,9 @@ class TestTypedUserVariables:
 
     async def test_varchar_value_is_still_substituted(self, monkeypatch):
         evaluated = QueryResult(
-            columns=["nova_user_variable"], rows=[["[1,2,3]"]], column_types=("(253, None, 64)",)
+            columns=["lakespace_user_variable"],
+            rows=[["[1,2,3]"]],
+            column_types=("(253, None, 64)",),
         )
         fake = _patch_service(monkeypatch, FakeQueryService([evaluated]))
         session = SessionState()
