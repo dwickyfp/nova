@@ -186,6 +186,41 @@ impl Governance {
         g
     }
 
+    /// Adds the row access and masking policies of `statements` (the
+    /// policy store's `CREATE ... POLICY` definitions and their attachments
+    /// as `ALTER TABLE` statements, metadata 0079). Only those statements
+    /// load; a role a branch names need not exist, as in a script.
+    pub fn add_policies(&mut self, statements: &str) -> Result<()> {
+        for parsed in lakespace_sql::parse(statements)? {
+            match &parsed.statement {
+                Statement::Create(create)
+                    if matches!(
+                        create.body,
+                        CreateBody::RowAccessPolicy(_) | CreateBody::MaskingPolicy(_)
+                    ) =>
+                {
+                    self.create(create)
+                }
+                Statement::Alter(alter) => self.alter(alter),
+                other => Err(refused(format!(
+                    "{} is not a policy statement",
+                    other.kind_name()
+                ))),
+            }
+            .map_err(|e| e.at_if_unset(Some(parsed.position)))?;
+        }
+        Ok(())
+    }
+
+    /// The tables with a row access or masking policy.
+    pub fn policy_tables(&self) -> BTreeSet<TableName> {
+        self.row_access
+            .keys()
+            .chain(self.masks.keys())
+            .cloned()
+            .collect()
+    }
+
     /// `user` is granted `roles` directly (the user store, metadata 0065).
     pub fn add_user(&mut self, user: &str, roles: impl IntoIterator<Item = String>) {
         self.users.entry(user.to_owned()).or_default().extend(roles);

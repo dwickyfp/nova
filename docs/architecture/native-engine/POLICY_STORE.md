@@ -1,4 +1,4 @@
-# LakeSpace policy store: ownership, roles, the role hierarchy, privileges and impersonation
+# LakeSpace policy store: ownership, roles, the role hierarchy, privileges, impersonation and data policies
 
 Status: **prepared, not active.** Ranger and the patched StarRocks FE keep
 governing the product until the W5 cutover (ADR-003 D1.8). Nothing in the
@@ -11,7 +11,8 @@ hierarchy, and migration **0069** adds privileges: on one object keyed by the
 engine object ID as ownership is (decided 2026-12-05), and on the account, a
 database and the `ALL` and `FUTURE` scopes keyed by name. Migration **0070**
 adds who may act as which user (`IMPERSONATE`), which the gateway reads for
-the task worker's assertions. Until the engine
+the task worker's assertions. Migration **0079** adds row access and masking
+policies and where they are attached. Until the engine
 reads this store, `lakespace-policy` answers roles and privileges from a loaded
 governance script.
 
@@ -146,6 +147,49 @@ a user is refused, and the static configuration has no user privileges.
 - Reverse with `rollback/0070_nova_policy_impersonation.sql` (`--revert 70`).
   The audit history and the store revision stay.
 - Tests: `backend/tests/integration/test_metadata_policy_impersonation.py`
+  on PG17 in CI's metadata job.
+
+## Row access and masking policies (0079)
+
+Row access and masking policies are `CASE` expressions on `CURRENT_ROLE()`
+(ADR-002 Q5, grammar/governance.md sections 3 and 4). The store keeps each
+one as its `CREATE` statement and does not parse SQL: the gateway checks the
+statement before it is stored, and compiles it when it loads it.
+
+- `nova_data_policies(policy_name, policy_kind, definition, created_by,
+  created_at)`: one row per policy, named in full (`database.schema.name`,
+  folded as the engine folds names). `policy_kind` is `row_access` or
+  `masking`. One name is one policy, of either kind.
+- `nova_policy_attachments(database_name, schema_name, table_name,
+  column_name, policy_kind, policy_name, bound_columns, attached_by,
+  attached_at)`: where a policy applies. `column_name` is `''` for a table's
+  row access policy and the masked column for a mask. `bound_columns` are the
+  columns the policy's parameters read, in order. A table has at most one row
+  access policy and a column at most one mask.
+- Tables are keyed by name, as Ranger's row filters and masks are, not by
+  object ID: a table dropped and created again under its name keeps its
+  policies, so replacing a table never drops its mask.
+- `create_data_policy(name, kind, definition, if_not_exists)` returns
+  `created`, or `exists` with `if_not_exists`; otherwise a taken name is
+  `42710`. `drop_data_policy(name, kind)` returns `dropped` or `not_found`;
+  an attached policy is refused (`2BP01`). `attach_data_policy(database,
+  schema, table, column, kind, name, bound)` returns `attached`; a missing
+  policy (or one of the other kind) is `42704` and a taken table or column
+  `42710`. `detach_data_policy(database, schema, table, column, kind, name)`
+  returns `detached` or `not_attached`; a `NULL` name detaches whatever is
+  attached there.
+- Who changes them: an administrator role (`accountadmin`, `securityadmin`,
+  `user_admin`, `security_admin`), on the web login or as the signed-in USER
+  on the `nova_meta_maintenance` login (as 0078). Every change takes the
+  policy lock, bumps the store revision and writes a `CREATE_POLICY`,
+  `DROP_POLICY`, `ATTACH_POLICY` or `DETACH_POLICY` audit event without the
+  policy's body.
+- `policy_store_data_policies()` lists the policies (with their definition)
+  and then the attachments, each with the store revision, for administrators
+  and the policy reader.
+- Reverse with `rollback/0079_policy_store_data_policies.sql` (`--revert
+  79`). The audit history and the store revision stay.
+- Tests: `backend/tests/integration/test_metadata_policy_data_policies.py`
   on PG17 in CI's metadata job.
 
 ## App API
@@ -373,9 +417,28 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   on all views (or future views) of its schema; that grant reads no table
   and allows no row changes. A granted table is read through
   `PolicyProvider::granted_table_policy`, which applies the table's row
-  access and masking policies from the governance script. Grants too old to
-  answer fail the statement. A gateway without a governance script refuses
-  these reads (fail closed).
+  access and masking policies (below). Grants too old to answer fail the
+  statement. A gateway without a governance script refuses these reads
+  (fail closed).
+- **Row access and masking policies.** A session runs `CREATE [IF NOT
+  EXISTS] ROW ACCESS | MASKING POLICY`, `DROP ROW ACCESS | MASKING POLICY
+  [IF EXISTS]`, `ALTER TABLE t ADD | DROP ROW ACCESS POLICY p` and `ALTER
+  TABLE t ALTER COLUMN c SET | UNSET MASKING POLICY p` against this store
+  (`GrantLookup::change_policy`), as the signed-in user and its active role;
+  the store decides who may. Names are taken in full (the session's database
+  and schema complete a short one). `CREATE OR REPLACE` of a policy is
+  refused (`LAKESPACE_FEATURE_UNSUPPORTED`): drop it and create it again.
+  After a change the gateway reads the store again. With each read the
+  gateway compiles the stored policies against each table's live schema, as
+  it compiles the governance script's: a query reads the branches of the
+  active role and every role it inherits, and the most restrictive wins
+  (RANGER_POLICY_MIGRATION.md). A table whose policy does not compile, or
+  whose schema cannot be read, is refused to every role
+  (`LAKESPACE_PERMISSION_DENIED`) until it does; other tables are not
+  affected. A table with a row access policy or a mask on the same column in
+  both the governance script and this store is refused, and a stale store
+  refuses every table (`LAKESPACE_STORAGE_UNAVAILABLE`); policies are never
+  skipped.
 - **GRANT and REVOKE of privileges.** A session runs `GRANT <privileges>
   ON <target> TO ROLE r [WITH GRANT OPTION]` and `REVOKE [GRANT OPTION FOR]
   <privileges> ON <target> FROM ROLE r` against the policy store
@@ -416,11 +479,9 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
 - **The rest of D1.1:**
   - The engine reads roles, the hierarchy and privileges from this store for
     DDL and users' roles for role activation (above), in addition to the
-    governance script, and `SELECT` for reads (above). Still open: row
-    access and masking policies in this store, the `ALL`/`FUTURE` kinds left
-    out above, and retiring the governance script's roles and privileges.
+    governance script, `SELECT` for reads, and row access and masking
+    policies (above). Still open: the `ALL`/`FUTURE` kinds left out above,
+    and retiring the governance script's roles, privileges and policies.
   - Granting the task worker's role `IMPERSONATE` on each task owner: no
     caller writes these grants yet; an administrator calls
     `grant_impersonation`. The task worker's Engine Port (W5 R7) adds it.
-  - Row access and masking policies are not in this store yet, so they still
-    come from the governance script.

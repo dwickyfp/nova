@@ -234,6 +234,17 @@ pub trait GrantLookup: Send + Sync + Debug {
         ))
     }
 
+    /// Records a change to a row access or masking policy, or to where one
+    /// is attached, as `actor`. The store checks who may: an administrator
+    /// role. A store that cannot record changes refuses.
+    async fn change_policy(&self, change: &PolicyChange, actor: &Actor) -> Result<()> {
+        let _ = (change, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "row access and masking policies need the policy store",
+        ))
+    }
+
     /// The privileges granted to `role` directly, with the live names of the
     /// objects they are on (`SHOW GRANTS TO ROLE`), as `actor` may see them:
     /// an administrator role, or a role that holds `role`. A grant on an
@@ -261,6 +272,49 @@ pub struct GrantRow {
     pub name: Option<String>,
     pub grant_option: bool,
     pub grantee: String,
+}
+
+/// A table a policy is attached to, by its full folded name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PolicyTable {
+    pub database: String,
+    pub schema: String,
+    pub table: String,
+}
+
+/// One change to a row access or masking policy, as the policy store
+/// records it. Names are full (`database.schema.name`) and folded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolicyChange {
+    /// `CREATE [IF NOT EXISTS] ROW ACCESS | MASKING POLICY`; `definition`
+    /// is the statement with the policy's full name.
+    Create {
+        name: String,
+        masking: bool,
+        definition: String,
+        if_not_exists: bool,
+    },
+    /// `DROP ROW ACCESS | MASKING POLICY [IF EXISTS]`.
+    Drop {
+        name: String,
+        masking: bool,
+        if_exists: bool,
+    },
+    /// `ADD ROW ACCESS POLICY name ON (bound)` (`column` is `None`) or
+    /// `ALTER COLUMN column SET MASKING POLICY name`.
+    Attach {
+        table: PolicyTable,
+        column: Option<String>,
+        name: String,
+        bound: Vec<String>,
+    },
+    /// `DROP ROW ACCESS POLICY name` (`column` is `None`) or `ALTER COLUMN
+    /// column UNSET MASKING POLICY` (`name` is `None`).
+    Detach {
+        table: PolicyTable,
+        column: Option<String>,
+        name: Option<String>,
+    },
 }
 
 /// One `GRANT` or `REVOKE` of privileges, as the policy store records it.
