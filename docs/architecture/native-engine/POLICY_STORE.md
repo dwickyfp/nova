@@ -180,6 +180,16 @@ a user is refused, and the static configuration has no user privileges.
   `nova_meta_maintenance` login. The gateway calls it for `GRANT OWNERSHIP
   ON <object>` as the signed-in USER and its active role, which the function
   checks again (an administrator role or the current owner).
+- **Privilege changes:** 0078 grants `grant_object_privilege`,
+  `revoke_object_privilege`, `grant_scope_privilege` and
+  `revoke_scope_privilege` to the `nova_meta_maintenance` login, and their
+  guards accept that login besides `nova_meta_web` for a USER actor only.
+  The gateway calls them for `GRANT` and `REVOKE` of privileges as the
+  signed-in USER and its active role; the functions check as on the web
+  (an administrator role, the object's owner or a holder with grant option
+  on one object; an administrator role by name). Services on that login
+  grant nothing. Tests:
+  `backend/tests/integration/test_metadata_policy_grant_login.py`.
 
 ## Engine side
 
@@ -299,8 +309,9 @@ a user is refused, and the static configuration has no user privileges.
     under the same deployment marker) and a new password in every
     deployment's bootstrap credentials.
   - The login then takes the reconciler grants from `nova_meta_maintenance`,
-    and `EXECUTE` on `transfer_ownership` from `nova_meta_maintenance`
-    (0071).
+    `EXECUTE` on `transfer_ownership` (0071) and on the privilege functions
+    (0078), and the guards of 0078 name it instead of
+    `nova_meta_maintenance`.
 - **The rest of D1.1:**
   - The engine reads roles, the hierarchy and privileges from this store for
     DDL and users' roles for role activation (above), in addition to the
