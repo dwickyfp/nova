@@ -229,6 +229,7 @@ def check(
                     "role": case["role"],
                     "mismatch": name,
                     "ranger_policy_id": policy_id,
+                    "ranger_table_policy_id": ids["table"],
                     "policy": policies.get(policy_id),
                     **detail,
                 }

@@ -68,18 +68,29 @@ async def test_gate_checks_committed_privileges(store):  # noqa: F811
         await apply_grants(connection, plan, ["analyst"], live)
     assert await store.revision() == revision
 
-    async def verify():
+    async def verify(snapshot):
         async with store.transaction() as connection:
             committed = await readback(connection)
-        return check(source, plan, committed, live, tables,
+        return check(snapshot, plan, committed, live, tables,
                      Path(os.environ["LAKESPACE_POLICY_DECISIONS_BIN"]), ORACLE)
 
-    assert (await verify())["status"] == "VERIFIED"
+    # Ranger grants table access but implicitly denies column access when the
+    # policy omits the column resource. Keep every such difference as evidence.
+    columns_denied = await verify(source)
+    assert columns_denied["status"] == "MISMATCH", columns_denied
+    assert {(m["object_id"], m["ranger_table_policy_id"], m["ranger_policy_id"])
+            for m in columns_denied["mismatches"] if m["mismatch"].startswith("column_access:")} == {
+        (object_id, i, None) for i, object_id in enumerate(table_ids.values(), start=1)
+    }
+    for source_policy in source["policies"]:
+        source_policy["resources"]["column"] = {"values": ["*"]}
+    verified = await verify(source)
+    assert verified["status"] == "VERIFIED", verified
     async with store.transaction() as connection:
         for object_id in table_ids.values():
             await connection.execute("SELECT nova_meta.revoke_object_privilege(%s,'SELECT',"
                                      "'analyst',false)", (object_id,))
-    report = await verify()
+    report = await verify(source)
     assert report["status"] == "MISMATCH"
     assert {(m["object_id"], m["ranger_policy_id"]) for m in report["mismatches"]
             if m["mismatch"].startswith("table_access:")} == {
