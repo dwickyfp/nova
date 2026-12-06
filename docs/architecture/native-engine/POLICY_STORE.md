@@ -175,7 +175,10 @@ a user is refused, and the static configuration has no user privileges.
     `retire_ownership`.
   - That actor alone reads the two tables (forced row security).
   - Any other actor on that login, and every other login, is refused.
-- **Transfers:** `transfer_ownership` is granted to no login yet.
+- **Transfers:** 0071 grants `transfer_ownership` to the
+  `nova_meta_maintenance` login. The gateway calls it for `GRANT OWNERSHIP
+  ON PIPE` as the signed-in USER and its active role, which the function
+  checks again (an administrator role or the current owner).
 
 ## Engine side
 
@@ -217,6 +220,22 @@ a user is refused, and the static configuration has no user privileges.
   and schema still required. A granted table is not looked up, and a store
   that cannot be answered fails the statement. In a governance script,
   `GRANT OWNERSHIP` gives the same.
+- **`GRANT OWNERSHIP ON PIPE`** (W5 R8). The session needs `OWNERSHIP` of
+  the pipe, or `accountadmin`. `PgOwnership::transfer` reads the row
+  revision as the ownership service, then calls `transfer_ownership` as the
+  signed-in USER and active role on a deployment at schema version 71 or
+  later: a change in between is `LAKESPACE_CATALOG_CONFLICT`, an object
+  without an owner is refused. The store changes first; then the object
+  catalog's display copy and the pipe's run role follow, and pending runs
+  are cancelled. No owner is cached, so the next statement sees the new
+  owner. Other object kinds and the rest of `GRANT` through the session are
+  not served yet; they can reuse `OwnershipStore::transfer` and
+  `OwnerLookup::transfer`.
+- **`ALTER PIPE ... SET RUN_AS_USER`.** The session needs `OWNERSHIP` of
+  the pipe and `IMPERSONATE` on the user (the snapshot below, through
+  `PolicyProvider::may_impersonate`), or `accountadmin`. The user must be
+  able to activate the pipe's role. Grants too old to answer fail the
+  statement (`LAKESPACE_STORAGE_UNAVAILABLE`).
 - **Impersonation.** `lakespace_gateway::policy_store::PgImpersonations`
   reads `policy_store_impersonations()` as the policy reader `nova-policy`,
   under the same transaction protocol, and needs schema version 70 or later.
@@ -251,7 +270,8 @@ a user is refused, and the static configuration has no user privileges.
     under the same deployment marker) and a new password in every
     deployment's bootstrap credentials.
   - The login then takes the reconciler grants from `nova_meta_maintenance`,
-    and `EXECUTE` on `transfer_ownership` for `GRANT OWNERSHIP`.
+    and `EXECUTE` on `transfer_ownership` from `nova_meta_maintenance`
+    (0071).
 - **The rest of D1.1:**
   - The engine reads roles, the hierarchy and privileges from this store
     instead of a governance script.

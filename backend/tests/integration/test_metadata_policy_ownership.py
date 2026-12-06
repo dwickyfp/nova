@@ -209,34 +209,29 @@ async def test_ownership_transfer_is_a_checked_compare_and_swap(store):
     table = uuid4()
     await store.grant(table, "builder")
     transfer = "SELECT nova_meta.transfer_ownership(%s,%s,%s) AS revision"
-    # Granted to no login until the engine has its own (W5).
+    # 0071 grants it to the maintenance login, where the gateway serves
+    # GRANT OWNERSHIP of a pipe as the signed-in user; the function checks.
+    for actor in (person("eve", "analyst"), OWNERSHIP):
+        with pytest.raises(MetadataPermissionDenied):
+            await store.call(transfer, (table, "analyst", 1), actor=actor)
+    # Unknown objects are refused like unauthorized ones.
     with pytest.raises(MetadataPermissionDenied):
-        await store.call(transfer, (table, "analyst", 1), actor=person("bob", "builder"))
-    await store.environment.admin.execute(
-        "GRANT EXECUTE ON FUNCTION nova_meta.transfer_ownership(uuid,text,bigint) "
-        "TO nova_meta_maintenance")
-    try:
-        for actor in (person("eve", "analyst"), OWNERSHIP):
-            with pytest.raises(MetadataPermissionDenied):
-                await store.call(transfer, (table, "analyst", 1), actor=actor)
-        # Unknown objects are refused like unauthorized ones.
+        await store.call(transfer, (uuid4(), "analyst", 1), actor=ADMIN)
+    # Only the maintenance login may call it.
+    for workload in ("web", "query", "task", "agent"):
         with pytest.raises(MetadataPermissionDenied):
-            await store.call(transfer, (uuid4(), "analyst", 1), actor=ADMIN)
+            await store.call(transfer, (table, "analyst", 1), actor=ADMIN, workload=workload)
 
-        start = await store.revision()
-        row = await store.call(transfer, (table, "analyst", 1), actor=person("bob", "builder"))
-        assert row["revision"] == 2
-        assert await store.revision() == start + 1
-        with pytest.raises(MetadataConflict):  # read before the transfer
-            await store.call(transfer, (table, "ops", 1), actor=ADMIN)
-        # The old owner no longer may; an administrator may.
-        with pytest.raises(MetadataPermissionDenied):
-            await store.call(transfer, (table, "ops", 2), actor=person("bob", "builder"))
-        assert (await store.call(transfer, (table, "ops", 2), actor=ADMIN))["revision"] == 3
-    finally:
-        await store.environment.admin.execute(
-            "REVOKE EXECUTE ON FUNCTION nova_meta.transfer_ownership(uuid,text,bigint) "
-            "FROM nova_meta_maintenance")
+    start = await store.revision()
+    row = await store.call(transfer, (table, "analyst", 1), actor=person("bob", "builder"))
+    assert row["revision"] == 2
+    assert await store.revision() == start + 1
+    with pytest.raises(MetadataConflict):  # read before the transfer
+        await store.call(transfer, (table, "ops", 1), actor=ADMIN)
+    # The old owner no longer may; an administrator may.
+    with pytest.raises(MetadataPermissionDenied):
+        await store.call(transfer, (table, "ops", 2), actor=person("bob", "builder"))
+    assert (await store.call(transfer, (table, "ops", 2), actor=ADMIN))["revision"] == 3
     assert await store.owner(table) == {"owner_role": "ops", "source": "transfer", "revision": 3}
     # A later grant never overrides a transfer.
     assert await store.grant(table, "builder", "reconcile") == "already_owned"

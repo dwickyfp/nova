@@ -839,18 +839,32 @@ class ProxyConnection:
         text through the same pipeline as ``COM_QUERY``.
         """
         sql = body.decode("utf-8", errors="surrogateescape").strip().rstrip(";").strip()
-        statements = split_statements(sql)
-        if len(statements) != 1 or parse_prepared_statement(sql) is not None:
-            await self._write_error(1064, "A prepared statement holds exactly one statement")
-            return
-        try:
-            from app.sql_frontend.parser import parse_statement_async
+        from app.modules.query.repository import _runs_its_own_statements
 
-            await parse_statement_async(sql)
-        except ValueError as exc:
-            await self._write_error(1064, str(exc))
-            return
         num_params = len(placeholder_spans(sql))
+        if _runs_its_own_statements(self._ctx.connection):
+            try:
+                assert self._ctx.connection is not None
+                analysis = await self._ctx.connection.analyze(sql)
+            except Exception:
+                await self._write_error(1064, "The engine could not check the prepared statement")
+                return
+            if (analysis.error or len(analysis.statements) != 1 or analysis.statements[0].error
+                    or analysis.statements[0].positional_parameters != num_params
+                    or analysis.statements[0].named_parameters):
+                await self._write_error(1064, "A prepared statement requires one valid statement")
+                return
+        else:
+            if len(split_statements(sql)) != 1 or parse_prepared_statement(sql) is not None:
+                await self._write_error(1064, "A prepared statement holds exactly one statement")
+                return
+            try:
+                from app.sql_frontend.parser import parse_statement_async
+
+                await parse_statement_async(sql)
+            except ValueError as exc:
+                await self._write_error(1064, str(exc))
+                return
         try:
             columns = await self._describe_prepared(sql, num_params)
         except PrepareRefused as refused:

@@ -258,12 +258,13 @@ async fn a_lost_row_or_a_changed_value_is_a_mismatch() {
         if id == 6 { 1 } else { id * 100 + 7 }
     });
     let changed = local_target(&f, "changed", &cols, FormatVersion::V3, changed).await;
-    let (report, _) = verify(&export, &f.targets(json!([changed]))).await.unwrap();
+    let (mut report, _) = verify(&export, &f.targets(json!([changed]))).await.unwrap();
     let t = table(&report, "sales.orders");
     assert_eq!(codes(t, "mismatches"), ["content"]);
     let detail = t["mismatches"][0]["detail"].as_str().unwrap();
     assert_eq!(detail, "the rows differ in columns amount");
-    // No stored value reaches the report.
+    // A random snapshot ID can contain the same digits as a stored amount.
+    assert!(report["tables"][0]["snapshot_id"].take().is_i64());
     assert!(!report.to_string().contains("607"), "{report:#}");
 }
 

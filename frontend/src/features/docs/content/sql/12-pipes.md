@@ -288,6 +288,13 @@ AS COPY INTO <table> FROM @<stage>[/<folder>/] [FILE_FORMAT = (...)] [ON_ERROR =
   it waits for `ALTER PIPE ... RESUME`.
 - Each load runs as the user who created the pipe, under the role that
   created it. Both are checked again before every load.
+- `GRANT OWNERSHIP ON PIPE <pipe> TO ROLE <role>` gives the pipe to another
+  role, and its loads then run under that role. You need to own the pipe,
+  or use `ACCOUNTADMIN`.
+- `ALTER PIPE <pipe> SET RUN_AS_USER = <user>` changes the user its loads
+  run as. You need to own the pipe and be allowed to act as that user, or
+  use `ACCOUNTADMIN`. The user must be able to use the pipe's role.
+  `SHOW PIPES` shows the pipe's owner role and the user it runs as.
 - Without `ON_ERROR`, one bad file is skipped so the others still load.
 - The table and the stage must be in the pipe's database.
 

@@ -133,12 +133,28 @@ _SESSION_SETTING = re.compile(
 )
 
 
-def _reads_only(sql: str) -> bool:
-    """True when ``sql`` reads (or only shapes the connection)."""
+def _session_setting(sql: str) -> bool:
     text = strip_sql_comments(sql).strip()
-    if _SESSION_SETTING.match(text) and ";" not in text.rstrip(";"):
-        return True
-    return is_allowed_statement(text)
+    return bool(_SESSION_SETTING.match(text)) and ";" not in text.rstrip(";")
+
+
+def _reads_only(sql: str) -> bool:
+    """True when a StarRocks statement reads or only shapes the connection."""
+    return _session_setting(sql) or is_allowed_statement(sql)
+
+
+async def _session_read(sql: str, connection) -> bool:
+    if not _runs_its_own_statements(connection):
+        return is_allowed_statement(sql)
+    from app.modules.assistant.tools.policy import classify_analysis
+
+    try:
+        analysis = await connection.analyze(sql)
+        classification, decisions = classify_analysis(sql, analysis)
+        return classification == "read_only" and len(decisions) == 1
+    except Exception:
+        return False
+
 
 _INTEGER_COLUMNS = frozenset(
     {"tinyint", "smallint", "mediumint", "int", "integer", "bigint", "largeint"}
@@ -514,7 +530,9 @@ class ProxyQueryExecutor:
             await sink.emit(WireResult(error="Empty query", error_code=1064), more=False)
             return
         if len(statements) > 1:
-            refusal = await self._preflight(statements, username=username, session_id=session_id)
+            refusal = await self._preflight(
+                statements, username=username, session_id=session_id, connection=connection
+            )
             if refusal is not None:
                 await sink.emit(refusal, more=False)
                 return
@@ -532,7 +550,7 @@ class ProxyQueryExecutor:
                 return
 
     async def _preflight(
-        self, statements: list[str], *, username: str, session_id: str | None
+        self, statements: list[str], *, username: str, session_id: str | None, connection
     ) -> WireResult | None:
         """Refuse a script before its first statement runs."""
         preview = deepcopy(self._session)
@@ -560,6 +578,7 @@ class ProxyQueryExecutor:
             database=self._session.database,
             role=self._session.active_role,
             session_id=session_id,
+            **({"gateway_session": connection} if _runs_its_own_statements(connection) else {}),
         )
         return None if refusal is None else self._to_wire([refusal])
 
@@ -598,7 +617,7 @@ class ProxyQueryExecutor:
                 )
             return await self._emit(sink, part, more)
 
-        read_only = self._read_only_transaction(statement)
+        read_only = await self._read_only_transaction(statement, connection)
         if read_only is not None:
             return await self._emit(sink, read_only, more)
 
@@ -615,7 +634,7 @@ class ProxyQueryExecutor:
         if self._session.notebook_connection:
             statement = delete_all_as_truncate(statement) or statement
             answered = await self._notebook_statement(
-                statement, username=username, session_id=session_id
+                statement, username=username, session_id=session_id, connection=connection
             )
             if answered is not None:
                 return await self._emit(sink, answered, more)
@@ -700,7 +719,7 @@ class ProxyQueryExecutor:
         )
 
     async def _notebook_statement(
-        self, statement: str, *, username: str, session_id: str | None
+        self, statement: str, *, username: str, session_id: str | None, connection
     ) -> WireResult | None:
         """What the proxy answers itself on a notebook connection, or ``None``.
 
@@ -716,7 +735,13 @@ class ProxyQueryExecutor:
         if transaction_control(statement) is not None:
             return WireResult()
         catalog = external_catalog(self._session.database)
-        if catalog is None or _reads_only(statement):
+        if catalog is None:
+            return None
+        if not _runs_its_own_statements(connection):
+            allowed = _reads_only(statement)
+        else:
+            allowed = _session_setting(statement) or await _session_read(statement, connection)
+        if allowed:
             return None
         await self._audit_notebook_refusal(username, session_id, catalog)
         return WireResult(
@@ -748,7 +773,7 @@ class ProxyQueryExecutor:
         except Exception:  # noqa: BLE001 - the refusal stands without its audit row
             logger.warning("Could not audit a refused notebook statement")
 
-    def _read_only_transaction(self, statement: str) -> WireResult | None:
+    async def _read_only_transaction(self, statement: str, connection) -> WireResult | None:
         """Answer a client-declared read-only transaction without the engine.
 
         ``START TRANSACTION READ ONLY`` opens it and the next ``COMMIT`` or
@@ -769,7 +794,7 @@ class ProxyQueryExecutor:
         if transaction_control(statement) == "end":
             session.read_only_transaction = False
             return WireResult()
-        if not is_allowed_statement(statement):
+        if not await _session_read(statement, connection):
             return WireResult(
                 error="Cannot execute statement in a READ ONLY transaction.",
                 error_code=1792,
@@ -800,9 +825,9 @@ class ProxyQueryExecutor:
         """
         text = strip_sql_comments(sql).strip().rstrip(";").strip()
         identity = {"username": username, "connection": connection, "session_id": session_id}
-        if _METADATA_STATEMENT.match(text) and is_allowed_statement(text):
+        if _METADATA_STATEMENT.match(text) and await _session_read(text, connection):
             result = await self._collect(text, **identity)
-        elif _DESCRIBABLE.match(text) and is_allowed_statement(text):
+        elif _DESCRIBABLE.match(text) and await _session_read(text, connection):
             result = await self._collect(
                 f"SELECT * FROM ({text}) AS nova_prepare_describe LIMIT 0", **identity
             )

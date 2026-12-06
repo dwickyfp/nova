@@ -121,6 +121,13 @@ pub trait PolicyProvider: Send + Sync + Debug {
         Err(refused(table))
     }
 
+    /// Whether `role` holds `IMPERSONATE` on `user` (`GRANT IMPERSONATE ON
+    /// USER`, the policy store). A provider that does not know refuses.
+    fn may_impersonate(&self, role: &str, user: &str) -> Result<bool> {
+        let _ = (role, user);
+        Ok(false)
+    }
+
     /// Who owns each object, when ownership lives outside this provider
     /// (the LakeSpace policy store, POLICY_STORE.md). The planner asks it only
     /// when [`may`](Self::may) refuses a privilege other than `CREATE`: the
@@ -148,6 +155,25 @@ pub trait OwnerLookup: Send + Sync + Debug {
     /// (or no record). An error fails the statement: an unreachable store
     /// grants nothing.
     async fn owner(&self, object: &Securable) -> Result<Option<String>>;
+
+    /// `GRANT OWNERSHIP`: makes `role` the owner of the live `object` in
+    /// the store, which stays the authority, as `actor` (the signed-in user
+    /// and active role, which the store checks again). A lookup that only
+    /// reads refuses.
+    async fn transfer(&self, object: &Securable, role: &str, actor: &Actor) -> Result<()> {
+        let _ = (object, role, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "GRANT OWNERSHIP needs the policy store",
+        ))
+    }
+}
+
+/// Who changes ownership: the signed-in user and its active role.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Actor {
+    pub user: String,
+    pub role: String,
 }
 
 /// A privilege DDL needs.

@@ -179,6 +179,12 @@ pub enum TaskChange {
     Set(TaskSettings),
     AddAfter(Vec<String>),
     RemoveAfter(Vec<String>),
+    /// `GRANT OWNERSHIP` of a pipe: the role it now runs under and the
+    /// catalog's display copy of its owner. The policy store, the
+    /// authority, was changed first.
+    Owner(String),
+    /// `ALTER PIPE ... SET RUN_AS_USER`: the user it now runs as.
+    RunAs(String),
 }
 
 /// A task's definition and state, for `SHOW TASKS` and `DESCRIBE TASK`.
@@ -633,6 +639,9 @@ impl LakeSpaceSession {
                 policy::Privilege::Alter,
                 TaskChange::RemoveAfter(self.graph_parents(&reference, names).await?),
             ),
+            (AlterAction::Set(props), TaskKind::Pipe) => {
+                return self.set_pipe_run_as(&reference, id, props).await;
+            }
             (_, TaskKind::Task) => return Err(unsupported("this ALTER TASK action")),
             (_, TaskKind::Pipe) => return Err(unsupported("this ALTER PIPE action")),
         };
