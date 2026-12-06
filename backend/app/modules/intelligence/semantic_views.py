@@ -30,7 +30,7 @@ from app.modules.agents.semantic.runtime import (
     validate_semantic_model_ir,
 )
 from app.modules.agents.semantic.time_ranges import ExecutionTimeContext
-from app.modules.agents.semantic.verification import verify_sql_compatibility
+from app.modules.agents.semantic.verification import gateway_verifies, verify_as_caller
 from app.modules.assistant.skills import contains_credential_shape
 from app.modules.assistant.tools import policy
 from app.modules.intelligence.access import can_manage
@@ -641,7 +641,8 @@ class SemanticViewService:
                 entry["semantic_plan"] = item.get("semantic_plan") or {}
                 entry["verified_sql"] = str(item.get("verified_sql") or "")
                 verified.append(entry)
-        quality_lab = evaluate_verified_queries(row["definition"], verified)
+        quality_lab = await evaluate_verified_queries(row["definition"], verified, user=user,
+                                                      database=view.get("database_name"))
         quality_lab["unevaluated"] = max(0, len(verified) - quality_lab["total"])
         report = {
             "view_id": view_id,
@@ -678,15 +679,17 @@ class SemanticViewService:
             )
         if contains_credential_shape(body.model_dump_json()):
             raise HTTPException(status_code=422, detail="Verified query cannot contain credentials")
-        statements = split_sql_statements(body.verified_sql)
-        classification, decisions = policy.classify_statements(statements)
-        if classification != "read_only" or len(statements) != 1 or len(decisions) != 1:
-            raise HTTPException(status_code=422, detail="Verified SQL must be one read-only query")
+        if not gateway_verifies():
+            statements = split_sql_statements(body.verified_sql)
+            classification, decisions = policy.classify_statements(statements)
+            if classification != "read_only" or len(statements) != 1 or len(decisions) != 1:
+                raise HTTPException(status_code=422,
+                                    detail="Verified SQL must be one read-only query")
         try:
             ir = SemanticModelIR.from_ossie(definition)
             plan = SemanticPlan.from_dict(body.semantic_plan)
             compiled = SemanticCompiler().compile(ir, plan)
-            verify_sql_compatibility(compiled.sql, body.verified_sql)
+            await verify_as_caller(compiled.sql, body.verified_sql, user, view.get("database_name"))
         except (TypeError, KeyError, ValueError) as exc:
             raise HTTPException(status_code=422, detail="Verified query is incompatible") from exc
         verified.append(
@@ -836,7 +839,8 @@ class SemanticViewService:
                 try:
                     plan = SemanticPlan.from_dict(item["semantic_plan"])
                     compiled = SemanticCompiler().compile(ir, plan)
-                    verify_sql_compatibility(compiled.sql, item["verified_sql"])
+                    await verify_as_caller(compiled.sql, item["verified_sql"], user,
+                                           view["database_name"])
                     await self._run_validation_query(compiled.sql, user, view["database_name"])
                 except Exception:
                     errors.append("Verified query could not be compiled or executed")
@@ -850,6 +854,7 @@ class SemanticViewService:
                     active["definition"],
                     active_queries[:MAX_VERIFIED_QUERIES],
                     lambda sql: self._run_validation_query(sql, user, view["database_name"]),
+                    user=user, database=view["database_name"],
                 )
                 excess = active_queries[MAX_VERIFIED_QUERIES:]
                 if excess:

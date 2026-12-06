@@ -50,6 +50,7 @@ pub mod row_change;
 mod sample;
 pub mod schedule;
 pub mod schemas;
+mod semantic_verification;
 mod semantics;
 pub mod sql_functions;
 mod stage_reads;

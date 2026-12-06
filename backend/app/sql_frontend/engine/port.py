@@ -157,6 +157,9 @@ class EngineSession(Protocol):
         """Close the session so it is never reused, for example after an unknown commit."""
         ...
 
+    async def verify_semantic_query(self, expected: str, supplied: str) -> bool:
+        ...
+
     async def analyze(
         self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
     ) -> StatementAnalysis:
@@ -227,6 +230,9 @@ class Engine(Protocol):
     def signs_in_by_identity(self) -> bool:
         """Whether a caller's session opens by identity assertion, without a password."""
         ...
+
+    @property
+    def verifies_semantic_queries(self) -> bool: ...
 
     @property
     def analyzes_statements(self) -> bool:

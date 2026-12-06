@@ -73,3 +73,15 @@ these before building [charts](/docs/dataviz/native-dashboards) from its measure
 - A metric without a default time dimension needs an explicit date definition
   before time-based questions can be resolved reliably.
 - A successful preview describes a plan; only a completed query supplies data.
+
+## Verify a reviewed example
+
+When you add or validate a verified query on LakeSpace, your active role must
+be able to read every source in both the semantic plan and the supplied SQL.
+Verification checks the joins, projections, filters, grouping and ordering
+before the example can count as a match. A missing source or a missing grant
+leaves the example unverified.
+
+Legacy models with verified SQL stay available to their owners during
+migration. The migration report lists the model ID and owner for each model
+that needs an owner-run import before cutover.
