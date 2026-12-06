@@ -13,7 +13,7 @@
 services:
   src-fe:
     image: starrocks/fe-ubuntu:4.1.4
-    container_name: nova-mig-src-fe
+    container_name: lakespace-mig-src-fe
     hostname: src-fe
     user: root
     command:
@@ -41,7 +41,7 @@ services:
 
   src-be:
     image: starrocks/be-ubuntu:4.1.4
-    container_name: nova-mig-src-be
+    container_name: lakespace-mig-src-be
     hostname: src-be
     user: root
     command:

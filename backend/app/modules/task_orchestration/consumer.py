@@ -1,4 +1,4 @@
-"""Redis Streams consumer for ``nova-worker``.
+"""Redis Streams consumer for ``lakespace-worker``.
 
 The worker reads graph-run jobs from the scheduler's stream through a consumer
 group, so N workers share the load and an unacknowledged job is redelivered.

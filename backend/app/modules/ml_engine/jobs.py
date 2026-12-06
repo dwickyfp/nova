@@ -558,7 +558,7 @@ async def wait_for_training(
                     error_message="No ML worker picked up the training job",
                 ):
                     raise MLJobUnavailable(
-                        "No ML worker picked up the training job; is nova-worker running?"
+                        "No ML worker picked up the training job; is lakespace-worker running?"
                     )
                 continue
             if waited >= timeout_seconds:

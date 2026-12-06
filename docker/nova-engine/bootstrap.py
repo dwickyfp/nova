@@ -1,4 +1,4 @@
-"""One-shot, idempotent setup for the `nova-engine` Compose profile.
+"""One-shot, idempotent setup for the `lakespace-engine` Compose profile.
 
 Runs in the backend image (Python, psycopg, cryptography) after the catalog
 database and Polaris are up. It:
@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 STATE = Path(os.environ.get("LAKESPACE_ENGINE_STATE", "/nova-engine"))
-GATEWAY_UID = 10010  # the nova-gateway image's user
+GATEWAY_UID = 10010  # the lakespace-gateway image's user
 #: The app's user, which reads the MySQL proxy's key; unset keeps it root's.
 APP_UID = int(os.environ["LAKESPACE_APP_UID"]) if os.environ.get("LAKESPACE_APP_UID") else None
 # Rebrand R1 renamed these engine settings to LAKESPACE_* without a fallback.
@@ -70,7 +70,7 @@ def engine_database() -> str:
     from psycopg import sql
     from psycopg.conninfo import make_conninfo
 
-    host = os.environ.get("LAKESPACE_ENGINE_DB_HOST", "nova-catalog-db")
+    host = os.environ.get("LAKESPACE_ENGINE_DB_HOST", "lakespace-catalog-db")
     admin = make_conninfo(host=host, dbname="polaris", user="catalog_admin",
                           password=env("CATALOG_DB_ADMIN_PASSWORD"))
     owner_pw, app_pw = env("LAKESPACE_ENGINE_DB_OWNER_PASSWORD"), env("LAKESPACE_ENGINE_DB_APP_PASSWORD")
@@ -150,6 +150,22 @@ PRINCIPALS = {
 }
 
 
+OLD_LAKE_ENDPOINT = "http://nova-lake:9000"  # rebrand-r5b: keep
+LAKE_ENDPOINT = "http://lakespace-lake:9000"
+
+
+def update_lake_endpoints(catalog: dict, put) -> None:
+    storage = catalog.get("storageConfigInfo") or {}
+    changes = {
+        field: LAKE_ENDPOINT for field in ("endpoint", "endpointInternal", "stsEndpoint")
+        if storage.get(field) == OLD_LAKE_ENDPOINT
+    }
+    if changes:
+        put({"currentEntityVersion": catalog["entityVersion"], "storageConfigInfo": storage | changes})
+        for field in changes:
+            print(f"polaris: updated {field} from {OLD_LAKE_ENDPOINT} to {LAKE_ENDPOINT}")
+
+
 def polaris(api: str, catalog: str, warehouse: str, lake_endpoint: str) -> dict[str, str]:
     """The catalog and the engine principals; ``client_id:client_secret`` by name."""
 
@@ -179,7 +195,8 @@ def polaris(api: str, catalog: str, warehouse: str, lake_endpoint: str) -> dict[
         "client_secret": env("POLARIS_ROOT_SECRET"), "scope": "PRINCIPAL_ROLE:ALL"})
     bearer = token["access_token"]
     management = "/api/management/v1"
-    status, _ = call("GET", f"{management}/catalogs/{catalog}", token=bearer, ok=(404,))
+    catalog_path = f"{management}/catalogs/{catalog}"
+    status, existing = call("GET", catalog_path, token=bearer, ok=(404,))
     if status == 404:
         call("POST", f"{management}/catalogs", token=bearer, body={"catalog": {
             "name": catalog, "type": "INTERNAL",
@@ -191,6 +208,9 @@ def polaris(api: str, catalog: str, warehouse: str, lake_endpoint: str) -> dict[
                 "pathStyleAccess": True,
                 "roleArn": "arn:aws:iam::000000000000:role/nova-lake",
                 "kmsUnavailable": True, "region": "us-east-1"}}})
+
+    else:
+        update_lake_endpoints(existing, lambda body: call("PUT", catalog_path, body, token=bearer))
 
     saved_path = STATE / "principals.json"
     saved: dict[str, str] = json.loads(saved_path.read_text()) if saved_path.exists() else {}
@@ -230,9 +250,31 @@ def certificates(names: dict[str, list[str]]) -> None:
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+    def subject_name(host: str) -> x509.GeneralName:
+        try:
+            return x509.IPAddress(ipaddress.ip_address(host))
+        except ValueError:
+            return x509.DNSName(host)
+
     tls = STATE / "tls"
     tls.mkdir(mode=0o755, exist_ok=True)
-    if (tls / "ca.crt").exists() and all((tls / f"{n}.crt").exists() for n in names):
+    if any(tls.iterdir()):
+        try:
+            ca = x509.load_pem_x509_certificate((tls / "ca.crt").read_bytes())
+            for service, hosts in names.items():
+                cert = x509.load_pem_x509_certificate((tls / f"{service}.crt").read_bytes())
+                cert.verify_directly_issued_by(ca)
+                key = serialization.load_pem_private_key((tls / f"{service}.key").read_bytes(), None)
+                if cert.public_key() != key.public_key():
+                    raise ValueError("Certificate key mismatch")
+                san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+                if not all(subject_name(host) in san for host in hosts):
+                    raise ValueError("Missing service name")
+        except Exception as exc:
+            raise SystemExit(
+                "Existing engine TLS cannot serve the configured names. Follow "
+                "Offline certificate rotation in docker/nova-engine/README.md."
+            ) from exc
         return
     now = datetime.datetime.now(datetime.UTC)
     ca_key = ec.generate_private_key(ec.SECP256R1())
@@ -247,12 +289,7 @@ def certificates(names: dict[str, list[str]]) -> None:
           .sign(ca_key, hashes.SHA256()))
     for service, hosts in names.items():
         key = ec.generate_private_key(ec.SECP256R1())
-        alternatives: list[x509.GeneralName] = []
-        for host in hosts:
-            try:
-                alternatives.append(x509.IPAddress(ipaddress.ip_address(host)))
-            except ValueError:
-                alternatives.append(x509.DNSName(host))
+        alternatives = [subject_name(host) for host in hosts]
         certificate = (
             x509.CertificateBuilder()
             .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hosts[0])]))
@@ -325,7 +362,7 @@ def host_names(variable: str) -> list[str]:
 
 def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]:
     catalog = os.environ.get("LAKESPACE_CATALOG_NAME", "nova")
-    lake_endpoint = os.environ.get("LAKESPACE_LAKE_ENDPOINT", "http://nova-lake:9000")
+    lake_endpoint = os.environ.get("LAKESPACE_LAKE_ENDPOINT", LAKE_ENDPOINT)
     ai_endpoint = os.environ.get("LAKESPACE_AI_ENDPOINT")
     ai = {"ai_functions": {"endpoint": ai_endpoint, "token": {"file": env("LAKESPACE_AI_TOKEN_FILE")}}} if ai_endpoint else {}
     return {
@@ -337,7 +374,7 @@ def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]
         "databases": [{
             "name": os.environ.get("LAKESPACE_ENGINE_DATABASE", "lake"),
             "iceberg": {
-                "uri": os.environ.get("LAKESPACE_POLARIS_URI", "http://nova-polaris:8181/api/catalog"),
+                "uri": os.environ.get("LAKESPACE_POLARIS_URI", "http://lakespace-polaris:8181/api/catalog"),
                 "warehouse": catalog,
                 "credential": principals["nova_planner"],
                 "lake_root": f"s3://{env('LAKE_BUCKET')}/warehouse",
@@ -365,13 +402,18 @@ def refuse_renamed_settings() -> None:
 def main() -> int:
     refuse_renamed_settings()
     STATE.mkdir(mode=0o755, exist_ok=True)
+    certificates({
+        "gateway": ["lakespace-gateway", "localhost", "127.0.0.1"],
+        "proxy": ["lakespace-proxy", "lakespace-backend", "localhost", "127.0.0.1",
+                  *host_names("LAKESPACE_PROXY_TLS_NAMES")],
+    })
     engine_db = engine_database()
     catalog = os.environ.get("LAKESPACE_CATALOG_NAME", "nova")
-    api = os.environ.get("LAKESPACE_POLARIS_MANAGEMENT_URI", "http://nova-polaris:8181")
+    api = os.environ.get("LAKESPACE_POLARIS_MANAGEMENT_URI", "http://lakespace-polaris:8181")
     for _ in range(120):
         try:
             urllib.request.urlopen(
-                os.environ.get("LAKESPACE_POLARIS_HEALTH_URI", "http://nova-polaris:8182")
+                os.environ.get("LAKESPACE_POLARIS_HEALTH_URI", "http://lakespace-polaris:8182")
                 + "/q/health/ready", timeout=2)
             break
         except Exception:
@@ -379,12 +421,7 @@ def main() -> int:
     else:
         raise SystemExit("polaris did not become ready")
     principals = polaris(api, catalog, f"s3://{env('LAKE_BUCKET')}/warehouse",
-                         os.environ.get("LAKESPACE_LAKE_ENDPOINT", "http://nova-lake:9000"))
-    certificates({
-        "gateway": ["nova-gateway", "lakespace-gateway", "localhost", "127.0.0.1"],
-        "proxy": ["nova-proxy", "nova-backend", "lakespace-proxy", "localhost", "127.0.0.1",
-                  *host_names("LAKESPACE_PROXY_TLS_NAMES")],
-    })
+                         os.environ.get("LAKESPACE_LAKE_ENDPOINT", LAKE_ENDPOINT))
     write_private(STATE / "gateway.json",
                   json.dumps(gateway_config(principals, engine_db), indent=2).encode(),
                   owner=GATEWAY_UID)

@@ -70,7 +70,7 @@ are not used for production SQL classification.
 ## Configuration
 
 Stages remain schema-bound metadata in NOVA_SYSTEM; storage connections and
-credentials remain in nova.yaml and environment/secret providers. The frontend
+credentials remain in lakespace.yaml and environment/secret providers. The frontend
 requires no new persistent schema. Parser regeneration uses the existing pinned
 ANTLR 4.13.2 generator at build time, with committed Python artifacts.
 

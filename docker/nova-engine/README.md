@@ -11,15 +11,15 @@ Which app paths serve the Nova engine is tracked in the
 ## Services
 
 All of them are in `docker/docker-compose-engine.yml` under the
-`nova-engine` profile, on the `nova` network, with no host port.
+`lakespace-engine` profile, on the `nova` network, with no host port.
 
 | Service | Role |
 |---|---|
-| `nova-catalog-db` | PostgreSQL 17: the Polaris database and the engine database `nova_engine` |
-| `nova-lake`, `nova-lake-init` | MinIO with STS: the lake bucket and Polaris's storage user |
-| `nova-polaris-bootstrap`, `nova-polaris` | The Iceberg REST catalog (Polaris 1.9.1) |
-| `nova-engine-bootstrap` | One-shot, idempotent ([`bootstrap.py`](bootstrap.py)): engine database logins and migrations, the lake catalog and one Polaris principal per engine function, runtime TLS, the gateway configuration |
-| `nova-gateway` | The Flight SQL gateway (`docker/nova-gateway.Dockerfile`), TLS on port 32010 inside the network |
+| `lakespace-catalog-db` | PostgreSQL 17: the Polaris database and the engine database `nova_engine` |
+| `lakespace-lake`, `lakespace-lake-init` | MinIO with STS: the lake bucket and Polaris's storage user |
+| `lakespace-polaris-bootstrap`, `lakespace-polaris` | The Iceberg REST catalog (Polaris 1.9.1) |
+| `lakespace-engine-bootstrap` | One-shot, idempotent ([`bootstrap.py`](bootstrap.py)): engine database logins and migrations, the lake catalog and one Polaris principal per engine function, runtime TLS, the gateway configuration |
+| `lakespace-gateway` | The Flight SQL gateway (`docker/lakespace-gateway.Dockerfile`), TLS on port 32010 inside the network |
 
 The service definitions follow the tested template in
 [`engine/catalog-stack`](../../engine/catalog-stack/compose.yaml) and reuse
@@ -53,7 +53,7 @@ Engine principal secrets that Polaris issues are kept in the
 ## TLS
 
 The bootstrap issues a CA and server certificates for the gateway
-(`nova-gateway`) and the MySQL proxy (`nova-proxy`, `nova-backend`) into the
+(`lakespace-gateway`) and the MySQL proxy (`lakespace-proxy`, `lakespace-backend`) into the
 state volume (`tls/`), once per volume. The CA key is never written, so a new
 volume means a new CA. Keys are mode 600; the gateway's belongs to its
 unprivileged user. Nothing is committed.
@@ -71,12 +71,12 @@ the gateway refuses every identity assertion.
 ## Run it
 
 ```sh
-docker compose -f docker/docker-compose-engine.yml --profile nova-engine \
-  up -d --build --wait nova-gateway
+docker compose -f docker/docker-compose-engine.yml --profile lakespace-engine \
+  up -d --build --wait lakespace-gateway
 ```
 
 To point the app at it, a deployment sets `LAKESPACE_ENGINE=nova`,
-`LAKESPACE_GATEWAY_LOCATION=grpc+tls://nova-gateway:32010` and
+`LAKESPACE_GATEWAY_LOCATION=grpc+tls://lakespace-gateway:32010` and
 `LAKESPACE_GATEWAY_TLS_ROOT_CERTS` to the CA file from the state volume
 (`/nova-engine/tls/ca.crt` when the volume is mounted read-only at
 `/nova-engine`). The app refuses to start with an incomplete gateway
@@ -94,3 +94,30 @@ assertion.
   can verify, which is separate work.
 - Backups of the catalog database, the engine database and the lake: see the
   [recovery drill](../../engine/README.md#run-a-recovery-drill).
+
+## Offline certificate rotation
+
+Before upgrading, stop all old application, proxy and engine processes. Keep the existing
+Compose project name and all named volumes. Save a restricted backup of the engine state
+volume and record which clients trust its CA. Review the resolved volume names with
+`docker compose config --volumes` and the resolved volume definitions before starting services.
+
+The bootstrap checks the certificate and key for each service and the DNS and IP names
+that the service will use. An incompatible or incomplete TLS directory stops bootstrap.
+To rotate the locally issued CA, keep all clients stopped and use a maintenance mount of
+the same state volume. Move its entire `tls` directory to a private backup on protected
+storage. Leave the rest of the volume in place, including the engine principal credentials.
+Run the engine bootstrap as a one-shot with the new deployment configuration. It issues a
+CA and service certificates in the empty TLS directory. Verify the new CA fingerprint
+through your deployment's trusted channel and install the public CA in every client trust
+store before starting the gateway, proxy and clients. Deployments using their own CA can
+stage a complete replacement certificate and key set from that CA instead. To roll back,
+stop the processes and restore the complete saved TLS set together with the matching
+client trust configuration.
+
+The bootstrap also updates the three S3 endpoint fields in the existing Polaris catalog
+(`endpoint`, `endpointInternal`, and `stsEndpoint`). Each field moves from
+`http://nova-lake:9000` to `http://lakespace-lake:9000` on an exact match. <!-- rebrand-r5b: keep -->
+It uses the catalog version read from Polaris. A version conflict stops the update so the
+next bootstrap can read the new state.
+The update preserves the bucket, allowed locations, storage role and custom endpoints.

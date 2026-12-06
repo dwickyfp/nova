@@ -1,4 +1,4 @@
-"""End-to-end tests for ``nova-worker`` against real StarRocks + Redis (NOVA-36).
+"""End-to-end tests for ``lakespace-worker`` against real StarRocks + Redis (NOVA-36).
 
 The unit suite proves the DAG semantics and idempotency with fakes. This suite
 proves the acceptance criteria that only a real engine can:

@@ -93,6 +93,7 @@ services:
 
 volumes:
   minio-data:
+    name: "${COMPOSE_PROJECT_NAME}_minio-data"
 
 networks:
   engine-test:

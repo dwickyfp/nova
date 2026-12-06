@@ -143,7 +143,7 @@ Failure to pre-read (unreachable endpoint, missing credential, <2 lines) falls b
 
 ## Credential injection
 
-`get_credential_params("s3")` (`injector.py:26`) reads the storage connection from `nova.yaml`/env via `app.core.config`. There is **no hardcoded fallback** — when nothing is configured the parameter set is empty and the `FILES()` call fails loudly instead of authenticating with a well-known default.
+`get_credential_params("s3")` (`injector.py:26`) reads the storage connection from `lakespace.yaml`/env via `app.core.config`. There is **no hardcoded fallback** — when nothing is configured the parameter set is empty and the `FILES()` call fails loudly instead of authenticating with a well-known default.
 
 For S3/MinIO the injected params are:
 

@@ -1,4 +1,4 @@
-# nova-scheduler
+# lakespace-scheduler
 
 The scheduler decides when a task graph runs. A PostgreSQL leader lease fences
 occurrence reservations. One transaction stores the occurrence, graph run,

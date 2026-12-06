@@ -126,10 +126,10 @@ docker compose -f docker-compose-engine.yml ps
 
 Container utama yang seharusnya aktif:
 
-- `nova-starrocks-fe`
-- `nova-starrocks-be`
-- `nova-minio`
-- `nova-redis`
+- `lakespace-starrocks-fe`
+- `lakespace-starrocks-be`
+- `lakespace-minio`
+- `lakespace-redis`
 
 Pantau proses startup bila diperlukan:
 
@@ -339,7 +339,7 @@ dan port MySQL, dan membagi klien MySQL ke replika proxy:
 ```bash
 docker compose -f docker/docker-compose-engine.yml \
   -f docker/docker-compose.split.yml --profile app up -d \
-  --scale nova-query=3 --scale nova-proxy=2
+  --scale lakespace-query=3 --scale lakespace-proxy=2
 ```
 
 HTTPS di gateway bersifat opsional: salin `docker/gateway/tls.conf.example` ke
@@ -370,7 +370,7 @@ tervalidasi pada deployment yang sama.
 
 `ML_TRAINING_EXECUTOR=worker` (dipakai `./dev.sh` dan compose split)
 membuat `CREATE ML_MODEL` dan `POST /api/v1/ml/train` mengantrekan job untuk
-`nova-worker`, lalu menunggu hasilnya; kontrak respons tidak berubah. Job tidak
+`lakespace-worker`, lalu menunggu hasilnya; kontrak respons tidak berubah. Job tidak
 menyimpan kredensial. Worker melatih sebagai user pemanggil hanya selama sesi
 yang sama masih hidup dengan user, role aktif, dan versi security-context yang
 sama; bila tidak, job gagal dengan `session_expired`. Job yang tidak diambil
@@ -481,7 +481,7 @@ Sekali saja:
 ```bash
 cd docker
 # docker/.env: LAKESPACE_OPENSANDBOX_API_KEY=   (openssl rand -hex 32)
-docker build -t nova-notebook-runtime:dev notebook-runtime
+docker build -t lakespace-notebook-runtime:dev notebook-runtime
 docker compose -p docker -f docker-compose-engine.yml up -d --no-deps opensandbox-server
 ```
 
@@ -493,7 +493,7 @@ NOTEBOOK_PROXY_ADDRESS=         # IP host dilihat dari container, OrbStack: 0.25
 NOTEBOOK_SANDBOX_NETWORKS=      # OrbStack: 127.0.0.1/32,0.250.250.0/24
 ```
 
-Runtime dijalankan oleh `nova-worker` (langkah 5), jadi worker harus hidup.
+Runtime dijalankan oleh `lakespace-worker` (langkah 5), jadi worker harus hidup.
 Di notebook, `con = lakespace.connect()` (tanpa import) sudah terhubung
 ke semua catalog yang dilihat role aktif (`nova`, Postgres, Snowflake). Contoh
 lengkap (baca tiga catalog, transformasi, merge ke Nova dan Postgres) ada di
@@ -509,13 +509,13 @@ koneksi yang dibuka backend sendiri (metadata dan write-back), petakan host itu
 di `backend/.env`; engine tetap memakai alamat aslinya:
 
 ```bash
-CATALOG_DIRECT_HOSTS={"catalog-test-postgres":"nova-catalog-test-postgres.orb.local"}
+CATALOG_DIRECT_HOSTS={"catalog-test-postgres":"lakespace-catalog-test-postgres.orb.local"}
 ```
 Buka **Workspaces → Notebook**, lalu **Start** pada pil runtime. Sel pertama
 siap kira-kira 10–20 detik setelah start. Tes kernel berjalan di dalam image:
 
 ```bash
-docker run --rm --entrypoint python nova-notebook-runtime:dev -m pytest -q -p no:cacheprovider /opt/nova/tests
+docker run --rm --entrypoint python lakespace-notebook-runtime:dev -m pytest -q -p no:cacheprovider /opt/lakespace/tests
 ```
 
 Cek ujung ke ujung terhadap stack dev yang sedang berjalan. Skrip membuat
@@ -531,9 +531,9 @@ LAKESPACE_USER=nova_admin uv run --no-sync python scripts/notebook_live_check.py
 
 ---
 
-## 4. Jalankan nova-scheduler
+## 4. Jalankan lakespace-scheduler
 
-`nova-scheduler` adalah proses terpisah (bukan bagian dari FastAPI) yang
+`lakespace-scheduler` adalah proses terpisah (bukan bagian dari FastAPI) yang
 menghitung waktu cron/interval dan menyimpan reservasi, graph run, job serta
 outbox secara atomik di PG. Redis membawa wakeup. Scheduler membaca timezone
 engine dan menangani pemeliharaan Streams; eksekusi SQL task dimiliki worker.
@@ -583,14 +583,14 @@ sama — instance lain menunggu leader-lock dan tidak akan enqueue.
 Untuk memverifikasi job masuk stream:
 
 ```bash
-docker exec -it nova-redis redis-cli -a nova_redis_2026 XLEN lakespace:tasks:graph_runs
+docker exec -it lakespace-redis redis-cli -a nova_redis_2026 XLEN lakespace:tasks:graph_runs
 ```
 
 ---
 
-## 5. Jalankan nova-worker
+## 5. Jalankan lakespace-worker
 
-`nova-worker` adalah proses terpisah yang mengonsumsi job graph-run dari Redis
+`lakespace-worker` adalah proses terpisah yang mengonsumsi job graph-run dari Redis
 Streams, mengklaim job durable, mengeksekusi node DAG yang siap, dan memajukan
 state graph di PG. Eksekusi memakai **delegate-first**: `SUBMIT TASK` dikirim pada
 koneksi user pemilik task, sehingga RBAC StarRocks ditegakkan engine.
@@ -618,7 +618,7 @@ REDIS_URL=redis://:nova_redis_2026@localhost:6379/0
 TASK_STREAM_KEY=lakespace:tasks:graph_runs
 TASK_STREAM_GROUP=nova-workers
 
-WORKER_NAME=nova-worker
+WORKER_NAME=lakespace-worker
 WORKER_TASK_POLL_INTERVAL_SECONDS=1
 WORKER_TASK_POLL_TIMEOUT_SECONDS=14400
 WORKER_HEARTBEAT_TIMEOUT_SECONDS=120
@@ -731,12 +731,12 @@ definisi task pemilik lain — `when_expr`, jadwal, dan `created_by`-nya.
 Untuk memverifikasi worker mengonsumsi:
 
 ```bash
-docker exec -it nova-redis redis-cli -a nova_redis_2026 XPENDING lakespace:tasks:graph_runs nova-workers
+docker exec -it lakespace-redis redis-cli -a nova_redis_2026 XPENDING lakespace:tasks:graph_runs nova-workers
 ```
 
 ### Rekonsiliasi native (NOVA-37)
 
-Reconciler berjalan **di dalam proses `nova-worker`**, pada cadence yang sama
+Reconciler berjalan **di dalam proses `lakespace-worker`**, pada cadence yang sama
 dengan reconcile cycle (`WORKER_RECONCILE_INTERVAL_SECONDS`, default 30 detik).
 Tidak ada proses atau kelas reconciler kedua — `Reconciler` yang sudah ada
 diperluas. Setiap pass melakukan tiga hal, berurutan:
@@ -846,14 +846,14 @@ tanpa rebuild image:
 
 ```bash
 cd /Users/dwickyferiansyahputra/Public/Research/nova
-docker stop nova-backend nova-worker   # sekali, jika profil app pernah dijalankan
+docker stop lakespace-backend lakespace-worker   # sekali, jika profil app pernah dijalankan
 UV_NO_SYNC=1 ./dev.sh
 ```
 
 - Web dan query memakai `uvicorn --reload` yang mengawasi `backend/app`.
   Proxy MySQL berjalan sebagai proses tersendiri. `--split` tetap diterima
   untuk kompatibilitas; pemisahan ini adalah perilaku default.
-- Scheduler dan `nova-worker` dijalankan lewat
+- Scheduler dan `lakespace-worker` dijalankan lewat
   `watchfiles` dan restart sendiri saat file Python di `backend/app` berubah.
 - Vite me-reload UI seperti biasa.
 - `UV_NO_SYNC=1` menjaga venv host apa adanya. Di macOS yang tidak bisa memuat
@@ -920,12 +920,12 @@ dan akses ke penyedia secret yang sama dengan backend. Worker membuka koneksi
 ke cluster sumber dan menyelesaikan referensi secret saat job berjalan.
 
 Untuk deployment Compose dengan profil `app`, `docker-compose-engine.yml`
-menjalankan `nova-worker` bersama backend. Isi kredensial akun worker khusus
+menjalankan `lakespace-worker` bersama backend. Isi kredensial akun worker khusus
 (`WORKER_IMPERSONATION_USER`, `WORKER_IMPERSONATION_PASSWORD`, dan, jika Ranger
 aktif, `WORKER_IMPERSONATION_ROLE`) di `docker/.env` sebelum mengaktifkan profil
 tersebut. Jangan gunakan akun `root` atau `nova_admin`.
 
-Otomasi agen terjadwal di Studio juga berjalan di `nova-worker`, sebagai pemilik
+Otomasi agen terjadwal di Studio juga berjalan di `lakespace-worker`, sebagai pemilik
 jadwal. Berikan akun worker impersonation terbatas untuk setiap pemilik yang
 jadwalnya perlu berjalan:
 
@@ -969,6 +969,15 @@ proses lama dan baru bersamaan.
 
 ---
 
+## Upgrade nama service dan konfigurasi LakeSpace
+
+Hentikan proses lama sebelum menyalakan versi baru. Gunakan nama project Compose
+yang sama agar volume data yang terpasang tetap sama. Periksa nama fisik volume di
+hasil `docker compose config`. Ganti referensi file konfigurasi lokal menjadi
+`lakespace.yaml`, sesuaikan bind mount dan hostname service, lalu build image
+dengan tag baru. Untuk volume engine yang sudah berisi sertifikat, ikuti
+[rotasi sertifikat offline](docker/nova-engine/README.md#offline-certificate-rotation).
+
 ## Menghentikan Nova
 
 Hentikan launcher `dev.sh` dengan `Ctrl+C`; launcher meneruskan shutdown ke
@@ -1004,7 +1013,7 @@ Commit hasil generate bersama perubahan `.g4`. CI `grammar-drift` menjalankan
 ulang generator dan gagal bila artefak yang di-commit tidak identik dengan
 hasil generate, atau bila ada suntingan di luar blok `NOVA-BEGIN`/`NOVA-END`.
 
-Test khusus `nova-scheduler` (unit, tanpa engine/Redis):
+Test khusus `lakespace-scheduler` (unit, tanpa engine/Redis):
 
 ```bash
 cd backend
@@ -1020,7 +1029,7 @@ cd backend
 uv run pytest tests/integration/test_task_scheduler.py -v
 ```
 
-Test khusus `nova-worker` (unit, tanpa engine/Redis):
+Test khusus `lakespace-worker` (unit, tanpa engine/Redis):
 
 ```bash
 cd backend
@@ -1099,8 +1108,8 @@ Periksa container:
 ```bash
 cd docker
 docker compose -f docker-compose-engine.yml ps
-docker logs nova-starrocks-fe --tail 100
-docker logs nova-starrocks-be --tail 100
+docker logs lakespace-starrocks-fe --tail 100
+docker logs lakespace-starrocks-be --tail 100
 ```
 
 StarRocks membutuhkan waktu lebih lama daripada service lain ketika startup

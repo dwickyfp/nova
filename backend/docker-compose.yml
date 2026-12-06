@@ -1,7 +1,7 @@
 services:
   starrocks-fe:
     image: starrocks/fe-ubuntu:4.1.4
-    container_name: nova-sr-fe
+    container_name: lakespace-sr-fe
     ports:
       - "9030:9030"    # MySQL protocol
       - "8030:8030"    # HTTP (web UI)
@@ -23,7 +23,7 @@ services:
 
   starrocks-be:
     image: starrocks/be-ubuntu:4.1.4
-    container_name: nova-sr-be
+    container_name: lakespace-sr-be
     depends_on:
       starrocks-fe:
         condition: service_healthy
@@ -37,7 +37,7 @@ services:
 
   minio:
     image: ghcr.io/teableio/minio:RELEASE.2025-04-22T22-12-26Z
-    container_name: nova-minio
+    container_name: lakespace-minio
     command: server /data --console-address ":9001"
     ports:
       - "9000:9000"    # S3 API
@@ -57,7 +57,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: nova-redis
+    container_name: lakespace-redis
     ports:
       - "6379:6379"
     volumes:
@@ -72,9 +72,13 @@ services:
 
 volumes:
   sr-fe-meta:
+    name: "${COMPOSE_PROJECT_NAME}_sr-fe-meta"
   sr-be-storage:
+    name: "${COMPOSE_PROJECT_NAME}_sr-be-storage"
   minio-data:
+    name: "${COMPOSE_PROJECT_NAME}_minio-data"
   redis-data:
+    name: "${COMPOSE_PROJECT_NAME}_redis-data"
 
 networks:
   nova:

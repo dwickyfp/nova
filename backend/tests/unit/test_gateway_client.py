@@ -130,7 +130,7 @@ class FakeGateway(flight.FlightServerBase):
                 "lakespace-code": "LAKESPACE_SYNTAX_ERROR", "lakespace-sqlstate": "42601",
                 "lakespace-line": "1", "lakespace-column": "1", "lakespace-query-id": "q-err",
                 "lakespace-retryable": "no",
-                # Non-ASCII goes as binary metadata (nova-gateway, NSQL-ERR-004).
+                # Non-ASCII goes as binary metadata (lakespace-gateway, NSQL-ERR-004).
                 "lakespace-hint-bin": "did you mean café?".encode(),
             })
             raise flight.FlightServerError("syntax error: unexpected SELEC")

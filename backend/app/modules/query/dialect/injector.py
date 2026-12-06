@@ -3,14 +3,14 @@
 Loads storage credentials from config and injects them into SQL
 so users never see or type storage credentials.
 
-Credentials come from `nova.yaml` / env via `app.core.config`; there is no
+Credentials come from `lakespace.yaml` / env via `app.core.config`; there is no
 hardcoded fallback. When the storage connection is not configured the parameter
 set is returned without credentials, so the FILES() call fails loudly instead of
 silently authenticating with a well-known default.
 
 A connection may instead name a credential in an external secret store via
 ``secret_ref`` (see `app.storage.secrets`). In that case the reference is
-resolved at injection time and the inline ``nova.yaml`` values are ignored
+resolved at injection time and the inline ``lakespace.yaml`` values are ignored
 entirely. Resolution is fail-closed: if the provider cannot resolve the
 reference, the query fails with a redacted error rather than silently falling
 back to the inline credentials — see ``resolve_storage_credentials``.

@@ -1,6 +1,6 @@
 """The notebook runtime worker.
 
-Runs in ``nova-worker``. For each live runtime it drains one FIFO queue of jobs
+Runs in ``lakespace-worker``. For each live runtime it drains one FIFO queue of jobs
 (start, execute, restart, install, stop) under a Redis lease, so a kernel runs
 one thing at a time while different runtimes run in parallel, and a second
 worker never drives the same kernel. It is the only writer of a runtime's live

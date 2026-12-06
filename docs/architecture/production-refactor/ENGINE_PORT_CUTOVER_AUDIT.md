@@ -26,7 +26,7 @@ proxy addendum, [IDENTITY_ASSERTION.md](../native-engine/IDENTITY_ASSERTION.md),
   (`assertion.py`). Only tests construct it: `test_nova_gateway_e2e.py` and,
   with PR #465, `test_nova_dataset_inspection.py` replace the engine inside
   the test.
-- Compose (`docker/docker-compose-engine.yml`) has no `nova-gateway`
+- Compose (`docker/docker-compose-engine.yml`) has no `lakespace-gateway`
   service, no Polaris and no engine PG database. The engine catalog stack
   (`engine/catalog-stack/compose.yaml`) runs Polaris, PostgreSQL and MinIO
   for engine CI only. (The nginx edge of

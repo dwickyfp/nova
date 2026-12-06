@@ -3,7 +3,7 @@
 This package holds the parts of storage access that are *not* the SQL dialect:
 currently the secret-reference layer (``novacore.storage.secrets``), which lets
 a storage connection name a credential in an external secret store instead of
-carrying the value in ``nova.yaml``.
+carrying the value in ``lakespace.yaml``.
 
 Credentials themselves never live here — only *references* to them and the
 adapters that resolve a reference into a value at the moment it is needed.

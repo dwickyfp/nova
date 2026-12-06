@@ -97,12 +97,12 @@ async def main() -> None:
     print(json.dumps({"phase": "starting", "database": database,
                       "task": task_name}), flush=True)
 
-    settings.STARROCKS_HOST = os.environ.get("LAKESPACE_SMOKE_SR_HOST", "nova-starrocks-fe")
+    settings.STARROCKS_HOST = os.environ.get("LAKESPACE_SMOKE_SR_HOST", "lakespace-starrocks-fe")
     settings.STARROCKS_FE_MYSQL_PORT = int(os.environ.get("LAKESPACE_SMOKE_SR_PORT", "9030"))
     settings.STARROCKS_ROOT_USER = "root"
     settings.STARROCKS_ROOT_PASSWORD = os.environ.get("LAKESPACE_SMOKE_SR_PASSWORD", "")
     existing_redis = urlsplit(settings.REDIS_URL)
-    settings.REDIS_URL = os.environ.get("LAKESPACE_SMOKE_REDIS_URL", "redis://nova-redis:6379/15")
+    settings.REDIS_URL = os.environ.get("LAKESPACE_SMOKE_REDIS_URL", "redis://lakespace-redis:6379/15")
     settings.LAKESPACE_TIMEZONE = "UTC"
     settings.TASK_STREAM_KEY = stream_key
     settings.TASK_STREAM_GROUP = f"nova-smoke-{suffix}"

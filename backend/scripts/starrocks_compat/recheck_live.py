@@ -296,7 +296,7 @@ def kafka_produce(topic: str, lines: list[str]) -> int:
             "docker",
             "exec",
             "-i",
-            "nova-kafka",
+            "lakespace-kafka",
             "/opt/kafka/bin/kafka-console-producer.sh",
             "--bootstrap-server",
             "kafka:9092",
@@ -316,7 +316,7 @@ def kafka_delete_topic(topic: str) -> None:
         [
             "docker",
             "exec",
-            "nova-kafka",
+            "lakespace-kafka",
             "/opt/kafka/bin/kafka-topics.sh",
             "--bootstrap-server",
             "kafka:9092",

@@ -9,7 +9,7 @@ Design constraints (roadmap #7, ``docs/21-backup-recovery.md``):
   mutating endpoints with ``require_role`` — the frontend is not a security
   boundary (AGENTS.md §6).
 - **No credential ever leaves the service.** A repository names a storage
-  connection; the secret is resolved server-side from ``nova.yaml`` and is
+  connection; the secret is resolved server-side from ``lakespace.yaml`` and is
   never accepted on a request or returned in a response, log, or
   ``NOVA_SYSTEM`` row.
 - **Engine surface only.** Snapshot and recycle-bin listings are read with

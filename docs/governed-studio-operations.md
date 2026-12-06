@@ -441,7 +441,7 @@ guard check uses the same configuration:
 docker compose --project-directory "$PWD/docker" \
   --project-name "$LAKESPACE_GOVERNED_PROJECT" \
   --env-file "$LAKESPACE_GOVERNED_ACCEPTANCE_ENV" \
-  -f "$LAKESPACE_GOVERNED_COMPOSE_FILE" exec nova-backend \
+  -f "$LAKESPACE_GOVERNED_COMPOSE_FILE" exec lakespace-backend \
   python scripts/verify_ranger_e2e.py
 ```
 

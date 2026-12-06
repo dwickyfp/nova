@@ -18,9 +18,9 @@ All three are in `docker/docker-compose-engine.yml` under the profile
 
 | Service | Image (pinned by digest in the file) | Inside the network | Host port | Limits |
 | --- | --- | --- | --- | --- |
-| `kafka` (`nova-kafka`) | `apache/kafka:3.9.1` | `kafka:9092` | `127.0.0.1:29092` (`KAFKA_HOST_PORT`) | 1 GiB memory, heap 256-512 MB, 1 CPU, 512 PIDs |
-| `iceberg-rest` (`nova-iceberg-rest`) | `apache/iceberg-rest-fixture:1.10.0` | `http://iceberg-rest:8181` | `127.0.0.1:28181` (`ICEBERG_REST_HOST_PORT`) | 512 MiB memory, heap up to 384 MB, 0.5 CPU, 256 PIDs |
-| `iceberg-minio-init` (`nova-iceberg-minio-init`) | `ghcr.io/teableio/minio-mc` (same tag as `minio-init`) | one-shot | none | exits after setup |
+| `kafka` (`lakespace-kafka`) | `apache/kafka:3.9.1` | `kafka:9092` | `127.0.0.1:29092` (`KAFKA_HOST_PORT`) | 1 GiB memory, heap 256-512 MB, 1 CPU, 512 PIDs |
+| `iceberg-rest` (`lakespace-iceberg-rest`) | `apache/iceberg-rest-fixture:1.10.0` | `http://iceberg-rest:8181` | `127.0.0.1:28181` (`ICEBERG_REST_HOST_PORT`) | 512 MiB memory, heap up to 384 MB, 0.5 CPU, 256 PIDs |
+| `iceberg-minio-init` (`lakespace-iceberg-minio-init`) | `ghcr.io/teableio/minio-mc` (same tag as `minio-init`) | one-shot | none | exits after setup |
 
 - **Kafka:** one KRaft node (broker and controller, no ZooKeeper). Listener
   `INTERNAL` (`kafka:9092`) is for containers; `HOST` is advertised as
@@ -74,7 +74,7 @@ Produce test messages:
 
 ```bash
 printf '1,alice,10.50\n2,bob,20.00\n' | docker exec -i -e KAFKA_HEAP_OPTS=-Xmx128m \
-  nova-kafka /opt/kafka/bin/kafka-console-producer.sh \
+  lakespace-kafka /opt/kafka/bin/kafka-console-producer.sh \
   --bootstrap-server kafka:9092 --topic nova_compat_orders
 ```
 
@@ -181,7 +181,7 @@ the script. Scratch objects only, all removed.
   `docs/reports/starrocks-compat/w8-routine-load-live.json`,
   `w9-iceberg-live.json`), including Ranger checks as a non-admin role.
   The backend on the host reaches the REST service for object kinds through
-  `CATALOG_DIRECT_HOSTS` (`iceberg-rest` → `nova-iceberg-rest.orb.local`).
+  `CATALOG_DIRECT_HOSTS` (`iceberg-rest` → `lakespace-iceberg-rest.orb.local`).
 - No TLS or SASL on Kafka and no auth on the REST catalog: acceptable only as
   loopback dev fixtures.
 - Kafka 3.9.1 was chosen over 4.x to keep older client protocol versions

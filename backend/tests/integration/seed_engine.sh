@@ -120,7 +120,7 @@ CREATE DATABASE IF NOT EXISTS NOVA_DEMO;
 "
 
 echo "== stage row =="
-# `storage_connection` names a connection in docker/nova.yaml (bucket 'stages'),
+# `storage_connection` names a connection in docker/lakespace.yaml (bucket 'stages'),
 # and base_prefix is what the translator joins the stage path onto.
 fe_sql -e "
 INSERT INTO NOVA_SYSTEM.CONFIG_STAGES
