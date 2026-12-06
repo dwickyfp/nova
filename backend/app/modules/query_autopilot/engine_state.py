@@ -215,9 +215,12 @@ def baseline_state(result, identity: str | None = None) -> ObjectState:
 
 
 async def baseline_for_sample(sql, sample: str, scope: Scope, connection) -> ObjectState:
+    from app.modules.query_autopilot.actions import native_structure
     from app.sql_frontend.fingerprint import fingerprint
 
-    if not fingerprint(sample).replay_eligible:
+    if native_structure():
+        await connection.autopilot_structure(sample)
+    elif not fingerprint(sample).replay_eligible:
         raise ValueError("baseline_requires_deterministic_read_only_sample")
     result = await sql.execute(
         "SHOW BASELINE ON " + sample, scope, connection=connection, category="diagnostic"

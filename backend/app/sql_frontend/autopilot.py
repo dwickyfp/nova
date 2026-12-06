@@ -11,23 +11,17 @@ from app.sql_frontend.parser import parse_statement
 
 
 def quote_path(path: str) -> str:
-    parsed = parse_statement(f"SELECT * FROM {path}")
-    nodes = list(walk_nodes(parsed.statement_context))
-    atoms = [n for n in nodes if type(n).__name__ == "TableAtomContext"]
-    if len(atoms) != 1 or atoms[0].alias is not None:
-        raise ValueError("Expected one table identifier")
-    name = atoms[0].qualifiedName()
-    parts = [
-        check_identifier(
-            parsed.normalized_sql[i.start.start : i.stop.stop + 1].strip("`"), field="table"
-        )
-        for i in name.identifier()
-    ]
+    parts = path.split(".")
     if len(parts) not in {1, 2, 3}:
         raise ValueError("Expected a qualified table identifier")
-    if parsed.normalized_sql[name.stop.stop + 1 :].strip():
-        raise ValueError("Unexpected table identifier suffix")
-    return ".".join(f"`{part}`" for part in parts)
+    names = []
+    for part in parts:
+        part = part.strip()
+        if len(part) >= 2 and part[0] == part[-1] and part[0] in {'"', "`"}:
+            part = part[1:-1]
+        names.append(check_identifier(part, field="table"))
+    return ".".join(f"`{name}`" for name in names)
+
 
 
 def map_snapshot(
@@ -286,6 +280,10 @@ def clone_materialized_view(
     sandbox_database: str,
 ) -> str:
     """Clone an owned V1 MV's query and refresh schedule onto enrolled relations."""
+    from app.sql_frontend.engine import current_engine
+
+    if current_engine().analyzes_autopilot:
+        raise ValueError("LakeSpace does not support cloning a materialized view with SHOW CREATE")
     parsed = parse_statement(definition)
     context = parsed.statement_context
     if type(context).__name__ != "CreateMaterializedViewStatementContext":
