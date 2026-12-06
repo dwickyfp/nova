@@ -10,9 +10,10 @@ cleanup() {
   result=$?
   compose ps -a || true
   if (( result != 0 )); then
-    # Only traceback locations and exception class names enter the CI log.
-    compose logs --no-color --no-log-prefix --tail 100 lakespace-web lakespace-proxy lakespace-scheduler lakespace-outbox-worker |
-      sed -nE '/^[[:space:]]*File "[/[:alnum:]_.-]+", line [0-9]+, in [[:alnum:]_<>]+$/p; s/^([[:alnum:]_.]*(Error|Exception|Mismatch|Denied|Failed))(:.*)?$/\1/p' |
+    # Only traceback locations, exception class names and the startup checks'
+    # refusals (which name a setting, never its value) enter the CI log.
+    compose logs --no-color --no-log-prefix --tail 100 lakespace-web lakespace-proxy lakespace-scheduler lakespace-outbox-worker lakespace-engine-bootstrap lakespace-gateway |
+      sed -nE '/^lakespace: /p; /^[[:space:]]*File "[/[:alnum:]_.-]+", line [0-9]+, in [[:alnum:]_<>]+$/p; s/^([[:alnum:]_.]*(Error|Exception|Mismatch|Denied|Failed))(:.*)?$/\1/p' |
       tail -80 || true
   fi
   compose down -v --remove-orphans || true
@@ -24,6 +25,7 @@ schema=$(docker run --rm --network none --entrypoint python lakespace-backend:ci
   'from app.core.metadata_schema import load_migrations; print(len(load_migrations()))')
 sed -e 's/:__REQUIRED__/:ci/g' \
     -e 's/&public-host __REQUIRED__/\&public-host localhost/' \
+    -e 's/LAKESPACE_PROXY_TLS_NAMES: __REQUIRED__,/LAKESPACE_PROXY_TLS_NAMES: localhost,/' \
     -e "s/&schema-version __REQUIRED__/\&schema-version '$schema'/" \
     -e "s/LAKESPACE_METADATA_EPOCH: __REQUIRED__/LAKESPACE_METADATA_EPOCH: $epoch/g" \
     -e "s/LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID: __REQUIRED__/LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID: $epoch/" \
