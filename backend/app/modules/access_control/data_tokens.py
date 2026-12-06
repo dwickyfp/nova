@@ -1,9 +1,9 @@
-"""Session-bound data tokens: short-lived MySQL proxy passwords for a Nova session.
+"""Session-bound data tokens: short-lived MySQL proxy passwords for a LakeSpace session.
 
 A data token lets a trusted sandbox client (a notebook runtime or a Python
 task run) open MySQL
 proxy connections *as a signed-in user* without ever holding that user's
-password. It is not a second identity: every check resolves the Nova session
+password. It is not a second identity: every check resolves the LakeSpace session
 again and compares the principal, the active role and the security-context
 version captured when the token was issued, so a role switch, a logout or an
 expired session invalidates it without any extra revocation step.
@@ -58,7 +58,7 @@ DELEGATED = "delegated:"
 
 
 class DataTokenError(Exception):
-    """A data token or handle no longer maps to a usable Nova session."""
+    """A data token or handle no longer maps to a usable LakeSpace session."""
 
 
 @dataclass(frozen=True)
@@ -94,7 +94,7 @@ SANDBOX_PURPOSES = frozenset({NOTEBOOK.name, TASK.name})
 
 @dataclass(frozen=True)
 class TokenSession:
-    """The Nova session a credential resolves to, as of this check."""
+    """The LakeSpace session a credential resolves to, as of this check."""
 
     session_id: str
     username: str
@@ -158,16 +158,16 @@ async def resolve_session(session_id: str) -> TokenSession:
         return await _delegated_session(session_id)
     session = await session_store.get(session_id)
     if not session:
-        raise DataTokenError("Nova session has ended")
+        raise DataTokenError("LakeSpace session has ended")
     username = session.get("username") or ""
     active_role = session.get("active_role") or ""
     if not username or not active_role:
-        raise DataTokenError("Nova session has no active role")
+        raise DataTokenError("LakeSpace session has no active role")
     encrypted_password = session.get("encrypted_password") or ""
     try:
         session_password(encrypted_password)
     except (InvalidToken, TypeError, ValueError) as exc:
-        raise DataTokenError("Nova session is no longer readable") from exc
+        raise DataTokenError("LakeSpace session is no longer readable") from exc
     return TokenSession(
         session_id=session_id,
         username=username,
@@ -457,7 +457,7 @@ async def verify_binding(binding: TokenBinding) -> TokenSession:
         or session.active_role != binding.active_role
         or session.security_context_version != binding.security_context_version
     ):
-        raise DataTokenError("Nova session changed since this connection was opened")
+        raise DataTokenError("LakeSpace session changed since this connection was opened")
     return session
 
 

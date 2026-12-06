@@ -1,4 +1,4 @@
-"""Central management service for Ranger-backed Nova authorization."""
+"""Central management service for Ranger-backed LakeSpace authorization."""
 
 from __future__ import annotations
 
@@ -141,7 +141,7 @@ class AccessControlService:
         ranger_created = False
         try:
             await self._ranger.put_role(
-                RangerRole(name=name, description=description or "Managed by Nova")
+                RangerRole(name=name, description=description or "Managed by LakeSpace")
             )
             ranger_created = True
             await _admin().execute(f"CREATE ROLE IF NOT EXISTS {safe_name}")
@@ -426,7 +426,7 @@ class AccessControlService:
             table=table,
             bindings=bindings,
         )
-        # Nova's intent is committed before Ranger changes. An outcome that is
+        # LakeSpace's intent is committed before Ranger changes. An outcome that is
         # not confirmed stays PENDING and is reported for verification.
         await self._record_data_scope(
             security, principal, role, bindings, policy, None, ProjectionState.PENDING
@@ -541,7 +541,7 @@ class AccessControlService:
     ) -> None:
         current = await repo.get_policy_state(policy.name)
         if result is None:
-            # The intent: the definition Nova is about to send, keeping the
+            # The intent: the definition LakeSpace is about to send, keeping the
             # Ranger identity already known for this managed policy.
             result = {
                 **policy.to_api(),
@@ -684,7 +684,7 @@ class AccessControlService:
         else:
             raise AccessControlError("Resource must be database.table or catalog.database.table")
         # Ranger's bootstrap policies also authorize roles such as ACCOUNTADMIN.
-        # Restricting this preview to Nova-managed policies makes real grants
+        # Restricting this preview to LakeSpace-managed policies makes real grants
         # look like gaps in Agent Verify Access.
         policies = await self._ranger.list_policies()
         matching = [

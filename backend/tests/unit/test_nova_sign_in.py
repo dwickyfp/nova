@@ -1,4 +1,4 @@
-"""Sign-in, role switch and password change on the Nova engine (ADR-003 D3).
+"""Sign-in, role switch and password change on the LakeSpace engine (ADR-003 D3).
 
 With ``LAKESPACE_ENGINE=nova`` the PostgreSQL user store checks passwords and holds
 roles, and the gateway confirms each identity by assertion before the session
@@ -30,7 +30,7 @@ PASSWORD = "correct horse battery"
 
 
 class Gateway:
-    """The Nova engine as sign-in sees it: one probe session per identity."""
+    """The LakeSpace engine as sign-in sees it: one probe session per identity."""
 
     name = "nova"
     signs_in_by_identity = True
@@ -40,7 +40,7 @@ class Gateway:
         self.failure: Exception | None = None
 
     def connect_as_caller(self, username, password, *, database=None, identity=None):
-        assert password == ""  # Nova never receives the login password
+        assert password == ""  # LakeSpace never receives the login password
         assert identity is not None and identity.principal == username
 
         @asynccontextmanager
@@ -59,7 +59,7 @@ class Gateway:
         return session()
 
     def admin(self, purpose):  # StarRocks administration must never run here
-        raise AssertionError(f"engine administration on the Nova sign-in path: {purpose}")
+        raise AssertionError(f"engine administration on the LakeSpace sign-in path: {purpose}")
 
 
 class Sessions:
@@ -139,7 +139,7 @@ def signs_in(monkeypatch):
     monkeypatch.setattr(service_module, "metadata_db", lambda: object())
 
     async def starrocks_checked(*_):
-        raise AssertionError("StarRocks checked a password on the Nova engine")
+        raise AssertionError("StarRocks checked a password on the LakeSpace engine")
 
     monkeypatch.setattr(AuthService, "verify_credentials", starrocks_checked)
     monkeypatch.setattr(AuthService, "_resolve_security_state", starrocks_checked)
@@ -276,7 +276,7 @@ def own_password(monkeypatch):
     monkeypatch.setattr(service_module, "LakeSpaceUserRepository", Repository)
 
     async def flag_cleared(actor):
-        raise AssertionError("the StarRocks-era flag is not the Nova store's")
+        raise AssertionError("the StarRocks-era flag is not the LakeSpace store's")
 
     monkeypatch.setattr(service_module, "clear_must_change_password", flag_cleared)
     return changes, state
