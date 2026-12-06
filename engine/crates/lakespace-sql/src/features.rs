@@ -55,7 +55,7 @@ features! {
     "ddl.linked_database", V1, "CREATE DATABASE ... FROM CONNECTION", None;
     "ddl.database_refresh", V1x, "ALTER DATABASE ... REFRESH", None;
     "ddl.connection", V1, "CONNECTION", None;
-    "ddl.model", V1x, "MODEL", None;
+    "ddl.model", V1, "MODEL", None;
     "ddl.semantic_view", P2, "SEMANTIC VIEW", None;
     "ddl.column_masking_policy", V1x, "WITH MASKING POLICY", None;
     // Query (query.md)

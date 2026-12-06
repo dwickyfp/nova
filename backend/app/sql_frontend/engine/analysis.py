@@ -118,6 +118,22 @@ class TaskAlteration:
 
 
 @dataclass(frozen=True)
+class ModelDefinition:
+    """A ``CREATE MODEL ... AS query``: the app trains it after the gateway's
+    ``AuthorizeCreateModel``."""
+
+    name: str
+    #: Keys as the gateway spells them (``TYPE``, ``TARGET``,
+    #: ``TIMESTAMP_COLUMN``, ``SERIES``, ``OPTIONS``, ``COMMENT``); ``OPTIONS``
+    #: is a mapping, ``SERIES`` a list.
+    properties: Mapping[str, Any]
+    #: The training query, as the gateway writes it back.
+    query: str
+    or_replace: bool = False
+    if_not_exists: bool = False
+
+
+@dataclass(frozen=True)
 class AnalyzedStatement:
     index: int
     #: Byte offsets into the UTF-8 script, end exclusive, without the ``;``.
@@ -146,6 +162,7 @@ class AnalyzedStatement:
     #: A task definition (W5 R11).
     task: TaskDefinition | None = None
     task_alter: TaskAlteration | None = None
+    model: ModelDefinition | None = None
 
     def objects_with(self, *access: str) -> tuple[AnalyzedObject, ...]:
         """The objects used with one of ``access``."""
@@ -317,6 +334,15 @@ def _detail(value: Any) -> dict[str, Any]:
             if_exists=_require(a.get("if_exists", False), bool, "task_alter.if_exists"),
             resume_after=None if resume_after is None
             else _require(resume_after, str, "task_alter.resume_after"),
+        )}
+    if "model" in d:
+        m = _require(d["model"], Mapping, "detail.model")
+        return {"model": ModelDefinition(
+            name=_require(m.get("name"), str, "model.name"),
+            properties=dict(_require(m.get("properties"), Mapping, "model.properties")),
+            query=_require(m.get("query"), str, "model.query"),
+            or_replace=_require(m.get("or_replace", False), bool, "model.or_replace"),
+            if_not_exists=_require(m.get("if_not_exists", False), bool, "model.if_not_exists"),
         )}
     raise AnalysisFormatError("detail is not valid")
 

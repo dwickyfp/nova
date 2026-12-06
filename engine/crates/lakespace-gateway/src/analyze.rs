@@ -524,6 +524,15 @@ pub fn detail_json(stmt: &Statement) -> Option<Value> {
                     "body": body,
                 }}))
             }
+            // The app trains the model after `AuthorizeCreateModel`; the
+            // query runs as the caller when it reads the training data.
+            CreateBody::Model { properties, query } => Some(json!({"model": {
+                "name": c.name.to_string(),
+                "or_replace": c.or_replace,
+                "if_not_exists": c.if_not_exists,
+                "properties": properties_json(properties),
+                "query": query.to_string(),
+            }})),
             _ => None,
         },
         Statement::Alter(a) if a.kind == ObjectKind::User => {
@@ -599,6 +608,7 @@ fn property_value_json(value: &PropertyValue) -> Value {
         PropertyValue::String(s) => Value::String(s.clone()),
         PropertyValue::Null => Value::Null,
         PropertyValue::List(items) => Value::Array(items.iter().map(property_value_json).collect()),
+        PropertyValue::Nested(properties) => Value::Object(properties_json(properties)),
         PropertyValue::Every(d) => json!({"every": d.to_string()}),
         PropertyValue::Cron {
             expression,
@@ -823,6 +833,28 @@ mod detail_tests {
         let added = detail("ALTER TASK t ADD AFTER a, b");
         assert_eq!(added["task_alter"]["action"], "add_after");
         assert_eq!(added["task_alter"]["after"][1], "b");
+    }
+
+    #[test]
+    fn create_model_carries_its_properties_and_query() {
+        let model = detail(
+            "CREATE OR REPLACE MODEL demand TYPE = FORECAST TARGET = units \
+             TIMESTAMP_COLUMN = day SERIES = (store) \
+             OPTIONS = (HORIZON = 14 FEATURES = (price, promo) HYPERPARAMETERS = '{\"a\": 1}') \
+             AS SELECT day, store, units FROM sales",
+        );
+        let m = &model["model"];
+        assert_eq!(m["name"], "demand");
+        assert_eq!(m["or_replace"], true);
+        assert_eq!(m["properties"]["TYPE"], "FORECAST");
+        assert_eq!(m["properties"]["TARGET"], "units");
+        assert_eq!(m["properties"]["SERIES"][0], "store");
+        assert_eq!(m["properties"]["OPTIONS"]["HORIZON"], "14");
+        assert_eq!(m["properties"]["OPTIONS"]["FEATURES"][1], "promo");
+        assert_eq!(m["properties"]["OPTIONS"]["HYPERPARAMETERS"], "{\"a\": 1}");
+        assert_eq!(m["query"], "SELECT day, store, units FROM sales");
+        let clustering = detail("CREATE MODEL segments TYPE = CLUSTERING AS SELECT * FROM c");
+        assert_eq!(clustering["model"]["properties"]["TYPE"], "CLUSTERING");
     }
 
     #[test]
