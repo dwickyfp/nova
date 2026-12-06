@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from app.sql_frontend.context import ExecutionContext
     from app.sql_frontend.engine.admin import StarRocksAdmin
     from app.sql_frontend.engine.analysis import StatementAnalysis
-    from app.sql_frontend.engine.expressions import ExpressionAnalysis
+    from app.sql_frontend.engine.expressions import AnalyzedExpressions
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
@@ -162,9 +162,7 @@ class StarRocksSession:
     ) -> StatementAnalysis:
         raise AnalysisUnavailable("Statement analysis runs on the LakeSpace engine only")
 
-    async def analyze_expressions(
-        self, expressions: Sequence[str]
-    ) -> tuple[ExpressionAnalysis, ...]:
+    async def analyze_expressions(self, expressions: Sequence[str]) -> AnalyzedExpressions:
         raise AnalysisUnavailable("Expression analysis runs on the LakeSpace engine only")
 
     @contextmanager

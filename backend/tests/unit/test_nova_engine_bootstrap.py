@@ -77,6 +77,33 @@ def test_without_a_policy_file_the_gateway_knows_no_user(bootstrap, monkeypatch)
     assert bootstrap.policy() == {"users": [], "roles": []}
 
 
+def test_a_policy_file_gains_the_syntax_analysis_service_with_a_bare_role(
+    bootstrap, monkeypatch, tmp_path
+) -> None:
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps({"users": [{"name": "alice", "roles": ["analyst"]}],
+                                  "roles": [{"name": "analyst", "grants": []}]}))
+    monkeypatch.setenv("LAKESPACE_ENGINE_POLICY", str(policy))
+    loaded = bootstrap.policy()
+    assert loaded["users"][-1] == {"name": "svc_syntax", "kind": "service",
+                                   "purposes": ["syntax_analysis"],
+                                   "roles": ["syntax_analysis"]}
+    assert {"name": "syntax_analysis", "grants": []} in loaded["roles"]
+
+    # A governance script grants roles itself; the service is listed without one.
+    policy.write_text(json.dumps({"users": [], "governance": "/policy/governance.sql"}))
+    governed = bootstrap.policy()
+    assert governed["users"] == [{"name": "svc_syntax", "kind": "service",
+                                  "purposes": ["syntax_analysis"], "roles": []}]
+    assert "roles" not in governed
+
+    # An operator who names the service keeps their entry.
+    own = {"name": "svc_syntax", "kind": "service", "purposes": ["syntax_analysis"],
+           "roles": ["syntax_analysis"], "enabled": False}
+    policy.write_text(json.dumps({"users": [own], "roles": []}))
+    assert bootstrap.policy()["users"] == [own]
+
+
 def test_a_policy_file_may_hold_only_users_roles_and_governance(
     bootstrap, monkeypatch, tmp_path
 ) -> None:

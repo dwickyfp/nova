@@ -154,7 +154,9 @@ and any signed-in session may ask.
 
 The request format is `lakespace-expressions-request/1`, with `expressions`, a
 list of at most 512 strings of at most 16,000 bytes each. The result format is
-`lakespace-expressions/1`, with one entry per expression, in order:
+`lakespace-expressions/1`, with `dialect`, the version of the engine's answers
+(`lakespace_sql::expression::DIALECT`, bumped with any change that can change
+an answer), and one entry per expression, in order:
 
 - `columns`: every column reference, with its name `parts` as written (without
   quotes), `quoted` for each part, and `start` and `end`, byte offsets into the
@@ -183,6 +185,38 @@ is checked by the gateway's unit tests and read by the Python client's
 (`backend/tests/unit/test_gateway_expressions.py`). The gateway's Flight test
 `analyze_expressions_reads_semantic_expressions_for_a_session` covers a signed-in
 session, a malformed request and an unauthenticated one.
+
+### The syntax analysis service
+
+The app asks as the syntax analysis service principal, `svc_syntax`
+(`LAKESPACE_SYNTAX_ANALYSIS_PRINCIPAL`), never as a caller or another service.
+It signs in with a `service` assertion with the purpose `syntax_analysis` and
+the role `syntax_analysis` (`LAKESPACE_SYNTAX_ANALYSIS_ROLE`), which holds no
+privilege. The gateway needs one named active role on every session; this one
+grants nothing. On a session of that purpose, the gateway answers only
+`AnalyzeExpressions` and `CloseSession`. It refuses every other Flight and
+Spark Connect request with `PERMISSION_DENIED` and an audit record with the
+reason `syntax_analysis_only`. The engine bootstrap adds the service to the
+operator policy file when the file does not name it. A governance script holds
+the roles itself, so it must create the role and grant it to `svc_syntax`, with
+no privilege.
+
+Rule: analysis that binds against the catalog (names, types, privileges) uses
+the caller's session and never this principal. Decided by the coordinator under
+the owner's delegation on 6 December 2026 (W5 R11).
+
+`app/sql_frontend/engine/syntax.py` asks for the expressions this process has
+not analysed yet and keeps the answers in a process-wide cache keyed by the
+dialect and the text. Sync code reads the cache with `cached_expression`. A new
+dialect drops the earlier answers. An expression over 16,000 bytes is a syntax
+error without asking. On StarRocks, `analyze_expressions` raises
+`AnalysisUnavailable`, with no fallback.
+
+The gateway test `the_syntax_analysis_service_may_only_analyse_syntax` signs in
+as that service. It checks that `AnalyzeExpressions` answers, and that a query,
+`AnalyzeStatements`, `VerifySemanticQuery` and the metrics are refused and
+audited. `backend/tests/unit/test_syntax_analysis_service.py` covers the
+principal, purpose and role, the cache and its dialect, and StarRocks.
 
 In Python, `GatewaySession.analyze_expressions` sends the expressions in batches
 of 512 and reads the result into `ExpressionAnalysis`

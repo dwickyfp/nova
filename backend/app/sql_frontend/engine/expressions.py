@@ -132,7 +132,14 @@ def _expression(value: Any) -> ExpressionAnalysis:
     )
 
 
-def parse_expressions(payload: Mapping[str, Any], count: int) -> tuple[ExpressionAnalysis, ...]:
+@dataclass(frozen=True)
+class AnalyzedExpressions:
+    #: The version of the engine's answers; answers are cached by it and the text.
+    dialect: str
+    analyses: tuple[ExpressionAnalysis, ...]
+
+
+def parse_expressions(payload: Mapping[str, Any], count: int) -> AnalyzedExpressions:
     """Read a ``lakespace-expressions/1`` result for ``count`` expressions."""
     if not isinstance(payload, Mapping) or payload.get("format") != FORMAT:
         raise AnalysisFormatError(f"the result is not {FORMAT}")
@@ -141,7 +148,10 @@ def parse_expressions(payload: Mapping[str, Any], count: int) -> tuple[Expressio
     )
     if len(analyses) != count:
         raise AnalysisFormatError("the result does not answer every expression")
-    return analyses
+    dialect = _require(payload.get("dialect"), str, "dialect")
+    if not dialect:
+        raise AnalysisFormatError("dialect is not valid")
+    return AnalyzedExpressions(dialect=dialect, analyses=analyses)
 
 
 def expressions_request(expressions: Sequence[str]) -> dict[str, Any]:

@@ -326,8 +326,20 @@ def assertion_keys() -> dict[str, str]:
     return {env("LAKESPACE_ASSERTION_KEY_ID"): base64.b64encode(public).decode()}
 
 
+#: The syntax analysis service (W5 R11) and its role, which holds no
+#: privilege: the gateway lets it ask only for analysis that reads no catalog
+#: and no data. The app's settings name the same principal and role.
+SYNTAX_PRINCIPAL = "svc_syntax"
+SYNTAX_ROLE = "syntax_analysis"
+
+
 def policy() -> dict[str, Any]:
-    """Users and roles from the operator's policy file; none without one."""
+    """Users and roles from the operator's policy file; none without one.
+
+    With a policy file the syntax analysis service is added when the file
+    does not name it. Its role is added without a grant; a governance script
+    holds roles itself and must create and grant that role, with no privilege.
+    """
     path = os.environ.get("LAKESPACE_ENGINE_POLICY", "")
     if not path or not Path(path).is_file():
         print("gateway: no policy file; every identity assertion is refused")
@@ -336,6 +348,15 @@ def policy() -> dict[str, Any]:
     allowed = {"users", "roles", "governance"}
     if not isinstance(loaded, dict) or set(loaded) - allowed:
         raise SystemExit(f"LAKESPACE_ENGINE_POLICY may hold only {sorted(allowed)}")
+    users = loaded.setdefault("users", [])
+    if not any(user.get("name") == SYNTAX_PRINCIPAL for user in users):
+        governed = "governance" in loaded
+        users.append({"name": SYNTAX_PRINCIPAL, "kind": "service",
+                      "purposes": ["syntax_analysis"],
+                      "roles": [] if governed else [SYNTAX_ROLE]})
+        roles = loaded.setdefault("roles", []) if not governed else None
+        if roles is not None and not any(role.get("name") == SYNTAX_ROLE for role in roles):
+            roles.append({"name": SYNTAX_ROLE, "grants": []})
     return loaded
 
 

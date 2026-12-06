@@ -60,7 +60,7 @@ from app.sql_frontend.engine.assertion import (
 )
 from app.sql_frontend.engine.autopilot import AutopilotStructure
 from app.sql_frontend.engine.dataset import DatasetQuery, arrow_arguments, declarations
-from app.sql_frontend.engine.expressions import ExpressionAnalysis
+from app.sql_frontend.engine.expressions import AnalyzedExpressions
 from app.sql_frontend.engine.gateway import (
     GatewayClient,
     GatewayFailure,
@@ -345,9 +345,7 @@ class NovaSession:
         except AnalysisFormatError:
             raise StarRocksError("The engine's statement analysis could not be read") from None
 
-    async def analyze_expressions(
-        self, expressions: Sequence[str]
-    ) -> tuple[ExpressionAnalysis, ...]:
+    async def analyze_expressions(self, expressions: Sequence[str]) -> AnalyzedExpressions:
         """The gateway's reading of semantic expressions (STATEMENT_ANALYSIS.md)."""
         try:
             return await self._run(

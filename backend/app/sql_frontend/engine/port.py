@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from app.sql_frontend.engine.analysis import StatementAnalysis
     from app.sql_frontend.engine.autopilot import AutopilotStructure
     from app.sql_frontend.engine.dataset import DatasetQuery
-    from app.sql_frontend.engine.expressions import ExpressionAnalysis
+    from app.sql_frontend.engine.expressions import AnalyzedExpressions
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
@@ -203,9 +203,7 @@ class EngineSession(Protocol):
         """
         ...
 
-    async def analyze_expressions(
-        self, expressions: Sequence[str]
-    ) -> tuple[ExpressionAnalysis, ...]:
+    async def analyze_expressions(self, expressions: Sequence[str]) -> AnalyzedExpressions:
         """Semantic model expressions read by the engine's grammar, one each.
 
         Column spans, outermost aggregates, refusals and syntax errors

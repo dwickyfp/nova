@@ -321,7 +321,7 @@ pub fn expressions_request(body: &[u8]) -> Result<(Value, AnalysisDigest), Statu
         .map(expression_json)
         .collect();
     Ok((
-        json!({"format": EXPRESSIONS_FORMAT, "expressions": expressions}),
+        json!({"format": EXPRESSIONS_FORMAT, "dialect": lakespace_sql::expression::DIALECT, "expressions": expressions}),
         AnalysisDigest {
             sha256: hex(&Sha256::digest(body)),
             statements: r.expressions.len(),

@@ -569,7 +569,17 @@ impl FlightSqlGateway {
         }
     }
 
+    /// The session a request's bearer token names, for anything but syntax
+    /// analysis: a syntax analysis service session is refused and audited.
     fn session(&self, metadata: &MetadataMap) -> Result<Arc<GatewaySession>, Status> {
+        let session = self.any_session(metadata)?;
+        refuse_syntax_only(&session)?;
+        Ok(session)
+    }
+
+    /// The session a request's bearer token names, including a syntax
+    /// analysis service session; only syntax analysis and `CloseSession` use it.
+    fn any_session(&self, metadata: &MetadataMap) -> Result<Arc<GatewaySession>, Status> {
         self.session_token(metadata).map(|(s, _)| s)
     }
 }
@@ -589,6 +599,22 @@ fn basic_credentials(metadata: &MetadataMap) -> Option<(String, String)> {
 /// How long a sign-in handshake waits for the client's message, and then for
 /// the client to close its side. Bounds a client that does neither.
 const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
+
+/// Refuses a syntax analysis service session anything but syntax analysis,
+/// with an audit record.
+pub(crate) fn refuse_syntax_only(session: &GatewaySession) -> Result<(), Status> {
+    if !session.syntax_only() {
+        return Ok(());
+    }
+    AuditRecord {
+        reason: Some("syntax_analysis_only"),
+        ..session_record("request", "denied", session, &session.principal.role)
+    }
+    .emit();
+    Err(Status::permission_denied(
+        "this service principal may only ask for syntax analysis",
+    ))
+}
 
 /// Flight's session action.
 pub const CLOSE_SESSION: &str = "CloseSession";
@@ -1389,7 +1415,10 @@ impl FlightSqlService for FlightSqlGateway {
             } else {
                 "analyze_statements"
             };
-            let session = self.session(request.metadata())?;
+            let session = self.any_session(request.metadata())?;
+            if !expressions {
+                refuse_syntax_only(&session)?;
+            }
             let analysed = {
                 let nova = session.nova.lock().await;
                 if structural {

@@ -37,7 +37,9 @@ def golden() -> tuple[list[str], dict]:
 
 def test_the_golden_analysis_reads_as_typed_expressions() -> None:
     expressions, payload = golden()
-    ratio, whole, refused = parse_expressions(payload, len(expressions))
+    answered = parse_expressions(payload, len(expressions))
+    assert answered.dialect == "lakespace-sql/1"
+    ratio, whole, refused = answered.analyses
 
     assert [ExpressionAnalysis.column_text(expressions[0], c) for c in ratio.columns] == [
         "`o`.`amount`", "fee",
@@ -66,11 +68,11 @@ def test_spans_are_utf8_byte_offsets_and_replace_right_to_left() -> None:
 
 
 def test_a_syntax_error_is_read_per_expression() -> None:
-    payload = {"format": FORMAT, "expressions": [{"error": {
+    payload = {"format": FORMAT, "dialect": "lakespace-sql/1", "expressions": [{"error": {
         "code": "LAKESPACE_SYNTAX_ERROR", "sqlstate": "42601", "message": "expected an expression",
         "position": {"line": 1, "column": 4},
     }}]}
-    (analysis,) = parse_expressions(payload, 1)
+    (analysis,) = parse_expressions(payload, 1).analyses
     assert analysis.error is not None and analysis.error.code == "LAKESPACE_SYNTAX_ERROR"
     assert (analysis.error.line, analysis.error.column) == (1, 4)
 
@@ -85,6 +87,7 @@ def test_a_syntax_error_is_read_per_expression() -> None:
         lambda p: p["expressions"][0]["columns"][0].update(quoted=[True]),
         lambda p: p["expressions"][0]["columns"][0].update(start=-1),
         lambda p: p["expressions"][1].update(whole="yes"),
+        lambda p: p.pop("dialect"),
     ],
 )
 def test_a_payload_outside_the_format_is_refused(change) -> None:
@@ -108,7 +111,7 @@ def test_the_session_asks_in_batches_of_the_gateways_limit() -> None:
         assert action.type == ACTION
         request = json.loads(action.body.to_pybytes())
         asked.append(request)
-        answer = {"format": FORMAT, "expressions": [
+        answer = {"format": FORMAT, "dialect": "d1", "expressions": [
             {"columns": [], "aggregates": [], "whole": False} for _ in request["expressions"]
         ]}
         return [SimpleNamespace(body=SimpleNamespace(to_pybytes=lambda: json.dumps(answer)))]
@@ -119,6 +122,7 @@ def test_the_session_asks_in_batches_of_the_gateways_limit() -> None:
     )
     session._options = lambda: None
     analyses = session.analyze_expressions([f"c{i}" for i in range(MAX_EXPRESSIONS + 3)])
-    assert len(analyses) == MAX_EXPRESSIONS + 3
+    assert analyses.dialect == "d1"
+    assert len(analyses.analyses) == MAX_EXPRESSIONS + 3
     assert [len(r["expressions"]) for r in asked] == [MAX_EXPRESSIONS, 3]
     assert asked[1]["expressions"] == [f"c{i}" for i in range(MAX_EXPRESSIONS, MAX_EXPRESSIONS + 3)]

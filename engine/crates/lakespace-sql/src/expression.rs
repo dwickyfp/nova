@@ -24,6 +24,11 @@ use crate::functions::{self, Kind};
 use crate::parser::util::position;
 use crate::parser::{LakeSpaceParser, byte_offset};
 
+/// The version of what [`analyze_expression`] answers. Bump it with any change
+/// to the grammar or rules that can change an answer: the app caches answers
+/// by this version and the expression text.
+pub const DIALECT: &str = "lakespace-sql/1";
+
 /// Why an expression that parses is not a semantic expression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {

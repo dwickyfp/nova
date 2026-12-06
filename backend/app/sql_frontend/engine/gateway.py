@@ -60,6 +60,7 @@ from app.sql_frontend.engine.expressions import (
 )
 from app.sql_frontend.engine.expressions import (
     MAX_EXPRESSIONS,
+    AnalyzedExpressions,
     ExpressionAnalysis,
     expressions_request,
     parse_expressions,
@@ -637,13 +638,14 @@ class GatewaySession:
             raise AnalysisFormatError("the gateway's analysis is not JSON") from exc
         return parse_analysis(payload)
 
-    def analyze_expressions(self, expressions: Sequence[str]) -> tuple[ExpressionAnalysis, ...]:
+    def analyze_expressions(self, expressions: Sequence[str]) -> AnalyzedExpressions:
         """Semantic expressions read by the gateway's grammar, one analysis each.
 
         Nothing is read and the answer is the same under any role; requests
         go in batches of the gateway's limit. A malformed request or a lost
         session is a ``GatewayFailure``.
         """
+        dialect = ""
         analyses: list[ExpressionAnalysis] = []
         for start in range(0, len(expressions), MAX_EXPRESSIONS):
             batch = list(expressions[start : start + MAX_EXPRESSIONS])
@@ -661,8 +663,12 @@ class GatewaySession:
                 payload = json.loads(results[0].body.to_pybytes())
             except ValueError as exc:
                 raise AnalysisFormatError("the gateway's expression analysis is not JSON") from exc
-            analyses.extend(parse_expressions(payload, len(batch)))
-        return tuple(analyses)
+            answered = parse_expressions(payload, len(batch))
+            if dialect and answered.dialect != dialect:
+                raise AnalysisFormatError("the gateway changed its dialect between batches")
+            dialect = answered.dialect
+            analyses.extend(answered.analyses)
+        return AnalyzedExpressions(dialect=dialect, analyses=tuple(analyses))
 
     def close(self) -> None:
         """End the session on the gateway; an open transaction rolls back there."""

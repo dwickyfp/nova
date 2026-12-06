@@ -879,6 +879,144 @@ mod asserted {
         assert!(!audit.contains("eyJ"), "{audit}");
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    /// W5 R11: the syntax analysis service, whose role holds no privilege,
+    /// may ask only for `AnalyzeExpressions` and close its session. Every
+    /// other request is refused and audited, and its role never reads data.
+    #[test]
+    fn the_syntax_analysis_service_may_only_analyse_syntax() {
+        let dir = dir();
+        let key = Ed25519KeyPair::generate().unwrap();
+        let path = config(&dir, "127.0.0.1:0", "dept = 'eng'");
+        let mut text: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        text["assertion_keys"] =
+            serde_json::json!({"k1": STANDARD.encode(key.public_key().as_ref())});
+        text["roles"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"name": "syntax_analysis", "grants": []}));
+        text["users"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "name": "svc_syntax", "kind": "service",
+                "purposes": [lakespace_gateway::assertion::SYNTAX_ANALYSIS],
+                "roles": ["syntax_analysis"],
+            }));
+        std::fs::write(&path, text.to_string()).unwrap();
+
+        let (mut child, address) = start(&path);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let channel = Channel::from_shared(format!("http://{address}"))
+                .unwrap()
+                .connect()
+                .await
+                .unwrap();
+            let mut claims = claims("svc_syntax", "service", "syntax_analysis", "j-s1");
+            claims["purpose"] = lakespace_gateway::assertion::SYNTAX_ANALYSIS.into();
+            let mut svc = sign_in(&channel, &sign(&key, "k1", &claims)).await.unwrap();
+
+            let body = serde_json::json!({
+                "format": lakespace_gateway::analyze::EXPRESSIONS_REQUEST_FORMAT,
+                "expressions": ["sum(salary)"],
+            })
+            .to_string();
+            let answered: Vec<_> = svc
+                .do_action(Action::new(
+                    lakespace_gateway::analyze::ANALYZE_EXPRESSIONS,
+                    body.clone().into_bytes(),
+                ))
+                .await
+                .unwrap()
+                .try_collect()
+                .await
+                .unwrap();
+            let analysis: serde_json::Value = serde_json::from_slice(&answered[0].body).unwrap();
+            assert_eq!(
+                analysis["expressions"][0]["aggregates"][0]["function"],
+                "SUM"
+            );
+
+            // Anything else is refused: a query, statement analysis,
+            // semantic verification and the metrics.
+            assert_eq!(
+                query(&mut svc, "select count(*) from emp").await,
+                Err(Code::PermissionDenied)
+            );
+            for (kind, body) in [
+                (
+                    lakespace_gateway::analyze::ANALYZE_STATEMENTS,
+                    serde_json::json!({"format": lakespace_gateway::analyze::REQUEST_FORMAT,
+                        "sql": "select 1"})
+                    .to_string(),
+                ),
+                (
+                    lakespace_gateway::analyze::VERIFY_SEMANTIC,
+                    serde_json::json!({"format": "lakespace-verify-semantic/1",
+                        "expected": "select 1", "supplied": "select 1"})
+                    .to_string(),
+                ),
+                ("Metrics", String::new()),
+            ] {
+                let refused = svc
+                    .do_action(Action::new(kind, body.into_bytes()))
+                    .await
+                    .map_err(code);
+                assert_eq!(refused.err(), Some(Code::PermissionDenied), "{kind}");
+            }
+
+            // It closes its own session.
+            let closed: Vec<_> = svc
+                .do_action(Action::new("CloseSession", Vec::new()))
+                .await
+                .unwrap()
+                .try_collect()
+                .await
+                .unwrap();
+            assert_eq!(closed.len(), 1);
+        });
+
+        drop(rt);
+        let pid = child.id().to_string();
+        assert!(
+            Command::new("kill")
+                .args(["-TERM", &pid])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(exited(&mut child).success());
+        let audit = child.take_stderr();
+        let records: Vec<serde_json::Value> = audit
+            .lines()
+            .filter_map(|l| l.strip_prefix("lakespace-gateway audit: "))
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .filter(|r| r["principal"] == "svc_syntax")
+            .collect();
+        let denied = records
+            .iter()
+            .filter(|r| r["outcome"] == "denied" && r["reason"] == "syntax_analysis_only")
+            .count();
+        assert!(denied >= 4, "{audit}");
+        assert!(
+            records
+                .iter()
+                .any(|r| r["event"] == "analyze_expressions" && r["outcome"] == "ok"),
+            "{audit}"
+        );
+        assert!(
+            records
+                .iter()
+                .all(|r| r["purpose"] == "syntax_analysis" || r["event"] == "sign_in"),
+            "{audit}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 /// Iceberg tables through the catalog stack (Polaris, PostgreSQL, MinIO with
