@@ -1,4 +1,4 @@
-"""Durable, user and agent scoped facts for Nova Studio conversations."""
+"""Durable, user and agent scoped facts for LakeStudio conversations."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
-"""Nova Studio API schemas — the standalone chat surface's settings and catalogs.
+"""LakeStudio API schemas — the standalone chat surface's settings and catalogs.
 
-Studio runs outside Nova's layout but uses the same session. These shapes cover
+Studio runs outside LakeSpace's layout but uses the same session. These shapes cover
 what its Settings panel and sidebar need: the caller's identity, the roles and
 warehouses they can pick, and their Studio preferences.
 """

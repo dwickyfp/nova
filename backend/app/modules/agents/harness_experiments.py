@@ -366,7 +366,7 @@ def _mission(
 ) -> tuple[str, str]:
     job = {"INV": _INV, "DOM": _DOM, "COMPOSE": _COMPOSE}[dimension]
     system = "\n\n".join([
-        "You refine the harness of a Nova data agent in an offline experiment.",
+        "You refine the harness of a LakeSpace data agent in an offline experiment.",
         job,
         _SURFACE,
         _OUTPUT,

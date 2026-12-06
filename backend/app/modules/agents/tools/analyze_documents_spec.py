@@ -7,7 +7,7 @@ from typing import Any
 MAX_DOCUMENTS = 50
 
 DESCRIPTION = (
-    "Count themes across documents in a Nova AI Search index (which complaints are "
+    "Count themes across documents in a LakeSpace AI Search index (which complaints are "
     "most common, how feedback splits by topic). Returns counts and shares per label "
     "with citations. Labels are assigned by the model; counts are exact."
 )

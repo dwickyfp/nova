@@ -4,7 +4,7 @@ An LLM reliably produces a *flat* description of a semantic model (datasets with
 column names, metrics, joins) but not a correctly nested Ossie document with
 ``expression.dialects`` arrays. Rather than teach the model the exact nesting or
 repair its YAML, this module owns the serialization: the model returns simple
-JSON, and Nova writes the Ossie document deterministically.
+JSON, and LakeSpace writes the Ossie document deterministically.
 
 This is the same contract as the frontend builder's serializer
 (``frontend/src/features/agents/semantic-draft.ts``); both produce version 0.1.1
