@@ -1,9 +1,9 @@
 # StarRocks Ranger active-role patch
 
-Nova pins StarRocks `4.1.4` at commit
-`4a9848edf03f5c936dac664b2d52527f48e72eb0`, matching Nova's existing
+LakeSpace pins StarRocks `4.1.4` at commit
+`4a9848edf03f5c936dac664b2d52527f48e72eb0`, matching LakeSpace's existing
 engine baseline and L3 regression suite. The patch is
-opt-in upstream-compatible behavior; Nova enables it with:
+opt-in upstream-compatible behavior; LakeSpace enables it with:
 
 ```xml
 <name>ranger.plugin.starrocks.role.context.mode</name>
@@ -13,7 +13,7 @@ opt-in upstream-compatible behavior; Nova enables it with:
 In this mode every object, row-filter, and masking request contains exactly the
 single role active in `ConnectContext`. Zero or multiple active roles fail
 closed. Root remains an explicit StarRocks bootstrap exception and is blocked
-from Nova's public query surfaces.
+from LakeSpace's public query surfaces.
 
 Verify against a clean checkout:
 
@@ -56,7 +56,7 @@ used: optimizer rewrites can change their nullability based on the physical plan
 DML and nested query use are refused by the parser.
 The response is bounded to 512 fields and one MiB.
 
-The FE grammar is generated with its upstream ANTLR 4.9.3 pin; Nova's Python
+The FE grammar is generated with its upstream ANTLR 4.9.3 pin; LakeSpace's Python
 grammar uses its own canonical generator and runtime. The image updates the
 existing `fe-grammar`, `fe-parser` and `fe-core` JARs, and runs `QuerySchemaTest`
 alongside the JDBC tests. Build, deployment, source binding and governed live
@@ -69,7 +69,7 @@ acceptance remain distinct gates in the
 activates every role assigned to the creator. The async builder now captures the submitting context. A caller-submitted task
 snapshots that caller's selected role set and intersects it with current assignments, so a
 revoked role cannot be resurrected. The user identity must match the submitting
-context. Internal runs without a matching caller keep upstream behavior; Nova
+context. Internal runs without a matching caller keep upstream behavior; LakeSpace
 uses one-shot submissions for its scheduled graphs under the bound service role.
 
 This is an engine build patch, not a Java application component. The Python

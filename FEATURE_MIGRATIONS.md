@@ -1,6 +1,6 @@
 # FEATURE: Migrations
 
-> Goal: **easy migration from a native StarRocks cluster into Nova** — databases,
+> Goal: **easy migration from a native StarRocks cluster into LakeSpace** — databases,
 > schemas, tables, views, functions, and eventually data — with a per-object
 > report of what will move cleanly, what will move lossily, and what cannot move
 > at all.
@@ -51,7 +51,7 @@ The user-facing goal decomposes into six capabilities:
 1. **Discover** — connect to the source and know what exists. ✅
 2. **Assess** — tell the operator what will move and what will not. ✅
 3. **Reconstruct** — obtain faithful, replayable DDL for every object. 🟡
-4. **Apply** — create the objects on the Nova target. ✅ (gated)
+4. **Apply** — create the objects on the LakeSpace target. ✅ (gated)
 5. **Move data** — copy rows for tables. ✅ (requires shared storage)
 6. **Verify** — compare row counts and numeric digests after the move. 🟡
 
@@ -59,7 +59,7 @@ The user-facing goal decomposes into six capabilities:
 
 1. Enter the source host, MySQL port, user, and an optional configured secret
    reference.
-   Nova does not accept a password value in the form or store one in
+   LakeSpace does not accept a password value in the form or store one in
    `NOVA_SYSTEM`.
 2. Use **Test connection** before saving the source. The worker authenticates
    to the unsaved address and runs `SELECT 1`; the test does not register the
@@ -82,7 +82,7 @@ provider and access on the worker so it can resolve the source's `secret_ref`.
 The job can only execute while the originating user session
 is valid, and the worker rechecks that user's active role and StarRocks grants.
 
-Current limits: the target is Nova's local StarRocks cluster; data copy requires
+Current limits: the target is LakeSpace's local StarRocks cluster; data copy requires
 a stage reachable by both source and target; pipes, masking policies, and row
 access policies remain blocked or skipped; roles and grants are not migrated.
 Whole-database dry-run, plan, and execute omit global functions by default,
@@ -91,7 +91,7 @@ global function explicitly to include it in a single-database operation.
 There is no continuous sync or source-to-source target selection. Count and
 digest verification are useful checks, not a byte-for-byte proof of every data
 type. The `starrocks-cluster-sync` adapter only reports binary availability;
-Nova's execution path uses its own SQL planner and data mover.
+LakeSpace's execution path uses its own SQL planner and data mover.
 Jobs depend on a live originating session. If the session expires, the user
 logs out, or the active security context changes before the worker claims the
 job, the worker must refuse execution and report the failure.
@@ -444,7 +444,7 @@ These were probed on a live engine and drive the verdict rules:
   found" even when files exist. The mover writes to a directory and reads with a
   glob.
 - **Data movement requires shared object storage.** The export runs on the source
-  and the import on the target; both must reach the same stage. Nova does not
+  and the import on the target; both must reach the same stage. LakeSpace does not
   create a path between two isolated clusters.
 - **`information_schema.tasks` uses `DATABASE`, not `DATABASE_NAME`.** The column
   set is `TASK_NAME, CREATE_TIME, SCHEDULE, CATALOG, DATABASE, DEFINITION,
@@ -508,10 +508,10 @@ The data-fidelity tests are the acceptance gate for 11-C.
 | **Same database name on source and target is allowed** | They are different clusters; refusing same-name would block the common "keep the DB name" migration | The retargeter still qualifies and strips properties, so same-name is not a no-op | A target-side naming conflict is discovered at execute time |
 | **`replication_num` is remapped, not blindly dropped** | Dropping it lets a target default (often 3) apply and fail on a small cluster | The planner probes the target's backend count; unknown target → drop | The target cannot be probed and an unsatisfiable default applies |
 | **`/plan` is read-only and separate from execute** | The operator must be able to review the exact statements before any cutover, and review must not require the execute gate to open | Two endpoints instead of one; the plan must be recomputed at execute time | Execute incorporates planning so a stale plan cannot be applied |
-| **Execute is always on (no enable flag)** | Core features ship active; the per-job acknowledgement ("a restorable backup exists") and confirmation phrase carry the operator's intent | The operator still owns the backup guarantee — Nova cannot verify it | #7 lands and a real snapshot check is added to preflight |
+| **Execute is always on (no enable flag)** | Core features ship active; the per-job acknowledgement ("a restorable backup exists") and confirmation phrase carry the operator's intent | The operator still owns the backup guarantee — LakeSpace cannot verify it | #7 lands and a real snapshot check is added to preflight |
 | **Execute runs as the caller, never root** | StarRocks RBAC must be the real authority, and each statement must be audited under the actor | A caller without target grants gets per-object denials rather than a privileged success; `GRANT ALL ON *.*` is insufficient (`CREATE DATABASE` is a separate grant) | A dedicated migration service account is introduced with a scoped grant set |
 | **Every execute step is idempotent (`IF NOT EXISTS`)** | A migration is expected to be re-runnable after a partial failure | An existing object is not altered — a re-run only fills gaps | A target object must be reconciled/updated, not left as-is |
-| **Data moves through a shared stage, not a direct cluster link** | Reuses Nova's existing storage abstraction and needs no new network path or driver; the source and target both already speak `FILES()` | Requires the operator to share object storage between the clusters; a JDBC external catalog would need a driver jar the engine does not bundle | The clusters share no storage and the operator accepts the JDBC-driver setup |
+| **Data moves through a shared stage, not a direct cluster link** | Reuses LakeSpace's existing storage abstraction and needs no new network path or driver; the source and target both already speak `FILES()` | Requires the operator to share object storage between the clusters; a JDBC external catalog would need a driver jar the engine does not bundle | The clusters share no storage and the operator accepts the JDBC-driver setup |
 | **Copy is per-table, export-then-import, with count + digest verification** | A visible, order-independent check is the difference between "copy ran" and "data arrived" | A large table is not chunked yet; the whole table is one export/import | A multi-TB table must be split with retry |
 | **Data movement is opt-in (`include_data`), default schema-only** | Schema-only is the safe default; moving data is a heavier, storage-dependent operation | Two run shapes to reason about | Data movement becomes the default expectation |
 | **Preflight runs inside execute and refuses with 409** | A half-applied migration (some objects created, others denied) is worse than a refusal that names the missing grant | Execute does one extra read (`SHOW GRANTS`) and can be blocked by a stale grant read | Preflight proves too slow or too often wrong on a real deployment |

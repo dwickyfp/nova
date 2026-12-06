@@ -1,6 +1,6 @@
 # City RBAC acceptance fixture
 
-This fixture tests one shared Nova Studio agent with two users who have the same
+This fixture tests one shared LakeStudio agent with two users who have the same
 role and different row scopes. It uses only synthetic data.
 
 | Object | Name | Purpose |
