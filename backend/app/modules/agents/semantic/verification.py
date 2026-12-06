@@ -6,8 +6,6 @@ from typing import Any
 
 from app.modules.agents.semantic.expressions import walk
 from app.modules.agents.semantic.planning import SemanticPlanError
-from app.modules.query.dialect.parser import _parse_tree
-from app.sql_dialect.grammar import StarRocksParser
 
 
 def gateway_verifies() -> bool:
@@ -56,6 +54,10 @@ def verify_sql_compatibility(compiled_sql: str, supplied_sql: str) -> None:
 
 
 def _signature(sql: str) -> dict[str, Any]:
+    # StarRocks only; the LakeSpace path never imports the grammar (W5 R11).
+    from app.modules.query.dialect.parser import _parse_tree
+    from app.sql_dialect.grammar import StarRocksParser
+
     if len(sql) > 64000:
         raise SemanticPlanError("Verified SQL exceeds the verification size limit.")
     stream, tree, errors = _parse_tree(sql)
