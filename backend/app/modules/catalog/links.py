@@ -145,7 +145,7 @@ async def _entity_links(at: datetime, entity_id: str | None = None) -> list[dict
     links = []
     for row in rows:
         if not row.get("relation_name"):
-            continue  # a sourceless entity (0095) secures no table
+            continue  # a sourceless entity (0097) secures no table
         label = ".".join(
             str(row[part]) for part in ("catalog_name", "database_name", "schema_name", "name")
         )

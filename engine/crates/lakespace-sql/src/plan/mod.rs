@@ -31,14 +31,17 @@ mod explain;
 mod flatten;
 pub mod function_calls;
 mod functions;
+mod grants;
 mod joined_change;
 mod keyed_rows;
 pub mod linked;
 mod listing;
+pub mod loads;
 mod lower;
 pub mod maintenance;
 pub mod materialized;
 pub mod merge;
+pub mod ml_functions;
 mod object;
 mod params;
 pub mod pipes;
@@ -141,6 +144,9 @@ pub struct LakeSpaceSession {
     query_id: std::sync::Mutex<Option<String>>,
     /// The ID the next statement takes, when its caller chose it.
     next_query_id: std::sync::Mutex<Option<String>>,
+    /// The pipe or task run the session's statements run in, for the loads
+    /// they record ([`loads::LoadRun`]).
+    task_run: std::sync::Mutex<Option<loads::LoadRun>>,
     /// The open transaction, if any: whether a statement in it failed,
     /// which aborts it (dml.md §5). Its rows streams set it too.
     transaction: Option<transactions::Transaction>,
@@ -154,6 +160,9 @@ pub struct LakeSpaceSession {
     /// The registered AI functions' provider, limits and statement budget
     /// ([`ai_functions`]).
     ai: Option<Arc<ai_functions::AiSession>>,
+    /// The ML functions' provider, limits and statement caller
+    /// ([`ml_functions`]).
+    ml: Option<Arc<ml_functions::MlSession>>,
     time_travel: Option<Arc<dyn travel::TimeTravel>>,
     /// The most rows `SHOW` returns.
     show_limit: usize,
@@ -251,11 +260,13 @@ impl LakeSpaceSession {
             user_parameters: BTreeMap::new(),
             query_id: std::sync::Mutex::new(None),
             next_query_id: std::sync::Mutex::new(None),
+            task_run: std::sync::Mutex::new(None),
             transaction: None,
             query_history: None,
             statement_observer: None,
             user_functions: std::collections::BTreeSet::new(),
             ai: None,
+            ml: None,
             time_travel: None,
             show_limit: discovery::SERVER_LIMIT,
             table_ddl: None,
@@ -348,6 +359,21 @@ impl LakeSpaceSession {
         self.ai = Some(ai);
     }
 
+    /// Registers `FORECAST` and `PREDICT` ([`ml_functions`]), answered by
+    /// `provider` within `limits` per statement. Without it, both are
+    /// refused with `LAKESPACE_FEATURE_UNSUPPORTED`.
+    pub fn set_ml_functions(
+        &mut self,
+        provider: Arc<dyn ml_functions::MlProvider>,
+        limits: ml_functions::MlLimits,
+    ) {
+        let ml = Arc::new(ml_functions::MlSession::new(provider, limits));
+        self.ctx.register_udf(ml.predict_udf());
+        self.ctx
+            .register_udtf(ml_functions::FORECAST_FUNCTION, ml.forecast_function());
+        self.ml = Some(ml);
+    }
+
     /// Runs a query's frame. With an observer, the query runs on its own
     /// view of the session's memory pool, counts its user functions'
     /// evaluations ([`function_calls`]) and the observer gets its plan.
@@ -361,6 +387,9 @@ impl LakeSpaceSession {
         let calls = Arc::new(function_calls::FunctionCalls::default());
         if let Some(ai) = &self.ai {
             ai.count_in(&calls);
+        }
+        if let Some(ml) = &self.ml {
+            ml.count_in(&calls);
         }
         let (state, logical) = frame.into_parts();
         let frame = datafusion::dataframe::DataFrame::new(
@@ -723,6 +752,7 @@ impl LakeSpaceSession {
                         ObjectView::Streams => self.list_streams(&show).await?,
                         ObjectView::Tasks => self.list_tasks(&show, tasks::TaskKind::Task).await?,
                         ObjectView::TaskRuns => self.list_task_runs(&show, self.show_limit).await?,
+                        ObjectView::Loads => self.list_loads(&show, self.show_limit).await?,
                         ObjectView::DynamicTables => self.dynamic_rows(Some(&show), None).await?,
                     })
                 }
@@ -972,6 +1002,9 @@ impl LakeSpaceSession {
         let samples = sample::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         let flattens =
             flatten::lower(&mut query).map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        // Before function resolution, so a SQL function cannot take the names.
+        let predictions = ml_functions::lower(&mut query, self.ml.is_some())
+            .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         let resolved = self
             .resolve_functions(&mut query)
             .await
@@ -992,6 +1025,13 @@ impl LakeSpaceSession {
         while let Some(probe) = lower::find_expansion(&query) {
             let columns = self.plan_query(probe).await?;
             lower::apply_expansion(&mut query, columns.schema())
+                .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        }
+        for job in &predictions {
+            let input = ml_functions::input_of(&mut query, job)
+                .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+            let columns = self.plan_query(input).await?;
+            ml_functions::apply_predict(&mut query, job, columns.schema())
                 .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
         }
         let plan = self.own_writes(self.plan_query(query).await?)?;
@@ -1207,6 +1247,10 @@ impl LakeSpaceSession {
         }
         if let Some(ai) = &self.ai {
             ai.begin(&id, self.user.as_deref(), self.role.as_deref());
+        }
+        if let Some(ml) = &self.ml {
+            let (database, _) = self.current();
+            ml.begin(&id, self.user.as_deref(), self.role.as_deref(), &database);
         }
         if let Ok(mut n) = self.notice.lock() {
             *n = None;
@@ -1464,6 +1508,13 @@ impl LakeSpaceSession {
                     .await?;
                 Ok(Output::Done)
             }
+            Statement::Show(show) if show.kind == ["LOADS"] => {
+                let batch = self
+                    .show_loads(show)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
             Statement::Show(show) if show.kind == ["TASK", "RUNS"] => {
                 let batch = self
                     .show_task_runs(show)
@@ -1610,6 +1661,35 @@ impl LakeSpaceSession {
                 current_grants,
             }) => {
                 self.grant_ownership(target, role, *current_grants)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Grant(crate::ast::Grant::Privileges {
+                privileges,
+                target,
+                role,
+                with_grant_option,
+            }) => {
+                self.change_privileges(true, *with_grant_option, privileges, target, role)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::ShowGrants(crate::ast::ShowGrants::ToRole(role)) => {
+                let batch = self
+                    .show_grants_to(role)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
+            Statement::Revoke(crate::ast::Revoke::Privileges {
+                grant_option_for,
+                privileges,
+                target,
+                role,
+            }) => {
+                self.change_privileges(false, *grant_option_for, privileges, target, role)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)

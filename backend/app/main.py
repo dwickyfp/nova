@@ -58,6 +58,7 @@ from app.modules.llm_functions.gateway import llm_gateway
 from app.modules.llm_functions.gateway import router as llm_gateway_router
 from app.modules.llm_functions.router import router as llm_fn_router
 from app.modules.migration.router import router as migration_router
+from app.modules.ml_engine.engine_api import router as ml_engine_api_router
 from app.modules.ml_engine.internal_router import router as ml_internal_router
 from app.modules.ml_engine.router import router as ml_router
 from app.modules.monitoring.router import router as monitoring_router
@@ -200,11 +201,13 @@ async def _serve(app: FastAPI, role: str, service: str):
     from app.modules.notebooks.runtime.key_sweep import sweep_legacy_keys
 
     await sweep_legacy_keys()
-    # Train the SQL parser's prediction caches before the first request, on
-    # this thread and on every parse worker thread (bounded; logged).
-    from app.sql_frontend.warmup import warm_parser
+    # Train the app SQL parser's prediction caches before the first request, on
+    # this thread and on every parse worker thread (bounded; logged). The
+    # LakeSpace engine analyses statements itself (W5 R11).
+    if not current_engine().analyzes_statements:
+        from app.sql_frontend.warmup import warm_parser
 
-    warm_parser()
+        warm_parser()
     control = _owns_control_plane(role)
     if control:
         await _bootstrap_exclusively()
@@ -335,6 +338,9 @@ def create_app() -> FastAPI:
         credential_broker_router, prefix=f"{prefix}/internal/catalog", tags=["internal"],
     )
     app.include_router(llm_engine_router, prefix=f"{prefix}/internal/llm", tags=["internal"])
+    # Called by the LakeSpace gateway for FORECAST and PREDICT, with the
+    # caller's identity; checked like every internal endpoint.
+    app.include_router(ml_engine_api_router, prefix=f"{prefix}/internal/ml", tags=["internal"])
     app.include_router(workspaces_router, prefix=f"{prefix}/workspaces", tags=["workspaces"])
     app.include_router(native_viz_router, prefix=f"{prefix}/viz", tags=["native-dataviz"])
     app.include_router(native_viz_assets_router, prefix=f"{prefix}/viz", tags=["native-dataviz"])

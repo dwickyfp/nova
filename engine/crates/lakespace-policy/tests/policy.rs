@@ -270,6 +270,9 @@ fn the_owner_of_a_table_holds_every_privilege_on_it() {
     for role in ["builder", "heir"] {
         assert!(g.may_read(role, &orders), "{role}");
         assert!(!g.may_read(role, &customers), "{role}");
+        // SELECT asked as a privilege answers as reading does.
+        assert!(g.may_ddl(role, "SELECT", &Object::Table(orders.clone())));
+        assert!(!g.may_ddl(role, "SELECT", &Object::Table(customers.clone())));
         for change in ["INSERT", "UPDATE", "DELETE"] {
             assert!(
                 g.may_ddl(role, change, &Object::Table(orders.clone())),

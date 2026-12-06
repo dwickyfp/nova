@@ -185,7 +185,7 @@ async def test_non_consumers_have_neither_payload_nor_discovery_access(stages, r
 
 
 async def test_maintenance_sees_no_stage_without_a_stage_search_source(stages):
-    # 0099 lets the maintenance login read a stage only for an impersonated USER
+    # 0101 lets the maintenance login read a stage only for an impersonated USER
     # whose stage search index names it; nothing else is visible or discoverable.
     await create(stages)
     async with await psycopg.AsyncConnection.connect(

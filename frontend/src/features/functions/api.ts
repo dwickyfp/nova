@@ -22,6 +22,8 @@ export interface BuiltinFunctionsResponse {
 export interface UserDefinedFunction {
   name: string
   database: string
+  /** The function's schema on LakeSpace; StarRocks functions have none. */
+  schema_name?: string | null
   function_type: string
   scope: string
   args: string
@@ -97,5 +99,9 @@ export function parseUDFArgs(text: string): UDFArgument[] {
 export const createUDF = async (payload: CreateUDFPayload) =>
   api.post('/functions/udf', { ...payload, args: parseUDFArgs(payload.args) })
 
-export const deleteUDF = async (fn: Pick<UserDefinedFunction, 'database' | 'name'>) =>
-  api.delete(`/functions/udf/${encodeURIComponent(fn.database)}/${encodeURIComponent(fn.name)}`)
+export const deleteUDF = async (
+  fn: Pick<UserDefinedFunction, 'database' | 'name' | 'schema_name'>
+) => {
+  const path = `/functions/udf/${encodeURIComponent(fn.database)}/${encodeURIComponent(fn.name)}`
+  return api.delete(fn.schema_name ? `${path}?schema=${encodeURIComponent(fn.schema_name)}` : path)
+}

@@ -1029,7 +1029,7 @@ FAILURE_EVENT_DAYS = 30
 async def _notifications(
     graph_id: str,
 ) -> tuple[list[schemas.TaskNotification], list[schemas.TaskFailureEvent]]:
-    """A visible graph's failure targets and recent failure events (0082)."""
+    """A visible graph's failure targets and recent failure events (0084)."""
     from datetime import timedelta
 
     targets = await _repository.notifications(graph_id)

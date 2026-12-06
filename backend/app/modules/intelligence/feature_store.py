@@ -332,7 +332,7 @@ class FeatureStoreService:
 
     async def create_view(self, body: FeatureViewDefinition, user: dict) -> dict:
         entity = await entity_registry.get(body.entity_id, user)
-        # A sourceless entity (0095) takes any source that has its keys.
+        # A sourceless entity (0097) takes any source that has its keys.
         if not entity or (entity.relation is not None and entity.relation != body.source_relation):
             raise HTTPException(status_code=422, detail="Feature entity does not match source")
         keys = entity.key_columns

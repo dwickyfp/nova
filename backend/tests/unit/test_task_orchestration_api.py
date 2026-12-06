@@ -47,7 +47,7 @@ class FakeRepository:
         self.edges: list[dict[str, Any]] = []
         self.graph_runs: dict[str, dict[str, Any]] = {}
         self.task_runs: list[dict[str, Any]] = []
-        #: Failure targets and events per graph (0082).
+        #: Failure targets and events per graph (0084).
         self.notification_targets: dict[str, list[dict[str, Any]]] = {}
         self.failure_rows: dict[str, list[dict[str, Any]]] = {}
 
@@ -853,7 +853,7 @@ class TestManualRuns:
         ]
         # The wizard dispatches one governed CREATE TASK and Delete task sends
         # governed DROP TASK statements. Ownership changes require separate
-        # administrator initiation and target-role acceptance (0110).
+        # administrator initiation and target-role acceptance (0112).
         assert sorted(mutations) == [
             ("/definitions", "POST"),
             ("/graphs/{graph_id}/drop", "POST"),

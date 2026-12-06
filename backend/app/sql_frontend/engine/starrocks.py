@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from app.sql_frontend.engine.admin import StarRocksAdmin
     from app.sql_frontend.engine.analysis import StatementAnalysis
     from app.sql_frontend.engine.expressions import AnalyzedExpressions
+    from app.sql_frontend.engine.joins import AnalyzedJoins
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
@@ -160,6 +161,14 @@ class StarRocksSession:
     async def verify_semantic_query(self, expected: str, supplied: str) -> bool:
         raise AnalysisUnavailable("Semantic verification requires the LakeSpace engine")
 
+    async def prepare_worksheet(self, sql: str, schema: str | None) -> StatementAnalysis:
+        raise AnalysisUnavailable("Worksheet admission requires the LakeSpace gateway")
+
+    async def execute_worksheet(
+        self, sql: str, *, role: str, affected_rows: bool, max_rows: int | None,
+    ) -> QueryResult:
+        raise AnalysisUnavailable("Worksheet admission requires the LakeSpace gateway")
+
     async def analyze(
         self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
     ) -> StatementAnalysis:
@@ -167,6 +176,9 @@ class StarRocksSession:
 
     async def analyze_expressions(self, expressions: Sequence[str]) -> AnalyzedExpressions:
         raise AnalysisUnavailable("Expression analysis runs on the LakeSpace engine only")
+
+    async def analyze_joins(self, statements: Sequence[tuple[str, str | None]]) -> AnalyzedJoins:
+        raise AnalysisUnavailable("Join analysis runs on the LakeSpace engine only")
 
     @contextmanager
     def wire_values(self, enabled: bool) -> Iterator[bool]:
@@ -230,6 +242,7 @@ class StarRocksEngine:
     analyzes_autopilot = False
 
     verifies_semantic_queries = False
+    guards_worksheets = False
     analyzes_statements = False
 
     @asynccontextmanager

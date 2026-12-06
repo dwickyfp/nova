@@ -8,6 +8,7 @@ one, and the worksheet's StarRocks pipe statements are refused.
 
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -96,6 +97,9 @@ class Session:
         if sql.startswith("SHOW PIPES"):
             result.columns = SHOW_COLUMNS
             result.rows = self.engine.pipes
+        elif sql.startswith("SHOW LOADS"):
+            result.columns = LOAD_COLUMNS
+            result.rows = self.engine.loads
         return result
 
 
@@ -106,6 +110,7 @@ class Engine:
         self.statements: list[tuple[str, str]] = []
         self.opened: list[tuple[str, str, SecurityContext | None]] = []
         self.pipes: list[list] = []
+        self.loads: list[list] = []
         self.refuse = False
 
     def connect_as_caller(self, username, password, *, database=None, identity=None):
@@ -254,10 +259,53 @@ async def test_a_gateway_refusal_is_redacted(engine) -> None:
     assert "LAKESPACE_PERMISSION_DENIED" in str(raised.value)
 
 
-async def test_per_file_history_is_not_served_yet(engine) -> None:
-    with pytest.raises(GatewayPipeError) as raised:
-        await PipeService().list_pipe_files("orders_pipe", database="sales", **CALLER)
-    assert raised.value.status_code == 501
+# The columns of SHOW LOADS (lakespace-sql plan/loads.rs) the file history reads.
+LOAD_COLUMNS = ["load_id", "pipe_schema", "pipe_name", "finished_at", "load_log"]
+FINISHED = datetime(2026, 12, 6, 9, 0, tzinfo=UTC)
+SHOW_ORDERS_PIPE = ("SHOW PIPES LIKE 'orders_pipe' IN SCHEMA \"sales\".\"public\"", "LOADER")
+
+
+def load_row(load_id: str, pipe: str | None, files: list[dict], schema: str = "public") -> list:
+    return [load_id, schema if pipe else None, pipe, FINISHED, json.dumps(files)]
+
+
+def logged(file: str, status: str, note: str | None = None) -> dict:
+    return {"file": file, "status": status, "rows_loaded": 1, "rows_rejected": 0, "note": note}
+
+
+async def test_per_file_history_comes_from_the_pipes_loads(engine) -> None:
+    engine.pipes = [show_row("orders_pipe")]
+    engine.loads = [
+        load_row("l2", "orders_pipe", [
+            logged("daily/b.csv", "PARTIALLY_LOADED"),
+            logged("daily/c.csv", "LOAD_FAILED", "LAKESPACE_INVALID_FILE"),
+        ]),
+        # Another schema's pipe of the same name, and alice's own COPY.
+        load_row("l3", "orders_pipe", [logged("x.csv", "LOADED")], schema="raw"),
+        load_row("l4", None, [logged("y.csv", "LOADED")]),
+        load_row("l1", "orders_pipe", [logged("daily/a.csv", "LOADED")]),
+    ]
+    files = await PipeService().list_pipe_files("orders_pipe", database="sales", **CALLER)
+    assert engine.opened == [("alice", "", IDENTITY)] * 2
+    assert engine.statements == [SHOW_ORDERS_PIPE, ('SHOW LOADS IN DATABASE "sales"', "LOADER")]
+    assert [(f["file_name"], f["state"], f["error_message"]) for f in files] == [
+        ("daily/b.csv", "PARTIALLY_LOADED", None),
+        ("daily/c.csv", "LOAD_FAILED", "LAKESPACE_INVALID_FILE"),
+        ("daily/a.csv", "LOADED", None),
+    ]
+    assert files[0]["loaded_at"] == str(FINISHED) and files[0]["file_size"] is None
+
+
+async def test_per_file_history_of_a_pipe_the_role_cannot_see_is_empty(engine) -> None:
+    engine.loads = [load_row("l1", "orders_pipe", [logged("a.csv", "LOADED")])]
+    files = await PipeService().list_pipe_files("orders_pipe", database="sales", **CALLER)
+    assert files == []
+    assert engine.statements == [SHOW_ORDERS_PIPE]
+
+
+async def test_per_file_history_needs_the_pipes_database(engine) -> None:
+    with pytest.raises(GatewayPipeError, match="named with its database"):
+        await PipeService().list_pipe_files("orders_pipe", **CALLER)
     assert engine.statements == []
 
 

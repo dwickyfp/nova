@@ -201,6 +201,29 @@ class LakeSpaceUserRepository:
         row["roles"] = [role["role_name"] for role in await cursor.fetchall()]
         return row
 
+    async def users(self) -> list[dict[str, Any]]:
+        """Every user's state and roles, by name, without any password material.
+        Administrators see every user; anyone else only themself."""
+        await self._bound()
+        cursor = await self.connection.execute(
+            f"SELECT {', '.join('u.' + c.strip() for c in _USER_COLUMNS.split(','))}, "
+            "coalesce(array_agg(r.role_name ORDER BY r.role_name) "
+            "FILTER (WHERE r.role_name IS NOT NULL), '{}') AS roles "
+            "FROM nova_meta.nova_users u "
+            "LEFT JOIN nova_meta.nova_user_roles r ON r.user_name=u.user_name "
+            "GROUP BY u.user_name ORDER BY u.user_name"
+        )
+        return [{**row, "roles": list(row["roles"])} for row in await cursor.fetchall()]
+
+    async def role_holders(self, role: str) -> list[str]:
+        """The users granted ``role`` directly, by name. Administrators only."""
+        await self._bound()
+        cursor = await self.connection.execute(
+            "SELECT user_name FROM nova_meta.nova_user_roles WHERE role_name=%s "
+            "ORDER BY user_name", (fold_role(role.strip()),),
+        )
+        return [row["user_name"] for row in await cursor.fetchall()]
+
     async def accountadmin_holders(self) -> list[str]:
         """The unlocked users who hold ``accountadmin``, by name."""
         await self._bound()
@@ -261,6 +284,15 @@ class LakeSpaceUserRepository:
         return await self._change(
             name, "password_hash=%s, must_change_password=%s",
             (password_hash, must_change_password), expected_revision,
+        )
+
+    async def set_must_change_password(
+        self, name: str, required: bool, *, expected_revision: int,
+    ) -> int:
+        """Require, or stop requiring, a password change at the next sign-in."""
+        await self._bound()
+        return await self._change(
+            name, "must_change_password=%s", (required,), expected_revision,
         )
 
     async def set_locked(self, name: str, locked: bool, *, expected_revision: int) -> int:

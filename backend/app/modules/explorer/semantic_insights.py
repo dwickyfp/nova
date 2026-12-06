@@ -8,10 +8,10 @@ Views; the Explorer page only reads.
 "Most used metrics" counts the metric names of the caller's own semantic
 queries over the period (``audit_semantic_query_usage``, row policy: own rows
 under the active role). "Asked through" groups the same rows by where each
-question came from (``asked_via``, migration 0083): the Astro assistant, a
+question came from (``asked_via``, migration 0085): the Astro assistant, a
 Studio agent, or a dashboard on screen. Agent and dashboard names are read
 again as the caller; one the caller cannot open is not named. Rows written
-before 0083 have no channel and are not counted there.
+before 0085 have no channel and are not counted there.
 """
 
 from __future__ import annotations

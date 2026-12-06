@@ -1,4 +1,4 @@
-"""Reading a SQL file's semantic metric references (0092, frame 15f "Used by")."""
+"""Reading a SQL file's semantic metric references (0094, frame 15f "Used by")."""
 
 from app.modules.intelligence.metric_references import (
     MAX_REFERENCES,

@@ -19,7 +19,7 @@ unspecified addresses stay blocked by the shared SSRF guard. When LakeSpace runs
 container, loopback goes to ``AI_PROVIDER_LOOPBACK_HOST``.
 
 Shared auth headers are stored encrypted and decrypted only here, for the
-request to the registered endpoint. A server set to OAuth (0089) instead gets
+request to the registered endpoint. A server set to OAuth (0091) instead gets
 the calling person's own token, resolved by ``mcp_oauth``. Redirects are never
 followed, so a header is never sent to another address. No header name or
 value is logged or put in an error.

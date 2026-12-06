@@ -425,7 +425,7 @@ async def test_publication_revalidates_deleted_dependencies(monkeypatch):
         with pytest.raises(HTTPException) as error:
             await versions.validate_publication_dependencies(fields, "alice")
         assert error.value.status_code == 422
-    # A skill shared with the active role (0086) may be attached.
+    # A skill shared with the active role (0088) may be attached.
     await versions.validate_publication_dependencies({"default_skills": ["shared-skill"]}, "alice")
 
 

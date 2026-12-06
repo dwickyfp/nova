@@ -219,7 +219,7 @@ class AgentMetadataRepository:
         return {str(row["agent_id"]): int(row["questions"]) for row in rows}
 
     async def usage_figures(self, agent_ids: list[str]) -> dict[str, dict[str, Any]]:
-        """Counts only, for the agents the actor may open (0085); others are absent.
+        """Counts only, for the agents the actor may open (0087); others are absent.
 
         The key ``""`` holds the figures for all of those agents together.
         """
@@ -231,14 +231,14 @@ class AgentMetadataRepository:
         return {str(row["agent_id"] or ""): dict(row) for row in rows}
 
     async def usage_detail(self, agent_id: str, days: int) -> dict[str, Any]:
-        """One agent's usage for its owner or a security admin (0087)."""
+        """One agent's usage for its owner or a security admin (0089)."""
         await self._bound()
         row = await self._one(
             "SELECT nova_meta.agent_usage_detail(%s,%s) AS detail", (agent_id, days))
         return dict(row["detail"]) if row and row["detail"] else {}
 
     async def tool_policies(self) -> list[dict[str, Any]]:
-        """Every tool's consent policy (0087); readable by any actor-bound caller."""
+        """Every tool's consent policy (0089); readable by any actor-bound caller."""
         await self._bound()
         return [dict(row) for row in await self._all(
             "SELECT tool_key,allowed,ask_mode,approver_roles,updated_by,updated_at "
@@ -258,13 +258,13 @@ class AgentMetadataRepository:
         return dict(row) if row else {}
 
     async def tool_usage_stats(self) -> dict[str, Any]:
-        """Calls, errors and selecting agents per tool over 7 days (0087, admins)."""
+        """Calls, errors and selecting agents per tool over 7 days (0089, admins)."""
         await self._bound()
         row = await self._one("SELECT nova_meta.tool_usage_stats() AS stats", ())
         return dict(row["stats"]) if row and row["stats"] else {}
 
     async def transfer_subject(self, agent_id: str) -> dict[str, Any] | None:
-        """The agent as stored, when the actor owns it or is a security admin (0085)."""
+        """The agent as stored, when the actor owns it or is a security admin (0087)."""
         await self._bound()
         row = await self._one(
             "SELECT nova_meta.agent_transfer_subject(%s) AS subject", (agent_id,))
@@ -272,7 +272,7 @@ class AgentMetadataRepository:
 
     async def transfer_agent(self, agent_id: str, recipient: str, *,
                              expected_config_revision: str | None) -> str:
-        """Give the agent to ``recipient`` from the revision that was checked (0085)."""
+        """Give the agent to ``recipient`` from the revision that was checked (0087)."""
         await self._bound()
         row = await self._one(
             "SELECT nova_meta.agent_transfer(%s,%s,%s,%s) AS revision",
@@ -518,7 +518,7 @@ class AgentMetadataRepository:
             tuple(params))
 
     async def shared_skills(self) -> list[dict[str, Any]]:
-        """Other people's skills shared with the caller's active role (0086)."""
+        """Other people's skills shared with the caller's active role (0088)."""
         await self._bound()
         rows = await self._all(
             "SELECT s.* FROM nova_meta.config_agent_skills s WHERE s.owner_name<>%s AND EXISTS ("
@@ -665,7 +665,7 @@ class AgentMetadataRepository:
             "DELETE FROM nova_meta.config_mcp_servers WHERE server_id=%s AND owner_name=%s",
             (server_id, (owner_name or self.actor.principal))) == 1
 
-    # ── Per-person MCP sign-in (0089) ─────────────────────────────────────
+    # ── Per-person MCP sign-in (0091) ─────────────────────────────────────
     # Every value that is a secret arrives already encrypted ('enc:'); the
     # rows belong to the actor, and RLS refuses anyone else's.
 

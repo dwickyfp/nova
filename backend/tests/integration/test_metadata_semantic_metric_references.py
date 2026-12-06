@@ -1,4 +1,4 @@
-"""0092: where each Semantic View metric is used, on the real PG17 fixture.
+"""0094: where each Semantic View metric is used, on the real PG17 fixture.
 
 A place uses a metric when its definition names it: an agent answering from the
 view, a dashboard whose charts reach a semantic dataset selecting the metric, a
@@ -272,7 +272,7 @@ def test_sql_text_references():
 
 
 def test_rollback_reverses_the_migration():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0092_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0094_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
     for name in ("semantic_metric_references", "semantic_metric_reference_counts",
                  "semantic_metric_places", "semantic_agent_references",
@@ -282,7 +282,7 @@ def test_rollback_reverses_the_migration():
 
 
 def test_impact_rollback_reverses_its_migration():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0094_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0096_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
     assert "semantic_metric_dashboard_impact" in migration.statement
     assert "semantic_metric_dashboard_impact" in reversal

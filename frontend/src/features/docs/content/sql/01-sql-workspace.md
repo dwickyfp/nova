@@ -139,6 +139,11 @@ the groups sit side by side or are joined.
   filters both lists, and only databases your role can read are listed. Each
   tab remembers its own database.
 - Running `USE <database>` in a tab changes that tab's database too.
+- On the LakeSpace engine, the **Schemas** picker and the **Tables** and
+  **Views** under each schema show only what your active role may read. A
+  table's card lists the columns a query returns under your role, so a masked
+  column is shown as your role sees it. Stages and tasks are not listed under
+  a schema there; run `SHOW STAGES` or `SHOW TASKS` instead.
 
 ```sql
 USE DOCS_QA_SQL;
@@ -677,3 +682,7 @@ whoever runs it.
   server-wide setting and this worksheet's session together`.
 - `USE ROLE` and `SET ROLE` must run on their own, as described above. A role
   switch clears the settings and variables kept by your SQL files.
+
+On the native engine, a worksheet checks the whole script before running its first statement. Confirm a destructive change or a stage export before submitting it. If the worksheet refuses a command, its message identifies the command. Run a role switch on its own. Changing the active role takes effect on the next worksheet request.
+
+In a native worksheet, connection commands such as `SHOW CONNECTIONS` use the account’s native connection catalog. Manage existing catalog imports through their catalog interface until migration.

@@ -17,7 +17,7 @@ EXTERNAL_HTTP = {
     "assistant/provider.py",  # the configured AI provider
     "assistant/measurements.py",  # counts provider dispatches
     "agents/mcp_client.py",  # MCP servers an agent owner configured
-    "agents/mcp_oauth.py",  # those servers' OAuth authorization servers (0089)
+    "agents/mcp_oauth.py",  # those servers' OAuth authorization servers (0091)
     "assistant/ui_public.py",  # public road routes and Wikimedia images on pages
 }
 

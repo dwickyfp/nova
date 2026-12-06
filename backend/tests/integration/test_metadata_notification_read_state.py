@@ -1,4 +1,4 @@
-"""0084: the bell's read state and its feed queries, on the real PG17 fixture."""
+"""0086: the bell's read state and its feed queries, on the real PG17 fixture."""
 
 from __future__ import annotations
 
@@ -88,9 +88,9 @@ async def test_the_migration_reverts_in_maintenance_keeping_rows_and_reapplies(
 
     await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
     latest = len(load_migrations(tmp_path))
-    for version in range(latest, 84, -1):
+    for version in range(latest, 86, -1):
         await revert(migrator, version=version, directory=tmp_path)
-    assert (await revert(migrator, version=84, directory=tmp_path)).schema_version == 83
+    assert (await revert(migrator, version=86, directory=tmp_path)).schema_version == 85
     cursor = await environment.admin.execute(
         "SELECT nova_meta.preference_is_personal('notifications.read') AS read,"
         "nova_meta.preference_is_personal('home.pins') AS pins")
@@ -100,7 +100,7 @@ async def test_the_migration_reverts_in_maintenance_keeping_rows_and_reapplies(
         "WHERE user_name='workspace-alice' AND pref_key=%s", (service.READ_KEY,))
     assert await cursor.fetchall() == [{"pref_value": READ}]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions \
-        == tuple(range(84, latest + 1))
+        == tuple(range(86, latest + 1))
     await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
     async with fixture.transaction(session(), repository=_Preferences) as (prefs, _):
         assert (await prefs.read("workspace-alice", [service.READ_KEY]))[service.READ_KEY].value \
@@ -108,8 +108,8 @@ async def test_the_migration_reverts_in_maintenance_keeping_rows_and_reapplies(
 
 
 def test_the_reversal_restores_the_0070_allowlist():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0084_")]
-    [previous] = [m for m in load_migrations() if m.name.startswith("0079_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0086_")]
+    [previous] = [m for m in load_migrations() if m.name.startswith("0081_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
 
     def allowlist(sql: str) -> str:

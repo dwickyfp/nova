@@ -1,4 +1,4 @@
-"""0088 on the real PG17 fixture: the bell's per-user sources and the sidebar layout key.
+"""0090 on the real PG17 fixture: the bell's per-user sources and the sidebar layout key.
 
 Each source is read as the web workload for one person; row security and the
 query together pick that person's events, and another person's never appear.
@@ -176,16 +176,16 @@ async def test_the_migration_reverts_and_reapplies(environment, tmp_path):  # no
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
     latest = len(load_migrations(tmp_path))
-    for version in range(latest, 88, -1):
+    for version in range(latest, 90, -1):
         await revert(migrator, version=version, directory=tmp_path)
-    assert (await revert(migrator, version=88, directory=tmp_path)).schema_version == 87
+    assert (await revert(migrator, version=90, directory=tmp_path)).schema_version == 89
     policies = "SELECT policyname FROM pg_policies WHERE tablename='audit_log' ORDER BY 1"
     personal = "SELECT nova_meta.preference_is_personal('sidebar.layout') AS sidebar"
     assert await (await environment.admin.execute(personal)).fetchall() == [{"sidebar": False}]
     assert "audit_role_member_read" not in [
         row["policyname"] for row in await (await environment.admin.execute(policies)).fetchall()]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions \
-        == tuple(range(88, latest + 1))
+        == tuple(range(90, latest + 1))
     assert "audit_role_member_read" in [
         row["policyname"] for row in await (await environment.admin.execute(policies)).fetchall()]
     assert await (await environment.admin.execute(personal)).fetchall() == [{"sidebar": True}]
@@ -204,8 +204,8 @@ async def test_the_sidebar_layout_is_the_callers_own(files):  # noqa: F811
 
 
 def test_the_reversal_restores_the_0075_allowlist():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0088_")]
-    [previous] = [m for m in load_migrations() if m.name.startswith("0084_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0090_")]
+    [previous] = [m for m in load_migrations() if m.name.startswith("0086_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
 
     def allowlist(sql: str) -> str:

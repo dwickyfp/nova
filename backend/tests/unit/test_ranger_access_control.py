@@ -769,16 +769,18 @@ def test_grant_picker_refuses_wildcards_member_delegation_and_stage():
         with pytest.raises(AccessControlError):
             _grant_scope(body)
 
-    for scope in ("STAGE", "SEMANTIC VIEW"):
-        with pytest.raises(ValidationError):
-            RolePrivilegeChange.model_validate(
-                {
-                    "scope": scope,
-                    "privilege": "SELECT",
-                    "database": "sales",
-                    "object_name": "refunds",
-                }
-            )
+    with pytest.raises(ValidationError):
+        RolePrivilegeChange.model_validate(
+            {"scope": "SEMANTIC VIEW", "privilege": "SELECT", "database": "sales",
+             "object_name": "refunds"}
+        )
+    # STAGE is a LakeSpace scope; the StarRocks grant picker refuses it.
+    stage = RolePrivilegeChange.model_validate(
+        {"scope": "STAGE", "privilege": "USAGE", "catalog": "default_catalog",
+         "database": "sales", "object_name": "landing"}
+    )
+    with pytest.raises(AccessControlError):
+        _grant_scope(stage)
 
 
 async def test_copy_sales_eu_refuses_entire_operation_before_publishing_bare_select():

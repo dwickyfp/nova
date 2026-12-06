@@ -14,7 +14,7 @@ def needs_tool_consent(tool, classification, thread, *, user=None, policy=None,
                        shared_agent=False, scopes=frozenset()) -> bool:
     """Whether this call waits for the person's approval.
 
-    Without an admin policy (0087) a read call runs and anything else asks.
+    Without an admin policy (0089) a read call runs and anything else asks.
     With one: "every_time" always asks, "once_per_chat" asks until the tool is
     approved once in this chat, and "never" asks only for a write call on a
     shared agent, which always needs the person asking to approve it.

@@ -28,7 +28,9 @@
 use std::collections::BTreeMap;
 
 use lakespace_sql::analyze::{StatementAnalysis, analyze_parsed};
-use lakespace_sql::ast::Statement;
+use lakespace_sql::ast::{
+    AlterAction, Connective, CreateBody, ObjectKind, Property, PropertyValue, Statement, TaskBody,
+};
 use lakespace_sql::error::{ErrorCode, LakeSpaceError};
 use lakespace_sql::features::Phase;
 use lakespace_sql::parser::{LakeSpaceParser, SpannedStatement};
@@ -107,7 +109,11 @@ pub async fn analyze_request(
         Ok(s) => s,
         Err(e) => {
             out.insert("statements".into(), json!([]));
-            out.insert("error".into(), error_json(&e));
+            let mut error = error_json(&e);
+            error["worksheet_command"] = LakeSpaceParser::new()
+                .worksheet_command(&request.sql, e.position.as_ref())
+                .into();
+            out.insert("error".into(), error);
             return Ok((
                 Value::Object(out),
                 AnalysisDigest {
@@ -264,6 +270,33 @@ pub async fn verify_request(
     ))
 }
 
+fn worksheet_refusal(a: &StatementAnalysis) -> Option<&'static str> {
+    use lakespace_sql::analyze::Access;
+    use lakespace_sql::ast::ObjectKind;
+    if let Some(command) = a.worksheet_app_call {
+        return Some(command);
+    }
+    for object in &a.objects {
+        let Some(name) = object.name.last() else {
+            continue;
+        };
+        if object.kind == Some(ObjectKind::Role)
+            && name.eq_ignore_ascii_case("accountadmin")
+            && (matches!(object.access, Access::Drop | Access::Alter | Access::Create)
+                || (a.kind == "revoke" && object.access == Access::Grant))
+        {
+            return Some("ACCOUNTADMIN is a protected role");
+        }
+        if object.kind == Some(ObjectKind::User)
+            && object.access == Access::Drop
+            && name.eq_ignore_ascii_case("root")
+        {
+            return Some("root is a protected user");
+        }
+    }
+    None
+}
+
 /// The `AnalyzeExpressions` action (R11): semantic model expressions, each
 /// parsed on its own by the engine's grammar (`lakespace_sql::expression`).
 ///
@@ -329,6 +362,68 @@ pub fn expressions_request(body: &[u8]) -> Result<(Value, AnalysisDigest), Statu
     ))
 }
 
+pub const ANALYZE_JOINS: &str = "AnalyzeJoins";
+pub const JOINS_REQUEST_FORMAT: &str = "lakespace-joins-request/1";
+pub const JOINS_FORMAT: &str = "lakespace-joins/1";
+pub const MAX_JOIN_STATEMENTS: usize = 512;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JoinsRequest {
+    format: String,
+    statements: Vec<JoinStatement>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JoinStatement {
+    sql: String,
+    database: Option<String>,
+}
+
+/// The column equalities between named tables in each statement
+/// (`lakespace_sql::joins`). Syntax only: nothing is bound or read.
+pub fn joins_request(body: &[u8]) -> Result<(Value, AnalysisDigest), Status> {
+    if body.len() > MAX_SQL_BYTES {
+        return Err(Status::invalid_argument("the joins request is too large"));
+    }
+    let r: JoinsRequest = serde_json::from_slice(body).map_err(|_| {
+        Status::invalid_argument(format!("the body is not a {JOINS_REQUEST_FORMAT} request"))
+    })?;
+    if r.format != JOINS_REQUEST_FORMAT {
+        return Err(Status::invalid_argument(format!(
+            "the request format is not {JOINS_REQUEST_FORMAT}"
+        )));
+    }
+    if r.statements.len() > MAX_JOIN_STATEMENTS {
+        return Err(Status::invalid_argument(format!(
+            "at most {MAX_JOIN_STATEMENTS} statements"
+        )));
+    }
+    let statements: Vec<Value> = r.statements.iter().map(joins_json).collect();
+    Ok((
+        json!({"format": JOINS_FORMAT, "dialect": lakespace_sql::expression::DIALECT, "statements": statements}),
+        AnalysisDigest {
+            sha256: hex(&Sha256::digest(body)),
+            statements: r.statements.len(),
+        },
+    ))
+}
+
+fn joins_json(s: &JoinStatement) -> Value {
+    match lakespace_sql::joins::join_pairs(&s.sql, s.database.as_deref()) {
+        Err(e) => json!({"error": error_json(&e)}),
+        Ok(pairs) => json!({
+            "pairs": pairs.iter().map(|p| json!({
+                "left_table": p.left_table,
+                "left_column": p.left_column,
+                "right_table": p.right_table,
+                "right_column": p.right_column,
+            })).collect::<Vec<_>>(),
+        }),
+    }
+}
+
 fn expression_json(sql: &str) -> Value {
     match lakespace_sql::expression::analyze_expression(sql) {
         Err(e) => json!({"error": error_json(&e)}),
@@ -364,7 +459,22 @@ async fn statement_json(
     let a = analyze_parsed(stmt, database, schema);
     let mut v = analysis_json(&a);
     if let Some(o) = v.as_object_mut() {
+        if let Some(detail) = detail_json(&stmt.statement) {
+            o.insert("detail".into(), detail);
+        }
         o.insert("index".into(), stmt.index.into());
+        let role = match &stmt.statement {
+            Statement::Use(lakespace_sql::ast::Use::Role(name)) => Some(name.value.as_str()),
+            _ => None,
+        };
+        o.insert("worksheet".into(), json!({
+            "confirmation": a.effects.deletes_rows || a.effects.updates_rows ||
+                a.effects.drops_objects || a.effects.exports_data || a.effects.replaces_data,
+            "stage_export": a.effects.exports_data,
+            "affected_rows": matches!(stmt.statement, Statement::Dml(_) | Statement::InsertByName { .. }),
+            "switch_role": role,
+                "refusal": worksheet_refusal(&a),
+        }));
         o.insert(
             "span".into(),
             json!({
@@ -412,6 +522,143 @@ async fn statement_json(
         }
     }
     v
+}
+
+/// The definition of a statement the app still applies itself on LakeSpace
+/// (W5 R11): user DDL, applied through the app's user store, and task
+/// definitions, which the app scheduler keeps when the body is Python or the
+/// graph is mixed. Nothing here is bound.
+pub fn detail_json(stmt: &Statement) -> Option<Value> {
+    match stmt {
+        Statement::Create(c) => match &c.body {
+            CreateBody::User { properties } => Some(json!({"user": {
+                "action": "create",
+                "name": c.name.to_string(),
+                "or_replace": c.or_replace,
+                "if_not_exists": c.if_not_exists,
+                "properties": properties_json(properties),
+            }})),
+            CreateBody::Task(t) => {
+                let (language, body) = match &t.body {
+                    TaskBody::Statement(s) => ("sql", vec![s.to_string()]),
+                    TaskBody::Block(list) => ("sql", list.iter().map(|s| s.to_string()).collect()),
+                    TaskBody::Code(code) => ("python", vec![code.clone()]),
+                };
+                let when = t.when.as_ref().map(|(first, rest)| {
+                    json!({
+                        "streams": std::iter::once(first)
+                            .chain(rest.iter().map(|(_, s)| s))
+                            .map(|s| s.to_string())
+                            .collect::<Vec<_>>(),
+                        "connectives": rest.iter().map(|(c, _)| match c {
+                            Connective::And => "and",
+                            Connective::Or => "or",
+                        }).collect::<Vec<_>>(),
+                    })
+                });
+                Some(json!({"task": {
+                    "name": c.name.to_string(),
+                    "or_replace": c.or_replace,
+                    "if_not_exists": c.if_not_exists,
+                    "after": t.after.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
+                    "when": when,
+                    "properties": properties_json(&t.properties),
+                    "language": language,
+                    "body": body,
+                }}))
+            }
+            // The app trains the model after `AuthorizeCreateModel`; the
+            // query runs as the caller when it reads the training data.
+            CreateBody::Model { properties, query } => Some(json!({"model": {
+                "name": c.name.to_string(),
+                "or_replace": c.or_replace,
+                "if_not_exists": c.if_not_exists,
+                "properties": properties_json(properties),
+                "query": query.to_string(),
+            }})),
+            _ => None,
+        },
+        Statement::Alter(a) if a.kind == ObjectKind::User => {
+            let (action, properties, unset) = match &a.action {
+                AlterAction::Set(p) => ("set", properties_json(p), Vec::new()),
+                AlterAction::Unset(keys) => ("unset", Map::new(), keys.clone()),
+                AlterAction::ResetPassword => ("reset_password", Map::new(), Vec::new()),
+                AlterAction::RenameTo(_) => ("rename", Map::new(), Vec::new()),
+                _ => ("other", Map::new(), Vec::new()),
+            };
+            Some(json!({"user": {
+                "action": action,
+                "name": a.name.to_string(),
+                "if_exists": a.if_exists,
+                "properties": properties,
+                "unset": unset,
+                "rename_to": match &a.action {
+                    AlterAction::RenameTo(n) => Some(n.to_string()),
+                    _ => None,
+                },
+            }}))
+        }
+        Statement::Alter(a) if a.kind == ObjectKind::Task => {
+            fn names<T: ToString>(list: &[T]) -> Vec<String> {
+                list.iter().map(ToString::to_string).collect()
+            }
+            let (action, properties, unset, after, resume_after) = match &a.action {
+                AlterAction::Resume => ("resume", Map::new(), vec![], vec![], None),
+                AlterAction::ResumeAfter(at) => {
+                    ("resume", Map::new(), vec![], vec![], Some(at.clone()))
+                }
+                AlterAction::Suspend => ("suspend", Map::new(), vec![], vec![], None),
+                AlterAction::Set(p) => ("set", properties_json(p), vec![], vec![], None),
+                AlterAction::Unset(keys) => ("unset", Map::new(), keys.clone(), vec![], None),
+                AlterAction::AddAfter(list) => ("add_after", Map::new(), vec![], names(list), None),
+                AlterAction::RemoveAfter(list) => {
+                    ("remove_after", Map::new(), vec![], names(list), None)
+                }
+                _ => ("other", Map::new(), vec![], vec![], None),
+            };
+            Some(json!({"task_alter": {
+                "action": action,
+                "name": a.name.to_string(),
+                "if_exists": a.if_exists,
+                "properties": properties,
+                "unset": unset,
+                "after": after,
+                "resume_after": resume_after,
+            }}))
+        }
+        Statement::Drop(d) if d.kind == ObjectKind::User => Some(json!({"user": {
+            "action": "drop",
+            "name": d.name.to_string(),
+            "if_exists": d.if_exists,
+        }})),
+        _ => None,
+    }
+}
+
+/// Properties by key: booleans, strings and lists as JSON, a schedule as
+/// `{"every": "5 MINUTES"}` or `{"cron": ..., "timezone": ...}`, anything
+/// else as written.
+fn properties_json(properties: &[Property]) -> Map<String, Value> {
+    properties
+        .iter()
+        .map(|p| (p.key.clone(), property_value_json(&p.value)))
+        .collect()
+}
+
+fn property_value_json(value: &PropertyValue) -> Value {
+    match value {
+        PropertyValue::Boolean(b) => Value::Bool(*b),
+        PropertyValue::String(s) => Value::String(s.clone()),
+        PropertyValue::Null => Value::Null,
+        PropertyValue::List(items) => Value::Array(items.iter().map(property_value_json).collect()),
+        PropertyValue::Nested(properties) => Value::Object(properties_json(properties)),
+        PropertyValue::Every(d) => json!({"every": d.to_string()}),
+        PropertyValue::Cron {
+            expression,
+            timezone,
+        } => json!({"cron": expression, "timezone": timezone}),
+        other => Value::String(other.to_string()),
+    }
 }
 
 /// The statement's analysis as JSON, without its index and span.
@@ -546,5 +793,116 @@ mod expression_tests {
         assert!(expressions_request(&request(&[long.as_str()])).is_err());
         let many = vec!["a"; MAX_EXPRESSIONS + 1];
         assert!(expressions_request(&request(&many)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod detail_tests {
+    use super::*;
+
+    fn detail(sql: &str) -> Value {
+        let parsed = LakeSpaceParser::new().parse(sql).unwrap();
+        detail_json(&parsed[0].statement).unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn user_ddl_carries_its_action_name_and_properties() {
+        let created = detail(
+            "CREATE USER IF NOT EXISTS alice DEFAULT_ROLE = analyst MUST_CHANGE_PASSWORD = TRUE",
+        );
+        assert_eq!(created["user"]["action"], "create");
+        assert_eq!(created["user"]["name"], "alice");
+        assert_eq!(created["user"]["if_not_exists"], true);
+        assert_eq!(created["user"]["properties"]["MUST_CHANGE_PASSWORD"], true);
+        assert_eq!(created["user"]["properties"]["DEFAULT_ROLE"], "analyst");
+
+        let altered = detail("ALTER USER alice SET MUST_CHANGE_PASSWORD = FALSE");
+        assert_eq!(altered["user"]["action"], "set");
+        assert_eq!(altered["user"]["properties"]["MUST_CHANGE_PASSWORD"], false);
+        assert_eq!(
+            detail("ALTER USER alice RESET PASSWORD")["user"]["action"],
+            "reset_password"
+        );
+        let dropped = detail("DROP USER IF EXISTS alice");
+        assert_eq!(dropped["user"]["action"], "drop");
+        assert_eq!(dropped["user"]["if_exists"], true);
+    }
+
+    #[test]
+    fn a_task_carries_its_language_body_and_graph() {
+        let python = detail(
+            "CREATE TASK etl.public.score AFTER etl.public.load LANGUAGE = PYTHON AS $$print(1)$$",
+        );
+        assert_eq!(python["task"]["language"], "python");
+        assert_eq!(python["task"]["body"][0], "print(1)");
+        assert_eq!(python["task"]["after"][0], "etl.public.load");
+
+        let sql =
+            detail("CREATE TASK t SCHEDULE = EVERY 5 MINUTES AS INSERT INTO a SELECT * FROM b");
+        assert_eq!(sql["task"]["language"], "sql");
+        assert!(
+            sql["task"]["body"][0]
+                .as_str()
+                .unwrap()
+                .contains("INSERT INTO a")
+        );
+        assert!(sql["task"]["when"].is_null());
+        assert_eq!(sql["task"]["properties"]["SCHEDULE"]["every"], "5 MINUTES");
+        let cron = detail(
+            "CREATE TASK t SCHEDULE = CRON '0 2 * * *' TIMEZONE 'Asia/Jakarta' \
+             LANGUAGE = PYTHON PACKAGES = ('pandas==2.2.3') AS $$print(1)$$",
+        );
+        let properties = &cron["task"]["properties"];
+        assert_eq!(properties["SCHEDULE"]["cron"], "0 2 * * *");
+        assert_eq!(properties["SCHEDULE"]["timezone"], "Asia/Jakarta");
+        assert_eq!(properties["PACKAGES"][0], "pandas==2.2.3");
+    }
+
+    #[test]
+    fn alter_task_carries_its_action() {
+        assert_eq!(
+            detail("ALTER TASK t RESUME")["task_alter"]["action"],
+            "resume"
+        );
+        assert_eq!(
+            detail("ALTER TASK t SUSPEND")["task_alter"]["action"],
+            "suspend"
+        );
+        let set = detail("ALTER TASK IF EXISTS db.s.t SET OVERLAP = QUEUE");
+        assert_eq!(set["task_alter"]["action"], "set");
+        assert_eq!(set["task_alter"]["name"], "db.s.t");
+        assert_eq!(set["task_alter"]["if_exists"], true);
+        assert_eq!(set["task_alter"]["properties"]["OVERLAP"], "QUEUE");
+        let added = detail("ALTER TASK t ADD AFTER a, b");
+        assert_eq!(added["task_alter"]["action"], "add_after");
+        assert_eq!(added["task_alter"]["after"][1], "b");
+    }
+
+    #[test]
+    fn create_model_carries_its_properties_and_query() {
+        let model = detail(
+            "CREATE OR REPLACE MODEL demand TYPE = FORECAST TARGET = units \
+             TIMESTAMP_COLUMN = day SERIES = (store) \
+             OPTIONS = (HORIZON = 14 FEATURES = (price, promo) HYPERPARAMETERS = '{\"a\": 1}') \
+             AS SELECT day, store, units FROM sales",
+        );
+        let m = &model["model"];
+        assert_eq!(m["name"], "demand");
+        assert_eq!(m["or_replace"], true);
+        assert_eq!(m["properties"]["TYPE"], "FORECAST");
+        assert_eq!(m["properties"]["TARGET"], "units");
+        assert_eq!(m["properties"]["SERIES"][0], "store");
+        assert_eq!(m["properties"]["OPTIONS"]["HORIZON"], "14");
+        assert_eq!(m["properties"]["OPTIONS"]["FEATURES"][1], "promo");
+        assert_eq!(m["properties"]["OPTIONS"]["HYPERPARAMETERS"], "{\"a\": 1}");
+        assert_eq!(m["query"], "SELECT day, store, units FROM sales");
+        let clustering = detail("CREATE MODEL segments TYPE = CLUSTERING AS SELECT * FROM c");
+        assert_eq!(clustering["model"]["properties"]["TYPE"], "CLUSTERING");
+    }
+
+    #[test]
+    fn other_statements_have_no_detail() {
+        assert!(detail("SELECT 1").is_null());
+        assert!(detail("DROP TABLE t").is_null());
     }
 }

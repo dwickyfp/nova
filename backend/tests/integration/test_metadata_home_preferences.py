@@ -1,4 +1,4 @@
-"""0079: Home pins and layout are personal preferences, on the real PG17 fixture."""
+"""0081: Home pins and layout are personal preferences, on the real PG17 fixture."""
 
 from __future__ import annotations
 
@@ -84,13 +84,13 @@ async def test_the_migration_reverts_in_maintenance_keeping_rows_and_reapplies(
         return await cursor.fetchall()
 
     with pytest.raises(MetadataSchemaMismatch):
-        await revert(migrator, version=79, directory=tmp_path)  # not in maintenance
+        await revert(migrator, version=81, directory=tmp_path)  # not in maintenance
     await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
     latest = len(load_migrations(tmp_path))
-    for version in range(latest, 79, -1):
+    for version in range(latest, 81, -1):
         assert (await revert(migrator, version=version, directory=tmp_path)).schema_version \
             == version - 1
-    assert (await revert(migrator, version=79, directory=tmp_path)).schema_version == 78
+    assert (await revert(migrator, version=81, directory=tmp_path)).schema_version == 80
     assert await inspect(
         "SELECT nova_meta.preference_is_personal('home.pins') AS pins,"
         "nova_meta.preference_is_personal('home.layout') AS layout,"
@@ -101,15 +101,15 @@ async def test_the_migration_reverts_in_maintenance_keeping_rows_and_reapplies(
         "SELECT pref_value FROM nova_meta.config_user_preferences "
         "WHERE user_name='workspace-alice' AND pref_key='home.pins'") == [{"pref_value": PINS}]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions \
-        == tuple(range(79, latest + 1))
+        == tuple(range(81, latest + 1))
     await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
     async with fixture.transaction(session(), repository=_Preferences) as (prefs, _):
         assert (await prefs.read("workspace-alice", ["home.pins"]))["home.pins"].value == PINS
 
 
 def test_the_reversal_restores_the_0068_allowlist():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0079_")]
-    [previous] = [m for m in load_migrations() if m.name.startswith("0077_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0081_")]
+    [previous] = [m for m in load_migrations() if m.name.startswith("0079_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
 
     def allowlist(sql: str) -> str:

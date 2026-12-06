@@ -66,6 +66,31 @@ type DataLoadItem = {
   error_msg: string | null;
   sink_rows: number;
   scan_rows: number;
+  /** Present on LakeSpace loads; StarRocks reports no rejected rows here. */
+  rows_rejected?: number;
+  first_rejected?: FirstRejected | null;
+  load_log?: LoadLogEntry[];
+  pipe_name?: string | null;
+  stage_name?: string | null;
+  user_name?: string | null;
+  role_name?: string | null;
+};
+
+/** Where the first rejected row is and why; never the row's values. */
+type FirstRejected = {
+  file: string;
+  row: number | null;
+  column: string | null;
+  reason: string | null;
+};
+
+/** One file a load read. */
+type LoadLogEntry = {
+  file: string;
+  status: string;
+  rows_loaded: number;
+  rows_rejected: number;
+  note: string | null;
 };
 
 type DataLoadsResponse = {
@@ -122,12 +147,18 @@ function formatRows(rows: number): string {
   return rows < 1_000_000 ? formatNumber(rows) : COMPACT.format(rows);
 }
 
-/** The engine marks a load that stopped on an error as CANCELLED. */
+/** StarRocks marks a load that stopped on an error as CANCELLED; LakeSpace
+ * reports LOADED, PARTIALLY_LOADED (some rows rejected) or LOAD_FAILED. */
 function loadStatus(state: string): { tone: StatusTone; label: string } {
   switch (state.toUpperCase()) {
     case "LOADING":
       return { tone: "info", label: "Loading" };
+    case "LOADED":
+      return { tone: "success", label: "Finished" };
+    case "PARTIALLY_LOADED":
+      return { tone: "warning", label: "Partially loaded" };
     case "CANCELLED":
+    case "LOAD_FAILED":
       return { tone: "danger", label: "Failed" };
     default:
       return { tone: statusTone(state), label: statusLabel(state) };
@@ -235,6 +266,7 @@ export function MonitoringDataLoads() {
         item.load_type,
         item.state,
         item.error_msg ?? "",
+        item.pipe_name ?? "",
       ].some((value) => value.toLowerCase().includes(normalizedSearch)),
     );
   }, [items, searchQuery]);
@@ -645,11 +677,97 @@ function LoadSheet({
                     label: "Rows loaded",
                     value: formatNumber(load.sink_rows ?? 0),
                   },
+                  ...(load.rows_rejected != null
+                    ? [
+                        {
+                          label: "Rows rejected",
+                          value: formatNumber(load.rows_rejected),
+                        },
+                      ]
+                    : []),
+                  ...(load.pipe_name
+                    ? [{ label: "Pipe", value: load.pipe_name, mono: true }]
+                    : []),
+                  ...(load.stage_name
+                    ? [{ label: "Stage", value: load.stage_name, mono: true }]
+                    : []),
+                  ...(load.user_name
+                    ? [{ label: "Loaded by", value: load.user_name }]
+                    : []),
+                  ...(load.role_name
+                    ? [{ label: "Role", value: load.role_name, mono: true }]
+                    : []),
                 ]}
               />
-              {load.error_msg && (
+              {load.first_rejected ? (
                 <section className="space-y-2 border-t pt-3">
                   <h3 className="font-medium">First rejected row</h3>
+                  <PropertyList
+                    keyWidth={110}
+                    items={[
+                      {
+                        label: "File",
+                        value: load.first_rejected.file,
+                        mono: true,
+                      },
+                      {
+                        label: "Row",
+                        value:
+                          load.first_rejected.row == null
+                            ? null
+                            : formatNumber(load.first_rejected.row),
+                      },
+                      {
+                        label: "Column",
+                        value: load.first_rejected.column,
+                        mono: true,
+                      },
+                      { label: "Reason", value: load.first_rejected.reason },
+                    ]}
+                  />
+                  <p className="text-sm text-muted-foreground">
+                    Load history keeps where a rejected row is and why, never
+                    its values. Open the file in the stage to see the row.
+                  </p>
+                </section>
+              ) : null}
+              {load.load_log && load.load_log.length > 0 ? (
+                <section className="space-y-2 border-t pt-3">
+                  <h3 className="font-medium">Load log</h3>
+                  <ul className="divide-y divide-border">
+                    {load.load_log.map((entry) => (
+                      <li
+                        key={entry.file}
+                        className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 type-caption"
+                      >
+                        <span
+                          className="min-w-0 flex-1 truncate type-mono"
+                          title={entry.file}
+                        >
+                          {entry.file}
+                        </span>
+                        <StatusBadge tone={loadStatus(entry.status).tone}>
+                          {loadStatus(entry.status).label}
+                        </StatusBadge>
+                        <span className="tabular-nums text-muted-foreground">
+                          {formatNumber(entry.rows_loaded)} loaded
+                        </span>
+                        <span className="tabular-nums text-muted-foreground">
+                          {formatNumber(entry.rows_rejected)} rejected
+                        </span>
+                        {entry.note ? (
+                          <span className="text-muted-foreground">
+                            {entry.note}
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+              {load.error_msg && (
+                <section className="space-y-2 border-t pt-3">
+                  <h3 className="font-medium">Recover</h3>
                   <p className="text-sm text-muted-foreground">
                     The cell value is unavailable in load history. Read the
                     source file with an authorized role to inspect it.

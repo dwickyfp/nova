@@ -1,4 +1,4 @@
-"""0093: who saved each Semantic View version, their note and restore links (frame 15d)."""
+"""0095: who saved each Semantic View version, their note and restore links (frame 15d)."""
 
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ async def test_the_author_cannot_be_chosen_and_nothing_changes_later(viz):  # no
 
 
 def test_rollback_reverses_the_migration():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0093_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0095_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
     for name in ("created_by", "change_note", "restored_from", "semantic_version_author",
                  "config_semantic_view_versions_author"):

@@ -82,6 +82,11 @@ pub struct GatewayConfig {
     /// spend. Without it, a call is an unknown function.
     #[serde(default)]
     pub ai_functions: Option<AiFunctionsConfig>,
+    /// `FORECAST` and `PREDICT`: the app's internal ML function API that
+    /// answers them, and what one statement may send. Without it, both are
+    /// refused.
+    #[serde(default)]
+    pub ml_functions: Option<MlFunctionsConfig>,
     #[serde(default)]
     pub postgres_reader: Option<PostgresReaderConfig>,
 }
@@ -138,6 +143,53 @@ impl AiFunctionsConfig {
     }
 }
 
+/// The app's internal ML function API (grammar/query.md §2.5).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MlFunctionsConfig {
+    /// The app's base URL, `http://` or `https://`, on the private network.
+    pub endpoint: String,
+    /// Where the app's internal service token is read from at start: an
+    /// environment variable or a file. It is never written in this file.
+    pub token: SecretSource,
+    /// Rows per `PREDICT` request (1 to 10000).
+    #[serde(default = "default_ml_batch_rows")]
+    pub batch_rows: usize,
+    /// Requests in flight per statement (1 to 64).
+    #[serde(default = "default_ai_concurrency")]
+    pub concurrency: usize,
+    /// How long one request may take (1 to 600 seconds).
+    #[serde(default = "default_ml_timeout_secs")]
+    pub timeout_secs: u64,
+    /// Rows one statement may score.
+    #[serde(default = "default_ml_max_rows")]
+    pub max_rows: u64,
+}
+
+impl MlFunctionsConfig {
+    /// The limits of one statement.
+    pub fn limits(&self) -> lakespace_sql::plan::ml_functions::MlLimits {
+        lakespace_sql::plan::ml_functions::MlLimits {
+            batch_rows: self.batch_rows,
+            concurrency: self.concurrency,
+            timeout: std::time::Duration::from_secs(self.timeout_secs),
+            max_rows: self.max_rows,
+        }
+    }
+}
+
+fn default_ml_batch_rows() -> usize {
+    1000
+}
+
+fn default_ml_timeout_secs() -> u64 {
+    120
+}
+
+fn default_ml_max_rows() -> u64 {
+    1_000_000
+}
+
 fn default_ai_batch_rows() -> usize {
     16
 }
@@ -156,6 +208,26 @@ fn default_ai_max_rows() -> u64 {
 
 fn default_ai_max_tokens() -> u64 {
     1_000_000
+}
+
+/// An app internal API's address and token: a plain URL, and a token kept
+/// outside the configuration file.
+fn check_app_api(section: &str, endpoint: &str, token: &SecretSource) -> Result<(), String> {
+    if !(endpoint.starts_with("http://") || endpoint.starts_with("https://"))
+        || endpoint.contains('@')
+    {
+        return Err(format!(
+            "{section}: endpoint must be an http:// or https:// URL without user information"
+        ));
+    }
+    if !matches!(token, SecretSource::Env(n) if !n.is_empty())
+        && !matches!(token, SecretSource::File(p) if p.is_absolute())
+    {
+        return Err(format!(
+            "{section}: token is {{\"env\": NAME}} or {{\"file\": absolute path}}"
+        ));
+    }
+    Ok(())
 }
 
 fn default_drain_secs() -> u64 {
@@ -693,6 +765,12 @@ impl GatewayConfig {
                 .check()
                 .map_err(|e| format!("ai_functions: {e}"))?;
         }
+        if let Some(ml) = &self.ml_functions {
+            check_app_api("ml_functions", &ml.endpoint, &ml.token)?;
+            ml.limits()
+                .check()
+                .map_err(|e| format!("ml_functions: {e}"))?;
+        }
         if self.coordinator.is_none()
             && let Some(database) = self.databases.iter().find(|d| {
                 d.iceberg.ddl_credential.is_some() || d.iceberg.maintenance_credential.is_some()
@@ -1030,6 +1108,32 @@ mod tests {
             r#", "ai_functions": {"endpoint": "http://app", "token": {"env": "T"}, "batch_rows": 0}"#,
             r#", "ai_functions": {"endpoint": "http://app", "token": {"env": "T"}, "timeout_secs": 601}"#,
             r#", "ai_functions": {"endpoint": "http://app", "token": {"env": "T"}, "max_tokens": 0}"#,
+        ] {
+            assert!(with(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// The ML functions need a plain URL, a token kept outside the file and
+    /// limits in range; the defaults are the engine's.
+    #[test]
+    fn the_ml_functions_are_checked() {
+        let with = |extra: &str| GatewayConfig::parse(&config("127.0.0.1:0", extra));
+        assert!(with("").unwrap().ml_functions.is_none());
+        let c = with(
+            r#", "ml_functions": {"endpoint": "http://app:8000", "token": {"env": "LAKESPACE_TEST_ML_TOKEN"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            c.ml_functions.unwrap().limits(),
+            lakespace_sql::plan::ml_functions::MlLimits::default()
+        );
+        for bad in [
+            r#", "ml_functions": {"endpoint": "ftp://app", "token": {"env": "T"}}"#,
+            r#", "ml_functions": {"endpoint": "http://u:p@app", "token": {"env": "T"}}"#,
+            r#", "ml_functions": {"endpoint": "http://app", "token": {"file": "relative"}}"#,
+            r#", "ml_functions": {"endpoint": "http://app", "token": "inline"}"#,
+            r#", "ml_functions": {"endpoint": "http://app", "token": {"env": "T"}, "batch_rows": 0}"#,
+            r#", "ml_functions": {"endpoint": "http://app", "token": {"env": "T"}, "max_rows": 0}"#,
         ] {
             assert!(with(bad).is_err(), "{bad}");
         }

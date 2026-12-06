@@ -130,6 +130,71 @@ remove the example database only if it contains no work you need:
 DROP DATABASE ml_examples;
 ```
 
+## Train a model on the LakeSpace engine
+
+On the LakeSpace engine, write `CREATE MODEL`. LakeSpace checks that your
+active role holds **CREATE MODEL** on the current schema before it reads any
+data, then trains the model from the query with your data permissions:
+
+```sql
+CREATE MODEL loyalty
+  TYPE = CLASSIFICATION
+  TARGET = loyal
+  OPTIONS = (ALGORITHM = random_forest FEATURES = (visits, spend))
+AS SELECT visits, spend, loyal FROM training_examples;
+```
+
+- `TYPE` is `CLASSIFICATION`, `REGRESSION`, `FORECAST`, `ANOMALY` or
+  `CLUSTERING`. The first three need `TARGET`.
+- A forecast names its time column with `TIMESTAMP_COLUMN` and at most one
+  series column with `SERIES = (column)`.
+- `OPTIONS` takes `ALGORITHM`, `FEATURES`, `HYPERPARAMETERS` (a JSON object
+  in quotes), `TEST_SIZE`, `HORIZON`, `FREQUENCY` and `MODE` (`FAST`,
+  `BALANCED` or `BEST`). Any other property or option is refused before
+  training.
+- `CREATE MODEL` refuses a name that already exists. `CREATE OR REPLACE MODEL`
+  trains a new version of it, and `CREATE MODEL IF NOT EXISTS` leaves it as
+  it is.
+
+The result is the same as `CREATE ML_MODEL`'s.
+
+### Predict and forecast on the LakeSpace engine
+
+On the LakeSpace engine, `PREDICT` scores the rows of a query and returns
+them with a `prediction` column:
+
+```sql
+SELECT sample_id, prediction
+FROM TABLE(PREDICT(MODEL => loyalty,
+                   INPUT => (SELECT sample_id, visits, spend
+                             FROM training_examples LIMIT 5)));
+```
+
+`FORECAST` returns the next periods of a forecast model, with `timestamp`,
+`series`, `prediction`, and the `lower` and `upper` bounds of an 80 percent
+interval here (95 when you leave out `LEVEL`):
+
+```sql
+SELECT * FROM TABLE(FORECAST(MODEL => daily_spend, HORIZON => 3, LEVEL => 80));
+```
+
+- `MODEL` is the name of one of your models in the selected database, used
+  at its current version, or one of your aliases there.
+- The `INPUT` query runs with your data permissions, so the model sees only
+  rows and values your active role can read. Every column the query returns
+  goes to the model by name; a column whose value is empty is left out of
+  that row. Name the training features and leave out the target unless the
+  model was trained on it. `sample_id` above is returned with the prediction
+  as well.
+- For a model trained with `SERIES`, pick one series with
+  `SERIES => 'north'`.
+- One statement scores up to a limit your administrator sets (one million
+  rows by default). A larger statement stops with an error; filter `INPUT`
+  or score it in parts.
+
+On the LakeSpace engine, `CREATE ML_MODEL`, `ML_PREDICT` and `ML_FORECAST`
+are refused with a message that names the form to use instead.
+
 ## Limits and errors
 
 - Training needs enough usable rows. Classification also needs enough examples

@@ -191,7 +191,7 @@ function TableDetails({
     queryKey: ["workspace-table-columns", database, schema, name, ...identity],
     queryFn: ({ signal }) =>
       api.get<{ columns: ColumnInfo[]; count: number }>(
-        `/objects/databases/${encodeURIComponent(database)}/tables/${encodeURIComponent(name)}/columns`,
+        `/objects/databases/${encodeURIComponent(database)}/tables/${encodeURIComponent(name)}/columns?schema=${encodeURIComponent(schema)}`,
         signal,
       ),
         staleTime: 60_000,

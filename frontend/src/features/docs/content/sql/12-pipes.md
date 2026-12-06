@@ -299,8 +299,12 @@ AS COPY INTO <table> FROM @<stage>[/<folder>/] [FILE_FORMAT = (...)] [ON_ERROR =
 - The table and the stage must be in the pipe's database.
 
 The **Pipes** page creates, pauses, resumes and removes these pipes as you,
-under your active role. It shows each pipe's state and its last load. The
-list of loaded files for each pipe is not available yet.
+under your active role. It shows each pipe's state and its last load.
+
+`SHOW LOADS IN DATABASE <database>` lists each load of a pipe your role may
+monitor, with the pipe's schema and name, and the files the load read with
+their status in `load_log`. A failed or skipped file shows its error code,
+never the values it held. See [Data Loads](/docs/monitoring/data-loads).
 
 Pipes made in the StarRocks form (`AS INSERT INTO ... SELECT`) do not run on
 the LakeSpace engine. In the SQL workspace their statements stop with an

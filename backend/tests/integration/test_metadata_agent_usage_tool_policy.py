@@ -1,4 +1,4 @@
-"""0087: agent usage detail, tool policies and tool use, on the real PG17 fixture."""
+"""0089: agent usage detail, tool policies and tool use, on the real PG17 fixture."""
 
 from __future__ import annotations
 
@@ -147,7 +147,7 @@ async def test_tool_use_is_counted_for_admins_only(agents):  # noqa: F811
 
 
 def test_the_reversal_drops_exactly_what_0078_adds():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0087_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0089_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
     for name in ("agent_usage_detail", "config_tool_policies", "tool_policy_guard",
                  "tool_usage_stats", "config_agents_tool_stats",

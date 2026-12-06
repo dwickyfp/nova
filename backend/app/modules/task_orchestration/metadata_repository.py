@@ -437,7 +437,7 @@ class TaskMetadataRepository:
         )
         return str(row["execution_user"]) if row else None
 
-    # ── Failure notifications (0082) ──────────────────────────────────────
+    # ── Failure notifications (0084) ──────────────────────────────────────
 
     async def notifications(self, graph_id: str) -> list[dict[str, Any]]:
         """The graph's notification targets, oldest first."""

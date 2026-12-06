@@ -4,13 +4,14 @@ Revision 0020 prepares the twelve ontology revision stores in `nova_meta`
 (`CONFIG_ONTOLOGY_DOMAINS`, `_CONCEPTS`, `_RELATIONS`, `_REPRESENTATIONS`,
 `_PROPOSALS`, `_RELEASES`, `_ALIASES`, `_DERIVED`, `_COMPILATIONS`,
 `_EVAL_CASES`, `_EVAL_RUNS`, `_EVAL_RESULTS`) plus one PG-only table,
-`config_ontology_heads`. `OntologyMetadataRepository` is the prepared
-replacement for the ontology use of `RevisionRepository`, with the same method
+`config_ontology_heads`. `OntologyMetadataRepository` replaced the ontology
+use of the former `NOVA_SYSTEM` revision repository, with the same method
 shapes (`latest`, `revision`, `latest_many`, `history`, `current`,
-`current_matching`, `save`, `save_many`). Running code still uses
-`NOVA_SYSTEM`; nothing imports the repository. The three Business Event tables
-that share `RevisionRepository` belong to the intelligence domain and are not
-part of this revision.
+`current_matching`, `save`, `save_many`), and `OntologyRepository` uses it in
+the caller's PostgreSQL transaction. The three Business Event tables that
+shared the old repository belong to the intelligence domain and are PG
+authority through revision 0022. The `NOVA_SYSTEM` revision repository had no
+caller after the cutover and was removed in W5 R10.
 
 ## Revision model
 

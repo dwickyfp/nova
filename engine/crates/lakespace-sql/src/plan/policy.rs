@@ -127,6 +127,17 @@ pub trait PolicyProvider: Send + Sync + Debug {
         Err(refused(table))
     }
 
+    /// The policies for a table `role` may read by a grant held outside
+    /// this provider ([`grants`](Self::grants)): the planner asks only after
+    /// [`table_policy`](Self::table_policy) refused the role and the grants
+    /// answered that it holds `SELECT` (with `USAGE` on the database and
+    /// schema). The table's row access and masking policies apply to it. A
+    /// provider that does not implement it refuses.
+    fn granted_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        let _ = role;
+        Err(refused(table))
+    }
+
     /// Whether `role` holds `IMPERSONATE` on `user` (`GRANT IMPERSONATE ON
     /// USER`, the policy store). A provider that does not know refuses.
     fn may_impersonate(&self, role: &str, user: &str) -> Result<bool> {
@@ -210,6 +221,81 @@ pub trait GrantLookup: Send + Sync + Debug {
     /// [`PolicyProvider::may`] answers). An error fails the statement: a
     /// store that cannot answer grants nothing.
     async fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool>;
+
+    /// Records `change` as `actor`. The store checks who may: an
+    /// administrator role, the object's owner or a holder of the privilege
+    /// with grant option on one object, an administrator role by name. A
+    /// store that cannot record changes refuses.
+    async fn change(&self, change: &PrivilegeChange, actor: &Actor) -> Result<()> {
+        let _ = (change, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "GRANT and REVOKE of privileges need the policy store",
+        ))
+    }
+
+    /// The privileges granted to `role` directly, with the live names of the
+    /// objects they are on (`SHOW GRANTS TO ROLE`), as `actor` may see them:
+    /// an administrator role, or a role that holds `role`. A grant on an
+    /// object that no longer exists is left out.
+    async fn grants_to(&self, role: &str, actor: &Actor) -> Result<Vec<GrantRow>> {
+        let _ = (role, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "SHOW GRANTS TO ROLE needs the policy store",
+        ))
+    }
+}
+
+/// One privilege granted to a role, as `SHOW GRANTS TO ROLE` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantRow {
+    pub privilege: String,
+    /// `account`, `database`, an object kind (`schema`, `table`,
+    /// `dynamic_table`, ...), or `all <kind>` / `future <kind>` for a grant on
+    /// the objects of a kind in a database or schema.
+    pub granted_on: String,
+    pub database: Option<String>,
+    pub schema: Option<String>,
+    /// The object's name; `None` for a database, a schema or a scope.
+    pub name: Option<String>,
+    pub grant_option: bool,
+    pub grantee: String,
+}
+
+/// One `GRANT` or `REVOKE` of privileges, as the policy store records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrivilegeChange {
+    /// `GRANT`, or `REVOKE`.
+    pub grant: bool,
+    /// `WITH GRANT OPTION` on a grant; `GRANT OPTION FOR` on a revoke, which
+    /// keeps the privilege and removes only the option.
+    pub grant_option: bool,
+    /// As the store names them: `SELECT`, `CREATE TABLE`, `ALL`.
+    pub privileges: Vec<String>,
+    pub on: GrantOn,
+    pub role: String,
+}
+
+/// What a privilege is granted on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GrantOn {
+    Account,
+    Database(String),
+    /// One catalog object; `kind` is the store's kind name (`table`,
+    /// `dynamic_table`, ...). The store keys the grant by its object ID.
+    Object {
+        kind: &'static str,
+        object: Securable,
+    },
+    /// `ALL` (`future` false) or `FUTURE` objects of `kind` in a database,
+    /// or in a schema of it.
+    Scope {
+        future: bool,
+        kind: &'static str,
+        database: String,
+        schema: Option<String>,
+    },
 }
 
 /// Who changes ownership: the signed-in user and its active role.
@@ -335,13 +421,15 @@ fn refused(table: &TableReference) -> LakeSpaceError {
     )
 }
 
-/// `provider` for one statement, with the tables the active role owns in
-/// the policy store ([`owned_reads`]): a table it is refused but owns is
-/// read through [`PolicyProvider::owner_table_policy`].
+/// `provider` for one statement, with the tables the active role owns or is
+/// granted `SELECT` on in the policy store ([`owned_reads`]): a table it is
+/// refused but owns is read through [`PolicyProvider::owner_table_policy`],
+/// and one it is granted through [`PolicyProvider::granted_table_policy`].
 #[derive(Debug)]
 pub(crate) struct OwnedReads<'a> {
     inner: &'a dyn PolicyProvider,
     owned: BTreeSet<TableReference>,
+    granted: BTreeSet<TableReference>,
 }
 
 impl PolicyProvider for OwnedReads<'_> {
@@ -350,8 +438,15 @@ impl PolicyProvider for OwnedReads<'_> {
             Err(e) if e.code == ErrorCode::PermissionDenied && self.owned.contains(table) => {
                 self.inner.owner_table_policy(table, role)
             }
+            Err(e) if e.code == ErrorCode::PermissionDenied && self.granted.contains(table) => {
+                self.inner.granted_table_policy(table, role)
+            }
             answer => answer,
         }
+    }
+
+    fn granted_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        self.inner.granted_table_policy(table, role)
     }
 
     fn dynamic_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
@@ -388,7 +483,8 @@ impl PolicyProvider for OwnedReads<'_> {
 }
 
 /// The tables `plan` scans that `role` is refused by `provider` but owns in
-/// its [`owners`](PolicyProvider::owners), as `provider` for this statement.
+/// its [`owners`](PolicyProvider::owners) or is granted `SELECT` on in its
+/// [`grants`](PolicyProvider::grants), as `provider` for this statement.
 /// The store is asked only for refused tables; an unreachable store fails
 /// the statement.
 pub(crate) async fn owned_reads<'a>(
@@ -398,7 +494,10 @@ pub(crate) async fn owned_reads<'a>(
     current: (&str, &str),
 ) -> Result<OwnedReads<'a>> {
     let mut owned = BTreeSet::new();
-    if let Some(owners) = provider.owners() {
+    let mut granted = BTreeSet::new();
+    let owners = provider.owners();
+    let grants = provider.grants();
+    if owners.is_some() || grants.is_some() {
         let mut scanned = BTreeSet::new();
         plan.apply_with_subqueries(|node| {
             if let LogicalPlan::TableScan(scan) = node {
@@ -427,20 +526,25 @@ pub(crate) async fn owned_reads<'a>(
                 provider.table_policy(&table, role),
                 Err(e) if e.code == ErrorCode::PermissionDenied
             );
-            if refused
-                && owners
-                    .owner(&Securable::Table(table.clone()))
-                    .await?
-                    .as_deref()
-                    == Some(role)
+            if !refused {
+                continue;
+            }
+            let securable = Securable::Table(table.clone());
+            if let Some(owners) = &owners
+                && owners.owner(&securable).await?.as_deref() == Some(role)
             {
                 owned.insert(table);
+            } else if let Some(grants) = &grants
+                && grants.may(role, Privilege::Select, &securable).await?
+            {
+                granted.insert(table);
             }
         }
     }
     Ok(OwnedReads {
         inner: provider,
         owned,
+        granted,
     })
 }
 

@@ -347,7 +347,7 @@ export default function FunctionsPage() {
                       <EmptyRow colSpan={6}>No function matches the search and database filter.</EmptyRow>
                     ) : (
                       shownUdfs.slice(start, start + pageSize).map((fn) => (
-                        <tr key={`${fn.database}.${fn.name}`} className={ROW}>
+                        <tr key={`${fn.database}.${fn.schema_name ?? ''}.${fn.name}`} className={ROW}>
                           <td className='truncate px-2.5 type-body-medium text-foreground'>{fn.name}</td>
                           <td className='truncate px-2.5 type-mono text-ink-secondary' title={signature(fn)}>
                             {signature(fn)}
@@ -355,7 +355,11 @@ export default function FunctionsPage() {
                           <td className='px-2.5 type-body text-foreground'>{languageLabel(fn.function_type)}</td>
                           <td className='truncate px-2.5 type-mono text-ink-secondary'>{fn.return_type}</td>
                           <td className='truncate px-2.5 type-body text-foreground'>
-                            {fn.scope === 'global' ? 'Global' : fn.database}
+                            {fn.scope === 'global'
+                              ? 'Global'
+                              : fn.schema_name
+                                ? `${fn.database}.${fn.schema_name}`
+                                : fn.database}
                           </td>
                           <td className='px-2.5 text-right'>
                             <DropdownMenu>

@@ -1,4 +1,4 @@
-"""Per-person OAuth sign-in for MCP servers (0089).
+"""Per-person OAuth sign-in for MCP servers (0091).
 
 An administrator chooses how each MCP server is signed in to: no sign-in, one
 shared token (encrypted auth headers) or OAuth. With OAuth every person signs

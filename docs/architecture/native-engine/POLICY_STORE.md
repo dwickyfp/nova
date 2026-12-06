@@ -148,6 +148,70 @@ a user is refused, and the static configuration has no user privileges.
 - Tests: `backend/tests/integration/test_metadata_policy_impersonation.py`
   on PG17 in CI's metadata job.
 
+## App API
+
+`app.modules.access_control.policy_store.LakeSpacePolicyRepository` is the
+app's API over the functions above, inside the caller's actor-bound metadata
+transaction (`metadata_db().transaction(actor)`). It reads the roles with
+their revisions and what each inherits (`roles()`), every grant (`grants()`)
+and every `IMPERSONATE` grant (`impersonations()`), each with the store
+revision. It changes them through the same functions: `create_role`,
+`set_role_comment`, `drop_role`, `grant_role` and `revoke_role` for the
+hierarchy; `grant_on_object` and `revoke_on_object` by object ID;
+`grant_by_name` and `revoke_by_name` for the account, a database, and `ALL` or
+`FUTURE`; and `grant_impersonation` and `revoke_impersonation`. It adds no rule
+of its own. The store's refusals reach the caller as the metadata database's
+errors:
+
+- `MetadataPermissionDenied` (`42501`)
+- `MetadataConflict` (`40001`, a stale revision)
+- `MetadataIntegrityViolation` (`23503` or `23514`)
+- `MetadataOperationFailed` (an unknown role)
+
+Users and their role assignments are `app.modules.auth.user_store.LakeSpaceUserRepository`
+(0065). The user import (D3.6) and the users and roles administration on the
+LakeSpace engine use these two. Tests: `backend/tests/integration/test_metadata_policy_store_api.py`
+on PG17 in CI's metadata job.
+
+On the LakeSpace engine, the users router's role endpoints go to
+`app.modules.users.lakespace_roles.LakeSpaceRoleAdmin` over these two
+repositories. Those endpoints are list, create, detail, drop, members,
+the privileges read, and assigning and revoking a user's role. Responses
+keep the shapes of the StarRocks path:
+
+- members are `users`, `nested_roles` (what the role inherits) and
+  `parent_roles` (roles that inherit it);
+- privileges use the grant row keys, with `AUTHORIZATION_PROVIDER`
+  `LakeSpace`.
+
+The `ACCOUNTADMIN` guards stay in the app as well as in the store. A store
+refusal keeps its status (403, 409, 503).
+
+Privileges on these pages are listed and changed through the caller's own
+engine session, because only the engine names an object by its object ID:
+`SHOW GRANTS TO ROLE` lists them, and `GRANT` and `REVOKE` change them
+(`LakeSpaceRoleAdmin.privileges` and `change_privilege`). The request and
+response shapes stay the Ranger ones, read with the LakeSpace meaning:
+`catalog`/`OBJECT_CATALOG` is the database, `database`/`OBJECT_DATABASE` the
+schema, and `object_name`/`OBJECT_NAME` the object. `OBJECT_TYPE` and the
+request `scope` are `SYSTEM` (the account), `CATALOG` (a database),
+`DATABASE` (a schema), the object kind (`TABLE`, `DYNAMIC TABLE`, ...), or
+`ALL <kind>` / `FUTURE <kind>`, so a listed row sent back revokes the same
+grant. Every name is written as a quoted identifier.
+
+The user endpoints go to `app.modules.users.lakespace_users.LakeSpaceUserAdmin`
+on LakeSpace. These are list, detail, create, update, password reset, drop,
+grants, authentication and default roles. A LakeSpace user has exactly one
+default role, which is added to their roles, and no host, connection limit or
+StarRocks session properties: a request that sets those is refused rather
+than ignored. An update is one transaction. A new user and a reset password
+must change the password at the next sign-in. The `root` and `nova_admin`
+guards stay. The store keeps one unlocked `accountadmin` holder.
+
+Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
+`test_metadata_lakespace_users_admin.py` on PG17, and
+`backend/tests/unit/test_users_lakespace_roles.py`.
+
 ## Why object IDs, and why no shared transaction
 
 - **Object IDs, not names.** An object that takes a dropped object's name
@@ -180,6 +244,16 @@ a user is refused, and the static configuration has no user privileges.
   `nova_meta_maintenance` login. The gateway calls it for `GRANT OWNERSHIP
   ON <object>` as the signed-in USER and its active role, which the function
   checks again (an administrator role or the current owner).
+- **Privilege changes:** 0078 grants `grant_object_privilege`,
+  `revoke_object_privilege`, `grant_scope_privilege` and
+  `revoke_scope_privilege` to the `nova_meta_maintenance` login, and their
+  guards accept that login besides `nova_meta_web` for a USER actor only.
+  The gateway calls them for `GRANT` and `REVOKE` of privileges as the
+  signed-in USER and its active role; the functions check as on the web
+  (an administrator role, the object's owner or a holder with grant option
+  on one object; an administrator role by name). Services on that login
+  grant nothing. Tests:
+  `backend/tests/integration/test_metadata_policy_grant_login.py`.
 
 ## Engine side
 
@@ -245,7 +319,11 @@ a user is refused, and the static configuration has no user privileges.
   every task worker assertion is refused (`impersonation_not_granted`). A
   revoked grant therefore stops being honoured within 30 seconds.
 - The gateway runs the reconciler when `policy_store` is configured
-  (engine README), at start and on an interval. Each repair is an
+  (engine README), at start and on an interval. When it retires the owner of
+  an object the catalog no longer has, it removes that object's privilege
+  grants (`retire_object_privileges`) in the same transaction (schema
+  version 69 or later). Grants on an object that never had an owner are not
+  found this way. Each repair is an
   `ownership_repair` audit record and a
   `lakespace_gateway_ownership_repairs_total{action}` count (`granted`,
   `retired`, `failed`).
@@ -277,6 +355,50 @@ a user is refused, and the static configuration has no user privileges.
   database, and `ALL` or `FUTURE` tables in a schema apply; other `ALL` and
   `FUTURE` kinds, a whole-database `ALL`/`FUTURE` grant and grants on
   connections are left out (logged), so they grant nothing yet.
+- **Role activation.** The same read takes `policy_store_user_roles()`
+  (metadata 0077, schema version 77 or later): every user's direct role
+  grants and whether the user is locked. A locked user is left out of the
+  snapshot. When the provider refuses to let a user activate a role (sign-in
+  and `USE ROLE`), the gateway asks the snapshot: the role granted to the
+  user, directly or through the store's role hierarchy. Grants too old to
+  answer fail the activation (`LAKESPACE_STORAGE_UNAVAILABLE`) rather than
+  refuse it. The snapshot's unlocked users are also principals that an
+  identity assertion may name (IDENTITY_ASSERTION.md step 6), as enabled
+  users with no service purpose. A configured principal is answered as
+  configured, and a stale snapshot knows no store user.
+- **Reads.** When the provider refuses a role a table it scans, and the role
+  does not own it, the planner asks the same snapshot for `SELECT` on it:
+  granted on the table's object ID or on all tables of its schema, with
+  `USAGE` on the database and schema. A view is also read through `SELECT`
+  on all views (or future views) of its schema; that grant reads no table
+  and allows no row changes. A granted table is read through
+  `PolicyProvider::granted_table_policy`, which applies the table's row
+  access and masking policies from the governance script. Grants too old to
+  answer fail the statement. A gateway without a governance script refuses
+  these reads (fail closed).
+- **GRANT and REVOKE of privileges.** A session runs `GRANT <privileges>
+  ON <target> TO ROLE r [WITH GRANT OPTION]` and `REVOKE [GRANT OPTION FOR]
+  <privileges> ON <target> FROM ROLE r` against the policy store
+  (`GrantLookup::change`), as the signed-in user and its active role
+  (0078). A grant on a schema, table, view, stream, dynamic table, stage,
+  task or pipe is recorded by the object's live object ID, so the object
+  must exist. The account, a database, and `ALL` or `FUTURE` tables, views,
+  streams, tasks, stages, pipes or models in a database or schema are
+  recorded by name. Several privileges in one statement are one
+  transaction. The store's functions decide who may, and their refusal
+  (`LAKESPACE_PERMISSION_DENIED`) is the statement's. After a change the
+  gateway reads the store again, so the next statement sees it. Grants on
+  connections, functions, models by name, users, policies, and `ALL`
+  databases or schemas are refused (`LAKESPACE_FEATURE_UNSUPPORTED`).
+- **SHOW GRANTS TO ROLE.** `SHOW GRANTS TO ROLE r` lists the privileges
+  granted to `r` directly, from the same snapshot (fresh, or
+  `LAKESPACE_STORAGE_UNAVAILABLE`): `privilege`, `granted_on` (`account`,
+  `database`, the object's kind, or `all <kind>` / `future <kind>`),
+  `database`, `schema`, `name`, `grant_option` and `grantee`. A grant on one
+  object is listed under the live name of its object ID; a grant on an
+  object that no longer exists is left out until the reconciler retires it.
+  An administrator role, or a role that holds `r`, may list them; any other
+  role is refused (`LAKESPACE_PERMISSION_DENIED`).
 
 ## Open until W5
 
@@ -288,16 +410,15 @@ a user is refused, and the static configuration has no user privileges.
     under the same deployment marker) and a new password in every
     deployment's bootstrap credentials.
   - The login then takes the reconciler grants from `nova_meta_maintenance`,
-    and `EXECUTE` on `transfer_ownership` from `nova_meta_maintenance`
-    (0071).
+    `EXECUTE` on `transfer_ownership` (0071) and on the privilege functions
+    (0078), and the guards of 0078 name it instead of
+    `nova_meta_maintenance`.
 - **The rest of D1.1:**
   - The engine reads roles, the hierarchy and privileges from this store for
-    DDL (above), in addition to the governance script. Still open: `SELECT`
-    for reads (with the script's row access and masking policies), users'
-    role assignments for `USE ROLE` (the policy reader cannot read
-    `nova_user_roles` yet), the `ALL`/`FUTURE` kinds left out above, and
-    retiring the governance script's roles and privileges.
-  - The ownership reconciler also calls `retire_object_privileges`.
+    DDL and users' roles for role activation (above), in addition to the
+    governance script, and `SELECT` for reads (above). Still open: row
+    access and masking policies in this store, the `ALL`/`FUTURE` kinds left
+    out above, and retiring the governance script's roles and privileges.
   - Granting the task worker's role `IMPERSONATE` on each task owner: no
     caller writes these grants yet; an administrator calls
     `grant_impersonation`. The task worker's Engine Port (W5 R7) adds it.

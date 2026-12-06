@@ -132,7 +132,7 @@ async def test_asked_through_groups_channels_and_names_only_what_the_caller_open
         {"created_at": NOW, "asked_via": "chat", "asked_via_id": "hidden-agent"},
         {"created_at": NOW, "asked_via": "astro", "asked_via_id": None},
         {"created_at": NOW, "asked_via": "sql", "asked_via_id": None},
-        {"created_at": NOW, "asked_via": None},  # before 0083: not recorded
+        {"created_at": NOW, "asked_via": None},  # before 0085: not recorded
         {"created_at": NOW - timedelta(days=40), "asked_via": "astro"},
     ]
     seen: dict[str, set[str]] = {}

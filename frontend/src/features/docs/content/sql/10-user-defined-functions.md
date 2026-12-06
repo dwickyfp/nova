@@ -118,3 +118,28 @@ DROP FUNCTION docs_udf_examples.greet(VARCHAR(100))
   those argument types. Check the database name and the value types you pass.
 - LakeSpace's global AI functions, such as `ai_complete`, are described in
   [AI SQL functions](/docs/ai-ml/ai-sql-functions).
+
+## On the LakeSpace engine
+
+When your workspace runs SQL on the LakeSpace engine, a function lives in a
+schema, its formula is written as text after `AS`, and it is removed by name:
+
+```sql
+CREATE FUNCTION sales.public.net_price(price DECIMAL(12,2), tax DECIMAL(4,2))
+  RETURNS DECIMAL(12,2)
+  AS 'price * (1 + tax)'
+```
+
+```sql
+DROP FUNCTION sales.public.net_price
+```
+
+- Your active role needs permission to create functions in the schema.
+  Calling or listing a function needs permission to use it, so you see only
+  the functions your role may call.
+- Functions are written in SQL. Java and Python functions are not available,
+  and there are no global functions.
+- The **Functions** page lists your role's functions with their database and
+  schema, creates a SQL function in the `public` schema of the database you
+  choose, and removes one by name.
+- `SHOW USER FUNCTIONS IN ACCOUNT` lists them in a worksheet.

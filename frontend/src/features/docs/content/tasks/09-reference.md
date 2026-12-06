@@ -112,6 +112,32 @@ ALTER TASK log_orders RESUME;
 ALTER TASK log_orders SUSPEND;
 ```
 
+### Python tasks and their graphs on the LakeSpace engine
+
+On the LakeSpace engine, tasks use the LakeSpace task syntax:
+`CREATE TASK name [AFTER parent] [WHEN STREAM s HAS DATA] property* AS body`.
+LakeSpace's own scheduler runs a Python task (`LANGUAGE = PYTHON`), any task
+that runs after one, and their graphs. For those tasks:
+
+- `CREATE TASK` takes `SCHEDULE`, `OVERLAP`, `FINALIZER_OF`, `LANGUAGE`,
+  `RUNTIME_VERSION` and `PACKAGES`. `RETRIES`, `TIMEOUT` and `COMMENT` are
+  refused, and so is `CREATE OR REPLACE TASK`: drop the task first.
+- `ALTER TASK` takes `RESUME`, `SUSPEND` and `SET SCHEDULE = ...` or
+  `SET OVERLAP = ...`. Schedule only the graph's root task. For any other
+  change, drop the task and create it again.
+- A stream in `WHEN` is named `database.stream`.
+
+```sql
+CREATE TASK etl.public.score
+  SCHEDULE = CRON '0 2 * * *' TIMEZONE 'Asia/Jakarta'
+  LANGUAGE = PYTHON
+AS $$
+print("scoring")
+$$;
+ALTER TASK etl.public.score SET OVERLAP = QUEUE;
+ALTER TASK etl.public.score RESUME;
+```
+
 ## DROP TASK
 
 ```text

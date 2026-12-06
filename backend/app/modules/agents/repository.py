@@ -574,12 +574,12 @@ class AgentRepository:
             return await store.question_counts(agent_ids)
 
     async def usage_figures(self, agent_ids: list[str]) -> dict[str, dict]:
-        """Counts per agent the caller may open (agent_usage_figures, 0085)."""
+        """Counts per agent the caller may open (agent_usage_figures, 0087)."""
         async with agent_metadata(read_only=True) as store:
             return await store.usage_figures(agent_ids)
 
     async def tool_policies(self) -> list[dict]:
-        """Every tool's approval policy (0087)."""
+        """Every tool's approval policy (0089)."""
         async with agent_metadata(read_only=True) as store:
             return await store.tool_policies()
 
@@ -590,12 +590,12 @@ class AgentRepository:
                 tool_key, allowed=allowed, ask_mode=ask_mode, approver_roles=approver_roles)
 
     async def tool_usage_stats(self) -> dict:
-        """Calls, errors and selecting agents per tool, last 7 days (0087)."""
+        """Calls, errors and selecting agents per tool, last 7 days (0089)."""
         async with agent_metadata(read_only=True) as store:
             return await store.tool_usage_stats()
 
     async def usage_detail(self, agent_id: str, days: int) -> dict:
-        """One agent's usage over ``days`` (agent_usage_detail, 0087)."""
+        """One agent's usage over ``days`` (agent_usage_detail, 0089)."""
         async with agent_metadata(read_only=True) as store:
             return await store.usage_detail(agent_id, days)
 
@@ -758,7 +758,7 @@ class AgentRepository:
         ]
 
     async def list_shared_skills(self) -> list[dict]:
-        """Other people's skills shared with the caller's active role (0086)."""
+        """Other people's skills shared with the caller's active role (0088)."""
         async with agent_metadata(read_only=True) as store:
             rows = await store.shared_skills()
             listed: list[dict] = []
@@ -777,7 +777,7 @@ class AgentRepository:
     async def set_skill_roles(
         self, skill_id: str, *, owner_name: str, roles: list[str],
     ) -> list[str]:
-        """Runs as the caller, so the owner or a security admin only (0086 policies)."""
+        """Runs as the caller, so the owner or a security admin only (0088 policies)."""
         async with agent_metadata() as store:
             return await store.set_skill_roles(skill_id, owner_name, roles)
 
@@ -869,7 +869,7 @@ class AgentRepository:
         async with agent_metadata(owner_name) as store:
             return await store.delete_mcp_server(server_id, owner_name=owner_name)
 
-    # ── Per-person MCP sign-in (0089): always as the current person ──
+    # ── Per-person MCP sign-in (0091): always as the current person ──
 
     async def mcp_oauth_begin(self, **fields: str) -> None:
         async with agent_metadata() as store:

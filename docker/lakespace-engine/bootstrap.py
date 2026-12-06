@@ -385,7 +385,9 @@ def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]
     catalog = os.environ.get("LAKESPACE_CATALOG_NAME", "nova")
     lake_endpoint = os.environ.get("LAKESPACE_LAKE_ENDPOINT", LAKE_ENDPOINT)
     ai_endpoint = os.environ.get("LAKESPACE_AI_ENDPOINT")
-    ai = {"ai_functions": {"endpoint": ai_endpoint, "token": {"file": env("LAKESPACE_AI_TOKEN_FILE")}}} if ai_endpoint else {}
+    # The app's internal API answers AI functions, FORECAST and PREDICT with the same token.
+    app_api = {"endpoint": ai_endpoint, "token": {"file": env("LAKESPACE_AI_TOKEN_FILE")}} if ai_endpoint else None
+    ai = {"ai_functions": app_api, "ml_functions": dict(app_api)} if app_api else {}
     return {
         **ai,
         "listen": "0.0.0.0:32010",

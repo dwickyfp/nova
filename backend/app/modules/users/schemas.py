@@ -13,6 +13,27 @@ PrivilegeScope = Literal[
     "TABLE",
     "VIEW",
     "MATERIALIZED VIEW",
+    # LakeSpace only: kinds of one engine object, and ALL or FUTURE objects
+    # of a kind in a database (catalog) or schema (database).
+    "STREAM",
+    "DYNAMIC TABLE",
+    "STAGE",
+    "TASK",
+    "PIPE",
+    "ALL TABLE",
+    "ALL VIEW",
+    "ALL STREAM",
+    "ALL TASK",
+    "ALL STAGE",
+    "ALL PIPE",
+    "ALL MODEL",
+    "FUTURE TABLE",
+    "FUTURE VIEW",
+    "FUTURE STREAM",
+    "FUTURE TASK",
+    "FUTURE STAGE",
+    "FUTURE PIPE",
+    "FUTURE MODEL",
 ]
 PrivilegeSelectorMode = Literal["specific", "all_databases", "all_in_database"]
 RoleMemberType = Literal["user", "role"]
@@ -247,6 +268,15 @@ class RolePrivilegeChange(BaseModel):
                 raise ValueError("catalog is required for CATALOG scope")
             if self.database or self.object_name:
                 raise ValueError("CATALOG scope cannot target database/object")
+            return self
+
+        if scope.startswith(("ALL ", "FUTURE ")):
+            if mode != "specific":
+                raise ValueError(f"{scope} privileges only support selector_mode='specific'")
+            if not self.catalog:
+                raise ValueError(f"catalog is required for {scope} scope")
+            if self.object_name:
+                raise ValueError(f"{scope} scope cannot include object_name")
             return self
 
         if scope == "DATABASE":

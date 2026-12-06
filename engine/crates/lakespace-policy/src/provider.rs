@@ -497,6 +497,20 @@ impl PolicyProvider for LakeSpacePolicy {
         self.effective_policy(name, role)
     }
 
+    /// A table the role reads by a grant in the policy store, which also
+    /// answered for `USAGE` on its database and schema: the table's row
+    /// access and masking policies apply to it, through the role and what it
+    /// inherits here.
+    fn granted_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        let name = full_name(table).ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                format!("role {role} cannot read table {table}"),
+            )
+        })?;
+        self.effective_policy(name, role)
+    }
+
     fn dynamic_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
         let name = full_name(table).ok_or_else(|| {
             LakeSpaceError::new(

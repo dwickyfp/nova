@@ -270,7 +270,7 @@ class ExplorerService:
                     id=entity.id, name=entity.name, schema_name=entity.schema_name,
                     relation=entity.relation, key_columns=entity.key_columns,
                 )
-                # A sourceless entity (0095) belongs to no schema yet.
+                # A sourceless entity (0097) belongs to no schema yet.
                 for entity in entities if entity.relation
             ],
             semantic_views=[

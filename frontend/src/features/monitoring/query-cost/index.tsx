@@ -74,6 +74,8 @@ type CostHistoryItem = {
   duration_ms: number
   rows_affected: number
   query_id: string
+  /** Engine CPU time in ms; null when the engine does not report it. */
+  cpu_time_ms: number | null
 }
 
 type CostHistoryResponse = {
@@ -92,8 +94,8 @@ type AggregationItem = {
 type SortField = 'event_time' | 'duration_ms' | 'rows_affected'
 type SortDir = 'asc' | 'desc'
 
-/** Seven data columns. */
-const COLUMN_COUNT = 7
+/** Eight data columns. */
+const COLUMN_COUNT = 8
 /** Durations above this read as slow in the history table. */
 const SLOW_QUERY_MS = 5000
 
@@ -545,7 +547,7 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
       />
 
       <MonitoringTableViewport>
-        <Table className='min-w-[860px] table-fixed'>
+        <Table className='min-w-[950px] table-fixed'>
           <TableHeader>
             <TableRow className='hover:bg-transparent'>
               <TableHead className='ps-2.5'>Query</TableHead>
@@ -554,6 +556,7 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
               <TableHead className='w-[100px] text-right' aria-sort={ariaSort('duration_ms')}>
                 {sortButton('duration_ms', 'Duration', true)}
               </TableHead>
+              <TableHead className='w-[90px] text-right'>CPU time</TableHead>
               <TableHead className='w-[90px] text-right' aria-sort={ariaSort('rows_affected')}>
                 {sortButton('rows_affected', 'Rows', true)}
               </TableHead>
@@ -653,6 +656,9 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
                   >
                     {formatDuration(item.duration_ms)}
                   </TableCell>
+                  <TableCell className='text-right tabular-nums text-ink-secondary'>
+                    {formatDuration(item.cpu_time_ms)}
+                  </TableCell>
                   <TableCell className='text-right tabular-nums'>
                     {formatNumber(item.rows_affected ?? 0, { compact: true })}
                   </TableCell>
@@ -705,6 +711,7 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
             { label: 'Database', value: selected.database_name, mono: true },
             { label: 'Started', value: formatDateTime(selected.event_time, { seconds: true }) },
             { label: 'Duration', value: formatDuration(selected.duration_ms) },
+            { label: 'CPU time', value: formatDuration(selected.cpu_time_ms) },
             { label: 'Rows', value: formatNumber(selected.rows_affected ?? 0) },
             { label: 'Log ID', value: selected.log_id, mono: true },
           ]}
