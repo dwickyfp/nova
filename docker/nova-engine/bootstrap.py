@@ -37,6 +37,8 @@ from typing import Any
 
 STATE = Path(os.environ.get("LAKESPACE_ENGINE_STATE", "/nova-engine"))
 GATEWAY_UID = 10010  # the nova-gateway image's user
+#: The app's user, which reads the MySQL proxy's key; unset keeps it root's.
+APP_UID = int(os.environ["LAKESPACE_APP_UID"]) if os.environ.get("LAKESPACE_APP_UID") else None
 # Rebrand R1 renamed these engine settings to LAKESPACE_* without a fallback.
 RENAMED = re.compile(r"NOVA_(?:ENGINE_|GATEWAY_|CATALOG_NAME\Z)")  # rebrand-r1: keep
 
@@ -266,7 +268,7 @@ def certificates(names: dict[str, list[str]]) -> None:
         write_private(tls / f"{service}.key", key.private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
             serialization.NoEncryption()),
-            owner=GATEWAY_UID if service == "gateway" else None)
+            owner=GATEWAY_UID if service == "gateway" else APP_UID)
         (tls / f"{service}.crt").write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
     # The CA key is never written: a new volume issues a new CA.
     (tls / "ca.crt").write_bytes(ca.public_bytes(serialization.Encoding.PEM))
@@ -300,6 +302,27 @@ def policy() -> dict[str, Any]:
     return loaded
 
 
+def stage_vendor(lake_endpoint: str) -> dict[str, Any]:
+    """The storage user that issues stage credentials, when the deployment has one.
+
+    Only its access key ID is written here. The gateway reads the secret key
+    from ``LAKESPACE_STAGE_VENDOR_SECRET_FILE`` when it starts.
+    """
+    access_key = os.environ.get("LAKESPACE_STAGE_VENDOR_ACCESS_KEY", "")
+    if not access_key:
+        return {}
+    return {"stage_vendor": {
+        "sts_endpoint": lake_endpoint,
+        "access_key_id": access_key,
+        "secret_key": {"file": env("LAKESPACE_STAGE_VENDOR_SECRET_FILE")},
+    }}
+
+
+def host_names(variable: str) -> list[str]:
+    """Extra certificate names from a comma-separated setting."""
+    return [name.strip() for name in os.environ.get(variable, "").split(",") if name.strip()]
+
+
 def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]:
     catalog = os.environ.get("LAKESPACE_CATALOG_NAME", "nova")
     lake_endpoint = os.environ.get("NOVA_LAKE_ENDPOINT", "http://nova-lake:9000")
@@ -320,6 +343,7 @@ def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]
                 "ddl_credential": principals["nova_writer"],
                 "maintenance_credential": principals["nova_maintenance"],
                 "engine_db": engine_db,
+                **stage_vendor(lake_endpoint),
             },
         }],
         "assertion_keys": assertion_keys(),
@@ -354,8 +378,9 @@ def main() -> int:
     principals = polaris(api, catalog, f"s3://{env('LAKE_BUCKET')}/warehouse",
                          os.environ.get("NOVA_LAKE_ENDPOINT", "http://nova-lake:9000"))
     certificates({
-        "gateway": ["nova-gateway", "localhost", "127.0.0.1"],
-        "proxy": ["nova-proxy", "nova-backend", "localhost", "127.0.0.1"],
+        "gateway": ["nova-gateway", "lakespace-gateway", "localhost", "127.0.0.1"],
+        "proxy": ["nova-proxy", "nova-backend", "lakespace-proxy", "localhost", "127.0.0.1",
+                  *host_names("LAKESPACE_PROXY_TLS_NAMES")],
     })
     write_private(STATE / "gateway.json",
                   json.dumps(gateway_config(principals, engine_db), indent=2).encode(),

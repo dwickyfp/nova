@@ -38,6 +38,15 @@ when one is missing, and nothing prints a secret.
 | `NOVA_LAKE_ROOT_PASSWORD`, `NOVA_POLARIS_S3_ACCESS_KEY`, `NOVA_POLARIS_S3_SECRET_KEY` | MinIO's root login and Polaris's storage user |
 | `NOVA_ASSERTION_SIGNING_KEY`, `NOVA_ASSERTION_KEY_ID` | The app's identity assertion key; the bootstrap gives the gateway its public half only |
 
+Optional bootstrap settings, used by the production Compose
+([deploy/production](../../deploy/production/README.md)):
+
+| Variable | For |
+|---|---|
+| `LAKESPACE_STAGE_VENDOR_ACCESS_KEY`, `LAKESPACE_STAGE_VENDOR_SECRET_FILE` | The gateway's stage vendor (W5 R17): the storage user's access key ID goes into the gateway configuration, with `secret_key: {"file": ...}` naming the file. The gateway reads the secret when it starts |
+| `LAKESPACE_APP_UID` | The user that owns the MySQL proxy's TLS key, so an unprivileged app can read it |
+| `LAKESPACE_PROXY_TLS_NAMES` | Extra comma-separated names on the proxy's certificate, such as the public host name |
+
 Engine principal secrets that Polaris issues are kept in the
 `docker_nova_engine_state` volume (`principals.json`, mode 600).
 

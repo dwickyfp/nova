@@ -270,8 +270,9 @@ pub struct DatabaseConfig {
 /// gateway holds no storage key for tables. With `ddl_credential` and
 /// `engine_db`, the database also takes table DDL, which the gateway sends
 /// as that writer principal after LakeSpace's own privilege check. With
-/// `stage_vendor` as well, it serves the files of its internal stages: the
-/// one storage key the gateway may hold, limited to the stages folder.
+/// `stage_vendor` as well, it serves the files of its stages: the one
+/// storage key the gateway may hold, limited to the stages folder and the
+/// external stage locations the owner approves (read-only).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IcebergConfig {

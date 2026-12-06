@@ -59,10 +59,35 @@ remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
   is read from an environment variable or a file, never from the
   configuration. A database without `stage_vendor` answers
   `LAKESPACE_FEATURE_UNSUPPORTED` after the privilege check.
-- Not served yet: a stage on a
-  `CONNECTION` is `LAKESPACE_FEATURE_UNSUPPORTED` until the engine resolves a
-  connection's secret reference. The destructive-action confirmation
-  `REMOVE` requires is the client's, as for `DELETE` (NSQL-STG-003).
+- External stages: `CREATE STAGE s CONNECTION = c [PATH = '...'] [FORMAT =
+  (...)]` reads the files where they already are, under the `ENDPOINT` of
+  the account connection `c`. `c` must be an `S3` connection whose
+  `ENDPOINT` is `s3://bucket` or `s3://bucket/folder` (folders of letters,
+  digits, `-`, `_`, `.` and `=`); anything else is
+  `LAKESPACE_INVALID_PROPERTY`, without repeating the endpoint. Creating one
+  needs `CREATE STAGE` on the schema and `USAGE` on the connection (a
+  connection the role may not use is `LAKESPACE_OBJECT_NOT_FOUND`). The
+  connection is fixed at `CREATE`: `ALTER STAGE ... SET CONNECTION` is
+  `LAKESPACE_INVALID_PROPERTY`. An external stage is read-only: `LIST`,
+  `COPY INTO` a table and `SELECT ... FROM @s` need `READ`; writing to it
+  (`COPY INTO @s`, `REMOVE`) is `LAKESPACE_FEATURE_UNSUPPORTED`. The
+  location is read from the connection after the privilege check, each
+  time a statement resolves the stage, and is never shown: `SHOW` and
+  `DESCRIBE` return the connection name and type `EXTERNAL`. A connection
+  dropped since is `LAKESPACE_OBJECT_NOT_FOUND`. The files are read with a
+  key from the same `stage_vendor` storage user, issued after the
+  privilege check: `READ` only, with the session policy limited to that
+  bucket and folder (and the folder the statement names). A location that
+  holds or lies within any database's lake root is refused
+  (`LAKESPACE_PERMISSION_DENIED`), so a stage never reaches table files.
+  The storage user's own policy must allow reading the external locations
+  the owner approves; the connection's `SECRET` is not used for stages.
+- `REMOVE` asks for confirmation (NSQL-STG-003). The confirmation is
+  the client's, as for `DELETE`: the statement analysis (`AnalyzeStatements`)
+  reports `REMOVE` with the effects `drops_objects` and `external_io` and the
+  stage as its `write` target, and the backend's confirmation rule asks
+  before any statement that drops objects. `LIST` and a query over a stage
+  are read-only.
 
 Reading files as a table (see `table_ref` in [query.md](query.md)):
 

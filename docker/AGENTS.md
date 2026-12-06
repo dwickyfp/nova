@@ -20,7 +20,7 @@ commands run from the repository root unless stated otherwise. Read
   deployment sets `NOVA_ENGINE=nova`.
 - `docker/docker-compose.split.yml` is an opt-in override that replaces the
   single backend with scalable web, query and MySQL proxy tiers behind the
-  `docker/gateway/` nginx gateway. `NOVA_PROCESS_ROLE` decides which startup
+  `docker/gateway/` nginx edge (`lakespace-edge`). `NOVA_PROCESS_ROLE` decides which startup
   duties a process runs. The integrated runtime requires a published PG schema
   and epoch for each workload; it never migrates metadata at application
   startup. The historical split manifests are not a completed production
@@ -61,6 +61,9 @@ and [migration state](../docs/architecture/production-refactor/TRACEABILITY.md).
 The development Compose files and a successful config check are not a production
 deployment acceptance result.
 
+- The post-W5 template is [`deploy/production/compose.yaml`](../deploy/production/README.md):
+  secrets come from Compose secret files and `__REQUIRED__` values stop
+  startup. Change it, its `init-secrets.sh` and its CI checks together.
 - Deliver one Compose entrypoint with inline environment and reusable anchors
   separated by privilege. Do not require `.env`, an override chain or opt-in
   profiles to start required production roles. Existing development overrides

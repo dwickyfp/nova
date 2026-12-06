@@ -2,7 +2,7 @@
 #
 # To enable: copy this file to docker/gateway/tls/tls.conf, put the certificate
 # and key in the directory named by NOVA_TLS_CERT_DIR (default
-# docker/gateway/tls) as tls.crt and tls.key, and restart nova-gateway. The
+# docker/gateway/tls) as tls.crt and tls.key, and restart lakespace-edge. The
 # listener is published on NOVA_API_TLS_PORT (default 8443).
 server {
   listen 8443 ssl;
