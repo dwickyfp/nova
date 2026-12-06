@@ -133,6 +133,19 @@ async def test_a_query_runs_on_the_callers_session_after_bound_analysis(
     assert [a["status"] for a in audits] == ["SUCCESS"]
 
 
+async def test_explain_runs_on_the_callers_session_without_the_app_grammar(
+    monkeypatch, audits, no_app_grammar,
+) -> None:
+    sql = "EXPLAIN delete from t"
+    session = _Session({sql: _analysis(_kind(SELECT, "explain"))})
+    service, _ = _service(monkeypatch, session)
+    result = await service.explain(
+        "delete from t", "alice", "", database="lake", role="analyst",
+    )
+    assert result.error is None and session.executed == [sql]
+    assert result.original_sql == "delete from t"
+
+
 async def test_a_destructive_statement_asks_first_and_runs_when_confirmed(
     monkeypatch, audits, no_app_grammar,
 ) -> None:
