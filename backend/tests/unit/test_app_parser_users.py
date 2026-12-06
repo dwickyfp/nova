@@ -3,8 +3,8 @@
 R11 ends when ``app/sql_dialect`` has no caller on the LakeSpace engine. Each
 module outside the parser that imports a parsing entry point is listed here
 with what keeps that parse off LakeSpace, or why it stays until the grammar is
-deleted at step 11. It is the checklist in W5_CUTOVER_PLAN.md ("App users of
-the SQL parser"). A new importer fails this test until it is recorded with its
+deleted at step 11. STATEMENT_ANALYSIS.md ("Local parse paths kept until step
+11") records the same list by reason. A new importer fails this test until it is recorded with its
 gate, and a module that stops importing the grammar is removed from the list.
 """
 
@@ -133,7 +133,7 @@ def test_every_app_user_of_the_grammar_is_recorded() -> None:
     assert not unrecorded, (
         "These modules reach the StarRocks grammar. On LakeSpace ask the gateway "
         "(EngineSession.analyze) instead, or record the gate that keeps the parse off "
-        f"LakeSpace here and in W5_CUTOVER_PLAN.md: {unrecorded}"
+        f"LakeSpace here and in STATEMENT_ANALYSIS.md: {unrecorded}"
     )
     gone = sorted(RECORDED.keys() - importers)
     assert not gone, f"These modules no longer import the grammar; remove them: {gone}"

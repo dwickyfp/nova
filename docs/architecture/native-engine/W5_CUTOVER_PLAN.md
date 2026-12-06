@@ -224,7 +224,7 @@ executor and planner, held worksheet runs, the Migration Connector and
 the Ranger policy migration), and stays until the grammar is deleted at
 step 11. `tests/unit/test_app_parser_users.py` lists every module outside the
 parser that imports a parsing entry point, with the gate or reason for each.
-A new importer fails that test until it is recorded. The API and the MySQL
+A new importer fails that test until it is recorded. [Local parse paths kept until step 11](STATEMENT_ANALYSIS.md#local-parse-paths-kept-until-step-11) lists them by reason. The API and the MySQL
 proxy still load the grammar at import (through the StarRocks engine adapter
 and `sql_frontend/parameters.py`), but never call it on LakeSpace. The import
 goes with the adapter at step 11.
