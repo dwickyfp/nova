@@ -177,7 +177,7 @@ a user is refused, and the static configuration has no user privileges.
   - Any other actor on that login, and every other login, is refused.
 - **Transfers:** 0071 grants `transfer_ownership` to the
   `nova_meta_maintenance` login. The gateway calls it for `GRANT OWNERSHIP
-  ON PIPE` as the signed-in USER and its active role, which the function
+  ON <object>` as the signed-in USER and its active role, which the function
   checks again (an administrator role or the current owner).
 
 ## Engine side
@@ -220,17 +220,15 @@ a user is refused, and the static configuration has no user privileges.
   and schema still required. A granted table is not looked up, and a store
   that cannot be answered fails the statement. In a governance script,
   `GRANT OWNERSHIP` gives the same.
-- **`GRANT OWNERSHIP ON PIPE`** (W5 R8). The session needs `OWNERSHIP` of
-  the pipe, or `accountadmin`. `PgOwnership::transfer` reads the row
-  revision as the ownership service, then calls `transfer_ownership` as the
-  signed-in USER and active role on a deployment at schema version 71 or
-  later: a change in between is `LAKESPACE_CATALOG_CONFLICT`, an object
-  without an owner is refused. The store changes first; then the object
-  catalog's display copy and the pipe's run role follow, and pending runs
-  are cancelled. No owner is cached, so the next statement sees the new
-  owner. Other object kinds and the rest of `GRANT` through the session are
-  not served yet; they can reuse `OwnershipStore::transfer` and
-  `OwnerLookup::transfer`.
+- **Ownership transfer.** The gateway resolves the live table, view, schema,
+  stream, task, dynamic table, stage, pipe or function to its catalog ID.
+  Migration 0071 checks the signed-in actor, active role and ownership row
+  revision when transferring that ID. Existing grants remain in force.
+  Tasks, pipes and dynamic tables keep the named execution user and take
+  the new role. A changed catalog revision fences publication of an older
+  owner. The reconciler repairs a stale display or run role from the store.
+  The [W5 plan](W5_CUTOVER_PLAN.md) tracks removal of current grants and
+  transfer of database and account-connection ownership.
 - **`ALTER PIPE ... SET RUN_AS_USER`.** The session needs `OWNERSHIP` of
   the pipe and `IMPERSONATE` on the user (the snapshot below, through
   `PolicyProvider::may_impersonate`), or `accountadmin`. The user must be

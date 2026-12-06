@@ -228,20 +228,70 @@ impl LakeSpaceSession {
         Ok(policy::Actor { user, role })
     }
 
+    pub(super) async fn grant_ownership(
+        &self,
+        target: &crate::ast::GrantTarget,
+        role: &Ident,
+        current_grants: Option<bool>,
+    ) -> Result<()> {
+        use crate::ast::{GrantTarget, ObjectKind};
+        use policy::Securable;
+        if current_grants == Some(false) {
+            return Err(LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "DROP CURRENT GRANTS requires the W5 privilege-reader cutover",
+            ));
+        }
+        let GrantTarget::Object(kind, name) = target else {
+            return Err(LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "GRANT OWNERSHIP requires one named engine catalog object",
+            ));
+        };
+        let object = match kind {
+            ObjectKind::Database | ObjectKind::Connection => {
+                return Err(LakeSpaceError::new(
+                    ErrorCode::FeatureUnsupported,
+                    format!(
+                        "{kind} ownership requires a stable engine catalog object ID at the W5 cutover"
+                    ),
+                ));
+            }
+            ObjectKind::Schema => {
+                let (database, schema) = self.schema_name(name)?;
+                Securable::Schema { database, schema }
+            }
+            ObjectKind::Table | ObjectKind::View | ObjectKind::Stream => {
+                Securable::Table(self.full_name(name)?)
+            }
+            ObjectKind::Task => Securable::Task(self.full_name(name)?),
+            ObjectKind::Stage => Securable::Stage(self.full_name(name)?),
+            ObjectKind::DynamicTable => Securable::DynamicTable(self.full_name(name)?),
+            ObjectKind::Function => Securable::Function(self.full_name(name)?),
+            ObjectKind::Pipe => return self.grant_pipe_ownership(name, role).await,
+            _ => return Err(unsupported(&format!("GRANT OWNERSHIP ON {kind}"))),
+        };
+        let actor = self.actor()?;
+        if !self.is_account_admin() {
+            self.authorize(policy::Privilege::Ownership, &object)
+                .await?;
+        }
+        let owners = self
+            .policy
+            .as_ref()
+            .and_then(|p| p.owners())
+            .ok_or_else(|| unsupported("GRANT OWNERSHIP without the policy store"))?;
+        owners
+            .transfer_catalog_object(*kind, &object, &folded(role), &actor)
+            .await
+    }
+
     /// `GRANT OWNERSHIP ON PIPE p TO ROLE r`: the pipe's owner role in the
     /// policy store (the authority), then the role it runs under and the
     /// catalog's display copy. Needs `OWNERSHIP` of the pipe, or
     /// `accountadmin`. The pipe keeps its run-as user, which must be able
     /// to activate `r` before the next load runs (`SET RUN_AS_USER`).
-    pub(crate) async fn grant_pipe_ownership(
-        &self,
-        name: &ObjectName,
-        role: &Ident,
-        current_grants: Option<bool>,
-    ) -> Result<()> {
-        if current_grants == Some(false) {
-            return Err(unsupported("DROP CURRENT GRANTS on a pipe"));
-        }
+    pub(crate) async fn grant_pipe_ownership(&self, name: &ObjectName, role: &Ident) -> Result<()> {
         let reference = self.full_name(name)?;
         let id = self
             .task_id(&reference, TaskKind::Pipe)
