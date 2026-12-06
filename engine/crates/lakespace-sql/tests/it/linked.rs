@@ -201,22 +201,21 @@ async fn nsql_dml_013_no_dml_writes_a_linked_database() {
     }
 }
 
-/// NSQL-DML-013: the refusal holds inside an explicit transaction, and the
-/// transaction stays usable for the statements that follow.
+/// NSQL-DML-013: the refusal holds inside an explicit transaction and, like
+/// any failed statement there, aborts it, so nothing can commit after it.
 #[tokio::test]
 async fn nsql_dml_013_a_transaction_does_not_write_a_linked_database() {
     let links = Arc::new(Links::default());
     let mut s = session("owner", &links);
     s.execute("begin").await.unwrap();
-    for dml in [
-        format!("insert into {ORDERS} values (3, 'east')"),
-        format!("delete from {ORDERS} where id = 1"),
-    ] {
-        let err = s.execute(&dml).await.unwrap_err();
-        assert_eq!(err.code, ErrorCode::FeatureUnsupported, "{dml}: {err}");
-    }
-    assert!(s.in_transaction());
+    let dml = format!("insert into {ORDERS} values (3, 'east')");
+    let err = s.execute(&dml).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::FeatureUnsupported, "{dml}: {err}");
+    let dml = format!("delete from {ORDERS} where id = 1");
+    let err = s.execute(&dml).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::TransactionAborted, "{dml}: {err}");
     s.execute("rollback").await.unwrap();
+    assert!(!s.in_transaction());
     assert!(links.opened.lock().unwrap().is_empty());
 }
 
