@@ -317,7 +317,9 @@ def create_app() -> FastAPI:
     app.include_router(llm_gateway_router, prefix=f"{prefix}/internal/llm", tags=["internal"])
     # Called by the LakeSpace gateway for its AI functions, with the caller's
     # identity; checked like every internal endpoint (engine_api.py).
-    app.include_router(credential_broker_router, prefix=f"{prefix}/internal/catalog", tags=["internal"])
+    app.include_router(
+        credential_broker_router, prefix=f"{prefix}/internal/catalog", tags=["internal"],
+    )
     app.include_router(llm_engine_router, prefix=f"{prefix}/internal/llm", tags=["internal"])
     app.include_router(workspaces_router, prefix=f"{prefix}/workspaces", tags=["workspaces"])
     app.include_router(native_viz_router, prefix=f"{prefix}/viz", tags=["native-dataviz"])

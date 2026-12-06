@@ -56,19 +56,31 @@ async def test_linked_postgres_read_and_credential_refusals(catalogs, tmp_path, 
     keyfile = tmp_path / "callback.key"
     keyfile.touch(mode=0o600)
     keyfile.write_bytes(base64.b64encode(callback.private_bytes_raw()))
-    monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_CALLBACK_KEYS",
-                        {"reader": base64.b64encode(callback.public_key().public_bytes_raw()).decode()})
+    monkeypatch.setattr(
+        settings,
+        "LAKESPACE_GATEWAY_CALLBACK_KEYS",
+        {"reader": base64.b64encode(callback.public_key().public_bytes_raw()).decode()},
+    )
     monkeypatch.setattr(settings, "LAKESPACE_TENANT", "tenant")
     table = f"{linked}.public.orders"
     actor = SecurityContext("alice", "ADMIN", session_id="linked-reader")
     run = _gateway(actor)
     async with AsyncExitStack() as cleanup:
         await env.admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(source)))
-        await env.admin.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
-            sql.Identifier(login), sql.Literal(password)))
-        cleanup.push_async_callback(env.admin.execute, sql.SQL("DROP ROLE {}").format(sql.Identifier(login)))
-        cleanup.push_async_callback(env.admin.execute, sql.SQL("DROP DATABASE {}").format(sql.Identifier(source)))
-        async with await psycopg.AsyncConnection.connect(make_conninfo(env.config.dsn, dbname=source)) as pg:
+        await env.admin.execute(
+            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                sql.Identifier(login), sql.Literal(password)
+            )
+        )
+        cleanup.push_async_callback(
+            env.admin.execute, sql.SQL("DROP ROLE {}").format(sql.Identifier(login))
+        )
+        cleanup.push_async_callback(
+            env.admin.execute, sql.SQL("DROP DATABASE {}").format(sql.Identifier(source))
+        )
+        async with await psycopg.AsyncConnection.connect(
+            make_conninfo(env.config.dsn, dbname=source)
+        ) as pg:
             await pg.execute("CREATE TABLE orders(id integer, label text)")
             await pg.execute("INSERT INTO orders VALUES (1,'one'),(2,'two')")
             await pg.execute(sql.SQL("GRANT SELECT ON orders TO {}").format(sql.Identifier(login)))
@@ -84,9 +96,15 @@ async def test_linked_postgres_read_and_credential_refusals(catalogs, tmp_path, 
         app.include_router(credential_broker.router)
         sock = cleanup.enter_context(socket.socket())
         sock.bind(("127.0.0.1", 0))
-        server = uvicorn.Server(uvicorn.Config(app, ssl_certfile=str(ca.with_name("server.crt")),
-                                               ssl_keyfile=str(ca.with_name("server.key")),
-                                               access_log=False, log_level="error"))
+        server = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                ssl_certfile=str(ca.with_name("server.crt")),
+                ssl_keyfile=str(ca.with_name("server.key")),
+                access_log=False,
+                log_level="error",
+            )
+        )
         serving = asyncio.create_task(server.serve(sockets=[sock]))
         cleanup.push_async_callback(asyncio.wait_for, serving, 5)
         cleanup.callback(setattr, server, "should_exit", True)
@@ -96,36 +114,68 @@ async def test_linked_postgres_read_and_credential_refusals(catalogs, tmp_path, 
         config = {
             "listen": "127.0.0.1:0",
             "coordinator": {"db": catalog_config(Path(stack))["engine_db"], "name": linked},
-            "assertion_keys": {KEY.kid: base64.b64encode(KEY.private_key.public_key().public_bytes_raw()).decode()},
-            "postgres_reader": {"broker_url": f"https://localhost:{sock.getsockname()[1]}/postgres-reader",
-                                "broker_ca": str(ca), "source_ca": str(ca), "tenant": "tenant",
-                                "signing_key_id": "reader", "signing_key": {"file": str(keyfile)}},
+            "assertion_keys": {
+                KEY.kid: base64.b64encode(KEY.private_key.public_key().public_bytes_raw()).decode()
+            },
+            "postgres_reader": {
+                "broker_url": f"https://localhost:{sock.getsockname()[1]}/postgres-reader",
+                "broker_ca": str(ca),
+                "source_ca": str(ca),
+                "tenant": "tenant",
+                "signing_key_id": "reader",
+                "signing_key": {"file": str(keyfile)},
+            },
             "users": [{"name": "alice", "roles": ["admin"]}, {"name": "bo", "roles": ["reader"]}],
-            "roles": [{"name": "admin", "grants": [{"table": table}], "privileges": [
-                {"privilege": "create database", "on": "account"},
-                {"privilege": "create connection", "on": "account"}]},
-                {"name": "reader", "grants": [{"table": table}],
-                 "privileges": [{"privilege": "usage", "on": linked}]}],
+            "roles": [
+                {
+                    "name": "admin",
+                    "grants": [{"table": table}],
+                    "privileges": [
+                        {"privilege": "create database", "on": "account"},
+                        {"privilege": "create connection", "on": "account"},
+                    ],
+                },
+                {
+                    "name": "reader",
+                    "grants": [{"table": table}],
+                    "privileges": [{"privilege": "usage", "on": linked}],
+                },
+            ],
         }
         address = cleanup.enter_context(running_gateway(config, tmp_path, tmp_path / "audit.log"))
-        engine = NovaEngine(GatewayClient("grpc://" + address), KEY, system=starrocks.StarRocksEngine())
+        engine = NovaEngine(
+            GatewayClient("grpc://" + address), KEY, system=starrocks.StarRocksEngine()
+        )
         monkeypatch.setattr(selection, "_ENGINE", engine)
-        await run(f"CREATE CONNECTION {name} TYPE = POSTGRES ENDPOINT = '{endpoint}' SECRET = 'nova://{name}'")
+        await run(
+            f"CREATE CONNECTION {name} TYPE = POSTGRES ENDPOINT = '{endpoint}' SECRET = 'nova://{name}'"
+        )
         cleanup.push_async_callback(run, f"DROP CONNECTION {name}")
         await run(f"CREATE DATABASE {linked} FROM CONNECTION {name}")
         cleanup.push_async_callback(run, f"DROP DATABASE {linked}")
         binding = await gateway_binding(name, actor, parse_endpoint("postgres", endpoint))
         assert binding is not None
         async with catalogs.transaction() as (repo, _):
-            await repo.create_connection(connection(name=name, host="localhost", port=port,
-                                                    database_name=source, secret_ref=f"nova://{name}"))
+            await repo.create_connection(
+                connection(
+                    name=name,
+                    host="localhost",
+                    port=port,
+                    database_name=source,
+                    secret_ref=f"nova://{name}",
+                )
+            )
             await repo.put_credentials(name, login, password, binding=binding)
         select = f"SELECT label FROM {table} WHERE id >= 2"
         assert await run(select) == [{"label": "two"}]
+
         async def vends():
             return await catalogs.admin(
                 "SELECT status FROM nova_meta.audit_log WHERE action='VEND_POSTGRES_READER' "
-                "AND object_name=%s ORDER BY event_time", (str(binding.connection_id),))
+                "AND object_name=%s ORDER BY event_time",
+                (str(binding.connection_id),),
+            )
+
         previous = await vends()
         assert previous and all(r["status"] == "SUCCESS" for r in previous)
         with pytest.raises(GatewayPipeError):
@@ -137,6 +187,6 @@ async def test_linked_postgres_read_and_credential_refusals(catalogs, tmp_path, 
         await run(f"ALTER CONNECTION {name} SET ENDPOINT = '{endpoint}'")
         with pytest.raises(GatewayPipeError):
             await run(select)
-        refused = (await vends())[len(previous):]
+        refused = (await vends())[len(previous) :]
         assert refused and all(r["status"] == "DENIED" for r in refused)
         assert password not in (tmp_path / "audit.log").read_text()

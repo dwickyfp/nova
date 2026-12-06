@@ -103,6 +103,15 @@ impl LakeSpaceSession {
             .await
     }
 
+    async fn authorize_link(&self, database: &str, link: &LinkedDatabase) -> Result<()> {
+        if self.role() != Some(link.owner.as_str()) {
+            self.authorize(Privilege::Usage, &Securable::Database(database.to_owned()))
+                .await?;
+        }
+        self.authorize_connection(Privilege::Usage, &link.connection)
+            .await
+    }
+
     pub(super) async fn check_linked_target(&self, stmt: &crate::ParsedStatement) -> Result<()> {
         let Some(catalog) = &self.linked_catalog else {
             return Ok(());
@@ -120,8 +129,9 @@ impl LakeSpaceSession {
                 | crate::analyze::Access::Drop
         ) && target.name.len() >= 2
             && self.ctx.catalog(&target.name[0]).is_none()
-            && catalog.get(&target.name[0]).await?.is_some()
+            && let Some(link) = catalog.get(&target.name[0]).await?
         {
+            self.authorize_link(&target.name[0], &link).await?;
             return Err(LakeSpaceError::new(
                 ErrorCode::FeatureUnsupported,
                 "a linked database is read-only",
@@ -140,11 +150,7 @@ impl LakeSpaceSession {
         let Some(catalog) = &self.linked_catalog else {
             return Ok(providers);
         };
-        let ctes = views::cte_names(query);
         for written in views::table_names(query) {
-            if views::is_cte(&written, &ctes) {
-                continue;
-            }
             let TableReference::Full {
                 catalog: db,
                 schema,
@@ -160,12 +166,7 @@ impl LakeSpaceSession {
                 continue;
             };
             let (principal, role, _) = self.refresh_context()?;
-            if role != link.owner {
-                self.authorize(Privilege::Usage, &Securable::Database(db.to_string()))
-                    .await?;
-            }
-            self.authorize_connection(Privilege::Usage, &link.connection)
-                .await?;
+            self.authorize_link(&db, &link).await?;
             let source = TableReference::full(db.clone(), schema.clone(), table.clone());
             self.policy
                 .as_ref()

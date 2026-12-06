@@ -63,27 +63,50 @@ def verify(token: str, keys: dict[str, str], tenant: str) -> Vend:
         if header != {"alg": "EdDSA", "typ": TOKEN_TYPE, "kid": kid}:
             raise VendRefused
         key = Ed25519PublicKey.from_public_bytes(base64.b64decode(keys[kid], validate=True))
-        claims = Vend.model_validate(jwt.decode(
-            token, key, algorithms=["EdDSA"], audience=AUDIENCE, issuer=ISSUER,
-            leeway=5, options={"strict_aud": True},
-        ))
-        if (claims.op != OPERATION or claims.tenant != tenant or claims.exp <= time.time()
-                or claims.database.casefold() == "nova_control"
-                or not 0 < claims.exp - claims.iat <= 60):
+        claims = Vend.model_validate(
+            jwt.decode(
+                token,
+                key,
+                algorithms=["EdDSA"],
+                audience=AUDIENCE,
+                issuer=ISSUER,
+                leeway=5,
+                options={"strict_aud": True},
+            )
+        )
+        if (
+            claims.op != OPERATION
+            or claims.tenant != tenant
+            or claims.exp <= time.time()
+            or claims.database.casefold() == "nova_control"
+            or not 0 < claims.exp - claims.iat <= 60
+        ):
             raise VendRefused
         UUID(claims.jti)
         UUID(claims.connection_id)
         return claims
-    except (jwt.InvalidTokenError, KeyError, TypeError, ValueError, binascii.Error, ValidationError):
+    except (
+        jwt.InvalidTokenError,
+        KeyError,
+        TypeError,
+        ValueError,
+        binascii.Error,
+        ValidationError,
+    ):
         raise VendRefused from None
 
 
 async def audit(claim: Vend | None, status: str) -> None:
     await write_audit_log(
-        event_type="CATALOG", action="VEND_POSTGRES_READER", status=status,
-        object_type="CATALOG_CONNECTION", object_name=claim.connection_id if claim else "-",
-        user_name=claim.sub if claim else "", active_role=claim.role if claim else None,
-        session_id=claim.sid if claim else None, security_context_version=claim.scv if claim else None,
+        event_type="CATALOG",
+        action="VEND_POSTGRES_READER",
+        status=status,
+        object_type="CATALOG_CONNECTION",
+        object_name=claim.connection_id if claim else "-",
+        user_name=claim.sub if claim else "",
+        active_role=claim.role if claim else None,
+        session_id=claim.sid if claim else None,
+        security_context_version=claim.scv if claim else None,
         database_name=claim.linked_database if claim else None,
     )
 
@@ -99,16 +122,26 @@ async def vend_postgres_reader(request: Request) -> Response:
             raise VendRefused
         claim = verify(token, settings.LAKESPACE_GATEWAY_CALLBACK_KEYS, settings.LAKESPACE_TENANT)
         actor = SecurityContext(
-            principal=claim.sub, active_role=claim.role, session_id=claim.sid,
+            principal=claim.sub,
+            active_role=claim.role,
+            session_id=claim.sid,
             security_context_version=claim.scv,
         )
         redis = session_store._redis
         if redis is None or not await redis.set(
-            f"lakespace:postgres-reader:spent:{UUID(claim.jti)}", "1", nx=True, ex=65,
+            f"lakespace:postgres-reader:spent:{UUID(claim.jti)}",
+            "1",
+            nx=True,
+            ex=65,
         ):
             raise VendRefused
-        binding = PostgresBinding(UUID(claim.connection_id), claim.endpoint_revision, claim.host,
-                                  claim.port, claim.database)
+        binding = PostgresBinding(
+            UUID(claim.connection_id),
+            claim.endpoint_revision,
+            claim.host,
+            claim.port,
+            claim.database,
+        )
         async with catalog_transaction(actor, read_only=True) as repo:
             credentials = await repo.gateway_read_credentials(claim.connection, binding)
         if not credentials:
@@ -123,5 +156,6 @@ async def vend_postgres_reader(request: Request) -> Response:
     username, password = (value.encode() for value in credentials)
     return Response(
         len(username).to_bytes(4, "big") + username + password,
-        media_type="application/octet-stream", headers={"Cache-Control": "no-store"},
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "no-store"},
     )

@@ -372,13 +372,18 @@ class ConnectionService:
                 }
             )
             if entered:
-                binding = await gateway_binding(name, security, parsed) if connector_type == "postgres" else None
+                binding = (
+                    await gateway_binding(name, security, parsed)
+                    if connector_type == "postgres" else None
+                )
                 if binding:
                     await self.repo.put_credentials(
                         name, str(username), str(password), security.principal, binding=binding,
                     )
                 else:
-                    await self.repo.put_credentials(name, str(username), str(password), security.principal)
+                    await self.repo.put_credentials(
+                        name, str(username), str(password), security.principal,
+                    )
         except Exception as exc:
             await _audit(user, "CREATE_CONNECTION", name, "ERROR", str(exc))
             raise
@@ -402,7 +407,9 @@ class ConnectionService:
                 if row["connector_type"] == "postgres" else None
             )
             if binding:
-                await self.repo.put_credentials(name, username, password, security.principal, binding=binding)
+                await self.repo.put_credentials(
+                    name, username, password, security.principal, binding=binding,
+                )
             else:
                 await self.repo.put_credentials(name, username, password, security.principal)
             if row["secret_ref"] != _managed_ref(name):
