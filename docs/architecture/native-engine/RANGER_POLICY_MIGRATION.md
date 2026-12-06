@@ -325,6 +325,45 @@ LAKESPACE_RANGER_ORACLE=../engine/fixtures/ranger-oracle.sh \
     uv run pytest tests/policy_equivalence -m policy_equivalence   # in backend/
 ```
 
+### Equivalence on a snapshot (W5 R4)
+
+The same comparison runs on one reviewed snapshot before anything is applied,
+with no StarRocks, no Ranger server and no metadata database. Its inputs are
+the snapshot `migrate --snapshot` wrote and the table migration's column
+inventory (the same file `apply` takes, described below). Build the
+`policy_decisions` example and keep a JDK 17 on the path, as above. From the
+repository's `backend` directory, run:
+
+```sh
+uv run python -m app.integrations.ranger.snapshot_equivalence \
+  --snapshot snapshot.json --tables tables.json --report policy-equivalence.json
+```
+
+`--decisions` and `--oracle` name the two programs when they are not at
+`engine/target/debug/examples/policy_decisions` and
+`engine/fixtures/ranger-oracle.sh`; `--schema` is the LakeSpace schema of the
+migrated tables, as for `migrate`.
+
+- **Plan.** The snapshot is planned as `migrate --from-snapshot` plans it, with
+  each column's LakeSpace type from the inventory.
+- **Cases.** Every user in the snapshot under every role. A role the user holds
+  directly is asked about every inventory table; a role the user does not hold
+  is asked once, because activation must be refused and nothing else is
+  compared without it. Large snapshots are split into corpora of 50,000 cases.
+- **Report.** `policy-equivalence.json` (mode 0600; its examples quote filter
+  and mask expressions) holds the snapshot's and the inventory's SHA-256, the
+  migration's summary and reported entries, the decision counts, each mismatch
+  class with a case count and one example, and `status`: `EQUIVALENT` or
+  `MISMATCH`.
+- **Exit status.** 0 with no mismatch class; 1 with mismatch classes; 2 for a
+  refused snapshot, inventory or program, or a runner that fails or leaves a
+  case unanswered (no report is written); 4 for role or object names that fold
+  together, as for `migrate`.
+
+R4 passes with exit status 0 on the production snapshot and its inventory.
+An untranslated policy the migration reports shows up as decision mismatches
+here, so each reported entry is decided before the run counts.
+
 ## Apply and verify committed grants
 
 Run the migration on the isolated cutover copy after creating its schemas,
