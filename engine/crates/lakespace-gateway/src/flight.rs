@@ -1337,11 +1337,16 @@ impl FlightSqlService for FlightSqlGateway {
         let action = request.get_ref().r#type.as_str();
         if matches!(
             action,
-            crate::analyze::ANALYZE_STATEMENTS | crate::analyze::AUTOPILOT_STRUCTURE
+            crate::analyze::ANALYZE_STATEMENTS
+                | crate::analyze::VERIFY_SEMANTIC
+                | crate::analyze::AUTOPILOT_STRUCTURE
         ) {
             let structural = action == crate::analyze::AUTOPILOT_STRUCTURE;
+            let verify = action == crate::analyze::VERIFY_SEMANTIC;
             let event = if structural {
                 "autopilot_structure"
+            } else if verify {
+                "verify_semantic_query"
             } else {
                 "analyze_statements"
             };
@@ -1350,6 +1355,17 @@ impl FlightSqlService for FlightSqlGateway {
                 let nova = session.nova.lock().await;
                 if structural {
                     crate::analyze::autopilot_request(&nova, &request.get_ref().body).await
+                } else if verify
+                    && session
+                        .asserted
+                        .as_ref()
+                        .is_some_and(|a| a.kind == crate::assertion::Kind::Service)
+                {
+                    Err(Status::permission_denied(
+                        "semantic verification requires a user session",
+                    ))
+                } else if verify {
+                    crate::analyze::verify_request(&nova, &request.get_ref().body).await
                 } else {
                     crate::analyze::analyze_request(&nova, &request.get_ref().body).await
                 }
@@ -1449,6 +1465,10 @@ impl FlightSqlService for FlightSqlGateway {
             Ok(ActionType {
                 r#type: crate::analyze::AUTOPILOT_STRUCTURE.into(),
                 description: "Bound workload shape and snapshot mapping for the active role".into(),
+            }),
+            Ok(ActionType {
+                r#type: crate::analyze::VERIFY_SEMANTIC.into(),
+                description: "Compare two bound semantic queries under the active role".into(),
             }),
             Ok(ActionType {
                 r#type: crate::analyze::ANALYZE_STATEMENTS.into(),

@@ -539,6 +539,24 @@ class GatewaySession:
             raise AnalysisFormatError("The gateway returned no workload structure")
         return AutopilotStructure.model_validate_json(results[0].body.to_pybytes())
 
+    def verify_semantic_query(self, expected: str, supplied: str) -> bool:
+        body = json.dumps({"format": "lakespace-verify-semantic/1",
+                           "expected": expected, "supplied": supplied}).encode()
+
+        def ask() -> list:
+            return list(self._client._flight.do_action(
+                flight.Action("VerifySemanticQuery", body), self._options(),
+            ))
+
+        results = self._client._call(ask, first=True)
+        if len(results) != 1:
+            raise AnalysisFormatError("Missing semantic verification")
+        result = json.loads(results[0].body.to_pybytes())
+        if (not isinstance(result, dict) or result.get("format") !=
+                "lakespace-semantic-verification/1" or type(result.get("equivalent")) is not bool):
+            raise AnalysisFormatError("Invalid semantic verification")
+        return result["equivalent"]
+
     def analyze(
         self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
     ) -> StatementAnalysis:

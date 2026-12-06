@@ -293,3 +293,26 @@ async def test_a_foreign_view_with_the_legacy_id_is_not_taken_over(monkeypatch):
         "model_id": "legacy-model-id", "reason": "existing view ID is not a legacy import",
     }]
     assert store.views["legacy-model-id"]["status"] == "DRAFT"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["legacy", "embedded", "malformed_legacy"])
+async def test_native_import_defers_verified_models_before_any_write(monkeypatch, source):
+    from copy import deepcopy
+
+    store = _LegacyStore(count=0 if source == "embedded" else 1)
+    if source == "embedded":
+        store.models[0][7]["verified_queries"] = [{"verified_sql": "select 1"}]
+    if source == "malformed_legacy":
+        store.verified[0][5] = "broken json"
+    models, queries = deepcopy(store.models), deepcopy(store.verified)
+    audit = _install(monkeypatch, store)
+    monkeypatch.setattr(module, "gateway_verifies", lambda: True)
+    report = await migrate_legacy_semantic_models()
+    assert report["needs_caller_bound_import"] == [
+        {"model_id": "legacy-model-id", "owner": "owner"},
+    ]
+    assert report["imported"] == 0 and not store.views and not store.versions
+    assert store.actors == [("nova-service:semantic-migration", "SERVICE", True)]
+    assert (store.models, store.verified) == (models, queries)
+    audit.assert_not_awaited()

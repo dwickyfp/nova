@@ -7,11 +7,12 @@ from typing import Any
 from app.modules.agents.semantic.compiler import SemanticCompiler
 from app.modules.agents.semantic.ir import SemanticModelIR
 from app.modules.agents.semantic.planning import SemanticPlan
-from app.modules.agents.semantic.verification import verify_sql_compatibility
+from app.modules.agents.semantic.verification import verify_as_caller
 
 
-def evaluate_verified_queries(
-    definition: dict[str, Any], queries: list[dict[str, Any]], *, limit: int = 100
+async def evaluate_verified_queries(
+    definition: dict[str, Any], queries: list[dict[str, Any]], *, limit: int = 100,
+    user: dict | None = None, database: str | None = None,
 ) -> dict[str, Any]:
     model = SemanticModelIR.from_ossie(definition)
     cases: list[dict[str, str]] = []
@@ -20,7 +21,7 @@ def evaluate_verified_queries(
         try:
             plan = SemanticPlan.from_dict(query["semantic_plan"])
             compiled = SemanticCompiler().compile(model, plan)
-            verify_sql_compatibility(compiled.sql, query["verified_sql"])
+            await verify_as_caller(compiled.sql, query["verified_sql"], user, database)
         except (KeyError, TypeError, ValueError):
             status = "changed"
         cases.append({

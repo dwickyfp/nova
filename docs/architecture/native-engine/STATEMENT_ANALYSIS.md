@@ -128,3 +128,17 @@ schema. Ambiguous mappings fail. An unprovable ordering has null keys, an
 unordered result has an empty list, and other results carry zero-based output
 indexes. The app checks observed ties before certifying equivalence. Binding
 failure and unsupported shapes never invoke the app parser.
+
+## Verified semantic examples
+
+The `VerifySemanticQuery` Flight action binds the compiled and supplied SELECT
+in one session under the caller's active role. It compares the logical plans,
+including join type and conditions, projection order, predicates, aggregation,
+ordering and limits. The action never runs either query. The result discloses
+only whether they match. A bind failure produces the same refusal for an absent
+source and one the role cannot access. Wildcards, nested queries and sampled
+sources are outside this contract.
+
+The request format is `lakespace-verify-semantic/1`, with `expected` and
+`supplied` SQL strings. The response format is `lakespace-semantic-verification/1`
+with a boolean `equivalent`. Audit records the request digest.

@@ -180,6 +180,9 @@ class EngineSession(Protocol):
                                   sandbox: str | None = None) -> AutopilotStructure:
         ...
 
+    async def verify_semantic_query(self, expected: str, supplied: str) -> bool:
+        ...
+
     async def analyze(
         self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
     ) -> StatementAnalysis:
@@ -255,6 +258,9 @@ class Engine(Protocol):
 
     @property
     def analyzes_autopilot(self) -> bool: ...
+
+    @property
+    def verifies_semantic_queries(self) -> bool: ...
 
     @property
     def analyzes_statements(self) -> bool:

@@ -1563,47 +1563,61 @@ fn analysis_request(sql: &str, bind: bool) -> serde_json::Value {
 }
 
 #[test]
-fn autopilot_structure_uses_the_session_and_confines_the_snapshot_mapping() {
+fn semantic_verification_binds_both_queries_and_compares_joins_filters_and_projections() {
     with_gateway(|channel| async move {
         let alice = signed_in(&channel, "alice", "alice-pw").await;
         let token = alice.token().unwrap();
-        let action = lakespace_gateway::analyze::AUTOPILOT_STRUCTURE;
-        let request = |sql: &str, target: &str| {
-            serde_json::json!({
-                "format":"lakespace-autopilot-request/1", "sql":sql, "sandbox":"scratch",
-                "mapping":{"t":target},
-            })
-            .to_string()
-            .into_bytes()
+        let expected = "select a.v as first_value from t a left join t b on a.v=b.v where a.v>1";
+        let request = |supplied: &str| {
+            serde_json::json!({"format":"lakespace-verify-semantic/1","expected":expected,"supplied":supplied}).to_string().into_bytes()
         };
-        let mut families = vec![];
-        for n in [1, 2] {
-            let sql = format!("select v, count(*) as n from t where v > {n} group by v order by 1");
-            let out = raw_action(&channel, token, action, request(&sql, "scratch.snapshot"))
-                .await
-                .unwrap();
-            let shape: serde_json::Value = serde_json::from_slice(&out[0].body).unwrap();
-            assert_eq!(shape["aggregate"], true);
-            assert_eq!(shape["order"], serde_json::json!([0]));
-            assert!(
-                shape["replay"]
-                    .as_str()
-                    .unwrap()
-                    .contains(r#""scratch"."public"."snapshot""#)
+        for (supplied, matches) in [
+            (
+                "select x.v as val from t x left join t y on x.v=y.v where x.v>1",
+                true,
+            ),
+            (
+                "select b.v from t a left join t b on a.v=b.v where a.v>1",
+                false,
+            ),
+            (
+                "select a.v from t a inner join t b on a.v=b.v where a.v>1",
+                false,
+            ),
+            (
+                "select a.v from t a left join t b on a.v=b.v where a.v>2",
+                false,
+            ),
+        ] {
+            let out = raw_action(
+                &channel,
+                token,
+                lakespace_gateway::analyze::VERIFY_SEMANTIC,
+                request(supplied),
+            )
+            .await
+            .unwrap();
+            let actual: serde_json::Value = serde_json::from_slice(&out[0].body).unwrap();
+            assert_eq!(
+                actual,
+                serde_json::json!({"format":"lakespace-semantic-verification/1","equivalent":matches})
             );
-            families.push(shape["family"].clone());
         }
-        assert_eq!(families[0], families[1]);
-        for (sql, target) in [
-            ("delete from t", "scratch.copy"),
-            ("select * from missing", "scratch.copy"),
-            ("select * from t", "production.copy"),
-            ("select * from t; select * from t", "scratch.copy"),
+        for supplied in [
+            "select v from missing",
+            "select * from t",
+            "delete from t",
+            "select 1; select 2",
         ] {
             assert!(
-                raw_action(&channel, token, action, request(sql, target))
-                    .await
-                    .is_err()
+                raw_action(
+                    &channel,
+                    token,
+                    lakespace_gateway::analyze::VERIFY_SEMANTIC,
+                    request(supplied)
+                )
+                .await
+                .is_err()
             );
         }
     });
@@ -1832,5 +1846,52 @@ fn analyze_statements_matches_the_golden_format() {
             .replace("<schema>", a["schema"].as_str().unwrap());
         let expected: serde_json::Value = serde_json::from_str(&expected).unwrap();
         assert_eq!(a, expected, "{a:#}");
+    });
+}
+
+#[test]
+fn autopilot_structure_uses_the_session_and_confines_the_snapshot_mapping() {
+    with_gateway(|channel| async move {
+        let alice = signed_in(&channel, "alice", "alice-pw").await;
+        let token = alice.token().unwrap();
+        let action = lakespace_gateway::analyze::AUTOPILOT_STRUCTURE;
+        let request = |sql: &str, target: &str| {
+            serde_json::json!({
+                "format":"lakespace-autopilot-request/1", "sql":sql, "sandbox":"scratch",
+                "mapping":{"t":target},
+            })
+            .to_string()
+            .into_bytes()
+        };
+        let mut families = vec![];
+        for n in [1, 2] {
+            let sql = format!("select v, count(*) as n from t where v > {n} group by v order by 1");
+            let out = raw_action(&channel, token, action, request(&sql, "scratch.snapshot"))
+                .await
+                .unwrap();
+            let shape: serde_json::Value = serde_json::from_slice(&out[0].body).unwrap();
+            assert_eq!(shape["aggregate"], true);
+            assert_eq!(shape["order"], serde_json::json!([0]));
+            assert!(
+                shape["replay"]
+                    .as_str()
+                    .unwrap()
+                    .contains(r#""scratch"."public"."snapshot""#)
+            );
+            families.push(shape["family"].clone());
+        }
+        assert_eq!(families[0], families[1]);
+        for (sql, target) in [
+            ("delete from t", "scratch.copy"),
+            ("select * from missing", "scratch.copy"),
+            ("select * from t", "production.copy"),
+            ("select * from t; select * from t", "scratch.copy"),
+        ] {
+            assert!(
+                raw_action(&channel, token, action, request(sql, target))
+                    .await
+                    .is_err()
+            );
+        }
     });
 }
