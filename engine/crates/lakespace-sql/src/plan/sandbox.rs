@@ -18,6 +18,13 @@ fn denied() -> LakeSpaceError {
     )
 }
 
+fn trigger_check_denied() -> LakeSpaceError {
+    LakeSpaceError::new(
+        ErrorCode::PermissionDenied,
+        "a task's stream trigger check may only run SHOW STREAMS",
+    )
+}
+
 // These are the scalar and aggregate calls admitted for Autopilot replay.
 // Table functions and catalog UDFs can introduce objects after name analysis.
 struct ReplayCalls;
@@ -135,7 +142,36 @@ impl LakeSpaceSession {
         Ok(())
     }
 
+    /// Confines the session to a task's stream trigger check: the scheduler
+    /// reads `SHOW STREAMS` as the task's owner and nothing else. Every other
+    /// statement, and the catalog listing, is refused.
+    pub fn confine_stream_trigger_check(&mut self) {
+        self.stream_trigger_check = true;
+        self.fix_role();
+    }
+
+    /// Whether the session only checks a task's stream trigger.
+    pub fn is_stream_trigger_check(&self) -> bool {
+        self.stream_trigger_check
+    }
+
+    pub(super) fn check_stream_trigger_listing(&self) -> Result<()> {
+        if self.stream_trigger_check {
+            return Err(trigger_check_denied());
+        }
+        Ok(())
+    }
+
+    /// Refuses a statement outside the session's stream trigger check,
+    /// Feature View build scope or Autopilot sandbox.
     pub fn check_sandbox_statement(&self, statement: &ParsedStatement) -> Result<()> {
+        if self.stream_trigger_check {
+            return match &statement.statement {
+                Statement::Show(show) if show.kind == ["STREAMS"] => Ok(()),
+                _ => Err(trigger_check_denied()),
+            };
+        }
+        self.check_feature_view_statement(statement)?;
         let Some(database) = &self.sandbox_database else {
             return Ok(());
         };

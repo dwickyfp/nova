@@ -87,8 +87,20 @@ def _failure(sql: str, message: str, code: str, item: AnalyzedStatement | None =
     return result
 
 
+def retired_syntax(error: AnalysisError) -> str | None:
+    """The app's message for syntax the gateway refuses because it is retired
+    on LakeSpace (W5 R8: routine load), from the grammar words the gateway
+    names; ``None`` for any other refusal."""
+    command = error.worksheet_command or ""
+    if "ROUTINE LOAD" in command:
+        from app.modules.routine_load.service import RETIRED
+
+        return RETIRED
+    return None
+
+
 def _engine_error(error: AnalysisError) -> tuple[str, str]:
-    return error.message, error.code.lower()
+    return retired_syntax(error) or error.message, error.code.lower()
 
 
 async def app_owned_task(item: AnalyzedStatement, database: str | None,
@@ -344,7 +356,8 @@ async def script_effects(
             return effects, confirmation, (statement, ML_SYNTAX_REFUSED)
         checked = await session.analyze(statement)
         if checked.error is not None:
-            return effects, confirmation, (statement, checked.error)
+            refused = retired_syntax(checked.error) or checked.error
+            return effects, confirmation, (statement, refused)
         if len(checked.statements) != 1:
             return effects, confirmation, (statement, "Run one statement at a time")
         item = checked.statements[0]

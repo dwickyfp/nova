@@ -35,6 +35,7 @@ from app.common.identifiers import check_identifier
 from app.core.config import settings
 from app.core.redis import session_store
 from app.core.security import session_password
+from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.task_orchestration.credentials import (
     CredentialUnavailable,
     OwnerCredentialProvider,
@@ -415,9 +416,24 @@ class DelegateExecutor:
             session = await session_store.get(session_id)
             if not session or session.get("username") != owner:
                 raise CredentialUnavailable("The triggering session expired; sign in and run again")
+            engine = current_engine()
+            if engine.signs_in_by_identity:
+                # The gateway signs the starter in by identity: the session's
+                # own user, role and version, never a stored password.
+                try:
+                    identity = SecurityContext.from_session(
+                        {**session, "session_id": session_id}
+                    )
+                except SecurityContextError:
+                    raise CredentialUnavailable(
+                        "The triggering session has no active role; sign in and run again"
+                    ) from None
+                async with engine.connect_as_caller(owner, "", identity=identity) as conn:
+                    yield conn
+                return
             try:
                 password = session_password(session["encrypted_password"])
-                connection = current_engine().connect_as_caller(owner, password)
+                connection = engine.connect_as_caller(owner, password)
                 conn = await connection.__aenter__()
                 del password
             except Exception:
@@ -464,11 +480,44 @@ class DelegateExecutor:
             yield owner_session
 
     async def _prepare_task_session(self, cur: Any, spec: TaskSpec) -> None:
+        from app.sql_frontend.engine.nova import NovaCursor
+
+        if isinstance(cur, NovaCursor):
+            await self._prepare_gateway_session(cur._session, spec)
+            return
         # USE itself checks database privileges, which may exist only on the stored role.
         await self._activate_task_role(cur, spec)
         if spec.database:
             name = check_identifier(spec.database, field="task database")
             await cur.execute(f"USE `{name}`")
+
+    @staticmethod
+    async def _prepare_gateway_session(session: Any, spec: TaskSpec) -> None:
+        """A gateway session for the task: its role checked, its database and schema selected.
+
+        The role was fixed when the gateway signed the session in (the run's
+        user, or the owner through the task worker's ``act`` claim), so it is
+        verified, never switched.
+        """
+        from app.modules.access_control.role_activation import RoleActivationError
+
+        if not spec.active_role:
+            raise NodeExecutionError(
+                f"task {spec.name!r} has no execution role; refusing service-account fallback"
+            )
+        try:
+            await session.activate_role(spec.active_role)
+        except RoleActivationError:
+            raise NodeExecutionError(
+                f"task execution role {spec.active_role!r} is not this run's active role"
+            ) from None
+        try:
+            if spec.database:
+                await session.select_database(spec.database)
+            if spec.schema:
+                await session.select_schema(spec.schema)
+        except Exception as exc:
+            raise NodeExecutionError(_redact(str(exc))) from None
 
     @staticmethod
     async def _activate_task_role(cur: Any, spec: TaskSpec) -> None:

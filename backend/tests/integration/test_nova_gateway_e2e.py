@@ -834,6 +834,30 @@ async def test_the_task_worker_without_impersonate_never_acts_as_the_owner(
     assert "eyJ" not in logged and "Bearer" not in logged
 
 
+async def test_a_feature_view_build_reaches_the_owner_check_and_is_audited(
+    nova, gateway_audit
+) -> None:
+    from app.sql_frontend.engine.port import ActingAs
+
+    # The gateway accepts the scheduled build's work reference and checks
+    # IMPERSONATE on the owner, which no role holds here; it names the view.
+    view = "0f8e7d6c-5b4a-3928-1706-f5e4d3c2b1a0"
+    with pytest.raises(StarRocksError, match="refused the caller's identity"):
+        async with nova.connect_as_service_principal(
+            "task_worker", "", purpose="task_worker_impersonation", role="reader",
+            acting_as=ActingAs("alice", "analyst", f"feature_view:{view}"),
+        ):
+            pass
+    prefix = "lakespace-gateway audit: "
+    refusals = [json.loads(line.removeprefix(prefix))
+                for line in gateway_audit.read_text().splitlines()
+                if line.startswith(prefix) and '"feature_view"' in line]
+    assert [(r["reason"], r["feature_view"], r["owner"]) for r in refusals] == [
+        ("impersonation_not_granted", view, "alice")
+    ]
+    assert "eyJ" not in gateway_audit.read_text()
+
+
 async def test_owner_work_without_a_recorded_role_and_reference_is_refused_on_nova(nova) -> None:
     from app.sql_frontend.engine.port import ActingAs, ServicePrincipalRefused
 
@@ -1050,3 +1074,121 @@ async def test_an_ai_function_turned_off_is_refused_with_the_reason(
     assert ai_app["prompts"] == []
     [event] = ai_app["audits"]
     assert (event["status"], event["user_name"]) == ("DENIED", "alice")
+
+
+async def test_pipes_are_the_gateways_and_read_in_the_callers_session(nova) -> None:
+    """W5 R8: the Pipes API is a control surface over the gateway's pipes,
+    each request in the caller's own gateway session under the active role."""
+    from app.modules.pipes import router
+
+    user = _studio_user()
+    listed = await router.list_pipes(user, database="nova", schema="public")
+    assert (listed.count, listed.pipes) == (0, [])
+    assert await router.list_pipes(user, database=None, schema=None) is not None
+    assert nova.opened == [("alice", "analyst", 3)] * 2
+
+
+async def test_a_pipe_create_is_decided_by_the_gateway_as_the_caller(nova) -> None:
+    """A pipe created through the API reaches the gateway as ``CREATE PIPE ...
+    AS COPY INTO``, without the StarRocks properties' defaults, and the
+    gateway's own answer comes back. This gateway has no stage, so it refuses."""
+    from app.modules.pipes import router
+    from app.modules.pipes.gateway import GatewayPipeError
+    from app.modules.pipes.schemas import PipeCreate
+
+    body = PipeCreate(
+        name="emp_pipe", database="nova", sql="COPY INTO nova.public.emp FROM @nova.public.landing"
+    )
+    with pytest.raises(GatewayPipeError) as refused:
+        await router.create_pipe(body, _studio_user())
+    assert "StarRocks pipe properties" not in str(refused.value)
+    assert nova.opened == [("alice", "analyst", 3)]
+    # A StarRocks property is refused by the app before any session opens.
+    with pytest.raises(GatewayPipeError, match="StarRocks pipe properties"):
+        await router.create_pipe(body.model_copy(update={"poll_interval": 30}), _studio_user())
+    assert nova.opened == [("alice", "analyst", 3)]
+
+
+async def test_the_stage_manager_asks_the_gateway_as_the_caller(nova) -> None:
+    """W5 R8: the Stages API lists stages with ``SHOW STAGES`` and a stage's
+    files with ``LIST`` in the caller's own gateway session, and the gateway's
+    own answer comes back. This gateway has no stage catalog, so it answers
+    that stages are not served here; upload never opens a session."""
+    from fastapi import HTTPException
+
+    from app.modules.stages import router
+    from app.modules.stages.gateway import NO_FILE_TRANSFER, GatewayStageError
+
+    user = _studio_user()
+    with pytest.raises(GatewayStageError, match="STAGE on this gateway is not served yet"):
+        await router.list_stages(user)
+    with pytest.raises(GatewayStageError, match="STAGE on this gateway is not served yet"):
+        await router.list_files("stage-id", prefix="", user=user)
+    assert nova.opened == [("alice", "analyst", 3)] * 2
+    with pytest.raises(HTTPException) as upload:
+        await router.upload_file("stage-id", file=None, user=user)  # type: ignore[arg-type]
+    assert upload.value.detail == NO_FILE_TRANSFER
+    assert nova.opened == [("alice", "analyst", 3)] * 2
+
+
+async def test_an_app_scheduler_sql_node_runs_on_the_gateway_as_the_starter(
+    nova, audited, monkeypatch
+) -> None:
+    """W5 R7: a SQL node of the app scheduler's graph (a task after a Python
+    task) runs on the gateway, not as ``SUBMIT TASK``. A manual run signs the
+    starter in by identity under the task's role; the gateway applies their
+    row filter and mask. A task role other than the session's fails the node."""
+    from app.modules.task_orchestration import execution
+    from app.modules.task_orchestration.execution import (
+        DelegateExecutor,
+        NodeExecutionError,
+        TaskSpec,
+    )
+    from app.modules.task_orchestration.script_task import run_sql_script
+
+    user = _studio_user()
+
+    async def stored(session_id):
+        return user if session_id == user["session_id"] else None
+
+    monkeypatch.setattr(execution.session_store, "get", stored)
+    monkeypatch.setattr("app.core.redis.session_store.get", stored)
+    executor = DelegateExecutor(
+        None, impersonation_user="task_worker", impersonation_password="unused"
+    )
+    task = {"id": "7", "name": "score", "handler": "sql",
+            "definition": "SELECT name, salary FROM emp"}
+    spec = TaskSpec(
+        "score", "", "nova", "analyst", execution_session_id=user["session_id"],
+        schema="public", work="task:7",
+    )
+    summary = await run_sql_script(task, spec, "alice", executor)
+    assert summary.startswith("1 statement ran")
+    assert set(nova.opened) == {("alice", "analyst", 3)}
+    actor, event, success = audited[-1]
+    assert (actor.principal, actor.active_role, actor.security_context_version, success) == (
+        "alice", "analyst", 3, True
+    )
+    assert (event.status, event.sql_text) == ("SUCCESS", "SELECT name, salary FROM emp")
+
+    with pytest.raises(NodeExecutionError, match="not this run's active role"):
+        await run_sql_script(
+            task, TaskSpec("score", "", "nova", "reader",
+                           execution_session_id=user["session_id"], schema="public",
+                           work="task:7"),
+            "alice", executor,
+        )
+
+
+async def test_routine_load_is_refused_as_retired_on_nova(nova, audited) -> None:
+    """W5 R8: routine load is retired. The gateway refuses the statement at
+    parsing, and the worksheet names the retirement and what to use."""
+    from app.modules.routine_load.service import RETIRED
+
+    results = await _run_script(
+        _studio_user(),
+        'CREATE ROUTINE LOAD nova.emp_job ON emp PROPERTIES ("format" = "json") '
+        'FROM KAFKA ("kafka_connection" = "events", "kafka_topic" = "emp")',
+    )
+    assert len(results) == 1 and results[0].error == RETIRED
+    assert set(nova.opened) == {("alice", "analyst", 3)}

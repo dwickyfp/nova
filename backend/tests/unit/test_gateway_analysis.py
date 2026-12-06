@@ -352,3 +352,58 @@ def test_user_ddl_and_task_definitions_read_from_the_detail() -> None:
 def test_a_detail_outside_the_format_is_refused(detail) -> None:
     with pytest.raises(AnalysisFormatError):
         parse_analysis(_with_detail(detail))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("command", "retired"),
+    [("CREATE ROUTINE LOAD", True), ("SHOW ROUTINE LOAD", True), ("CREATE PIPELINE", False)],
+)
+async def test_a_routine_load_the_gateway_refuses_is_named_retired(monkeypatch, command, retired):
+    """W5 R8: routine load is retired on LakeSpace. The gateway refuses it at
+    parsing; the worksheet says it is retired and what to use instead."""
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock, Mock
+
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.query import worksheet
+    from app.modules.routine_load.service import RETIRED
+
+    session = AsyncMock()
+    session.prepare_worksheet.return_value = parse_analysis(
+        {
+            "format": FORMAT,
+            "database": "lake",
+            "schema": "public",
+            "statements": [],
+            "error": {
+                "code": "LAKESPACE_SYNTAX_ERROR",
+                "sqlstate": "42601",
+                "message": "expected a statement",
+                "position": {"line": 1, "column": 8},
+                "statement_index": 0,
+                "worksheet_command": command,
+            },
+        }
+    )
+
+    @asynccontextmanager
+    async def connect(*args, **kwargs):
+        yield session
+
+    monkeypatch.setattr(worksheet, "current_engine", lambda: Mock(connect_as_caller=connect))
+    results = await worksheet.run_worksheet(
+        f"{command} lake.orders_job ON orders FROM KAFKA ()",
+        SecurityContext("alice", "analyst"),
+        database=None,
+        schema=None,
+        max_rows=10,
+        confirm=True,
+        allow_stage_export=False,
+    )
+    result = results[0].result
+    assert result.error_code == "LAKESPACE_SYNTAX_ERROR"
+    assert (result.error == RETIRED) is retired
+    if not retired:
+        assert result.error == f"Worksheet refused {command} at line 1, column 8"
+    session.execute_worksheet.assert_not_awaited()

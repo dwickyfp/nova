@@ -52,7 +52,10 @@ async def get_pipe(name: str, user: CurrentUser, database: str | None = Query(No
 
 @router.post("", response_model=PipeResponse, status_code=201)
 async def create_pipe(body: PipeCreate, user: CurrentUser):
-    return PipeResponse(**await pipe_service.create_pipe(body.model_dump(), **_caller(user)))
+    # Only the fields the client sent: on LakeSpace a StarRocks-only property
+    # is refused when given, so its default must not count as given.
+    created = await pipe_service.create_pipe(body.model_dump(exclude_unset=True), **_caller(user))
+    return PipeResponse(**created)
 
 
 @router.patch("/{name}/suspend")

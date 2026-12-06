@@ -33,6 +33,7 @@ from tests.integration.test_nova_gateway_e2e import (  # noqa: F401
     audited,
     gateway,
     gateway_audit,
+    gateway_extra,
     gateway_ttl,
     nova,
     session_key,  # autouse: a test-only FERNET_KEY, which minting a data token needs

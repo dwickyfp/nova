@@ -756,6 +756,21 @@ async def test_the_task_worker_acts_as_the_owner_for_named_task_work(
     assert claims["act"] == {"sub": "alice", "role": "analyst", "task": "task:42"}
 
 
+async def test_the_task_worker_acts_as_a_feature_view_owner_for_its_scheduled_build(
+    server, client, monkeypatch
+) -> None:
+    signer = Signer(server, monkeypatch)
+    engine = StandInEngine(server, client)
+    view = "feature_view:0f8e7d6c-5b4a-3928-1706-f5e4d3c2b1a0"
+    async with engine.connect_as_service_principal(
+        "task_worker", "", purpose="task_worker_impersonation", role="TASK_ROLE",
+        acting_as=ActingAs("alice", "ANALYST", view),
+    ) as session:
+        assert (session.principal, session._role) == ("alice", "analyst")
+    (claims,) = (_claims(assertion)[1] for assertion in signer.signed)
+    assert claims["act"] == {"sub": "alice", "role": "analyst", "work_ref": view}
+
+
 @pytest.mark.parametrize(
     ("principal", "purpose", "role", "acting_as", "reason"),
     [

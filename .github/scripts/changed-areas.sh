@@ -6,7 +6,8 @@
 #
 # Every area runs for pushes, merge-queue runs, CI changes, an unreadable diff
 # and any path this script does not classify. Documentation outside the code
-# areas runs nothing.
+# areas, the rebrand guard's own files and the rebrand scripts run nothing:
+# the rebrand guard job checks them on every pull request.
 set -euo pipefail
 
 out="${GITHUB_OUTPUT:-/dev/stdout}"
@@ -25,6 +26,9 @@ files=$(git diff --name-only "$BASE...$HEAD") || all "diff failed"
 while IFS= read -r f; do
   [ -n "$f" ] || continue
   case "$f" in
+    # Read only by the rebrand guard job, which runs on every pull request.
+    .github/rebrand-guard/* | .github/scripts/rebrand_guard.py \
+      | .github/scripts/test_rebrand_guard.py | scripts/rebrand/*) ;;
     .github/*) all "CI changed: $f" ;;
     engine/*) engine=true engine_stack=true ;;
     # The Rust engine's Compose profile (also a backend change).
@@ -41,7 +45,8 @@ while IFS= read -r f; do
     backend/app/modules/viz/dataset_service.py | backend/app/proxy/* \
       | backend/app/sql_frontend/engine/* \
       | backend/tests/integration/test_nova_dataset_inspection.py \
-      | backend/tests/integration/test_mysql_gateway_transactions.py)
+      | backend/tests/integration/test_mysql_gateway_transactions.py \
+      | backend/tests/integration/*_stack.py)
       backend=true engine_stack=true ;;
     backend/* | docker/* | docker-compose* | patches/* | dev.sh) backend=true ;;
     # The assistant loads these at process start.
