@@ -39,7 +39,7 @@ import json
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -60,6 +60,7 @@ from app.sql_frontend.engine.assertion import (
 )
 from app.sql_frontend.engine.autopilot import AutopilotStructure
 from app.sql_frontend.engine.dataset import DatasetQuery, arrow_arguments, declarations
+from app.sql_frontend.engine.expressions import AnalyzedExpressions
 from app.sql_frontend.engine.gateway import (
     GatewayClient,
     GatewayFailure,
@@ -347,6 +348,15 @@ class NovaSession:
         except AnalysisFormatError:
             raise StarRocksError("The engine's statement analysis could not be read") from None
 
+    async def analyze_expressions(self, expressions: Sequence[str]) -> AnalyzedExpressions:
+        """The gateway's reading of semantic expressions (STATEMENT_ANALYSIS.md)."""
+        try:
+            return await self._run(
+                partial(GatewaySession.analyze_expressions, expressions=tuple(expressions))
+            )
+        except AnalysisFormatError:
+            raise StarRocksError("The engine's expression analysis could not be read") from None
+
     async def check_autopilot_sandbox(self, principal: str, role: str, database: str) -> None:
         await self._run(partial(GatewaySession.check_autopilot_sandbox, principal=principal,
                                 role=fold_role(role), database=database))
@@ -585,6 +595,10 @@ def _bound_columns(schema: pa.Schema) -> tuple[BoundColumn, ...]:
     )
 
 
+#: Gateway ``GetTables`` kinds as the binder names them.
+_BOUND_KINDS = {"TABLE": "BASE TABLE", "VIEW": "VIEW"}
+
+
 class NovaCatalogProvider:
     """The binder's catalog on Nova, read through the caller's own session.
 
@@ -676,9 +690,16 @@ class NovaCatalogProvider:
 
     async def resolve_table(self, name: TableName) -> BoundTable | None:
         from app.sql_frontend.binding.models import BoundTable
+        from app.sql_frontend.errors import BindingError
 
-        columns = await self._columns(name)
-        return None if columns is None else BoundTable(name, "TABLE", columns)
+        listed = await self._listed(name)
+        if listed is None:
+            return None
+        # The binder names kinds as ``information_schema.tables`` does.
+        kind = _BOUND_KINDS.get(listed.table_type)
+        if kind is None:
+            raise BindingError(f"Unsupported object kind for {name.table}")
+        return BoundTable(name, kind, _bound_columns(listed.columns))
 
     async def get_columns(self, name: TableName) -> tuple[BoundColumn, ...]:
         return await self._columns(name) or ()

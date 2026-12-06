@@ -19,8 +19,9 @@ pub(crate) use properties::folded_duration;
 mod statements;
 pub(crate) mod util;
 
+use sqlparser::ast::Expr;
 use sqlparser::parser::Parser;
-use sqlparser::tokenizer::{Location, Span, Token, TokenWithSpan, Tokenizer, Word};
+use sqlparser::tokenizer::{Location, Span, Token, TokenWithSpan, Tokenizer, Whitespace, Word};
 
 use crate::ast::ParsedStatement;
 use crate::dialect::LakeSpaceDialect;
@@ -159,6 +160,72 @@ impl LakeSpaceParser {
             .at_if_unset(Some(all[1].position)));
         }
         Ok(all.remove(0))
+    }
+}
+
+/// One expression parsed on its own (R11: a semantic model's metric or
+/// field), with the facts the AST does not keep.
+#[derive(Debug, Clone)]
+pub struct ParsedExpression {
+    pub expr: Expr,
+    /// The text holds a comment or an optimizer hint.
+    pub comment: bool,
+    /// Complex types in casts, as in [`ParsedStatement::type_refs`].
+    pub type_refs: Vec<LakeSpaceType>,
+}
+
+impl LakeSpaceParser {
+    /// Parses `sql` as exactly one expression, with the statement grammar's
+    /// tokenizer, lexical checks and complex-type casts. Anything after the
+    /// expression is a syntax error.
+    pub fn parse_expression(&self, sql: &str) -> Result<ParsedExpression> {
+        self.parse_expression_inner(sql).map_err(|mut e| {
+            if e.position.is_some_and(|p| p.line == 0) {
+                e.position = Some(end_position(sql));
+            }
+            e
+        })
+    }
+
+    fn parse_expression_inner(&self, sql: &str) -> Result<ParsedExpression> {
+        let tokens = Tokenizer::new(&self.dialect, sql)
+            .tokenize_with_location()
+            .map_err(|e| tokenizer_error(&self.dialect, sql, &e))?;
+        let comment = tokens.iter().any(|t| {
+            matches!(
+                t.token,
+                Token::Whitespace(
+                    Whitespace::SingleLineComment { .. } | Whitespace::MultiLineComment(_)
+                )
+            )
+        });
+        lexical_checks(sql, &tokens)?;
+        let tokens = normalize_names(tokens);
+        let (tokens, type_refs) = rewrite_complex_types(&self.dialect, tokens)?;
+        let mut parser = Parser::new(&self.dialect).with_tokens_with_locations(tokens);
+        let at = parser.peek_token();
+        if at.token == Token::EOF {
+            return Err(LakeSpaceError::new(
+                ErrorCode::SyntaxError,
+                "the input contains no expression",
+            )
+            .at(Position::new(1, 1)));
+        }
+        let expr = parser
+            .parse_expr()
+            .map_err(|e| from_parser_error(e, Some(location(&at))))?;
+        let next = parser.peek_token();
+        if next.token != Token::EOF {
+            return Err(syntax_at(
+                &next,
+                format!("expected end of expression, found {}", describe(&next)),
+            ));
+        }
+        Ok(ParsedExpression {
+            expr,
+            comment,
+            type_refs,
+        })
     }
 }
 
