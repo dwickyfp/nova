@@ -1,15 +1,21 @@
-# Native Snowflake reader: design note (W5 R18)
+# Native Snowflake reader: design note (after W5)
 
-Status: proposal for review, 2026-12-06. Nothing here is implemented. It
+Status: design accepted, implementation postponed until after W5 (owner
+decision, 2026-12-06). Production does not need Snowflake at W5, so this
+reader is not a W5 prerequisite and R18 closes with PostgreSQL alone. When
+the StarRocks JDBC catalogs are removed at W5, LakeSpace serves no Snowflake
+catalog until this reader is delivered. Nothing here is implemented. It
 follows the PostgreSQL reader (NSQL-DDL-020, #589), which is the reference
-for every boundary below unless a section says otherwise.
+for every boundary below unless a section says otherwise. Section 9 records
+the owner's decisions, which replace the alternatives discussed in earlier
+sections.
 
 ## 1. Problem
 
 Snowflake data reaches LakeSpace today through a StarRocks JDBC catalog
 (`backend/app/modules/catalog/sources/snowflake.py`). R18 removes the
-StarRocks JDBC catalogs at W5, so Snowflake needs a native, read-only reader
-in the gateway before then. PostgreSQL already has one: a linked database
+StarRocks JDBC catalogs at W5, so after W5 Snowflake needs a native,
+read-only reader in the gateway. PostgreSQL already has one: a linked database
 created with `CREATE DATABASE ... FROM CONNECTION` reads through a
 credential the control plane vends per query
 ([W5 plan, PostgreSQL reader credential boundary](W5_CUTOVER_PLAN.md#postgresql-reader-credential-boundary)).
@@ -181,14 +187,30 @@ round-trip tests.
 - A statement exceeds the deadline: it is cancelled through the API, and
   the query fails as timed out. Retrying is safe because the reader only reads.
 
-## 9. Open decisions
+## 9. Decisions (owner, 2026-12-06)
 
-1. Credential type: keep the PAT, or move to a key pair with JWTs minted by
-   the control plane (section 5).
-2. Name resolution rule for case (section 7).
-3. Private-link accounts: allow `*.privatelink.snowflakecomputing.com`
-   hosts, or only the public account host.
-4. Semi-structured types in the first change or the second (section 6).
+1. **Credential: key pair, not a stored PAT.** The control plane holds the
+   private key and, through the credential broker, mints a short-lived
+   `KEYPAIR_JWT` for each authorized scan. The token is bound to the caller
+   and the connection by the vend claims (section 5). The gateway never
+   receives a reusable secret. This replaces the PAT choice of 2026-11-06
+   for the reader. The StarRocks JDBC catalog keeps its PAT until it is
+   removed.
+2. **Names.** An unquoted identifier resolves to Snowflake upper case. A
+   quoted identifier is used exactly as written. When an unquoted name has
+   no upper-case object but objects differing only in case exist, the
+   statement fails with `LAKESPACE_AMBIGUOUS_NAME` and a hint to quote the
+   name as written in Snowflake.
+3. **Private link.** A private-link host is allowed only when the
+   `CONNECTION` names it explicitly. The gateway checks it against an
+   allowlist in its configuration and verifies its TLS certificate. Without
+   an explicit host, the reader uses the account's public host.
+4. **Semi-structured types.** `VARIANT`, `OBJECT` and `ARRAY` map to
+   LakeSpace `VARIANT` (NSQL-TYPE-009) in the first change, with round-trip
+   tests. `GEOGRAPHY` and `VECTOR` stay refused.
+
+The contract test runs in CI against a recorded or mocked SQL API v2
+server. Live acceptance waits for a Snowflake account from the owner.
 
 ## 10. Acceptance
 
@@ -205,8 +227,9 @@ round-trip tests.
 - Live acceptance against a Snowflake account with a read-only role, run by
   the deployment owner. It needs an account, because the earlier trial
   fixture has expired.
-- R18 rehearsal on the W5 copy: for each deployed Snowflake catalog, compare
-  reads through the StarRocks JDBC catalog and through the linked database
-  under the same roles. Then remove the JDBC catalog.
+- Before release, for each Snowflake source a deployment wants to link,
+  compare reads through the linked database with the same query run in
+  Snowflake under the same role. The W5 copy has no Snowflake catalog to
+  compare, because the JDBC catalogs are gone by then.
 - Conformance: Snowflake links are evidence for NSQL-DDL-020 and
   NSQL-DML-013. A new ID is added only if the grammar changes.
