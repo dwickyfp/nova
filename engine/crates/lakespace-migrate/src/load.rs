@@ -359,7 +359,7 @@ async fn write(
     let metadata = table.metadata();
     let schema = metadata.current_schema().clone();
     let target = files::arrow_schema(&schema).map_err(fail)?;
-    let nova = Arc::new(ArrowSchema::new(
+    let lakespace = Arc::new(ArrowSchema::new(
         m.columns
             .iter()
             .map(|c| lakespace_sql::plan::types::arrow_field(&c.column.name, &c.column.data_type))
@@ -383,7 +383,7 @@ async fn write(
         let Some(columns) = reader.batch(file, &batch, &mut changed)? else {
             break;
         };
-        let batch = RecordBatch::try_new(nova.clone(), columns)
+        let batch = RecordBatch::try_new(lakespace.clone(), columns)
             .map_err(|e| format!("table {name}: {e}"))?;
         let batch = files::conform(&batch, &target).map_err(fail)?;
         w.write(&batch).await.map_err(fail)?;

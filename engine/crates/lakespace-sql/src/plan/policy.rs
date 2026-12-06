@@ -32,7 +32,7 @@ use datafusion::logical_expr::{Cast, Expr, Filter, LogicalPlan, Projection};
 
 use crate::error::{ErrorCode, LakeSpaceError, Result};
 
-use super::semantics::nova;
+use super::semantics::lakespace;
 
 /// What a role may see of one table.
 #[derive(Debug, Clone, Default)]
@@ -483,7 +483,7 @@ pub(crate) fn apply_noting(
             Ok(p) => p,
             Err(e) => {
                 error = Some(e.clone());
-                return Err(nova(e));
+                return Err(lakespace(e));
             }
         };
         if policy.is_empty() {
@@ -502,7 +502,7 @@ pub(crate) fn apply_noting(
             Err(_) => {
                 let e = refused(&table);
                 error = Some(e.clone());
-                Err(nova(e))
+                Err(lakespace(e))
             }
         }
     });

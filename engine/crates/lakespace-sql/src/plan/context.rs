@@ -19,7 +19,7 @@ use datafusion::logical_expr::{
 use crate::error::{ErrorCode, LakeSpaceError};
 use crate::types::LakeSpaceType;
 
-use super::semantics::nova;
+use super::semantics::lakespace;
 use super::types::arrow_field;
 
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -89,7 +89,7 @@ impl ScalarUDFImpl for SessionValue {
     fn invoke_with_args(&self, _args: ScalarFunctionArgs) -> DfResult<ColumnarValue> {
         match &self.value {
             Some(v) => Ok(ColumnarValue::Scalar(ScalarValue::Utf8(Some(v.clone())))),
-            None => Err(nova(LakeSpaceError::new(self.code, self.missing))),
+            None => Err(lakespace(LakeSpaceError::new(self.code, self.missing))),
         }
     }
 }
@@ -178,7 +178,7 @@ impl ScalarUDFImpl for UuidFromText {
                 None => Ok(None),
                 Some(Ok(id)) => Ok(Some(id.into_bytes())),
                 Some(Err(_)) if self.safe => Ok(None),
-                Some(Err(_)) => Err(nova(LakeSpaceError::new(
+                Some(Err(_)) => Err(lakespace(LakeSpaceError::new(
                     ErrorCode::InvalidCast,
                     "a value is not a valid uuid",
                 ))),

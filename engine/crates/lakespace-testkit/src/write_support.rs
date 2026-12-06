@@ -215,15 +215,15 @@ pub async fn java_gate(
         for s in t["snapshots"].as_array().unwrap() {
             let id = s["snapshot_id"].as_i64().unwrap();
             let java = read_lines(&dir.join(s["rows_file"].as_str().unwrap()));
-            let nova = lakespace_rows(stack, polaris, name, Some(id), false).await;
+            let lakespace = lakespace_rows(stack, polaris, name, Some(id), false).await;
             assert_eq!(
-                nova, java,
+                lakespace, java,
                 "{name}@{id}: LakeSpace and Iceberg Java disagree"
             );
             if let Some(l) = s["lineage_file"].as_str() {
                 let java = read_lines(&dir.join(l));
-                let nova = lakespace_rows(stack, polaris, name, Some(id), true).await;
-                assert_eq!(nova, java, "{name}@{id}: row lineage disagrees");
+                let lakespace = lakespace_rows(stack, polaris, name, Some(id), true).await;
+                assert_eq!(lakespace, java, "{name}@{id}: row lineage disagrees");
             }
             compared += 1;
         }

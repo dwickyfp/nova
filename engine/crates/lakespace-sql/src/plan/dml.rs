@@ -52,7 +52,7 @@ pub const ROWS_INSERTED: &str = "rows_inserted";
 
 /// Schema metadata key of a DML result: its value names the column that
 /// holds the affected-row count (for Flight SQL update counts).
-pub const ROWS_AFFECTED: &str = "nova.rows_affected";
+pub const ROWS_AFFECTED: &str = "lakespace.rows_affected";
 
 /// One column of an `INSERT` target, in table order.
 #[derive(Debug, Clone)]
@@ -588,7 +588,7 @@ impl LakeSpaceSession {
             let schema = schema.clone();
             stream.map(move |b| {
                 if let Some(access) = &access {
-                    access.check().map_err(super::semantics::nova)?;
+                    access.check().map_err(super::semantics::lakespace)?;
                 }
                 let b = b?;
                 for (i, c) in b.columns().iter().enumerate() {

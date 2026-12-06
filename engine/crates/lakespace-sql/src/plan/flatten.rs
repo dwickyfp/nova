@@ -46,7 +46,7 @@ use sqlparser::parser::Parser;
 use crate::dialect::LakeSpaceDialect;
 use crate::error::{ErrorCode, LakeSpaceError, Result};
 
-use super::semantics::nova;
+use super::semantics::lakespace;
 use super::types::{is_variant, variant_field};
 
 /// The internal alias a marker is found under.
@@ -613,7 +613,7 @@ impl ScalarUDFImpl for Flatten {
 
     fn return_field_from_args(&self, args: ReturnFieldArgs) -> DfResult<FieldRef> {
         if !takes(&args.arg_fields[0]) {
-            return Err(nova(LakeSpaceError::new(
+            return Err(lakespace(LakeSpaceError::new(
                 ErrorCode::TypeMismatch,
                 "flatten takes a VARIANT, ARRAY or MAP input",
             )));
@@ -627,7 +627,7 @@ impl ScalarUDFImpl for Flatten {
 
     fn invoke_with_args(&self, args: ScalarFunctionArgs) -> DfResult<ColumnarValue> {
         if !self.rows {
-            return Err(nova(LakeSpaceError::new(
+            return Err(lakespace(LakeSpaceError::new(
                 ErrorCode::Internal,
                 "a FLATTEN marker reached execution",
             )));
@@ -639,7 +639,7 @@ impl ScalarUDFImpl for Flatten {
             _ => None,
         };
         let flag = |i| matches!(literal(&args, i), Some(ScalarValue::Boolean(Some(true))));
-        let path = parse_path(&text(1).unwrap_or_default()).map_err(nova)?;
+        let path = parse_path(&text(1).unwrap_or_default()).map_err(lakespace)?;
         let options = Options {
             prefix: text(1).unwrap_or_default(),
             path,

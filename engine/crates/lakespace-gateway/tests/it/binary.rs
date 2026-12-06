@@ -1147,7 +1147,7 @@ mod iceberg_stack {
         info.try_decode_schema()
             .unwrap()
             .metadata()
-            .get("nova.warning")
+            .get("lakespace.warning")
             .cloned()
     }
 

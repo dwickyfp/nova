@@ -901,7 +901,11 @@ fn show_table_health_warns_when_the_server_limit_cuts() {
     let (out, _, _) = maintain_in("reader", "show table health", true, &more, Some(2));
     let rows = out.unwrap();
     assert_eq!(rows[0].num_rows(), 2);
-    let warning = rows[0].schema().metadata().get("nova.warning").cloned();
+    let warning = rows[0]
+        .schema()
+        .metadata()
+        .get("lakespace.warning")
+        .cloned();
     assert!(
         warning
             .as_deref()
@@ -911,11 +915,23 @@ fn show_table_health_warns_when_the_server_limit_cuts() {
     let (out, _, _) = maintain_in("reader", "show table health limit 1", true, &more, Some(2));
     let rows = out.unwrap();
     assert_eq!(rows[0].num_rows(), 1);
-    assert!(rows[0].schema().metadata().get("nova.warning").is_none());
+    assert!(
+        rows[0]
+            .schema()
+            .metadata()
+            .get("lakespace.warning")
+            .is_none()
+    );
     let (out, _, _) = maintain_in("reader", "show table health", true, &more, None);
     let rows = out.unwrap();
     assert_eq!(rows[0].num_rows(), 3);
-    assert!(rows[0].schema().metadata().get("nova.warning").is_none());
+    assert!(
+        rows[0]
+            .schema()
+            .metadata()
+            .get("lakespace.warning")
+            .is_none()
+    );
 }
 
 #[test]
