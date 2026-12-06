@@ -193,11 +193,13 @@ async def _serve(app: FastAPI, role: str, service: str):
     from app.modules.notebooks.runtime.key_sweep import sweep_legacy_keys
 
     await sweep_legacy_keys()
-    # Train the SQL parser's prediction caches before the first request, on
-    # this thread and on every parse worker thread (bounded; logged).
-    from app.sql_frontend.warmup import warm_parser
+    # Train the app SQL parser's prediction caches before the first request, on
+    # this thread and on every parse worker thread (bounded; logged). The
+    # LakeSpace engine analyses statements itself (W5 R11).
+    if not current_engine().analyzes_statements:
+        from app.sql_frontend.warmup import warm_parser
 
-    warm_parser()
+        warm_parser()
     control = _owns_control_plane(role)
     if control:
         await _bootstrap_exclusively()
