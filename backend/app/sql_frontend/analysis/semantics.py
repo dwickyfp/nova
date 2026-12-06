@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
-from app.sql_frontend.analysis.effects import PlanEffects
+from app.sql_frontend.analysis.effects import PlanEffects, confirmation_policy
 from app.sql_frontend.antlr_utils import walk_nodes
 from app.sql_frontend.ast import statements as ast
 from app.sql_frontend.errors import SemanticError
@@ -24,13 +24,6 @@ def semantic_scope():
         _VALIDATIONS.reset(token)
 
 
-def confirmation_policy(effects: PlanEffects) -> bool:
-    return (
-        effects.deletes_rows
-        or effects.updates_rows
-        or effects.drops_objects
-        or effects.exports_data
-    )
 
 
 def _constant_effects(effects: PlanEffects, statement: ast.Statement) -> PlanEffects:
