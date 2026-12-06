@@ -1012,7 +1012,9 @@ async def test_studios_query_tool_runs_as_the_caller_on_the_gateway(nova, audite
     assert ("alice", True) in outcomes and ("bob", False) in outcomes
 
 
-async def test_ai_functions_are_answered_by_the_app_under_the_caller(nova, ai_app) -> None:
+async def test_ai_functions_are_answered_by_the_app_under_the_caller(
+    nova, ai_app, audited
+) -> None:
     """W5 R9: an AI function on the gateway binary is one request per batch
     to the app's internal API, with the caller and the statement's query ID,
     over rows the caller's role may read; the app audits the batch under the
@@ -1036,15 +1038,15 @@ async def test_ai_functions_are_answered_by_the_app_under_the_caller(nova, ai_ap
     assert nova.opened == [("alice", "analyst", 3)]
 
 
-async def test_an_ai_function_turned_off_is_refused_with_the_reason(nova, ai_app) -> None:
+async def test_an_ai_function_turned_off_is_refused_with_the_reason(
+    nova, ai_app, audited
+) -> None:
     from app.modules.llm_functions import engine_api
 
     ai_app["refusal"] = engine_api.PROVIDER_OFF
-    result = await _run(
-        _studio_user(), "SELECT AI_SENTIMENT(name) AS s FROM nova.public.emp",
-    )
-    assert result.error is not None
-    assert "provider is turned off" in result.error
+    # The gateway repeats the app's own reason; the SQL caller sees why.
+    with pytest.raises(StarRocksError, match="provider is turned off"):
+        await _run(_studio_user(), "SELECT AI_SENTIMENT(name) AS s FROM nova.public.emp")
     assert ai_app["prompts"] == []
     [event] = ai_app["audits"]
     assert (event["status"], event["user_name"]) == ("DENIED", "alice")
