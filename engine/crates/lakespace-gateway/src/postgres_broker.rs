@@ -37,7 +37,7 @@ fn unavailable() -> LakeSpaceError {
 }
 
 impl Broker {
-    pub fn new(settings: &PostgresReaderConfig) -> Result<Self, String> {
+    pub(crate) fn new(settings: &PostgresReaderConfig) -> Result<Self, String> {
         let url = reqwest::Url::parse(&settings.broker_url)
             .map_err(|_| "invalid PostgreSQL broker URL")?;
         if url.scheme() != "https"
@@ -96,7 +96,7 @@ impl Broker {
         })
     }
 
-    pub async fn open(
+    pub(crate) async fn open(
         &self,
         reader: &Reader,
         connection: &ConnectionInfo,
