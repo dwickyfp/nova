@@ -5,7 +5,7 @@
     cd backend && uv run python -m tests.benchmark.studio_capability.v2.ground_truth --import-v1
 
 ``--compute`` runs every reference (primary, alternatives, leak queries) through
-Nova's SQL route as the administrator and as the user under test with the
+LakeSpace's SQL route as the administrator and as the user under test with the
 active role, exactly like the v1 runner, and records the data fingerprint and
 semantic-model version. ``--check`` recomputes and fails on any difference.
 ``--import-v1`` builds the file offline from the committed v1 ground truth for
@@ -76,7 +76,7 @@ def _leaks(units: list[Expectation], refs: dict[str, Any]) -> dict[str, list[str
 
 
 def compute(units: list[Expectation]) -> dict[str, Any]:
-    """Execute every reference through Nova (no model involved)."""
+    """Execute every reference through LakeSpace (no model involved)."""
     from tests.benchmark.studio_capability import ground_truth as v1_gt
     from tests.benchmark.studio_capability import settings
 
@@ -170,7 +170,7 @@ def resolve(unit: Expectation, gt: dict[str, Any],
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--compute", action="store_true", help="execute through Nova")
+    mode.add_argument("--compute", action="store_true", help="execute through LakeSpace")
     mode.add_argument("--import-v1", action="store_true", help="offline, from the v1 file")
     parser.add_argument("--check", action="store_true", help="with --compute: compare only")
     args = parser.parse_args()

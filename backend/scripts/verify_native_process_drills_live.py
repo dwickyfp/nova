@@ -40,7 +40,7 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "starrocks_compat"))
 
-from unload_live import Nova  # noqa: E402
+from unload_live import LakeSpace  # noqa: E402
 
 from app.integrations.ranger.client import ranger_client  # noqa: E402
 from app.integrations.ranger.compiler import compile_access_policy  # noqa: E402
@@ -118,7 +118,7 @@ def switch(base: str, session: Session, role: str) -> None:
                json={"role": role}, timeout=60).raise_for_status()
 
 
-def engine_sessions(admin: Nova) -> int:
+def engine_sessions(admin: LakeSpace) -> int:
     result = admin.run("SHOW FULL PROCESSLIST")
     user = result["columns"].index("User")
     return sum(1 for row in result.get("rows") or [] if row[user] == "alice")
@@ -135,7 +135,7 @@ def main() -> None:
     probe = Probe()
     report: dict[str, Any] = {"started_at": datetime.now(UTC).isoformat(), "run": RUN,
                               "result": "FAIL", "cleanup": "NOT_RUN"}
-    admin = Nova("nova_admin", "information_schema")
+    admin = LakeSpace("nova_admin", "information_schema")
     allow = compile_access_policy(role=ROLE, catalog="default_catalog", database=DB,
                                   table="*", accesses=["select"])
     web_b = query_b = None

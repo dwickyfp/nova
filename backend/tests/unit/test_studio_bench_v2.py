@@ -1,6 +1,6 @@
 """Harness v2 of the Studio capability benchmark: offline, over recorded turns.
 
-No Nova, no model. Fixtures under ``tests/fixtures/studio_bench_v2`` are recorded
+No LakeSpace, no model. Fixtures under ``tests/fixtures/studio_bench_v2`` are recorded
 protocol-v2 turns (reasoning parts trimmed) from the baseline and re-bench runs.
 """
 
@@ -247,7 +247,7 @@ def test_imported_references_block_a_live_run() -> None:
         ref["computed_by"] = "imported:v1-test"
     assert corpus_v3.lint(ground_truth=gt, for_run=False).ok
     live = corpus_v3.lint(ground_truth=gt, for_run=True)
-    assert any("not computed through Nova" in e for e in live.errors)
+    assert any("not computed through LakeSpace" in e for e in live.errors)
 
 
 def _unit(**changes: Any) -> Expectation:

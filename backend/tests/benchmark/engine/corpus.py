@@ -2,7 +2,7 @@
 
 ``redact`` turns one SQL statement into a shape that keeps keywords,
 identifiers, operators and LIMIT/OFFSET counts and replaces every other value
-with a placeholder. It runs on the Nova lexer, so it handles every statement
+with a placeholder. It runs on the LakeSpace lexer, so it handles every statement
 kind, including ones the parser rejects. A statement is dropped, not
 redacted, when it may carry credentials or the lexer cannot read it, because a
 mis-tokenized literal could otherwise survive.

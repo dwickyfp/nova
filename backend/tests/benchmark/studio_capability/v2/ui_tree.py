@@ -1,6 +1,6 @@
 """The UI a turn showed, read as a component tree.
 
-Pages (OpenUI Lang programs) are parsed with Nova's own parser
+Pages (OpenUI Lang programs) are parsed with LakeSpace's own parser
 (``ui_layout.parse_statement``) and evaluated with the state defaults the page
 declares, so ``Metric(..., base * (1 + $uplift / 100))`` yields the number the
 user saw first. Positional arguments map to prop names in the order of

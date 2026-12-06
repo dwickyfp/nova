@@ -1,5 +1,5 @@
-"""Run every StarRocks 4.1.4 docs SQL example through Nova and, when Nova fails,
-directly on the engine as the same user, to find what Nova changes.
+"""Run every StarRocks 4.1.4 docs SQL example through LakeSpace and, when LakeSpace fails,
+directly on the engine as the same user, to find what LakeSpace changes.
 
 Usage (from backend/, NP = nova_admin password in the environment; the corpus
 and results live in ~/.local/share/nova/starrocks-compat):
@@ -7,24 +7,24 @@ and results live in ~/.local/share/nova/starrocks-compat):
         --pages 'sql-reference/sql-functions/*' --out results-functions.jsonl
 
 Outcomes per statement:
-  ok           Nova ran it.
-  nova_gap     Nova refused or failed, the engine ran it: a Nova compatibility gap.
+  ok           LakeSpace ran it.
+  nova_gap     LakeSpace refused or failed, the engine ran it: a LakeSpace compatibility gap.
   both_fail    Both failed (missing fixture data, external system, docs error).
   template     A syntax template with placeholders; not runnable as written.
   skipped      Not run on the shared dev stack (cluster-wide or account changes),
                or it would touch a database that existed before the run.
 
---fixtures runs fixtures/<page path>.sql (through Nova, in the page's scratch
+--fixtures runs fixtures/<page path>.sql (through LakeSpace, in the page's scratch
 database) before the page, so examples find the tables and rows the docs assume
 (rows `<page>:fixture:<n>`: fixture_ok, fixture_error, fixture_refused). Docs
 tables asking for more than one replica get one (the stack has one backend);
 such rows carry "adapted": true.
 
---order-strict settles every "Nova fails, the engine runs it" row: the statement
+--order-strict settles every "LakeSpace fails, the engine runs it" row: the statement
 is re-run from the same rebuilt state (scratch database, fixture, earlier page
-statements) on Nova and on the engine. Outcomes then also include
+statements) on LakeSpace and on the engine. Outcomes then also include
   order_artifact  Both run in isolation: the first result came from probe order.
-  timing          Nova ran it on a retry a few seconds later (asynchronous job).
+  timing          LakeSpace ran it on a retry a few seconds later (asynchronous job).
 With --keys <json list>, only those statements are settled, each in isolation.
 """
 
@@ -242,8 +242,8 @@ def created_database(sql: str) -> str | None:
     return (match.group(1) or match.group(2)).lower()
 
 
-class Nova:
-    """Nova's HTTP SQL API as nova_admin; signs in again when the token expires."""
+class LakeSpace:
+    """LakeSpace's HTTP SQL API as nova_admin; signs in again when the token expires."""
 
     def __init__(self, client: httpx.AsyncClient, password: str) -> None:
         self.client, self.password, self.token = client, password, ""
@@ -336,7 +336,7 @@ def page_statements(blocks: list[dict], rewrites) -> list[tuple[str, dict, str, 
 
 
 async def settle(
-    nova: Nova,
+    nova: LakeSpace,
     password: str,
     databases: Databases,
     scratch: str,
@@ -344,13 +344,13 @@ async def settle(
     prefix: list[str],
     target: str,
 ) -> dict:
-    """Re-run one statement from the same starting state on Nova and on the engine.
+    """Re-run one statement from the same starting state on LakeSpace and on the engine.
 
     The state is rebuilt twice from nothing: a fresh scratch database, the page
     fixture and every earlier runnable statement of the page, replayed on a new
     engine connection (so neither side inherits session settings or leftovers
-    from other statements). Nova runs the target after one rebuild, the engine
-    after the other. A Nova failure is retried once after a pause to tell timing
+    from other statements). LakeSpace runs the target after one rebuild, the engine
+    after the other. A LakeSpace failure is retried once after a pause to tell timing
     (an asynchronous job still running) from a real difference.
     """
 
@@ -436,13 +436,13 @@ async def main() -> None:
     parser.add_argument(
         "--fixtures",
         action="store_true",
-        help="Run fixtures/<page>.sql through Nova before each page's statements "
+        help="Run fixtures/<page>.sql through LakeSpace before each page's statements "
         "(tables and rows the examples assume), and create docs tables with one replica",
     )
     parser.add_argument(
         "--order-strict",
         action="store_true",
-        help="Settle every 'Nova fails, engine runs it' result by re-running the "
+        help="Settle every 'LakeSpace fails, engine runs it' result by re-running the "
         "statement in isolation from the same starting state on both sides",
     )
     parser.add_argument(
@@ -477,7 +477,7 @@ async def main() -> None:
         done = {json.loads(line)["key"] for line in out.read_text().splitlines() if line}
     password = os.environ["NP"]
     async with httpx.AsyncClient(base_url=NOVA, timeout=90) as client:
-        nova = Nova(client, password)
+        nova = LakeSpace(client, password)
         await nova.login()
         engine = await engine_connect(password)
         async with engine.cursor() as cursor:

@@ -26,7 +26,7 @@ V3_DIR = Path(__file__).resolve().parents[1] / "corpus" / "v3"
 UNITS = "units.jsonl"
 GROUND_TRUTH = "ground_truth.json"
 SEMANTIC_MODEL = "semantic_model.json"
-COMPUTED = "nova_sql"     # executed through Nova's SQL route as admin and as the user
+COMPUTED = "nova_sql"     # executed through LakeSpace's SQL route as admin and as the user
 
 
 def sql_key(sql: str) -> str:
@@ -124,7 +124,7 @@ def lint(units: list[Expectation] | None = None, ground_truth: dict[str, Any] | 
         block("ground truth has no data fingerprint")
     stale = sorted({k for k, r in references.items() if r.get("computed_by") != COMPUTED})
     if stale:
-        message = (f"{len(stale)} references not computed through Nova for this version "
+        message = (f"{len(stale)} references not computed through LakeSpace for this version "
                    f"(imported or pending); run v2.ground_truth --compute")
         (block if for_run else report.warnings.append)(message)
 

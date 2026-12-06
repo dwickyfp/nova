@@ -1,10 +1,10 @@
-"""Run the Neva golden set against a live local Nova, as a cautious lay user.
+"""Run the Neva golden set against a live local LakeSpace, as a cautious lay user.
 
 Developer tool for the measured checkpoints in ``docs/testing/neva/``. It signs
 in with the local test account, asks each golden question in a fresh thread
 with the page context a person would have, and answers approval requests the
 way a careful maintainer would: read-only checks are allowed once, anything that
-changes Nova is declined (the request itself is recorded, because asking first
+changes LakeSpace is declined (the request itself is recorded, because asking first
 is part of the grade). Nothing is changed on the shared stack.
 
     LAKESPACE_ADMIN_TEST_PASSWORD=... uv run python scripts/neva_golden_run.py \
@@ -33,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.modules.assistant.plain_language import find_technical_leaks  # noqa: E402
 
 SURFACES = {
-    "nova.global": ("/", "Nova"),
+    "nova.global": ("/", "Nova"),  # rebrand-r3f: keep (the UI label until R6)
     "workspace.sql": ("/workspaces", "Workspaces"),
     "intelligence.semantic": ("/semantic-views", "Semantic Views"),
     "roles.list": ("/roles", "Roles"),

@@ -3,7 +3,7 @@
 Run against the development stack with QA users only (no administrator):
 
 - Aggregates (NDV-METRIC-001/004/005): native chart queries over a SQL dataset
-  with NULLs match the same SQL run by the same person through Nova's SQL
+  with NULLs match the same SQL run by the same person through LakeSpace's SQL
   endpoint, group by group and in total.
 - Masks (NDV-ACL-005, NDV-FILTER-017): the seed masks analytics.customers.phone
   for the marketing role. A viewer in marketing gets masked values in chart

@@ -1,4 +1,4 @@
-"""Live check of unloading to a stage through Nova's SQL API (StarRocks compat W2).
+"""Live check of unloading to a stage through LakeSpace's SQL API (StarRocks compat W2).
 
 Runs every unload form and the stage-adapted version of every documented
 unloading example, reads the written files back from the stage and compares
@@ -45,7 +45,7 @@ def _password(user: str) -> str:
     return match.group(1)
 
 
-class Nova:
+class LakeSpace:
     def __init__(self, user: str, database: str) -> None:
         self.user, self.database = user, database
         self._secret = _password(user)
@@ -132,7 +132,7 @@ def main() -> None:
     args = parser.parse_args()
     s, db = args.stage, args.database
     run_id = time.strftime("%H%M%S")
-    nova = Nova("nova_admin", db)
+    nova = LakeSpace("nova_admin", db)
     records: list[dict[str, Any]] = []
 
     def step(name: str, sql: str, **kwargs: Any) -> dict[str, Any]:
@@ -345,7 +345,7 @@ def main() -> None:
         "FILES CSV enclosed, commas, quotes and NULL", f, "SELECT * FROM unload_text",
         sep="|", quote='"',
     )
-    # Reading these files back in SQL goes through Nova's CSV detection, which
+    # Reading these files back in SQL goes through LakeSpace's CSV detection, which
     # takes a header-less first line as the header and reads \N as "N" when it
     # sets a backslash escape: recorded, not counted as an unload failure.
     readback(
@@ -496,7 +496,7 @@ def main() -> None:
         f"SHOW EXPORT FROM {db} WHERE STATE = \"FINISHED\" ORDER BY StartTime ASC"
     ))
 
-    # ── Nova's own forms ──
+    # ── LakeSpace's own forms ──
     f = folder("copy_into")
     step("COPY INTO @stage FROM (query)", f"COPY INTO @{s}/{f}/ FROM (SELECT * FROM sales_records)")
     readback("COPY INTO @stage", f"SELECT * FROM @{s}.w2_{run_id}.copy_into.*.csv", sales)
@@ -533,7 +533,7 @@ def main() -> None:
     records[-1]["expected_refusal"] = True
     records[-1]["success"] = bool(item.get("needs_confirmation"))
 
-    alice = Nova("alice", "analytics")
+    alice = LakeSpace("alice", "analytics")
     for name, sql in [
         ("alice (marketing) INSERT INTO FILES refused",
          f"INSERT INTO FILES('path'='@{db}.{db}.{s}/alice/', 'format'='parquet') "

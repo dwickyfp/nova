@@ -208,7 +208,7 @@ async def run_experiment(
         verify(root, manifest, await verify_data(), provider)
         save(destination / "report.json", report)
         lines = [
-            "# Nova business intelligence experiment",
+            "# LakeSpace business intelligence experiment",
             "",
             f"Evidence: {report['evidence_type']}.",
             "",
