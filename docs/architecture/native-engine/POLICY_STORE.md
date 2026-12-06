@@ -345,6 +345,17 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   database, and `ALL` or `FUTURE` tables in a schema apply; other `ALL` and
   `FUTURE` kinds, a whole-database `ALL`/`FUTURE` grant and grants on
   connections are left out (logged), so they grant nothing yet.
+- **Role activation.** The same read takes `policy_store_user_roles()`
+  (metadata 0077, schema version 77 or later): every user's direct role
+  grants and whether the user is locked. A locked user is left out of the
+  snapshot. When the provider refuses to let a user activate a role (sign-in
+  and `USE ROLE`), the gateway asks the snapshot: the role granted to the
+  user, directly or through the store's role hierarchy. Grants too old to
+  answer fail the activation (`LAKESPACE_STORAGE_UNAVAILABLE`) rather than
+  refuse it. The snapshot's unlocked users are also principals that an
+  identity assertion may name (IDENTITY_ASSERTION.md step 6), as enabled
+  users with no service purpose. A configured principal is answered as
+  configured, and a stale snapshot knows no store user.
 
 ## Open until W5
 
@@ -360,11 +371,10 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
     (0071).
 - **The rest of D1.1:**
   - The engine reads roles, the hierarchy and privileges from this store for
-    DDL (above), in addition to the governance script. Still open: `SELECT`
-    for reads (with the script's row access and masking policies), users'
-    role assignments for `USE ROLE` (the policy reader cannot read
-    `nova_user_roles` yet), the `ALL`/`FUTURE` kinds left out above, and
-    retiring the governance script's roles and privileges.
+    DDL and users' roles for role activation (above), in addition to the
+    governance script. Still open: `SELECT` for reads (with the script's row
+    access and masking policies), the `ALL`/`FUTURE` kinds left out above,
+    and retiring the governance script's roles and privileges.
   - Granting the task worker's role `IMPERSONATE` on each task owner: no
     caller writes these grants yet; an administrator calls
     `grant_impersonation`. The task worker's Engine Port (W5 R7) adds it.

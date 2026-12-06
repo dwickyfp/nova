@@ -1,5 +1,6 @@
 //! Privileges granted in the policy store (metadata 0068 and 0069), as the
-//! planner asks them for DDL ([`GrantLookup`]).
+//! planner asks them for DDL ([`GrantLookup`]), and the roles each user may
+//! activate (the user store's grants, read through 0077).
 //!
 //! The roles, the role hierarchy and the grants live in PostgreSQL. A
 //! statement cannot wait on a full read of the store, so the gateway keeps a
@@ -32,6 +33,7 @@ use lakespace_policy::{Governance, Object};
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
 use lakespace_sql::plan::policy::{GrantLookup, Privilege, Securable};
 
+use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
 use crate::ownership::LiveObjects;
 use crate::policy_store::{PgPrivileges, StoredPrivileges};
 
@@ -49,6 +51,8 @@ pub struct StorePolicy {
     by_name: Governance,
     /// Object ID to its grants, as `(privilege, role)`.
     on_objects: BTreeMap<String, Vec<(String, String)>>,
+    /// The unlocked users that hold a role.
+    users: std::collections::BTreeSet<String>,
 }
 
 impl StorePolicy {
@@ -56,6 +60,11 @@ impl StorePolicy {
     /// is left out, so it grants nothing.
     pub fn new(read: StoredPrivileges) -> Self {
         let mut by_name = Governance::from_store(read.roles, read.revision.to_string());
+        let mut users = std::collections::BTreeSet::new();
+        for (user, roles) in read.users {
+            by_name.add_user(&user, roles);
+            users.insert(user);
+        }
         let mut on_objects: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         let mut skipped = 0usize;
         for g in read.grants {
@@ -89,11 +98,24 @@ impl StorePolicy {
             revision: read.revision,
             by_name,
             on_objects,
+            users,
         }
     }
 
     pub fn revision(&self) -> i64 {
         self.revision
+    }
+
+    /// Whether the user store has `user`, unlocked and holding a role.
+    pub fn has_user(&self, user: &str) -> bool {
+        self.users.contains(user)
+    }
+
+    /// Whether `user` may activate `role`: granted to the user in the user
+    /// store, directly or through the role hierarchy. A locked user is not
+    /// in the snapshot, so it activates nothing.
+    pub fn may_activate(&self, user: &str, role: &str) -> bool {
+        self.by_name.may_activate(user, role)
     }
 
     /// Whether `role` may run DDL that needs `privilege` on `object`, with
@@ -207,6 +229,30 @@ impl StoreGrants {
     }
 }
 
+/// The configured principals, with the user store's unlocked users added as
+/// enabled user principals (IDENTITY_ASSERTION.md step 6). A configured
+/// principal is answered as configured; a store user is known only while the
+/// snapshot is fresh, so a stale snapshot refuses it.
+pub struct StorePrincipals {
+    pub configured: Arc<dyn PrincipalStore>,
+    pub store: Arc<StoreGrants>,
+}
+
+impl PrincipalStore for StorePrincipals {
+    fn principal(&self, name: &str) -> Option<PrincipalRecord> {
+        self.configured.principal(name).or_else(|| {
+            self.store
+                .current()
+                .filter(|policy| policy.has_user(name))
+                .map(|_| PrincipalRecord {
+                    enabled: true,
+                    kind: Kind::User,
+                    purposes: Vec::new(),
+                })
+        })
+    }
+}
+
 #[async_trait]
 impl GrantLookup for StoreGrants {
     async fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
@@ -301,6 +347,7 @@ mod tests {
                 on_object(SCHEMA_ID, "schema", "CREATE TABLE", "analyst"),
                 on_object(TABLE_ID, "table", "DELETE", "analyst"),
             ],
+            users: vec![("ana".into(), vec!["analyst".into()])],
         })
     }
 
@@ -338,6 +385,59 @@ mod tests {
         // A role outside the hierarchy, and a role the store does not have.
         assert!(!p.may("outsider", Privilege::Insert, &table(), &live));
         assert!(!p.may("nobody", Privilege::Insert, &table(), &live));
+    }
+
+    #[test]
+    fn a_user_activates_the_roles_the_user_store_grants_through_the_hierarchy() {
+        let p = policy();
+        assert!(p.may_activate("ana", "analyst"));
+        // reader is inherited by analyst, which ana holds.
+        assert!(p.may_activate("ana", "reader"));
+        assert!(!p.may_activate("ana", "outsider"));
+        assert!(!p.may_activate("ana", "nobody"));
+        // A user the snapshot does not have (unknown, or locked) activates nothing.
+        assert!(!p.may_activate("lee", "reader"));
+    }
+
+    struct Configured;
+
+    impl PrincipalStore for Configured {
+        fn principal(&self, name: &str) -> Option<PrincipalRecord> {
+            (name == "svc").then(|| PrincipalRecord {
+                enabled: false,
+                kind: Kind::Service,
+                purposes: vec![],
+            })
+        }
+    }
+
+    #[test]
+    fn store_users_are_known_principals_while_the_snapshot_is_fresh() {
+        let store = Arc::new(StoreGrants::new(
+            Arc::new(Catalog),
+            Duration::from_millis(50),
+        ));
+        let principals = StorePrincipals {
+            configured: Arc::new(Configured),
+            store: store.clone(),
+        };
+        assert!(principals.principal("ana").is_none());
+        store.replace(StoredPrivileges {
+            revision: 1,
+            roles: vec![("analyst".into(), vec![])],
+            grants: vec![],
+            users: vec![
+                ("ana".into(), vec!["analyst".into()]),
+                ("svc".into(), vec!["analyst".into()]),
+            ],
+        });
+        let ana = principals.principal("ana").expect("a store user");
+        assert!(ana.enabled && ana.kind == Kind::User && ana.purposes.is_empty());
+        // A configured principal is answered as configured.
+        assert!(!principals.principal("svc").expect("configured").enabled);
+        assert!(principals.principal("lee").is_none());
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(principals.principal("ana").is_none());
     }
 
     #[test]
@@ -400,6 +500,7 @@ mod tests {
                 on_object(SCHEMA_ID, "schema", "USAGE", "reader"),
                 on_object(TABLE_ID, "table", "DELETE", "analyst"),
             ],
+            users: vec![],
         });
         assert!(
             grants
