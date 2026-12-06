@@ -52,3 +52,15 @@ serialize byte for byte as before (tested). No upcaster and no PG migration are 
   - A highlight interaction for "share in dark".
 - Owner of `editor.tsx` / `insert-menu.tsx`: `ShapeMenu` import is broken, which
   blocks the app from loading.
+
+## Round 12 recheck (2026-12-06): D9
+
+16.18 / 32.17 with the visual menu open (`.lakespace-audit/shots/17-studio-dashboards/r12/D9-light-comp.png`). The menu is built. Each item shows only where it can act: Drill down and Drill through need drill targets, which the mock does not have, and Duplicate, Bring to front and Edit interactions appear in edit mode only, although the frame draws them in view mode. Not built: the funnel (visual-level filters) and maximize (focus mode) buttons in the hover bar, which are new capabilities. The rest is mock content (banner, sparklines, bubble map). Dark is D7. Status: partial.
+
+## Round 13 (2026-12-06): D9 hover bar
+
+The hover bar holds sparkles, funnel, maximize and ⋯, as the frame does, and it stays visible while its menu or popover is open.
+- **Funnel** opens **Filters on this visual**. It lists the dashboard filters on the chart's dataset with their values and the selections made in other charts. The editor passes these through `visualFilters`.
+- **Maximize** opens focus mode. The chart fills the canvas area over a scrim; Esc (outside menus), a click on the scrim or the button returns to the report. It only works while reading and never on a phone.
+
+Whole screen: 16.26 / 32.20; the rest is mock content, and dark is D7. Shots: `D9-light-comp.png`, `D9filters-built-light.png`, `D9focus-built-light.png`. Status: fixed.

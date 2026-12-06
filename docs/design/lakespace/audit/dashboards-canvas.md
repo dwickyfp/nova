@@ -74,3 +74,39 @@ None this round. The earlier contract work (`ShapeKind` with 32 kinds, `Layer`, 
   - The 35 viz unit files: 1354 passed. A `-k viz` collection of all unit tests stops on the known Darwin scipy dlopen error.
   - Ruff on the contract files: clean.
   - `mypy app`: 2 errors, in agents/memory.py and capability_center.py, none in viz.
+
+## Round 12 recheck (2026-12-06): D3
+
+Now 15.27 / 23.18. In compact width the insert bar keeps its labels beside a 288 px pane (`insert-menu.tsx`, `@[50rem]`). With the Layers or Format pane open, the header's Ask Astro and Share are icon-only. Left:
+- the D14 Style/Text/Rules pane, where D3 draws Build/Format/Data (the frames disagree; we follow D14)
+- grouped layers (D12e)
+- fit zoom at 51 % against 100 %
+- mock canvas content
+- no presence avatars
+
+Status: partial.
+
+## Round 13 (2026-12-06): D3 sweep
+
+15.29 / 23.24 with Weekly net revenue selected. Presence was already built
+(`dashboard/presence.ts`, `presence-ui.tsx`). The harness now has a second editor (`PRES=1`),
+so the avatar and named pointer show, as the frame. Grouped layers follow D12e by task
+instruction. Decisions asked:
+- the D14 Style/Text/Rules pane against D3's Build/Format/Data pane with Position and size;
+- fit zoom (51 % with both panes open) against the frame's 100 % with the page cropped.
+
+Fixture only: the frame's header shape, map, stickers and floating icons.
+
+Status: partial, decisions asked.
+
+## Round 14 (2026-12-06): owner decisions C and D
+
+- (C) D14's Style/Text/Rules pane supersedes D3's Build/Format/Data pane, the same rule as L10
+  (the newer frame wins).
+- (D) Editing opens the page at 100 % and scrolls. **Fit the page** stays in the zoom control,
+  and viewing still fits (`editor.tsx`: the zoom resets when editing starts or ends). Test:
+  `editor.test.tsx` "opens the editor at 100 % with Fit the page as an option, and fits again in
+  view (D3)". Docs: `dataviz/08-native-dashboards.md`.
+
+D3 is now 15.11 / 19.63 (from 15.29 / 23.24): **fixed**. Left, fixture only: the frame's header
+shape, map, stickers and icons, and its scroll to the selected card.

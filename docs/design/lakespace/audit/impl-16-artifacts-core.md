@@ -171,3 +171,62 @@ The open item above is built; details in `impl-14-15-studio-chat.md` › "Artifa
 
 Open for this group: `StudioArtifactService.create` is not idempotent by key.
 
+
+## Round 12 · Group 16 (2026-12-06)
+
+Shots: `.lakespace-audit/shots/16-studio-artifacts-core/r12/<frame>-<light|dark>-comp.png`
+(frame | built), `-heat.png` and `<frame>-built-<theme>.png`. Harness
+`frontend/.shot-14-chat.mjs` with `G16=1` (eight artifacts, a sheet detail
+with sharing) or `G16=view` (the same sheet shared to view); copies under
+`.lakespace-audit/shots/14-15-studio-chat-news/r12/harness/`. Diff % is
+pixels differing by more than the threshold, light / dark.
+
+| Frame | Status | Light / dark | What was done, what is left |
+| --- | --- | --- | --- |
+| M17 | fixed | 3.75 / 4.08 | **Fixed:** the bar is a pushed-page bar with a back arrow that reopens **More** (`openPhoneMore`). Sheet bar and tile green, doc lake, as the frame. Left: fixture data. |
+| M18 | fixed | 6.53 / 6.59 | **Built:** the phone uses the table view, not the desktop grid (was 18.4 %): "Sheet · v13 · tab" row, bordered card, sticky first column, swipe hint naming the hidden columns. The tab bar hides on an open artifact. Left: presence avatars on the meta row, the role in the subtitle is the fixture's. |
+| M19 | partial | 10.22 / 10.10 | **Built:** touch and hold (450 ms) marks a row, dragging extends it, the grid stops scrolling while marking; dashed outline, 16 px handles, "A4:E7 · 4 stores" chip (noun from the first header), dark toolbar with **Ask Astro** and **Copy** (copies the rows as tab-separated text). Left: no **Comment** (the sheet has no new-comment flow); the area spans every column (the frame marks the visible A–C). |
+| M20 | fixed | 8.27 / 8.56 | **Built:** `PhoneRegionSheet`: area chip with X, four 36 px quick actions, 16 px prompt box with @ and a 40 px round Send, the review promise. Sending goes through the shell's existing ask path. |
+| M21 | partial | 10.80 / 11.48 | **Fixed** (was 20 %): grabber, 18 px title without tile or description, 48 px field and Invite, 58 px rows with hairlines, 36 px pill pickers, two-button 44 px footer, sheet 626 tall; the grid no longer widens past the screen. Left: people show the principal (`sara`) and "Opens with their own role" where the frame shows the name and role (grant records carry no display name or role). |
+| M22 | fixed | 5.17 / 5.66 | **Fixed:** row text was 12/11 px (`text-sm`/`text-xs` map to 12/11 in this theme); now 14/20 and 12/16. "Other 0" chip kept: it is a filter. |
+| AR1 | partial | 1.97 / 2.30 | "Astro is editing" badge missing: the list response has no run state. |
+| AR10 | match | 3.94 / 4.05 | Re-shot after the phone changes: desktop unchanged. |
+| AR10c | partial | 6.74 / 4.59 | Desktop unchanged; same grantee-name gap as M21; fixture has no access request. |
+| AR10d | fixed | 3.99 / 4.10 | Re-shot with `G16=view`. |
+
+Other rows keep their earlier measurements (sections above and
+`impl-16-artifact-editors.md`); PAGES.md now carries them instead of "not built".
+
+Checks (2026-12-06, no coverage, one suite at a time): `vitest run
+src/features/studio src/components/layout` 65 files, 519 tests passed before the
+new tests; then `src/features/studio/artifacts`, `studio-phone-shell.test.tsx`
+and `src/features/docs` 9 files, 34 tests passed (new: `sheet-table-view.test.tsx`
+3, `region.test.tsx` 1, `studio-phone-shell.test.tsx` +1). The first M19 test
+failed once (the lift read a stale range; fixed with a ref). `tsc` clean, eslint 0 errors.
+Docs: `studio/05-artifacts.md` › "On a tablet or phone".
+
+## Round 13 · Group 16 partials (2026-12-06)
+
+Same harness and shot folder as round 12; AR9c's selection eval is in
+`.lakespace-audit/shots/16-studio-artifacts-core/r12/ar9c.txt`, M19's in `hold.txt`.
+
+| Frame | Status | Light / dark | What was done, what is left |
+| --- | --- | --- | --- |
+| M19 | fixed | 9.15 / 9.03 | The marked range covers the visible columns only (A4:C7 at 390), the outline and handles end at the card edge, the cells take the lake tint. **Comment** added to the toolbar: it opens "Comment on A4:C7" and saves a note on the range as a change. Left: fixture rows. |
+| AR9c | fixed | 7.19 / 9.06 | Was a bug: the sheet registered no `contextMenu`, so the menu held only "Ask Astro about this…". Now `editors/sheet/context-menu.ts` gives the frame's items (Cut, Copy, Paste · Insert N rows above, Insert N columns left, Clear contents, Delete rows a–b · Add comment, Format cells…, Chart this range) with its icons and shortcuts. The open editor binds the actions: clipboard as tab-separated text, `shiftTab` moves cells, formulas (`#REF!` for deleted cells), bands, rules and comments; inserting or deleting inside a governed block is refused (item disabled); view access leaves Copy and Chart. Add comment opens a composer at the range. Left: the chat column and fixture data; the first-item ring shows only because the harness's synthetic events count as keyboard input. |
+| AR9d | partial | not measured | The page harness serves only the sheet artifact; the slides fixture and the open mention menu are not drawn (see `impl-16-artifact-editors.md`). |
+| M21, AR10c | partial, blocked | as round 12 | Grant records store principals only and there is no people directory (`backend/app/modules/viz/studio_documents.py`), so names and roles cannot be shown. |
+| AR1 | partial, blocked | as round 12 | "Astro is editing" needs a run state on the artifact list; the server has none. |
+| AR3, AR4, AR5 | partial, blocked | as before | The chart contract lacks the design's options (axis off, per-measure legend label, lake highlight): Dataviz engine owner. |
+
+Checks: `vitest run src/features/studio/artifacts` 7 files, 25 tests passed
+(new `context-menu.test.ts` 6: shifts, `#REF!`, governed refusal, clipboard
+text, the AR9c item list and the reader's items; `sheet-table-view.test.tsx`
++1 for the M19 comment). One new test failed first on a wrong expectation of
+mine (C6/D6), fixed in the test. `tsc` clean, eslint 0 errors.
+Docs: `studio/05-artifacts.md` (right-click cell commands, phone **Comment**).
+
+## Round 14 · Owner decisions (2026-12-06)
+
+- **M21, AR10c: accepted deviation.** Showing grantee names would need a directory of other users' names for ordinary users. None exists: the share dialog's Add people field is free text, the user list and role members need an administrator, and workspace member names cover only one workspace's members. So grants show the principal and the role column shows the grant's access level. Grantee names are a W5 follow-up through the Nova user store. Nothing was built.
+- **AR1: accepted deviation.** An artifact's run record is written only when a run finishes (`run_id`, revision, summary, finished time). The list has no live "Astro is editing" state to return, so the card shows none.

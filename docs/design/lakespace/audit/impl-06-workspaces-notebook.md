@@ -192,3 +192,29 @@ What remains in the heatmaps is frame data that is inconsistent, so it counts as
 - The chart output is the kernel's PNG, while the frame draws it per theme.
 
 The rest is text anti-aliasing.
+
+## Fifth pass, r5 (6 December 2026, group 06 handed over)
+
+Group 06 now covers 03a–03d and the SQL Run all frames 02y and 02z. Frame 03 stays with group 05.
+
+Harnesses:
+
+- `frontend/.shot-06nb.mjs` and `frontend/.shot-05ws.mjs` with `.shot-05ws-scenarios.mjs` were restored from the r8 harness copy.
+- Notebook command: `node .shot-06nb.mjs <outdir> 1440 1080 light:cell …`, compared with `r4/cmp.py` (channel delta > 40).
+- Run all command: `node .shot-05ws.mjs 02y both`, compared with `05-workspaces-sql/diff.py` (delta > 24).
+
+Shots are in `.lakespace-audit/shots/06-workspaces-notebook/r5/` and `.lakespace-audit/shots/05-workspaces-sql/02{y,z}-*`.
+
+| Frame | Light | Dark | Status | Notes |
+| --- | --- | --- | --- | --- |
+| 03 (group 05, for reference) | 1.76 % | 3.43 % | — | |
+| 03a | 2.07 % | 3.73 % | match | See the 03a note below. |
+| 03b | 1.80 % | 2.95 % | match | |
+| 03c | 1.87 % | 3.53 % | match | Popover as drawn: Memory and CPU bars, Restart, Interrupt, Shut down, packages and the install field. The frame lists scikit-learn third. The built list keeps base packages first and then the ones you added; the frame's order follows no rule the data could reproduce. |
+| 03d | 1.68 % | 3.37 % | match | |
+| 02y | 3.05 % | 3.08 % | match | Results 3 of 5 strip, summary bar, "If a query fails" Stop or Continue, and gutter marks. |
+| 02z | 3.36 % | 3.38 % | match | Error card with Fix with Astro, Copy error and Run from here, the Query ID / Run as / Database row, and Export. |
+
+- The 03a light measurement first read 3.35 %, because the Cell actions click in the harness missed once and no menu was open. A debug rerun confirmed that the menu opens, with 10 items. The re-shot measures 2.07 %.
+- Dark runs about 1.5 points above light in every frame. That is text anti-aliasing on the dark surfaces, the same pattern as r4.
+- No product code changed in this pass, so the r4 checks still apply. Every frame in group 06 is now a match.

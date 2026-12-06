@@ -617,3 +617,65 @@ Checks:
 - ESLint on the changed folders: 0 errors.
 - tsc: only the errors already known in database-explorer and `home-pinnables`.
 - /docs: `/docs/sql/sql-workspace` was viewed with the new text.
+
+## Ninth pass (2026-12-06)
+
+This pass re-measured all 24 Group 05 frames after the product changes listed below. Every frame was re-shot in light and dark with `frontend/.shot-05ws.mjs <frame> both` and compared at 24/255 with `diff.py`. 02y and 02z are listed in Group 06 and were measured there.
+
+Shots are in `.lakespace-audit/shots/05-workspaces-sql/`:
+
+- `<frame>-{light,dark}.png` is the built shot.
+- `<frame>-{light,dark}-comp.png` puts the design and the build side by side.
+- `<frame>-{light,dark}-diff.png` is the heat map.
+
+Frame 03 comes from the notebook harness. Its shots are `.lakespace-audit/shots/06-workspaces-notebook/r5/03-{light,dark}-r5-{comp,diff}.png`.
+
+| Frame | Diff light / dark | Status | Residual |
+| --- | --- | --- | --- |
+| 02 | 3.42 / 3.51 % | match | Harness state: cursor line, "Ran just now" against "2 min ago", sidebar user. |
+| 02b | 5.22 / 5.31 % | match | The dry-run line is absent because there is no dry-run data (owner rule, pass 8). |
+| 02c | 3.53 / 3.64 % | match | Harness workspace list. |
+| 02d | 3.11 / 3.23 % | match | |
+| 02e | 2.31 / 2.44 % | match | |
+| 02f | 2.80 / 2.96 % | match | |
+| 02g | 5.42 / 5.64 % | match | New: Saved by, History filter, neutral version bar, the frame's diff gutter. Left: harness role pill (SALES_READ against ANALYST), "Tables 3" against 12, and the "Created version 1" row (pass 8 decision). |
+| 02h | 6.33 / 3.94 % | match | New: Add series. Light is above dark because of D8 (amber nudged for contrast). |
+| 03 | 1.76 / 3.43 % | match | Notebook r5. |
+| 02i | 3.51 / 3.50 % | match | |
+| 02j | 3.96 / 4.31 % | match | |
+| 02k | 4.24 / 4.37 % | match | |
+| 02l | 3.93 / 4.08 % | match | |
+| 02m | 3.65 / 3.74 % | match | |
+| 02n | 2.48 / 2.64 % | match | |
+| 02o | 2.06 / 2.23 % | match | |
+| 02p | 3.25 / 3.41 % | match | |
+| 02q | 3.39 / 3.54 % | match (deliberate deviation) | The Format item (pass 8). |
+| 02r | 3.13 / 3.20 % | match | |
+| T3 | 3.12 / 3.28 % | match | |
+| 02s | 5.32 / 5.21 % | match | Split editors. The lake focus line shows only while the editor is split. |
+| 02t | 6.41 / 6.15 % | match | The splitter tooltip now follows the pointer along the splitter. |
+| 02u | 5.55 / 5.29 % | match | Drop zone and group role as in pass 8. |
+| 02v | 3.76 / 3.75 % | match | |
+
+Changes in this pass:
+
+- **Breadcrumb (all frames).** The breadcrumb reads Workspaces › workspace › file, which is what the majority of frames show. The workspace is the one the file was opened from in the explorer: the `openedFrom` map in `index.tsx` records the space for each file opened through Open, Open to the side or Show history. Before this, a file that appears in both the personal and a shared tree always showed "My workspace". The phone subtitle (P7) still names the folder.
+- **02g "Saved by".** In a shared workspace, the toolbar names the last saver when it is someone else, for example "Saved by Sara M. · 14:32". This comes from the new `useLastSave` hook in `history-panel.tsx`, which reads the version list. Because a version row records the save that replaced it, the saver is the editor of the next-lower version (`editorOf`).
+- **02g History filter.** A filter button (Filter history) shows or hides three kinds of row: Edits, Files created, renamed or moved, and Sharing and access. When rows are hidden, the button's label counts them. When nothing is left, the panel shows "Nothing to show with this filter."
+- **02g version bar and diff.** The version bar uses `bg-subtle`, and the diff gutter is `3px 36px 34px 14px`, both measured from the frame.
+- **02h Add series.** Add series adds the next unused number column. When there is none, it adds the same column with another aggregate (sum, average, min, max, median). With Group by, each group gets one series per measure, labelled "group · Sum of REVENUE". It is disabled on a pie chart and when nothing is left to add. Test: `chart-series.test.tsx`.
+- **02t splitter tooltip.** The tooltip is aligned to the pointer position on the splitter.
+- **Harness.** `.shot-05ws.mjs` takes `clockIso`, and 02g runs at 2026-12-05 15:10 +07:00 so that "Today" and "14:32" read as in the frame.
+
+The P5 to P7 phone changes made by the LakeStudio worker are kept unchanged: `phone-sql-file.tsx`, `phoneEditingId`, `phoneLineAction`, the Run all summary wrap and `displayValue`. Their harness, `.shot-05phone.mjs`, was not used or touched.
+
+Docs: `/docs/sql/sql-workspace` now describes Saved by, the breadcrumb naming the workspace, Filter history and Add series.
+
+Checks:
+
+- Vitest `src/features/workspaces`: 34 files and 192 tests pass.
+- Vitest `src/features/docs`: 15 tests pass.
+- tsc: clean.
+- ESLint on the changed workspaces files: 0 errors. The 10 warnings are react-refresh and `any` warnings that were already there.
+- No local coverage was run, as the dispatch requires.
+- /docs was rendered through the harness's signed-in session: the new sentences show on `/docs/sql/sql-workspace` (Filter history, Saved by Sara M. · 14:32).

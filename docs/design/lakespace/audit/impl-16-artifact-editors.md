@@ -32,7 +32,7 @@ shell frames per the core report 6 (AR8, AR8b, AR10, AR10b, AR10c, AR10d).
 | AR8b Version history | fixed (core) | Measured by the core agent. | core `r2/AR8b-compare-*.png` |
 | AR9 Region edit · marking | match | Marquee B7:G13 dashed lake, size readout "B7:G13 · 6 × 7 cells", "Release to ask Astro" hint, status bar summary. The status bar sum differs (mock data). | `AR9-compare-*.png` |
 | AR9b Region edit · ask | match | Marked area 2 px lake, popover at area left + 24, 10 below; chip "B7:G13 · 7 stores", prompt, quick actions, Mention row, Send all within 1 px. | `AR9b-compare-*.png` |
-| AR9c Region edit · right-click | partial | `RegionContextMenu` and the sheet's `contextMenu` items exist; not re-shot this round (the harness renders the editor alone). | — |
+| AR9c Region edit · right-click | fixed (round 13) | The sheet had no `contextMenu`; built and measured 7.19 / 9.06 in `impl-16-artifacts-core.md` › Round 13. | `r12/AR9c-*-comp.png` |
 | AR9d Region edit · Slides, mention | partial | Slide, rail and region selection match; the popover with the open mention menu is in `region.tsx` (MentionMenu) but was not drawn in this harness, so it is not measured. | `AR9d-compare-*.png` |
 | AR9e Region edit · Whiteboard | fixed (built) | Area palette (Mark an area active, 11 tools) 358 wide at (226, 14); confined outline (404, 104, 420, 306) with tag "Editing this area · 4 shapes", outside faded 55 %, Astro drawing the Yes path, the moved shape outlined dashed 3/3. | `AR9e-compare-*.png` |
 | AR10 Sheet, full width | match (core) | Measured by the core agent. | core `r2/AR10-compare-*.png` |
@@ -94,3 +94,8 @@ None for the editors. The core report's list stands (grant index for AR10c).
 - `pnpm exec vitest run --maxWorkers=2 src/features/studio/artifacts src/features/docs`: 6 files, 28 tests passed.
 - Visual judge (LLM) on light, dark and phone composites: AR6/AR7/AR9e read as the frames; remaining gaps are the engine chart look listed above.
 - Harness copies (`frontend/.shot-artifact-editors.mjs`, `frontend/shot-artifact-editors.html`, `frontend/src/__shot__/`) deleted.
+
+## Round 14 · Owner decisions (2026-12-06)
+
+- **AR3, AR4, AR5: accepted deviation.** Artifact charts use only the options the native-dataviz engine supports: title, legend, labels, axis titles, palette (neutral, categorical, single tone) and conditional formats. The engine has no axis-off style, per-measure legend label or highlight colour, so the bars and axes differ from the frames.
+- **AR9d: fixed · 6.42 / 7.28.** A slides fixture ("Q4 board pack", 7 slides; slide 3 uses the two-column layout with a bound chart) was added to the shot harness. The shot marks an area on slide 3 and types `@`. The region's mention menu now uses the composer's mention list: a "Mention" search field, then Astro, semantic views and their metrics, and files from My files, with the "Tables are not listed" footer. Typing `@` keeps the character in the prompt and opens the menu with an empty search. The region names a single item's type ("Slide 3 · area · chart"). Remaining differences: the frame draws the artifact in a panel beside the chat (the shot uses the page route, as AR9c does), the frame lists Agents, which one-agent Studio cannot mention, and the chart colours come from the engine (decision above). `shots/16-studio-artifacts-core/r12/AR9d-{light,dark}-comp.png`

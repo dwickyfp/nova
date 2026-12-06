@@ -105,3 +105,29 @@ Run from `frontend/`:
   - `charts/qa-chart-browser.test.tsx` (NDV-CHART-013) failed with "Matcher did not succeed in time". Rerun alone with `--maxWorkers=1`, it passed 11/11. That is load.
   - `native-dataviz/dataset-create.test.tsx` failed. Every failure is a 15 s wait for the Monaco SQL editor and its "SQL database" control. It failed alone too, with `--maxWorkers=2` (5 failed) and `--maxWorkers=1` (6 failed), and a different set of tests failed each run. The machine load average was 35–39, and another agent has open edits in `native-dataviz/dashboard/`. None of the changed components renders that control. This is load-shaped, but it has not been shown to pass, so it stays open.
 - `/docs`: no page names any changed label ("Showing x–y of n", the filter chip, the toast close), so no docs change.
+
+## Round 13 check (2026-12-06)
+
+- Patterns › list rows: the stats column was 30 high against the frame's 72×36
+  stat cell (`kit.mjs` `listRow`). The shared kit's `InlineStat`
+  (`features/monitoring/components/lake-kit.tsx`) is now `h-9 w-[72px]`, so this
+  part is fixed. That is checked in source; the throwaway harness was deleted, so it
+  was not re-shot.
+- Metric card and the metric row in Patterns stay partial and blocked on the
+  same design decision (frame 108 high, children add up to 113). Nothing else in
+  Group 00 is open.
+- Group 01: every screen frame is match per `impl-01-shell.md` (14 match, 9
+  board captions or reference sheets). The "8 blocked" in the PAGES.md summary
+  was stale and is corrected.
+
+## Round 14 · Metric card decision (2026-12-06)
+
+Coordinator decision: follow the page frames that already match (Home 01 and
+01d, built with `ui/figure-card.tsx`). `ui/metric-card.tsx` now uses the same
+geometry: padding 12 14 5 14, gap 8, a 16 px icon in the 22 px tile, a 28 px
+value row, a separate 1 px divider and a 14 px caption. Measured in the browser
+(temporary render module on the dev server, removed afterwards): 280×108 with
+and without a trend chip. The component sheet (SPEC "Metric card": bottom
+padding 10, 13 px icon) adds up to 113 inside its 108 frame; that is recorded
+as a **design inconsistency** in the component sheet, not a build gap. Patterns'
+metric row uses the same component, so it follows.

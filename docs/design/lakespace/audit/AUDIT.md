@@ -108,3 +108,44 @@ The owner asked on 2026-12-01 for every LakeStudio dashboard frame (D1–D18) to
 be built exactly, including the capabilities not yet built. That work has its
 own reports, `dashboards-*.md` in this folder. They supersede the D rows of
 [studio-artifacts-dash](studio-artifacts-dash.md).
+
+## High diff numbers on match and fixed frames (2026-12-06)
+
+**What the number measures.** `diff.py` counts the share of pixels that differ
+by more than 24/255 across the whole screenshot (1440 × 900 for desktop
+frames). It does not look at the element the frame is about. Behind a dialog or
+drawer, the editor and the mock dashboard fill most of the screen, so they
+drive the number. To separate the two, `region.py` (round 12 scratch tool)
+measures inside and outside a box. A frame stays **partial** while any real
+layout, size or content difference remains, whatever its number.
+
+**D10 and D10b were not fixed** at 29.97 / 40.47 and 71.87 / 42.36. Both are
+now partial, with the exact remaining differences in PAGES.md.
+
+- D10b had a real scrim the frame does not draw, which caused most of the
+  71.87. The drawer now has no scrim, radius 14, the **Published** pill and a
+  note on the draft row.
+- D10's change card border was wrong and is fixed.
+
+Frames marked match or fixed with more than 10 % in light or dark:
+
+| Frame | Number (light / dark) | Cause | Action |
+| --- | --- | --- | --- |
+| D10 Publish changes | 29.97 / 40.47 → 26.17 / 17.58; dialog box 14.04 / 20.36 | The scrim and dialog geometry match. Inside the dialog: 3 mock changes against the frame's 4, "Shared with 2 roles" (D11 roles only), and the Notify caption and disabled **Preview as role** (decision 7). Behind it: the frame's D3 editor with the D3 Format pane, against our D14 pane and mock canvas. | Card border fixed. Now **partial**; on 2026-12-06 every remaining difference is a recorded decision, so **n/a** (accepted deviations). |
+| D10b Version history | 71.87 / 42.36 → 12.12 / 16.54; drawer box 4.68 / 4.85; editor behind it 15.11 / 21.23 | A real scrim (fixed), plus the editor behind the drawer. Remaining in the drawer: the frame titles rows as change events ("Proposed by Astro · accepted"). A revision stores no per-change summary, so this needs new revision data (tied to the D8 deviation). | Fixed the scrim, radius, Published pill and draft note. Now **partial**; on 2026-12-06 every remaining difference is a recorded decision, so **n/a** (accepted deviations). |
+| M10 Phone · list with Favorites | 10.04 / 13.36 → 7.21 / 10.69 | Real: an extra 40 px Astro row pushed the list down 41 px. Dark: the thumbnails stay light (D7). The rest is mock names and colours. | The row is hidden on phones; Astro is the Chat tab there. **Fixed.** |
+| M11 Phone · phone layout | 21.99 / 76.96 → 20.73 / 75.14 | Real: the desktop 22 px filter bar instead of the 36 px "Filters (N)" chip row. Dark is D7 (the dashboard stays light). Left: mock content (no banner, draft subtitle, values). | Built `PhoneFilterChips`. **Fixed**; dark is D7. |
+| M15 Tablet · two-column reflow | 12.95 / 49.77 → 12.97 / 49.77 | Not a layout difference: the frame's 24 px iPad status bar, the report banner and mock content. The page tabs appear because the mock has 3 pages; **…** holds Ask Astro and the other actions. The funnel shows once the dashboard has filters (FILT=1). Dark is D7. | Recorded. Stays **fixed**. |
+| P1b (Group 02) | 9.70 / 10.06 | Real: the tabs sit 7 px higher, the row pitch is 65 against 64, and the strip is missing its fifth tab. Mock items are 5 against 4. | **Fixed** 2026-12-06: tabs at the frame's height, 64 px pitch, Agents as the fifth tab, lake underline; 8.62 / 8.74 % (tab strip crop 6.84 / 6.83 %). See impl-02-03. |
+| 06a (Group 04) | 22.07 / 2.70 | The light diff is mostly the frame's second scrim over the inspector (a generator `dim` artifact). Real: the stopped upload row has no red progress bar, and row heights differ. | **Fixed** 2026-12-06: red bar kept at the stopped share, 14 px row gap, list at the frame's height; 21.10 / 2.52 % (dialog crop 3.63 / 3.64 %). See impl-02-03. |
+
+### Round 13 (2026-12-06): overlay crops
+
+Overlay frames are now measured twice: on the whole screen and on the overlay
+itself (`crop.py` writes the frame and build crops side by side).
+
+| Frame | Whole screen (light / dark) | Overlay | Left |
+| --- | --- | --- | --- |
+| D10 | 24.39 / 14.58 | dialog 5.69 / 5.82 | Decisions only: roles-only sharing (D11), Notify and Preview as role (decision 7) |
+| D10b | 11.98 / 19.23 | drawer 5.17 / 6.78 | Decisions only: Astro rows are not "Proposed · accepted" (D6–D8), roles-only sharing (D11) |
+| M11 | 20.70 / 75.12 | chip row 9.66 / 14.23 | A 3 px vertical offset; the rest is mock content, and dark is D7 |

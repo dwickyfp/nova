@@ -89,3 +89,33 @@ chats.
   area had changed `ChartBody` (re-read and re-applied). The app crashed several
   times during other areas' edits (retried). The harness dashboard showed as
   unavailable until the mock was fixed to match the contract.
+
+## Round 14 · Owner decisions (2026-12-06)
+
+| Frame | Decision | Result |
+| --- | --- | --- |
+| D6, D7 | The no-approval decision stands. Astro applies dashboard changes without an approval card. | Accepted deviation |
+| D8 | No proposed-change state. | Accepted deviation. Follow-up: a reviewable Astro change (a draft Astro proposes that the person accepts or rejects) |
+| D10 | "Notify people with access" and "Preview as role" are drawn disabled with a reason. LakeStudio has no email channel, and previewing as a role waits for W5 policy impersonation. | Fixed · 29.97 / 40.47. The difference is the dashboard behind the dialog (D7). `shots/17-studio-dashboards/r12/D10-{light,dark}-comp.png` |
+| D10b | Migration `viz_revision_author_kind` (local number 0104, renumbered at rebase) adds `viz_revisions.author_kind` (`person` or `astro`, default `person`). Only the server marks a revision `astro`, when Astro's dashboard tool applies it; the HTTP apply route refuses any other origin (422). History returns `author_kind`, and the drawer has a "By Astro" filter whose rows read "Drafted by Astro, saved by …". | Fixed · 71.87 / 42.36. The drawer matches; the editor behind it differs. `shots/17-studio-dashboards/r12/D10b-{light,dark}-comp.png` |
+| D11 | The roles-only sharing decision stands. | Accepted deviation |
+
+Checks: `tests/integration/test_metadata_viz.py` on disposable PG17 (90 passed, including the new author-kind test with the app-login UPDATE refusal), `test_metadata_migrator.py` on PG17 (17 passed), unit author-kind and assistant-tool tests (100 passed), `publish-history.test.tsx` (2 passed), docs tests (15 passed).
+
+## Round 12 recheck (2026-12-06): D10 and D10b
+
+The earlier "fixed" numbers measured the whole 1440 × 900 screen, so the editor
+behind each overlay dominated them. Both frames are now **partial**; see the
+diff explanation in [AUDIT](AUDIT.md).
+
+| Frame | Before | Now (whole / overlay box) | Changed | Left |
+| --- | --- | --- | --- | --- |
+| D10 | 29.97 / 40.47 | 26.17 / 17.58; dialog 14.04 / 20.36 | Change card border and radius 12 (`publish-dialog.tsx`) | 3 mock changes against 4; "Shared with 2 roles" (D11); Notify caption and disabled Preview as role (decision 7); the D3 editor behind it |
+| D10b | 71.87 / 42.36 | 12.12 / 16.54; drawer 4.68 / 4.85 | No scrim (`overlayClassName`), radius 14, Published pill (PUB mock), draft row lists its first unpublished changes, the restore reason is screen-reader text | Rows titled as change events ("Proposed by Astro · accepted") need a per-revision change summary the store does not keep (tied to D8) |
+
+Shots: `.lakespace-audit/shots/17-studio-dashboards/r12/D10-*-comp.png`, `.lakespace-audit/shots/17-studio-dashboards/r12/D10b-*-comp.png`.
+
+## Round 13 (2026-12-06): D10 and D10b measured on the overlay
+
+- **D10** dialog: 5.69 / 5.82 (whole screen 24.39 / 14.58). The geometry matches, with four changes listed under "Changes since version 14". What differs is decided: "Shared with 2 roles" (D11) and Notify / Preview as role (decision 7).
+- **D10b** drawer: 5.17 / 6.78 (whole screen 11.98 / 19.23). `version-history.tsx` now titles every saved version by what it changed against the version before it. It reads both definitions once, since saved versions never change, and uses the same change list as Publish, with the canvas names of the items. Each row describes its other changes as "And N more". What differs is decided: Astro rows read "Drafted by Astro, saved by" (D6–D8 removed proposals), and sharing is roles only (D11).
