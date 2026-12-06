@@ -397,9 +397,10 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   catalog for each question, so a replaced object's grants never pass to the
   new one. Grants too old to answer fail the statement
   (`LAKESPACE_STORAGE_UNAVAILABLE`). Grants by name on the account, a
-  database, and `ALL` or `FUTURE` tables in a schema apply; other `ALL` and
-  `FUTURE` kinds, a whole-database `ALL`/`FUTURE` grant and grants on
-  connections are left out (logged), so they grant nothing yet.
+  database, and `ALL` or `FUTURE` tables or views in a schema or in a whole
+  database apply (a database grant reaches every schema of it, with `USAGE`
+  on each schema still needed); other `ALL` and `FUTURE` kinds and grants
+  on connections are left out (logged), so they grant nothing yet.
 - **Role activation.** The same read takes `policy_store_user_roles()`
   (metadata 0077, schema version 77 or later): every user's direct role
   grants and whether the user is locked. A locked user is left out of the
@@ -413,9 +414,9 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   configured, and a stale snapshot knows no store user.
 - **Reads.** When the provider refuses a role a table it scans, and the role
   does not own it, the planner asks the same snapshot for `SELECT` on it:
-  granted on the table's object ID or on all tables of its schema, with
-  `USAGE` on the database and schema. A view is also read through `SELECT`
-  on all views (or future views) of its schema; that grant reads no table
+  granted on the table's object ID or on all tables of its schema or
+  database, with `USAGE` on the database and schema. A view is also read
+  through `SELECT` on all views (or future views) of its schema or database; that grant reads no table
   and allows no row changes. A granted table is read through
   `PolicyProvider::granted_table_policy`, which applies the table's row
   access and masking policies (below). Grants too old to answer fail the
@@ -505,7 +506,7 @@ app's maintenance process.
   - The engine reads roles, the hierarchy and privileges from this store for
     DDL and users' roles for role activation (above), in addition to the
     governance script, `SELECT` for reads, and row access and masking
-    policies (above). Still open: the `ALL`/`FUTURE` kinds left out above,
+    policies (above). Still open: the `ALL`/`FUTURE` kinds other than tables and views,
     and retiring the governance script's roles, privileges and policies.
   - Granting the task worker's role `IMPERSONATE` on each task owner: no
     caller writes these grants yet; an administrator calls

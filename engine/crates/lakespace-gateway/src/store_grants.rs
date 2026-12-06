@@ -214,10 +214,12 @@ impl StorePolicy {
                 ("database", _) => g.database.map(Object::Database),
                 ("all" | "future", Some("table")) => match (g.database, g.schema) {
                     (Some(d), Some(s)) => Some(Object::TablesIn(d, s)),
+                    (Some(d), None) => Some(Object::TablesInDatabase(d)),
                     _ => None,
                 },
                 ("all" | "future", Some("view")) => match (g.database, g.schema) {
                     (Some(d), Some(s)) => Some(Object::ViewsIn(d, s)),
+                    (Some(d), None) => Some(Object::ViewsInDatabase(d)),
                     _ => None,
                 },
                 _ => None,
@@ -746,7 +748,7 @@ mod tests {
                     "INSERT",
                     "analyst",
                 ),
-                // Not expressed by the policy engine: grants nothing.
+                // Without USAGE it reads nothing.
                 by_name(
                     "future",
                     Some("view"),
@@ -1096,6 +1098,78 @@ mod tests {
         views.replace(without);
         assert!(
             !views
+                .may("auditor", Privilege::Select, &table())
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn select_on_all_tables_or_views_of_a_database_reads_every_schema() {
+        let read = |scope: &str, kind: &str| StoredPrivileges {
+            revision: 1,
+            roles: vec![("auditor".into(), vec![])],
+            grants: vec![
+                by_name("database", None, (Some("lake"), None), "USAGE", "auditor"),
+                on_object(SCHEMA_ID, "schema", "USAGE", "auditor"),
+                by_name(scope, Some(kind), (Some("lake"), None), "SELECT", "auditor"),
+            ],
+            users: vec![],
+            ..Default::default()
+        };
+        let other = Securable::Table(TableReference::full("other", "sales", "orders"));
+        for scope in ["all", "future"] {
+            // All tables of the database, as all tables of a schema.
+            let tables = StoreGrants::new(Arc::new(Catalog), Duration::from_secs(30));
+            tables.replace(read(scope, "table"));
+            assert!(
+                tables
+                    .may("auditor", Privilege::Select, &table())
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                !tables
+                    .may("auditor", Privilege::Insert, &table())
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                !tables
+                    .may("auditor", Privilege::Select, &other)
+                    .await
+                    .unwrap()
+            );
+            let views = StoreGrants::new(Arc::new(Views), Duration::from_secs(30));
+            // All views of the database: its views are read, not its tables.
+            views.replace(read(scope, "view"));
+            assert!(
+                views
+                    .may("auditor", Privilege::Select, &table())
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                !views
+                    .may("auditor", Privilege::Insert, &table())
+                    .await
+                    .unwrap()
+            );
+            tables.replace(read(scope, "view"));
+            assert!(
+                !tables
+                    .may("auditor", Privilege::Select, &table())
+                    .await
+                    .unwrap()
+            );
+        }
+        // USAGE on the schema is still needed.
+        let mut without = read("all", "table");
+        without.grants.remove(1);
+        let tables = StoreGrants::new(Arc::new(Catalog), Duration::from_secs(30));
+        tables.replace(without);
+        assert!(
+            !tables
                 .may("auditor", Privilege::Select, &table())
                 .await
                 .unwrap()
