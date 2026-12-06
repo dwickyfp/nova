@@ -1,21 +1,14 @@
 # ML engine metadata port
 
-Revision 0018 prepares `CONFIG_ML_JOBS`, `ML_MODELS`, `ML_MODEL_VERSIONS`,
-`ML_MODEL_ALIASES`, `ML_EPHEMERAL_RUNS` and `ML_RUNS` in `nova_meta`, with
-`MLMetadataRepository` as the prepared replacement for the `NOVA_SYSTEM` paths
-of `MLJobRepository`, `ModelRegistryRepository`, `EphemeralRepository` and the
-registry SQL in `MLEngineService`. Running API, SQL, assistant and worker code
-still uses `NOVA_SYSTEM`; nothing imports the repository.
+Revision 0018 installed the canonical ML job, model, version, alias and run
+tables in `nova_meta`. The model registry and job services use
+`MLMetadataRepository`. Artifact payloads stay with the artifact store.
 
-Only metadata moves. Model artifacts, prediction results and upload leases stay
-in the artifact store; rows name them by URI and SHA-256. The three source
-`_PK` tables (`ML_MODELS_PK`, `ML_MODEL_VERSIONS_PK`, `ML_MODEL_ALIASES_PK`)
-are intermediate copies made by `migrate_ml_metadata`. They have no PG table: if
-one exists at final export, its rows are reconciled into the canonical table
-with the `_LEGACY` copies before import (Wave K), never dropped or overwritten.
-
-Revision 0017 is prepared in parallel (Streams). Migrations must be contiguous,
-so this branch merges only after 0017 is in place.
+The frozen export recorded `ML_MODELS_PK`, `ML_MODEL_VERSIONS_PK` and
+`ML_MODEL_ALIASES_PK` as absent. These were temporary names in the old
+StarRocks registry conversion. Its SQL remains in the historical migrations.
+If a different deployment has any helper at freeze, stop and reconcile its
+keys with the canonical registry before import. [Cutover receipt](../../reports/production-refactor/importer-agent-cutover/README.md#active-cutover)
 
 ## Access
 
