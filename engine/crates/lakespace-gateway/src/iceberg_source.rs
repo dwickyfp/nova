@@ -2966,6 +2966,19 @@ impl TableDdl for IcebergDdl {
         }
     }
 
+    async fn task_runs(
+        &self,
+        database: &str,
+        tasks: &[String],
+        kind: lakespace_sql::plan::tasks::TaskKind,
+        limit: usize,
+    ) -> LakeSpaceResult<Vec<lakespace_sql::plan::tasks::TaskRun>> {
+        match self.sources.get(database).and_then(|s| s.writer.as_ref()) {
+            Some(w) => w.objects.task_runs(database, tasks, kind, limit).await,
+            None => Ok(vec![]),
+        }
+    }
+
     async fn alter_task(
         &self,
         task: &TableReference,
