@@ -4,7 +4,7 @@ Rebrand Nova → LakeSpace, Nova Studio → LakeStudio, dan Neva → Astro, plus
 penerapan desain LakeSpace (FigCraft, 398 frame) di seluruh frontend. Branch
 kerjanya `feat/lakespace-redesign`.
 
-Status terakhir: 2026-12-02.
+Status terakhir: 2026-12-06.
 
 - **Rencana teknis lengkap:** [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)
 - **Hasil audit per frame:** [audit/AUDIT.md](audit/AUDIT.md)
@@ -76,30 +76,46 @@ Setiap halaman sudah di-restyle pada commit `d1eab368`. Hasil audit presisi
 2026-12-01 ada di [audit/PAGES.md](audit/PAGES.md). Fase ini sekarang membangun
 setiap frame sampai presisi, termasuk fitur yang belum ada.
 
+Angka per 2026-12-06, dari ringkasan [audit/PAGES.md](audit/PAGES.md).
+
 | Grup | Frame | Status |
 | --- | --- | --- |
-| 02 Home | 9 | *sedang dikerjakan* |
-| 03 Database Explorer | 28 | *sedang dikerjakan* |
-| 04 Connections, Stages, Functions, Files | 14 | menunggu gelombang C |
-| 05 Workspaces · SQL, explorer, sharing | 24 | *sedang dikerjakan* |
-| 06 Workspaces · Notebook | 6 | *sedang dikerjakan* |
-| 07 Astro panel | 20 | menunggu gelombang D |
-| 08 Intelligence · Agents, tools, skills, debugging | 26 | menunggu gelombang B |
-| 09 Intelligence · Semantics dan ontology | 17 | menunggu gelombang B |
-| 10 Intelligence · AI Search, ML, Feature Store | 10 | menunggu gelombang B |
-| 11 Access | 23 | menunggu gelombang C |
-| 12 Operations · Tasks dan Monitor | 28 | menunggu gelombang C |
-| 13 Admin | 13 | menunggu gelombang C |
+| 02 Home | 9 | selesai: 8 match, 1 deviasi yang diterima (T1 Freshness) |
+| 03 Database Explorer | 28 | selesai: 24 match, 3 fixed, 1 deviasi yang diterima (04k) |
+| 04 Connections, Stages, Functions, Files | 14 | selesai: 6 match, 2 fixed, 6 deviasi yang diterima (data yang tidak dimiliki produk) |
+| 05 Workspaces · SQL, explorer, sharing | 24 | selesai: 24 match |
+| 06 Workspaces · Notebook | 6 | selesai: 6 match |
+| 07 Astro panel | 20 | selesai: 19 match, 1 n/a |
+| 08 Intelligence · Agents, tools, skills, debugging | 26 | selesai: 26 match |
+| 09 Intelligence · Semantics dan ontology | 17 | selesai: 17 match |
+| 10 Intelligence · AI Search, ML, Feature Store | 10 | selesai: 10 match |
+| 11 Access | 23 | selesai: 23 match |
+| 12 Operations · Tasks dan Monitor | 28 | selesai: 23 match, 5 deviasi yang diterima (51a, 51b, 52a menunggu W5) |
+| 13 Admin | 13 | selesai: 13 match |
 
 - [x] Restyle awal semua route, light dan dark
 - [x] Audit presisi semua frame: 398 frame, 12 laporan area
 - [x] Pengelompokan frame per halaman (`audit/PAGES.md`)
-- [ ] Gelombang A: Home, Database Explorer, Workspaces SQL, Notebook — *sedang dikerjakan*
-- [ ] Gelombang B: Intelligence (grup 08–10)
-- [ ] Gelombang C: Access, Operations, Admin, Connections
-- [ ] Gelombang D: Shell dan Astro panel
+- [x] Gelombang A: Home, Database Explorer, Workspaces SQL, Notebook
+- [x] Gelombang B: Intelligence (grup 08–10)
+- [x] Gelombang C: Access, Operations, Admin, Connections
+- [x] Gelombang D: Shell dan Astro panel
+- [x] Audit high-diff (`audit/AUDIT.md`): P1b dan 06a diperbaiki
 
 ## Fase 5 — LakeStudio (tahap 5i)
+
+Angka per 2026-12-06 dari [audit/PAGES.md](audit/PAGES.md):
+
+| Grup | Frame | match | fixed | partial | n/a / deviasi |
+| --- | --- | --- | --- | --- | --- |
+| 14 Chat dan Capabilities | 36 | 22 | 0 | 3 (M3 menunggu keputusan F4; L5 dan M2 menunggu keputusan answer-frame dan Metric) | 11 |
+| 15 News | 13 | 12 | 0 | 0 | 1 |
+| 16 Artifacts dan My files | 26 | 5 | 13 | 0 | 8 (6 deviasi yang diterima) |
+| 17 Dashboards | 33 | 11 | 14 | 1 (D3: keputusan Format pane dan zoom) | 7 (6 deviasi yang diterima) |
+
+Total 398 frame: 281 match, 47 fixed, 4 partial, 0 belum dibangun, 66 n/a atau
+deviasi yang diterima. Empat frame partial (M2, M3, L5, D3) semuanya menunggu
+keputusan owner.
 
 ### Chat AI dan Capabilities (grup 14, 36 frame) dan News (grup 15, 13 frame)
 
@@ -145,9 +161,16 @@ setiap frame sampai presisi, termasuk fitur yang belum ada.
   - [x] lint 0 error
   - [x] build OK
   - [x] vitest 248 file, 2.180 tes
-- [ ] Gate penuh pada source akhir, termasuk `pnpm test:coverage`, `test:perf`, dan tes browser docs
-- [ ] Gate backend untuk perubahan kontrak: pytest, ruff, mypy, dan contract drift
-- [ ] Semua frame di-screenshot ulang dan dibandingkan; `audit/PAGES.md` diperbarui
+- [x] Gate penuh lokal pada working tree 2026-12-06 (tanpa coverage, satu suite per waktu):
+  - [x] backend pytest `tests/unit`: 15.477 lulus (scipy 1.17.1 lokal untuk Darwin 27; lock tidak berubah)
+  - [x] scorecard agent 54/54 skenario, 190/190 cek; trajectory suite 450 lulus
+  - [x] mypy `app` bersih; Ruff file yang berubah bersih (Ruff penuh hanya laporan: 92 temuan lama)
+  - [x] vitest penuh 2.499/2.500 lulus; satu tes (`comments-panel`) gagal karena timeout poll di bawah beban, lulus sendiri 3/3, lalu batas poll-nya dinaikkan ke 5 s
+  - [x] `test:perf` lulus; tsc bersih; lint 0 error; build OK
+  - [x] `pnpm check:bundle` lulus tanpa menaikkan budget: total 3.974 dari 4.000 kB, chunk terbesar 145 dari 175 kB, firstLoad 539 dari 690 kB, notices lulus. Caranya: ikon menu artefak lewat peta tetap (bukan seluruh set Lucide), penulis .xlsx sendiri (SheetJS hanya untuk tes), Monaco hanya fitur editor yang dipakai, sql-formatter hanya dialek MySQL, konten docs per bagian, dan tampilan Studio selain chat dimuat saat dibuka. Sekaligus memperbaiki editor SQL yang macet di build produksi (warna token `#fff` dari minifier CSS)
+  - [ ] `pnpm test:coverage` dan integrasi engine berjalan di CI (coverage lokal tidak dijalankan sesuai instruksi)
+- [ ] Gate backend untuk contract drift berjalan di CI
+- [x] Semua frame di-screenshot ulang dan dibandingkan; `audit/PAGES.md` diperbarui (total 398: 281 match, 47 fixed, 4 partial, 66 n/a)
 - [ ] Verifikasi dengan data asli (butuh backend jalan)
 - [ ] Commit, push, dan buka PR ke `main` (dengan persetujuan owner)
 

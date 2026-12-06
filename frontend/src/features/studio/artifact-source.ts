@@ -1,4 +1,4 @@
-import { format as formatSql } from "sql-formatter";
+import { formatSql } from "@/lib/format-sql";
 
 /**
  * Reading helpers for stored SQL.
@@ -12,11 +12,7 @@ import { format as formatSql } from "sql-formatter";
 /** Format stored SQL for reading without ever mutating the persisted query. */
 export function formatArtifactSql(sql: string): string {
   try {
-    return formatSql(sql, {
-      language: "mysql",
-      keywordCase: "upper",
-      tabWidth: 2,
-    });
+    return formatSql(sql);
   } catch {
     return sql;
   }

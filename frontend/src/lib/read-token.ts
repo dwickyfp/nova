@@ -82,6 +82,9 @@ function toHex(input: string): string {
   const value = resolveColorFunction(input)
   // Hex is lower-case everywhere so tokens compare by value, whatever case
   // the token file is written in.
+  // The build's CSS minifier shortens #ffffff to #fff; Monaco and the chart
+  // themes take only the six- or eight-digit form.
+  if (/^#[0-9a-f]{3,4}$/i.test(value)) return [...value].map((c, i) => (i ? c + c : c)).join('').toLowerCase()
   if (value.startsWith('#')) return value.toLowerCase()
   const computed = parseComputed(value)
   if (computed) return computed
