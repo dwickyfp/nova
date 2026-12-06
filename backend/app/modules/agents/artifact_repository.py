@@ -20,12 +20,12 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from app.common.sql_guard import redact_sql_credentials, split_sql_statements
+from app.common.sql_guard import redact_sql_credentials
 from app.core.metadata_actor import current_actor
 from app.core.metadata_db import MetadataPermissionDenied
 from app.modules.agents.metadata_repository import agent_metadata
 from app.modules.agents.tools.data_to_chart import sanitize_chart_spec
-from app.modules.assistant.tools.policy import classify_statements
+from app.modules.assistant.tools.policy import single_read_as_caller
 
 ARTIFACTS_DDL = """
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_STUDIO_ARTIFACTS (
@@ -87,15 +87,12 @@ def _json_object(value: object) -> dict[str, Any] | None:
     return None
 
 
-def validate_artifact_sql(sql: str) -> str:
-    """Return a redacted, single read-only statement suitable for storage."""
-    statements = split_sql_statements(sql)
-    if len(statements) != 1:
+async def validate_artifact_sql(sql: str, user: dict, database: str | None) -> str:
+    """Return one redacted read statement the caller's engine accepts."""
+    statement = await single_read_as_caller(sql, user=user, database=database)
+    if statement is None:
         raise ValueError("An artifact must be backed by one read-only SQL statement.")
-    classification, decisions = classify_statements(statements)
-    if classification != "read_only" or not all(item.allowed for item in decisions):
-        raise ValueError("Only read-only SQL can be saved as an artifact.")
-    return redact_sql_credentials(statements[0]).strip()
+    return redact_sql_credentials(statement).strip()
 
 
 def chart_template(spec: object, *, title: str) -> dict[str, Any]:

@@ -724,3 +724,27 @@ async def test_a_different_chart_of_the_same_query_shares_its_dataset(docs):
 ])
 def test_chart_titles_are_short_labels_not_questions(asked, answer, chart, title):
     assert studio_publish.short_title(asked, answer, chart) == title
+
+
+@pytest.mark.parametrize("available", [True, False])
+async def test_result_database_uses_gateway_sources(monkeypatch, available):
+    from unittest.mock import AsyncMock
+
+    from app.modules.assistant.tools import policy
+    from app.sql_frontend import engine
+    from app.sql_frontend.engine.analysis import parse_analysis
+    from tests.unit.test_gateway_analysis import golden
+
+    sql, payload = golden()
+    payload["statements"] = payload["statements"][:1]
+    sql = sql.split(";")[0]
+    gateway = type("Engine", (), {"analyzes_statements": True})()
+    monkeypatch.setattr(engine, "current_engine", lambda: gateway)
+    answer = AsyncMock(return_value=parse_analysis(payload) if available else None)
+    monkeypatch.setattr(policy, "analyze_as_caller", answer)
+    if available:
+        assert await studio_publish.source_database(sql, ALICE) == "lake"
+    else:
+        with pytest.raises(PublishError, match="database"):
+            await studio_publish.source_database(sql, ALICE)
+    answer.assert_awaited_once_with(sql, user=ALICE, database=None, engine=gateway)

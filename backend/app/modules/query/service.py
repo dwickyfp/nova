@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import asdict
 from functools import wraps
 from inspect import signature
-from typing import Any, ParamSpec
+from typing import TYPE_CHECKING, Any, ParamSpec
 
 import asyncmy
 
@@ -76,6 +76,10 @@ from app.sql_frontend.vertical import split_vertical_script
 from app.storage.secrets import (
     drain_secret_resolution_facts,
 )
+
+if TYPE_CHECKING:
+    from app.sql_frontend.engine.port import EngineSession
+
 
 logger = logging.getLogger(__name__)
 _P = ParamSpec("_P")
@@ -784,6 +788,7 @@ class QueryService:
         role: str | None = None,
         session_id: str | None = None,
         allow_stage_export: bool = False,
+        gateway_session: EngineSession | None = None,
     ) -> QueryResult | None:
         """Refuse a script before any of its statements runs.
 
@@ -802,6 +807,27 @@ class QueryService:
             try:
                 for stmt_sql in statements:
                     analysis = None
+                    if gateway_session is not None:
+                        from app.common.sql_guard import guard_sql
+                        from app.sql_frontend.analysis.semantics import confirmation_policy
+
+                        await run_sql_cpu(
+                            len(stmt_sql), guard_sql, stmt_sql,
+                            allow_stage_export=allow_stage_export,
+                        )
+                        try:
+                            checked = await gateway_session.analyze(stmt_sql)
+                        except Exception:
+                            raise SemanticError("Engine preflight is unavailable") from None
+                        if checked.error or len(checked.statements) != 1:
+                            raise SemanticError("The engine refused the SQL statement")
+                        item = checked.statements[0]
+                        analysis = Analysis(
+                            item.effects, confirmation_policy(item.effects), item.kind
+                        )
+                        if item.error:
+                            raise SemanticError("The engine refused the SQL statement")
+                        continue
                     normalized = await run_sql_cpu(
                         len(stmt_sql),
                         self._guarded,

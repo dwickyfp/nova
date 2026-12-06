@@ -141,7 +141,11 @@ pub(crate) fn table_for(kind: ObjectKind) -> Table {
             ("FORMAT", ValueKind::Format),
             COMMENT,
         ],
-        ObjectKind::Pipe => &[("AUTO_INGEST", ValueKind::Bool), COMMENT],
+        ObjectKind::Pipe => &[
+            ("AUTO_INGEST", ValueKind::Bool),
+            ("RUN_AS_USER", ValueKind::Name),
+            COMMENT,
+        ],
         ObjectKind::Connection => &[
             (
                 "TYPE",

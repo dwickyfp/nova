@@ -127,3 +127,16 @@ def test_empty_script_has_an_error_code(recording):
     client, _ = recording
     payload = client.post(EXECUTE_ENDPOINT, json={"sql": "  ;  "}).json()
     assert payload[0]["error_code"] == "syntax_error"
+
+
+@pytest.mark.asyncio
+async def test_proxy_preflight_refuses_the_script_when_gateway_cannot_answer(quiet_audit):
+    from unittest.mock import AsyncMock
+
+    session = AsyncMock()
+    session.analyze.side_effect = ConnectionError("down")
+    refused = await quiet_audit.preflight_script(
+        ["select 1", "select 2"], username="u", gateway_session=session,
+    )
+    assert refused.error == "Engine preflight is unavailable"
+    session.analyze.assert_awaited_once_with("select 1")
