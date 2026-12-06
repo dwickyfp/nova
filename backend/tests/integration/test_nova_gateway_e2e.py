@@ -117,6 +117,7 @@ def gateway(
         "users": [
             {"name": "alice", "roles": ["analyst"]}, {"name": "bob", "roles": ["reader"]},
             {"name": "dana", "roles": ["analyst", "reader"]},  # switches roles
+            {"name": "ada", "roles": ["accountadmin"]},  # reads gateway metrics
             # Service principals (W5 R7). No role holds IMPERSONATE here.
             {"name": "lakespace_stream_writer", "kind": "service",
              "purposes": ["stream_writer"], "roles": ["reader"]},
@@ -128,6 +129,7 @@ def gateway(
              "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}],
              "privileges": [{"privilege": "create model", "on": "nova.public"}]},
             {"name": "reader", "grants": []},
+            {"name": "accountadmin", "grants": []},
         ],
     }
     try:
@@ -558,6 +560,32 @@ async def test_the_worksheet_database_list_comes_from_the_callers_gateway_sessio
         )
     assert refused.value.status_code == 501
     assert len(nova.opened) == 2
+
+
+async def test_monitoring_reads_the_gateway_as_the_caller(nova, audited) -> None:
+    from app.modules.monitoring.service import monitoring_service
+
+    alice = SecurityContext.from_session(_studio_user())
+    ada = SecurityContext.from_session(_studio_user("ada", "ACCOUNTADMIN"))
+    first = await _run(_studio_user(), "SELECT count(*) AS n FROM nova.public.emp")
+    assert first.error is None, first.error
+
+    # Running statements come from SHOW QUERIES on the caller's own session.
+    # This gateway keeps no query records, so it answers that itself.
+    with pytest.raises(StarRocksError, match="keeps no query records"):
+        await monitoring_service.get_active_queries(actor=alice)
+    assert nova.opened[-1] == ("alice", "analyst", 3)
+    # A malformed query ID is refused before any session opens.
+    opened = len(nova.opened)
+    assert await monitoring_service.kill_query("1; DROP", actor=alice) is False
+    assert len(nova.opened) == opened
+
+    # Only ACCOUNTADMIN reads the gateway's metrics; anyone else gets nothing.
+    assert await monitoring_service.get_fe_metrics_summary(actor=alice) == {}
+    summary = await monitoring_service.get_fe_metrics_summary(actor=ada)
+    assert summary["query_total"] >= 1 and summary["query_success"] >= 1
+    assert summary["connection_total"] >= 1
+    assert ("ada", "ACCOUNTADMIN", 3) in nova.opened
 
 
 async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
