@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from app.sql_frontend.analysis.effects import PlanEffects
+from app.sql_frontend.analysis.semantics import confirmation_policy
 from app.sql_frontend.engine.analysis import (
     FORMAT,
     REQUEST_FORMAT,
@@ -60,6 +61,40 @@ def test_the_effects_are_exactly_plan_effects() -> None:
     _, payload = golden()
     names = list(payload["statements"][0]["effects"])
     assert names == [f.name for f in fields(PlanEffects)]
+
+
+def test_remove_from_a_stage_needs_confirmation() -> None:
+    """NSQL-STG-003: the gateway analyses ``REMOVE`` as dropping objects and
+    doing external I/O, so the confirmation rule asks before it runs;
+    ``LIST`` and a query over a stage only read."""
+    _, payload = golden()
+    effect_names = [f.name for f in fields(PlanEffects)]
+
+    def statement(kind: str, access: str, effects: set[str]) -> dict:
+        s = copy.deepcopy(payload["statements"][1])
+        s.update(kind=kind, read_only=access == "read", target=None if access == "read" else 0)
+        s["effects"] = {name: name in effects for name in effect_names}
+        s["objects"] = [
+            {
+                "kind": "stage",
+                "written": "landing",
+                "name": ["lake", "public", "landing"],
+                "access": access,
+            }
+        ]
+        s["parameters"] = {"positional": 0, "named": []}
+        return s
+
+    payload["statements"] = [
+        statement("remove", "write", {"drops_objects", "external_io"}),
+        statement("list", "read", {"reads_data", "external_io"}),
+        statement("query", "read", {"reads_data"}),
+    ]
+    remove, listing, select = parse_analysis(payload).statements
+    assert remove.target is not None and remove.target.kind == "stage"
+    assert confirmation_policy(remove.effects)
+    assert not confirmation_policy(listing.effects) and listing.read_only
+    assert not confirmation_policy(select.effects) and select.read_only
 
 
 def test_spans_are_utf8_byte_offsets() -> None:

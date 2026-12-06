@@ -59,10 +59,15 @@ remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
   is read from an environment variable or a file, never from the
   configuration. A database without `stage_vendor` answers
   `LAKESPACE_FEATURE_UNSUPPORTED` after the privilege check.
-- Not served yet: a stage on a
-  `CONNECTION` is `LAKESPACE_FEATURE_UNSUPPORTED` until the engine resolves a
-  connection's secret reference. The destructive-action confirmation
-  `REMOVE` requires is the client's, as for `DELETE` (NSQL-STG-003).
+- `REMOVE` asks for confirmation (NSQL-STG-003). The confirmation is
+  the client's, as for `DELETE`: the statement analysis (`AnalyzeStatements`)
+  reports `REMOVE` with the effects `drops_objects` and `external_io` and the
+  stage as its `write` target, and the backend's confirmation rule asks
+  before any statement that drops objects. `LIST` and a query over a stage
+  are read-only.
+- Not served yet: a stage on a `CONNECTION` is
+  `LAKESPACE_FEATURE_UNSUPPORTED` until the engine resolves a connection's
+  secret reference.
 
 Reading files as a table (see `table_ref` in [query.md](query.md)):
 
