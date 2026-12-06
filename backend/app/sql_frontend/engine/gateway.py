@@ -46,6 +46,7 @@ from app.sql_frontend.engine.analysis import (
     ACTION as ANALYZE_ACTION,
 )
 from app.sql_frontend.engine.analysis import (
+    AnalysisError,
     AnalysisFormatError,
     StatementAnalysis,
     analysis_request,
@@ -64,6 +65,19 @@ from app.sql_frontend.engine.expressions import (
     ExpressionAnalysis,
     expressions_request,
     parse_expressions,
+)
+from app.sql_frontend.engine.joins import ACTION as JOINS_ACTION
+from app.sql_frontend.engine.joins import (
+    MAX_REQUEST_BYTES as MAX_JOINS_BYTES,
+)
+from app.sql_frontend.engine.joins import (
+    MAX_STATEMENTS as MAX_JOIN_STATEMENTS,
+)
+from app.sql_frontend.engine.joins import (
+    AnalyzedJoins,
+    StatementJoins,
+    joins_request,
+    parse_joins,
 )
 
 _SQL = "type.googleapis.com/arrow.flight.protocol.sql."
@@ -229,6 +243,12 @@ class GatewayFailure(Exception):
     def hint(self) -> str | None:
         return self._fields.get("hint")
 
+
+
+_TOO_LONG_STATEMENT = StatementJoins(error=AnalysisError(
+    code="LAKESPACE_SYNTAX_ERROR", sqlstate="42601",
+    message="the statement is too long to analyse",
+))
 
 class GatewaySessionExpired(GatewayFailure):
     """The gateway session is gone; sign a new assertion and open another.
@@ -681,6 +701,55 @@ class GatewaySession:
             dialect = answered.dialect
             analyses.extend(answered.analyses)
         return AnalyzedExpressions(dialect=dialect, analyses=tuple(analyses))
+
+    def analyze_joins(self, statements: Sequence[tuple[str, str | None]]) -> AnalyzedJoins:
+        """Column equalities between named tables, one answer per ``(sql, database)``.
+
+        Syntax only: nothing is bound or read. Requests go in batches under
+        the gateway's statement and size limits; a statement that alone
+        exceeds the size limit is answered here as a statement error.
+        """
+        dialect = ""
+        answers: list[StatementJoins | None] = [None] * len(statements)
+        batches: list[list[int]] = []
+        size = 0
+        for index, (sql, database) in enumerate(statements):
+            cost = len(json.dumps({"sql": sql, "database": database}).encode()) + 2
+            if cost > MAX_JOINS_BYTES - 256:
+                answers[index] = _TOO_LONG_STATEMENT
+                continue
+            if not batches or len(batches[-1]) >= MAX_JOIN_STATEMENTS or size + cost > (
+                MAX_JOINS_BYTES - 256
+            ):
+                batches.append([])
+                size = 0
+            batches[-1].append(index)
+            size += cost
+        for batch in batches:
+            body = json.dumps(joins_request([statements[i] for i in batch])).encode()
+
+            def ask(body: bytes = body) -> list:
+                return list(self._client._flight.do_action(
+                    flight.Action(JOINS_ACTION, body), self._options(),
+                ))
+
+            results = self._client._call(ask, first=True)
+            if len(results) != 1:
+                raise AnalysisFormatError("the gateway answered no join analysis")
+            try:
+                payload = json.loads(results[0].body.to_pybytes())
+            except ValueError as exc:
+                raise AnalysisFormatError("the gateway's join analysis is not JSON") from exc
+            answered = parse_joins(payload, len(batch))
+            if dialect and answered.dialect != dialect:
+                raise AnalysisFormatError("the gateway changed its dialect between batches")
+            dialect = answered.dialect
+            for index, joins in zip(batch, answered.statements, strict=True):
+                answers[index] = joins
+        return AnalyzedJoins(
+            dialect=dialect,
+            statements=tuple(a if a is not None else _TOO_LONG_STATEMENT for a in answers),
+        )
 
     def close(self) -> None:
         """End the session on the gateway; an open transaction rolls back there."""

@@ -1676,6 +1676,56 @@ fn analyze_expressions_reads_semantic_expressions_for_a_session() {
     });
 }
 
+/// R11: `AnalyzeJoins` reads the column equalities between named tables in
+/// each statement for join discovery, with the default database given per
+/// statement. It reads syntax only; a statement that does not parse is an
+/// error entry, and a malformed request is refused.
+#[test]
+fn analyze_joins_reads_equalities_between_named_tables() {
+    with_gateway(|channel| async move {
+        let alice = signed_in(&channel, "alice", "alice-pw").await;
+        let token = alice.token().unwrap().clone();
+        let body = serde_json::json!({
+            "format": lakespace_gateway::analyze::JOINS_REQUEST_FORMAT,
+            "statements": [
+                {"sql": "select 1 from orders o join customer c on o.ck = c.id", "database": "tp"},
+                {"sql": "not sql at all"},
+            ],
+        })
+        .to_string()
+        .into_bytes();
+        let out = raw_action(
+            &channel,
+            &token,
+            lakespace_gateway::analyze::ANALYZE_JOINS,
+            body,
+        )
+        .await
+        .unwrap();
+        let a: serde_json::Value = serde_json::from_slice(&out[0].body).unwrap();
+        assert_eq!(a["format"], lakespace_gateway::analyze::JOINS_FORMAT);
+        assert_eq!(a["dialect"], lakespace_sql::expression::DIALECT);
+        assert_eq!(
+            a["statements"][0],
+            serde_json::json!({"pairs": [{
+                "left_table": "tp.orders", "left_column": "ck",
+                "right_table": "tp.customer", "right_column": "id",
+            }]})
+        );
+        assert!(a["statements"][1]["error"]["code"].is_string());
+
+        let malformed = raw_action(
+            &channel,
+            &token,
+            lakespace_gateway::analyze::ANALYZE_JOINS,
+            b"{\"format\":\"lakespace-joins-request/1\"}".to_vec(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(malformed.code(), Code::InvalidArgument);
+    });
+}
+
 /// R11: `AnalyzeStatements` parses, validates and classifies a script for
 /// the caller's session without running it: byte spans into the text sent,
 /// kinds, effects, objects resolved in the session's current schema,

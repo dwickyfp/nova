@@ -7,34 +7,21 @@ sides are qualified columns of two different named tables count; a side that
 names a subquery, a CTE or an expression does not.
 
 This is analysis only: it never binds names against the engine, executes, or
-reads metadata. A statement that does not parse has no joins.
+reads metadata. A statement that does not parse has no joins. On the LakeSpace
+engine the gateway's ``AnalyzeJoins`` answers instead
+(``app.sql_frontend.engine.syntax.analyze_joins``); this module answers on
+StarRocks until W5 step 11.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
 from app.sql_frontend.antlr_utils import walk_nodes
 from app.sql_frontend.binding.relations import identifier, table_name
+from app.sql_frontend.engine.joins import JoinPair
 from app.sql_frontend.errors import SQLFrontendError
 from app.sql_frontend.parser import parse_statement
-
-
-@dataclass(frozen=True, slots=True)
-class JoinPair:
-    """``left_table.left_column = right_table.right_column``, tables as ``database.table``."""
-
-    left_table: str
-    left_column: str
-    right_table: str
-    right_column: str
-
-    def ordered(self) -> tuple[str, str]:
-        """Both sides as ``database.table.column``, sorted so either order counts once."""
-        left = f"{self.left_table}.{self.left_column}"
-        right = f"{self.right_table}.{self.right_column}"
-        return (left, right) if left <= right else (right, left)
 
 
 def _column(node: Any) -> tuple[str, str] | None:

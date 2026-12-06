@@ -70,6 +70,7 @@ from app.sql_frontend.engine.gateway import (
     GatewaySignInRefused,
     GatewayTable,
 )
+from app.sql_frontend.engine.joins import AnalyzedJoins
 from app.sql_frontend.engine.port import ActingAs, ServicePrincipalRefused
 
 if TYPE_CHECKING:
@@ -356,6 +357,15 @@ class NovaSession:
             )
         except AnalysisFormatError:
             raise StarRocksError("The engine's expression analysis could not be read") from None
+
+    async def analyze_joins(self, statements: Sequence[tuple[str, str | None]]) -> AnalyzedJoins:
+        """The gateway's join discovery reading (STATEMENT_ANALYSIS.md)."""
+        try:
+            return await self._run(
+                partial(GatewaySession.analyze_joins, statements=tuple(statements))
+            )
+        except AnalysisFormatError:
+            raise StarRocksError("The engine's join analysis could not be read") from None
 
     async def check_autopilot_sandbox(self, principal: str, role: str, database: str) -> None:
         await self._run(partial(GatewaySession.check_autopilot_sandbox, principal=principal,
