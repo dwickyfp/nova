@@ -282,3 +282,47 @@ async def test_native_script_preflights_every_statement_before_execution(
     )
     assert results[0].result.error_code == code
     session.execute_worksheet.assert_not_awaited()
+
+
+def _with_detail(detail: dict) -> dict:
+    _, payload = golden()
+    payload["statements"] = [dict(payload["statements"][1], detail=detail)]
+    return payload
+
+
+def test_user_ddl_and_task_definitions_read_from_the_detail() -> None:
+    from app.sql_frontend.engine.analysis import TaskDefinition, UserStatement
+
+    (user,) = parse_analysis(_with_detail({"user": {
+        "action": "create", "name": "alice", "or_replace": False, "if_not_exists": True,
+        "properties": {"MUST_CHANGE_PASSWORD": True, "DEFAULT_ROLE": "analyst"},
+    }})).statements
+    assert user.user == UserStatement(
+        action="create", name="alice", if_not_exists=True,
+        properties={"MUST_CHANGE_PASSWORD": True, "DEFAULT_ROLE": "analyst"},
+    )
+    assert user.task is None
+    (task,) = parse_analysis(_with_detail({"task": {
+        "name": "etl.public.score", "or_replace": False, "if_not_exists": False,
+        "after": ["etl.public.load"], "when": None, "properties": {"LANGUAGE": "PYTHON"},
+        "language": "python", "body": ["print(1)"],
+    }})).statements
+    assert task.task == TaskDefinition(
+        name="etl.public.score", language="python", body=("print(1)",),
+        after=("etl.public.load",), when=None, properties={"LANGUAGE": "PYTHON"},
+    )
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        {"user": {"action": "create"}},
+        {"task": {"name": "t", "language": "java", "body": [], "after": [], "properties": {},
+                  "or_replace": False, "if_not_exists": False}},
+        {"model": {}},
+        "user",
+    ],
+)
+def test_a_detail_outside_the_format_is_refused(detail) -> None:
+    with pytest.raises(AnalysisFormatError):
+        parse_analysis(_with_detail(detail))
