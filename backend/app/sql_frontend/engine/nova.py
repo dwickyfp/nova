@@ -720,6 +720,9 @@ class NovaLifecycleAdmin:
     async def start(self) -> None:
         await self._wait_ready()
 
+    async def session_time_zone(self) -> str:
+        return await self._ready()
+
     async def apply_global_time_zone(self) -> None:
         await self._ready()
 

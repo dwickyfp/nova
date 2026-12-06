@@ -202,16 +202,8 @@ class TaskOrchestrationRepository:
         return task
 
     async def get_engine_timezone(self) -> str | None:
-        """The StarRocks session timezone, e.g. ``Asia/Jakarta``.
-
-        Native task traces report engine-local naive times; reconciliation
-        reads this to compare them with PG's timezone-aware run stamps.
-        """
-        result = await _admin().execute("SELECT @@time_zone AS time_zone")
-        if not result["rows"]:
-            return None
-        value = result["rows"][0][0]
-        return str(value) if value else None
+        """Engine session timezone for interpreting native task timestamps."""
+        return await _admin("engine_lifecycle").session_time_zone()
 
     # ── Role bindings ──────────────────────────────────────────
 

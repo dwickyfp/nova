@@ -35,7 +35,7 @@ from app.core.metadata_process import (
 from app.core.redis import session_store
 from app.modules.task_orchestration.process_health import WorkerProcessHeartbeat
 from app.observability.metrics import SERVICE_UP, start_metrics_server
-from app.worker.supervisor import PARENT_PID_ENV, ROLES, supervise_processes
+from app.worker.supervisor import METRICS_SERVICES, PARENT_PID_ENV, ROLES, supervise_processes
 
 if TYPE_CHECKING:
     from app.modules.agents.automations import AutomationWorker
@@ -61,16 +61,6 @@ DEPENDENCY_ERRORS: tuple[type[BaseException], ...] = (
     OSError,
 )
 T = TypeVar("T")
-METRICS_SERVICES = {
-    "task": "worker",
-    "ingestion": "ingestion-worker",
-    "ml": "ml-worker",
-    "notebook": "notebook-worker",
-    "automation": "automation-worker",
-    "autopilot": "autopilot-worker",
-    "maintenance": "maintenance-worker",
-    "outbox": "outbox-worker",
-}
 
 
 class Workload(Protocol):

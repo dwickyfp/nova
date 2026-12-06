@@ -8,7 +8,17 @@ import os
 import signal
 import sys
 
-ROLES = ("task", "ingestion", "ml", "notebook", "automation", "autopilot", "maintenance", "outbox")
+METRICS_SERVICES = {
+    "task": "worker",
+    "ingestion": "ingestion-worker",
+    "ml": "ml-worker",
+    "notebook": "notebook-worker",
+    "automation": "automation-worker",
+    "autopilot": "autopilot-worker",
+    "maintenance": "maintenance-worker",
+    "outbox": "outbox-worker",
+}
+ROLES = tuple(METRICS_SERVICES)
 #: Tells a supervised role which launcher to outlive no longer than.
 PARENT_PID_ENV = "NOVA_WORKER_PARENT_PID"
 

@@ -11,7 +11,7 @@ cleanup() {
   compose ps -a || true
   if (( result != 0 )); then
     # Only traceback locations and exception class names enter the CI log.
-    compose logs --no-color --no-log-prefix --tail 100 lakespace-web lakespace-proxy lakespace-outbox-worker |
+    compose logs --no-color --no-log-prefix --tail 100 lakespace-web lakespace-proxy lakespace-scheduler lakespace-outbox-worker |
       sed -nE '/^[[:space:]]*File "[/[:alnum:]_.-]+", line [0-9]+, in [[:alnum:]_<>]+$/p; s/^([[:alnum:]_.]*(Error|Exception|Mismatch|Denied|Failed))(:.*)?$/\1/p' |
       tail -80 || true
   fi
