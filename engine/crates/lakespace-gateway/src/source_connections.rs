@@ -73,8 +73,7 @@ fn pg(e: tokio_postgres::Error) -> LakeSpaceError {
     }
 }
 
-const COLUMNS: &str =
-    "connection_name, connector_type, endpoint, secret_ref, owner_role, comment, created_at";
+const COLUMNS: &str = "connection_name, connector_type, endpoint, secret_ref, owner_role, comment, created_at, connection_id::text, endpoint_revision";
 
 impl SourceConnections {
     /// Connects to the engine database (libpq `key=value` settings) and
@@ -114,6 +113,8 @@ fn read(row: &tokio_postgres::Row) -> Result<ConnectionInfo> {
     let text = |i: usize| -> Result<String> { row.try_get(i).map_err(|_| unreadable()) };
     let opt = |i: usize| -> Result<Option<String>> { row.try_get(i).map_err(|_| unreadable()) };
     Ok(ConnectionInfo {
+        id: text(7)?,
+        endpoint_revision: row.try_get(8).map_err(|_| unreadable())?,
         name: text(0)?,
         connector_type: text(1)?,
         endpoint: text(2)?,
@@ -222,7 +223,9 @@ impl ConnectionCatalog for SourceConnections {
             .execute(
                 &format!(
                     "UPDATE {} SET endpoint = $2, secret_ref = $3, comment = $4, \
-                     altered_at = now(), revision = revision + 1 \
+                     altered_at = now(), revision = revision + 1, \
+                     endpoint_revision = endpoint_revision + \
+                       (endpoint IS DISTINCT FROM $2 OR secret_ref IS DISTINCT FROM $3)::int \
                      WHERE connection_name = $1 AND revision = $5",
                     self.table
                 ),
