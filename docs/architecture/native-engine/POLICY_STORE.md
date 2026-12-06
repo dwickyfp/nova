@@ -188,11 +188,20 @@ The `ACCOUNTADMIN` guards stay in the app as well as in the store. A store
 refusal keeps its status (403, 409, 503).
 
 Changing table privileges from these pages is refused with 501 until a grant
-on one object can resolve its engine object ID. User create, update, password
-reset and drop still go to StarRocks.
+on one object can resolve its engine object ID.
 
-Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` on
-PG17 and `backend/tests/unit/test_users_lakespace_roles.py`.
+The user endpoints go to `app.modules.users.lakespace_users.LakeSpaceUserAdmin`
+on LakeSpace. These are list, detail, create, update, password reset, drop,
+grants, authentication and default roles. A LakeSpace user has exactly one
+default role, which is added to their roles, and no host, connection limit or
+StarRocks session properties: a request that sets those is refused rather
+than ignored. An update is one transaction. A new user and a reset password
+must change the password at the next sign-in. The `root` and `nova_admin`
+guards stay. The store keeps one unlocked `accountadmin` holder.
+
+Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
+`test_metadata_lakespace_users_admin.py` on PG17, and
+`backend/tests/unit/test_users_lakespace_roles.py`.
 
 ## Why object IDs, and why no shared transaction
 

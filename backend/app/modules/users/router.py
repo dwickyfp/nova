@@ -21,6 +21,7 @@ from app.core.role_gates import require_active_role
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.access_control.service import AccessControlError, access_control_service
 from app.modules.users.lakespace_roles import lakespace_role_admin
+from app.modules.users.lakespace_users import lakespace_user_admin
 from app.modules.users.schemas import (
     RoleCreate,
     RoleMemberChange,
@@ -130,7 +131,10 @@ async def list_tables(db: str, user: dict = require_admin):
 
 @router.get("", response_model=UserListResponse)
 async def list_users(user: dict = require_admin):
-    users = await user_service.list_users()
+    if _on_lakespace():
+        users = await lakespace_user_admin.list_users(_security(user))
+    else:
+        users = await user_service.list_users()
     return UserListResponse(
         users=[UserResponse(**entry) for entry in users],
         count=len(users),
@@ -139,6 +143,13 @@ async def list_users(user: dict = require_admin):
 
 @router.post("", response_model=UserResponse, status_code=201)
 async def create_user(body: UserCreate, user: dict = require_admin):
+    if _on_lakespace():
+        try:
+            return UserResponse(**await lakespace_user_admin.create(_security(user), body))
+        except (LakeSpaceException, PermissionError) as e:
+            raise _refusal(e) from e
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
     try:
         await user_service.create_user(
             username=body.username,
@@ -208,7 +219,11 @@ async def update_user(
 ):
     try:
         executed: list[str] = []
-        if body.news_enabled is None or _has_engine_update(body):
+        if _on_lakespace() and (body.news_enabled is None or _has_engine_update(body)):
+            executed = await lakespace_user_admin.update(_security(user), username, body, host)
+            if not executed:
+                raise ValueError("No update fields provided")
+        elif body.news_enabled is None or _has_engine_update(body):
             for role in body.granted_roles_add:
                 await access_control_service.assign_role(
                     _security(user), role=role, username=username, host=host
@@ -248,10 +263,15 @@ async def update_user(
             if not executed:
                 raise ValueError("No update fields provided")
         if body.news_enabled is not None:
-            await user_service.get_user_detail(username, host=host)
+            if _on_lakespace():
+                await lakespace_user_admin.detail(_security(user), username, host)
+            else:
+                await user_service.get_user_detail(username, host=host)
             await set_news_enabled(username, enabled=body.news_enabled, actor=user)
             executed.append(f"SET NEWS {'ON' if body.news_enabled else 'OFF'}")
         return {"username": username, "host": host, "updated": executed}
+    except LakeSpaceException as e:
+        raise _refusal(e) from e
     except PermissionError as e:
         raise ForbiddenSQLError(str(e)) from e
     except ValueError as e:
@@ -266,6 +286,14 @@ async def drop_user(
     host: str = Query("%"),
     user: dict = require_admin,
 ):
+    if _on_lakespace():
+        try:
+            await lakespace_user_admin.drop(_security(user), username, host)
+        except (LakeSpaceException, PermissionError) as e:
+            raise _refusal(e) from e
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return
     try:
         detail = await user_service.get_user_detail(username, host=host)
         roles = list(detail.get("roles", []))
@@ -296,7 +324,10 @@ async def get_user_grants(
     user: dict = require_admin,
 ):
     try:
-        grants = await user_service.get_user_grants(username, host=host)
+        if _on_lakespace():
+            grants = await lakespace_user_admin.grants(_security(user), username, host)
+        else:
+            grants = await user_service.get_user_grants(username, host=host)
         return {"username": username, "host": host, "grants": grants, "count": len(grants)}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -309,9 +340,14 @@ async def get_user_detail(
     user: dict = require_admin,
 ):
     try:
-        detail = await user_service.get_user_detail(username, host=host)
+        if _on_lakespace():
+            detail = await lakespace_user_admin.detail(_security(user), username, host)
+        else:
+            detail = await user_service.get_user_detail(username, host=host)
         news_enabled = await is_news_enabled(username, actor_for(user))
         return UserDetailResponse(**detail, news_enabled=news_enabled)
+    except LakeSpaceException as e:
+        raise _refusal(e) from e
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except Exception as e:
@@ -324,7 +360,8 @@ async def get_user_properties(
     user: dict = require_admin,
 ):
     try:
-        properties = await user_service.get_user_properties(username)
+        # LakeSpace users have no StarRocks session properties.
+        properties = {} if _on_lakespace() else await user_service.get_user_properties(username)
         return {"username": username, "properties": properties}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -337,9 +374,15 @@ async def get_user_authentication(
     user: dict = require_admin,
 ):
     try:
+        if _on_lakespace():
+            return UserAuthenticationResponse(
+                **await lakespace_user_admin.authentication(_security(user), username, host)
+            )
         return UserAuthenticationResponse(
             **await user_service.get_user_authentication(username, host=host)
         )
+    except LakeSpaceException as e:
+        raise _refusal(e) from e
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
@@ -351,9 +394,15 @@ async def get_user_default_roles(
     user: dict = require_admin,
 ):
     try:
+        if _on_lakespace():
+            return UserDefaultRolesResponse(
+                **await lakespace_user_admin.default_roles(_security(user), username, host)
+            )
         return UserDefaultRolesResponse(
             **await user_service.get_user_default_roles(username, host=host)
         )
+    except LakeSpaceException as e:
+        raise _refusal(e) from e
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
@@ -387,13 +436,20 @@ async def reset_user_password(
     user: dict = require_admin,
 ):
     try:
-        password = await user_service.reset_password(username, host=host)
+        if _on_lakespace():
+            password = await lakespace_user_admin.reset_password(
+                _security(user), username, host
+            )
+        else:
+            password = await user_service.reset_password(username, host=host)
         return UserResetPasswordResponse(
             username=username,
             host=host,
             password=password,
             message="Password reset successfully",
         )
+    except LakeSpaceException as e:
+        raise _refusal(e) from e
     except PermissionError as e:
         raise ForbiddenSQLError(str(e)) from e
     except Exception as e:
