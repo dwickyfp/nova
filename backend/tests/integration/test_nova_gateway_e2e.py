@@ -837,7 +837,7 @@ async def test_user_functions_are_asked_of_the_gateway_as_the_caller(nova) -> No
     from app.modules.functions.schemas import UDFCreate
 
     alice = SecurityContext.from_session(_studio_user())
-    # This gateway keeps no function store: it refuses the statements itself,
+    # This gateway keeps no function store: it refuses the listing itself,
     # after alice signed in, and the app reports the refusal.
     with pytest.raises(functions.GatewayFunctionError, match="not served yet"):
         await functions.list_functions(alice, None)
@@ -845,7 +845,9 @@ async def test_user_functions_are_asked_of_the_gateway_as_the_caller(nova) -> No
         name="net_price", database="nova", args=[{"name": "price", "type": "INT"}],
         return_type="INT", body="price * 2",
     )
-    with pytest.raises(functions.GatewayFunctionError, match="not served yet"):
+    # The gateway decides who may create one: alice's role holds no CREATE
+    # FUNCTION on the schema.
+    with pytest.raises(functions.GatewayFunctionError, match="does not hold CREATE FUNCTION"):
         await functions.create_function(body, alice)
     # A Java function has no LakeSpace form: refused before any session.
     with pytest.raises(functions.GatewayFunctionError, match="SQL functions only"):
@@ -873,3 +875,47 @@ async def test_the_worksheet_object_tree_comes_from_the_callers_gateway_session(
     assert await object_service.list_schemas("nova", **ask(bob)) == []
     assert await object_service.get_columns("nova", "emp", schema="public", **ask(bob)) == []
     assert nova.opened == [("alice", "analyst", 3)] * 3 + [("bob", "reader", 3)] * 2
+
+
+async def _ask_studio(user: dict, sql: str):
+    from types import SimpleNamespace
+
+    from app.modules.assistant.tools import ToolInvocation
+    from app.modules.assistant.tools.query_execute import QueryExecuteTool
+
+    tool = QueryExecuteTool()
+    context = SimpleNamespace(user=user, database=None, schema_name=None, agent_id=None)
+    invocation = ToolInvocation("q1", "query_execute", {"sql": sql})
+    return await tool.classify(invocation, context), await tool.run(invocation, context)
+
+
+async def test_studios_query_tool_runs_as_the_caller_on_the_gateway(nova, audited) -> None:
+    # The session holds no engine password on LakeSpace.
+    alice = {**_studio_user(), "encrypted_password": ""}
+    classification, read = await _ask_studio(
+        alice, "SELECT name, salary FROM nova.public.emp ORDER BY name"
+    )
+    assert classification == "read_only" and read.ok, read.error
+    assert read.table["columns"] == ["name", "salary"]
+    assert read.table["rows"] == [["ana", None], ["bo", None]]  # eng rows only, salary masked
+
+    # The discovery the tool's description tells the model to write runs there.
+    for sql in ("SHOW VIEWS IN SCHEMA nova.public", "DESCRIBE TABLE nova.public.emp"):
+        classification, shown = await _ask_studio(alice, sql)
+        assert classification == "read_only" and shown.ok, (sql, shown.error)
+    _, described = await _ask_studio(alice, "DESCRIBE TABLE nova.public.emp")
+    assert [row[0] for row in described.table["rows"]] == ["dept", "name", "salary"]
+
+    # The gateway's analysis refuses a write before anything runs.
+    classification, deleted = await _ask_studio(alice, "DELETE FROM nova.public.emp")
+    assert classification != "read_only" and not deleted.ok
+    _, still = await _ask_studio(alice, "SELECT count(*) AS n FROM nova.public.emp")
+    assert still.table["rows"] == [[2]]
+
+    # bob's role reads nothing of the table: refused, with no other identity tried.
+    bob = {**_studio_user("bob", "reader"), "encrypted_password": ""}
+    _, refused = await _ask_studio(bob, "SELECT name FROM nova.public.emp")
+    assert not refused.ok
+    assert {who for who in nova.opened} == {("alice", "analyst", 3), ("bob", "reader", 3)}
+    outcomes = [(actor.principal, success) for actor, _event, success in audited]
+    assert ("alice", True) in outcomes and ("bob", False) in outcomes
