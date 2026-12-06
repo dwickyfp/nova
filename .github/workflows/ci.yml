@@ -517,7 +517,7 @@ jobs:
           docker compose ls
           docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" up -d --wait
 
-      - name: Migrate an app pipe to a gateway pipe run by its owner
+      - name: Migrate an app pipe and grant role privileges on the gateway policy store
         working-directory: backend
         env:
           LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
@@ -526,7 +526,7 @@ jobs:
         run: |
           LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/lakespace-metadata-pg/connection.json")
           export LAKESPACE_TEST_METADATA_ADMIN_DSN
-          uv run --locked pytest tests/integration/test_pipe_migration_stack.py tests/integration/test_linked_postgres_stack.py -m gateway -v -rs
+          uv run --locked pytest tests/integration/test_pipe_migration_stack.py tests/integration/test_linked_postgres_stack.py tests/integration/test_users_lakespace_privileges_stack.py -m gateway -v -rs
 
       - name: Recover the Iceberg warehouse after object store loss
         run: bash scripts/warehouse-service-loss.sh

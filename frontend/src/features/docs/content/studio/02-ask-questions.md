@@ -190,6 +190,11 @@ What stays in place:
   may read, and every query goes through the same access policies, row filters
   and masks as your own.
 - It never runs a statement that would change data from a question.
+- On the LakeSpace engine, the SQL the agent runs is LakeSpace SQL. It lists
+  views with `SHOW VIEWS IN SCHEMA database.schema` and reads a table's
+  columns with `DESCRIBE TABLE database.schema.table`. LakeSpace decides
+  whether a statement only reads, and refuses one that would change data
+  before anything runs.
 - Only an administrator connects outside tools, and an administrator can turn
   any tool off.
 - Every tool call is recorded in the audit log under your name and role, with

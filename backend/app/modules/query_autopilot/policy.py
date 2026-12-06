@@ -25,6 +25,7 @@ _RECOMMEND = {
     ActionKind.SORT_KEY,
     ActionKind.BUCKETING,
     ActionKind.APPLICATION_SQL,
+    ActionKind.TABLE_OPTIMIZE,
 }
 _TRANSITIONS = {
     State.PROPOSED: {State.VALIDATING, State.BLOCKED, State.REJECTED},

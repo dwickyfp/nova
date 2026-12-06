@@ -26,6 +26,7 @@ from app.core.exceptions import StarRocksError
 if TYPE_CHECKING:
     from app.modules.access_control.security_context import SecurityContext
     from app.modules.monitoring.alerts import AlertMetrics
+    from app.modules.monitoring.readiness import GatewayAuditInput
 
 logger = logging.getLogger(__name__)
 
@@ -238,6 +239,19 @@ async def alert_metrics(actor: SecurityContext) -> AlertMetrics:
         metrics.query_err_rate = summary.get("query_err", 0) / total
     metrics.query_latency_p95_ms = summary.get("query_latency_95th_ms")
     return metrics
+
+
+async def readiness_input(actor: SecurityContext) -> GatewayAuditInput:
+    """What the readiness audit observes of the gateway, read as the caller."""
+    from app.modules.monitoring.readiness import GatewayAuditInput
+    from app.sql_frontend.engine import current_engine
+    from app.sql_frontend.engine.nova import NovaEngine
+
+    engine = current_engine()
+    serving = isinstance(engine, NovaEngine) and await engine.serving()
+    if not serving:
+        return GatewayAuditInput(serving=False)
+    return GatewayAuditInput(serving=True, metrics_readable=bool(await metrics_summary(actor)))
 
 
 # ── task runs ──────────────────────────────────────────────────────────

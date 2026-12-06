@@ -124,3 +124,42 @@ async def test_an_unreachable_listing_is_an_error_not_an_empty_tree(gateway) -> 
     with pytest.raises(StarRocksError) as raised:
         await router.get_schema_tree(USER, "sales", "public")
     assert raised.value.status_code == 503
+
+
+async def test_object_lists_are_the_listed_tables_and_views_of_every_schema(gateway) -> None:
+    orders = {"name": "orders", "database": "sales", "schema": "public", "type": "TABLE"}
+    raw = {"name": "orders", "database": "sales", "schema": "raw", "type": "TABLE"}
+    view = {"name": "v_orders", "database": "sales", "schema": "public", "type": "VIEW"}
+    assert await router.list_objects(USER, "sales", schema=None) == {
+        "tables": [orders, raw], "views": [view], "materialized_views": []}
+    assert await router.list_tables(USER, "sales", schema=None) == {
+        "tables": [orders, raw], "count": 2}
+    assert await router.list_views(USER, "sales", schema=None) == {"views": [view], "count": 1}
+    # ``schema`` narrows the listing; the gateway has no materialized views.
+    assert (await router.list_tables(USER, "sales", schema="raw"))["tables"] == [raw]
+    only_views = await router.list_objects(USER, "sales", type="view", schema=None)
+    assert only_views == {"tables": [], "views": [view], "materialized_views": []}
+    mvs = await router.list_objects(USER, "sales", type="materialized_view", schema=None)
+    assert mvs == {"tables": [], "views": [], "materialized_views": []}
+    assert (await router.list_tables(USER, "nowhere", schema=None))["count"] == 0
+
+
+async def test_database_detail_counts_what_the_session_lists(gateway) -> None:
+    assert await router.get_database(USER, "sales") == {
+        "name": "sales", "ddl": None, "table_count": 2, "view_count": 1, "mv_count": 0}
+    # A database the role lists nothing in is not found, as in the Explorer.
+    with pytest.raises(router.HTTPException) as missing:
+        await router.get_database(USER, "nowhere")
+    assert missing.value.status_code == 404
+
+
+async def test_object_lists_refuse_another_role_and_an_unreachable_listing(gateway) -> None:
+    with pytest.raises(InsufficientRoleError):
+        await router.list_objects(USER, "sales", role="admin", schema=None)
+    with pytest.raises(InsufficientRoleError):
+        await router.get_database(USER, "sales", role="admin")
+    gateway["unreachable"] = True
+    with pytest.raises(StarRocksError):
+        await router.list_tables(USER, "sales", schema=None)
+    with pytest.raises(StarRocksError):
+        await router.get_database(USER, "sales")

@@ -290,6 +290,15 @@ class Settings(BaseSettings):
     #: uses the caller's session instead.
     LAKESPACE_SYNTAX_ANALYSIS_PRINCIPAL: str = "svc_syntax"
     LAKESPACE_SYNTAX_ANALYSIS_ROLE: str = "syntax_analysis"
+    #: The AI Search service and its role (W5 R1): on the gateway it builds
+    #: the search projections and reads them for ranking. Its role owns the
+    #: projection schema and needs ``SELECT`` on each index's source; every
+    #: hit is read again from the source as the caller before it is returned.
+    LAKESPACE_AI_SEARCH_PRINCIPAL: str = "svc_ai_search"
+    LAKESPACE_AI_SEARCH_ROLE: str = "ai_search"
+    #: The gateway database (a catalog the deployment configures) that holds
+    #: the app's derived tables: Feature View tables and AI Search projections.
+    LAKESPACE_ENGINE_DATABASE: str = "lake"
     # Public Ed25519 callback keys scoped to this deployment and gateway workload.
     LAKESPACE_GATEWAY_CALLBACK_KEYS: dict[str, str] = Field(default_factory=dict)
     LAKESPACE_TENANT: str = ""

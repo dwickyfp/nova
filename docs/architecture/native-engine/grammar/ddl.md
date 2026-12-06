@@ -404,7 +404,9 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   (the most memory the query held at once) and `cpu_time_ms` (the
   milliseconds its operators spent computing, summed over operators and
   partitions; `NULL` for a record written before it was counted,
-  NSQL-SHOW-009); never a statement's text. The
+  NSQL-SHOW-009) and `rows_produced` (the rows the statement returned;
+  `NULL` for a record written before they were counted, NSQL-SHOW-010);
+  never a statement's text. The
   counts are final once a query ended and so far while it runs on the
   gateway instance asked (its progress, for example "2 of about 5 rows
   scanned"); they are `NULL` for a statement without rows and for a

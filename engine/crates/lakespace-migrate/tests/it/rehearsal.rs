@@ -1,10 +1,14 @@
 //! The M6-007 runbook end to end, offline (TABLE_MIGRATION.md, "Offline
 //! rehearsal"): a sample export, `plan`, `CREATE TABLE` with the plan's
-//! column list through a LakeSpace session, `load` twice and `verify`, each
-//! `lakespace-migrate` step through the binary as an operator runs it. The
-//! warehouse is local; the session's DDL hook creates each table there with
-//! the gateway's schema builder, as the gateway's own hook does in the
-//! catalog.
+//! column list through a LakeSpace session, `load` twice (a pipe-fed table
+//! with the files its pipe already loaded) and `verify`, then the views
+//! (`plan-views`, created through the session, read back) and the task
+//! bodies (`plan-tasks`, `CREATE TASK` through the session). Each
+//! `lakespace-migrate` step runs through the binary as an operator runs it.
+//! The warehouse is local; the session's DDL hook creates each table there
+//! with the gateway's schema builder, as the gateway's own hook does in the
+//! catalog, and the session reads the loaded tables with the gateway's
+//! Iceberg provider at the verified snapshots.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -15,13 +19,21 @@ use async_trait::async_trait;
 use datafusion::arrow::array::{ArrayRef, Int64Array, StringArray};
 use datafusion::arrow::datatypes::{DataType, Field, Schema};
 use datafusion::arrow::record_batch::RecordBatch;
+use datafusion::arrow::util::display::{ArrayFormatter, FormatOptions};
+use datafusion::catalog::MemorySchemaProvider;
 use datafusion::common::TableReference;
+use datafusion::execution::SessionStateBuilder;
 use iceberg::spec::FormatVersion;
+use lakespace_iceberg::planner::BindOptions;
+use lakespace_iceberg::{LakeSpaceIcebergTableProvider, StorageProfile, StorageProfiles};
+use lakespace_migrate::views::apply::{Outcome, Session};
 use lakespace_sql::ErrorCode;
 use lakespace_sql::error::{LakeSpaceError, Result};
 use lakespace_sql::plan::LakeSpaceSession;
 use lakespace_sql::plan::ddl::{Created, NewTable, TableChange, TableDdl};
 use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
+use lakespace_sql::plan::tasks::NewTask;
+use lakespace_sql::plan::views::{NewView, ViewDefinition};
 use serde_json::{Value, json};
 
 use crate::support::{ExportSpec, Warehouse, write_export};
@@ -36,6 +48,8 @@ DISTRIBUTED BY HASH(`id`) BUCKETS 2
 PROPERTIES (\"replication_num\" = \"1\");";
 
 const OWNER: &str = "sales_owner";
+/// The signed-in user who creates the objects as `OWNER`.
+const OWNER_USER: &str = "ana";
 
 fn customers(ids: &[i64]) -> RecordBatch {
     let columns: Vec<ArrayRef> = vec![
@@ -51,7 +65,8 @@ fn customers(ids: &[i64]) -> RecordBatch {
     RecordBatch::try_new(Arc::new(schema), columns).unwrap()
 }
 
-/// `sales_owner` may create tables in `nova.sales`; nothing else.
+/// `sales_owner` may create tables, views and tasks in `nova.sales`;
+/// nothing else.
 #[derive(Debug)]
 struct Owner;
 
@@ -70,7 +85,7 @@ impl PolicyProvider for Owner {
 
     fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
         Ok(role == OWNER
-            && privilege == Privilege::Create
+            && matches!(privilege, Privilege::Create | Privilege::CreateTask)
             && *object
                 == Securable::Schema {
                     database: "nova".into(),
@@ -81,10 +96,59 @@ impl PolicyProvider for Owner {
 
 /// Creates each table in the local warehouse with the gateway's schema
 /// builder and format 3, and keeps its metadata location and definition.
+/// Views and tasks are recorded as the gateway's catalog records them:
+/// bound to object IDs.
 #[derive(Debug)]
 struct LocalDdl {
     warehouse: Warehouse,
     created: Mutex<BTreeMap<String, (String, NewTable)>>,
+    views: Mutex<BTreeMap<String, (String, NewView)>>,
+    tasks: Mutex<BTreeMap<String, NewTask>>,
+}
+
+impl LocalDdl {
+    async fn new(lake: &Path) -> Arc<LocalDdl> {
+        Arc::new(LocalDdl {
+            warehouse: Warehouse::new(lake).await,
+            created: Mutex::default(),
+            views: Mutex::default(),
+            tasks: Mutex::default(),
+        })
+    }
+
+    /// The object ID of a table or view, by full name.
+    fn id_of(&self, name: &TableReference) -> Option<String> {
+        if name.catalog() == Some("nova") && name.schema() == Some("sales") {
+            if self.created.lock().unwrap().contains_key(name.table()) {
+                return Some(format!("table-{}", name.table()));
+            }
+        }
+        self.views
+            .lock()
+            .unwrap()
+            .get(&name.to_string())
+            .map(|(id, _)| id.clone())
+    }
+
+    /// The full name of the object with ID `id`.
+    fn name_of(&self, id: &str) -> Option<TableReference> {
+        if let Some(t) = id.strip_prefix("table-") {
+            return Some(TableReference::full("nova", "sales", t.to_owned()));
+        }
+        self.views
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(_, (v, _))| v == id)
+            .map(|(n, _)| {
+                let parts: Vec<&str> = n.split('.').collect();
+                TableReference::full(
+                    parts[0].to_owned(),
+                    parts[1].to_owned(),
+                    parts[2].to_owned(),
+                )
+            })
+    }
 }
 
 impl std::fmt::Debug for Warehouse {
@@ -125,6 +189,158 @@ impl TableDdl for LocalDdl {
     async fn drop_table(&self, _: &TableReference, _: bool) -> Result<()> {
         Err(refused("DROP TABLE"))
     }
+
+    async fn object_ids(&self, objects: &[TableReference]) -> Result<Vec<String>> {
+        objects
+            .iter()
+            .map(|o| {
+                self.id_of(o)
+                    .ok_or_else(|| LakeSpaceError::new(ErrorCode::ObjectNotFound, o.to_string()))
+            })
+            .collect()
+    }
+
+    async fn create_view(&self, view: &TableReference, new: &NewView) -> Result<()> {
+        if self.id_of(view).is_some() {
+            return Err(LakeSpaceError::new(
+                ErrorCode::ObjectExists,
+                format!("{view} exists"),
+            ));
+        }
+        let mut views = self.views.lock().unwrap();
+        let id = format!("view-{}", views.len() + 1);
+        views.insert(view.to_string(), (id, new.clone()));
+        Ok(())
+    }
+
+    async fn view(&self, name: &TableReference) -> Result<Option<ViewDefinition>> {
+        let Some((id, new)) = self.views.lock().unwrap().get(&name.to_string()).cloned() else {
+            return Ok(None);
+        };
+        let sources = new
+            .sources
+            .iter()
+            .filter_map(|s| Some((s.clone(), self.name_of(s)?)))
+            .collect();
+        Ok(Some(ViewDefinition {
+            id,
+            definition: new.definition,
+            columns: new.columns,
+            sources,
+            invalid_reason: None,
+        }))
+    }
+
+    async fn create_task(
+        &self,
+        task: &TableReference,
+        new: &NewTask,
+        replace: Option<&str>,
+    ) -> Result<()> {
+        assert!(replace.is_none(), "{task}");
+        let mut tasks = self.tasks.lock().unwrap();
+        if tasks.contains_key(&task.to_string()) {
+            return Err(LakeSpaceError::new(
+                ErrorCode::ObjectExists,
+                format!("{task} exists"),
+            ));
+        }
+        tasks.insert(task.to_string(), new.clone());
+        Ok(())
+    }
+}
+
+/// `apply-views` through the session, with the gateway's outcomes: a name
+/// taken is `exists`, any other refusal `failed`.
+struct Owned<'a>(&'a mut LakeSpaceSession);
+
+#[async_trait]
+impl Session for Owned<'_> {
+    async fn execute(&mut self, sql: &str) -> Outcome {
+        match self.0.execute(sql).await {
+            Ok(_) => Outcome::Done,
+            Err(e) if e.code == ErrorCode::ObjectExists => Outcome::Exists,
+            Err(e) => Outcome::Refused(e.to_string()),
+        }
+    }
+}
+
+/// A session as `OWNER`, signed in as `OWNER_USER`, creating through `hook`.
+fn owner_session(hook: &Arc<LocalDdl>) -> LakeSpaceSession {
+    let mut session = LakeSpaceSession::new();
+    session.set_policy_provider(Arc::new(Owner));
+    session.set_user(OWNER_USER);
+    session.set_role(OWNER);
+    session.set_table_ddl(hook.clone());
+    session
+}
+
+/// Makes the loaded tables readable in `session` as `nova.sales.<name>`,
+/// each through the gateway's Iceberg provider at its verified snapshot.
+async fn read_loaded(session: &mut LakeSpaceSession, root: &Path, pinned: &[(&str, String, i64)]) {
+    let profiles = Arc::new(
+        StorageProfiles::new().with_profile("rehearsal", StorageProfile::local_fs(root.to_owned())),
+    );
+    let extension = profiles.clone();
+    session
+        .with_state(move |state| {
+            let config = state.config().clone().with_extension(extension);
+            Ok(SessionStateBuilder::new_from_existing(state)
+                .with_config(config)
+                .build())
+        })
+        .unwrap();
+    let ctx = session.context().clone();
+    ctx.catalog("nova")
+        .unwrap()
+        .register_schema("sales", Arc::new(MemorySchemaProvider::new()))
+        .unwrap();
+    for (name, location, snapshot) in pinned {
+        let options = BindOptions {
+            snapshot_id: Some(*snapshot),
+            ..Default::default()
+        };
+        let provider = LakeSpaceIcebergTableProvider::bind(
+            &profiles,
+            "rehearsal",
+            &format!("sales.{name}"),
+            location,
+            &options,
+        )
+        .await
+        .unwrap();
+        ctx.register_table(
+            TableReference::full("nova", "sales", (*name).to_owned()),
+            Arc::new(provider),
+        )
+        .unwrap();
+    }
+}
+
+/// The rows of `sql`, each `|`-joined.
+async fn rows(session: &mut LakeSpaceSession, sql: &str) -> Vec<String> {
+    let batches = session
+        .execute(sql)
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    let options = FormatOptions::default().with_null("NULL");
+    let mut out = vec![];
+    for b in &batches {
+        let fmts: Vec<_> = b
+            .columns()
+            .iter()
+            .map(|c| ArrayFormatter::try_new(c.as_ref(), &options).unwrap())
+            .collect();
+        for r in 0..b.num_rows() {
+            out.push(
+                fmts.iter()
+                    .map(|f| f.value(r).to_string())
+                    .collect::<Vec<_>>()
+                    .join("|"),
+            );
+        }
+    }
+    out
 }
 
 /// Runs the binary; the report it prints and its exit code.
@@ -143,8 +359,25 @@ fn path(p: &Path) -> &str {
     p.to_str().unwrap()
 }
 
-#[tokio::test]
-async fn the_runbook_moves_two_tables_offline_and_verifies_them() {
+/// Planning views and tasks in the session needs more stack than a test
+/// thread has, as in the SQL frontend's own tests.
+#[test]
+fn the_runbook_moves_two_tables_offline_and_verifies_them() {
+    std::thread::Builder::new()
+        .stack_size(32 << 20)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(runbook());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+async fn runbook() {
     let dir = tempfile::tempdir().unwrap();
     let export = dir.path().join("export");
     let lake = dir.path().join("lake");
@@ -193,14 +426,8 @@ async fn the_runbook_moves_two_tables_offline_and_verifies_them() {
 
     // 4. The targets, created with the plan's column lists by a LakeSpace
     // session as the role that will own them.
-    let hook = Arc::new(LocalDdl {
-        warehouse: Warehouse::new(&lake).await,
-        created: Mutex::default(),
-    });
-    let mut session = LakeSpaceSession::new();
-    session.set_policy_provider(Arc::new(Owner));
-    session.set_role(OWNER);
-    session.set_table_ddl(hook.clone());
+    let hook = LocalDdl::new(&lake).await;
+    let mut session = owner_session(&hook);
     // Declared lengths reach CREATE TABLE as the plan wrote them.
     assert_eq!(
         orders["columns_sql"],
@@ -231,6 +458,11 @@ async fn the_runbook_moves_two_tables_offline_and_verifies_them() {
             "metadata_location": location,
             "accept": json!([]),
         });
+        // An app pipe fills orders: the files it already loaded are kept
+        // with the import, so the gateway pipe never loads them again.
+        if name == "orders" {
+            e["loaded_files"] = json!([pipe_file()]);
+        }
         if let (Some(e), Some(extra)) = (e.as_object_mut(), extra.as_object()) {
             e.extend(extra.clone());
         }
@@ -253,6 +485,11 @@ async fn the_runbook_moves_two_tables_offline_and_verifies_them() {
         let t = table(&loaded, &format!("sales.{name}"));
         assert_eq!(t["status"], "loaded", "{t:#}");
         assert_eq!(t["export_rows"], rows);
+        assert_eq!(
+            codes(t, "info").contains(&"loaded_files"),
+            name == "orders",
+            "{t:#}"
+        );
         pinned.push((
             name,
             t["metadata_location"].as_str().unwrap().to_owned(),
@@ -273,13 +510,7 @@ async fn the_runbook_moves_two_tables_offline_and_verifies_them() {
         let t = table(&again, &format!("sales.{name}"));
         assert_eq!(t["snapshot_id"], *snapshot);
         assert_eq!(t["metadata_location"], location.as_str());
-        let info: Vec<&str> = t["info"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|i| i["code"].as_str().unwrap())
-            .collect();
-        assert!(info.contains(&"already_loaded"), "{t:#}");
+        assert!(codes(t, "info").contains(&"already_loaded"), "{t:#}");
     }
 
     // 7. Verify each table at the snapshot the load reported: the evidence
@@ -307,6 +538,154 @@ async fn the_runbook_moves_two_tables_offline_and_verifies_them() {
             .is_none(),
         "nothing was accepted"
     );
+
+    // 8. Views, after their tables: `plan-views` translates them, and the
+    // owner creates them through the session in dependency order. The
+    // session binds each statement to the loaded tables, read with the
+    // gateway's Iceberg provider at the verified snapshots.
+    write_views(&export);
+    let names = dir.path().join("names.json");
+    std::fs::write(
+        &names,
+        json!({"databases": {"sales": "nova.sales"}}).to_string(),
+    )
+    .unwrap();
+    let (views, code) = lakespace_migrate(&[
+        "plan-views",
+        "--export",
+        path(&export),
+        "--names",
+        path(&names),
+    ]);
+    assert_eq!(code, 0, "{views:#}");
+    assert_eq!(views["counts"], json!({"translated": 3}), "{views:#}");
+    read_loaded(&mut session, &hook.warehouse.root, &pinned).await;
+    let opened = lakespace_migrate::export::Export::open(&export).unwrap();
+    let names = lakespace_migrate::views::read_names(&names).unwrap();
+    for want in ["created", "exists"] {
+        // A rerun creates nothing twice.
+        let (applied, ok) =
+            lakespace_migrate::views::apply::apply(&opened, &names, &mut Owned(&mut session))
+                .await
+                .unwrap();
+        assert!(ok, "{applied:#}");
+        assert_eq!(applied["counts"], json!({want: 3}), "{applied:#}");
+    }
+    for (_, new) in hook.views.lock().unwrap().values() {
+        assert_eq!(new.owner_role.as_deref(), Some(OWNER));
+    }
+    // The canaries of step 8: each view returns the rows the source gave.
+    assert_eq!(
+        rows(
+            &mut session,
+            "SELECT id FROM nova.sales.big_orders ORDER BY id"
+        )
+        .await,
+        ["20", "21", "22", "23", "24"]
+    );
+    assert_eq!(
+        rows(&mut session, "SELECT n FROM nova.sales.big_order_count").await,
+        ["5"]
+    );
+    assert_eq!(
+        rows(
+            &mut session,
+            "SELECT name FROM nova.sales.customer_names WHERE name = 'n/a'"
+        )
+        .await,
+        ["n/a"]
+    );
+
+    // 9. Task bodies: `plan-tasks` translates the app's SQL task, and the
+    // owner creates it through the session, which binds every name in the
+    // body to the loaded table's object ID.
+    let tasks = dir.path().join("tasks.json");
+    std::fs::write(
+        &tasks,
+        json!({
+            "format": "lakespace-app-tasks/1",
+            "tasks": [{
+                "id": "41", "database": "sales", "name": "trim_orders",
+                "statements": ["DELETE FROM orders WHERE ifnull(amount, 0) < 0"],
+            }],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let names = dir.path().join("names.json");
+    let (planned, code) = lakespace_migrate(&[
+        "plan-tasks",
+        "--tasks",
+        path(&tasks),
+        "--names",
+        path(&names),
+    ]);
+    assert_eq!(code, 0, "{planned:#}");
+    assert_eq!(planned["result"], "TRANSLATED");
+    let task = &planned["tasks"][0];
+    assert_eq!(task["target"], "nova.sales.trim_orders", "{task:#}");
+    let body = task["statements"][0].as_str().unwrap();
+    assert!(!body.to_lowercase().contains("ifnull"), "{body}");
+    session
+        .execute(&format!(
+            "CREATE TASK nova.sales.trim_orders SCHEDULE = EVERY 1 DAY AS {body}"
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("CREATE TASK ... AS {body}: {e}"));
+    let created = hook.tasks.lock().unwrap()["nova.sales.trim_orders"].clone();
+    assert_eq!(created.body, [body]);
+    assert_eq!(created.run_role, OWNER);
+    assert_eq!(created.owner_principal, OWNER_USER);
+    assert_eq!(
+        created.bindings.values().collect::<Vec<_>>(),
+        ["table-orders"]
+    );
+}
+
+/// A file the app's pipe loaded into orders before the export, as `LIST
+/// @stage` gives it.
+fn pipe_file() -> Value {
+    json!({
+        "stage": "stage-orders-landing", "path": "orders/2026-12-01.csv",
+        "size": 5120, "etag": "\"9b2cf535f27731c974343645a3985328\"",
+    })
+}
+
+fn codes<'a>(t: &'a Value, field: &str) -> Vec<&'a str> {
+    t[field]
+        .as_array()
+        .map(|a| a.iter().map(|i| i["code"].as_str().unwrap()).collect())
+        .unwrap_or_default()
+}
+
+/// `views.json` and the `SHOW CREATE VIEW` texts of three views: one
+/// reading orders, one reading that view, one with a StarRocks function.
+fn write_views(export: &Path) {
+    let views = [
+        (
+            "big_orders",
+            "CREATE VIEW `big_orders` (`id`, `amount`) AS SELECT `sales`.`orders`.`id` AS `id`, \
+             `sales`.`orders`.`amount` AS `amount`\nFROM `default_catalog`.`sales`.`orders`\n\
+             WHERE `sales`.`orders`.`amount` > 20;",
+        ),
+        (
+            "big_order_count",
+            "CREATE VIEW `big_order_count` (`n`) AS SELECT count(*) AS `n` FROM `sales`.`big_orders`;",
+        ),
+        (
+            "customer_names",
+            "CREATE VIEW `customer_names` AS SELECT ifnull(`name`, 'n/a') AS `name` FROM `sales`.`customers`",
+        ),
+    ];
+    std::fs::create_dir_all(export.join("sales")).unwrap();
+    let mut objects = vec![];
+    for (name, ddl) in views {
+        let file = format!("sales/{name}.sql");
+        std::fs::write(export.join(&file), ddl).unwrap();
+        objects.push(json!({"database": "sales", "name": name, "kind": "view", "ddl": file}));
+    }
+    let file = json!({"format": "lakespace-starrocks-views/1", "objects": objects});
+    std::fs::write(export.join("views.json"), file.to_string()).unwrap();
 }
 
 const EVENTS: &str = "CREATE TABLE `events` (
@@ -409,14 +788,8 @@ async fn a_json_table_moves_as_variant_and_is_verified() {
     assert_eq!(noted, ["doc", "docs"]);
 
     // CREATE TABLE with the plan's column list.
-    let hook = Arc::new(LocalDdl {
-        warehouse: Warehouse::new(&lake).await,
-        created: Mutex::default(),
-    });
-    let mut session = LakeSpaceSession::new();
-    session.set_policy_provider(Arc::new(Owner));
-    session.set_role(OWNER);
-    session.set_table_ddl(hook.clone());
+    let hook = LocalDdl::new(&lake).await;
+    let mut session = owner_session(&hook);
     let columns = t["columns_sql"].as_str().unwrap();
     session
         .execute(&format!("CREATE TABLE nova.sales.events ({columns})"))

@@ -1235,6 +1235,11 @@ class QueryService:
                     break
                 finally:
                     SQL_SOURCE.reset(metric_token)
+            if results and file_id:
+                from app.modules.query.worksheet_session import discard_state
+
+                notices = await discard_state(session_id=session_id, file_id=file_id)
+                results[0].warnings[:0] = notices
             return results
 
     async def _held_run(

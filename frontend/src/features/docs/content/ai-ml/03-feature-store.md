@@ -16,6 +16,10 @@ key columns, a date-time column, and the feature columns. Your active role
 must be able to read those columns. Use the owner account or an authorized
 administrator to manage the definitions.
 
+Each Feature View version is saved as a table that holds what your active role
+can read. On a LakeSpace engine deployment that role also creates and owns the
+table, so it needs permission to create tables in the engine database.
+
 ## Create a Feature View
 
 1. Open **AI & ML → Feature Store**.

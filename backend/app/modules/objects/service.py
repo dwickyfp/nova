@@ -57,6 +57,27 @@ async def _gateway_tables(user: dict | None, role: str | None) -> list[Any]:
     return tables
 
 
+async def _gateway_objects(
+    database: str, schema: str | None, user: dict | None, role: str | None,
+) -> dict[str, list[dict]]:
+    """A database's tables and views as the caller's gateway session lists them.
+
+    Entries keep the StarRocks shape (``name``, ``database``, ``type``) and add
+    ``schema``, since a gateway database holds schemas; ``schema`` narrows the
+    listing to one of them. The gateway has no materialized views.
+    """
+    tables: list[dict] = []
+    views: list[dict] = []
+    for t in sorted(await _gateway_tables(user, role), key=lambda t: (t.schema, t.name)):
+        if t.database != database or (schema and t.schema != schema):
+            continue
+        view = t.table_type == "VIEW"
+        entry = {"name": t.name, "database": database, "schema": t.schema,
+                 "type": "VIEW" if view else "TABLE"}
+        (views if view else tables).append(entry)
+    return {"tables": tables, "views": views, "materialized_views": []}
+
+
 async def _gateway_tree(user: dict | None, role: str | None) -> list[dict]:
     """Gateway databases the caller's session lists, with their relation counts."""
     tables = await _gateway_tables(user, role)
@@ -181,8 +202,20 @@ class ObjectService:
         username: str,
         encrypted_password: str,
         role: str | None = None,
+        user: dict | None = None,
     ) -> dict | None:
-        """Get database detail with object counts."""
+        """Get database detail with object counts.
+
+        On the gateway engine the counts are what the caller's session lists;
+        a database it lists nothing in is not found, as in the Explorer, and
+        there is no database DDL.
+        """
+        if on_gateway():
+            found = await _gateway_objects(name, None, user, role)
+            if not found["tables"] and not found["views"]:
+                return None
+            return {"name": name, "ddl": None, "table_count": len(found["tables"]),
+                    "view_count": len(found["views"]), "mv_count": 0}
         db_info = await self._repo.get_database(
             name,
             username=username,
@@ -211,16 +244,25 @@ class ObjectService:
         username: str,
         encrypted_password: str,
         role: str | None = None,
+        schema: str | None = None,
+        user: dict | None = None,
     ) -> dict:
         """List objects in a database, optionally filtered by type.
 
         Args:
             database: Database name
             object_type: "all", "table", "view", "materialized_view"
+            schema: On the gateway engine, narrows the listing to one schema
 
         Returns:
             {"tables": [...], "views": [...], "materialized_views": [...]}
         """
+        if on_gateway():
+            found = await _gateway_objects(database, schema, user, role)
+            keep = {"table": "tables", "view": "views",
+                    "materialized_view": "materialized_views"}.get(object_type)
+            return {key: (rows if keep in (None, key) else [])
+                    for key, rows in found.items()}
         if object_type == "table":
             tables = await self._repo.list_tables(
                 database,

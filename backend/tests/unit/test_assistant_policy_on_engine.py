@@ -233,6 +233,22 @@ def test_elsewhere_the_grammar_still_decides(monkeypatch, tool):
     assert tool.classification_for(_call("DELETE FROM t")) == "denied"
 
 
+def test_the_model_is_told_the_sql_of_the_engine_it_runs_on(monkeypatch, tool):
+    from app.sql_frontend.engine.starrocks import StarRocksEngine
+
+    monkeypatch.setattr(module, "current_engine", lambda: Engine(analysis()))
+    on_lakespace = tool.description
+    assert "SHOW VIEWS IN SCHEMA" in on_lakespace and "DESCRIBE VIEW" in on_lakespace
+    # The StarRocks spellings fail on the gateway: uppercase information_schema
+    # columns, SHOW CREATE VIEW, and "SHOW VIEWS is unsupported".
+    for starrocks_only in ("TABLE_NAME", "TABLE_SCHEMA", "SHOW CREATE", "unsupported", "Nova"):
+        assert starrocks_only not in on_lakespace
+
+    monkeypatch.setattr(module, "current_engine", lambda: StarRocksEngine())
+    assert "information_schema.views" in tool.description
+    assert "SHOW VIEWS is unsupported" in tool.description
+
+
 class _CallerEngine:
     """An engine that analyses statements, recording each caller session."""
 

@@ -174,6 +174,37 @@ async def test_an_engine_refusal_is_a_failed_result_that_never_runs(
     assert session.executed == [] and audits[-1]["status"] == "ERROR"
 
 
+#: The gateway's binding refusal (NSQL-VAL-008): a table the role may not use
+#: reads exactly as a missing one, so the refusal does not reveal it exists.
+_NOT_FOUND = {
+    "code": "LAKESPACE_OBJECT_NOT_FOUND", "sqlstate": "42S02",
+    "message": "an object the statement names does not exist or the active role may not use it",
+}
+
+
+async def test_a_role_without_a_grant_is_refused_at_binding_and_audited(
+    monkeypatch, audits, no_app_grammar,
+) -> None:
+    sql = "SELECT name FROM lake.public.emp"
+    session = _Session({sql: _analysis(dict(SELECT, error=_NOT_FOUND))})
+    service, engine = _service(monkeypatch, session)
+    result = await service.execute(
+        sql, "bob", "", database="lake", role="reader", session_id="s1", max_rows=100,
+    )
+    # Refused before anything runs: no rows, the bound analysis was asked as bob.
+    assert result.error == _NOT_FOUND["message"]
+    assert result.error_code == "lakespace_object_not_found"
+    assert (result.columns, result.rows) == ([], [])
+    assert session.analyzed == [(sql, True)] and session.executed == []
+    assert engine.opened == 1
+    # One failed audit row under the caller and the role, with the refusal.
+    assert len(audits) == 1
+    row = audits[0]
+    assert (row["user_name"], row["active_role"], row["status"]) == ("bob", "reader", "ERROR")
+    assert row["error_message"] == _NOT_FOUND["message"]
+    assert row["sql_text"] == sql and row["rows_affected"] is None
+
+
 async def test_writing_to_a_stage_needs_the_export_context(
     monkeypatch, audits, no_app_grammar,
 ) -> None:

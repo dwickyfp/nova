@@ -24,6 +24,7 @@ class Detector(StrEnum):
     CONTENTION = "contention"
     MATERIALIZED_VIEW = "materialized_view"
     RARE_SLOW = "rare_slow"
+    TABLE_COMPACTION = "table_compaction"
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ class Facts:
     saturated: bool | None = None
     compatible_aggregates: int = 0
     mv_eligible: bool = False
+    compaction_recommended: bool = False
     negative_evidence: tuple[str, ...] = ()
     memory_limit_exceeded: bool = False
     query_timed_out: bool = False
@@ -155,6 +157,14 @@ def detect(facts: Facts, policy: Policy) -> list[Finding]:
         Detector.MATERIALIZED_VIEW,
         facts.mv_eligible and facts.compatible_aggregates >= 2 and n >= 20,
         {"compatible_aggregates": facts.compatible_aggregates, "count": n},
+        "info",
+    )
+    # The gateway's own table health recommends compaction; a frequent
+    # family that reads the table is where it pays off.
+    add(
+        Detector.TABLE_COMPACTION,
+        facts.compaction_recommended and n >= 20,
+        {"count": n},
         "info",
     )
     add(

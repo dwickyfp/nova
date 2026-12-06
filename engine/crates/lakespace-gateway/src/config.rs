@@ -1139,6 +1139,32 @@ mod tests {
         }
     }
 
+    /// W5 R12: the blocks the production bootstrap writes
+    /// (docker/lakespace-engine/bootstrap.py, with the values of
+    /// deploy/production/compose.yaml) are accepted as written.
+    #[test]
+    fn the_production_bootstrap_settings_are_accepted() {
+        let c = GatewayConfig::parse(&config(
+            "127.0.0.1:0",
+            r#", "ai_functions": {"endpoint": "http://lakespace-web:8000",
+                  "token": {"file": "/run/secrets/gateway_internal_token"},
+                  "batch_rows": 16, "concurrency": 4, "timeout_secs": 60,
+                  "max_rows": 10000, "max_tokens": 1000000},
+                "ml_functions": {"endpoint": "http://lakespace-web:8000",
+                  "token": {"file": "/run/secrets/gateway_internal_token"},
+                  "batch_rows": 1000, "concurrency": 4, "timeout_secs": 120,
+                  "max_rows": 1000000},
+                "pools": [{"name": "default", "max_concurrent": 16, "queue_len": 64,
+                  "queue_timeout_ms": 30000, "memory_bytes": 3221225472,
+                  "spill_bytes": 3221225472, "statement_timeout_ms": 0}],
+                "drain_secs": 45"#,
+        ))
+        .unwrap();
+        assert_eq!(c.drain_secs, 45);
+        assert_eq!(c.pools[0].memory_bytes, 3 << 30);
+        assert_eq!(c.ai_functions.unwrap().limits().max_tokens, 1_000_000);
+    }
+
     /// The coordinator needs a plain instance name and sane intervals; the
     /// drain is at most an hour.
     #[test]

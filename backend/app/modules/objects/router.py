@@ -50,6 +50,7 @@ async def get_database(
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         role=role,
+        user=user,
     )
     if not detail:
         raise HTTPException(status_code=404, detail=f"Database '{database}' not found")
@@ -65,6 +66,7 @@ async def list_objects(
     database: str,
     type: str = "all",
     role: str | None = None,
+    schema: str | None = Query(None),
 ):
     """List objects in a database. Filter by type: all, table, view, materialized_view."""
     if type not in ("all", "table", "view", "materialized_view"):
@@ -75,6 +77,8 @@ async def list_objects(
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         role=role,
+        schema=schema,
+        user=user,
     )
 
 
@@ -86,6 +90,7 @@ async def list_tables(
     user: CurrentUser,
     database: str,
     role: str | None = None,
+    schema: str | None = Query(None),
 ):
     """List all tables in a database."""
     tables = await object_service.list_objects(
@@ -94,6 +99,8 @@ async def list_tables(
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         role=role,
+        schema=schema,
+        user=user,
     )
     return {"tables": tables["tables"], "count": len(tables["tables"])}
 
@@ -126,6 +133,7 @@ async def list_views(
     user: CurrentUser,
     database: str,
     role: str | None = None,
+    schema: str | None = Query(None),
 ):
     """List all views in a database."""
     views = await object_service.list_objects(
@@ -134,6 +142,8 @@ async def list_views(
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         role=role,
+        schema=schema,
+        user=user,
     )
     return {"views": views["views"], "count": len(views["views"])}
 

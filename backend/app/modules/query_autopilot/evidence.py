@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -11,6 +12,7 @@ from uuid import UUID, uuid4
 from app.common.identifiers import check_identifier
 from app.common.sql_guard import redact_sql_credentials
 from app.core.config import settings
+from app.modules.query_autopilot import gateway_evidence as gateway
 from app.modules.query_autopilot.models import Availability, Evidence, Policy, Scope, utcnow
 from app.modules.query_autopilot.payloads import PayloadStore
 from app.modules.query_autopilot.runtime import (
@@ -77,12 +79,19 @@ class EvidenceCollector:
         family_id: str,
         scope: Scope,
         kind: str,
-        statement: str,
+        statement: str | None,
         connection,
         query_ids: tuple[str, ...] = (),
         observed_at: datetime | None = None,
         parameter_digest: str | None = None,
+        summarize: Callable[[list[str], list], dict] | None = None,
     ) -> Evidence:
+        """Run one evidence statement and keep its payload and summary.
+
+        ``statement`` is ``None`` when the selected engine has no statement
+        for this evidence; it is then recorded as unsupported and nothing is
+        sent. ``summarize`` replaces the StarRocks summary of ``kind``.
+        """
         identifier = str(uuid4())
         now = utcnow()
         policy = Policy.model_validate(await self.repository.get("policies", "default") or {})
@@ -92,7 +101,7 @@ class EvidenceCollector:
             cohort_id=scope.cohort_id,
             kind=kind,
             availability=Availability.UNAVAILABLE,
-            source="starrocks",
+            source="lakespace" if gateway.on_gateway() else "starrocks",
             collected_at=now,
             expires_at=now + timedelta(hours=policy.payload_hours),
             query_ids=query_ids,
@@ -108,7 +117,9 @@ class EvidenceCollector:
             expires_at=record.expires_at,
         )
         try:
-            feature = {
+            if statement is None:
+                raise EvidenceUnsupported("engine_capability_unavailable")
+            feature = None if summarize else {
                 "profile": "query_profiles",
                 "analyzed_profile": "query_profiles",
                 "logs": "be_logs",
@@ -144,7 +155,9 @@ class EvidenceCollector:
             ):
                 raise ValueError("evidence_not_retained_by_engine")
             reference = await self.payloads.put(identifier, text)
-            if kind == "plan":
+            if summarize is not None:
+                summary = summarize(result.columns, result.rows)
+            elif kind == "plan":
                 summary = structured_plan(text)
             elif kind == "analyzed_profile":
                 from app.modules.query_autopilot.profile import analyzed_profile_summary
@@ -206,10 +219,36 @@ class EvidenceCollector:
         )
         return record
 
+    async def plan(
+        self, family_id: str, scope: Scope, sample: str, connection, *,
+        parameter_digest: str | None = None,
+    ) -> Evidence:
+        """The replay sample's plan: ``EXPLAIN COSTS`` on StarRocks, the
+        gateway's ``EXPLAIN`` on LakeSpace."""
+        if gateway.on_gateway():
+            return await self.capture(
+                family_id=family_id, scope=scope, kind="plan",
+                statement=gateway.explain(sample), connection=connection,
+                parameter_digest=parameter_digest, summarize=gateway.plan_summary,
+            )
+        return await self.capture(
+            family_id=family_id, scope=scope, kind="plan",
+            statement="EXPLAIN COSTS " + sample, connection=connection,
+            parameter_digest=parameter_digest,
+        )
+
     async def profile(
         self, family_id: str, scope: Scope, query_id: str, connection, *, observed_at=None
     ) -> Evidence:
         identifier = str(UUID(query_id))
+        if gateway.on_gateway():
+            # The statement's record in the gateway's query history.
+            return await self.capture(
+                family_id=family_id, scope=scope, kind="profile",
+                statement=gateway.describe_query(identifier), connection=connection,
+                query_ids=(identifier,), observed_at=observed_at,
+                summarize=lambda columns, rows: gateway.query_summary(columns, rows, identifier),
+            )
         return await self.capture(
             family_id=family_id,
             scope=scope,
@@ -228,7 +267,7 @@ class EvidenceCollector:
             family_id=family_id,
             scope=scope,
             kind="analyzed_profile",
-            statement=f"ANALYZE PROFILE FROM '{identifier}'",
+            statement=None if gateway.on_gateway() else f"ANALYZE PROFILE FROM '{identifier}'",
             connection=connection,
             query_ids=(identifier,),
             observed_at=observed_at,
@@ -237,6 +276,23 @@ class EvidenceCollector:
     async def statistics(
         self, family_id: str, scope: Scope, table: str, connection
     ) -> list[Evidence]:
+        if gateway.on_gateway():
+            # The gateway keeps no statistics metadata to read; its table
+            # health names the maintenance (statistics included) it recommends.
+            return [
+                await self.capture(
+                    family_id=family_id, scope=scope, kind="statistics",
+                    statement=None, connection=connection,
+                ),
+                await self.capture(
+                    family_id=family_id, scope=scope, kind="table",
+                    statement=gateway.table_health(table, scope.database),
+                    connection=connection,
+                    summarize=lambda columns, rows: gateway.health_summary(
+                        columns, rows, table, scope.database
+                    ),
+                ),
+            ]
         path = quote_path(table)
         database = check_identifier(
             path.split(".")[-2].strip("`") if "." in path else scope.database, field="database"
@@ -270,7 +326,7 @@ class EvidenceCollector:
             scope=scope,
             kind="resource",
             connection=connection,
-            statement=(
+            statement=None if gateway.on_gateway() else (
                 "SELECT BE_ID,NAME,LABELS,VALUE FROM information_schema.be_metrics "
                 f"WHERE LABELS = 'name={group}' AND NAME LIKE 'resource_group_%' LIMIT 1000"
             ),
@@ -282,7 +338,7 @@ class EvidenceCollector:
             family_id=family_id,
             scope=scope,
             kind="logs",
-            statement=(
+            statement=None if gateway.on_gateway() else (
                 f"SELECT * FROM information_schema.be_logs WHERE LOG LIKE "
                 f"'%{identifier}%' LIMIT 200"
             ),

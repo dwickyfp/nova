@@ -1,1 +1,1 @@
-<query_id>|alice|analyst|default|read|succeeded|NULL|NULL|<started_at>|<finished_at>|0|0|3|<peak_memory_bytes>|<cpu_time_ms>|{"sales.double":2}
+<query_id>|alice|analyst|default|read|succeeded|NULL|NULL|<started_at>|<finished_at>|0|0|3|<peak_memory_bytes>|<cpu_time_ms>|2|{"sales.double":2}

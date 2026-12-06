@@ -9,7 +9,12 @@ from app.common.audit import write_audit_log
 from app.common.identifiers import check_identifier
 from app.core.redis import session_store
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.query_autopilot.actions import action_sql, native_structure, require_native_action
+from app.modules.query_autopilot.actions import (
+    GATEWAY_RECOMMENDATIONS,
+    action_sql,
+    native_structure,
+    require_native_action,
+)
 from app.modules.query_autopilot.aggregation import aggregate
 from app.modules.query_autopilot.correctness import prove_result
 from app.modules.query_autopilot.engine_state import (
@@ -264,7 +269,7 @@ class AutopilotService:
             or candidate.owned_object
         ):
             raise ValueError("new_candidate_must_be_unapproved")
-        if candidate.kind not in {
+        unchecked = {
             "MATERIALIZED_VIEW",
             "PLAN_BASELINE",
             "NATIVE_FEEDBACK",
@@ -274,7 +279,12 @@ class AutopilotService:
             "APPLICATION_SQL",
             "DESTRUCTIVE",
             "SECURITY_POLICY",
-        }:
+        }
+        if native_structure():
+            # A LakeSpace recommendation is a gateway statement; the caller's
+            # session analyzes it before it is saved.
+            unchecked -= GATEWAY_RECOMMENDATIONS
+        if candidate.kind not in unchecked:
             if native_structure():
                 caller = SecurityContext.from_session(user, database=candidate.scope.database)
                 scope = candidate.scope.model_copy(update={
@@ -597,6 +607,8 @@ class AutopilotService:
                 return {"state": "BLOCKED", "reason": "candidate_changed"}
             if kind == "experiment":
                 return await self.run_experiment(candidate, enrollment, policy, job)
+            if kind == "recommend":
+                return await self.check_recommendation(candidate)
             if kind == "apply":
                 prior = await self.repo.get("actions", job["id"])
                 if prior and prior.get("state") == "APPLIED":
@@ -699,12 +711,11 @@ class AutopilotService:
                         category="diagnostic",
                     )
                     capture = EvidenceCollector(self.sql, self.repo, self.payloads)
-                    await capture.capture(
-                        family_id=placeholder.family_id,
-                        scope=enrollment.scope,
-                        kind="plan",
-                        statement="EXPLAIN COSTS " + sample,
-                        connection=connection,
+                    await capture.plan(
+                        placeholder.family_id,
+                        enrollment.scope,
+                        sample,
+                        connection,
                         parameter_digest=selected.summary.get("parameter_digest"),
                     )
                     if selected.summary.get("profile_requested"):
@@ -822,6 +833,7 @@ class AutopilotService:
                 kind = {
                     "statistics": "STATISTICS",
                     "materialized_view": "MATERIALIZED_VIEW",
+                    "table_compaction": "TABLE_OPTIMIZE",
                 }.get(finding["detector"])
                 if kind is None or not finding["evidence_ids"]:
                     continue
@@ -847,8 +859,44 @@ class AutopilotService:
                 candidate = candidate.model_copy(
                     update={"evidence_digest": await self.evidence_digest(candidate)}
                 )
+                try:
+                    require_native_action(candidate.kind)
+                    if candidate.kind in GATEWAY_RECOMMENDATIONS:
+                        action_sql(candidate)
+                except ValueError:
+                    # The selected engine has no statement for it, or not
+                    # for these targets: nothing is proposed.
+                    continue
                 await self._candidate(candidate)
-                if policy.mode != Mode.OBSERVE and enrollment.replay_opt_in:
+                if candidate.kind in GATEWAY_RECOMMENDATIONS:
+                    # The owner runs a recommendation; the Autopilot service,
+                    # acting as the owner, has the gateway analyze it first.
+                    operation_id = "recommend:" + candidate.id
+                    await self.repo.put(
+                        "jobs",
+                        operation_id,
+                        {
+                            "id": operation_id,
+                            "kind": "recommend",
+                            "state": "QUEUED",
+                            "version": 1,
+                            "candidate_id": candidate.id,
+                            "enrollment_id": candidate.enrollment_id,
+                            "enrollment_revision": candidate.enrollment_version,
+                            "policy_version": candidate.policy_version,
+                            "cohort_id": candidate.scope.cohort_id,
+                            "candidate_version": candidate.version,
+                            "candidate_binding": candidate.binding,
+                            "automatic": True,
+                            "actor": candidate.scope.principal,
+                            "actor_role": candidate.scope.active_role,
+                            "actor_version": candidate.scope.security_context_version,
+                            "actor_session_id": None,
+                        },
+                        state="QUEUED",
+                        insert_only=True,
+                    )
+                elif policy.mode != Mode.OBSERVE and enrollment.replay_opt_in:
                     operation_id = "experiment:" + candidate.id
                     await self.repo.put(
                         "jobs",
@@ -874,6 +922,31 @@ class AutopilotService:
                         state="QUEUED",
                         insert_only=True,
                     )
+
+    async def check_recommendation(self, candidate: Candidate) -> dict:
+        """Have the gateway analyze a recommendation in the job's session.
+
+        The session is the Autopilot service principal acting as the
+        candidate's owner under its role, so a statement the owner may not
+        run is refused here, before anyone is shown it. A refused
+        recommendation is blocked with the reason; nothing is executed.
+        """
+        if candidate.kind not in GATEWAY_RECOMMENDATIONS or not native_structure():
+            return {"state": "BLOCKED", "reason": "unsupported_operation"}
+        if candidate.state != State.PROPOSED:
+            return {"state": "COMPLETED", "reason": "recommendation_already_decided"}
+        try:
+            statements = await self.validated_actions(candidate)
+        except AuthorizationUnavailable as exc:
+            return {"state": "BLOCKED", "reason": str(exc)}
+        except ValueError as exc:
+            await self._candidate(transition(candidate, State.BLOCKED, reason=str(exc)))
+            return {"state": "BLOCKED", "reason": str(exc)}
+        return {
+            "state": "COMPLETED",
+            "reason": "recommendation_analyzed",
+            "statement_digests": [digest(statement) for statement in statements],
+        }
 
     async def run_experiment(
         self, candidate: Candidate, enrollment: Enrollment, policy: Policy, job: dict
@@ -1193,12 +1266,8 @@ class AutopilotService:
                     )
 
                 async def apply_trial():
-                    before_plan = await evidence.capture(
-                        family_id=candidate.family_id,
-                        scope=sandbox,
-                        kind="plan",
-                        statement="EXPLAIN COSTS " + replay,
-                        connection=connection,
+                    before_plan = await evidence.plan(
+                        candidate.family_id, sandbox, replay, connection
                     )
                     plans["before"] = before_plan.summary
                     if (
@@ -1303,12 +1372,8 @@ class AutopilotService:
                             connection=connection,
                             category="experiment",
                         )
-                    after_plan = await evidence.capture(
-                        family_id=candidate.family_id,
-                        scope=sandbox,
-                        kind="plan",
-                        statement="EXPLAIN COSTS " + replay,
-                        connection=connection,
+                    after_plan = await evidence.plan(
+                        candidate.family_id, sandbox, replay, connection
                     )
                     plans["after"] = after_plan.summary
 
