@@ -37,7 +37,7 @@ from app.modules.task_orchestration.execution import (
 from app.modules.task_orchestration.script_task import run_sql_script
 from app.modules.users.lakespace_roles import LakeSpaceRoleAdmin, RoleAdminError
 from app.modules.users.lakespace_users import LakeSpaceUserAdmin
-from app.modules.users.schemas import RolePrivilegeChange, UserCreate
+from app.modules.users.schemas import UserCreate
 from app.sql_frontend.engine import selection, starrocks
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.nova import NovaEngine
@@ -77,8 +77,7 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
         pytest.skip("requires the disposable catalog stack")
     iceberg = catalog_config(Path(stack_dir))
     database = "taskrun_" + uuid4().hex[:12]
-    # A schema of its own: the catalog is shared, and only a schema this test
-    # creates has the catalog record a USAGE grant names.
+    # A schema of its own: the Iceberg catalog is shared with other tests.
     space = "s_" + uuid4().hex[:12]
     schema = f"{database}.{space}"
     orders = f"orders_{uuid4().hex[:12]}"
@@ -111,15 +110,15 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
             {"name": "task_worker", "kind": "service",
              "purposes": ["task_worker_impersonation"], "roles": ["task_role"]},
         ],
-        # Every role a configured user names is configured; what they may
-        # read comes from the store, so analyst and task_role grant nothing here.
+        # Every role a configured user names is configured. Alice's role reads
+        # the table; the task worker's role reads nothing.
         "roles": [
             {"name": "accountadmin", "grants": [{"table": table}], "privileges": [
                 {"privilege": "create", "on": database},
                 {"privilege": "create", "on": schema},
                 {"privilege": "ownership", "on": table},
             ]},
-            {"name": "analyst", "grants": []},
+            {"name": "analyst", "grants": [{"table": table}]},
             {"name": "task_role", "grants": []},
         ],
     }
@@ -137,28 +136,13 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
         admin = LakeSpaceRoleAdmin()
         for role in ("analyst", "task_role"):
             await admin.create_role(ADMIN, role)
-        # IMPERSONATE names a user of the user store: alice, holding analyst.
+        # IMPERSONATE names a role and a user of the stores: alice, holding analyst.
         await LakeSpaceUserAdmin().create(ADMIN, UserCreate(
             username="alice", password="owner run " + secrets.token_hex(8),
             granted_roles=["analyst"], default_role_mode="explicit",
             default_roles=["analyst"],
         ))
 
-        # A read needs USAGE on the database and the schema as well as SELECT.
-        for change in (
-            RolePrivilegeChange(scope="CATALOG", catalog=database, privilege="USAGE"),
-            RolePrivilegeChange(scope="DATABASE", catalog=database, database=space,
-                                privilege="USAGE"),
-            RolePrivilegeChange(scope="TABLE", catalog=database, database=space,
-                                object_name=orders, privilege="SELECT",
-                                selector_mode="specific"),
-        ):
-            # Until the store has the new objects' owner the gateway refuses it.
-            await _until(
-                lambda change=change: admin.change_privilege(ADMIN, "analyst", change,
-                                                             grant=True),
-                f"the {change.privilege} grant on {change.scope} was accepted",
-            )
         granted = await store.call(
             "SELECT nova_meta.grant_impersonation(%s,%s) AS outcome", ("alice", "task_role"))
         assert granted["outcome"] == "granted"
