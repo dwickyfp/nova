@@ -716,6 +716,8 @@ impl Connections {
             c.rows.lock().unwrap().insert(
                 (*name).into(),
                 ConnectionInfo {
+                    id: "00000000-0000-0000-0000-000000000001".into(),
+                    endpoint_revision: 1,
                     name: (*name).into(),
                     connector_type: (*kind).into(),
                     endpoint: (*endpoint).into(),

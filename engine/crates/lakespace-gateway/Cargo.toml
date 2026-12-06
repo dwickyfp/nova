@@ -36,7 +36,7 @@ log = { workspace = true }
 object_store = { workspace = true, features = ["aws"] }
 prost = { workspace = true }
 # The AI functions' calls to the app's internal API.
-reqwest = { version = "0.13", default-features = false, features = ["json"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -51,6 +51,7 @@ tokio-rustls = { workspace = true }
 # TLS on the same rustls/aws-lc stack iceberg-rust already brings in.
 tonic = { workspace = true, features = ["tls-aws-lc"] }
 uuid = { workspace = true }
+zeroize = "1.9"
 
 [[bin]]
 name = "lakespace-gateway"

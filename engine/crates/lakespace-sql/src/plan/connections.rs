@@ -57,6 +57,8 @@ pub struct ConnectionChange {
 /// A stored connection, as `SHOW CONNECTIONS` lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionInfo {
+    pub id: String,
+    pub endpoint_revision: i64,
     pub name: String,
     pub connector_type: String,
     pub endpoint: String,
@@ -270,7 +272,7 @@ impl LakeSpaceSession {
 
     /// Whether the active role holds `privilege` on `connection`, or is
     /// the role that owns it.
-    async fn authorize_connection(
+    pub(super) async fn authorize_connection(
         &self,
         privilege: policy::Privilege,
         connection: &ConnectionInfo,
@@ -525,6 +527,19 @@ impl LakeSpaceSession {
             .visible_connection(catalog.as_ref(), &name)
             .await?
             .ok_or_else(|| not_found(&name))?;
-        super::discovery::properties(&batch(&[found])?, GIVEN)
+        let identity = [
+            ("object_id", found.id.clone()),
+            ("endpoint_revision", found.endpoint_revision.to_string()),
+        ];
+        let mut properties = batch(&[found])?;
+        for (name, value) in identity {
+            let mut fields = properties.schema().fields().to_vec();
+            fields.push(Arc::new(Field::new(name, DataType::Utf8, false)));
+            let mut columns = properties.columns().to_vec();
+            columns.push(Arc::new(StringArray::from(vec![value])));
+            properties = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
+                .map_err(|e| engine_error(e.into()))?;
+        }
+        super::discovery::properties(&properties, GIVEN)
     }
 }

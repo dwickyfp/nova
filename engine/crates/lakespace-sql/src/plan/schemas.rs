@@ -44,6 +44,18 @@ impl LakeSpaceSession {
     /// `CREATE SCHEMA [IF NOT EXISTS] s [COMMENT = '...'] [RETENTION = n DAYS]`.
     pub(crate) async fn create_schema(&self, c: &Create) -> Result<()> {
         let properties = match &c.body {
+            CreateBody::Database {
+                from_connection: Some(connection),
+                properties,
+            } => {
+                if !properties.is_empty() || c.or_replace {
+                    return Err(LakeSpaceError::new(
+                        ErrorCode::FeatureUnsupported,
+                        "properties and OR REPLACE are not supported on a linked database",
+                    ));
+                }
+                return self.create_link(c, connection).await;
+            }
             CreateBody::Database { .. } => return Err(not_a_database_statement("CREATE DATABASE")),
             CreateBody::Schema { clone: Some(_), .. } => {
                 return Err(LakeSpaceError::new(
@@ -91,6 +103,21 @@ impl LakeSpaceSession {
     /// `DROP SCHEMA [IF EXISTS] s [RESTRICT | CASCADE]`.
     pub(crate) async fn drop_schema(&self, d: &Drop) -> Result<()> {
         if d.kind == ObjectKind::Database {
+            let name = parts(&d.name);
+            if let ([database], Some(catalog)) = (name.as_slice(), &self.linked_catalog)
+                && let Some(link) = catalog.get(database).await?
+            {
+                let role = self.role().ok_or_else(|| {
+                    LakeSpaceError::new(ErrorCode::PermissionDenied, "missing active role")
+                })?;
+                if role != link.owner {
+                    return Err(LakeSpaceError::new(
+                        ErrorCode::PermissionDenied,
+                        "only the linked database owner may drop it",
+                    ));
+                }
+                return catalog.drop_link(database, &link.connection.id, role).await;
+            }
             return Err(not_a_database_statement("DROP DATABASE"));
         }
         let (database, schema) = self.schema_name(&d.name)?;
