@@ -108,7 +108,7 @@ async def test_a_model_chart_becomes_a_native_draft_chart_with_its_governed_sour
     ('c = Chart("evidence_1", "line", "month", "profit", "Profit")', "no column"),
     ('c = Chart("evidence_9", "line", "month", "revenue", "Revenue")', "evidence_9"),
     ('m = Metric("Revenue", @Value("evidence_1", "revenue", "value", {month: "2025"}))', "rows"),
-    ('d = DatavizChart("x", {}, "dr1.forged.mac")', "Nova"),  # rebrand-r3f: keep (assistant text, R4)
+    ('d = DatavizChart("x", {}, "dr1.forged.mac")', "Nova"),  # rebrand-r3f: keep (R4 text)
     ("root = Header(\"Not a page\")", "Page"),
     ('$x = @Value("evidence_1", "revenue")', "literal"),
 ])
