@@ -12,8 +12,10 @@ from uuid import uuid4
 
 import pytest
 
+from app.core.metadata_db import MetadataPermissionDenied
 from app.core.metadata_migrations import migrate, revert
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
+from tests.integration.test_metadata_policy_ownership import store  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
 
@@ -98,3 +100,23 @@ async def test_the_engine_login_holds_the_store_and_maintenance_nothing(environm
     assert reapplied.applied_versions == (80,)
     assert await holder(environment, "nova_meta_engine") == ALL
     assert await holder(environment, "nova_meta_maintenance") == NOTHING
+
+
+async def test_the_engine_login_writes_only_its_triggers_audit_records(store):  # noqa: F811
+    """The store's audit triggers record the engine login's changes, under
+    their own insert policy; the login itself writes no audit record."""
+    table = uuid4()
+    assert await store.grant(table, "builder") == "granted"
+    [event] = await store.events(table)
+    assert (event["action"], event["user_name"], event["writer_role"]) == (
+        "OWNERSHIP_GRANTED", "nova-object-ownership", "nova_meta_engine")
+    for object_type, table_name in (("engine_object", "nova_object_ownership"),
+                                    ("nova_role", "nova_roles"), ("query", None)):
+        with pytest.raises(MetadataPermissionDenied):
+            await store.call(
+                "INSERT INTO nova_meta.audit_log (query_id,event_type,object_type,action,"
+                "status,decision,metadata_table) VALUES (%s,'metadata',%s,'FORGED',"
+                "'SUCCESS','ALLOW',%s)", (str(uuid4()), object_type, table_name))
+    forged = await store.inspect(
+        "SELECT count(*) AS n FROM nova_meta.audit_log WHERE action='FORGED'")
+    assert forged[0]["n"] == 0
