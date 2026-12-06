@@ -71,7 +71,7 @@ of W5.
 | R10 | `NOVA_SYSTEM` metadata off StarRocks | Metadata owners | Every row of `METADATA_OWNERSHIP.csv` is PG authority or retired | See the [ownership inventory](../production-refactor/METADATA_OWNERSHIP.csv) for each owner’s runtime disposition and the [metadata import step](#w5-control-metadata) for its receipt |
 | R11 | The gateway is the only SQL parser | Lane A (parse, bind and classify API over Flight), then Lane C (app consumers, after roles and views/MVs) | The app parses no SQL. Each consumer in [App users of the SQL parser](#app-users-of-the-sql-parser) calls the gateway API, with tests, or is retired | Decided 2026-12-05. Stage 1 of the API built: [`AnalyzeStatements`](STATEMENT_ANALYSIS.md), `GatewaySession.analyze`, and in the Engine Port `EngineSession.analyze` with the engine capability `analyzes_statements` (StarRocks refuses `analyze` explicitly, with no fallback). A consumer uses `analyze` where the engine analyses statements and keeps its current path elsewhere until step 11. The assistant and Studio use gateway analysis for the consumer paths listed below. The checklist for step 11 is the Status column of [App users of the SQL parser](#app-users-of-the-sql-parser). Autopilot rewrites come later |
 | R12 | Production Compose with the gateway, Polaris, object storage and the engine database | Lane A with the deployment owner | `docker compose config` on the credential-free template. Startup is fail-closed when the gateway is not ready (#499). FE served by its own nginx image: a frontend service separate from the API gateway nginx, which routes `/` to it and `/api` to the backend on one origin | Template in [deploy/production](../../../deploy/production/README.md): secrets from files, `__REQUIRED__` stops startup, only 443 and 4406 published. CI checks the resolved file, a refused start without secrets, and healthy infrastructure from generated secrets. The app, gateway, Polaris and OpenSandbox have not started together on a production host. CI builds and checks the [frontend nginx image](../../../docker/frontend/README.md) |
-| R13 | Recovery on the new engine | Lane A (`lakespace-dr`), Owner (RPO/RTO) | Checkpoint, scratch restore and verify drills pass. Off-host copy tested. RPO/RTO recorded | Drills on the catalog stack. Off-host retention open |
+| R13 | Recovery on the new engine | Lane A (`lakespace-dr`), Owner (RPO/RTO) | Checkpoint, scratch restore and verify drills pass. Off-host copy tested. RPO/RTO recorded | Checkpoint, scratch restore and verify, PostgreSQL loss, warehouse loss, independent copy and off-host copy drills pass in CI (`lakespace-dr copy` and `fetch`, #599). Measured on the CI fixture, see [Recovery drills (R13)](#recovery-drills-r13). Target RPO/RTO and off-host retention are open |
 | R14 | Signed benchmark (M6-006) | Owner and Lane A | Signed Tracks A–D report | Needs an approved window |
 | R15 | Migration rehearsal | Lane A | Offline: `lakespace-migrate` `tests/it/rehearsal.rs` in CI (#507). On a copy: the full runbook on an export of production into a scratch catalog, with every table `VERIFIED` or decided. Record the Dataviz pending count, affected owners and review times to size step 8 | Offline rehearsal in review. The copy rehearsal has not been run |
 | R16 | VARIANT write path for migrated `JSON` columns | Lane B (NSQL-TYPE-009), then Lane A (`lakespace-migrate` load and verify of VARIANT) | The gateway creates and writes VARIANT columns. `lakespace-migrate` loads and verifies a `JSON` export as VARIANT, with tests, and drops the `variant_write_pending` hold | Built. Owner decision 2026-12-05: `JSON` maps to `VARIANT`. The gateway writes VARIANT (#522); `lakespace-migrate` maps `JSON` exactly (info `json_as_variant`), loads each document as a variant and verifies row count and content digest, refusing a document that does not convert exactly as `inexact_value`. The offline rehearsal moves a `JSON` table end to end. The `variant_write_pending` hold is gone |
@@ -420,7 +420,55 @@ the load held 1.7 MB. Free disk stayed at or above 14 GiB.
 
 ## Open decisions
 
-- The retention period in step 10, and the RPO/RTO in R13.
+- The retention period in step 10, and the RPO/RTO in R13 (proposal in
+  [Recovery drills (R13)](#recovery-drills-r13)).
+
+### Recovery drills (R13)
+
+Each drill runs in the CI `engine-stack` job on the disposable catalog stack
+(PostgreSQL 17, Polaris, MinIO). It uses no production data and no real
+credentials. Measured on run 47621695505 (PR #599, 6 December 2026):
+
+| Drill | What it proves | Result |
+|---|---|---|
+| Checkpoint, scratch restore and verify (`drill::`) | A quiesced checkpoint is `VERIFIED`. The restore into `lakespace_dr_<name>_*` databases checks migrations, row counts, catalog metadata, unfinished writes, stream offsets and every object digest. An unfinished write holds the restore | Pass |
+| PostgreSQL service loss | Both databases restore into a new PG17 cluster, and a native read goes through the restored catalog | Pass. Step 29 s, including the build |
+| Warehouse service loss | The whole warehouse prefix comes back from a runner copy into a new, empty MinIO, and both snapshots of each table read back | Pass. Step 2 min 41 s, including the build |
+| Independent copy | The original checkpoint and the table's objects are lost, and the table comes back from a copy on another filesystem. A damaged transfer holds the restore | Pass |
+| Off-host copy (`offhost_copy::`) | `lakespace-dr copy` puts a `VERIFIED` checkpoint and its objects on a separate MinIO server with its own credentials, and reads every piece back. After the local checkpoint and the objects are lost, `fetch`, reload and `restore` give `VERIFIED` and a native read returns all 80 orders. A damaged copy refuses the fetch, and no output contains the copy store's credentials | Pass |
+
+Times measured in the off-host drill, for one table of 80 rows (7 objects, 150,831 bytes copied):
+
+| Measure | Time |
+|---|---|
+| Checkpoint (quiesced, both dumps, object digests) | 599 ms |
+| Copy off the host, with read-back | 147 ms |
+| Age of the recovery point when the off-host copy completes | 708 ms |
+| Fetch from the copy store | 48 ms |
+| Reload the objects into the store | 16 ms |
+| Restore and verify (`rto_ms`; loading the dumps took 622 ms of it) | 1,457 ms |
+| Recovery from the copy (fetch, reload, restore, verify) | 1,610 ms |
+
+These show that the procedure works end to end. They are not production
+figures: times grow with dump size, object count and the network to the copy
+store, and site recovery also needs a host, the stack and its secrets.
+
+**Proposed targets (owner decision):**
+
+- **RPO 24 hours** for the engine database, Polaris metadata and the
+  warehouse. Checkpoints are quiesced: a checkpoint requires the gateways to
+  be stopped. Proposal: one checkpoint and off-host copy each night in the
+  maintenance window, and one before every migration or cutover step. A
+  shorter RPO needs online checkpoints (PostgreSQL WAL archiving and
+  point-in-time recovery, with object versioning), which are not built.
+- **RTO 4 hours** after the host is lost: provision the host and the stack
+  from the deployment file and secrets, fetch, reload the objects, restore,
+  verify, then admit writes. **RTO 1 hour** when the host survives and only
+  a database or the store is lost. Confirm both with a timed drill on a copy
+  of production size before release.
+- **Off-host retention:** 14 nightly copies and the copy taken before each
+  migration, kept for 90 days. Use a bucket on another host or provider, with
+  object lock, and with credentials that can write only that bucket.
 
 ### Dataviz dataset rebind review
 

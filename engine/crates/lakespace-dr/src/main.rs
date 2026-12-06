@@ -4,7 +4,13 @@
 //! lakespace-dr checkpoint --stack-dir DIR --out DIR [--namespace NS]... [--table NS.NAME]... [--container ID]
 //! lakespace-dr restore    --stack-dir DIR --checkpoint DIR --name NAME [--incident-at-ms EPOCH_MS] [--container ID]
 //! lakespace-dr discard    --stack-dir DIR --name NAME [--container ID]
+//! lakespace-dr copy       --stack-dir DIR --checkpoint DIR --to s3://BUCKET[/PREFIX] [--container ID]
+//! lakespace-dr fetch      --from s3://BUCKET[/PREFIX] --checkpoint-id ID --out DIR --objects DIR
 //! ```
+//!
+//! `copy` and `fetch` read the off-host store's credentials from
+//! `LAKESPACE_DR_COPY_ACCESS_KEY_ID` and `LAKESPACE_DR_COPY_SECRET_ACCESS_KEY`
+//! (and `LAKESPACE_DR_COPY_ENDPOINT`, `LAKESPACE_DR_COPY_REGION` when set).
 //!
 //! Prints the manifest or report as JSON. Exits 0 when the result is
 //! `VERIFIED`, 2 when it is not (`UNRESOLVED`, `BROKEN`, `SAFE_HOLD`) and
@@ -18,7 +24,9 @@ use lakespace_dr::{Scope, Stack};
 const USAGE: &str = "usage:
   lakespace-dr checkpoint --stack-dir DIR --out DIR [--namespace NS]... [--table NS.NAME]... [--container ID]
   lakespace-dr restore    --stack-dir DIR --checkpoint DIR --name NAME [--incident-at-ms EPOCH_MS] [--container ID]
-  lakespace-dr discard    --stack-dir DIR --name NAME [--container ID]";
+  lakespace-dr discard    --stack-dir DIR --name NAME [--container ID]
+  lakespace-dr copy       --stack-dir DIR --checkpoint DIR --to s3://BUCKET[/PREFIX] [--container ID]
+  lakespace-dr fetch      --from s3://BUCKET[/PREFIX] --checkpoint-id ID --out DIR --objects DIR";
 
 #[derive(Default)]
 struct Args {
@@ -28,6 +36,10 @@ struct Args {
     name: Option<String>,
     incident_ms: Option<u64>,
     container: Option<String>,
+    to: Option<String>,
+    from: Option<String>,
+    checkpoint_id: Option<String>,
+    objects: Option<PathBuf>,
     scope: Scope,
 }
 
@@ -46,6 +58,10 @@ fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--container" => a.container = Some(value()?),
             "--namespace" => a.scope.namespaces.push(value()?),
             "--table" => a.scope.tables.push(value()?),
+            "--to" => a.to = Some(value()?),
+            "--from" => a.from = Some(value()?),
+            "--checkpoint-id" => a.checkpoint_id = Some(value()?),
+            "--objects" => a.objects = Some(value()?.into()),
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -60,6 +76,19 @@ async fn run() -> Result<serde_json::Value, String> {
     let mut argv = std::env::args().skip(1);
     let command = argv.next().ok_or(USAGE.to_owned())?;
     let a = parse(argv)?;
+    if command == "fetch" {
+        // Runs where the stack may be gone: it needs only the copy.
+        let target =
+            lakespace_dr::offsite::Target::from_env(&need(a.from, "--from")?).map_err(|e| e.0)?;
+        return lakespace_dr::offsite::fetch(
+            &target,
+            &need(a.checkpoint_id, "--checkpoint-id")?,
+            &need(a.out, "--out")?,
+            &need(a.objects, "--objects")?,
+        )
+        .await
+        .map_err(|e| e.0);
+    }
     let stack = Stack::load(&need(a.stack_dir, "--stack-dir")?, a.container)
         .await
         .map_err(|e| e.0)?;
@@ -82,6 +111,13 @@ async fn run() -> Result<serde_json::Value, String> {
                 .await
                 .map_err(|e| e.0)?;
             Ok(serde_json::json!({"discarded": name, "status": "VERIFIED"}))
+        }
+        "copy" => {
+            let target =
+                lakespace_dr::offsite::Target::from_env(&need(a.to, "--to")?).map_err(|e| e.0)?;
+            lakespace_dr::offsite::copy(&stack, &need(a.checkpoint, "--checkpoint")?, &target)
+                .await
+                .map_err(|e| e.0)
         }
         _ => Err(USAGE.to_owned()),
     }
