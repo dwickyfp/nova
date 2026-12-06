@@ -257,13 +257,8 @@ def _analysed(kind, effects):
 
 async def _preview_on_engine(monkeypatch, sales_definition, engine):
     import app.sql_frontend.engine as engines
-    from app.modules.agents.semantic import expressions
     from app.modules.query.service import query_service
 
-    # These tests cover the engine's check of the preview statements. The
-    # model's expressions are read by the app's grammar here; the engine's
-    # expression analysis has its own tests.
-    monkeypatch.setattr(expressions, "_gateway_structure", expressions._local_structure)
     _, prior_expression, old_fp, new_fp, _, _ = candidate_definition(
         sales_definition, "total_revenue", "SUM(orders.total_amount) - 1"
     )
