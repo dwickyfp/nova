@@ -23,8 +23,8 @@
 //!   hook with the creating role as the table's owner. The hook keeps them
 //!   in the LakeSpace object catalog, and [`TableDdl::objects`] gives them back
 //!   to discovery.
-//! - **Type changes.** `SET DATA TYPE` accepts `INT` to `BIGINT`, `REAL` to
-//!   `DOUBLE` and wider `DECIMAL` precision at the same scale; any other
+//! - **Type changes.** `SET DATA TYPE` accepts wider integers, `REAL` to `DOUBLE`,
+//!   bounded to unbounded `VARCHAR` and wider `DECIMAL` precision at the same scale. Any other
 //!   change is `LAKESPACE_TYPE_MISMATCH` with a `CREATE TABLE ... AS SELECT` hint.
 //!
 //! `IF NOT EXISTS` on an existing table and `IF EXISTS` on a missing one do
@@ -733,7 +733,9 @@ pub(crate) fn plan_alter(a: &Alter, current: Option<&LakeSpaceType>) -> Result<P
 /// without a rewrite.
 fn promotable(column: &str, from: &LakeSpaceType, to: &LakeSpaceType) -> Result<()> {
     let ok = match (from, to) {
-        (LakeSpaceType::Int, LakeSpaceType::BigInt)
+        (LakeSpaceType::SmallInt, LakeSpaceType::Int | LakeSpaceType::BigInt)
+        | (LakeSpaceType::Varchar(Some(_)), LakeSpaceType::Varchar(None))
+        | (LakeSpaceType::Int, LakeSpaceType::BigInt)
         | (LakeSpaceType::Real, LakeSpaceType::Double) => true,
         (
             LakeSpaceType::Decimal {
@@ -757,7 +759,7 @@ fn promotable(column: &str, from: &LakeSpaceType, to: &LakeSpaceType) -> Result<
         ErrorCode::TypeMismatch,
         format!("column {column} cannot change from {from} to {to} in place"),
     )
-    .with_hint("only INT to BIGINT, REAL to DOUBLE and wider DECIMAL precision change in place; use CREATE TABLE ... AS SELECT for others"))
+    .with_hint("use CREATE TABLE ... AS SELECT to convert the column to the new type"))
 }
 
 /// Checks `DROP TABLE | VIEW [CASCADE | RESTRICT]`; RESTRICT is the default.

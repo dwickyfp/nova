@@ -68,7 +68,12 @@ pub(crate) fn lakespace_type(field: &Field) -> Option<LakeSpaceType> {
         },
         DataType::Float32 => LakeSpaceType::Real,
         DataType::Float64 => LakeSpaceType::Double,
-        DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => LakeSpaceType::Varchar(None),
+        DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => LakeSpaceType::Varchar(
+            field
+                .metadata()
+                .get("lakespace.varchar-length")
+                .and_then(|s| s.parse().ok()),
+        ),
         DataType::Binary | DataType::LargeBinary | DataType::BinaryView => LakeSpaceType::Binary,
         DataType::Date32 => LakeSpaceType::Date,
         DataType::Time64(TimeUnit::Microsecond) => LakeSpaceType::Time,

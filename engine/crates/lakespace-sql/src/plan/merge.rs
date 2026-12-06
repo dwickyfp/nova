@@ -28,7 +28,7 @@ use super::ddl::column_name;
 use super::dml::{InsertColumn, rows_result};
 use super::keyed_rows::{KeyKind, KeyedRows, fail};
 use super::policy::{Privilege, Securable};
-use super::row_change::{assigned_value, has_subquery, volatile};
+use super::row_change::{assigned_value, cast_row_column, has_subquery, volatile};
 use super::txn_changes::BaseChange;
 use super::{LakeSpaceParser, LakeSpaceSession, Parameters, engine_error};
 use crate::ast::{ParsedStatement, Statement};
@@ -465,7 +465,7 @@ impl LakeSpaceSession {
                             fail(ErrorCode::Internal, format!("the source has no {name}"))
                         })?,
                     };
-                    cast(column, field.data_type()).map_err(|e| engine_error(e.into()))
+                    cast_row_column(column, field)
                 })
                 .collect::<Result<Vec<_>>>()?;
             let input = RecordBatch::try_new_with_options(
@@ -491,7 +491,7 @@ impl LakeSpaceSession {
                     )
                 })?;
                 // Keep the writer's field types exactly.
-                out[i] = cast(value, field.data_type()).map_err(|e| engine_error(e.into()))?;
+                out[i] = cast_row_column(value, field)?;
             }
             RecordBatch::try_new(out_schema, out).map_err(|e| engine_error(e.into()))
         });

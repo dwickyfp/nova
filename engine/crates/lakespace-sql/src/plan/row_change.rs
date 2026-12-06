@@ -27,8 +27,8 @@
 use std::sync::Arc;
 
 use arrow::array::{Array, ArrayRef, BooleanArray, RecordBatch};
-use arrow::compute::prep_null_mask_filter;
-use arrow::datatypes::{DataType, SchemaRef};
+use arrow::compute::{CastOptions, cast_with_options, prep_null_mask_filter};
+use arrow::datatypes::{DataType, Field, SchemaRef};
 use datafusion::common::tree_node::TreeNode;
 use datafusion::common::{DFSchema, TableReference};
 use datafusion::logical_expr::{Expr as DfExpr, LogicalPlan};
@@ -283,6 +283,61 @@ pub(super) struct Evaluator {
     exprs: Vec<Arc<dyn PhysicalExpr>>,
 }
 
+/// Materialize the writer's storage column or the transaction's logical
+/// column at the type the expression expects. A narrowing overflow must
+/// refuse the statement, including when the destination is nullable.
+pub(super) fn cast_row_column(column: &ArrayRef, field: &Field) -> Result<ArrayRef> {
+    if column.data_type() == field.data_type() {
+        return Ok(column.clone());
+    }
+    cast_with_options(
+        column,
+        field.data_type(),
+        &CastOptions {
+            safe: false,
+            ..Default::default()
+        },
+    )
+    .map_err(|_| {
+        if field.data_type() == &DataType::Int16 {
+            LakeSpaceError::new(
+                ErrorCode::NumericOutOfRange,
+                format!(
+                    "column {}: a value is out of range for SMALLINT",
+                    field.name()
+                ),
+            )
+        } else {
+            LakeSpaceError::new(
+                ErrorCode::InvalidCast,
+                format!("cannot convert column {} to its bound type", field.name()),
+            )
+        }
+    })
+}
+
+/// The only physical widening of a declared read type is SMALLINT to int,
+/// including inside containers. Nested fields keep their names and nullability.
+fn matches_storage_type(read: &DataType, stored: &DataType) -> bool {
+    let same_field = |a: &Field, b: &Field| {
+        a.name() == b.name()
+            && a.is_nullable() == b.is_nullable()
+            && matches_storage_type(a.data_type(), b.data_type())
+    };
+    match (read, stored) {
+        (DataType::Int16, DataType::Int32) => true,
+        (DataType::Struct(a), DataType::Struct(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_field(a, b))
+        }
+        (DataType::List(a), DataType::List(b))
+        | (DataType::LargeList(a), DataType::LargeList(b)) => same_field(a, b),
+        (DataType::Map(a, a_sorted), DataType::Map(b, b_sorted)) => {
+            a_sorted == b_sorted && same_field(a, b)
+        }
+        _ => read == stored,
+    }
+}
+
 impl Evaluator {
     /// The expressions' values over `input`, whose columns are
     /// [`Self::input`]'s by position.
@@ -297,18 +352,30 @@ impl Evaluator {
             .collect()
     }
 
-    fn evaluate(&self, batch: &RecordBatch) -> Result<Vec<ArrayRef>> {
+    fn evaluate(&self, batch: &RecordBatch, storage: &[InsertColumn]) -> Result<Vec<ArrayRef>> {
         let columns = self
             .input
             .fields()
             .iter()
             .map(|f| {
-                batch.column_by_name(f.name()).cloned().ok_or_else(|| {
+                let column = batch.column_by_name(f.name()).ok_or_else(|| {
                     LakeSpaceError::new(
                         ErrorCode::SerializationConflict,
                         format!("the target no longer has column {}", f.name()),
                     )
-                })
+                })?;
+                if column.data_type() != f.data_type()
+                    && !(matches_storage_type(f.data_type(), column.data_type())
+                        && storage
+                            .iter()
+                            .any(|c| c.name == *f.name() && c.data_type == *column.data_type()))
+                {
+                    return Err(LakeSpaceError::new(
+                        ErrorCode::SerializationConflict,
+                        "the target's columns changed since the statement was bound",
+                    ));
+                }
+                cast_row_column(column, f)
             })
             .collect::<Result<Vec<_>>>()?;
         let input = RecordBatch::try_new(self.input.clone(), columns).map_err(|_| {
@@ -416,7 +483,7 @@ impl LakeSpaceSession {
                     row.kind
                 )));
             }
-            let evaluator = Arc::new(self.evaluator(bound, &read)?);
+            let evaluator = self.evaluator(bound, &read)?;
             let condition_type = evaluator.exprs[0]
                 .data_type(&evaluator.input)
                 .map_err(engine_error)?;
@@ -429,10 +496,12 @@ impl LakeSpaceSession {
                     ),
                 ));
             }
+            let storage = target.columns.clone();
+            let evaluate = Arc::new(move |batch: &RecordBatch| evaluator.evaluate(batch, &storage));
             let matches: RowMatch = {
-                let evaluator = evaluator.clone();
+                let evaluate = evaluate.clone();
                 Arc::new(move |batch: &RecordBatch| {
-                    let values = evaluator.evaluate(batch)?;
+                    let values = evaluate(batch)?;
                     Ok(match values[0].as_any().downcast_ref::<BooleanArray>() {
                         // A NULL condition matches nothing.
                         Some(mask) if mask.null_count() > 0 => prep_null_mask_filter(mask),
@@ -444,9 +513,8 @@ impl LakeSpaceSession {
             let assign: Option<RowAssign> = (row.kind == "UPDATE").then(|| {
                 let names: Vec<String> = assigned.iter().map(|(c, _)| c.name.clone()).collect();
                 let nullable: Vec<bool> = assigned.iter().map(|(c, _)| c.nullable).collect();
-                let evaluator = evaluator.clone();
                 Arc::new(move |batch: &RecordBatch| {
-                    let values = evaluator.evaluate(batch)?;
+                    let values = evaluate(batch)?;
                     let mut columns = batch.columns().to_vec();
                     let schema = batch.schema();
                     for ((name, nullable), value) in names.iter().zip(&nullable).zip(&values[1..]) {
@@ -464,8 +532,7 @@ impl LakeSpaceSession {
                         })?;
                         // The writer's batch can spell a type differently (for
                         // example a string view); keep its field types exactly.
-                        columns[i] = arrow::compute::cast(value, schema.field(i).data_type())
-                            .map_err(|e| engine_error(e.into()))?;
+                        columns[i] = cast_row_column(value, schema.field(i))?;
                     }
                     RecordBatch::try_new(schema, columns).map_err(|e| engine_error(e.into()))
                 }) as RowAssign
