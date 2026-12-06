@@ -191,7 +191,7 @@ copy_property ::= PATTERN '=' string_literal          -- regular expression on f
   `ACCOUNTADMIN`, and for a pipe's load to the roles that may monitor or
   operate the pipe. Reading the target table does not show its loads.
   Columns: `load_id`, `table_name`, `database_name`, `schema_name`,
-  `stage_name`, `user_name`, `role_name`, `pipe_name`, `task_run_id`,
+  `stage_name`, `user_name`, `role_name`, `pipe_schema`, `pipe_name`, `task_run_id`,
   `state`, `error_code`, `files_loaded`, `files_failed`, `rows_loaded`,
   `rows_rejected`, `first_rejected_file`, `first_rejected_row`,
   `first_rejected_column`, `first_rejected_reason`, `started_at`,

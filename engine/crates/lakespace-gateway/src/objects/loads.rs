@@ -87,7 +87,8 @@ impl ObjectCatalog {
         let sql = format!(
             "SELECT l.load_id::text AS load_id, l.schema_name, l.table_name, l.stage_name,
                     l.principal, l.role, l.task_id::text AS task_id,
-                    l.task_run_id::text AS task_run_id, p.object_name AS pipe_name, l.state,
+                    l.task_run_id::text AS task_run_id, p.schema_name AS pipe_schema,
+                    p.object_name AS pipe_name, l.state,
                     l.error_code, l.rows_loaded, l.rows_rejected,
                     l.first_rejected::text AS first_rejected, l.files::text AS files,
                     l.started_at, l.finished_at
@@ -128,7 +129,10 @@ impl ObjectCatalog {
                     run: task
                         .zip(run)
                         .map(|(task_id, run_id)| LoadRun { task_id, run_id }),
-                    pipe: row.get("pipe_name"),
+                    pipe: row
+                        .get::<_, Option<String>>("pipe_schema")
+                        .zip(row.get::<_, Option<String>>("pipe_name"))
+                        .map(|(schema, name)| TableReference::partial(schema, name)),
                     state: row.get("state"),
                     error_code: row.get("error_code"),
                     rows_loaded: count(row.get("rows_loaded")),

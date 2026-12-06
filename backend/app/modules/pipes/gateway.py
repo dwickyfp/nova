@@ -11,6 +11,7 @@ gateway decides what the caller may see or change. The app's own pipe runner
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -187,10 +188,43 @@ async def drop_pipe(name: str, database: str | None, schema: str | None, **calle
     return {"success": True, "message": f"Pipe '{name}' dropped"}
 
 
-async def list_pipe_files(name: str, database: str | None, schema: str | None, **caller: Any):
-    _pipe_name(name, database, schema)
-    raise GatewayPipeError(
-        "Per-file load history of a LakeSpace pipe is not served yet; SHOW PIPES "
-        "reports the state of its last load",
-        501,
-    )
+def _log(text: Any) -> list[dict[str, Any]]:
+    try:
+        entries = json.loads(text) if isinstance(text, str) else []
+    except ValueError:
+        return []
+    if not isinstance(entries, list):
+        return []
+    return [entry for entry in entries if isinstance(entry, dict)]
+
+
+async def list_pipe_files(
+    name: str, database: str | None, schema: str | None, **caller: Any
+) -> list[dict]:
+    """The files the pipe's loads read, newest load first, from ``SHOW LOADS``.
+
+    The gateway lists a pipe's loads to the roles that may monitor the pipe;
+    a pipe the caller cannot see lists nothing. Each file carries its status
+    and the reason it failed or was skipped, never a value it held. The list
+    covers at most the gateway's ``SHOW`` limit of loads.
+    """
+    if await get_pipe(name, database, schema, **caller) is None:
+        return []
+    assert database is not None  # checked by get_pipe
+    rows = await _run(f"SHOW LOADS IN DATABASE {_quote(database, 'database')}", caller)
+    files = []
+    for row in rows:
+        if row.get("pipe_name") != name or row.get("pipe_schema") != (schema or DEFAULT_SCHEMA):
+            continue
+        finished = _text(row.get("finished_at"))
+        for entry in _log(row.get("load_log")):
+            files.append(
+                {
+                    "file_name": str(entry.get("file") or ""),
+                    "state": str(entry.get("status") or "UNKNOWN").upper(),
+                    "file_size": None,
+                    "error_message": entry.get("note"),
+                    "loaded_at": finished,
+                }
+            )
+    return files
