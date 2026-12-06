@@ -117,17 +117,25 @@ public final class RangerOracle {
             ObjectNode line = JSON.createObjectNode();
             line.put("corpus", corpus.get("name").asText());
             line.put("id", c.get("id").asText());
-            line.put("table", allowed(plugin, request(user, role,
-                    resource(catalog, database, table, null))));
+            ObjectNode policyIds = line.putObject("policy_ids");
+            ObjectNode columnIds = policyIds.putObject("columns");
+            ObjectNode maskIds = policyIds.putObject("masks");
+            RangerAccessResult access = plugin.isAccessAllowed(request(user, role,
+                    resource(catalog, database, table, null)), null);
+            line.put("table", access != null && access.getIsAllowed());
+            recordPolicy(policyIds, "table", access);
             ObjectNode columns = line.putObject("columns");
             ObjectNode masks = line.putObject("masks");
             for (JsonNode column : c.get("columns")) {
                 String name = column.get("name").asText();
-                columns.put(name, allowed(plugin, request(user, role,
-                        resource(catalog, database, table, name))));
+                RangerAccessResult columnAccess = plugin.isAccessAllowed(request(user, role,
+                        resource(catalog, database, table, name)), null);
+                columns.put(name, columnAccess != null && columnAccess.getIsAllowed());
+                recordPolicy(columnIds, name, columnAccess);
                 RangerAccessResult mask = plugin.evalDataMaskPolicies(
                         request(user, role, resource(catalog, database, table, name)), null);
                 if (mask != null && mask.isMaskEnabled()) {
+                    recordPolicy(maskIds, name, mask);
                     ObjectNode found = masks.putObject(name);
                     found.put("type", mask.getMaskType());
                     found.put("expr", maskExpression(mask, name, column.get("type").asText()));
@@ -135,6 +143,7 @@ public final class RangerOracle {
             }
             RangerAccessResult rows = plugin.evalRowFilterPolicies(
                     request(user, role, resource(catalog, database, table, null)), null);
+            recordPolicy(policyIds, "row_filter", rows);
             if (rows != null && rows.isRowFilterEnabled()) {
                 line.put("row_filter", rows.getFilterExpr());
             } else {
@@ -144,9 +153,12 @@ public final class RangerOracle {
         }
     }
 
-    static boolean allowed(RangerBasePlugin plugin, RangerAccessRequestImpl request) {
-        RangerAccessResult result = plugin.isAccessAllowed(request, null);
-        return result != null && result.getIsAllowed();
+    static void recordPolicy(ObjectNode ids, String key, RangerAccessResult result) {
+        if (result != null && result.getPolicyId() >= 0) {
+            ids.put(key, result.getPolicyId());
+        } else {
+            ids.putNull(key);
+        }
     }
 
     /** The FE's transformer text, before it parses it. */

@@ -13,7 +13,7 @@ StarRocks and without a Ranger server:
 Corpora: one written by hand and ``LAKESPACE_POLICY_EQUIVALENCE_SEEDS`` (default
 25) generated from seeds. Every user asks under every role about every
 table. The report is written to ``LAKESPACE_EQUIVALENCE_REPORT`` when set. The
-test fails on any mismatch class; see ``compare.py`` for what is compared.
+test fails on any mismatch class; see ``app.integrations.ranger.equivalence`` for what is compared.
 
 CI (the gateway job) names both programs and never skips:
 ``LAKESPACE_POLICY_DECISIONS_BIN`` and ``LAKESPACE_RANGER_ORACLE``.
@@ -30,7 +30,7 @@ from typing import Any
 import pytest
 
 from app.integrations.ranger import migrate
-from tests.policy_equivalence.compare import compare
+from app.integrations.ranger.equivalence import compare
 from tests.policy_equivalence.corpus import CATALOG, Corpus, corpora
 
 pytestmark = pytest.mark.policy_equivalence

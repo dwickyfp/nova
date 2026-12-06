@@ -163,6 +163,14 @@ e520ed56. R11 moves each one to the gateway API or retires it.
 | Ontology and semantic agents | `modules/ontology/derived.py`, `ontology/lint.py`, `ontology/evidence/discovery.py`, `modules/agents/semantic/expressions.py`, `agents/semantic/verification.py` | Parsing metric and concept expressions, join discovery | Not moved |
 | Other | `integrations/ranger/migration.py` (tokenizer), `modules/monitoring/ai_usage.py` (lexer), `modules/llm_functions/service.py` (R9), `core/config.py` (capability overrides) | Tokenizing policy expressions, counting tokens, AI function DDL, configuration | Not moved |
 
+### Audit follow-up after R11
+
+Record a receipt for each query in the audit log with the IDs of masking and
+row-filter policies the gateway actually applied and the columns they affected.
+Omit data values. The LakeSpace Audit page can then show **Masked** when the
+receipt confirms masking. Until then, it can classify only records that carry
+an explicit decision.
+
 ## Rehearsals
 
 | Rehearsal | Where | What it proves | State |
