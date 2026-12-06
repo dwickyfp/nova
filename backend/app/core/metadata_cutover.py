@@ -514,7 +514,9 @@ def main(argv: list[str] | None = None) -> int:
         has_digest = args.manifest_sha256 is not None
         if publish != (args.manifest is not None) or needs_digest != has_digest:
             raise CutoverConfigurationError()
-        if needs_digest and not re.fullmatch(r"[0-9a-f]{64}", args.manifest_sha256):
+        if args.command == "verify-published" and not re.fullmatch(
+            r"[0-9a-f]{64}", args.manifest_sha256,
+        ):
             raise CutoverConfigurationError()
         manifest = b""
         if args.manifest is not None:

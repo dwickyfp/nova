@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -34,6 +35,7 @@ from app.core.metadata_import_manifest import (
 )
 from app.core.metadata_importer import ImportRefused, import_snapshot
 from app.core.metadata_migrations import migrate
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
@@ -218,7 +220,9 @@ def legacy_rows():
     }
 
 
-async def test_interrupted_import_resumes_exact_chunks_and_preserves_provenance(target, tmp_path):
+async def test_interrupted_import_resumes_exact_chunks_and_preserves_provenance(
+    target, tmp_path, monkeypatch,
+):
     env, config, freeze = target
     records = legacy_rows()
     del records["STAGE_FILE_MANIFEST"]  # No reviewed writer for this reserved store.
@@ -321,6 +325,19 @@ async def test_interrupted_import_resumes_exact_chunks_and_preserves_provenance(
             freeze_id=freeze,
             validation_path=validation,
         )
+
+    # W5 verifies the original publication after later metadata migrations.
+    upgraded = tmp_path / "upgraded-schema"
+    shutil.copytree(MIGRATION_DIRECTORY, upgraded)
+    next_version = checked["schema_version"] + 1
+    (upgraded / f"{next_version:04d}_after_import.sql").write_text("PERFORM 1;\n")
+    await migrate(config, directory=upgraded, app_version=OPERATOR.app_version)
+    monkeypatch.setattr(
+        "app.core.metadata_cutover.load_migrations", lambda: load_migrations(upgraded),
+    )
+    assert await verify_published(config, sha256_bytes(data)) == {
+        **checked, "schema_version": next_version,
+    }
 
 
 async def test_unproven_timestamp_blocks_before_any_rows_or_receipts(target, tmp_path):
