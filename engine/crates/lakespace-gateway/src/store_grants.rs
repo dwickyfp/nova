@@ -31,6 +31,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use datafusion::common::TableReference;
 use lakespace_policy::provider::object_of;
 use lakespace_policy::{Governance, Object};
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
@@ -85,6 +86,10 @@ impl StorePolicy {
                 ("database", _) => g.database.map(Object::Database),
                 ("all" | "future", Some("table")) => match (g.database, g.schema) {
                     (Some(d), Some(s)) => Some(Object::TablesIn(d, s)),
+                    _ => None,
+                },
+                ("all" | "future", Some("view")) => match (g.database, g.schema) {
+                    (Some(d), Some(s)) => Some(Object::ViewsIn(d, s)),
                     _ => None,
                 },
                 _ => None,
@@ -144,6 +149,15 @@ impl StorePolicy {
             }
         }
         governance.may_ddl(role, privilege.as_str(), &target)
+    }
+
+    /// Whether `role` may read `view` through `SELECT` on all views of its
+    /// schema.
+    pub fn may_read_view_in_schema(&self, role: &str, view: &TableReference) -> bool {
+        match (view.catalog(), view.schema()) {
+            (Some(d), Some(s)) => self.by_name.may_read_views_in(role, d, s),
+            _ => false,
+        }
     }
 }
 
@@ -267,14 +281,21 @@ impl GrantLookup for StoreGrants {
         };
         self.current().ok_or_else(stale)?;
         let mut live = Vec::new();
+        let mut view = None;
         for securable in schema_of(object).into_iter().chain([object.clone()]) {
             if let Some(id) = self.catalog.live(&securable).await? {
+                if let (Privilege::Select, Securable::Table(name)) = (privilege, &securable)
+                    && self.catalog.is_view(&id).await?
+                {
+                    view = Some(name.clone());
+                }
                 live.push((securable, id));
             }
         }
         // Answer from the grants as they are after the catalog was read.
         let policy = self.current().ok_or_else(stale)?;
-        Ok(policy.may(role, privilege, object, &live))
+        Ok(policy.may(role, privilege, object, &live)
+            || view.is_some_and(|v| policy.may_read_view_in_schema(role, &v)))
     }
 }
 
@@ -282,7 +303,6 @@ impl GrantLookup for StoreGrants {
 mod tests {
     use super::*;
     use crate::policy_store::StoredGrant;
-    use datafusion::common::TableReference;
 
     fn by_name(
         scope: &str,
@@ -515,6 +535,78 @@ mod tests {
                 None
             })
         }
+    }
+
+    /// [`Catalog`], where the table is a view.
+    #[derive(Debug, Default)]
+    struct Views;
+
+    #[async_trait]
+    impl LiveObjects for Views {
+        async fn live(&self, object: &Securable) -> Result<Option<String>> {
+            Catalog.live(object).await
+        }
+
+        async fn is_view(&self, id: &str) -> Result<bool> {
+            Ok(id == TABLE_ID)
+        }
+    }
+
+    #[tokio::test]
+    async fn select_on_all_views_of_a_schema_reads_its_views_only() {
+        let read = |scope: &str| StoredPrivileges {
+            revision: 1,
+            roles: vec![("auditor".into(), vec![])],
+            grants: vec![
+                by_name("database", None, (Some("lake"), None), "USAGE", "auditor"),
+                on_object(SCHEMA_ID, "schema", "USAGE", "auditor"),
+                by_name(
+                    scope,
+                    Some("view"),
+                    (Some("lake"), Some("sales")),
+                    "SELECT",
+                    "auditor",
+                ),
+            ],
+            users: vec![],
+        };
+        for scope in ["all", "future"] {
+            let views = StoreGrants::new(Arc::new(Views), Duration::from_secs(30));
+            views.replace(read(scope));
+            assert!(
+                views
+                    .may("auditor", Privilege::Select, &table())
+                    .await
+                    .unwrap()
+            );
+            // It grants no row changes on the view.
+            assert!(
+                !views
+                    .may("auditor", Privilege::Insert, &table())
+                    .await
+                    .unwrap()
+            );
+            // A table of the schema is not a view.
+            let tables = StoreGrants::new(Arc::new(Catalog), Duration::from_secs(30));
+            tables.replace(read(scope));
+            assert!(
+                !tables
+                    .may("auditor", Privilege::Select, &table())
+                    .await
+                    .unwrap()
+            );
+        }
+        // Without USAGE on the schema the views are not read.
+        let mut without = read("all");
+        without.grants.remove(1);
+        let views = StoreGrants::new(Arc::new(Views), Duration::from_secs(30));
+        views.replace(without);
+        assert!(
+            !views
+                .may("auditor", Privilege::Select, &table())
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]

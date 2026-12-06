@@ -53,6 +53,9 @@ pub enum Object {
     /// `ALL TABLES IN SCHEMA` or `FUTURE TABLES IN SCHEMA`: every table of the
     /// schema, whenever it was created, as a Ranger table wildcard is.
     TablesIn(String, String),
+    /// `ALL VIEWS IN SCHEMA` or `FUTURE VIEWS IN SCHEMA`, read from the
+    /// policy store: every view of the schema, whenever it was created.
+    ViewsIn(String, String),
 }
 
 /// A row access or masking policy: `CASE WHEN CURRENT_ROLE() ...`.
@@ -324,7 +327,7 @@ impl Governance {
             } => {
                 let role = self.role(role)?;
                 let object = object(target)?;
-                if matches!(object, Object::TablesIn(..)) {
+                if matches!(object, Object::TablesIn(..) | Object::ViewsIn(..)) {
                     return Err(refused("ownership is granted on one object at a time"));
                 }
                 if *current_grants == Some(false) {
@@ -449,6 +452,7 @@ impl Governance {
                     Object::Database(db)
                     | Object::Schema(db, _)
                     | Object::TablesIn(db, _)
+                    | Object::ViewsIn(db, _)
                     | Object::Table((db, _, _))
                     | Object::Task((db, _, _))
                     | Object::DynamicTable((db, _, _))
@@ -620,6 +624,14 @@ impl Governance {
             self.may_read(role, table)
                 || self.may_ddl(role, "SELECT", &Object::DynamicTable(table.clone()))
         })
+    }
+
+    /// Whether `role` may read the views of schema `d.s` through `SELECT` on
+    /// all views of the schema: `USAGE` on its database and schema too.
+    pub fn may_read_views_in(&self, role: &str, d: &str, s: &str) -> bool {
+        self.has_privilege(role, "USAGE", &Object::Database(d.to_owned()))
+            && self.has_privilege(role, "USAGE", &Object::Schema(d.to_owned(), s.to_owned()))
+            && self.has_privilege(role, "SELECT", &Object::ViewsIn(d.to_owned(), s.to_owned()))
     }
 
     /// Whether `role` may read `table`: `USAGE` on its database and schema,
