@@ -1,0 +1,415 @@
+//! Privileges granted in the policy store (metadata 0068 and 0069), as the
+//! planner asks them for DDL ([`GrantLookup`]).
+//!
+//! The roles, the role hierarchy and the grants live in PostgreSQL. A
+//! statement cannot wait on a full read of the store, so the gateway keeps a
+//! snapshot that a background task reads again every few seconds, as it does
+//! for impersonation grants. The snapshot answers only while it is fresh:
+//! before the first read succeeds, and once the last successful read is
+//! older than its limit, every question fails the statement rather than
+//! refuse or allow.
+//!
+//! Grants by name (on the account, a database, and `ALL` or `FUTURE` tables
+//! in a schema) are held as read. A grant on one object is keyed by the
+//! object catalog's object ID: each question resolves the live object of the
+//! name it asks about (and of its schema), so a dropped or replaced object's
+//! grants never pass to the object that now has its name. The answer is the
+//! policy engine's own ([`Governance::may_ddl`]): `USAGE` on the database and
+//! schema as well as the privilege, through the role and what it inherits.
+//!
+//! Not read from the store yet (POLICY_STORE.md, open until W5): `ALL` and
+//! `FUTURE` grants on kinds other than tables or on a whole database, grants
+//! on connections, and `SELECT` for reads, which the governance script's
+//! row access and masking policies still decide.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use lakespace_policy::provider::object_of;
+use lakespace_policy::{Governance, Object};
+use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
+use lakespace_sql::plan::policy::{GrantLookup, Privilege, Securable};
+
+use crate::ownership::LiveObjects;
+use crate::policy_store::{PgPrivileges, StoredPrivileges};
+
+/// How often the store is read again.
+pub const REFRESH: Duration = Duration::from_secs(5);
+/// How long after the last successful read the grants still answer: a
+/// revoked grant stops being honoured within this time.
+pub const MAX_AGE: Duration = Duration::from_secs(30);
+
+/// The store's roles and grants, ready to answer.
+#[derive(Debug)]
+pub struct StorePolicy {
+    revision: i64,
+    /// The roles, the hierarchy and the grants by name.
+    by_name: Governance,
+    /// Object ID to its grants, as `(privilege, role)`.
+    on_objects: BTreeMap<String, Vec<(String, String)>>,
+}
+
+impl StorePolicy {
+    /// What `read` holds. A grant by name the policy engine cannot express
+    /// is left out, so it grants nothing.
+    pub fn new(read: StoredPrivileges) -> Self {
+        let mut by_name = Governance::from_store(read.roles, read.revision.to_string());
+        let mut on_objects: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+        let mut skipped = 0usize;
+        for g in read.grants {
+            let object = match (g.scope.as_str(), g.object_kind.as_deref()) {
+                ("object", _) => {
+                    if let Some(id) = g.object_id {
+                        on_objects
+                            .entry(id)
+                            .or_default()
+                            .push((g.privilege, g.role));
+                    }
+                    continue;
+                }
+                ("account", _) => Some(Object::Account),
+                ("database", _) => g.database.map(Object::Database),
+                ("all" | "future", Some("table")) => match (g.database, g.schema) {
+                    (Some(d), Some(s)) => Some(Object::TablesIn(d, s)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            match object {
+                Some(object) => by_name.add_privilege(&g.role, &g.privilege, object),
+                None => skipped += 1,
+            }
+        }
+        if skipped > 0 {
+            log::warn!("policy store: {skipped} grants by name are not applied by this gateway");
+        }
+        StorePolicy {
+            revision: read.revision,
+            by_name,
+            on_objects,
+        }
+    }
+
+    pub fn revision(&self) -> i64 {
+        self.revision
+    }
+
+    /// Whether `role` may run DDL that needs `privilege` on `object`, with
+    /// the grants on `live`: each live object of the question and its
+    /// object ID.
+    pub fn may(
+        &self,
+        role: &str,
+        privilege: Privilege,
+        object: &Securable,
+        live: &[(Securable, String)],
+    ) -> bool {
+        let Some(target) = object_of(object) else {
+            return false;
+        };
+        let mut governance = self.by_name.clone();
+        for (securable, id) in live {
+            let (Some(granted), Some(on)) = (self.on_objects.get(id), object_of(securable)) else {
+                continue;
+            };
+            for (privilege, grantee) in granted {
+                governance.add_privilege(grantee, privilege, on.clone());
+            }
+        }
+        governance.may_ddl(role, privilege.as_str(), &target)
+    }
+}
+
+/// The schema an object is in, which DDL also needs `USAGE` on.
+fn schema_of(object: &Securable) -> Option<Securable> {
+    match object {
+        Securable::Table(t)
+        | Securable::Task(t)
+        | Securable::Pipe(t)
+        | Securable::DynamicTable(t)
+        | Securable::Stage(t)
+        | Securable::Function(t) => Some(Securable::Schema {
+            database: t.catalog()?.to_owned(),
+            schema: t.schema()?.to_owned(),
+        }),
+        _ => None,
+    }
+}
+
+/// The store's grants as last read, and when.
+struct Loaded {
+    policy: Arc<StorePolicy>,
+    at: Instant,
+}
+
+/// The policy store's grants as last read, over the object catalog that
+/// names the live objects.
+pub struct StoreGrants {
+    catalog: Arc<dyn LiveObjects>,
+    loaded: RwLock<Option<Loaded>>,
+    max_age: Duration,
+}
+
+impl std::fmt::Debug for StoreGrants {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoreGrants").finish_non_exhaustive()
+    }
+}
+
+impl StoreGrants {
+    /// Grants that answer for `max_age` after each successful read.
+    pub fn new(catalog: Arc<dyn LiveObjects>, max_age: Duration) -> Self {
+        StoreGrants {
+            catalog,
+            loaded: RwLock::new(None),
+            max_age,
+        }
+    }
+
+    /// Replaces the grants with `read`, read now.
+    pub fn replace(&self, read: StoredPrivileges) {
+        let policy = Arc::new(StorePolicy::new(read));
+        if let Ok(mut loaded) = self.loaded.write() {
+            *loaded = Some(Loaded {
+                policy,
+                at: Instant::now(),
+            });
+        }
+    }
+
+    /// The grants, while they are fresh.
+    pub fn current(&self) -> Option<Arc<StorePolicy>> {
+        let loaded = self.loaded.read().ok()?;
+        let loaded = loaded.as_ref()?;
+        (loaded.at.elapsed() <= self.max_age).then(|| loaded.policy.clone())
+    }
+
+    /// Reads the store now, then every `every`. A failed read keeps the
+    /// last grants until they are too old to answer.
+    pub fn refresh(
+        self: Arc<Self>,
+        store: Arc<PgPrivileges>,
+        every: Duration,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(every);
+            loop {
+                tick.tick().await;
+                match store.read().await {
+                    Ok(read) => self.replace(read),
+                    // The error is already the SQLSTATE only.
+                    Err(e) => log::warn!("policy store grants not read: {}", e.message),
+                }
+            }
+        })
+    }
+}
+
+#[async_trait]
+impl GrantLookup for StoreGrants {
+    async fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
+        let stale = || {
+            LakeSpaceError::new(
+                ErrorCode::StorageUnavailable,
+                "the privileges of the policy store are not loaded",
+            )
+        };
+        self.current().ok_or_else(stale)?;
+        let mut live = Vec::new();
+        for securable in schema_of(object).into_iter().chain([object.clone()]) {
+            if let Some(id) = self.catalog.live(&securable).await? {
+                live.push((securable, id));
+            }
+        }
+        // Answer from the grants as they are after the catalog was read.
+        let policy = self.current().ok_or_else(stale)?;
+        Ok(policy.may(role, privilege, object, &live))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy_store::StoredGrant;
+    use datafusion::common::TableReference;
+
+    fn by_name(
+        scope: &str,
+        kind: Option<&str>,
+        at: (Option<&str>, Option<&str>),
+        privilege: &str,
+        role: &str,
+    ) -> StoredGrant {
+        StoredGrant {
+            scope: scope.into(),
+            object_id: None,
+            object_kind: kind.map(Into::into),
+            database: at.0.map(Into::into),
+            schema: at.1.map(Into::into),
+            privilege: privilege.into(),
+            role: role.into(),
+        }
+    }
+
+    fn on_object(id: &str, kind: &str, privilege: &str, role: &str) -> StoredGrant {
+        StoredGrant {
+            scope: "object".into(),
+            object_id: Some(id.into()),
+            object_kind: Some(kind.into()),
+            database: None,
+            schema: None,
+            privilege: privilege.into(),
+            role: role.into(),
+        }
+    }
+
+    const SCHEMA_ID: &str = "00000000-0000-7000-8000-000000000001";
+    const TABLE_ID: &str = "00000000-0000-7000-8000-000000000002";
+
+    /// `analyst` inherits `reader`; `reader` has USAGE on database `lake`
+    /// and schema `lake.sales` (by object ID), and `analyst` CREATE TABLE
+    /// on the schema and INSERT on all its tables.
+    fn policy() -> StorePolicy {
+        StorePolicy::new(StoredPrivileges {
+            revision: 7,
+            roles: vec![
+                ("analyst".into(), vec!["reader".into()]),
+                ("reader".into(), vec![]),
+                ("outsider".into(), vec![]),
+            ],
+            grants: vec![
+                by_name("database", None, (Some("lake"), None), "USAGE", "reader"),
+                by_name("account", None, (None, None), "CREATE DATABASE", "analyst"),
+                by_name(
+                    "all",
+                    Some("table"),
+                    (Some("lake"), Some("sales")),
+                    "INSERT",
+                    "analyst",
+                ),
+                // Not expressed by the policy engine: grants nothing.
+                by_name(
+                    "future",
+                    Some("view"),
+                    (Some("lake"), Some("sales")),
+                    "SELECT",
+                    "outsider",
+                ),
+                on_object(SCHEMA_ID, "schema", "USAGE", "reader"),
+                on_object(SCHEMA_ID, "schema", "CREATE TABLE", "analyst"),
+                on_object(TABLE_ID, "table", "DELETE", "analyst"),
+            ],
+        })
+    }
+
+    fn schema() -> Securable {
+        Securable::Schema {
+            database: "lake".into(),
+            schema: "sales".into(),
+        }
+    }
+
+    fn table() -> Securable {
+        Securable::Table(TableReference::full("lake", "sales", "orders"))
+    }
+
+    #[test]
+    fn grants_by_name_and_by_live_object_id_answer_through_the_hierarchy() {
+        let p = policy();
+        assert_eq!(p.revision(), 7);
+        let live = [
+            (schema(), SCHEMA_ID.to_owned()),
+            (table(), TABLE_ID.to_owned()),
+        ];
+        // CREATE on a schema needs CREATE TABLE there and USAGE (inherited).
+        assert!(p.may("analyst", Privilege::Create, &schema(), &live[..1]));
+        assert!(!p.may("reader", Privilege::Create, &schema(), &live[..1]));
+        // By name, ALL TABLES IN SCHEMA, and by the table's own ID.
+        assert!(p.may("analyst", Privilege::Insert, &table(), &live));
+        assert!(p.may("analyst", Privilege::Delete, &table(), &live));
+        assert!(p.may(
+            "analyst",
+            Privilege::CreateDatabase,
+            &Securable::Account,
+            &[]
+        ));
+        // A role outside the hierarchy, and a role the store does not have.
+        assert!(!p.may("outsider", Privilege::Insert, &table(), &live));
+        assert!(!p.may("nobody", Privilege::Insert, &table(), &live));
+    }
+
+    #[test]
+    fn an_object_grant_follows_the_object_id_not_the_name() {
+        let p = policy();
+        // The schema was replaced: its name has a new ID, so the old
+        // schema's USAGE and CREATE TABLE no longer apply.
+        let replaced = [(schema(), "00000000-0000-7000-8000-0000000000ff".to_owned())];
+        assert!(!p.may("analyst", Privilege::Create, &schema(), &replaced));
+        // The table was replaced: DELETE was on the old table.
+        let live = [
+            (schema(), SCHEMA_ID.to_owned()),
+            (table(), "00000000-0000-7000-8000-0000000000fe".to_owned()),
+        ];
+        assert!(!p.may("analyst", Privilege::Delete, &table(), &live));
+        assert!(p.may("analyst", Privilege::Insert, &table(), &live));
+        // Without the live schema there is no USAGE on it.
+        assert!(!p.may("analyst", Privilege::Insert, &table(), &[]));
+    }
+
+    #[derive(Debug, Default)]
+    struct Catalog;
+
+    #[async_trait]
+    impl LiveObjects for Catalog {
+        async fn live(&self, object: &Securable) -> Result<Option<String>> {
+            Ok(if *object == schema() {
+                Some(SCHEMA_ID.into())
+            } else if *object == table() {
+                Some(TABLE_ID.into())
+            } else {
+                None
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_snapshot_answers_only_while_fresh() {
+        let grants = StoreGrants::new(Arc::new(Catalog), Duration::from_millis(50));
+        let unloaded = grants.may("analyst", Privilege::Delete, &table()).await;
+        assert_eq!(unloaded.unwrap_err().code, ErrorCode::StorageUnavailable);
+        grants.replace(StoredPrivileges {
+            revision: 7,
+            ..StoredPrivileges::default()
+        });
+        assert!(
+            !grants
+                .may("analyst", Privilege::Delete, &table())
+                .await
+                .unwrap()
+        );
+        grants.replace(StoredPrivileges {
+            revision: 8,
+            roles: vec![
+                ("analyst".into(), vec!["reader".into()]),
+                ("reader".into(), vec![]),
+            ],
+            grants: vec![
+                by_name("database", None, (Some("lake"), None), "USAGE", "reader"),
+                on_object(SCHEMA_ID, "schema", "USAGE", "reader"),
+                on_object(TABLE_ID, "table", "DELETE", "analyst"),
+            ],
+        });
+        assert!(
+            grants
+                .may("analyst", Privilege::Delete, &table())
+                .await
+                .unwrap()
+        );
+        assert_eq!(grants.current().map(|p| p.revision()), Some(8));
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let stale = grants.may("analyst", Privilege::Delete, &table()).await;
+        assert_eq!(stale.unwrap_err().code, ErrorCode::StorageUnavailable);
+    }
+}

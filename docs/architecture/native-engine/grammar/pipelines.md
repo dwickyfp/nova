@@ -412,6 +412,14 @@ execute_task_stmt ::= EXECUTE TASK object_name
   scheduled occurrence the gateway recorded (manual runs and graph members
   are not occurrences). The W5 rollback resumes the app scheduler strictly
   after it.
+- `SHOW TASK RUNS [LIKE '...'] [IN ACCOUNT | DATABASE d | SCHEMA s] [LIMIT n]`
+  and `information_schema.task_runs` list the recorded runs of the tasks and
+  pipes the active role may monitor or operate, a pipe's loads included,
+  newest first (NSQL-TASK-010). Columns: `run_id`, `name`, `database_name`,
+  `schema_name`, `kind` (`task` or `pipe`), `trigger`, `state`,
+  `run_as_user`, `run_as_role`, `requested_by`, `scheduled_at`,
+  `started_at`, `finished_at`, `attempt`, `failed_statement`, `error_code`
+  and `reason`; never a value the run read. `LIKE` matches the task's name.
 - In the native gateway, `EVERY` uses elapsed time (at least 10 seconds).
   Five-field `CRON` uses local time in the specified IANA zone or UTC.
   When clocks move forward, a missing wall time fires at the end of the gap.
