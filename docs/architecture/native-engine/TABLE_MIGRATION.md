@@ -384,6 +384,22 @@ their bodies as StarRocks SQL in the app's metadata. The app parses no SQL
 (R11), so `lakespace-migrate plan-tasks --tasks FILE --names FILE`
 (`src/tasks.rs`) translates them. The transfer tool reads its report.
 
+The bodies file holds every SQL task, not only those that move. The SQL
+tasks the app scheduler keeps (a mixed graph, a held graph, a task started
+only by hand) run on the gateway on the LakeSpace engine. After `apply`, the
+transfer tool's `rewrite-bodies` replaces each kept task's StarRocks body
+with its translated statements. It runs them as a script and writes the
+target's LakeSpace database and schema in `handler_config.gateway_scope`.
+The task's name, stored scope and graph do not change: graph IDs are keyed
+by them. The worker selects `gateway_scope` on the gateway session on the
+LakeSpace engine only. A row is written only while it still holds the
+exported body. A row changed since the export is reported as
+`changed_since_export`. A task without a whole translation, or with a `WHEN`
+that is not over streams (`condition_sql`), is reported `held` and keeps its
+body, so it fails on LakeSpace until it is fixed by hand. `restore-bodies`
+writes the exported StarRocks bodies back for a rollback to StarRocks. It
+needs the export taken before the cutover.
+
 The tasks file (`"format": "lakespace-app-tasks/1"`) lists each task with
 its app ID, the StarRocks database its body runs in, its name and its
 statements, one per element. The names file is the one `plan-views` uses.

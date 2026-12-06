@@ -66,6 +66,9 @@ CLAUSE_ORDER = (
 USER_HANDLERS = frozenset({"sql", "sql_script", "python"})
 #: The user handlers LakeSpace executes itself rather than as a native engine task.
 SCRIPT_HANDLERS = frozenset({"sql_script", "python"})
+#: The ``handler_config`` key holding the LakeSpace database and schema of a
+#: task the app scheduler kept through the W5 cutover (``task_scope``).
+GATEWAY_SCOPE = "gateway_scope"
 
 #: Python versions a task may ask for: the notebook runtime image's interpreter.
 PYTHON_RUNTIME_VERSIONS = ("3.12",)
