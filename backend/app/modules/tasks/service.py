@@ -1,7 +1,7 @@
 """Task Manager service — submit, schedule, and monitor StarRocks tasks.
 
 Every method takes the caller's engine session (Engine Port) as its first
-argument. The connection is opened by ``get_user_connection`` in the dependency
+argument. The connection is opened by ``get_starrocks_user_connection`` in the dependency
 layer, so queries run **as the authenticated user** and the engine's own
 privilege filter applies. Nothing here holds or opens a root connection.
 """

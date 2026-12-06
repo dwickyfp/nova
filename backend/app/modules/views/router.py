@@ -21,7 +21,7 @@ from app.common.identifiers import (
     check_property_value,
 )
 from app.common.sql_guard import guard_sql
-from app.core.deps import get_current_user, get_user_connection
+from app.core.deps import get_current_user, get_starrocks_user_connection
 from app.modules.objects.repository import object_repo
 
 router = APIRouter()
@@ -29,7 +29,7 @@ router = APIRouter()
 #: ``Annotated`` dependency aliases (the tree's convention; a ``Depends()`` in
 #: an argument default trips ruff B008). DDL runs on the caller's connection.
 CurrentUser = Annotated[dict, Depends(get_current_user)]
-UserConnection = Annotated[Any, Depends(get_user_connection)]
+UserConnection = Annotated[Any, Depends(get_starrocks_user_connection)]
 
 
 # ── Schemas ────────────────────────────────────────────────────

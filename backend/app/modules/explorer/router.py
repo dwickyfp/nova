@@ -19,6 +19,7 @@ from app.common.audit import write_audit_log
 from app.common.identifiers import InvalidIdentifierError, check_identifier
 from app.core.deps import get_current_user, get_user_connection
 
+from .repository import on_gateway
 from .schemas import CreateDatabaseRequest
 from .service import explorer_service
 
@@ -52,14 +53,18 @@ async def create_database(
     user: CurrentUser,
     conn: UserConnection,
 ):
-    """Create a database on the internal catalog, on the caller's connection.
+    """Create a database in the tree's catalog, on the caller's own session.
 
-    DDL runs as the caller, so StarRocks RBAC decides who may create a database
-    (LakeSpace needs no separate permission model). The catalog is restricted to the
-    internal ``default_catalog``: an external catalog's databases are provisioned
-    by that system, and LakeSpace would only surface a confusing engine error.
+    DDL runs as the caller, so the engine decides who may create it (LakeSpace
+    needs no separate permission model). On StarRocks the catalog is the
+    internal ``default_catalog``: an external catalog's databases are
+    provisioned by that system. On the gateway engine the tree's catalogs are
+    gateway databases and their databases are schemas, so this is
+    ``CREATE SCHEMA database.schema``, which needs ``CREATE SCHEMA`` on that
+    database; a linked database refuses it.
     """
-    if catalog != INTERNAL_CATALOG:
+    gateway = on_gateway()
+    if catalog != INTERNAL_CATALOG and not gateway:
         raise HTTPException(
             status_code=400,
             detail=f"cannot create a database in external catalog '{catalog}'",
@@ -67,10 +72,16 @@ async def create_database(
 
     try:
         name = check_identifier(body.name, field="database name")
+        if gateway:
+            catalog = check_identifier(catalog, field="catalog")
     except InvalidIdentifierError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    ddl = f"CREATE DATABASE `{name}`"
+    ddl = (
+        f"CREATE SCHEMA {_quoted(catalog)}.{_quoted(name)}"
+        if gateway
+        else f"CREATE DATABASE `{name}`"
+    )
     try:
         async with conn.cursor() as cur:
             await cur.execute(ddl)
@@ -93,6 +104,10 @@ async def create_database(
     return {"success": True, "name": name}
 
 
+def _quoted(part: str) -> str:
+    return '"' + part.replace('"', '""') + '"'
+
+
 async def _audit_create_database(
     *,
     user: dict,
@@ -112,11 +127,11 @@ async def _audit_create_database(
             event_type="DDL",
             user_name=user["username"],
             action="CREATE",
-            object_type="DATABASE",
+            object_type="DATABASE" if catalog == INTERNAL_CATALOG else "SCHEMA",
             object_name=name,
             status=status,
             error_message=error_message,
-            database_name=name if catalog == INTERNAL_CATALOG else None,
+            database_name=name if catalog == INTERNAL_CATALOG else catalog,
             session_id=user.get("session_id"),
         )
     except Exception:  # noqa: BLE001 - audit is best-effort

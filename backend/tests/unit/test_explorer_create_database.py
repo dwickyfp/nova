@@ -168,3 +168,47 @@ class TestCreateDatabase:
         assert response.status_code == 400
         assert [c["status"] for c in audit.calls] == ["ERROR"]
         assert audit.calls[0]["error_message"] == "table exists"
+
+
+class TestCreateOnTheGateway:
+    """On the gateway engine the tree's catalogs are gateway databases, and
+    the "database" the dialog creates is a schema in one of them."""
+
+    @pytest.fixture(autouse=True)
+    def gateway(self, monkeypatch) -> None:
+        monkeypatch.setattr(explorer_router, "on_gateway", lambda: True)
+
+    def test_creates_a_schema_in_the_gateway_database(self, monkeypatch) -> None:
+        client, cursor, audit = make_client(monkeypatch=monkeypatch)
+
+        response = client.post(
+            "/api/v1/explorer/catalogs/sales/databases", json={"name": "Q1"}
+        )
+
+        assert response.status_code == 200
+        assert cursor.executed == ['CREATE SCHEMA "sales"."Q1"']
+        [entry] = audit.calls
+        assert (entry["status"], entry["object_type"], entry["object_name"],
+                entry["database_name"]) == ("SUCCESS", "SCHEMA", "Q1", "sales")
+
+    @pytest.mark.parametrize("bad_catalog", ["has space", "semi;colon", 'quo"te'])
+    def test_rejects_an_invalid_catalog_name(self, monkeypatch, bad_catalog) -> None:
+        client, cursor, _ = make_client(monkeypatch=monkeypatch)
+
+        response = client.post(
+            f"/api/v1/explorer/catalogs/{bad_catalog}/databases", json={"name": "q1"}
+        )
+
+        assert response.status_code == 400
+        assert cursor.executed == []
+
+    def test_a_refusal_is_audited_as_error(self, monkeypatch) -> None:
+        cursor = FakeCursor(error=RuntimeError("LAKESPACE_PERMISSION_DENIED"))
+        client, _, audit = make_client(cursor=cursor, monkeypatch=monkeypatch)
+
+        response = client.post(
+            "/api/v1/explorer/catalogs/sales/databases", json={"name": "q1"}
+        )
+
+        assert response.status_code == 400
+        assert [c["status"] for c in audit.calls] == ["ERROR"]

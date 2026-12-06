@@ -3,7 +3,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.core.deps import get_current_user, get_user_connection
+from app.core.deps import get_current_user, get_starrocks_user_connection
 from app.modules.functions.schemas import (
     BuiltInFunctionListResponse,
     UDFCreate,
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 #: ``Depends()`` in an argument default trips ruff B008. UDF DDL runs on the
 #: caller's own connection so StarRocks RBAC is the decision point (NOVA-89).
 CurrentUser = Annotated[dict, Depends(get_current_user)]
-UserConnection = Annotated[Any, Depends(get_user_connection)]
+UserConnection = Annotated[Any, Depends(get_starrocks_user_connection)]
 
 
 @router.get("", response_model=BuiltInFunctionListResponse)
