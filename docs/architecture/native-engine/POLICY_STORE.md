@@ -397,10 +397,12 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   catalog for each question, so a replaced object's grants never pass to the
   new one. Grants too old to answer fail the statement
   (`LAKESPACE_STORAGE_UNAVAILABLE`). Grants by name on the account, a
-  database, and `ALL` or `FUTURE` tables or views in a schema or in a whole
-  database apply (a database grant reaches every schema of it, with `USAGE`
-  on each schema still needed); other `ALL` and `FUTURE` kinds and grants
-  on connections are left out (logged), so they grant nothing yet.
+  database, and `ALL` or `FUTURE` tables, views, tasks, stages, pipes or
+  dynamic tables in a schema or in a whole database apply (a database grant
+  reaches every schema of it, with `USAGE` on each schema still needed; a
+  scope never grants ownership, so `ALTER` and `DROP` still need the
+  owner). `ALL` and `FUTURE` streams and models, and grants on connections,
+  are left out (logged), so they grant nothing yet.
 - **Role activation.** The same read takes `policy_store_user_roles()`
   (metadata 0077, schema version 77 or later): every user's direct role
   grants and whether the user is locked. A locked user is left out of the
@@ -511,7 +513,7 @@ app's maintenance process.
   - The engine reads roles, the hierarchy and privileges from this store for
     DDL and users' roles for role activation (above), in addition to the
     governance script, `SELECT` for reads, and row access and masking
-    policies (above). Still open: the `ALL`/`FUTURE` kinds other than tables and views,
+    policies (above). Still open: `ALL`/`FUTURE` streams and models,
     and retiring the governance script's roles, privileges and policies.
   - Granting the task worker's role `IMPERSONATE` on each task owner: no
     caller writes these grants yet; an administrator calls
