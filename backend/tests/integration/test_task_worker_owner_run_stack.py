@@ -41,6 +41,7 @@ from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.nova import NovaEngine
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_policy_roles import ADMIN, store  # noqa: F401
+from tests.integration.test_metadata_policy_user_roles import user
 
 from .test_nova_dataset_inspection import catalog_config
 from .test_nova_gateway_e2e import KEY, running_gateway
@@ -101,9 +102,10 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
         "databases": [{"name": database, "iceberg": iceberg}],
         "users": [
             {"name": ADMIN.principal, "roles": ["accountadmin"]},
-            {"name": "alice", "roles": ["analyst"]},
+            # alice is a user-store user, and the service's role comes from
+            # the store too: the gateway reads both from it (W5 R2).
             {"name": "task_worker", "kind": "service",
-             "purposes": ["task_worker_impersonation"], "roles": ["task_role"]},
+             "purposes": ["task_worker_impersonation"], "roles": []},
         ],
         "roles": [{"name": "accountadmin", "grants": [{"table": table}], "privileges": [
             {"privilege": "create", "on": database},
@@ -125,6 +127,8 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
         admin = LakeSpaceRoleAdmin()
         for role in ("analyst", "task_role"):
             await admin.create_role(ADMIN, role)
+        await user(store, "alice", ["analyst"])
+        await user(store, "task_worker", ["task_role"])
 
         select = RolePrivilegeChange(scope="TABLE", catalog=database, database="public",
                                      object_name=orders, privilege="SELECT",
