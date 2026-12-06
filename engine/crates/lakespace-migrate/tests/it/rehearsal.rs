@@ -118,10 +118,11 @@ impl LocalDdl {
 
     /// The object ID of a table or view, by full name.
     fn id_of(&self, name: &TableReference) -> Option<String> {
-        if name.catalog() == Some("nova") && name.schema() == Some("sales") {
-            if self.created.lock().unwrap().contains_key(name.table()) {
-                return Some(format!("table-{}", name.table()));
-            }
+        if name.catalog() == Some("nova")
+            && name.schema() == Some("sales")
+            && self.created.lock().unwrap().contains_key(name.table())
+        {
+            return Some(format!("table-{}", name.table()));
         }
         self.views
             .lock()
