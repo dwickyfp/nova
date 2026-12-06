@@ -506,6 +506,30 @@ async def test_the_explorer_lists_what_the_role_may_read_from_the_gateway(nova) 
                                                    catalog="nova") is None
 
 
+async def test_a_request_session_is_the_callers_own_gateway_session(nova) -> None:
+    from app.core.deps import get_starrocks_user_connection, get_user_connection
+    from app.core.exceptions import LakeSpaceException
+
+    alice = {**_studio_user(), "encrypted_password": ""}  # nothing to decrypt
+    async for session in get_user_connection(alice):
+        async with session.cursor() as cursor:
+            await cursor.execute("SELECT name, salary FROM nova.public.emp ORDER BY name")
+            assert await cursor.fetchall() == [("ana", None), ("bo", None)]
+    bob = _studio_user("bob", "reader")
+    with pytest.raises(StarRocksError) as refused:
+        async for session in get_user_connection(bob):
+            async with session.cursor() as cursor:
+                await cursor.execute("SELECT name FROM nova.public.emp")
+    assert "LAKESPACE_PERMISSION_DENIED" in str(refused.value)
+    assert nova.opened == [("alice", "analyst", 3), ("bob", "reader", 3)]
+    # Routes whose SQL is StarRocks syntax refuse before a session opens.
+    with pytest.raises(LakeSpaceException) as unsupported:
+        async for _ in get_starrocks_user_connection(alice):
+            pass
+    assert unsupported.value.status_code == 501
+    assert len(nova.opened) == 2
+
+
 async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
     nova, gateway_audit
 ) -> None:

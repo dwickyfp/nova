@@ -1,7 +1,7 @@
 """Task Manager API router — submit, schedule, suspend, resume, drop tasks.
 
 Every endpoint runs on the caller's own StarRocks connection
-(``get_user_connection``), never a root connection. That is what makes the
+(``get_starrocks_user_connection``), never a root connection. That is what makes the
 engine's privilege filter apply: a user only sees the tasks their grants allow.
 
 Endpoints:
@@ -20,7 +20,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.core.deps import get_user_connection
+from app.core.deps import get_starrocks_user_connection
 
 from .schemas import (
     TaskCreate,
@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 
 # Module-level dependency so route signatures avoid a `Depends()` call in an
 # argument default (ruff B008).
-user_connection = Depends(get_user_connection)
+user_connection = Depends(get_starrocks_user_connection)
 
 
 # ── List tasks ─────────────────────────────────────────────────
