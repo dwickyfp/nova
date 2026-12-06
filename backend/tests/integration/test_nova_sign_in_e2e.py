@@ -16,7 +16,6 @@ import itertools
 
 import pytest
 
-from app.core.exceptions import StarRocksError
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.auth import service as service_module
 from app.modules.auth.exceptions import InvalidCredentialsError
@@ -168,9 +167,12 @@ async def test_a_granted_switch_moves_reads_to_the_new_role_and_back(
     assert (switched["active_role"], switched["security_context_version"]) == ("reader", 2)
     row = sessions.rows[session_id]
     assert (row["active_role"], row["security_context_version"]) == ("reader", 2)
-    # The reader role has no grant on emp: the read runs as reader and is refused.
-    with pytest.raises(StarRocksError, match="LAKESPACE_PERMISSION_DENIED"):
-        await _run(row, "SELECT name FROM nova.public.emp")
+    # The reader role has no grant on emp: the gateway's bound analysis refuses
+    # the read as reader before it runs, worded as a missing table (W5 R11).
+    refused = await _run(row, "SELECT name FROM nova.public.emp")
+    assert refused.error_code == "lakespace_object_not_found", refused.error
+    assert "the active role may not use it" in (refused.error or "")
+    assert (refused.columns, refused.rows) == ([], [])
 
     back = await auth.switch_role(session_id, "analyst")
     assert (back["active_role"], back["security_context_version"]) == ("analyst", 3)

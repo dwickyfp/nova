@@ -73,7 +73,8 @@ async def test_a_user_is_created_listed_and_read_in_the_starrocks_shapes(admin) 
 
 
 async def test_an_update_is_one_transaction(admin, store) -> None:  # noqa: F811
-    await admin.create(ADMIN, _create())
+    # ana starts with analyst only, so READER is a new grant.
+    await admin.create(ADMIN, _create(roles=()))
     done = await admin.update(ADMIN, "ana", UserUpdate(
         granted_roles_add=["READER"], granted_roles_remove=["analyst"],
         default_role_mode="explicit", default_roles=["reader"], password="a new passphrase 8",

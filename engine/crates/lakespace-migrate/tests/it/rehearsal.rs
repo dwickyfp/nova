@@ -597,8 +597,9 @@ async fn runbook() {
         ["n/a"]
     );
 
-    // 9. Task bodies: `plan-tasks` translates the app's SQL task, and the
-    // owner creates it through the session, which binds every name in the
+    // 9. Task bodies: `plan-tasks` translates the app's SQL task (an
+    // `INSERT ... SELECT`, the DML a task body serves), and the owner
+    // creates it through the session, which binds every name in the
     // body to the loaded table's object ID.
     let tasks = dir.path().join("tasks.json");
     std::fs::write(
@@ -606,8 +607,8 @@ async fn runbook() {
         json!({
             "format": "lakespace-app-tasks/1",
             "tasks": [{
-                "id": "41", "database": "sales", "name": "trim_orders",
-                "statements": ["DELETE FROM orders WHERE ifnull(amount, 0) < 0"],
+                "id": "41", "database": "sales", "name": "copy_refunds",
+                "statements": ["INSERT INTO orders SELECT * FROM orders WHERE ifnull(amount, 0) < 0"],
             }],
         })
         .to_string(),
@@ -624,16 +625,16 @@ async fn runbook() {
     assert_eq!(code, 0, "{planned:#}");
     assert_eq!(planned["result"], "TRANSLATED");
     let task = &planned["tasks"][0];
-    assert_eq!(task["target"], "nova.sales.trim_orders", "{task:#}");
+    assert_eq!(task["target"], "nova.sales.copy_refunds", "{task:#}");
     let body = task["statements"][0].as_str().unwrap();
     assert!(!body.to_lowercase().contains("ifnull"), "{body}");
     session
         .execute(&format!(
-            "CREATE TASK nova.sales.trim_orders SCHEDULE = EVERY 1 DAY AS {body}"
+            "CREATE TASK nova.sales.copy_refunds SCHEDULE = EVERY 1 DAY AS {body}"
         ))
         .await
         .unwrap_or_else(|e| panic!("CREATE TASK ... AS {body}: {e}"));
-    let created = hook.tasks.lock().unwrap()["nova.sales.trim_orders"].clone();
+    let created = hook.tasks.lock().unwrap()["nova.sales.copy_refunds"].clone();
     assert_eq!(created.body, [body]);
     assert_eq!(created.run_role, OWNER);
     assert_eq!(created.owner_principal, OWNER_USER);
