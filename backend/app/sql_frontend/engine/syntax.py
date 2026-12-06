@@ -14,6 +14,8 @@ the caller's session, never this principal.
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import threading
 from collections import OrderedDict
 from collections.abc import Iterable
@@ -110,3 +112,24 @@ async def analyze_expressions(texts: Iterable[str]) -> dict[str, ExpressionAnaly
         CACHE.store(missing, answered)
         answers.update(zip(missing, answered.analyses, strict=True))
     return {text: answer for text, answer in answers.items() if answer is not None}
+
+
+#: How long sync code waits for the gateway's answer to one expression.
+REQUIRE_TIMEOUT_SECONDS = 30.0
+_ASKER = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="syntax")
+
+
+def require_expression(text: str) -> ExpressionAnalysis:
+    """The engine's answer for ``text`` from sync code.
+
+    A cached answer returns at once. Otherwise the syntax analysis service is
+    asked on a worker thread with its own event loop, and the caller waits up
+    to ``REQUIRE_TIMEOUT_SECONDS``. Callers that can await should call
+    ``analyze_expressions`` first, so this never waits. Raises like
+    ``analyze_expressions``; a timeout is ``TimeoutError``.
+    """
+    answer = CACHE.get(text)
+    if answer is not None:
+        return answer
+    future = _ASKER.submit(asyncio.run, analyze_expressions([text]))
+    return future.result(timeout=REQUIRE_TIMEOUT_SECONDS)[text]
