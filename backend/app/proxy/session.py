@@ -343,7 +343,9 @@ class SubstitutionResult:
         self.unknown = unknown
 
 
-def substitute_user_variables(statement: str, session: SessionState) -> SubstitutionResult:
+def substitute_user_variables(
+    statement: str, session: SessionState, stage_names: frozenset[str] | None = None,
+) -> SubstitutionResult:
     """Replace ``@name`` references with the values the client set on this session.
 
     This is the read half of ``SET @x = 1``. Without it the proxy accepts the
@@ -379,7 +381,7 @@ def substitute_user_variables(statement: str, session: SessionState) -> Substitu
     unknown: list[str] = []
 
     stage_ends: dict[int, int] = {}
-    if "@" in statement:
+    if stage_names is None and "@" in statement:
         from app.sql_frontend.parser import parse_statement
         from app.sql_frontend.stages import stage_view
 
@@ -431,6 +433,12 @@ def substitute_user_variables(statement: str, session: SessionState) -> Substitu
             match = _USER_VARIABLE_REFERENCE.match(statement, index)
             if match:
                 name = match.group("name").lower()
+                if stage_names is not None and name in stage_names:
+                    # On the LakeSpace engine the gateway named the statement's
+                    # stages (:func:`gateway_stage_names`); the stage wins.
+                    out.append(statement[index : match.end()])
+                    index = match.end()
+                    continue
                 if index in stage_ends:
                     # ``@stage1`` in ``FROM``/``LIST``/``JOIN``/``INTO`` position,
                     # or any dotted/slashed ``@stage1.data.csv``: leave it for the
@@ -461,6 +469,47 @@ def substitute_user_variables(statement: str, session: SessionState) -> Substitu
         index += 1
 
     return SubstitutionResult("".join(out), substituted, unknown)
+
+
+async def gateway_stage_names(
+    statement: str, session: SessionState, connection: object,
+) -> frozenset[str] | None:
+    """The stages ``statement`` reads or writes, from the gateway (W5 R11).
+
+    ``None`` on an engine without statement analysis, where
+    :func:`substitute_user_variables` classifies stage references with the
+    app's grammar. On the LakeSpace engine the caller's gateway session
+    analyses the statement without binding; nothing is asked unless a stored
+    variable's name appears after an ``@``. A statement the gateway cannot
+    analyse names no stage, and every stored variable is substituted. The
+    gateway's grammar has no ``@name`` in an expression, so a statement that
+    uses a variable and reads a stage of the same name in one go fails at
+    execution rather than reading the wrong data.
+    """
+    analyze = getattr(connection, "analyze", None)
+    if analyze is None:
+        return None
+    from app.sql_frontend.engine import current_engine
+
+    if not current_engine().analyzes_statements:
+        return None
+    if not any(
+        m.group("name").lower() in session.user_variables
+        for m in _USER_VARIABLE_REFERENCE.finditer(statement)
+    ):
+        return frozenset()
+    try:
+        checked = await analyze(statement)
+    except Exception:
+        return frozenset()
+    if checked.error is not None:
+        return frozenset()
+    return frozenset(
+        o.name[-1].lower()
+        for item in checked.statements
+        for o in item.objects
+        if o.kind == "stage" and o.name
+    )
 
 
 def _skip_single_quoted(statement: str, start: int) -> int:

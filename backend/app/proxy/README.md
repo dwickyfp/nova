@@ -133,7 +133,13 @@ it only rewrites references that are really references:
 * `@@version` is a system variable and is left to the engine;
 * `@stage1.data.csv`, and `@stage1` where the position makes it a stage
   (`FROM`/`JOIN`/`INTO`/`LIST`), are stage references and are left to the dialect
-  engine — **even when a session variable has the same name.**
+  engine — **even when a session variable has the same name.** On the
+  LakeSpace engine the gateway names the stages: when a stored variable's name
+  appears, `session.gateway_stage_names` analyses the statement on the
+  caller's session without binding, and a name it reports as a stage is left
+  alone. The gateway's grammar has no `@name` in an expression, so a statement
+  that also uses a variable cannot be analysed; every stored variable is then
+  substituted, and a stage read under a variable's name fails at execution.
 
 A reference with no stored value is left verbatim, and the engine answers for an
 unset variable in its own way (`NULL`).
