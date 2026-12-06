@@ -547,9 +547,9 @@ pub fn detail_json(stmt: &Statement) -> Option<Value> {
             }}))
         }
         Statement::Alter(a) if a.kind == ObjectKind::Task => {
-            let names = |list: &[sqlparser::ast::ObjectName]| {
-                list.iter().map(|n| n.to_string()).collect::<Vec<_>>()
-            };
+            fn names<T: ToString>(list: &[T]) -> Vec<String> {
+                list.iter().map(ToString::to_string).collect()
+            }
             let (action, properties, unset, after, resume_after) = match &a.action {
                 AlterAction::Resume => ("resume", Map::new(), vec![], vec![], None),
                 AlterAction::ResumeAfter(at) => {
