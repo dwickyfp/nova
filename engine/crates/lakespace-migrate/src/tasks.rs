@@ -204,7 +204,7 @@ fn groups(tree: &Value) -> Result<Vec<Vec<String>>, Finding> {
         }
         args.iter().map(groups).collect()
     };
-    let out = match op {
+    let out: Vec<Vec<String>> = match op {
         "has_data" => {
             let stream = tree
                 .get("stream")
@@ -213,28 +213,33 @@ fn groups(tree: &Value) -> Result<Vec<Vec<String>>, Finding> {
             vec![vec![stream.to_owned()]]
         }
         "or" => args()?.into_iter().flatten().collect(),
-        "and" => args()?.into_iter().try_fold(vec![vec![]], |left, right| {
-            let product: Vec<Vec<String>> = left
-                .iter()
-                .flat_map(|l| {
-                    right.iter().map(move |r| {
-                        let mut group = l.clone();
-                        group.extend(r.iter().filter(|s| !l.contains(s)).cloned());
-                        group
-                    })
-                })
-                .collect();
-            if product.len() > MAX_CONDITION_GROUPS {
-                Err(condition_finding(
-                    "condition_too_large",
-                    format!(
-                        "the stream condition needs more than {MAX_CONDITION_GROUPS} AND groups"
-                    ),
-                ))
-            } else {
-                Ok(product)
-            }
-        })?,
+        "and" => args()?.into_iter().try_fold(
+            vec![Vec::<String>::new()],
+            |left: Vec<Vec<String>>, right: Vec<Vec<String>>| {
+                let mut product: Vec<Vec<String>> = Vec::new();
+                for l in &left {
+                    for r in &right {
+                        let mut group: Vec<String> = l.to_vec();
+                        for s in r {
+                            if !group.contains(s) {
+                                group.push(s.clone());
+                            }
+                        }
+                        product.push(group);
+                    }
+                }
+                if product.len() > MAX_CONDITION_GROUPS {
+                    Err(condition_finding(
+                        "condition_too_large",
+                        format!(
+                            "the stream condition needs more than {MAX_CONDITION_GROUPS} AND groups"
+                        ),
+                    ))
+                } else {
+                    Ok(product)
+                }
+            },
+        )?,
         "not" => {
             return Err(condition_finding(
                 "condition_not",
