@@ -27,7 +27,7 @@ _TEXT = {"char", "varchar", "string", "text"}
 
 
 def supported(name: str) -> bool:
-    """Whether Nova can quote ``name``; anything else is left out, never escaped."""
+    """Whether LakeSpace can quote ``name``; anything else is left out, never escaped."""
     return bool(_IDENTIFIER.match(name))
 
 

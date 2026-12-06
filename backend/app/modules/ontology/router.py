@@ -149,7 +149,7 @@ class DerivedCompile(Contract):
 
 @router.get("/derived")
 async def derived_layer(user: CurrentUser):
-    """What Nova derived from the published views the caller can see."""
+    """What LakeSpace derived from the published views the caller can see."""
     return await visible_layer(
         user, stewardship_service.catalog, stewardship_service.repository
     )
@@ -325,7 +325,7 @@ async def meaning_checks(user: CurrentUser):
 
 @router.post("/derived/propose", status_code=201)
 async def propose_derived(body: PromotionRequest, user: CurrentUser):
-    """One proposal per domain for what Nova derived but no steward approved yet."""
+    """One proposal per domain for what LakeSpace derived but no steward approved yet."""
     return await propose_from_derived(body, user, stewardship_service)
 
 

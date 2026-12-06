@@ -124,7 +124,7 @@ class UserService:
     async def list_identities(self) -> list[dict]:
         """Every StarRocks user with its granted and default roles, from StarRocks only.
 
-        Unlike ``list_users`` it reads no Nova metadata (no last sign-in) and
+        Unlike ``list_users`` it reads no LakeSpace metadata (no last sign-in) and
         raises when a user's roles cannot be read, so the user import's export
         never records a user without them. ``information_schema.applicable_roles``
         shows only the session user's own rows, so the default roles are what

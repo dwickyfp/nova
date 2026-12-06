@@ -179,7 +179,7 @@ async def test_real_provider_uses_two_temporary_custom_sql_tools(app, monkeypatc
             provider=provider,
             registry=registry,
             system_prompt=(
-                "You are running a temporary, authorized Nova agent validation. "
+                "You are running a temporary, authorized LakeSpace agent validation. "
                 "Use custom_insert_probe with value 'llm_probe' exactly once. "
                 "Then use custom_select_probe with value 'llm_probe' exactly once. "
                 "Only after verifying the selected row, answer briefly."

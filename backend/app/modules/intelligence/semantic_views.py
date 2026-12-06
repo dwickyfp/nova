@@ -1,4 +1,4 @@
-"""Schema-scoped Semantic View lifecycle over Nova's existing Ossie IR/compiler."""
+"""Schema-scoped Semantic View lifecycle over LakeSpace's existing Ossie IR/compiler."""
 
 from __future__ import annotations
 

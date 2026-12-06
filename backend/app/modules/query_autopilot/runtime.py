@@ -76,7 +76,7 @@ class AuthorizedSQL:
         )
 
     async def capabilities(self):
-        """The selected engine's capabilities; Nova answers without StarRocks."""
+        """The selected engine's capabilities; LakeSpace answers without StarRocks."""
         from app.sql_frontend.engine import current_engine
 
         return await current_engine().capabilities()

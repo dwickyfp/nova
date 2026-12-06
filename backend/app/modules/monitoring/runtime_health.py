@@ -1,4 +1,4 @@
-"""Live health probes for Nova's local runtime services."""
+"""Live health probes for LakeSpace's local runtime services."""
 
 from __future__ import annotations
 

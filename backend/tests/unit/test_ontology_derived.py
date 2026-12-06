@@ -1,4 +1,4 @@
-"""The derived ontology layer Nova compiles from published Semantic Views."""
+"""The derived ontology layer LakeSpace compiles from published Semantic Views."""
 
 from __future__ import annotations
 

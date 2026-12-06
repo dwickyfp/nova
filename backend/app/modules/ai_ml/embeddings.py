@@ -1,4 +1,4 @@
-"""Provider-independent text embeddings backed by Nova's AI model registry."""
+"""Provider-independent text embeddings backed by LakeSpace's AI model registry."""
 
 from __future__ import annotations
 

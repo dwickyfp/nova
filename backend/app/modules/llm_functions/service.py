@@ -190,7 +190,7 @@ def _body_with_prompt(function_type: str, system_prompt: str, config_str: str) -
 def render_function(snapshot: dict[str, Any]) -> RenderedFunction | None:
     """Render one immutable definition snapshot (contract version 1).
 
-    ``None`` means Nova has no engine function for the type (``embed``, R33).
+    ``None`` means LakeSpace has no engine function for the type (``embed``, R33).
     A disabled or unconfigured definition renders the placeholder that fails
     with a clear message instead of reaching another provider.
     """
@@ -210,7 +210,7 @@ def render_function(snapshot: dict[str, Any]) -> RenderedFunction | None:
     else:
         model = snapshot.get("model") or {}
         model_name = model.get("name") or "gpt-4o-mini"
-        # The body names only Nova's gateway and an alias token; the provider
+        # The body names only LakeSpace's gateway and an alias token; the provider
         # key never enters engine function metadata (see ``gateway.py``).
         config = {
             key: value
@@ -232,7 +232,7 @@ def render_function(snapshot: dict[str, Any]) -> RenderedFunction | None:
 def function_body_matches(rendered: RenderedFunction, body: str) -> bool:
     """Compare complete expressions, including prompts and every provider parameter.
 
-    Use Nova's parser to ignore identifier quoting, keyword case and layout.
+    Use LakeSpace's parser to ignore identifier quoting, keyword case and layout.
     String contents remain exact except for the JSON gateway configuration,
     whose property order and formatting have no effect on its meaning.
     An unsupported engine rendering is unverifiable and never proves success.

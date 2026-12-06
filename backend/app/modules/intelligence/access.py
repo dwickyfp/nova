@@ -1,4 +1,4 @@
-"""Management authority for Nova Intelligence metadata objects."""
+"""Management authority for LakeSpace Intelligence metadata objects."""
 
 from __future__ import annotations
 

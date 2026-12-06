@@ -114,7 +114,7 @@ async def start(service: EvaluationService, body: JoinRunRequest, user: dict) ->
     if not databases:
         raise HTTPException(status_code=422, detail="No database to profile")
     columns: dict[str, list[list[str]]] = {}
-    # A name Nova cannot quote safely (a space, a bracket) is left out and reported,
+    # A name LakeSpace cannot quote safely (a space, a bracket) is left out and reported,
     # so one unusual column does not stop the whole run.
     skipped: list[str] = [database for database in databases if not supported(database)]
     for database in databases:
@@ -438,7 +438,7 @@ async def data_relationships(
     """Relationship candidates the caller's latest join run supports between these datasets.
 
     ``sources`` maps ``database.table`` to the dataset name the Semantic View uses. Only a
-    completed join run of the caller's own principal and role counts, and only pairs Nova
+    completed join run of the caller's own principal and role counts, and only pairs LakeSpace
     accepted or left for review. Each candidate carries its measured probability and the
     evidence a reviewer needs; nothing is applied, the view owner proposes and approves.
     """

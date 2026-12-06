@@ -1,4 +1,4 @@
-"""``/external-catalogs``: the original external-catalog API over Nova Catalog.
+"""``/external-catalogs``: the original external-catalog API over LakeSpace Catalog.
 
 Kept so existing clients keep working. Every call delegates to
 :mod:`app.modules.catalog.service`, so visibility, caller-run DDL, credential

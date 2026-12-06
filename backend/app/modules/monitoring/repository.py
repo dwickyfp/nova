@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: Databases whose loads are bookkeeping, not data people load: the engine's
-#: statistics collector and Nova's own control plane. They make up nearly all
+#: statistics collector and LakeSpace's own control plane. They make up nearly all
 #: of the engine's load history.
 def _admin():
     """Engine administration for this module (engine_monitoring)."""
@@ -508,7 +508,7 @@ class MonitoringRepository:
         """Paginated data load history from information_schema.loads.
 
         The engine keeps every load job, including the many small writes of
-        Nova's own control plane and of its statistics collector, and it only
+        LakeSpace's own control plane and of its statistics collector, and it only
         narrows its scan for a single ``DB_NAME = ...`` predicate. So:
 
         * a database filter goes straight to the engine (fast, narrowed scan);

@@ -98,7 +98,7 @@ class QueryStatsResponse(BaseModel):
 
 
 class KillQueryRequest(BaseModel):
-    # A StarRocks connection ID, or a Nova query ID under LAKESPACE_ENGINE=nova.
+    # A StarRocks connection ID, or a LakeSpace query ID under LAKESPACE_ENGINE=nova.
     connection_id: int | str
 
 
@@ -196,7 +196,7 @@ async def get_audit_trail(
 async def get_active_queries(
     user: dict = require_read,
 ):
-    """Running queries: SHOW PROCESSLIST, or the caller's SHOW QUERIES on Nova."""
+    """Running queries: SHOW PROCESSLIST, or the caller's SHOW QUERIES on LakeSpace."""
     return await monitoring_service.get_active_queries(actor=actor_for(user))
 
 
@@ -287,7 +287,7 @@ async def get_cost_aggregation(
 async def get_fe_metrics(
     user: dict = require_read,
 ):
-    """Key FE metrics, or the gateway's metrics for ACCOUNTADMIN on Nova."""
+    """Key FE metrics, or the gateway's metrics for ACCOUNTADMIN on LakeSpace."""
     result = await monitoring_service.get_fe_metrics_summary(actor=actor_for(user))
     return MetricsResponse(metrics=result)
 
@@ -296,7 +296,7 @@ async def get_fe_metrics(
 async def get_runtime_health(
     user: dict = require_read,
 ) -> RuntimeHealthResponse:
-    """Live health of Redis and Nova's standalone orchestration processes."""
+    """Live health of Redis and LakeSpace's standalone orchestration processes."""
     return await monitoring_service.get_runtime_health(actor=actor_for(user))
 
 

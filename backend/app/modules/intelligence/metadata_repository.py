@@ -23,7 +23,7 @@ It closes the Wave E and Wave H gaps in the new store:
 Whether a caller may see a Semantic View, story or decision remains the owning
 service's (and the engine's) check. Vector/full-text index payloads and
 materialized feature tables keep their engine owner and News access proofs stay
-in Redis; this repository holds only Nova control rows.
+in Redis; this repository holds only LakeSpace control rows.
 """
 
 from __future__ import annotations

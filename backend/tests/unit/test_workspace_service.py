@@ -16,7 +16,7 @@ misconfigured, and ``GET /api/v1/workspaces/tree`` did the same when
 
 The repository now translates a missing ``NOVA_SYSTEM`` table into a typed 503,
 and the service classifies botocore failures into 503/502/404 with a
-Nova-authored, credential-free message.
+LakeSpace-authored, credential-free message.
 
 These tests assert on the **HTTP response body and status**, because that is
 what the user and the frontend actually see; a helper-level assertion would not

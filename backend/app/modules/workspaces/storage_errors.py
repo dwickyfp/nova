@@ -12,7 +12,7 @@ raw botocore message. Two problems fell out of that:
    API responses, logs and error messages.
 
 This module is the single translation point. It inspects the exception's
-*type* and error *code* (never its message) and returns a Nova-authored
+*type* and error *code* (never its message) and returns a LakeSpace-authored
 summary plus the right HTTP status. The underlying exception is still chained
 (``from exc``) so the server-side traceback keeps the detail, but its text is
 never copied into the client-facing message.
@@ -25,7 +25,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from app.core.exceptions import StorageError, StorageUnavailableError
 
 #: S3 error codes that mean "the request could not reach / be accepted by the
-#: storage service" — the dependency, not Nova, is at fault.
+#: storage service" — the dependency, not LakeSpace, is at fault.
 _UNAVAILABLE_CODES = frozenset(
     {
         "ServiceUnavailable",

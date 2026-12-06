@@ -1,4 +1,4 @@
-"""StarRocks-specific projection and retrieval boundary for Nova AI Search."""
+"""StarRocks-specific projection and retrieval boundary for LakeSpace AI Search."""
 
 from __future__ import annotations
 
