@@ -55,6 +55,15 @@ read-only root file system, except these:
   few capabilities, to write files and hand them to their readers.
 - OpenSandbox holds the Docker socket.
 
+## Upgrading an existing project
+
+Keep the original Compose project name. Each volume declares its physical name from
+that project name and its original suffix. Compare the resolved volume definitions
+of the deployed file and its replacement before switching. Existing engine certificates
+must cover the configured service names. Follow the [offline certificate rotation
+procedure](../../docker/nova-engine/README.md#offline-certificate-rotation) if bootstrap
+refuses the saved TLS set.
+
 ## Settings the owner fills in
 
 Replace every `__REQUIRED__` in the deployment copy. A container whose
@@ -62,7 +71,7 @@ environment still holds one exits with code 78 and names the variable.
 
 | Setting | Where | Value |
 |---|---|---|
-| `lakespace-backend:__REQUIRED__`, `lakespace-frontend:__REQUIRED__`, `lakespace-gateway:__REQUIRED__` | `image:` | The release tag of each image built from this repository: `docker/backend.Dockerfile`, `docker/frontend.Dockerfile`, `docker/nova-gateway.Dockerfile` |
+| `lakespace-backend:__REQUIRED__`, `lakespace-frontend:__REQUIRED__`, `lakespace-gateway:__REQUIRED__` | `image:` | The release tag of each image built from this repository: `docker/backend.Dockerfile`, `docker/frontend.Dockerfile`, `docker/lakespace-gateway.Dockerfile` |
 | `NOTEBOOK_RUNTIME_IMAGE` | `x-app-environment` | The notebook runtime image and tag (`docker/notebook-runtime`) |
 | `PROXY_PUBLIC_HOST` | `x-app-environment` | The host name users connect to for the app and for MySQL clients. It also goes on the MySQL proxy's certificate |
 | `WORKER_IMPERSONATION_USER`, `WORKER_IMPERSONATION_ROLE` | `x-app-environment` | The dedicated account and role that scheduled work runs through, impersonating each owner. Never an administrator |

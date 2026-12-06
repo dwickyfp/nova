@@ -225,7 +225,7 @@ building a native registry.
   The MLflow backend connection string must never land in a system table, API
   response, log, or UI — same rule as every other credential.
 - Run it as a **sidecar** (JVM + its own DB), not inside the FastAPI request
-  path — same pattern as `nova-scheduler`/`nova-worker` (D9.2).
+  path — same pattern as `lakespace-scheduler`/`lakespace-worker` (D9.2).
 - Accepted trade-off, stated explicitly: a second identity (MLflow RBAC) and a
   second datastore. This is the same category of cost D9.2 already accepted,
   not a new one.

@@ -160,7 +160,7 @@ def running_gateway(settings: dict, tmp_path: Path, gateway_audit: Path) -> Iter
                 break
             if not line:
                 details = "".join(startup).strip()
-                raise AssertionError(details or "nova-gateway exited before listening")
+                raise AssertionError(details or "lakespace-gateway exited before listening")
     finally:
         process.terminate()
         process.wait(timeout=10)

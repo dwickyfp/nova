@@ -159,7 +159,7 @@ backend/
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/v1/connections` | List connections (read-only from nova.yaml) |
+| GET | `/api/v1/connections` | List connections (read-only from lakespace.yaml) |
 | POST | `/api/v1/connections/{name}/test` | Test connection |
 | POST | `/api/v1/connections/{id}/test` | Test connection |
 

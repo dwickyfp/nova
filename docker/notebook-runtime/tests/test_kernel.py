@@ -1,7 +1,7 @@
 """lakespace_runtime inside a real IPython shell, as a notebook kernel runs it.
 
-Run in the image: ``docker run --rm --entrypoint python nova-notebook-runtime:<tag>
--m pytest /opt/nova/tests``.
+Run in the image: ``docker run --rm --entrypoint python lakespace-notebook-runtime:<tag>
+-m pytest /opt/lakespace/tests``.
 """
 
 from __future__ import annotations

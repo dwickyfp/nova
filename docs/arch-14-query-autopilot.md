@@ -67,7 +67,7 @@ Flat NOVA_SYSTEM.QUERY_AUTOPILOT_* primary-key tables hold families,
 observations, rollups, baselines, evidence, incidents, opportunities,
 experiments, actions, outcomes, policies, enrollments, and jobs. Initialization is additive
 and idempotent. The existing scheduler persists aggregation and cleanup jobs;
-the existing nova-worker consumes durable intents. Redis provides renewable
+the existing lakespace-worker consumes durable intents. Redis provides renewable
 leases for jobs, candidates, objects, and sandbox databases.
 
 An interrupted non-idempotent action is reconciled against engine state and its

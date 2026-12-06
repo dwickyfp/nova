@@ -401,7 +401,7 @@ def bootstrap(config_json: str) -> Payload:
         ":memory:",
         config={
             "extension_directory": os.environ.get(
-                "LAKESPACE_DUCKDB_EXTENSION_DIR", "/opt/nova/duckdb-extensions"
+                "LAKESPACE_DUCKDB_EXTENSION_DIR", "/opt/lakespace/duckdb-extensions"
             ),
             "autoinstall_known_extensions": False,
             "autoload_known_extensions": False,
@@ -825,7 +825,7 @@ def install(spec_json: str) -> Payload:
 
 
 #: Pins of every library the image ships; installs may not change them.
-RUNTIME_CONSTRAINTS = "/opt/nova/runtime-constraints.txt"
+RUNTIME_CONSTRAINTS = "/opt/lakespace/runtime-constraints.txt"
 #: Packages whose declared pins are stricter than what they need here. They
 #: are installed without those pins and patched where the runtime's newer
 #: library differs (see ``_patch_pygwalker``):

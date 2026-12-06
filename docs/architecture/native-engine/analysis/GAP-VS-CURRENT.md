@@ -213,7 +213,7 @@ views, Autopilot) produces StarRocks backtick SQL.
 
 ### 1.16 Deployment
 
-- **Exists:** one Compose project with per-role workers (`nova-backend`,
+- **Exists:** one Compose project with per-role workers (`lakespace-backend`,
   ingestion, ML, notebook, automation, autopilot, maintenance, outbox),
   Ranger, MinIO, Redis, OpenSandbox, patched StarRocks FE/BE and PostgreSQL
   (`docker/AGENTS.md`).

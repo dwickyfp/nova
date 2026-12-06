@@ -56,7 +56,7 @@ class MLJobWorker:
         self._active: dict[str, asyncio.Task[None]] = {}
 
     async def run_forever(self, stop_event: asyncio.Event) -> None:
-        logger.info("nova-worker ML training queue started")
+        logger.info("lakespace-worker ML training queue started")
         next_reconcile = 0.0
         try:
             while not stop_event.is_set():

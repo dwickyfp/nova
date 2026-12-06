@@ -1,4 +1,4 @@
-"""Migration API. Source and target operations are dispatched to nova-worker."""
+"""Migration API. Source and target operations are dispatched to lakespace-worker."""
 
 from __future__ import annotations
 
@@ -133,7 +133,7 @@ async def list_sources(user: CurrentUser):
     response_class=SanitizingJSONResponse,
 )
 async def test_source(body: SourceConnectionTestRequest, user: CurrentUser):
-    """Probe an unsaved source in nova-worker without persisting it."""
+    """Probe an unsaved source in lakespace-worker without persisting it."""
     return await _worker_read("test_source", body, user)
 
 
@@ -186,7 +186,7 @@ async def databases(body: DatabasesRequest, user: CurrentUser):
     response_class=SanitizingJSONResponse,
 )
 async def enumerate_objects(body: EnumerateRequest, user: CurrentUser):
-    """List objects from the registered source in nova-worker."""
+    """List objects from the registered source in lakespace-worker."""
     return await _worker_read("enumerate", body, user)
 
 

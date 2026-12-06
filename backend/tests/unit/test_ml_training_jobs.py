@@ -1,4 +1,4 @@
-"""Training handed to ``nova-worker`` stays bound to the caller's session.
+"""Training handed to ``lakespace-worker`` stays bound to the caller's session.
 
 The worker must train as the user who asked, with that user's one active role
 and security-context version, and must refuse when the session it was queued
@@ -532,7 +532,7 @@ async def test_unclaimed_job_is_withdrawn_so_no_late_worker_trains_it(monkeypatc
     monkeypatch.setattr(settings, "ML_JOB_QUEUE_TIMEOUT_SECONDS", 0.01)
     job_id = await _submit()
 
-    with pytest.raises(MLJobUnavailable, match="nova-worker"):
+    with pytest.raises(MLJobUnavailable, match="lakespace-worker"):
         await jobs.wait_for_training(
             job_id, actor=SecurityContext.from_session(USER), timeout_seconds=5
         )

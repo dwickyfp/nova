@@ -34,7 +34,7 @@ def _key() -> str:
 def _nova(**overrides) -> Settings:
     values = {
         "LAKESPACE_ENGINE": "nova",
-        "LAKESPACE_GATEWAY_LOCATION": "grpc+tls://nova-gateway:32010",
+        "LAKESPACE_GATEWAY_LOCATION": "grpc+tls://lakespace-gateway:32010",
         "LAKESPACE_ASSERTION_SIGNING_KEY": SecretStr(_key()),
         "LAKESPACE_ASSERTION_KEY_ID": "k1",
     }
@@ -59,7 +59,7 @@ def test_a_complete_nova_configuration_builds_the_nova_engine() -> None:
 @pytest.mark.parametrize(
     "location",
     [
-        "grpc+tls://nova-gateway:32010",
+        "grpc+tls://lakespace-gateway:32010",
         "grpc://127.0.0.1:32010",
         "grpc://localhost:32010",
         "grpc://[::1]:32010",
@@ -73,14 +73,14 @@ def test_tls_anywhere_and_plaintext_on_loopback_are_accepted(location: str) -> N
     "location",
     [
         "",
-        "grpc://nova-gateway:32010",  # plaintext off loopback
+        "grpc://lakespace-gateway:32010",  # plaintext off loopback
         "grpc://10.0.0.5:32010",
         "http://127.0.0.1:32010",
         "grpc+unix:///tmp/gateway.sock",
-        "grpc+tls://nova-gateway",  # no port
-        "grpc+tls://user:secret@nova-gateway:32010",  # no credentials in the address
-        "grpc+tls://nova-gateway:32010/path",
-        "grpc+tls://nova-gateway:99999",
+        "grpc+tls://lakespace-gateway",  # no port
+        "grpc+tls://user:secret@lakespace-gateway:32010",  # no credentials in the address
+        "grpc+tls://lakespace-gateway:32010/path",
+        "grpc+tls://lakespace-gateway:99999",
     ],
 )
 def test_an_unsafe_or_incomplete_gateway_location_is_refused(location: str) -> None:

@@ -22,7 +22,7 @@ async def main() -> None:
     output.mkdir(parents=True, exist_ok=True)
     env = json.loads(
         subprocess.check_output(
-            ["docker", "inspect", "nova-ranger-admin", "--format", "{{json .Config.Env}}"]
+            ["docker", "inspect", "lakespace-ranger-admin", "--format", "{{json .Config.Env}}"]
         )
     )
     settings.RANGER_PASSWORD = next(
@@ -71,10 +71,9 @@ async def main() -> None:
             try:
                 async with db.user_conn(
                     accounts["runner"]["username"], accounts["runner"]["password"]
-                ) as conn:
-                    async with conn.cursor() as cur:
-                        await cur.execute(f"SET ROLE {outside}")
-                        await cur.execute(f"INSERT INTO {negative_db}.marker VALUES (99)")
+                ) as conn, conn.cursor() as cur:
+                    await cur.execute(f"SET ROLE {outside}")
+                    await cur.execute(f"INSERT INTO {negative_db}.marker VALUES (99)")
                 role_ready = True
                 break
             except Exception:

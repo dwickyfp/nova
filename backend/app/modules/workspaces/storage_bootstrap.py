@@ -1,7 +1,7 @@
 """Idempotent bootstrap of the workspace object-storage bucket.
 
 The workspace feature writes every SQL file to a bucket named by the storage
-connection config (``nova.yaml`` → ``workspace.storage_connection`` →
+connection config (``lakespace.yaml`` → ``workspace.storage_connection`` →
 ``bucket``). Previously nothing created that bucket: a fresh MinIO/S3 started
 empty, and the first ``POST /workspaces/files`` failed with ``NoSuchBucket``.
 The fix belongs at startup, not on the request path — creating a bucket per

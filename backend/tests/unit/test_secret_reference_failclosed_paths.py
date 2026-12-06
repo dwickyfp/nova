@@ -2,7 +2,7 @@
 
 All four are one failure class: a credential-resolution path used a *different*
 principal than the stage's ``secret_ref`` — either by reading the inline
-``nova.yaml`` value, by injecting the workspace default, or by letting the
+``lakespace.yaml`` value, by injecting the workspace default, or by letting the
 resolution error escape unredacted. Each test below drives the real code path
 with a stubbed provider and asserts the path either resolves through the
 provider or fails closed. It never silently uses another principal.

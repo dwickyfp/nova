@@ -109,7 +109,7 @@ class Settings(BaseSettings):
     LAKESPACE_PROCESS_ROLE: Literal["all", "web", "query"] = "all"
 
     # --- MySQL protocol proxy ---
-    # Values mirror the ``proxy:`` block in docker/nova.yaml; the defaults here
+    # Values mirror the ``proxy:`` block in docker/lakespace.yaml; the defaults here
     # are what the embedded lifespan uses when nothing overrides them.
     PROXY_ENABLED: bool = True
     PROXY_HOST: str = "0.0.0.0"
@@ -179,7 +179,7 @@ class Settings(BaseSettings):
 
     QUERY_AUTOPILOT_LOCAL_LOG_FIXTURES: dict[str, list[Path]] = {}
 
-    # --- Task orchestration: scheduler process (nova-scheduler) ---
+    # --- Task orchestration: scheduler process (lakespace-scheduler) ---
     # The scheduler is a standalone process (`python -m app.scheduler`); the
     # web process never runs it. All values live here so both processes read
     # the same source of truth.
@@ -193,18 +193,18 @@ class Settings(BaseSettings):
     # override (tests, unusual setups); never hardcode UTC.
     SCHEDULER_ENGINE_TIMEZONE: str = ""
 
-    # --- Task orchestration: Redis Streams transport (nova-scheduler → workers) ---
+    # --- Task orchestration: Redis Streams transport (lakespace-scheduler → workers) ---
     # Redis is ephemeral transport only; NOVA_SYSTEM is the source of truth.
     TASK_STREAM_KEY: str = "lakespace:tasks:graph_runs"
     TASK_STREAM_GROUP: str = "nova-workers"
     TASK_STREAM_MAXLEN: int = 10000
 
-    # --- Task orchestration: worker process (nova-worker) ---
+    # --- Task orchestration: worker process (lakespace-worker) ---
     # The worker consumes graph runs and executes nodes as their owner. The
     # reconciler re-derives work the stream lost (Redis flush, worker death);
     # a RUNNING row whose heartbeat is older than the abandon window is treated
     # as abandoned and re-evaluated, never trusted (design §2, rule 3).
-    WORKER_NAME: str = "nova-worker"
+    WORKER_NAME: str = "lakespace-worker"
     WORKER_TASK_POLL_INTERVAL_SECONDS: float = 1.0
     #: A node waits this long for its native TaskRun before being failed. The
     #: engine's own `task_runs_timeout_second` (4 h) is the hard ceiling.
@@ -274,7 +274,7 @@ class Settings(BaseSettings):
     #: (metadata reads, notebook write-back) and that differs from the engine's
     #: address. Deployment topology, as JSON: a backend run on the host reaches a
     #: compose-network source by another name, e.g.
-    #: ``{"catalog-test-postgres": "nova-catalog-test-postgres.orb.local"}``.
+    #: ``{"catalog-test-postgres": "lakespace-catalog-test-postgres.orb.local"}``.
     #: Empty when the backend shares the engine's network.
     CATALOG_DIRECT_HOSTS: dict[str, str] = Field(default_factory=dict)
     #: The Ed25519 key Nova signs identity assertions to the Nova gateway with
@@ -338,7 +338,7 @@ class Settings(BaseSettings):
     OPENSANDBOX_USE_SERVER_PROXY: bool = True
     #: The runtime image every notebook sandbox starts from; pin a digest in
     #: deployment (docker/notebook-runtime).
-    NOTEBOOK_RUNTIME_IMAGE: str = "nova-notebook-runtime:dev"
+    NOTEBOOK_RUNTIME_IMAGE: str = "lakespace-notebook-runtime:dev"
     #: The address a sandbox uses to reach Nova's MySQL proxy: an IP, because a
     #: sandbox's network policy refuses every other name and address. Docker's
     #: host gateway as seen from a container: 0.250.250.254 on OrbStack,
@@ -442,7 +442,7 @@ class Settings(BaseSettings):
     ML_MAX_BEST_BYTES: int = 8 * 1024 * 1024 * 1024
     ML_MAX_CONCURRENCY: int = 2
     #: Where model training runs. ``local`` trains in the process that received
-    #: the request. ``worker`` queues it for ``nova-worker``, which trains as
+    #: the request. ``worker`` queues it for ``lakespace-worker``, which trains as
     #: the caller while the caller's session is live; requests without a
     #: session still train locally.
     ML_TRAINING_EXECUTOR: Literal["local", "worker"] = "local"
@@ -485,7 +485,9 @@ class Settings(BaseSettings):
     S3_ACCESS_KEY: str = "minioadmin"
     S3_SECRET_KEY: str = "minioadmin"
     S3_BUCKET: str = "nova-stages"
-    LAKESPACE_CONFIG_PATH: str = str(Path(__file__).resolve().parents[3] / "docker" / "nova.yaml")
+    LAKESPACE_CONFIG_PATH: str = str(
+        Path(__file__).resolve().parents[3] / "docker" / "lakespace.yaml"
+    )
 
     # --- CORS ---
     CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://localhost:5173"]
