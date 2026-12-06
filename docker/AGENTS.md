@@ -15,7 +15,7 @@ commands run from the repository root unless stated otherwise. Read
   [runtime guide](../backend/app/worker/AGENTS.md).
 - The `lakespace-engine` profile of `docker/docker-compose-engine.yml` runs the
   Rust gateway, Polaris, the lake and the engine database beside the default
-  stack, pre-cutover ([docker/nova-engine/README.md](nova-engine/README.md)).
+  stack, pre-cutover ([docker/lakespace-engine/README.md](nova-engine/README.md)).
   It never replaces StarRocks or Ranger; the app uses it only when a
   deployment sets `LAKESPACE_ENGINE=nova`.
 - `docker/docker-compose.split.yml` is an opt-in override that replaces the
@@ -51,7 +51,7 @@ commands run from the repository root unless stated otherwise. Read
   and one-shot migrator, as specified in the
   [metadata guide](../backend/metadata_migrations/AGENTS.md).
 - Keep the authenticated Ranger policy bridge internal and allowlisted. Do not
-  expose root, raw FE access, or operator credentials through public Nova paths.
+  expose root, raw FE access, or operator credentials through public LakeSpace paths.
   Preserve health/readiness checks and existing safe development overrides.
 
 ## Production target and service changes
@@ -68,7 +68,7 @@ deployment acceptance result.
   separated by privilege. Do not require `.env`, an override chain or opt-in
   profiles to start required production roles. Existing development overrides
   remain development tooling.
-- Use separate services for Nova PG17 `nova_control.nova_meta`, the Ranger
+- Use separate services for LakeSpace PG17 `nova_control.nova_meta`, the Ranger
   database, critical/cache Redis and owning workloads. Keep analytical data
   and its transactional Stream journals in StarRocks, and payloads with their
   storage owner. Do not expose metadata PG through user connection settings.
@@ -142,7 +142,7 @@ start another stack next to them.
 - A port conflict, leftover data, or another checkout is not a reason to start
   a new project. Reuse compatible services at their actual ports; reseed only
   an existing disposable test stack. Start a local stack automatically only
-  when no Nova stack is running and initialization is safe; use its default
+  when no LakeSpace stack is running and initialization is safe; use its default
   project name and leave it running for the next check. When a check needs
   fresh initialization, a data reset on a shared stack, or a separate acceptance
   stack, ask the user first. CI startup/teardown applies to its ephemeral runner,
@@ -175,7 +175,7 @@ Then run the affected container startup/readiness and integration checks.
 Governed behavior additionally follows the
 [access-control guide](../backend/app/modules/access_control/AGENTS.md) and
 patched-FE acceptance setup. Preserve the distinction between successful policy
-writes and observed FE enforcement; Nova audit remains separate from FE Ranger
+writes and observed FE enforcement; LakeSpace audit remains separate from FE Ranger
 audit destination support.
 
 Schema/seed changes require real-engine checks for fresh initialization and

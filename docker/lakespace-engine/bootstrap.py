@@ -273,12 +273,12 @@ def certificates(names: dict[str, list[str]]) -> None:
         except Exception as exc:
             raise SystemExit(
                 "Existing engine TLS cannot serve the configured names. Follow "
-                "Offline certificate rotation in docker/nova-engine/README.md."
+                "Offline certificate rotation in docker/lakespace-engine/README.md."
             ) from exc
         return
     now = datetime.datetime.now(datetime.UTC)
     ca_key = ec.generate_private_key(ec.SECP256R1())
-    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Nova engine local CA")])
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "LakeSpace engine local CA")])
     ca = (x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name)
           .public_key(ca_key.public_key()).serial_number(x509.random_serial_number())
           .not_valid_before(now - datetime.timedelta(minutes=5))

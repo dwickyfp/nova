@@ -1,4 +1,4 @@
-# OpenSandbox lifecycle server for Nova Notebook runtimes.
+# OpenSandbox lifecycle server for LakeSpace Notebook runtimes.
 #
 # Pinned to OpenSandbox release-1.2.0. The server is a trusted control plane:
 # it alone holds the Docker socket and creates one sibling container per active

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Nova StarRocks Init Script
+# LakeSpace StarRocks Init Script
 # Mounted as /docker-entrypoint-initdb.d/init-nova.sql
 
 set -eu
@@ -19,8 +19,8 @@ mysql -h starrocks-fe -P 9030 -u root < /docker-entrypoint-initdb.d/init-nova.sq
 
 echo ""
 echo "=========================================="
-echo "  Nova Engine Init Complete!"
+echo "  LakeSpace Engine Init Complete!"
 echo "=========================================="
 echo "  BE:       http://localhost:8040"
-echo "  MySQL:    mysql -h localhost -P 4406 -u nova_admin -p (Nova proxy)"
+echo "  MySQL:    mysql -h localhost -P 4406 -u nova_admin -p (LakeSpace proxy)"
 echo "=========================================="

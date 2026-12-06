@@ -189,7 +189,7 @@ class AppDomain(_ContextPart):
     provider_id: str | None = Field(default=None, alias="providerId", max_length=128)
 
 
-class NevaApplicationEvent(_ContextPart):
+class AstroApplicationEvent(_ContextPart):
     id: str = Field(min_length=1, max_length=128)
     timestamp: datetime
     source: Literal["assistant", "surface", "execution", "user"]
@@ -207,7 +207,7 @@ class NevaApplicationEvent(_ContextPart):
         return _safe_metadata(value)
 
 
-class NevaAppContext(_ContextPart):
+class AstroAppContext(_ContextPart):
     version: Literal[1]
     surface: AppSurface
     entity: AppEntity | None = None
@@ -217,7 +217,7 @@ class NevaAppContext(_ContextPart):
     view: AppView | None = None
     domain: AppDomain | None = None
     capabilities: list[str] = Field(default_factory=list, max_length=32)
-    events: list[NevaApplicationEvent] = Field(default_factory=list, max_length=12)
+    events: list[AstroApplicationEvent] = Field(default_factory=list, max_length=12)
 
     @model_validator(mode="before")
     @classmethod
@@ -238,10 +238,10 @@ class NevaAppContext(_ContextPart):
             raise ValueError("Application context has an invalid capability name")
         return list(dict.fromkeys(values))
 
-    def current_events(self) -> list[NevaApplicationEvent]:
+    def current_events(self) -> list[AstroApplicationEvent]:
         current_document = self.editor.document_id if self.editor else None
         current_entity = self.entity.id if self.entity else None
-        visible: list[NevaApplicationEvent] = []
+        visible: list[AstroApplicationEvent] = []
         for event in self.events:
             if event.surface_id is not None and event.surface_id != self.surface.id:
                 continue
@@ -263,7 +263,7 @@ class NevaAppContext(_ContextPart):
         return data
 
 
-def resolve_app_references(request: str, app: NevaAppContext | None) -> dict[str, Any]:
+def resolve_app_references(request: str, app: AstroAppContext | None) -> dict[str, Any]:
     """Give the model bounded references from the current surface, not old turns.
 
     They are always offered: whether "this", "この", or "هذا" points at the screen

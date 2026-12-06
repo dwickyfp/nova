@@ -1,8 +1,8 @@
 #!/bin/sh
-# Seed the Nova Catalog acceptance source (compose profile `catalog-test`).
+# Seed the LakeSpace Catalog acceptance source (compose profile `catalog-test`).
 # Runs once, from /docker-entrypoint-initdb.d, when the volume is empty.
-# `nova_reader` is the read-only account a Nova connection uses; its password
-# comes from CATALOG_TEST_READER_PASSWORD and is entered through Nova's
+# `nova_reader` is the read-only account a LakeSpace connection uses; its password
+# comes from CATALOG_TEST_READER_PASSWORD and is entered through LakeSpace's
 # write-only credential flow, never stored in a file.
 set -eu
 psql -v ON_ERROR_STOP=1 -v reader_password="$CATALOG_TEST_READER_PASSWORD" \

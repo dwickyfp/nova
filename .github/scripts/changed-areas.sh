@@ -28,7 +28,7 @@ while IFS= read -r f; do
     .github/*) all "CI changed: $f" ;;
     engine/*) engine=true engine_stack=true ;;
     # The Rust engine's Compose profile (also a backend change).
-    docker/nova-engine/* | docker/lakespace-gateway.Dockerfile | docker/docker-compose-engine.yml)
+    docker/lakespace-engine/* | docker/lakespace-gateway.Dockerfile | docker/docker-compose-engine.yml)
       engine_compose=true backend=true ;;
     # The lakespace-sql conformance tests read these documents.
     docs/architecture/native-engine/ADR-002-nova-sql-dialect.md \

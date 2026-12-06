@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from app.modules.assistant.app_context import NevaAppContext
+from app.modules.assistant.app_context import AstroAppContext
 from app.modules.assistant.service import AssistantLoop, LoopContext
 from app.modules.assistant.state import AssistantMessage, AssistantThread
 from app.modules.assistant.tools import ToolRegistry
@@ -83,7 +83,7 @@ async def test_role_deictic_request_after_workspace_surface_switch() -> None:
             ],
         )
     )
-    app = NevaAppContext.model_validate(
+    app = AstroAppContext.model_validate(
         {
             "version": 1,
             "surface": {"id": "roles.detail", "route": "/roles/ANALYST"},

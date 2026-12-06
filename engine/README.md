@@ -465,6 +465,22 @@ lakespace-dr fetch --from s3://lakespace-dr-copies/site-a --checkpoint-id <ID> \
   report or an error. Give them write access to the copy bucket only, and
   set retention and object lock on that bucket in the store itself.
 
+Recovery targets, decided by the owner on 6 December 2026
+([W5 R13](../docs/architecture/native-engine/W5_CUTOVER_PLAN.md#recovery-drills-r13)):
+
+- **RPO 24 hours.** Take a checkpoint and its off-host copy every night in
+  the maintenance window, with the gateways stopped, and once more before
+  every migration or cutover step.
+- **RTO 4 hours** after the host is lost (provision the host and the stack,
+  `fetch`, reload the objects, `restore`, check for `VERIFIED`, then admit
+  writes), and **1 hour** when the host survives and only a database or the
+  store is lost.
+- **Retention 90 days.** Keep every off-host copy 90 days under object lock
+  on the copy bucket.
+
+A timed restore at production size, in the rehearsal window, has yet to
+confirm the RTO targets.
+
 The CI step **Recover a checkpoint from an off-host copy (W5 R13)** starts
 a separate MinIO server with its own generated credentials as the copy
 store. It copies a verified one-table checkpoint, deletes the local
@@ -518,8 +534,8 @@ in DataFusion. A `SELECT * FROM recovered_orders` must return all 40 expected
 historical rows or all 80 expected current rows for that table.
 The source MinIO stays stopped through those reads. PostgreSQL,
 the checkpoint, runner disk, images, configuration and credentials survive.
-Polaris restarts against its existing catalog. Off-host retention, host loss,
-and historical key recovery remain open.
+Polaris restarts against its existing catalog. A timed host-loss restore at
+production size and historical key recovery remain open.
 
 ## Migrate a table
 

@@ -29,7 +29,7 @@ def _leaks(text: str) -> list[str]:
             if leak.kind not in ALLOWED_KINDS]
 
 
-def test_the_persona_is_neva_and_plain():
+def test_the_persona_is_astro_and_plain():
     assert "You are Neva" in _DEFAULT_SYSTEM_PROMPT
     assert not re.search(r"\bNove\b", _DEFAULT_SYSTEM_PROMPT)
     assert _leaks(_DEFAULT_SYSTEM_PROMPT) == []

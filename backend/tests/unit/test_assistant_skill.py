@@ -164,7 +164,7 @@ def test_seed_prompt_is_preserved_verbatim_and_first():
     assert not prompt.startswith(EXCERPT_OPEN)
 
 
-def test_seed_prompt_names_the_assistant_neva():
+def test_seed_prompt_names_the_assistant_astro():
     assert "Neva" in _DEFAULT_SYSTEM_PROMPT
 
 
@@ -274,7 +274,7 @@ def test_native_ml_skill_is_packaged_and_covers_the_runtime_contract():
         assert contract_term in skill.body
 
 
-def test_neva_selects_native_ml_without_a_global_skill_catalog():
+def test_astro_selects_native_ml_without_a_global_skill_catalog():
     registry = build_registry()
     assert set(registry.discoverable_skills) == set(skill_library.names())
     assert registry.skill_definitions["native-ml"].trust_level == "platform_skill"

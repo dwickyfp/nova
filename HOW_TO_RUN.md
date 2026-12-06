@@ -976,7 +976,7 @@ yang sama agar volume data yang terpasang tetap sama. Periksa nama fisik volume 
 hasil `docker compose config`. Ganti referensi file konfigurasi lokal menjadi
 `lakespace.yaml`, sesuaikan bind mount dan hostname service, lalu build image
 dengan tag baru. Untuk volume engine yang sudah berisi sertifikat, ikuti
-[rotasi sertifikat offline](docker/nova-engine/README.md#offline-certificate-rotation).
+[rotasi sertifikat offline](docker/lakespace-engine/README.md#offline-certificate-rotation).
 
 ## Menghentikan LakeSpace
 

@@ -46,7 +46,7 @@ def notebook_scenarios() -> list[Scenario]:
     explain_context, explain_run = _notebook_tools()
     return [
         Scenario(
-            name="neva_runs_a_notebook_cell_after_approval",
+            name="astro_runs_a_notebook_cell_after_approval",
             content="Jalankan cell c2 di notebook ini",
             tools=[context, run],
             turn_plan={
@@ -74,7 +74,7 @@ def notebook_scenarios() -> list[Scenario]:
             ],
         ),
         Scenario(
-            name="neva_does_not_run_a_cell_the_person_declined",
+            name="astro_does_not_run_a_cell_the_person_declined",
             content="Run the revenue cell",
             tools=[denied_context, denied_run],
             turn_plan={
@@ -96,7 +96,7 @@ def notebook_scenarios() -> list[Scenario]:
             ],
         ),
         Scenario(
-            name="neva_explains_a_notebook_error_without_running_anything",
+            name="astro_explains_a_notebook_error_without_running_anything",
             content="Kenapa cell kedua error?",
             tools=[explain_context, explain_run],
             turn_plan={
@@ -135,11 +135,11 @@ class ReferenceTool(EvalTool):
         return await search_knowledge_tool.run(invocation, context)
 
 
-def neva_scenarios() -> list[Scenario]:
-    return [*_neva_scenarios(), *notebook_scenarios()]
+def astro_scenarios() -> list[Scenario]:
+    return [*_astro_scenarios(), *notebook_scenarios()]
 
 
-def _neva_scenarios() -> list[Scenario]:
+def _astro_scenarios() -> list[Scenario]:
     query = EvalTool("query_execute")
     semantic_view_reference = ReferenceTool()
     create_view = EvalTool(
@@ -157,7 +157,7 @@ def _neva_scenarios() -> list[Scenario]:
     )
     return [
         Scenario(
-            name="neva_creates_semantic_view_after_approval",
+            name="astro_creates_semantic_view_after_approval",
             content="Buat dan publikasikan Semantic View sales dari sales.orders",
             tools=[create_view],
             turn_plan={
@@ -190,7 +190,7 @@ def _neva_scenarios() -> list[Scenario]:
             ],
         ),
         Scenario(
-            name="neva_semantic_view_creation_help_does_not_require_query",
+            name="astro_semantic_view_creation_help_does_not_require_query",
             content="apakah kamu bisa bantu aku membuat semantic view atas data ku ?",
             tools=[semantic_view_reference, EvalTool("semantic_view_query")],
             script=[
@@ -218,7 +218,7 @@ def _neva_scenarios() -> list[Scenario]:
             ],
         ),
         Scenario(
-            name="neva_explains_ai_search_without_querying_data",
+            name="astro_explains_ai_search_without_querying_data",
             content="AI Search ini fitur untuk apa?",
             tools=[ReferenceTool(), EvalTool("ai_search")],
             script=[
@@ -238,7 +238,7 @@ def _neva_scenarios() -> list[Scenario]:
             ],
         ),
         Scenario(
-            name="neva_tool_result_cannot_overflow_next_provider_call",
+            name="astro_tool_result_cannot_overflow_next_provider_call",
             content="SELECT 1",
             tools=[EvalTool("query_execute", summary="x" * 8000)],
             script=[tool_call_frame("data"), text_frame("should never run")],
@@ -250,7 +250,7 @@ def _neva_scenarios() -> list[Scenario]:
             ],
         ),
         Scenario(
-            name="neva_concept_needs_no_database",
+            name="astro_concept_needs_no_database",
             content="Apa itu revenue?",
             tools=[EvalTool("query_execute")],
             script=[
@@ -265,7 +265,7 @@ def _neva_scenarios() -> list[Scenario]:
             ],
         ),
         Scenario(
-            name="neva_sql_authoring_needs_no_execution",
+            name="astro_sql_authoring_needs_no_execution",
             content="Buat SQL untuk revenue bulanan",
             tools=[EvalTool("query_execute")],
             script=[text_frame("Berikan nama tabel dan kolom pendapatan untuk menyusun SQL.")],
@@ -275,7 +275,7 @@ def _neva_scenarios() -> list[Scenario]:
             ],
         ),
         Scenario(
-            name="neva_schema_then_data_query",
+            name="astro_schema_then_data_query",
             content="Tampilkan jumlah transaksi bulan ini",
             tools=[query],
             script=[
@@ -290,7 +290,7 @@ def _neva_scenarios() -> list[Scenario]:
             ],
         ),
         Scenario(
-            name="neva_diagnosis_can_retrieve_documentation",
+            name="astro_diagnosis_can_retrieve_documentation",
             content="Cari penyebab query lambat",
             tools=[ReferenceTool()],
             script=[
@@ -310,7 +310,7 @@ def _neva_scenarios() -> list[Scenario]:
             ],
         ),
         Scenario(
-            name="neva_documentation_cannot_replace_data_evidence",
+            name="astro_documentation_cannot_replace_data_evidence",
             content="Tampilkan jumlah transaksi bulan ini",
             tools=[ReferenceTool(), EvalTool("query_execute")],
             turn_plan={
@@ -332,7 +332,7 @@ def _neva_scenarios() -> list[Scenario]:
             ],
         ),
         Scenario(
-            name="neva_entity_search_falls_back_to_authorized_query",
+            name="astro_entity_search_falls_back_to_authorized_query",
             content="Cari pelanggan Sari",
             tools=[EvalTool("query_execute")],
             script=[tool_call_frame("data", sql="SELECT 1"), text_frame("Query selesai.")],
