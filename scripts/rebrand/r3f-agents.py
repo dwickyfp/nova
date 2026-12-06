@@ -45,8 +45,13 @@ if __name__ == "__main__":
     for file in sorted(ROOT.rglob("*.py")):
         rename(file)
     rename(SEMANTIC_TEST)
-    events = Path("backend/tests/unit/test_studio_events_v2.py")
-    old = events.read_text()
-    new = old.replace("Nova could not compare", "LakeSpace could not compare")
-    if old != new:
-        events.write_text(new)
+    # The Studio protocol contract and its client mirror carry the same reason.
+    for events in (
+        Path("backend/tests/unit/test_studio_events_v2.py"),
+        Path("frontend/src/features/studio/runtime/protocol-v2-contract.json"),
+        Path("frontend/src/features/studio/tool-chips.test.tsx"),
+    ):
+        old = events.read_text()
+        new = old.replace("Nova could not compare", "LakeSpace could not compare")
+        if old != new:
+            events.write_text(new)
