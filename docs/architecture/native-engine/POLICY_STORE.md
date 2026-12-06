@@ -309,7 +309,11 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   every task worker assertion is refused (`impersonation_not_granted`). A
   revoked grant therefore stops being honoured within 30 seconds.
 - The gateway runs the reconciler when `policy_store` is configured
-  (engine README), at start and on an interval. Each repair is an
+  (engine README), at start and on an interval. When it retires the owner of
+  an object the catalog no longer has, it removes that object's privilege
+  grants (`retire_object_privileges`) in the same transaction (schema
+  version 69 or later). Grants on an object that never had an owner are not
+  found this way. Each repair is an
   `ownership_repair` audit record and a
   `lakespace_gateway_ownership_repairs_total{action}` count (`granted`,
   `retired`, `failed`).
@@ -361,7 +365,6 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
     role assignments for `USE ROLE` (the policy reader cannot read
     `nova_user_roles` yet), the `ALL`/`FUTURE` kinds left out above, and
     retiring the governance script's roles and privileges.
-  - The ownership reconciler also calls `retire_object_privileges`.
   - Granting the task worker's role `IMPERSONATE` on each task owner: no
     caller writes these grants yet; an administrator calls
     `grant_impersonation`. The task worker's Engine Port (W5 R7) adds it.
