@@ -222,6 +222,34 @@ pub trait GrantLookup: Send + Sync + Debug {
             "GRANT and REVOKE of privileges need the policy store",
         ))
     }
+
+    /// The privileges granted to `role` directly, with the live names of the
+    /// objects they are on (`SHOW GRANTS TO ROLE`), as `actor` may see them:
+    /// an administrator role, or a role that holds `role`. A grant on an
+    /// object that no longer exists is left out.
+    async fn grants_to(&self, role: &str, actor: &Actor) -> Result<Vec<GrantRow>> {
+        let _ = (role, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "SHOW GRANTS TO ROLE needs the policy store",
+        ))
+    }
+}
+
+/// One privilege granted to a role, as `SHOW GRANTS TO ROLE` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantRow {
+    pub privilege: String,
+    /// `account`, `database`, an object kind (`schema`, `table`,
+    /// `dynamic_table`, ...), or `all <kind>` / `future <kind>` for a grant on
+    /// the objects of a kind in a database or schema.
+    pub granted_on: String,
+    pub database: Option<String>,
+    pub schema: Option<String>,
+    /// The object's name; `None` for a database, a schema or a scope.
+    pub name: Option<String>,
+    pub grant_option: bool,
+    pub grantee: String,
 }
 
 /// One `GRANT` or `REVOKE` of privileges, as the policy store records it.

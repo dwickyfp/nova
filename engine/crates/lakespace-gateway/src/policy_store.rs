@@ -204,6 +204,8 @@ pub struct StoredGrant {
     pub schema: Option<String>,
     pub privilege: String,
     pub role: String,
+    /// Held `WITH GRANT OPTION`.
+    pub grant_option: bool,
 }
 
 /// What the store held at one store revision: every role with the roles it
@@ -245,7 +247,8 @@ impl PgPrivileges {
                     let grants = tx
                         .query(
                             "SELECT scope, object_id::text, object_kind, database_name, \
-                             schema_name, privilege, grantee_role, store_revision \
+                             schema_name, privilege, grantee_role, store_revision, \
+                             grant_option \
                              FROM nova_meta.policy_store_privileges()",
                             &[],
                         )
@@ -277,6 +280,7 @@ impl PgPrivileges {
                             schema: r.try_get(4).map_err(|_| mismatch())?,
                             privilege: r.try_get(5).map_err(|_| mismatch())?,
                             role: r.try_get(6).map_err(|_| mismatch())?,
+                            grant_option: r.try_get(8).map_err(|_| mismatch())?,
                         });
                         revisions.insert(r.try_get::<_, i64>(7).map_err(|_| mismatch())?);
                     }
