@@ -1,7 +1,7 @@
-"""The assistant's memory key on PG17: rows stored under the old key
-``astro-assistant`` move to ``astro-assistant`` in the projection, the revision
-history and the evidence, with memory ids and facts kept and other agents'
-rows untouched. Re-running moves nothing, and the reversal returns the rows."""
+"""The assistant's memory key on PG17: rows stored under the old key move to
+``astro-assistant`` in the projection, the revision history and the evidence,
+with memory ids and facts kept and other agents' rows untouched. Re-running
+moves nothing, and the reversal returns the rows."""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
 
+#: The key memories were stored under before the rename, which the migration moves.
+OLD_KEY = "neva-assistant"  # rebrand-r4: keep (the stored key the migration moves)
 TABLES = (
     "config_agent_memories", "config_agent_memory_revisions", "config_agent_memory_evidence",
 )
@@ -55,8 +57,8 @@ async def test_the_memory_key_moves_and_reverts(environment, tmp_path):  # noqa:
     migrator = environment.role_config("nova_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     async with environment.importer() as connection:
-        await _remember(connection, "m-assistant-1", "astro-assistant", "Prefers EMEA")
-        await _remember(connection, "m-assistant-2", "astro-assistant", "Fiscal year starts April")
+        await _remember(connection, "m-assistant-1", OLD_KEY, "Prefers EMEA")
+        await _remember(connection, "m-assistant-2", OLD_KEY, "Fiscal year starts April")
         await _remember(connection, "m-studio", "agent-sales", "Quotes in EUR")
 
     async def keys():
@@ -71,7 +73,7 @@ async def test_the_memory_key_moves_and_reverts(environment, tmp_path):  # noqa:
         return {table: [("m-assistant-1", assistant), ("m-assistant-2", assistant),
                         ("m-studio", "agent-sales")] for table in TABLES}
 
-    assert await keys() == expected("astro-assistant")
+    assert await keys() == expected(OLD_KEY)
 
     _copy(tmp_path, version)
     await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
@@ -90,6 +92,6 @@ async def test_the_memory_key_moves_and_reverts(environment, tmp_path):  # noqa:
     # The reversal returns the rows to the old key, and the move reapplies.
     result = await revert(migrator, version=version, directory=tmp_path)
     assert result.schema_version == version - 1
-    assert await keys() == expected("astro-assistant")
+    assert await keys() == expected(OLD_KEY)
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     assert await keys() == expected("astro-assistant")
