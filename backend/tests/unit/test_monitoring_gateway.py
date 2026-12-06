@@ -54,6 +54,11 @@ lakespace_gateway_pool_queued{pool="default"} 3
 """
 
 
+RUN_COLUMNS = ["run_id", "name", "database_name", "schema_name", "kind", "trigger", "state",
+               "run_as_user", "run_as_role", "requested_by", "scheduled_at", "started_at",
+               "finished_at", "attempt", "failed_statement", "error_code", "reason"]
+
+
 class Session:
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
@@ -63,6 +68,16 @@ class Session:
         if self.engine.refuse:
             raise StarRocksError("SQL error: refused (LAKESPACE_PERMISSION_DENIED)")
         result = QueryResult(executed_sql=sql)
+        if sql.startswith("SHOW TASK RUNS"):
+            result.columns = RUN_COLUMNS
+            result.rows = self.engine.runs
+            return result
+        if sql == "SHOW TASKS IN ACCOUNT":
+            result.columns = ["name", "database_name", "schema_name", "state", "schedule",
+                              "definition", "created_at", "run_as_role", "next_run_at",
+                              "last_run_state", "last_run_at"]
+            result.rows = self.engine.tasks
+            return result
         if sql == "SHOW QUERIES":
             result.columns = ["query_id", "user_name", "role_name", "pool", "kind", "state",
                               "error_code", "reason", "started_at", "finished_at",
@@ -84,6 +99,8 @@ class Engine:
         self.statements: list[tuple[str, str]] = []
         self.opened: list[tuple[str, str, SecurityContext | None]] = []
         self.records: list[list] = []
+        self.runs: list[list] = []
+        self.tasks: list[list] = []
         self.refuse = False
 
     def connect_as_caller(self, username, password, *, database=None, identity=None):
@@ -194,6 +211,77 @@ async def test_metrics_are_read_in_the_callers_session(engine) -> None:
 async def test_a_caller_who_may_not_read_metrics_gets_none(engine) -> None:
     engine.refuse = True
     assert await monitoring_service.get_fe_metrics_summary(actor=ADMIN) == {}
+
+
+# ── task runs ─────────────────────────────────────────────────────────
+
+
+def _run(run_id: str, name: str, state: str, minute: int, **fields: object) -> list:
+    at = datetime(2026, 12, 6, 9, minute, tzinfo=UTC)
+    record = {"run_id": run_id, "name": name, "database_name": "sales",
+              "schema_name": "public", "kind": "task", "trigger": "schedule",
+              "state": state, "run_as_user": "bob", "run_as_role": "loader",
+              "requested_by": None, "scheduled_at": at, "started_at": at,
+              "finished_at": None, "attempt": 1, "failed_statement": None,
+              "error_code": None, "reason": None, **fields}
+    return [record[c] for c in RUN_COLUMNS]
+
+
+async def test_task_runs_come_from_the_callers_show_task_runs(engine) -> None:
+    engine.runs = [
+        _run("r3", "nightly", "running", 3),
+        _run("r2", "p", "failed", 2, kind="pipe", error_code="LAKESPACE_LOAD_FAILED",
+             reason="file missing"),
+        _run("r1", "nightly", "succeeded", 1),
+    ]
+    page = await monitoring_service.get_task_runs(actor=ADMIN, limit=2, offset=0)
+    assert engine.opened == [("alice", "", ADMIN)]
+    assert engine.statements == [("SHOW TASK RUNS IN ACCOUNT", "ACCOUNTADMIN")]
+    assert page["total"] == 3
+    first, second = page["items"]
+    assert first["task_name"] == "sales.public.nightly"
+    assert first["state"] == "RUNNING" and first["finish_time"] == ""
+    assert first["create_time"] == "2026-12-06T09:03:00+00:00"
+    assert second["error_message"] == "LAKESPACE_LOAD_FAILED: file missing"
+    assert second["properties"]["kind"] == "pipe"
+    assert second["properties"]["run_as_role"] == "loader"
+
+    failed = await monitoring_service.get_task_runs(actor=ADMIN, limit=50, offset=0,
+                                                    state="failed")
+    assert [i["properties"]["run_id"] for i in failed["items"]] == ["r2"]
+
+
+async def test_a_task_name_filter_is_a_plain_name_in_like(engine) -> None:
+    engine.runs = [_run("r1", "nightly", "succeeded", 1), _run("r2", "nightly2", "succeeded", 2)]
+    page = await monitoring_service.get_task_runs(actor=ADMIN, limit=50, offset=0,
+                                                  task_name="sales.public.nightly")
+    assert engine.statements[-1] == ("SHOW TASK RUNS LIKE 'nightly' IN ACCOUNT", "ACCOUNTADMIN")
+    assert [i["properties"]["run_id"] for i in page["items"]] == ["r1"]
+
+
+@pytest.mark.parametrize("task_name", ["x' OR '1'='1", "a%", "1abc", "a b"])
+async def test_a_filter_that_is_not_a_task_name_never_reaches_sql(engine, task_name) -> None:
+    page = await monitoring_service.get_task_runs(actor=ADMIN, limit=50, offset=0,
+                                                  task_name=task_name)
+    assert page == {"items": [], "total": 0}
+    assert engine.statements == [] and engine.opened == []
+
+
+async def test_tasks_come_from_the_callers_show_tasks(engine) -> None:
+    at = datetime(2026, 12, 6, 9, 0, tzinfo=UTC)
+    engine.tasks = [["nightly", "sales", "public", "started", "EVERY 1 HOURS",
+                     "insert into t select 1", at, "loader", None, "succeeded", at]]
+    (task,) = await monitoring_service.get_tasks(actor=ADMIN)
+    assert engine.statements == [("SHOW TASKS IN ACCOUNT", "ACCOUNTADMIN")]
+    assert task["task_name"] == "sales.public.nightly"
+    assert task["database"] == "sales" and task["schedule"] == "EVERY 1 HOURS"
+    assert task["properties"]["last_run_state"] == "succeeded"
+
+
+async def test_a_refused_task_run_listing_is_an_error(engine) -> None:
+    engine.refuse = True
+    with pytest.raises(StarRocksError):
+        await monitoring_service.get_task_runs(actor=ADMIN, limit=50, offset=0)
 
 
 # ── the default engine ────────────────────────────────────────────────

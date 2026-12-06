@@ -98,7 +98,7 @@ class _SpyService:
         self.read_calls.append("task_runs")
         return {"items": [], "total": 0}
 
-    async def get_tasks(self) -> list[dict[str, Any]]:
+    async def get_tasks(self, **kwargs) -> list[dict[str, Any]]:
         self.read_calls.append("tasks")
         return []
 

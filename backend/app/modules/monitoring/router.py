@@ -223,8 +223,10 @@ async def get_task_runs(
     state: str | None = None,
     user: dict = require_read,
 ):
-    """Paginated task run history from information_schema.task_runs."""
+    """Paginated task run history: ``information_schema.task_runs`` on StarRocks,
+    ``SHOW TASK RUNS`` in the caller's own session on LakeSpace."""
     result = await monitoring_service.get_task_runs(
+        actor=actor_for(user),
         limit=limit,
         offset=offset,
         task_name=task_name,
@@ -237,8 +239,9 @@ async def get_task_runs(
 async def get_tasks(
     user: dict = require_read,
 ):
-    """List defined async tasks from information_schema.tasks."""
-    return await monitoring_service.get_tasks()
+    """List defined tasks: ``information_schema.tasks`` on StarRocks, ``SHOW
+    TASKS`` in the caller's own session on LakeSpace."""
+    return await monitoring_service.get_tasks(actor=actor_for(user))
 
 
 # ── Query Cost ───────────────────────────────────────────────────────
