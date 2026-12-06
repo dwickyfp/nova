@@ -191,6 +191,20 @@ class LakeSpaceUserRepository:
         row["roles"] = [role["role_name"] for role in await cursor.fetchall()]
         return row
 
+    async def users(self) -> list[dict[str, Any]]:
+        """Every user's state and roles, by name, without any password material.
+        Administrators see every user; anyone else only themself."""
+        await self._bound()
+        cursor = await self.connection.execute(
+            f"SELECT {', '.join('u.' + c.strip() for c in _USER_COLUMNS.split(','))}, "
+            "coalesce(array_agg(r.role_name ORDER BY r.role_name) "
+            "FILTER (WHERE r.role_name IS NOT NULL), '{}') AS roles "
+            "FROM nova_meta.nova_users u "
+            "LEFT JOIN nova_meta.nova_user_roles r ON r.user_name=u.user_name "
+            "GROUP BY u.user_name ORDER BY u.user_name"
+        )
+        return [{**row, "roles": list(row["roles"])} for row in await cursor.fetchall()]
+
     async def role_holders(self, role: str) -> list[str]:
         """The users granted ``role`` directly, by name. Administrators only."""
         await self._bound()

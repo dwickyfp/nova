@@ -123,6 +123,18 @@ activate the new role for scheduled work to run.
 Database and account-connection transfers and dropping existing grants during
 a transfer are unavailable.
 
+## Roles on the LakeSpace engine
+
+When your workspace runs on the LakeSpace engine, you create, delete and fill
+roles on this page the same way, with these differences:
+
+- Role names are shown in lowercase, as LakeSpace stores them.
+- Putting a role inside another role is refused when it would make a loop.
+- A role that a user still has, or that owns an object, cannot be deleted.
+  Take it away from its users and transfer what it owns first.
+- Changing table privileges on this page is not available yet. Use `GRANT` and
+  `REVOKE` in a worksheet.
+
 ## Limits
 
 - **Renaming a role is not supported.** `ALTER ROLE ... RENAME TO ...` is a

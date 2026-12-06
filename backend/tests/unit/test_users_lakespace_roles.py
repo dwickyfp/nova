@@ -116,3 +116,74 @@ async def test_starrocks_keeps_its_own_path(monkeypatch) -> None:
     monkeypatch.setattr(router, "lakespace_role_admin", SimpleNamespace())
     assert await router.list_roles(user=ADMIN) == {"roles": [], "count": 0}
     listed.assert_awaited_once()
+
+
+@pytest.fixture
+def lakespace_users(lakespace, monkeypatch):
+    stored = {"username": "ana", "host": "%", "identity": "'ana'@'%'", "is_protected": False,
+              "roles": ["reader"], "default_roles": ["reader"], "default_role_mode": "explicit",
+              "auth_plugin": None, "auth_mode": "native_password", "password_enabled": True,
+              "last_login": None, "properties": {}}
+    admin = SimpleNamespace(
+        list_users=AsyncMock(return_value=[stored]),
+        create=AsyncMock(return_value=stored),
+        update=AsyncMock(return_value=["SET PASSWORD"]),
+        drop=AsyncMock(),
+        detail=AsyncMock(return_value={**stored, "grants": []}),
+        grants=AsyncMock(return_value=["GRANT ROLE reader TO USER ana"]),
+        authentication=AsyncMock(return_value={
+            "username": "ana", "host": "%", "identity": "'ana'@'%'", "password_enabled": True,
+        }),
+        default_roles=AsyncMock(return_value={
+            "username": "ana", "host": "%", "identity": "'ana'@'%'", "mode": "explicit",
+            "roles": ["reader"],
+        }),
+        reset_password=AsyncMock(return_value="Generated12345"),
+    )
+    monkeypatch.setattr(router, "lakespace_user_admin", admin)
+    never = AsyncMock(side_effect=AssertionError("StarRocks was asked"))
+    for name in ("list_users", "create_user", "update_user", "drop_user", "get_user_detail",
+                 "get_user_grants", "get_user_properties", "get_user_authentication",
+                 "get_user_default_roles", "reset_password", "set_default_roles"):
+        monkeypatch.setattr(router.user_service, name, never)
+    monkeypatch.setattr(router, "is_news_enabled", AsyncMock(return_value=False))
+    return admin
+
+
+async def test_user_endpoints_answer_from_the_user_store(lakespace_users) -> None:
+    from app.modules.users.schemas import UserCreate, UserUpdate
+
+    assert (await router.list_users(user=ADMIN)).count == 1
+    body = UserCreate(username="ana", password="correct horse battery",
+                      default_role_mode="explicit", default_roles=["reader"])
+    assert (await router.create_user(body, user=ADMIN)).username == "ana"
+    updated = await router.update_user("ana", UserUpdate(password="a new passphrase"),
+                                       host="%", user=ADMIN)
+    assert updated["updated"] == ["SET PASSWORD"]
+    await router.drop_user("ana", host="%", user=ADMIN)
+    assert (await router.get_user_detail("ana", host="%", user=ADMIN)).roles == ["reader"]
+    assert (await router.get_user_grants("ana", host="%", user=ADMIN))["count"] == 1
+    assert (await router.get_user_properties("ana", user=ADMIN))["properties"] == {}
+    assert (await router.get_user_authentication("ana", host="%", user=ADMIN)).password_enabled
+    assert (await router.get_user_default_roles("ana", host="%", user=ADMIN)).roles == [
+        "reader"
+    ]
+    reset = await router.reset_user_password("ana", host="%", user=ADMIN)
+    assert reset.password == "Generated12345"
+    actor = lakespace_users.create.await_args.args[0]
+    assert (actor.principal, actor.active_role) == ("nova_admin", "ACCOUNTADMIN")
+
+
+async def test_user_refusals_keep_their_status(lakespace_users) -> None:
+    from app.modules.users.lakespace_users import UserAdminError
+
+    lakespace_users.drop.side_effect = PermissionError("Cannot modify protected user 'root'")
+    with pytest.raises(ForbiddenSQLError):
+        await router.drop_user("root", host="%", user=ADMIN)
+    lakespace_users.drop.side_effect = MetadataConflict()
+    with pytest.raises(MetadataConflict):
+        await router.drop_user("ana", host="%", user=ADMIN)
+    lakespace_users.detail.side_effect = UserAdminError("User 'nobody@%' not found")
+    with pytest.raises(HTTPException) as missing:
+        await router.get_user_detail("nobody", host="%", user=ADMIN)
+    assert missing.value.status_code == 404
