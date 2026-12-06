@@ -21,7 +21,7 @@ VIEWS = ["retail_sales", "outlet_stock"]
 
 @pytest.mark.parametrize(("name", "label"), [
     ("retail_sales", "Retail Sales"),
-    ("nova_business_360", "LakeSpace Business 360"),
+    ("nova_business_360", "Nova Business 360"),  # rebrand-r3f: keep (assistant text, R4)
     ("outlet-stock", "Outlet Stock"),
     ("KPI_daily", "KPI Daily"),
 ])

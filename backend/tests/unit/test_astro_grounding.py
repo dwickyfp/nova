@@ -107,7 +107,7 @@ def test_astro_has_grounded_reference_for_each_product_domain(question, source):
         ("AI Search", "intelligence-search-entities"),
         ("Skills", "ml-ai-providers"),
         ("Tools", "ml-ai-providers"),
-        ("LakeStudio", "ml-ai-providers"),
+        ("Nova Studio", "ml-ai-providers"),  # rebrand-r3f: keep (assistant text, R4)
         ("Feature Store", "intelligence-semantic-features"),
         ("ML Models", "ml-ai-providers"),
         ("Users", "security-governance"),
