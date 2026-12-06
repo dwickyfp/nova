@@ -459,14 +459,17 @@ async def test_run_tallies_carry_average_time_and_day_and_month_windows(tasks):
         ("w-4", "success", 30, 60), ("w-5", "failed", 40, 9),
         ("w-6", "success", 24 * 40, 30), ("w-7", "cancelled", 5, None),
     ]
-    for run_id, state, hours, seconds in rows:
-        await tasks.admin(
-            "INSERT INTO nova_meta.config_task_graph_runs "
-            "(id,graph_id,trigger_type,state,started_at,finished_at,provenance) VALUES "
-            "(%s,'g-tally','schedule',%s,now()-make_interval(hours=>%s),"
-            "now()-make_interval(hours=>%s)+make_interval(secs=>%s),'runtime')",
-            (run_id, state, hours, hours, seconds),
-        )
+    # Only the migrator, as the owner and in maintenance, writes run rows directly.
+    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await _as_migrator(tasks, *(
+        ("INSERT INTO nova_meta.config_task_graph_runs "
+         "(id,graph_id,trigger_type,state,started_at,finished_at) VALUES "
+         "(%s,'g-tally','schedule',%s,now()-make_interval(hours=>%s),"
+         "now()-make_interval(hours=>%s)+make_interval(secs=>%s))",
+         (run_id, state, hours, hours, seconds))
+        for run_id, state, hours, seconds in rows
+    ))
+    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
     async with tasks.transaction(read_only=True) as (repo, _):
         rows = await repo.count_graph_runs_by_graph()
         tally = next(row for row in rows if row["graph_id"] == "g-tally")

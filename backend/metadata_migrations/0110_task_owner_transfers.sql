@@ -42,7 +42,7 @@ BEGIN
             AND NEW.lifecycle_state IS NOT DISTINCT FROM OLD.lifecycle_state THEN RETURN NEW; END IF;
         IF EXISTS (SELECT 1 FROM nova_meta.task_owner_transfers
                    WHERE state='pending' AND task_ids @> ARRAY[OLD.id::text]) THEN
-            RAISE EXCEPTION 'The task has a pending ownership transfer' USING ERRCODE='55000';
+            RAISE EXCEPTION 'The task has a pending ownership transfer' USING ERRCODE='P0001';
         END IF;
     ELSE
         IF TG_OP='DELETE' THEN graph_key:=OLD.graph_id; ELSE graph_key:=NEW.graph_id; END IF;
@@ -59,20 +59,20 @@ BEGIN
                        WHERE t.state='pending' AND n.name IN (NEW.parent_task,NEW.child_task)
                          AND (graph_key NOT LIKE '%.%.%' OR concat_ws('.',n.database_name,n.schema_name)=
                               regexp_replace(graph_key,'[.][^.]+$',''))) THEN
-                RAISE EXCEPTION 'An endpoint has a pending ownership transfer' USING ERRCODE='55000';
+                RAISE EXCEPTION 'An endpoint has a pending ownership transfer' USING ERRCODE='P0001';
             END IF;
         END IF;
         SELECT * INTO transfer FROM nova_meta.task_owner_transfers
         WHERE graph_id=graph_key AND state IN ('pending','accepted')
         ORDER BY created_at DESC LIMIT 1;
         IF transfer.state='pending' THEN
-            RAISE EXCEPTION 'The graph has a pending ownership transfer' USING ERRCODE='55000';
+            RAISE EXCEPTION 'The graph has a pending ownership transfer' USING ERRCODE='P0001';
         END IF;
         IF TG_TABLE_NAME='config_task_graph_runs' AND transfer.state='accepted' THEN
             IF EXISTS (SELECT 1 FROM nova_meta.config_tasks WHERE id=transfer.root_id
                        AND (owner_role IS DISTINCT FROM NEW.execution_role OR
                             (NEW.trigger_type IN ('stream','schedule') AND lifecycle_state='SUSPENDED'))) THEN
-                RAISE EXCEPTION 'The graph execution role or schedule has changed' USING ERRCODE='55000';
+                RAISE EXCEPTION 'The graph execution role or schedule has changed' USING ERRCODE='P0001';
             END IF;
         END IF;
     END IF;
@@ -111,7 +111,7 @@ BEGIN
         NEW.decided_at:=clock_timestamp();
         IF NEW.state='accepted' AND EXISTS (SELECT FROM nova_meta.config_task_graph_runs
             WHERE graph_id=NEW.graph_id AND state IN ('running','pending')) THEN
-            RAISE EXCEPTION 'The existing run must settle before accepting' USING ERRCODE='55000';
+            RAISE EXCEPTION 'The existing run must settle before accepting' USING ERRCODE='P0001';
         END IF;
     END IF;
     RETURN NEW;

@@ -49,6 +49,11 @@ CREATE FUNCTION nova_meta.operational_alert_before_change() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog AS $body$
 DECLARE previous nova_meta.operational_alert_revisions;
 BEGIN
+    -- Refuse a caller the policy refuses before reading revisions it cannot see.
+    IF NOT (nova_meta.apb_actor_bound() AND current_setting('nova.principal_type',true)='USER'
+        AND current_setting('nova.active_role',true) IN ('OPS_ADMIN','ACCOUNTADMIN','SECURITYADMIN')) THEN
+        RAISE EXCEPTION 'Alert rule changes are not authorized' USING ERRCODE='42501';
+    END IF;
     SELECT * INTO previous FROM nova_meta.operational_alert_revisions WHERE rule_id=NEW.rule_id
         ORDER BY revision DESC LIMIT 1;
     IF NEW.revision<>coalesce(previous.revision,0)+1 OR

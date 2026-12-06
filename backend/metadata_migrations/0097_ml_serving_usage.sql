@@ -64,9 +64,33 @@ $body$;
 REVOKE ALL ON FUNCTION nova_meta.ml_usage_guard() FROM PUBLIC;
 CREATE TRIGGER ml_prediction_usage_row_guard BEFORE UPDATE ON nova_meta.ml_prediction_usage
     FOR EACH ROW EXECUTE FUNCTION nova_meta.ml_usage_guard();
+-- The ML write guard, plus the delete that cascades from a model version: it
+-- runs as the owner under the version's own delete, which its guard admitted.
+CREATE FUNCTION nova_meta.ml_usage_write_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $body$
+BEGIN
+    IF current_user='nova_meta_owner' AND session_user='nova_meta_migrator' THEN
+        PERFORM pg_advisory_xact_lock(5642823696587772993);
+        IF NOT coalesce((SELECT maintenance FROM nova_meta.deployment_state WHERE singleton),false)
+        THEN RAISE EXCEPTION 'ML metadata import requires maintenance' USING ERRCODE='55000'; END IF;
+    ELSIF current_user='nova_meta_owner' AND TG_OP='DELETE' AND pg_trigger_depth()>1 THEN
+        RETURN NULL;
+    ELSIF current_user IN ('nova_meta_web','nova_meta_query','nova_meta_proxy','nova_meta_agent',
+            'nova_meta_automation','nova_meta_ml','nova_meta_maintenance')
+        AND TG_OP IN ('INSERT','UPDATE','DELETE') THEN
+        PERFORM pg_advisory_xact_lock_shared(5642823696587772993);
+        IF coalesce((SELECT maintenance FROM nova_meta.deployment_state WHERE singleton),true)
+        THEN RAISE EXCEPTION 'Metadata writes require an active epoch' USING ERRCODE='25006'; END IF;
+    ELSE
+        RAISE EXCEPTION 'ML metadata mutation is not authorized' USING ERRCODE='42501';
+    END IF;
+    RETURN NULL;
+END
+$body$;
+REVOKE ALL ON FUNCTION nova_meta.ml_usage_write_guard() FROM PUBLIC;
 CREATE TRIGGER ml_prediction_usage_write_guard
     BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON nova_meta.ml_prediction_usage
-    FOR EACH STATEMENT EXECUTE FUNCTION nova_meta.ml_write_guard();
+    FOR EACH STATEMENT EXECUTE FUNCTION nova_meta.ml_usage_write_guard();
 
 ALTER TABLE nova_meta.config_ml_jobs
     ADD COLUMN progress smallint CHECK (progress BETWEEN 0 AND 100);

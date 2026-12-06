@@ -162,7 +162,8 @@ async def test_each_open_of_another_persons_conversation_is_audited(agents, runt
             assert trace.read_only is True and trace.user_name == "budi"
         # A file sent with the question shows its name, size and type, never its content.
         assert [item.model_dump() for item in trace.turns[0].attachments] == [
-            {"name": "stores.csv", "size_bytes": 214, "media_type": "text/plain"}
+            {"name": "stores.csv", "size_bytes": 214, "media_type": "text/plain",
+             "width_pixels": None, "height_pixels": None, "table_rows": None}
         ]
         assert "planted content" not in trace.model_dump_json()
         # Opening one's own conversation is not an audit event.
