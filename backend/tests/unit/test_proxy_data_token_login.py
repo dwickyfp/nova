@@ -1,6 +1,6 @@
 """The MySQL proxy's data-token login for notebook and task sandboxes.
 
-A sandbox presents a data token bound to a Nova session (or, for a Python
+A sandbox presents a data token bound to a LakeSpace session (or, for a Python
 task run, a password-free delegated session) and its live runtime. The proxy
 accepts it only from sandbox networks, completes the engine login as the
 principal (or through the worker account's impersonation of the owner) and

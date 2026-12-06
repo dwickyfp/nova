@@ -1,13 +1,13 @@
 # Sales Agent demo
 
 This fixture provisions a realistic, deterministic Indonesian omnichannel sales
-warehouse for Nova Agent Studio. It is synthetic: names are generated from a
+warehouse for LakeSpace Agent Studio. It is synthetic: names are generated from a
 fixed vocabulary, email addresses use the reserved `.test` domain, and no real
 customer data or credentials are included.
 
 ## What it creates
 
-- Database/schema: `NOVA_SALES` (a StarRocks database is Nova's schema boundary)
+- Database/schema: `NOVA_SALES` (a StarRocks database is LakeSpace's schema boundary)
 - Fact tables: `fact_sales` (2,400,000 rows), `fact_returns`, and
   `fact_sales_targets`
 - Dimensions: locations, stores, sales representatives, customers, products,
@@ -22,7 +22,7 @@ cancellations, returns, margins, and monthly sales targets.
 
 ## Rebuild
 
-From the repository root, with the local Nova stack running:
+From the repository root, with the local LakeSpace stack running:
 
 ```bash
 docker exec -i lakespace-starrocks-fe mysql -h 127.0.0.1 -P 9030 -u root \

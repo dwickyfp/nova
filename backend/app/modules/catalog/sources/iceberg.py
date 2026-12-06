@@ -1,4 +1,4 @@
-"""An Iceberg REST catalog as a Nova Catalog source.
+"""An Iceberg REST catalog as a LakeSpace Catalog source.
 
 A connection names the REST catalog service and the object storage that holds
 the table files:

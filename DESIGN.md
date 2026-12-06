@@ -1,6 +1,6 @@
-# DESIGN.md, Design System Nova
+# DESIGN.md, Design System LakeSpace
 
-> Sumber kebenaran tunggal untuk warna, permukaan, dan ikon di frontend Nova.
+> Sumber kebenaran tunggal untuk warna, permukaan, dan ikon di frontend LakeSpace.
 > Setiap aturan di sini punya gate yang menjalankannya. Melanggar aturan yang
 > punya gate berarti `pnpm lint` gagal, bukan sekadar catatan review.
 
@@ -84,7 +84,7 @@ tidak boleh dipakai lagi. Nilai yang sudah ada sebelumnya tersebar di 33
 kemunculan `bg-card/*` dan 22 kemunculan `border-border/*`; penggantinya adalah
 `--surface-*`. Migrasi dilakukan per grup refactor, bukan serentak.
 
-### Nova Glass Shell
+### LakeSpace Glass Shell
 
 **Satu backdrop, dua ketebalan tint.** Shell aplikasi punya satu lukisan latar
 (`--shell-backdrop`) yang dipasang pada koordinat viewport. Navigasi dan
@@ -120,7 +120,7 @@ memakai `backdrop-filter`; material bukan tingkat `--surface-4`.
 
 **Backdrop harus punya variasi hue.** Kaca hanya terbaca kalau ada sesuatu di
 belakangnya. Gradien abu-abu netral di bawah tint terlihat sama dengan warna
-solid, jadi backdrop memakai teal-slate, slate-biru dan amber dari palet Nova sendiri.
+solid, jadi backdrop memakai teal-slate, slate-biru dan amber dari palet LakeSpace sendiri.
 Blur tidak menggantikan variasi itu.
 
 **Plate dan hairline transparan, bukan hex opak.** Hover, selected, dan edge

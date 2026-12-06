@@ -1,6 +1,6 @@
-# Nova engineering contract
+# LakeSpace engineering contract
 
-Nova shares governed data access across Console, Studio, notebooks, HTTP and
+LakeSpace shares governed data access across Console, Studio, notebooks, HTTP and
 MySQL clients. Read [README.md](README.md) for the product and
 [HOW_TO_RUN.md](HOW_TO_RUN.md) for local operation.
 
@@ -62,8 +62,8 @@ path and describe the request as complete.
 
 ### Identity and governed data
 
-- Today StarRocks authenticates Nova users. The approved replacement (ADR-003 D3)
-  is the Nova PG user store in `nova_meta` (`nova_users` / `nova_user_roles`),
+- Today StarRocks authenticates LakeSpace users. The approved replacement (ADR-003 D3)
+  is the LakeSpace PG user store in `nova_meta` (`nova_users` / `nova_user_roles`),
   prepared but inactive until the W5 cutover. Do not create any other user or
   password store.
   Preserve principal, exactly one named active role, login/session identity and
@@ -83,7 +83,7 @@ path and describe the request as complete.
 
 | State | Owner under the approved target |
 | --- | --- |
-| Durable Nova control metadata | PostgreSQL 17, `nova_control.nova_meta` |
+| Durable LakeSpace control metadata | PostgreSQL 17, `nova_control.nova_meta` |
 | User authentication and governed analytical data | StarRocks and Ranger |
 | Stream journal that must commit with analytical data | The same StarRocks transaction |
 | Durable jobs, definitions, outbox, claims, fencing, consent and receipts | PostgreSQL |
@@ -131,7 +131,7 @@ requires verification/reconciliation, not automatic replay of a mutation.
   services. Do not create a parallel repository framework, parser, planner,
   authorization engine, scheduler, semantic execution path or inference loop
   unless the task explicitly replaces that architecture.
-- Nova owns SQL syntax, binding, policy and routing; StarRocks owns physical
+- LakeSpace owns SQL syntax, binding, policy and routing; StarRocks owns physical
   planning/execution. New syntax goes through `backend/app/sql_frontend/`.
   Keep plans credential-free; authorize stages before resolving secrets.
   Unsupported managed syntax fails explicitly rather than passing through.
@@ -156,7 +156,7 @@ requires verification/reconciliation, not automatic replay of a mutation.
   credential-entry flows distinct from stored-secret readback.
 - Every user-visible/API/SQL/lakespace change updates the corresponding `/docs`
   page in the same change. Follow the [authoring guide](frontend/src/features/docs/content/AUTHORING.md).
-  Run every applicable SQL/Python example in Nova before documenting it as working.
+  Run every applicable SQL/Python example in LakeSpace before documenting it as working.
   Use plain English and exact UI labels; keep physical endpoints, internal
   paths, storage vendors, environment variables and credentials out of user flows.
   User-facing file access uses `@stage` and configured connection names.
@@ -219,7 +219,7 @@ Read cross-scope guides even when the edited file is outside their directory.
 | User docs and `/docs` | [Authoring](frontend/src/features/docs/content/AUTHORING.md), [Frontend](frontend/AGENTS.md) |
 | Compose, bootstrap, images or container-dependent test fixtures | [Docker](docker/AGENTS.md) |
 | StarRocks patches or FE image | [Patch guide](patches/starrocks/AGENTS.md), [baseline](patches/starrocks/README.md) |
-| Rust engine workspace, Nova SQL dialect frontend | [Engine](engine/AGENTS.md), [ADR-001](docs/architecture/native-engine/ADR-001-engine-strategy.md), [ADR-002](docs/architecture/native-engine/ADR-002-nova-sql-dialect.md) |
+| Rust engine workspace, LakeSpace SQL dialect frontend | [Engine](engine/AGENTS.md), [ADR-001](docs/architecture/native-engine/ADR-001-engine-strategy.md), [ADR-002](docs/architecture/native-engine/ADR-002-nova-sql-dialect.md) |
 
 ## Validation routing
 

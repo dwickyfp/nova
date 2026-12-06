@@ -1,13 +1,13 @@
 """Seed visible Intelligence examples over the bundled NOVA_DEMO data.
 
-Run after Nova migrations and docker/init-nova.sql have been applied:
+Run after LakeSpace migrations and docker/init-nova.sql have been applied:
 
     cd backend
     uv run python -m app.modules.intelligence.examples.seed_intelligence
 
 The script is idempotent. It uses the configured StarRocks system connection,
 never stores credentials, and grants demo-source read access to ACCOUNTADMIN.
-Nova's bootstrap assigns that role to nova_admin. Objects are managed by the
+LakeSpace's bootstrap assigns that role to nova_admin. Objects are managed by the
 owner or a caller with ACCOUNTADMIN active.
 """
 
@@ -67,7 +67,7 @@ def _user() -> dict:
 def semantic_definition(customer_id: str, order_id: str) -> dict:
     document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
     document["name"] = DEMO_NAME
-    document["description"] = "Sales, customers, and orders in Nova's sample warehouse."
+    document["description"] = "Sales, customers, and orders in LakeSpace's sample warehouse."
     document["entities"] = {"customer": customer_id, "order": order_id}
     document["hierarchies"] = {"geography": ["customers.country", "customers.city"]}
     for dataset in document["datasets"]:
@@ -253,7 +253,7 @@ async def seed(embedding_alias: str | None = None) -> dict[str, str]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Seed Nova Intelligence demo objects")
+    parser = argparse.ArgumentParser(description="Seed LakeSpace Intelligence demo objects")
     parser.add_argument("--embedding-alias", help="Also build a semantic Search Index")
     arguments = parser.parse_args()
     print(json.dumps(asyncio.run(seed(arguments.embedding_alias)), indent=2))

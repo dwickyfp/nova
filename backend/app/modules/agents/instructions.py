@@ -75,7 +75,7 @@ def compile_agent_instructions(
         )
     if contains_credential_shape(raw):
         raise InstructionCompilationError(
-            "Agent instructions contain a credential-shaped value. Store secrets in Nova's "
+            "Agent instructions contain a credential-shaped value. Store secrets in LakeSpace's "
             "configured secret locations, not in agent configuration."
         )
 
@@ -105,7 +105,9 @@ def compile_agent_instructions(
         )
     ]
     remaining = [sentence for sentence in accepted if sentence not in must_do + must_not]
-    mission = (description or (remaining[0] if remaining else "Assist with Nova data work")).strip()
+    mission = (
+        description or (remaining[0] if remaining else "Assist with LakeSpace data work")
+    ).strip()
     scope = _scope_terms(" ".join([description, raw]))
     capabilities = _preferred_capabilities(raw)
     style = (response_style or "").lower()

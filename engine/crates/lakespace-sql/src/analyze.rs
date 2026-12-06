@@ -882,7 +882,9 @@ impl Analyzer<'_> {
             | AlterAction::ResetPassword
             | AlterAction::SetSecure
             | AlterAction::UnsetSecure => base.or(SECURITY),
-            AlterAction::Resume | AlterAction::Suspend => base.or(METADATA),
+            AlterAction::Resume | AlterAction::ResumeAfter(_) | AlterAction::Suspend => {
+                base.or(METADATA)
+            }
             AlterAction::Refresh(_) => base.or(READS).or(WRITES),
             AlterAction::Maintenance(m) => match m {
                 Maintenance::Optimize { .. } | Maintenance::RewriteManifests => {

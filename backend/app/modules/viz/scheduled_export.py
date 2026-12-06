@@ -336,6 +336,7 @@ RECEIPT_PART = "docProps/custom.xml"
 _PROPERTIES = "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"
 _VALUE_TYPES = "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"
 #: Custom document properties: the run that saved the file and a digest of its content.
+# Read back from exported files, so the stored names stay.
 RUN_PROPERTY = "Nova scheduled run"
 DIGEST_PROPERTY = "Nova content SHA-256"
 

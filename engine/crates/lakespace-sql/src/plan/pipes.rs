@@ -317,27 +317,34 @@ impl LakeSpaceSession {
             .await
     }
 
-    /// `ALTER PIPE p SET RUN_AS_USER = u`: the user the pipe's loads run
-    /// as. Needs `OWNERSHIP` of the pipe and `IMPERSONATE` on `u`, or
-    /// `accountadmin`; `u` must be able to activate the pipe's role, which
-    /// the gateway checks again before every load.
-    pub(super) async fn set_pipe_run_as(
+    /// `ALTER TASK | PIPE p SET RUN_AS_USER = u`: the user scheduled runs
+    /// (a pipe's loads) run as. Needs `OWNERSHIP` of the object and
+    /// `IMPERSONATE` on `u`, or `accountadmin`; `u` must be able to activate
+    /// the object's run role, which the gateway checks again before every
+    /// run.
+    pub(super) async fn set_run_as(
         &self,
+        kind: TaskKind,
         reference: &TableReference,
         id: Option<String>,
         props: &[Property],
     ) -> Result<()> {
+        let noun = kind.noun().to_uppercase();
         let [Property { key, value }] = props else {
-            return Err(invalid("ALTER PIPE ... SET changes RUN_AS_USER, alone"));
+            return Err(invalid(format!(
+                "ALTER {noun} ... SET changes RUN_AS_USER alone"
+            )));
         };
         let PropertyValue::Name(user) = value else {
             return Err(invalid(format!(
-                "{key} is not a pipe property ALTER PIPE sets"
+                "{key} is not a {} property ALTER {noun} sets",
+                kind.noun()
             )));
         };
         if key != "RUN_AS_USER" {
             return Err(invalid(format!(
-                "{key} is not a pipe property ALTER PIPE sets"
+                "{key} is not a {} property ALTER {noun} sets",
+                kind.noun()
             )));
         }
         let [user] = user.0.as_slice() else {
@@ -347,7 +354,13 @@ impl LakeSpaceSession {
             .as_ident()
             .map(folded)
             .ok_or_else(|| invalid("RUN_AS_USER names one user"))?;
-        let id = id.ok_or_else(|| pipe_not_found(reference))?;
+        let missing = || {
+            LakeSpaceError::new(
+                ErrorCode::ObjectNotFound,
+                format!("{} {reference} does not exist", kind.noun()),
+            )
+        };
+        let id = id.ok_or_else(missing)?;
         let actor = self.actor()?;
         let provider = self.policy.as_ref().ok_or_else(|| {
             LakeSpaceError::new(ErrorCode::PermissionDenied, "the session is not governed")
@@ -355,7 +368,7 @@ impl LakeSpaceSession {
         if !self.is_account_admin() {
             self.authorize(
                 policy::Privilege::Ownership,
-                &policy::Securable::Pipe(reference.clone()),
+                &kind.securable(reference.clone()),
             )
             .await?;
             if !provider.may_impersonate(&actor.role, &user)? {
@@ -372,25 +385,29 @@ impl LakeSpaceSession {
         let hook = self
             .table_ddl
             .clone()
-            .ok_or_else(|| no_ddl(TaskKind::Pipe, reference))?;
+            .ok_or_else(|| no_ddl(kind, reference))?;
         let status = hook
             .task_status(
                 reference.catalog().unwrap_or_default(),
                 Some(reference),
-                TaskKind::Pipe,
+                kind,
             )
             .await?
             .pop()
-            .ok_or_else(|| pipe_not_found(reference))?;
+            .ok_or_else(missing)?;
         if !provider.may_activate(&user, &status.run_role)? {
             return Err(LakeSpaceError::new(
                 ErrorCode::PermissionDenied,
                 format!(
-                    "user {user} cannot activate the pipe's role {}",
+                    "user {user} cannot activate the {}'s role {}",
+                    kind.noun(),
                     status.run_role
                 ),
             )
-            .with_hint("grant the role to the user, or GRANT OWNERSHIP of the pipe first"));
+            .with_hint(format!(
+                "grant the role to the user, or GRANT OWNERSHIP of the {} first",
+                kind.noun()
+            )));
         }
         hook.alter_task(reference, &id, &TaskChange::RunAs(user))
             .await

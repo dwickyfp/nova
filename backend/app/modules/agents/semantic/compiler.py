@@ -297,7 +297,7 @@ class SemanticCompiler:
         metric_datasets = {metric.base_dataset for metric in metrics if metric.base_dataset}
         if len(metric_datasets) > 1:
             raise MultiFactCompilationError(
-                "Metrics span multiple base datasets. Nova will not join fact metrics "
+                "Metrics span multiple base datasets. LakeSpace will not join fact metrics "
                 "without a proven shared aggregation grain."
             )
 
@@ -605,14 +605,14 @@ def _wrap(sql: str, columns: list[str], plan: SemanticPlan) -> tuple[str, list[s
         partition = ", ".join(f"q.{_quote_output(column)}" for column in top.partition_by)
         windows.append(
             f"ROW_NUMBER() OVER (PARTITION BY {partition} ORDER BY q.{_quote(top.metric)} DESC)"
-            " AS `_nova_row`"
+            " AS `_lakespace_row`"
         )
     inner_select = ", ".join([*(f"q.{_quote_output(column)}" for column in columns), *windows])
     conditions = [
         f"w.{_quote(item.metric)} {item.operator} {_literal(item.value)}" for item in plan.having
     ]
     if plan.top_n_per_group is not None:
-        conditions.append(f"w.`_nova_row` <= {int(plan.top_n_per_group.n)}")
+        conditions.append(f"w.`_lakespace_row` <= {int(plan.top_n_per_group.n)}")
     output = [*columns, *added]
     wrapped = (
         "SELECT "

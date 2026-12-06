@@ -191,30 +191,6 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
 """,
 )
 
-ML_RUNS_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.ML_RUNS (
-    run_id VARCHAR(64) NOT NULL,
-    task VARCHAR(64) NOT NULL,
-    mode VARCHAR(32) NOT NULL,
-    status VARCHAR(32) NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    tenant_name VARCHAR(128) NOT NULL,
-    database_name VARCHAR(128),
-    model_id VARCHAR(64),
-    model_version INT,
-    artifact_uri VARCHAR(2048),
-    fingerprint VARCHAR(64),
-    telemetry TEXT,
-    error_class VARCHAR(128),
-    error_message TEXT,
-    created_at DATETIME NOT NULL,
-    expires_at DATETIME,
-    updated_at DATETIME NOT NULL
-) PRIMARY KEY(run_id)
-DISTRIBUTED BY HASH(run_id) BUCKETS 4
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
 RANGER_CONTROL_PLANE_DDL = (
     """
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_SECURITY_ROLE_PROJECTIONS (
@@ -255,87 +231,6 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
 """,
 )
 
-ML_COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
-    ("ML_MODELS", "current_version", 'INT DEFAULT "0"'),
-    ("ML_MODELS", "tenant_name", 'VARCHAR(128) NOT NULL DEFAULT "default"'),
-    ("ML_MODEL_VERSIONS", "artifact_uri", "VARCHAR(2048)"),
-    ("ML_MODEL_VERSIONS", "artifact_sha256", "VARCHAR(64)"),
-    ("ML_MODEL_VERSIONS", "artifact_size", "BIGINT"),
-    ("ML_MODEL_VERSIONS", "task", "VARCHAR(64)"),
-    ("ML_MODEL_VERSIONS", "framework", "VARCHAR(128)"),
-    ("ML_MODEL_VERSIONS", "framework_version", "VARCHAR(64)"),
-    ("ML_MODEL_VERSIONS", "algorithm", "VARCHAR(128)"),
-    ("ML_MODEL_VERSIONS", "feature_schema", "TEXT"),
-    ("ML_MODEL_VERSIONS", "training_duration_ms", "BIGINT"),
-    ("ML_MODEL_VERSIONS", "reservation_token", "VARCHAR(64)"),
-    ("ML_MODEL_VERSIONS", "ready_at", "DATETIME"),
-    ("ML_MODEL_VERSIONS", "failed_at", "DATETIME"),
-    ("ML_MODEL_VERSIONS", "failure_reason", "TEXT"),
-)
-
-ML_ALIAS_PK_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.ML_MODEL_ALIASES_PK (
-    alias_name VARCHAR(128) NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    database_name VARCHAR(128) NOT NULL,
-    model_id VARCHAR(64) NOT NULL,
-    version INT NOT NULL,
-    created_at DATETIME NOT NULL,
-    updated_at DATETIME NOT NULL
-) PRIMARY KEY(alias_name, owner_name, database_name)
-DISTRIBUTED BY HASH(alias_name) BUCKETS 2
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
-ML_MODELS_PK_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.ML_MODELS_PK (
-    model_id VARCHAR(64) NOT NULL,
-    model_type VARCHAR(64) NOT NULL,
-    model_name VARCHAR(256) NOT NULL,
-    target_column VARCHAR(128),
-    feature_columns TEXT,
-    hyperparameters TEXT,
-    training_sql TEXT,
-    database_name VARCHAR(128),
-    schema_name VARCHAR(128),
-    created_at DATETIME NOT NULL,
-    created_by VARCHAR(128),
-    current_version INT DEFAULT "0",
-    updated_at DATETIME NOT NULL,
-    tenant_name VARCHAR(128) NOT NULL DEFAULT "default"
-) PRIMARY KEY(model_id)
-DISTRIBUTED BY HASH(model_id) BUCKETS 4
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
-ML_MODEL_VERSIONS_PK_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.ML_MODEL_VERSIONS_PK (
-    model_id VARCHAR(64) NOT NULL,
-    version INT NOT NULL,
-    status VARCHAR(32) NOT NULL,
-    training_rows BIGINT,
-    metrics TEXT,
-    artifact_uri VARCHAR(2048),
-    artifact_sha256 VARCHAR(64),
-    artifact_size BIGINT,
-    task VARCHAR(64),
-    framework VARCHAR(128),
-    framework_version VARCHAR(64),
-    algorithm VARCHAR(128),
-    feature_schema TEXT,
-    training_duration_ms BIGINT,
-    reservation_token VARCHAR(64),
-    ready_at DATETIME,
-    failed_at DATETIME,
-    failure_reason TEXT,
-    model_binary TEXT,
-    created_at DATETIME NOT NULL,
-    created_by VARCHAR(128)
-) PRIMARY KEY(model_id, version)
-DISTRIBUTED BY HASH(model_id) BUCKETS 4
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
 #: Additive migrations for tables that shipped without a heartbeat column.
 #: ``CREATE TABLE IF NOT EXISTS`` cannot evolve an existing table, and the
 #: heartbeat is what lets a restarted worker tell a live run from an abandoned
@@ -353,9 +248,9 @@ TASK_ORCHESTRATION_COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
     ("CONFIG_TASK_GRAPH_RUNS", "execution_role", "VARCHAR(128)"),
     ("CONFIG_TASK_RUNS", "heartbeat_at", "DATETIME"),
     ("CONFIG_TASK_GRAPH_RUNS", "heartbeat_at", "DATETIME"),
-    # Nova's own consecutive-failure counter. The engine auto-pauses a task
+    # LakeSpace's own consecutive-failure counter. The engine auto-pauses a task
     # after ``max_task_consecutive_fail_count`` consecutive failures but does
-    # not expose the count, so Nova keeps its own to detect the threshold
+    # not expose the count, so LakeSpace keeps its own to detect the threshold
     # (NOVA-37 AC #3). Reset to 0 on a successful run.
     ("CONFIG_TASKS", "consecutive_fail_count", 'INT DEFAULT "0"'),
     # Tasks are scoped to a database.schema like a stage (CONFIG_STAGES). The
@@ -397,11 +292,6 @@ async def _column_exists(table: str, column: str) -> bool:
     return bool(result["rows"])
 
 
-async def _is_primary_key_table(table: str) -> bool:
-    result = await _admin().execute(f"SHOW CREATE TABLE NOVA_SYSTEM.{table}")
-    return bool(result["rows"]) and "PRIMARY KEY" in str(result["rows"][0]).upper()
-
-
 async def migrate_task_orchestration_columns() -> None:
     """Add late-arriving columns to an existing ``CONFIG_TASK*`` table."""
     for table, column, column_type in TASK_ORCHESTRATION_COLUMN_MIGRATIONS:
@@ -430,59 +320,6 @@ async def migrate_ai_model_columns() -> None:
         except ProgrammingError:
             if not await _column_exists("CONFIG_AI_MODELS", column):
                 raise
-
-
-async def migrate_ml_metadata() -> None:
-    """Upgrade every mutable ML registry table to its Primary Key shape."""
-    await _admin().execute(ML_RUNS_DDL)
-    for table, column, column_type in ML_COLUMN_MIGRATIONS:
-        if not await _column_exists(table, column):
-            await _admin().execute(
-                f"ALTER TABLE NOVA_SYSTEM.{table} ADD COLUMN {column} {column_type}"
-            )
-    if not await _is_primary_key_table("ML_MODEL_VERSIONS"):
-        await _admin().execute(ML_MODEL_VERSIONS_PK_DDL)
-        await _admin().execute(
-            "INSERT INTO NOVA_SYSTEM.ML_MODEL_VERSIONS_PK "
-            "SELECT model_id,version,status,training_rows,metrics,artifact_uri,"
-            "artifact_sha256,artifact_size,task,framework,framework_version,algorithm,"
-            "feature_schema,training_duration_ms,NULL,NULL,NULL,NULL,model_binary,"
-            "created_at,created_by "
-            "FROM NOVA_SYSTEM.ML_MODEL_VERSIONS"
-        )
-        await _admin().execute(
-            "ALTER TABLE NOVA_SYSTEM.ML_MODEL_VERSIONS RENAME ML_MODEL_VERSIONS_LEGACY"
-        )
-        await _admin().execute(
-            "ALTER TABLE NOVA_SYSTEM.ML_MODEL_VERSIONS_PK RENAME ML_MODEL_VERSIONS"
-        )
-    if not await _is_primary_key_table("ML_MODELS"):
-        await _admin().execute(ML_MODELS_PK_DDL)
-        await _admin().execute(
-            "INSERT INTO NOVA_SYSTEM.ML_MODELS_PK "
-            "SELECT m.model_id,m.model_type,m.model_name,m.target_column,m.feature_columns,"
-            "m.hyperparameters,m.training_sql,m.database_name,m.schema_name,m.created_at,"
-            "m.created_by,GREATEST(COALESCE(m.current_version,0),"
-            "COALESCE(v.latest_version,0)),m.updated_at,m.tenant_name FROM NOVA_SYSTEM.ML_MODELS m "
-            "LEFT JOIN (SELECT model_id,"
-            "MAX(CASE WHEN status='READY' THEN version ELSE 0 END) AS latest_version "
-            "FROM NOVA_SYSTEM.ML_MODEL_VERSIONS GROUP BY model_id) v "
-            "ON m.model_id=v.model_id"
-        )
-        await _admin().execute("ALTER TABLE NOVA_SYSTEM.ML_MODELS RENAME ML_MODELS_LEGACY")
-        await _admin().execute("ALTER TABLE NOVA_SYSTEM.ML_MODELS_PK RENAME ML_MODELS")
-    if await _column_exists("ML_MODEL_ALIASES", "owner_name"):
-        return
-    await _admin().execute(ML_ALIAS_PK_DDL)
-    await _admin().execute(
-        "INSERT INTO NOVA_SYSTEM.ML_MODEL_ALIASES_PK "
-        "SELECT alias_name, '__legacy__', '', model_id, version, created_at, updated_at "
-        "FROM NOVA_SYSTEM.ML_MODEL_ALIASES"
-    )
-    await _admin().execute(
-        "ALTER TABLE NOVA_SYSTEM.ML_MODEL_ALIASES RENAME ML_MODEL_ALIASES_LEGACY"
-    )
-    await _admin().execute("ALTER TABLE NOVA_SYSTEM.ML_MODEL_ALIASES_PK RENAME ML_MODEL_ALIASES")
 
 
 async def init_task_orchestration() -> None:

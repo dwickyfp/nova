@@ -1,4 +1,4 @@
-"""Unit tests for the Nova ``CREATE TASK`` -> metadata lowering (NOVA-54 / PR 3a).
+"""Unit tests for the LakeSpace ``CREATE TASK`` -> metadata lowering (NOVA-54 / PR 3a).
 
 Pure tests: no engine, no Redis, no database. They pin the acceptance criteria
 the grammar cannot express — clause order and duplication, the overlap enum, cron

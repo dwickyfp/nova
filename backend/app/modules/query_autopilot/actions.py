@@ -1,4 +1,4 @@
-"""Closed action templates; every returned statement still passes Nova's SQL frontend."""
+"""Closed action templates; every returned statement still passes LakeSpace's SQL frontend."""
 
 from __future__ import annotations
 

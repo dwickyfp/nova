@@ -24,7 +24,8 @@ into Nova tables. Iceberg has its own page:
   `ACCOUNTADMIN` or `SECURITYADMIN`. With another role, the **Connections**
   page says **Connections need a security admin role**.
 - The other database must be reachable from Nova, and you need an account on
-  it. Use an account that can only read.
+  it. For PostgreSQL, grant the source account only the schema access and
+  table reads that this connection needs. Keep a separate account for notebook writes.
 - New catalogs are private: nobody can read their tables until an access
   policy grants it. See [Data access](/docs/access-control/data-access).
 
@@ -96,6 +97,28 @@ JOIN DOCS_QA_SQL.orders o ON o.customer_id = c.id;
 
 External catalogs list tables, views, and materialized views. Iceberg tables
 and views are labeled **Iceberg table** and **Iceberg view**.
+
+## Read a PostgreSQL connection from the native gateway
+
+Use a read-only PostgreSQL account with access to the source schemas and
+tables you want to share. An administrator creates the gateway connection
+with the same name and PostgreSQL endpoint as the connection in **Manage
+connections**, and uses `nova://` followed by that name as its secret
+reference. Choose **Enter credentials** to bind the account to that endpoint.
+
+For a connection named `sales_source`, run
+`CREATE DATABASE sales FROM CONNECTION sales_source` with a role that can
+create databases and use the connection. Query a table by its full name,
+such as `sales.public.orders`. Readers need access to the linked database,
+the connection and the table. A linked database is read-only: `INSERT`,
+`INSERT OVERWRITE`, `UPDATE`, `DELETE` and `MERGE` into one of its tables
+fail, also inside a transaction, and nothing is written to the source. To
+change the data, write to the PostgreSQL database itself. If the source
+endpoint changes, enter the credentials again before querying.
+
+The PostgreSQL reader supports boolean, integer, floating-point, text,
+varchar and bytea columns. A relation containing another type cannot be
+read yet.
 
 ## Keep a catalog up to date
 

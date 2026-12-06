@@ -2,7 +2,7 @@
 
 StarRocks' ``ai_query()`` sends an OpenAI-style chat request to the endpoint in
 the function body, with the body's ``api_key`` as a bearer token. Pointing that
-at Nova instead of the provider keeps the provider's key out of the engine: the
+at LakeSpace instead of the provider keeps the provider's key out of the engine: the
 function body carries only a token that names one alias, and this gateway adds
 the real key. It is also the only place the token usage of ``AI_*`` is visible.
 

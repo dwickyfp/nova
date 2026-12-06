@@ -1,4 +1,4 @@
-# Audit cakupan business agent Nova Studio
+# Audit cakupan business agent LakeStudio
 
 Tanggal: 26 September 2026. Status: research dan rekomendasi, belum diimplementasikan.
 
@@ -40,7 +40,7 @@ Semua path kode di atas relatif terhadap `backend/app/modules/`.
 - Google BigQuery menjelaskan bahwa data agent mengakses knowledge sources yang dipilih secara eksplisit sekaligus mengikuti izin pengguna. Panduannya menyarankan cakupan agent yang sempit karena cakupan terlalu luas dapat menimbulkan konflik instruksi dan jawaban ambigu. Ia juga menekankan verified queries, glossary, dan metadata. [Conversational analytics overview](https://docs.cloud.google.com/bigquery/docs/conversational-analytics).
 - MCP membedakan resources yang dikelola aplikasi dan tools yang dapat dipanggil model. Artinya, memiliki suatu tool tidak otomatis menjelaskan resource apa yang dilampirkan ke agent. Ini pembagian peran protokol, bukan jaminan pembatasan akses otomatis. [MCP server features, versi 2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/server).
 
-Rekomendasi di bawah merupakan sintesis untuk Nova, bukan klaim bahwa implementasi vendor tersebut harus disalin.
+Rekomendasi di bawah merupakan sintesis untuk LakeSpace, bukan klaim bahwa implementasi vendor tersebut harus disalin.
 
 ## Perilaku yang dituju
 

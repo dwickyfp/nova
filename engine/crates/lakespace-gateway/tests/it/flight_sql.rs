@@ -1868,6 +1868,57 @@ fn analyze_statements_matches_the_golden_format() {
 }
 
 #[test]
+fn dataset_binding_keeps_values_out_of_the_sql_and_refuses_non_reads() {
+    with_gateway(|channel| async move {
+        let alice = signed_in(&channel, "alice", "alice-pw").await;
+        let token = alice.token().unwrap();
+        let parameter = serde_json::json!({"name":"ids","kind":"integer","list_length":2});
+        for (sql, parameters, allowed) in [
+            (
+                "SELECT v FROM t WHERE v IN (:ids)",
+                vec![parameter.clone()],
+                true,
+            ),
+            (
+                "SELECT v FROM t WHERE v IN (:ids, 8)",
+                vec![parameter.clone()],
+                false,
+            ),
+            ("SELECT v FROM t WHERE v = :ids", vec![parameter], false),
+            ("SELECT v FROM t; DELETE FROM t", vec![], false),
+            ("SELECT v FROM t WHERE v = :unknown", vec![], false),
+            ("SELECT * FROM @stage/file", vec![], false),
+            ("SELECT v FROM absent_table", vec![], false),
+        ] {
+            let request = serde_json::json!({"format":"lakespace-dataset-query/1","sql":sql,
+                "parameters":parameters});
+            let result = raw_action(
+                &channel,
+                token,
+                "PrepareDatasetQuery",
+                request.to_string().into_bytes(),
+            )
+            .await;
+            if allowed {
+                let result = result.unwrap();
+                let output: serde_json::Value = serde_json::from_slice(&result[0].body).unwrap();
+                assert_eq!(output["slots"], serde_json::json!([["ids", 0], ["ids", 1]]));
+                assert!(
+                    output["prepared"]
+                        .as_str()
+                        .unwrap()
+                        .contains("CAST($2 AS BIGINT)")
+                );
+                assert_eq!(output["columns"][0]["name"], "v");
+                assert_eq!(output["relations"][0][2], "t");
+            } else {
+                assert!(result.is_err(), "{sql}");
+            }
+        }
+    });
+}
+
+#[test]
 fn autopilot_structure_uses_the_session_and_confines_the_snapshot_mapping() {
     with_gateway(|channel| async move {
         let alice = signed_in(&channel, "alice", "alice-pw").await;

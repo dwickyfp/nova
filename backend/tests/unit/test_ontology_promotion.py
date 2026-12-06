@@ -1,4 +1,4 @@
-"""Proposals Nova drafts from the derived layer, decided by stewards."""
+"""Proposals LakeSpace drafts from the derived layer, decided by stewards."""
 
 from __future__ import annotations
 
@@ -111,7 +111,7 @@ async def test_one_engine_proposal_per_domain_with_evidence(lab):
     assert {"Units sold", "Return rate", "Sales order"} <= labels(sales)
     assert "Net revenue" not in labels(sales)  # already official
     relations = [c for c in sales["changes"] if c["target"] == "relation"]
-    assert all(c["justification"].startswith("Derived by Nova (") for c in relations)
+    assert all(c["justification"].startswith("Derived by LakeSpace (") for c in relations)
     official_revenue = next(
         binding.concept_id for binding in lab.repository.rows["representations"].values()
         for binding in binding[-1:] if binding.metric == "net_revenue"
@@ -164,4 +164,4 @@ async def test_an_unknown_shared_domain_is_refused(lab):
 
 def test_promotion_changes_are_valid_contracts():
     RelationChange(op="create", source_id="a", type="DERIVES", target_id="b",
-                   justification="Derived by Nova (95%) from retail_sales v1 metric:x")
+                   justification="Derived by LakeSpace (95%) from retail_sales v1 metric:x")

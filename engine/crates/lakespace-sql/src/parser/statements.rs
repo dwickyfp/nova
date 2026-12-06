@@ -1072,6 +1072,9 @@ fn parse_alter(p: &mut Parser, ctx: &mut Ctx) -> Result<Statement> {
         }
         _ => match kind {
             ObjectKind::Table => parse_table_action(p, ctx)?,
+            ObjectKind::Task if eat_all(p, &["RESUME", "AFTER"]) => {
+                AlterAction::ResumeAfter(parse_string(p)?)
+            }
             ObjectKind::Task if eat(p, "RESUME") => AlterAction::Resume,
             ObjectKind::Task if eat(p, "SUSPEND") => AlterAction::Suspend,
             ObjectKind::Task if eat_all(p, &["ADD", "AFTER"]) => {

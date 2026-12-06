@@ -31,7 +31,7 @@ CATALOGS = {
         "skill:sql-reference": "Instructions for writing correct StarRocks SQL queries and DDL.",
         "skill:create-user": "Instructions for drafting or performing CREATE USER and role grants. "
         "Do not request passwords in conversation.",
-        "skill:stage-query": "Instructions for querying staged files with Nova @stage syntax.",
+        "skill:stage-query": "Instructions for querying staged files with LakeSpace @stage syntax.",
     },
 }
 

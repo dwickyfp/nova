@@ -390,7 +390,7 @@ class TestAutoPause:
             assert report.auto_paused == []
 
     async def test_engine_reported_count_is_honoured(self, audit):
-        """When the engine embeds the count, it is preferred over Nova's own."""
+        """When the engine embeds the count, it is preferred over LakeSpace's own."""
         repo = FakeRepository()
         task_id = repo.add_task("A")
         repo.add_node_run("n1", task_id)
@@ -407,7 +407,7 @@ class TestAutoPause:
         report = await _reconciler(repo, observer).reconcile_native()
 
         assert report.auto_paused == ["A"]
-        # The engine's count is authoritative, so Nova's counter is not bumped.
+        # The engine's count is authoritative, so LakeSpace's counter is not bumped.
         assert repo.tasks[task_id]["consecutive_fail_count"] == 0
 
     async def test_schedule_pause_marker_surfaces_immediately(self, audit):

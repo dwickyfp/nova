@@ -9,7 +9,7 @@ active role (:mod:`.visibility`, which Ranger filters):
 * a column when its relation is visible. Column grants and masks still apply to
   every query; listing a column name follows the relation, as in the Explorer.
 
-A dropped securable has no engine object left to ask about, and Nova must not
+A dropped securable has no engine object left to ask about, and LakeSpace must not
 evaluate Ranger policies itself, so dropped securables are shown only to an
 active security-admin role. This fails closed: nobody else learns that a
 dropped name existed.

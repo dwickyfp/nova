@@ -1,6 +1,6 @@
 """Normalised cell outputs.
 
-Kernel events (stdout, stderr, results, errors) and Nova payloads (captured
+Kernel events (stdout, stderr, results, errors) and LakeSpace payloads (captured
 displays, SQL results) become one ordered list of output records the UI renders
 by type. Nothing here interprets text as markup: HTML stays HTML and is shown
 by the UI only inside a sandboxed frame; tracebacks lose their terminal colour
@@ -32,7 +32,7 @@ def strip_ansi(text: str) -> str:
 
 
 def payload_of(bundle: dict[str, Any]) -> dict[str, Any] | None:
-    """The Nova payload in a result bundle, if it carries one."""
+    """The LakeSpace payload in a result bundle, if it carries one."""
     raw = bundle.get(PAYLOAD_MIME)
     if raw is None:
         return None

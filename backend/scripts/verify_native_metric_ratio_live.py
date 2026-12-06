@@ -37,7 +37,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "starrocks_compat"))
 
-from unload_live import Nova  # noqa: E402
+from unload_live import LakeSpace  # noqa: E402
 
 from app.integrations.ranger.client import ranger_client  # noqa: E402
 from app.integrations.ranger.compiler import compile_access_policy  # noqa: E402
@@ -111,8 +111,8 @@ def main() -> None:
         "scope": "semantic ratio metric through native chart queries vs engine oracle",
         "result": "FAIL", "cleanup": "NOT_RUN",
     }
-    admin = Nova("nova_admin", "information_schema")
-    alice = Nova("alice", DB)
+    admin = LakeSpace("nova_admin", "information_schema")
+    alice = LakeSpace("alice", DB)
     policy = compile_access_policy(role=ROLE, catalog="default_catalog", database=DB,
                                    table="*", accesses=["select"])
     view_id: str | None = None

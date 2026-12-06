@@ -2,7 +2,7 @@
 
 The runner is engine-agnostic: it drives an ``Executor`` and never opens an
 engine connection itself. The baseline uses ``HttpExecutor``, which goes
-through the normal product path (sign-in, Nova SQL frontend, Ranger, audit) as
+through the normal product path (sign-in, LakeSpace SQL frontend, Ranger, audit) as
 the signed-in user.
 
 Phases, in order:
@@ -252,7 +252,7 @@ def record_dicts(records: Sequence[Record]) -> list[dict[str, Any]]:
 
 
 class HttpExecutor:
-    """Runs SQL through Nova's HTTP Query API as the signed-in user."""
+    """Runs SQL through LakeSpace's HTTP Query API as the signed-in user."""
 
     def __init__(self, client: Any, *, max_rows: int = 5000) -> None:
         self._client = client
@@ -283,7 +283,7 @@ class EnginePortExecutor:
     """Runs SQL through the Engine Port (``app.sql_frontend.engine``) as one caller.
 
     The harness can then drive any ``Engine`` implementation, including a
-    future Nova engine, with the same cases, oracle and report. Each run opens
+    future LakeSpace engine, with the same cases, oracle and report. Each run opens
     the caller's own session and names exactly one role, as the product does
     per request. SQL here is benchmark SQL that the caller's governance already
     allows; the port does no parsing or authorization of its own.

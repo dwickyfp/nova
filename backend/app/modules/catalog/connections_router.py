@@ -1,4 +1,4 @@
-"""Nova Catalog connections API (``/api/v1/catalog``), phase 2.
+"""LakeSpace Catalog connections API (``/api/v1/catalog``), phase 2.
 
   GET    /connections                       → connections (security admin)
   POST   /connections                       → register a connection

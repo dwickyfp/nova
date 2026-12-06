@@ -1,4 +1,4 @@
-"""Another StarRocks cluster as a Nova Catalog source.
+"""Another StarRocks cluster as a LakeSpace Catalog source.
 
 The built-in engine is ``default_catalog`` and is registered at bootstrap; this
 source is for a *different* StarRocks cluster, read through the MySQL protocol

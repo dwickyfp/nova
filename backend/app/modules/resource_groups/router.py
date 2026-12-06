@@ -10,7 +10,7 @@ Endpoints under ``/api/v1/resource-groups``:
   GET    /usage                  → SHOW USAGE RESOURCE GROUPS
 
 Quota enforcement is the engine's — the usage endpoint reports the engine's own
-counts, never a Nova-side simulation (roadmap #16).
+counts, never a LakeSpace-side simulation (roadmap #16).
 """
 
 from __future__ import annotations

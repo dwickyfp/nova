@@ -1,4 +1,4 @@
-"""Immutable, bounded change batches over Nova's configured object storage."""
+"""Immutable, bounded change batches over LakeSpace's configured object storage."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""One-shot operator commands that freeze, publish and reopen Nova control metadata.
+"""One-shot operator commands that freeze, publish and reopen LakeSpace control metadata.
 
 Run outside application processes with the migrator login
 (`LAKESPACE_METADATA_MIGRATOR_DSN`), never from startup:
@@ -54,6 +54,7 @@ from app.core.metadata_import_manifest import (
 from app.core.metadata_import_semantics import CHECKS
 from app.core.metadata_schema import (
     SchemaManifestError,
+    SchemaMigration,
     load_migrations,
     verify_applied_migrations,
 )
@@ -119,6 +120,8 @@ def _manifest_refusal(
     state: DeploymentState,
     expected_sha256: str,
     contract: ImportContract,
+    *,
+    migrations: tuple[SchemaMigration, ...],
 ) -> str | None:
     """Require the whole reviewed import, bound to this freeze and schema ledger."""
     try:
@@ -126,7 +129,10 @@ def _manifest_refusal(
             document,
             expected_sha256,
             schema_version=state.schema_version,
-            ledger_rows=((m.version, m.name, m.checksum) for m in load_migrations()),
+            ledger_rows=(
+                (m.version, m.name, m.checksum)
+                for m in migrations
+            ),
         )
     except ValidatedManifestRefused as error:
         return "manifest_" + error.reason
@@ -219,7 +225,9 @@ def decide_publish(
             contract = load_contract()
         except ImportContractError:
             return Decision("import_contract_unavailable", *unchanged)
-    refusal = _manifest_refusal(manifest, state, expected_sha256, contract)
+    refusal = _manifest_refusal(
+        manifest, state, expected_sha256, contract, migrations=load_migrations(),
+    )
     if refusal:
         return Decision(refusal, *unchanged)
     return Decision(
@@ -303,7 +311,7 @@ async def _read_state(
 
 
 def _translate(error: psycopg.Error) -> Exception:
-    if isinstance(error, (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable)):
+    if isinstance(error, psycopg.errors.QueryCanceled | psycopg.errors.LockNotAvailable):
         return MetadataTimeout()
     if isinstance(error, psycopg.errors.InsufficientPrivilege):
         return MetadataPermissionDenied()
@@ -392,6 +400,53 @@ async def execute(
         raise _translate(error) from None
 
 
+async def verify_published(config: MetadataPoolConfig, expected_sha256: str) -> dict[str, Any]:
+    """Check the import receipt for the currently served epoch, including after upgrades."""
+    try:
+        async with await _connect(config) as conn, conn.transaction():
+            await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            await _admit(conn)
+            current = await _read_state(conn, lock=False)
+            if current.metadata_epoch is None:
+                return {"status": "REFUSED", "error": "epoch_not_published"}
+            cursor = await conn.execute(
+                "SELECT p.schema_version, f.operation_id, f.recorded_at, r.validation_document "
+                "FROM nova_meta.cutover_operations p "
+                "JOIN nova_meta.cutover_operations f ON f.operation_id=p.freeze_operation_id "
+                "JOIN nova_meta.metadata_import_runs r ON r.freeze_operation_id=f.operation_id "
+                "AND r.validation_sha256=p.manifest_sha256 AND r.schema_version=p.schema_version "
+                "WHERE p.operation='publish_epoch' AND p.outcome='committed' AND p.epoch_after=%s "
+                "AND p.manifest_sha256=%s AND f.operation='freeze' AND f.outcome='committed' "
+                "AND r.status='VALIDATED' LIMIT 2",
+                (current.metadata_epoch, expected_sha256),
+            )
+            rows = await cursor.fetchall()
+    except psycopg.Error as error:
+        raise _translate(error) from None
+    if len(rows) != 1:
+        return {"status": "REFUSED", "error": "import_receipt_missing"}
+    row = rows[0]
+    revision = row["schema_version"]
+    if not 0 < revision <= current.schema_version:
+        return {"status": "REFUSED", "error": "import_schema_version"}
+    frozen = DeploymentState(revision, None, True, row["operation_id"], row["recorded_at"])
+    try:
+        contract = load_contract()
+    except ImportContractError:
+        return {"status": "REFUSED", "error": "import_contract_unavailable"}
+    refusal = _manifest_refusal(
+        bytes(row["validation_document"]), frozen, expected_sha256, contract,
+        migrations=load_migrations()[:revision],
+    )
+    if refusal:
+        return {"status": "REFUSED", "error": refusal}
+    return {
+        "status": "VERIFIED", "metadata_epoch": str(current.metadata_epoch),
+        "schema_version": current.schema_version, "import_schema_version": revision,
+        "manifest_sha256": expected_sha256, "tables": len(contract.tables),
+    }
+
+
 async def status(config: MetadataPoolConfig, *, limit: int = 10) -> dict[str, Any]:
     """Read deployment state and the latest journal rows without changing anything."""
     try:
@@ -444,7 +499,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "command",
-        choices=("status", "freeze", "publish-epoch", "unfreeze"),
+        choices=("status", "verify-published", "freeze", "publish-epoch", "unfreeze"),
     )
     parser.add_argument("--app-version", required=True)
     parser.add_argument("--operator", required=True)
@@ -455,7 +510,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         request = OperatorRequest(args.operator, args.reason, args.app_version)
         publish = args.command == "publish-epoch"
-        if publish != (args.manifest is not None) or publish != (args.manifest_sha256 is not None):
+        needs_digest = publish or args.command == "verify-published"
+        has_digest = args.manifest_sha256 is not None
+        if publish != (args.manifest is not None) or needs_digest != has_digest:
+            raise CutoverConfigurationError()
+        if args.command == "verify-published" and not re.fullmatch(
+            r"[0-9a-f]{64}", args.manifest_sha256,
+        ):
             raise CutoverConfigurationError()
         manifest = b""
         if args.manifest is not None:
@@ -475,6 +536,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "status":
             _print({"status": "STATUS", **asyncio.run(status(config))})
             return 0
+        if args.command == "verify-published":
+            verification = asyncio.run(verify_published(config, args.manifest_sha256))
+            _print(verification)
+            return 0 if verification["status"] == "VERIFIED" else 1
         operation = args.command.replace("-", "_")
         decide: Callable[[DeploymentState], Decision] = {
             "freeze": decide_freeze,
@@ -493,6 +558,9 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     except MetadataOutcomeUnknown:
+        if args.command == "verify-published":
+            _print({"status": "REFUSED", "error": "verification_unavailable"})
+            return 1
         _print(
             {
                 "status": "OUTCOME_UNKNOWN",

@@ -107,7 +107,7 @@ class AgentService:
         if agent.get("agent_id") == SKILL_AUTHOR_ID:
             from app.modules.agents.personal_skills import SKILL_AUTHORING_PROMPT
 
-            prompt = build_system_prompt({"name": "Nova Studio"}, actual_tools=[])
+            prompt = build_system_prompt({"name": "LakeStudio"}, actual_tools=[])
             return ToolRegistry(), prompt + "\n\n" + SKILL_AUTHORING_PROMPT, 60, 16000
 
         from app.modules.agents.releases import assert_tool_contracts, load_runtime_manifest

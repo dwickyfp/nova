@@ -1,4 +1,4 @@
-"""Behavior gates for Nova's native, bounded ML architecture."""
+"""Behavior gates for LakeSpace's native, bounded ML architecture."""
 
 from __future__ import annotations
 

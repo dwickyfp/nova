@@ -4,7 +4,7 @@
 
 ## Concept/Overview
 
-This change implements configuration history and explicit resource bindings for Nova Studio. It does not change JEV decisions, Neva Assistant discovery, or the shared assistant loop.
+This change implements configuration history and explicit resource bindings for LakeStudio. It does not change JEV decisions, Neva Assistant discovery, or the shared assistant loop.
 
 An active configuration continues serving requests while its owner edits and saves a draft. Saving a draft does not activate it. Publication checks the active revision and current resource availability before replacing the active configuration. Restoring an older configuration creates a new revision and preserves prior snapshots.
 
@@ -27,7 +27,7 @@ Each Studio agent can bind Search indexes with mandatory scalar filters and Feat
 
 Semantic View binding remains in the existing Tools configuration. The agent catalog reports only bound resources currently accessible to the caller. This does not enumerate arbitrary databases or read their data.
 
-## Nova UI
+## LakeSpace UI
 
 The existing Workspace visual direction is retained: restrained styling, familiar controls, and no decorative animation (antislop E1/R1/M1).
 
@@ -71,7 +71,7 @@ Browser coverage includes pagination, comparison retry, resource-list retry, emp
 
 | Area | Evidence / disposition |
 | --- | --- |
-| Visual hierarchy | Existing Nova header, shadcn controls, one publication action; no new decorative assets or gradients |
+| Visual hierarchy | Existing LakeSpace header, shadcn controls, one publication action; no new decorative assets or gradients |
 | Copy | Concrete Save draft, History, Publish selected version, retry and conflict messages; scope limitation visible in the modal |
 | Accessibility | Labeled controls, existing accessible dialog/select primitives, keyboard dismissal, tested text contrast |
 | Responsive layout | 320px/1280px light/dark browser checks; wrapped differences and internal scrolling |

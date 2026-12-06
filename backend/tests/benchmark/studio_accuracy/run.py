@@ -9,7 +9,7 @@ Levels
 ------
 * **L0 offline** (CI gate). Every answerable case's expected plan is valid for
   the catalog and compiles, in every language of the corpus.
-* **L2 engine**. Each answerable case's expected plan is compiled by Nova and
+* **L2 engine**. Each answerable case's expected plan is compiled by LakeSpace and
   executed on ``LAKESPACE_BENCH``; the rows must equal an independent gold query
   (``gold.py``). This checks the compiler and the time grammar, not a planner.
 * **L3 live**. The real agent loop with the configured provider answers each
@@ -319,7 +319,7 @@ async def evaluate_live(
     registry.register(semantic)
     registry.register(compute_metrics_tool)
     agent = {
-        "name": "Nova Bench Analyst",
+        "name": "LakeSpace Bench Analyst",
         "description": "Answers commerce questions from the nova_bench Semantic View.",
         "default_tools": ["semantic_query", "compute_metrics"],
     }
@@ -489,7 +489,7 @@ BENCH_ROLE = "nova_bench_reader"
 async def ensure_bench_user(execute) -> tuple[str, str]:
     """A least-privilege StarRocks account for live runs: SELECT on LAKESPACE_BENCH only.
 
-    Nova refuses ``root`` as a data identity, so the agent runs as this user.
+    LakeSpace refuses ``root`` as a data identity, so the agent runs as this user.
     The password is random per run and lives only in memory.
     """
     import secrets

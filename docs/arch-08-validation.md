@@ -318,7 +318,7 @@ tests cover both outcomes.
 
 The user chose antislop **during** implementation. The named antislop
 `SKILL.md` was unavailable in this session; its existing project checklist
-below and `skills/nova-page-layout/SKILL.md` guided the revision during the
+below and `skills/lakespace-page-layout/SKILL.md` guided the revision during the
 work. The Design Read used the LakeSpace console palette and type, plus the supplied
 Codex interaction reference. The declared dials are ENERGY 1, RHYTHM 2,
 MOTION 1. The main conversation remains the focal point; the event rail carries

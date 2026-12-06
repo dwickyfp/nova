@@ -32,7 +32,7 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "starrocks_compat"))
 
-from unload_live import Nova  # noqa: E402
+from unload_live import LakeSpace  # noqa: E402
 
 from app.core.config import settings  # noqa: E402
 from app.integrations.ranger.client import ranger_client  # noqa: E402
@@ -68,7 +68,7 @@ def deny_policy() -> RangerPolicy:
     return RangerPolicy(
         service=settings.RANGER_SERVICE_NAME,
         name=managed_name("qa-deny", ROLE, "default_catalog", DB, "orders", "id"),
-        description="Nova QA drill: detail column denied.",
+        description="LakeSpace QA drill: detail column denied.",
         resources=table_resources("default_catalog", DB, "orders", "id"),
         denyPolicyItems=[RangerPolicyItem(
             roles=[ROLE], accesses=[RangerPolicyItemAccess(type="select")])],
@@ -105,7 +105,7 @@ def main() -> None:
     probe = Probe()
     report: dict[str, Any] = {"started_at": datetime.now(UTC).isoformat(), "run": RUN,
                               "result": "FAIL", "cleanup": "NOT_RUN"}
-    admin = Nova("nova_admin", "information_schema")
+    admin = LakeSpace("nova_admin", "information_schema")
     allow = compile_access_policy(role=ROLE, catalog="default_catalog", database=DB,
                                   table="*", accesses=["select"])
     deny = deny_policy()

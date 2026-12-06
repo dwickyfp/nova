@@ -1,4 +1,7 @@
-"""Opt-in live benchmark on an isolated Nova installation; never starts paid calls by default."""
+"""Opt-in live benchmark on an isolated LakeSpace installation.
+
+It never starts paid calls by default.
+"""
 
 from __future__ import annotations
 

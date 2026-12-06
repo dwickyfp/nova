@@ -1,6 +1,6 @@
 """Proxy compatibility for clients that bind results at prepare time.
 
-DuckDB's ``mysql`` scanner (the Nova Notebook's native path to Nova data) and
+DuckDB's ``mysql`` scanner (the LakeSpace Notebook's native path to LakeSpace data) and
 server-side-prepare JDBC read a query's columns from ``COM_STMT_PREPARE`` and
 open ``START TRANSACTION READ ONLY`` around reads. These tests pin both:
 

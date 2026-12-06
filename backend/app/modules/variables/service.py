@@ -3,16 +3,16 @@
 Design constraints (roadmap #8, ``docs/22-variables-settings.md``):
 
 - **The engine is the source of truth.** Values are read back with
-  ``SHOW [GLOBAL] VARIABLES``; Nova never caches or invents a default.
+  ``SHOW [GLOBAL] VARIABLES``; LakeSpace never caches or invents a default.
 - **RBAC is StarRocks-native.** ``SET GLOBAL`` runs on the caller's connection
   through the shared ``QueryService`` pipeline, so the engine's ``GLOBAL``
   privilege decides who may change a system variable and the mutation is
   audited in ``NOVA_SYSTEM.AUDIT_LOG``.
-- **Search/paginate is Nova-side.** The engine's ``SHOW VARIABLES`` returns the
+- **Search/paginate is LakeSpace-side.** The engine's ``SHOW VARIABLES`` returns the
   full set (there is no OFFSET/LIMIT on it), so filtering and paging happen
   over the engine's rows and never over a stored copy.
 
-Session-vs-global caveat: Nova's request pipeline opens a connection per
+Session-vs-global caveat: LakeSpace's request pipeline opens a connection per
 statement, so ``SET SESSION`` applies to that request's connection and is not
 carried into later requests. ``SET GLOBAL`` is what genuinely persists. The
 service returns the engine's current value for each scope and does not pretend
@@ -31,7 +31,7 @@ from .schemas import VariableScope, VariableSetRequest
 log = logging.getLogger(__name__)
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
-#: A value that Nova renders bare. Anything else is quoted as a string literal.
+#: A value that LakeSpace renders bare. Anything else is quoted as a string literal.
 _BARE_VALUE = re.compile(r"^-?[0-9]+(\.[0-9]+)?$|^(true|false)$|^NULL$", re.IGNORECASE)
 
 class VariableError(ValueError):

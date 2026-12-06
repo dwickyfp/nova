@@ -53,7 +53,7 @@ from app.modules.viz.spec import ChartIntent, VizSourceSql, WorksheetSpec
 
 logger = logging.getLogger(__name__)
 
-#: Marks Nova allows in a stored Vega mirror. Anything else is replaced.
+#: Marks LakeSpace allows in a stored Vega mirror. Anything else is replaced.
 _ALLOWED_MARKS = {"bar", "line", "point", "area", "arc", "circle", "square", "tick", "text"}
 
 #: Fields dropped from a model-authored spec because they can execute code or
@@ -420,7 +420,7 @@ async def native_chart_component(
     evidence_id: str | None, key: str,
 ) -> dict[str, Any] | None:
     """A ``DatavizChart`` payload for a verified result, or None when it has no
-    governed statement Nova can chart natively. Used by the answer composer."""
+    governed statement LakeSpace can chart natively. Used by the answer composer."""
     from app.modules.viz.studio_drafts import source_record
 
     sql = str(table.get("sql") or "").strip()
@@ -543,7 +543,7 @@ def _shape_decides(intent: str, pills: list) -> bool:
 def sanitize_chart_spec(spec: Any, *, title: str) -> dict[str, Any] | None:
     """Return a safe Vega-Lite spec, or ``None`` if none can be produced.
 
-    Enforces the shape Nova renders: a string ``mark`` in the allow-list, a
+    Enforces the shape LakeSpace renders: a string ``mark`` in the allow-list, a
     ``data.values`` array or a top-level ``datasets`` reference, and no
     expression-bearing keys anywhere. Unknown keys are dropped rather than
     passed through, so a model cannot smuggle behaviour in.

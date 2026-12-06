@@ -1,8 +1,8 @@
 """Auth service: sign-in, role switch, password change and sessions.
 
 On the StarRocks engine (the default until the W5 cutover) StarRocks checks
-passwords and holds role assignments. On the Nova engine (``LAKESPACE_ENGINE=nova``)
-Nova's PostgreSQL user store does (ADR-003 D3, ``auth/user_store.py``) and the
+passwords and holds role assignments. On the LakeSpace engine (``LAKESPACE_ENGINE=nova``)
+LakeSpace's PostgreSQL user store does (ADR-003 D3, ``auth/user_store.py``) and the
 Rust gateway confirms each identity by assertion before a session is used.
 """
 
@@ -380,7 +380,7 @@ class AuthService:
         # Mark setup complete
         await mark_setup_complete(actor)
 
-        return {"status": "SETUP_COMPLETE", "message": "Password changed. Welcome to Nova!"}
+        return {"status": "SETUP_COMPLETE", "message": "Password changed. Welcome to LakeSpace!"}
 
     async def change_password(
         self,
@@ -421,7 +421,7 @@ class AuthService:
 
         return {"status": "PASSWORD_CHANGED", "message": "Password updated successfully"}
 
-    # ── the Nova engine (ADR-003 D3) ─────────────────────────────────
+    # ── the LakeSpace engine (ADR-003 D3) ─────────────────────────────────
 
     @staticmethod
     async def _nova_sign_in(username: str, password: str) -> StoredUser:
@@ -438,7 +438,7 @@ class AuthService:
     async def _confirm_on_gateway(identity: SecurityContext) -> None:
         """Open one gateway session for ``identity``. The gateway checks the
         assertion and the role grant itself, so an identity it refuses never
-        becomes a Nova session."""
+        becomes a LakeSpace session."""
         try:
             async with current_engine().connect_as_caller(
                 identity.principal, "", identity=identity

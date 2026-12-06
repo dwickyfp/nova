@@ -85,7 +85,7 @@ def make_client(
         monkeypatch.setattr(indexes_router, "write_audit_log", audit)
 
     app = FastAPI()
-    # The real app registers Nova's exception handlers, which turn an
+    # The real app registers LakeSpace's exception handlers, which turn an
     # ``InvalidIdentifierError`` (a ``ForbiddenSQLError``) into its declared
     # 403 rather than a bare 500. Without this the refusal tests would assert
     # the wrong contract.

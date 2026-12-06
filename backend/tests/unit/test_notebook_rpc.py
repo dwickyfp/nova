@@ -231,7 +231,7 @@ async def test_an_unexpected_failure_reaches_the_kernel_as_a_safe_message(caller
     monkeypatch.setattr(rpc, "_put", boom)
     files = _sandbox({"op": "put", "target": "@landing/x.csv"}, b"x", "csv")
     await rpc.handle(files, HANDLE, "s1", RID)
-    assert _result(files) == {"ok": False, "error": "Nova could not complete this request"}
+    assert _result(files) == {"ok": False, "error": "LakeSpace could not complete this request"}
 
 
 async def test_the_worker_reads_large_displays_back_and_refuses_odd_paths(monkeypatch):

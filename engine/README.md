@@ -429,6 +429,50 @@ lakespace-dr discard --stack-dir catalog-stack --name d1
 Exit status: 0 for `VERIFIED`, 2 for any other result, 1 for a refusal or
 error. The manifest and report hold no credentials. The operator tool verifies objects in place.
 
+### Keep a copy off the host
+
+A checkpoint beside the stack is lost with the host. `copy` sends a
+`VERIFIED` checkpoint and every warehouse object its inventory names to an
+S3-compatible store on another host. `fetch` brings a complete copy back.
+
+```sh
+export LAKESPACE_DR_COPY_ACCESS_KEY_ID=... LAKESPACE_DR_COPY_SECRET_ACCESS_KEY=...
+export LAKESPACE_DR_COPY_ENDPOINT=https://backup-store.example:9000   # omit for AWS S3
+lakespace-dr copy --stack-dir catalog-stack --checkpoint /backups/cp-1 \
+  --to s3://lakespace-dr-copies/site-a
+# After losing the host:
+lakespace-dr fetch --from s3://lakespace-dr-copies/site-a --checkpoint-id <ID> \
+  --out /recovery/cp-1 --objects /recovery/objects
+```
+
+- `copy` refuses a checkpoint that is not `VERIFIED`, or whose files no
+  longer match the manifest. It reads each object with the catalog's
+  read-only vended credentials and refuses one that changed since the
+  checkpoint. It writes the copy under `<ID>/` (objects as
+  `<ID>/objects/<sha256>`, so identical content is stored once), then reads
+  every piece back from the target and checks its SHA-256. It writes
+  `<ID>/manifest.sha256` last, as the mark of a complete copy, and never
+  writes over a complete copy. The report (`copy-<ID>.json` beside the
+  checkpoint) gives the objects, bytes and `elapsed_ms`.
+- `fetch` needs only the copy: it does not read the stack. It refuses a copy
+  without the completion mark, then writes the checkpoint files to `--out`
+  and the objects to `--objects` as `<bucket>/<key>`, checking every digest
+  against the manifest and the inventory. Load the objects into the
+  replacement store (for example `mc mirror /recovery/objects/<bucket>/
+  <alias>/<bucket>/`), then run `restore --checkpoint /recovery/cp-1`, which
+  checks every object again.
+- The target's credentials come only from the environment and never reach a
+  report or an error. Give them write access to the copy bucket only, and
+  set retention and object lock on that bucket in the store itself.
+
+The CI step **Recover a checkpoint from an off-host copy (W5 R13)** starts
+a separate MinIO server with its own generated credentials as the copy
+store. It copies a verified one-table checkpoint, deletes the local
+checkpoint and the table's objects, fetches the copy, reloads the objects,
+restores to `VERIFIED` and reads all 80 orders natively. A damaged object in
+the copy store must refuse the fetch, and no output may contain the copy
+store's credentials. The step writes the measured times to the job summary.
+
 The Linux catalog-stack test `independent_copy::restores_checkpoint_and_warehouse_objects_from_an_independent_copy`
 copies both dumps, the manifest and its digest, the inventory, and every
 inventoried object for one table. It removes the original checkpoint from

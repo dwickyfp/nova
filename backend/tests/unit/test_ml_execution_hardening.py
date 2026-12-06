@@ -13,7 +13,6 @@ import pytest
 from scipy.sparse import csr_matrix
 
 from app.common.ml_intercept import detect_ml_predict, rewrite_ml_predict_projection
-from app.core import database as core_database
 from app.modules.ml_engine.artifacts.store import MemoryArtifactStore
 from app.modules.ml_engine.automl.metrics import higher_is_better
 from app.modules.ml_engine.data.datasource import collect_bounded
@@ -463,30 +462,14 @@ def test_migration_sql_parses_and_keeps_legacy_models():
     assert "PRIMARY KEY(run_id)" in sql
 
 
-async def test_bootstrap_tenant_migration_is_idempotent(monkeypatch):
-    from app.common import nova_system
+def test_retired_registry_helpers_have_no_separate_import_destination():
+    from app.core.metadata_import_contract import load_contract
 
-    columns = set()
-    statements = []
-
-    async def exists(table, column):
-        return (table, column) in columns or table == "ML_MODEL_ALIASES"
-
-    async def primary(table):
-        return True
-
-    async def execute(sql):
-        statements.append(sql)
-        for table, column, _ in nova_system.ML_COLUMN_MIGRATIONS:
-            if f"{table} ADD COLUMN {column} " in sql:
-                columns.add((table, column))
-
-    monkeypatch.setattr(nova_system, "_column_exists", exists)
-    monkeypatch.setattr(nova_system, "_is_primary_key_table", primary)
-    monkeypatch.setattr(core_database.db, "execute_system", execute)
-    await nova_system.migrate_ml_metadata()
-    await nova_system.migrate_ml_metadata()
-    assert sum("ADD COLUMN tenant_name" in sql for sql in statements) == 1
+    tables = load_contract().tables
+    for name in ("ML_MODELS", "ML_MODEL_VERSIONS", "ML_MODEL_ALIASES"):
+        helper = tables[f"{name}_PK"]
+        assert not helper.source_present
+        assert helper.target_table == tables[name].target_table
 
 
 @pytest.mark.parametrize("metric", ["rmse", "mae", "mse"])

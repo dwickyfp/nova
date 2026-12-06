@@ -1,6 +1,6 @@
 """Allow-list validation for identifiers and DDL clause fragments (NOVA-89).
 
-Every DDL router in Nova builds engine SQL by interpolation. Before this
+Every DDL router in LakeSpace builds engine SQL by interpolation. Before this
 module, a caller-supplied ``view_name``, ``column_type``, ``distributed_by``,
 ``partition_by``, ``partition_value`` or property value was pasted straight
 into the statement and then handed to ``guard_sql``. ``guard_sql`` only blocks
@@ -68,7 +68,7 @@ _DISTRIBUTE = re.compile(
 )
 
 #: A partition clause. StarRocks offers RANGE and LIST partitioning with a
-#: bounded expression grammar; Nova only ever needs the shapes below. Anything
+#: bounded expression grammar; LakeSpace only ever needs the shapes below. Anything
 #: else is refused rather than guessed at.
 #:
 #: The first group is the partition key list (``(dt)``). The optional second
@@ -93,7 +93,7 @@ _PARTITION = re.compile(
 #: rebuilt from the original, so a ``)`` or ``;`` cannot close the clause.
 _PARTITION_VALUE = re.compile(r"^(?:\[|VALUES?\s+\[|LESS\s+THAN)", re.IGNORECASE)
 
-#: Index kinds Nova can build with explicit ``USING <kind>`` syntax. Bitmap uses
+#: Index kinds LakeSpace can build with explicit ``USING <kind>`` syntax. Bitmap uses
 #: the plain ``ADD INDEX`` form; GIN is the inverted (full-text) index and
 #: NGRAM_BF is the n-gram bloom filter. Kept as an explicit allow-list so a caller
 #: cannot smuggle an unknown index implementation keyword into the statement
@@ -227,7 +227,7 @@ def check_property_key(value: str) -> str:
 def check_property_value(value: str) -> str:
     """Property values are single tokens.
 
-    Nova properties are scalar (``"1"``, ``"true"``, ``"HLL"``); anything with
+    LakeSpace properties are scalar (``"1"``, ``"true"``, ``"HLL"``); anything with
     a quote, backtick or statement separator is refused so it cannot break out
     of the ``"key"="value"`` form.
     """

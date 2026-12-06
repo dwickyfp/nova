@@ -1,4 +1,4 @@
-"""Live check of Nova Notebook through the HTTP API, as a signed-in user.
+"""Live check of LakeSpace Notebook through the HTTP API, as a signed-in user.
 
 Run against a local dev stack (backend on :8000, worker and OpenSandbox up)::
 
@@ -6,7 +6,7 @@ Run against a local dev stack (backend on :8000, worker and OpenSandbox up)::
         uv run --no-sync python scripts/notebook_live_check.py
 
 It creates a notebook in the user's Workspace, starts its runtime, runs SQL and
-Python cells (local DuckDB and governed Nova data), follows the event stream,
+Python cells (local DuckDB and governed LakeSpace data), follows the event stream,
 and stops the runtime. The password is read from the environment and never
 printed. Exit code 0 means every check passed.
 """
@@ -173,15 +173,15 @@ async def main() -> int:
                      f"{r['status']} {r.get('error_message')} {json.dumps(r['outputs'])[:300]}")
         r = results["c-nova"]
         table = first(r["outputs"], "table")
-        checks.check("Nova engine runs as the active role", table is not None
+        checks.check("LakeSpace engine runs as the active role", table is not None
                      and table["table"]["origin"] == "nova", json.dumps(r["outputs"])[:300])
-        print("      role seen by Nova:", table and table["table"]["rows"])
+        print("      role seen by LakeSpace:", table and table["table"]["rows"])
         r = results["c-nova-scan"]
         table = first(r["outputs"], "table")
         checks.check("DuckDB lists governed nova schemas", table is not None
                      and (table["table"]["rows"][0][0] or 0) > 0, json.dumps(r["outputs"])[:300])
         r = results["c-write"]
-        checks.check("writes to Nova are refused", r["status"] == "failed",
+        checks.check("writes to LakeSpace are refused", r["status"] == "failed",
                      (r.get("error_message") or "")[:200])
         r = results["c-error"]
         error = first(r["outputs"], "error")

@@ -2,7 +2,7 @@
 
 A resource group's limits are engine attributes, so the create/alter bodies
 carry a typed subset of the documented ``WITH (...)`` attributes and the
-service serializes exactly those. Quota *enforcement* is the engine's; Nova
+service serializes exactly those. Quota *enforcement* is the engine's; LakeSpace
 only configures it (roadmap #16).
 """
 
@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-#: Engine identifiers Nova accepts. A resource-group name is interpolated into
+#: Engine identifiers LakeSpace accepts. A resource-group name is interpolated into
 #: DDL, so a path segment is not trusted just because the create body validated.
 NAME_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
 

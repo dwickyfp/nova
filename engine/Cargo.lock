@@ -3249,6 +3249,7 @@ dependencies = [
  "lakespace-iceberg",
  "lakespace-iceberg-write",
  "lakespace-testkit",
+ "opendal",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3296,6 +3297,7 @@ dependencies = [
  "tonic",
  "tonic-types",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

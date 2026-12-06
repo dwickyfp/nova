@@ -1,4 +1,4 @@
-"""Sign a benchmark client in to Nova, exactly as a browser does.
+"""Sign a benchmark client in to LakeSpace, exactly as a browser does.
 
 Credentials come from ``docker/.env`` (``LAKESPACE_ADMIN_TEST_PASSWORD`` and the
 optional ``RETAIL_STEWARD_TEST_*`` pair) and are never printed. Every request
@@ -46,7 +46,7 @@ def principal(name: str = "admin") -> Principal:
 
 @dataclass
 class NovaSession:
-    """A signed-in Nova session."""
+    """A signed-in LakeSpace session."""
 
     api: str
     token: str

@@ -1,4 +1,4 @@
-"""Live check of Broker Load from a stage through Nova's SQL API (StarRocks compat W4).
+"""Live check of Broker Load from a stage through LakeSpace's SQL API (StarRocks compat W4).
 
 Uploads small files to a stage with the stage upload API, runs the stage-adapted
 version of every documented Broker Load example (BrokerLoad.md, BROKER_LOAD.md,
@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from unload_live import Nova, _leak_check, _rows  # noqa: E402
+from unload_live import LakeSpace, _leak_check, _rows  # noqa: E402
 
 
 def _parquet(rows: list[tuple], names: list[str], orc: bool = False) -> bytes:
@@ -371,7 +371,7 @@ def main() -> None:
     args = parser.parse_args()
     stage, db = args.stage, args.database
     run = time.strftime("%H%M%S")
-    nova = Nova("nova_admin", db)
+    nova = LakeSpace("nova_admin", db)
     stages = nova.client.get("/api/v1/stages", headers=nova.headers).json()["stages"]
     stage_id = next(row["id"] for row in stages if row["name"] == stage)
     records: list[dict[str, Any]] = []
@@ -385,7 +385,7 @@ def main() -> None:
         )
         response.raise_for_status()
 
-    def step(case: str, sql: str, client: Nova = nova, **kwargs: Any) -> dict[str, Any]:
+    def step(case: str, sql: str, client: LakeSpace = nova, **kwargs: Any) -> dict[str, Any]:
         item = client.run(sql, **kwargs)
         record = {
             "case": case, "sql": sql, "success": item.get("success"),
@@ -461,7 +461,7 @@ def main() -> None:
     cancelled = step("CANCEL LOAD", f'CANCEL LOAD FROM {db} WHERE LABEL = "{managed}"')
     job = wait(managed)
     # The job may finish before CANCEL arrives; the engine then answers that it
-    # cannot cancel a finished job, which Nova passes through unchanged.
+    # cannot cancel a finished job, which LakeSpace passes through unchanged.
     results.append({
         "case": "ALTER LOAD and CANCEL LOAD reach the engine as the caller",
         "passed": bool(submitted.get("success")) and (
@@ -496,7 +496,7 @@ def main() -> None:
             and "refused-secret" not in text.replace(sql.format(s=stage), ""),
             "error": item.get("error"), "leaks": _leak_check(item),
         })
-    alice = Nova("alice", db)
+    alice = LakeSpace("alice", db)
     item = step("alice without stage read access", f'LOAD LABEL a1_{run} (DATA INFILE('
                 f'"@{stage}/w4/input/file1.csv") INTO TABLE table1)', client=alice)
     results.append({
@@ -505,7 +505,7 @@ def main() -> None:
         "leaks": _leak_check(item),
     })
 
-    # SUBMIT TASK: a Nova task run once as the caller.
+    # SUBMIT TASK: a LakeSpace task run once as the caller.
     nova.run("DROP TABLE IF EXISTS src_tbl FORCE")
     nova.run("DROP TABLE IF EXISTS tbl2 FORCE")
     nova.run("CREATE TABLE src_tbl (id INT, v STRING) DUPLICATE KEY(id) DISTRIBUTED BY HASH(id)")
@@ -523,7 +523,7 @@ def main() -> None:
         time.sleep(2)
     check = nova.run("SELECT * FROM tbl2")
     results.append({
-        "case": "SUBMIT TASK runs once as a Nova task of the caller's role",
+        "case": "SUBMIT TASK runs once as a LakeSpace task of the caller's role",
         "passed": bool(item.get("success")) and state == "success"
         and _rows(check.get("rows") or []) == _rows([[1, "a"], [2, "b"]]),
         "result": item.get("rows"), "last_run_state": state, "rows": check.get("rows"),

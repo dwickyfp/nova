@@ -1,4 +1,4 @@
-"""Restore drill for Nova control metadata and Workspace objects (NDV-STORE-012, NDV-OPS-007).
+"""Restore drill for LakeSpace control metadata and Workspace objects (NDV-STORE-012, NDV-OPS-007).
 
 Recovers a verified ``pg_dump`` backup of ``nova_control`` onto a *disposable*
 PostgreSQL 17 server the way an operator would: provision the deployment's

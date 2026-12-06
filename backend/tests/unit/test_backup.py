@@ -68,7 +68,7 @@ def pipeline(monkeypatch):
 def _client(roles: list[str], active_role: str | None = None) -> TestClient:
     app = FastAPI()
     app.include_router(backup_router.router, prefix="/api/v1/backup")
-    # The real app registers the Nova exception handlers; without them
+    # The real app registers the LakeSpace exception handlers; without them
     # ``InsufficientRoleError`` would surface as a 500 in the test app.
     register_exception_handlers(app)
     app.dependency_overrides[deps_module.get_current_user] = lambda: {

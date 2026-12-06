@@ -369,3 +369,45 @@ code, dependency order and blocking, apply against a recording session
 (rerun, refusal, unknown outcome), and the gateway's error classification.
 No StarRocks and no gateway run in these tests. Creating the objects on a
 real gateway is part of the W5 rehearsal.
+
+## Task bodies (W5 R7)
+
+The app's SQL tasks that move to the gateway (W5_CUTOVER_PLAN R7) keep
+their bodies as StarRocks SQL in the app's metadata. The app parses no SQL
+(R11), so `lakespace-migrate plan-tasks --tasks FILE --names FILE`
+(`src/tasks.rs`) translates them. The transfer tool reads its report.
+
+The tasks file (`"format": "lakespace-app-tasks/1"`) lists each task with
+its app ID, the StarRocks database its body runs in, its name and its
+statements, one per element. The names file is the one `plan-views` uses.
+Each statement is translated by the view rules: names become
+`database.schema.name` (a one-part name is in the task's database),
+`IF` and `IFNULL` are rewritten, and every function or operator whose
+meaning differs is a manual item with the same codes as a view. A task
+reads only the LakeSpace database it is in (`cross_database`).
+
+A statement must be a query, `INSERT`, `UPDATE` or `DELETE`. Otherwise it is
+reported as `statement`. `INSERT OVERWRITE` is reported as `insert_overwrite`,
+because StarRocks replaces partitions and LakeSpace has no partition
+overwrite. More than one statement in one element is `statement`, and an
+empty body is `empty_body`. A task is `translated` with all its statements,
+or `manual` with every item found and no statements, so it is never half
+applied. `plan-tasks` is `TRANSLATED` (exit 0) only when every task
+translates, and otherwise `NOT_COMPLETE` (exit 2). A tasks file of another
+format, or one that lists a task twice, is refused (exit 1). Its error names
+only a position, never the SQL.
+
+A task with a stream condition also carries `condition`, the app's stored
+tree (`{"op": "and" | "or" | "not", "args": [...]}` over `{"op":
+"has_data", "stream": "database.name"}`), never its SQL. Its report has
+`when`, the gateway condition after `WHEN`: the tree as an `OR` of `AND`
+groups (`STREAM a HAS DATA AND STREAM c HAS DATA OR STREAM b HAS DATA`),
+because the gateway binds `AND` tighter than `OR`, with each stream named
+by the names file as a table is. `NOT` (`condition_not`), more than 16
+groups (`condition_too_large`), a stream without a name
+(`unmapped_stream`) and any other shape (`condition_shape`) are manual
+items, and the task is `manual`.
+
+Tests: `tests/it/tasks.rs` (an `INSERT ... SELECT`, `UPDATE`, `DELETE` and a
+renamed table, stream conditions, every manual code, and the file checks). No StarRocks and no
+gateway.

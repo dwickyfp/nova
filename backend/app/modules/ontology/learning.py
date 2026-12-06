@@ -1,6 +1,6 @@
 """Learn from measured failures and from Studio: steward proposals, never direct edits.
 
-Four detectors turn evidence Nova already holds into ``ENGINE`` proposals.
+Four detectors turn evidence LakeSpace already holds into ``ENGINE`` proposals.
 Nothing changes until a domain steward approves and a release is published.
 
 * **Misleading names.** An official alias the latest claim audit rejected by

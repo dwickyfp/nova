@@ -77,8 +77,8 @@ class SemanticViewCatalog:
         visibility TTL. The key covers the caller's principal, active role and
         security-context version, every managed access change, and the view's
         status and active version, so a role switch, a grant or revoke made in
-        Nova, or a new published version is checked again at once. Grants
-        changed outside Nova take effect within the TTL. Query execution still
+        LakeSpace, or a new published version is checked again at once. Grants
+        changed outside LakeSpace take effect within the TTL. Query execution still
         checks access on every request.
         """
         from app.modules.catalog.visibility import cached_answer

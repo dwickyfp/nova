@@ -1,4 +1,4 @@
-"""Nova pipes: statement decoding, planning, batching, labels and the worker's run.
+"""LakeSpace pipes: statement decoding, planning, batching, labels and the worker's run.
 
 The run is exercised against an in-memory ledger that keeps the PostgreSQL
 lifecycle rules (UNLOADED -> LOADING -> FINISHED | ERROR | UNLOADED) and a fake

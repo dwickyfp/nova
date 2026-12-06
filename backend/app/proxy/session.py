@@ -4,7 +4,7 @@ The proxy keeps a small amount of state per client connection. This module owns
 it so the connection loop does not have to, and so the rules are testable
 without a socket.
 
-Two things live here, and both exist because Nova's dialect engine would get
+Two things live here, and both exist because LakeSpace's dialect engine would get
 them wrong if they were passed through:
 
 * **User variables set with ``SET``.** ``QueryService.execute`` runs every
@@ -168,7 +168,7 @@ class SessionState:
     #: each read already runs on its own. Writes are refused until the client
     #: ends it with ``COMMIT``/``ROLLBACK``, which the proxy also answers.
     read_only_transaction: bool = False
-    #: The active role follows a Nova session (sandbox data-token login), so
+    #: The active role follows a LakeSpace session (sandbox data-token login), so
     #: role statements on this connection are refused rather than applied.
     role_locked: bool = False
     #: A notebook runtime's DuckDB (notebook data token). Its scanner's
@@ -348,7 +348,7 @@ def substitute_user_variables(statement: str, session: SessionState) -> Substitu
 
     This is the read half of ``SET @x = 1``. Without it the proxy accepts the
     ``SET``, stores the value, and then forwards ``SELECT @x`` to the engine,
-    where Nova's own ``@stage`` pattern claims ``@x`` as a stage named ``x`` and
+    where LakeSpace's own ``@stage`` pattern claims ``@x`` as a stage named ``x`` and
     the query fails with ``Stage 'x' not found``. QA filed that as NOVA-25: the
     write was green and the read path had never been wired.
 

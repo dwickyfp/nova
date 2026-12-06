@@ -1,4 +1,4 @@
-"""Typed Ranger API payloads used by Nova.
+"""Typed Ranger API payloads used by LakeSpace.
 
 The Ranger REST API is intentionally represented by small Pydantic models
 instead of leaking untyped Ranger JSON into the application domain.
@@ -23,7 +23,7 @@ class RangerRoleMember(BaseModel):
 class RangerRole(BaseModel):
     id: int | None = None
     name: str
-    description: str = "Managed by Nova"
+    description: str = "Managed by LakeSpace"
     users: list[RangerRoleMember] = Field(default_factory=list)
     groups: list[RangerRoleMember] = Field(default_factory=list)
     roles: list[RangerRoleMember] = Field(default_factory=list)
@@ -71,7 +71,7 @@ class RangerPolicy(BaseModel):
     guid: str | None = None
     service: str
     name: str
-    description: str = "Managed by Nova"
+    description: str = "Managed by LakeSpace"
     is_enabled: bool = Field(True, alias="isEnabled")
     policy_type: int = Field(0, alias="policyType")
     policy_priority: int = Field(0, alias="policyPriority")

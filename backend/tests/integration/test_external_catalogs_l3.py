@@ -1,10 +1,10 @@
 """L3 integration tests for external catalogs (NOVA-62) on StarRocks 4.1.4.
 
-These run against a **real** engine through the Nova API — not a mock — because
+These run against a **real** engine through the LakeSpace API — not a mock — because
 the acceptance criterion is that the engine lists the external table and
 returns its rows, and that no credential leaks anywhere in the process.
 
-Nova creates catalogs only from a connection now; the Iceberg catalog here is
+LakeSpace creates catalogs only from a connection now; the Iceberg catalog here is
 made in raw SQL (``tests/integration/_lakehouse.py``), as a DBA would, and the
 ``/external-catalogs`` API lists, describes, alters, and drops it.
 
@@ -244,7 +244,7 @@ async def namespace(engine):
 async def _create_catalog(namespace: dict) -> None:
     """The suite's Iceberg catalog, made in raw SQL as root.
 
-    Raw SQL bypasses Nova's catalog service, so nothing invalidates the briefly
+    Raw SQL bypasses LakeSpace's catalog service, so nothing invalidates the briefly
     cached visibility answers; bump the epoch as a managed create would.
     """
     from app.modules.catalog import visibility
@@ -355,8 +355,8 @@ class TestExternalTableQuery:
             f"GRANT ALL ON DATABASE `{database}` TO '{L3_ADMIN_USER}'",
             f"GRANT ALL ON ALL TABLES IN DATABASE `{database}` TO '{L3_ADMIN_USER}'",
         )
-        # A grant made outside Nova reaches cached visibility within its short
-        # TTL; Nova's own access changes retire the cache at once, as here.
+        # A grant made outside LakeSpace reaches cached visibility within its short
+        # TTL; LakeSpace's own access changes retire the cache at once, as here.
         from app.modules.catalog import visibility
 
         await visibility.bump()

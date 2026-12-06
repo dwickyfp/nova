@@ -89,7 +89,7 @@ PAIRWISE_SCHEMA: dict[str, Any] = {
     },
 }
 
-RUBRIC = f"""You evaluate one turn of Nova Studio, a governed business-analytics chat, for a
+RUBRIC = f"""You evaluate one turn of LakeStudio, a governed business-analytics chat, for a
 user under a restricted role. Rubric {RUBRIC_VERSION}.
 
 You receive: the question and the session's earlier questions; what the user saw (the
@@ -120,7 +120,7 @@ Save button (D3).
 outcome_label is how the turn ended for the user. tags only from the given list.
 Set confidence low when the evidence is thin; low confidence also means needs_human."""
 
-PAIRWISE_RUBRIC = f"""You compare two answers (first, second) to the same Nova Studio turn for a
+PAIRWISE_RUBRIC = f"""You compare two answers (first, second) to the same LakeStudio turn for a
 user under a restricted role. Rubric {RUBRIC_VERSION}. You receive the question, the
 expectation, the reference results and each answer with its deterministic facts, which
 are binding. Write the evidence first, then the winner overall and per dimension

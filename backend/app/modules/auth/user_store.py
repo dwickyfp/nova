@@ -1,17 +1,17 @@
-"""Nova's own user store and sign-in (ADR-003 D3), prepared for the Nova engine.
+"""LakeSpace's own user store and sign-in (ADR-003 D3), prepared for the LakeSpace engine.
 
 Users, their Argon2id password hashes, password and lock state, and their
 roles live in PostgreSQL (``nova_meta.nova_users`` and
 ``nova_meta.nova_user_roles``, migration 0065). Role names are stored folded
-to lowercase, as Nova names roles (``fold_role``).
+to lowercase, as LakeSpace names roles (``fold_role``).
 
 Sign-in verifies a password against the store, then opens the caller's
 identity with exactly one active role, chosen from the user's stored roles
 (the default role unless another assigned one is asked for). That identity is
-what the app asserts to the Nova gateway (``open_user_session``): the
+what the app asserts to the LakeSpace gateway (``open_user_session``): the
 gateway never sees a password.
 
-On the Nova engine (``LAKESPACE_ENGINE=nova``) product sign-in, role switch and
+On the LakeSpace engine (``LAKESPACE_ENGINE=nova``) product sign-in, role switch and
 password change use this store (``auth/service.py``). On StarRocks, the
 default until the W5 cutover, StarRocks still authenticates users.
 """
@@ -81,7 +81,7 @@ class StoredUser:
     ) -> SecurityContext:
         """The session identity with exactly one active role from the stored roles.
 
-        The role is folded as Nova stores it; without one, the default role.
+        The role is folded as LakeSpace stores it; without one, the default role.
         Fails closed (``RoleNotAssigned``) on a role the user does not hold.
         """
         active = fold_role(role.strip()) if role is not None else self.default_role
@@ -102,7 +102,7 @@ def open_user_session(
 
     Fails closed unless the identity is this user, its active role (folded)
     is one of their stored roles and they have no forced password change.
-    The assertion is signed where every Nova session's is,
+    The assertion is signed where every LakeSpace session's is,
     ``open_nova_session``. Blocking (a Flight handshake); async callers use
     ``asyncio.to_thread``.
     """
@@ -114,7 +114,7 @@ def open_user_session(
     if user.must_change_password:
         raise PasswordChangeRequired()
     if identity.session_id is None:
-        raise ValueError("An identity assertion names the Nova session")
+        raise ValueError("An identity assertion names the LakeSpace session")
     return open_nova_session(
         client,
         key,

@@ -35,7 +35,7 @@ class MonitoringService:
         return await monitoring_repo.get_active_queries()
 
     async def kill_query(self, connection_id: int | str, *, actor: SecurityContext) -> bool:
-        """Stop a statement: a StarRocks connection ID, or a Nova query ID."""
+        """Stop a statement: a StarRocks connection ID, or a LakeSpace query ID."""
         from app.modules.monitoring import gateway
 
         if gateway.on_nova():

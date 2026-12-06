@@ -1,8 +1,8 @@
-"""Lower Nova ``CREATE TASK`` DDL to metadata + the engine's ``SUBMIT TASK``.
+"""Lower LakeSpace ``CREATE TASK`` DDL to metadata + the engine's ``SUBMIT TASK``.
 
-``CREATE TASK … AFTER / FINALIZE / WHEN / SCHEDULE / OVERLAP_POLICY`` is a Nova
+``CREATE TASK … AFTER / FINALIZE / WHEN / SCHEDULE / OVERLAP_POLICY`` is a LakeSpace
 surface, not an engine statement (design §1, §3). StarRocks 4.1.1 has only
-``SUBMIT TASK``. This module turns the surface into Nova metadata (a task row
+``SUBMIT TASK``. This module turns the surface into LakeSpace metadata (a task row
 plus edge rows) and the body the worker submits.
 
 It is **pure**: parsing, validation and normalisation only, no database and no
@@ -16,8 +16,8 @@ Validation the grammar cannot express, and which therefore lives here:
   OVERLAP_POLICY, SCHEDULE``.
 * **duplicate clauses** — each clause may appear at most once.
 * **`OVERLAP_POLICY` value** — the grammar accepts any ``identifierOrString``;
-  only the Nova enum values are stored.
-* **cron validity** — through the existing Nova cron parser
+  only the LakeSpace enum values are stored.
+* **cron validity** — through the existing LakeSpace cron parser
   (:func:`app.modules.task_orchestration.schedule.parse_cron`), never a new
   regex.
 * **cycles** — through :func:`app.modules.task_orchestration.graph.validate_graph`.
@@ -61,10 +61,10 @@ CLAUSE_ORDER = (
 )
 
 #: How a task's body runs. ``sql`` is one statement submitted as a native
-#: one-shot ``SUBMIT TASK``; ``sql_script`` is a statement block Nova runs in
+#: one-shot ``SUBMIT TASK``; ``sql_script`` is a statement block LakeSpace runs in
 #: order through the governed SQL path; ``python`` runs in a sandbox runtime.
 USER_HANDLERS = frozenset({"sql", "sql_script", "python"})
-#: The user handlers Nova executes itself rather than as a native engine task.
+#: The user handlers LakeSpace executes itself rather than as a native engine task.
 SCRIPT_HANDLERS = frozenset({"sql_script", "python"})
 
 #: Python versions a task may ask for: the notebook runtime image's interpreter.
@@ -90,7 +90,7 @@ _FORBIDDEN_SCRIPT_STATEMENTS = {
     "RollbackStatementContext": "a task script cannot roll back a transaction",
 }
 
-#: Nova's overlap-policy values. The grammar accepts any string, so this is the
+#: LakeSpace's overlap-policy values. The grammar accepts any string, so this is the
 #: only place the enum is enforced.
 _OVERLAP_POLICIES: dict[str, OverlapPolicy] = {
     "skip": "skip",
@@ -110,7 +110,7 @@ class TaskDDLError(ValueError):
 
 @dataclass(frozen=True)
 class LoweredTask:
-    """A ``CREATE TASK`` statement lowered to Nova metadata.
+    """A ``CREATE TASK`` statement lowered to LakeSpace metadata.
 
     ``body`` is the engine-facing body for one run of the node (the ``AS``
     fragment, e.g. an ``INSERT INTO …``), matching what ``TaskSpec.body`` and
@@ -183,7 +183,7 @@ class LoweredTask:
 
 
 def is_create_task(sql: str) -> bool:
-    """Return True when ``sql`` is Nova's ``CREATE TASK`` surface.
+    """Return True when ``sql`` is LakeSpace's ``CREATE TASK`` surface.
 
     Mirrors :func:`app.modules.query.dialect.ml_model.is_create_ml_model`: a
     cheap prefix test the pipeline runs before parsing, so the interception
@@ -209,7 +209,7 @@ def _split_qualified_task_name(
     The task name is the last segment; the scope is built right-to-left from the
     preceding segments, tolerating both ``db.schema.task`` and ``schema.task``.
     A four-part name (``catalog.db.schema.task``) keeps the rightmost two scope
-    segments and drops the catalog, because Nova scopes tasks by
+    segments and drops the catalog, because LakeSpace scopes tasks by
     ``database.schema`` only. Segments are split on ``.`` outside backticks so a
     quoted ``\`my.db\`.schema.task`` is not mis-split. Empty segments (a stray
     leading/trailing dot) are rejected.
@@ -557,7 +557,7 @@ def _native_body(sql: str, statement) -> str:
         raise TaskDDLError(
             "A single-statement task (CREATE TASK, SUBMIT TASK) cannot read @stage: native "
             "task definitions would persist injected storage credentials. Wrap the "
-            "statement in BEGIN ... END to run it through Nova instead"
+            "statement in BEGIN ... END to run it through LakeSpace instead"
         )
     return body
 
@@ -902,7 +902,7 @@ def _clause_overlap(sql: str, clause) -> OverlapPolicy:
 
 
 def _split_cron_string(raw: str) -> tuple[str, str | None]:
-    """Split a Nova cron string into ``(expression, timezone | None)``.
+    """Split a LakeSpace cron string into ``(expression, timezone | None)``.
 
     The surface accepts the design doc's spelling, ``'USING CRON 0 2 * * *
     Asia/Jakarta'``, as well as a bare ``'0 2 * * * Asia/Jakarta'``. The optional
@@ -923,7 +923,7 @@ def _split_cron_string(raw: str) -> tuple[str, str | None]:
 def _clause_schedule(sql: str, clause) -> tuple[str, str | None, str | None]:
     """Return ``(schedule_kind, schedule_expr, embedded_timezone)``.
 
-    ``SCHEDULE = '<cron>'`` is the Nova cron form, validated through the existing
+    ``SCHEDULE = '<cron>'`` is the LakeSpace cron form, validated through the existing
     cron parser. ``SCHEDULE START(...) EVERY(...)`` is the engine's interval
     form, mapped to ``interval``. Both parse because the grammar accepts both;
     the engine form is already in use on ``SUBMIT TASK``.
@@ -949,7 +949,7 @@ def _clause_schedule(sql: str, clause) -> tuple[str, str | None, str | None]:
     schedule_ctx = _find_first(clause, "TaskScheduleDescContext")
     if schedule_ctx is not None and schedule_ctx.START() is not None:
         raise TaskDDLError(
-            "SCHEDULE START is not supported by the Nova scheduler; "
+            "SCHEDULE START is not supported by the LakeSpace scheduler; "
             "use SCHEDULE EVERY(...) or a cron SCHEDULE"
         )
     expression = _slice(sql, interval_ctx)

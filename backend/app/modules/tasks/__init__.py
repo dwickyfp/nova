@@ -1,1 +1,1 @@
-"""Nova Task Manager module — submit, schedule, and monitor StarRocks tasks."""
+"""LakeSpace Task Manager module — submit, schedule, and monitor StarRocks tasks."""

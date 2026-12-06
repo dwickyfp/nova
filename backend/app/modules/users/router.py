@@ -38,7 +38,7 @@ from app.modules.users.service import user_service
 
 router = APIRouter()
 
-# Roles permitted to administer users and roles. ACCOUNTADMIN is the Nova super
+# Roles permitted to administer users and roles. ACCOUNTADMIN is the LakeSpace super
 # user; the rest are the StarRocks system roles that carry user/security
 # administration privileges.
 ADMIN_ROLES = ("ACCOUNTADMIN", "SECURITYADMIN", "user_admin", "security_admin")

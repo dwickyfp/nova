@@ -1,6 +1,6 @@
 """@stage SQL dialect — parse, translate, inject credentials, detect formats.
 
-Nova's custom SQL dialect: @stage_name.path.file.csv
+LakeSpace's custom SQL dialect: @stage_name.path.file.csv
 Translates to StarRocks FILES() function with auto-detected format + injected credentials.
 
 Examples:
@@ -11,7 +11,7 @@ Examples:
     → SELECT * FROM FILES('path'='s3://.../folder/file.parquet', 'format'='parquet', creds...)
 
 The stage registry is built from the **ANTLR4 parse tree** (NOVA-126 / 109-B),
-not from a regex over the raw text. ``StarRocks.g4`` carries a Nova
+not from a regex over the raw text. ``StarRocks.g4`` carries a LakeSpace
 ``stageReference`` rule in ``relationPrimary`` (added by NOVA-125 / 109-A), so a
 ``@stage`` is a stage exactly where the grammar says a table may stand. That is
 what closes the NOVA-17 parse defects this slice owns:
@@ -26,9 +26,9 @@ what closes the NOVA-17 parse defects this slice owns:
   corrupts the SQL after translation.
 
 This module owns only the *parse*: the translator and the credential injector
-stay Nova's (``translator.py``, ``sql_pipeline.py``).
+stay LakeSpace's (``translator.py``, ``sql_pipeline.py``).
 
-``LIST`` and ``COPY INTO`` are the two Nova surfaces the vendored StarRocks 4.1
+``LIST`` and ``COPY INTO`` are the two LakeSpace surfaces the vendored StarRocks 4.1
 grammar does not model (``LIST`` does not exist in StarRocks; ``COPY INTO`` is
 4.2+). They are recognised by a **token scan of the statement prefix** — never a
 regex over the text — and their stage references still come from the grammar's
@@ -263,7 +263,7 @@ def detect_command_type(tree, token_texts: list[str]) -> CommandType:
     """Detect the type of SQL command from ``tree`` and its leading token texts.
 
     The tree has been validated by the grammar, so the statement *kind* decides
-    the engine surfaces. The two Nova-only surfaces (``LIST``, ``COPY INTO``) do
+    the engine surfaces. The two LakeSpace-only surfaces (``LIST``, ``COPY INTO``) do
     not exist in the StarRocks grammar, so their statements parse as
     ``ErrorStatementContext`` and are classified from the leading tokens.
     ``token_texts`` is the visible-token prefix of the statement, supplied by
@@ -307,14 +307,14 @@ def _direction_from_tokens(token_texts: list[str]) -> CommandType:
 
 
 # ---------------------------------------------------------------------------
-# Nova-surface recovery (LIST / COPY INTO)
+# LakeSpace-surface recovery (LIST / COPY INTO)
 # ---------------------------------------------------------------------------
 
 
 def _nova_surface_stage_refs(sql: str) -> list[StageReference]:
-    """Stage references in a Nova surface the StarRocks grammar cannot parse.
+    """Stage references in a LakeSpace surface the StarRocks grammar cannot parse.
 
-    ``LIST`` and ``COPY INTO`` are Nova commands with no rule in StarRocks 4.1.
+    ``LIST`` and ``COPY INTO`` are LakeSpace commands with no rule in StarRocks 4.1.
     They are recognised by scanning the **token stream** of the statement for
     the grammar's own ``stageReference`` shape, so the reference grammar is
     still the single source of truth:
@@ -359,7 +359,7 @@ def _nova_surface_stage_refs(sql: str) -> list[StageReference]:
 #: ``.`` separator into: ``.2024`` → ``DECIMAL_VALUE``, ``.2024_01`` →
 #: ``DOT_IDENTIFIER``, ``.2e3`` → ``DOUBLE_VALUE`` (NOVA-132). The grammar's
 #: ``fusedDecimal``/``decimalAtom`` accept all three; the token scan has to as
-#: well, or the Nova surfaces (``LIST``/``COPY INTO``) would stop the reference at
+#: well, or the LakeSpace surfaces (``LIST``/``COPY INTO``) would stop the reference at
 #: the stage name and leave ``.2024.csv`` dangling.
 _FUSED_DECIMAL_TOKENS = frozenset(
     {
@@ -439,14 +439,14 @@ def parse_sql(sql: str) -> ParsedSQL:
     ``_STAGE_PATTERN`` / ``_AT_TOKEN`` candidate scan over the raw text and
     therefore nothing that can drift from the grammar.
 
-    The two Nova surfaces the grammar does not model (``LIST``, ``COPY INTO``)
+    The two LakeSpace surfaces the grammar does not model (``LIST``, ``COPY INTO``)
     fall back to :func:`_nova_surface_stage_refs`, which scans the *token
     stream* for the same reference shape.
 
     A syntax error is recorded in ``ParsedSQL.errors`` with its exact
-    ``line:col`` and the stage registry is left empty, so a statement Nova could
+    ``line:col`` and the stage registry is left empty, so a statement LakeSpace could
     not parse travels the ordinary path and the engine answers with its own
-    error rather than Nova guessing at a rewrite from a partial tree.
+    error rather than LakeSpace guessing at a rewrite from a partial tree.
 
     The translator lowers supported LIST/COPY forms to FILES-based reads and
     writes. Native StarRocks has no LIST statement; callers must use the shared
@@ -465,7 +465,7 @@ def parse_sql(sql: str) -> ParsedSQL:
         # Invariant this short-circuit relies on: every stage form the dialect
         # acts on carries a literal ``@`` — ``@stage1``, ``@stage1/``, the dotted
         # ``@stage1.data.csv``, the glob ``@stage1.data/*.csv``, and the ``LIST``
-        # / ``COPY INTO`` Nova surfaces. A statement with no ``@`` at all cannot
+        # / ``COPY INTO`` LakeSpace surfaces. A statement with no ``@`` at all cannot
         # contain a stage, so ``stage_refs=[]`` and ``REGULAR`` are the grammar's
         # own answer and building the ANTLR4 tree would only re-derive it at a
         # ~50x p95 cost on the request path (AC-5 / NOVA-17). The test is the
@@ -634,7 +634,7 @@ def _stage_segment_from_tokens(tokens: list, index: int) -> tuple[list[str], int
 def _reference_from_tokens(tokens: list, start_index: int, sql: str) -> StageReference | None:
     """The reference shape beginning at ``tokens[start_index]``, or ``None``.
 
-    Shared by the Nova-surface scan and :func:`stage_reference_at`, so the
+    Shared by the LakeSpace-surface scan and :func:`stage_reference_at`, so the
     proxy's decision to leave a reference alone is made by the same token logic
     that builds the engine's registry. The grammar is the source of truth —
     ``stageReference : AT stageSegment (stageSeparator stageSegment |
@@ -693,7 +693,7 @@ def _reference_from_tokens(tokens: list, start_index: int, sql: str) -> StageRef
         # ``MINUS_SYMBOL`` is neither, so the grammar cannot continue and rejects
         # (``@stage1.data.2024-11-30.csv`` is a syntax error at the hyphen). The
         # scan must mirror that: returning the truncated ``@stage1.data.2024``
-        # with ``errs=0`` would hand the Nova surfaces a wrong path while the
+        # with ``errs=0`` would hand the LakeSpace surfaces a wrong path while the
         # remainder (``-11-30.csv``) is silently re-parsed as other tokens.
         if index + 1 < len(tokens) and tokens[index + 1].text == "-":
             return None
@@ -735,7 +735,7 @@ def stage_reference_at(sql: str, position: int) -> StageReference | None:
        is what rules out ``SELECT @x``, where the ``@`` is a ``systemVariable``
        operand and no reference node exists.
 
-    A Nova surface (``LIST``/``COPY INTO``), which the grammar cannot parse,
+    A LakeSpace surface (``LIST``/``COPY INTO``), which the grammar cannot parse,
     skips step 3: its reference is recognised from the token shape alone.
     """
     if position < 0 or position >= len(sql) or sql[position] != "@":

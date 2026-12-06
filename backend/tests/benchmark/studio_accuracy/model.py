@@ -1,7 +1,7 @@
 """The ``nova_bench`` Semantic View used by the Studio accuracy benchmark.
 
 Built as an Ossie document (the same format a user publishes) and parsed with
-Nova's own parser, so the benchmark exercises the production path. Synonyms
+LakeSpace's own parser, so the benchmark exercises the production path. Synonyms
 are English and Indonesian on purpose: the audit found Indonesian business
 words ("penjualan", "omzet") unmatched.
 """

@@ -44,17 +44,20 @@ pub struct ListedTable {
     pub schema_record: Option<super::ddl::ObjectInfo>,
 }
 
+type DescribeListing =
+    fn(Option<&dyn TableProvider>, Option<&super::views::ViewDefinition>, &SchemaRef) -> SchemaRef;
+
 impl LakeSpaceSession {
     /// The tables the active role may read, in name order.
     pub async fn readable_tables(&self) -> Result<Vec<ListedTable>> {
-        self.readable_tables_with_schema(|_, schema| schema.clone())
+        self.readable_tables_with_schema(|_, _, schema| schema.clone())
             .await
     }
 
     /// Derive listing metadata from the same provider whose schema the active role sees.
     pub async fn readable_tables_with_schema(
         &self,
-        describe: fn(Option<&dyn TableProvider>, &SchemaRef) -> SchemaRef,
+        describe: DescribeListing,
     ) -> Result<Vec<ListedTable>> {
         let role = match (&self.policy, &self.role) {
             (Some(_), None) => {
@@ -140,7 +143,7 @@ impl LakeSpaceSession {
                         schema: schema_name.clone(),
                         name,
                         table_type,
-                        columns: describe(Some(table.as_ref()), plan.schema().inner()),
+                        columns: describe(Some(table.as_ref()), None, plan.schema().inner()),
                         owner_role: info.as_ref().and_then(|i| i.owner_role.clone()),
                         created_at: info.as_ref().and_then(|i| i.created_at),
                         comment: info.and_then(|i| i.comment),
@@ -177,7 +180,7 @@ impl LakeSpaceSession {
                     schema: info.schema,
                     name: info.name,
                     table_type: "VIEW",
-                    columns: describe(None, &columns),
+                    columns: describe(None, Some(&view), &columns),
                     owner_role: info.owner_role,
                     created_at: info.created_at,
                     comment: info.comment,

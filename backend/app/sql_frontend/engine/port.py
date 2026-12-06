@@ -39,8 +39,9 @@ if TYPE_CHECKING:
     from app.sql_frontend.context import ExecutionContext
     from app.sql_frontend.engine.analysis import StatementAnalysis
     from app.sql_frontend.engine.autopilot import AutopilotStructure
+    from app.sql_frontend.engine.dataset import DatasetQuery
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
-    from app.sql_frontend.parameters import BoundParameters
+    from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
 
 #: The kinds of work a service principal may act as an owner for. Only task
@@ -176,6 +177,11 @@ class EngineSession(Protocol):
         """Close the session so it is never reused, for example after an unknown commit."""
         ...
 
+    async def prepare_dataset(self, sql: str, specs: tuple[ParameterSpec, ...],
+                              bound: BoundParameters | None = None) -> DatasetQuery:
+        """Describe a governed composable SELECT with private typed value slots."""
+        ...
+
     async def autopilot_structure(self, sql: str, *, mapping: Mapping[str, str] | None = None,
                                   sandbox: str | None = None) -> AutopilotStructure:
         ...
@@ -261,6 +267,9 @@ class Engine(Protocol):
     def signs_in_by_identity(self) -> bool:
         """Whether a caller's session opens by identity assertion, without a password."""
         ...
+
+    @property
+    def binds_dataset_queries(self) -> bool: ...
 
     @property
     def analyzes_autopilot(self) -> bool: ...

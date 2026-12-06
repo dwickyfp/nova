@@ -90,7 +90,7 @@ def write_report(destination: Path, stories: list[dict], *, observation_manifest
     lines = [
         "# Development business stories",
         "",
-        "These stories use real Nova APIs and a separate synthetic future-training warehouse. "
+        "These stories use real LakeSpace APIs and a separate synthetic future-training warehouse. "
         "The held-out observation dataset remained unchanged. Inventory transfers and rollbacks "
         "were not executed. Observed changes do not establish attributable effects.",
         "",

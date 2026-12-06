@@ -217,7 +217,7 @@ async def test_query_service_routes_create_ml_model_to_ml_engine(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_query_service_records_password_change_requirement(monkeypatch):
-    """The statement is Nova metadata: flagged and never sent to the engine."""
+    """The statement is LakeSpace metadata: flagged and never sent to the engine."""
     service = QueryService()
 
     written: dict = {}

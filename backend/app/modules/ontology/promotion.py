@@ -1,4 +1,4 @@
-"""Proposals from the derived layer: Nova drafts, stewards decide.
+"""Proposals from the derived layer: LakeSpace drafts, stewards decide.
 
 The compiler already proves entities, metrics and their relations from
 published Semantic Views. This turns what is not yet official into one
@@ -62,7 +62,7 @@ def _evidence_line(item: dict) -> str:
     sources = "; ".join(
         f"{e['view_name']} v{e['semantic']['version']} {e['source']}" for e in item["evidence"][:4]
     )
-    return f"Derived by Nova ({round(item['confidence'] * 100)}%) from {sources}"
+    return f"Derived by LakeSpace ({round(item['confidence'] * 100)}%) from {sources}"
 
 
 class _Draft:
@@ -87,7 +87,7 @@ class _Draft:
         self.taken.update(name.casefold() for name in (slug, label, *aliases))
         reference = f"@{len(self.changes)}"
         definition = item["definition"] or (
-            f"Derived by Nova from {item['evidence'][0]['view_name']}; "
+            f"Derived by LakeSpace from {item['evidence'][0]['view_name']}; "
             "a steward should confirm what it means."
         )
         self.changes.append(ConceptChange(op="create", body=ConceptBody(
@@ -294,8 +294,8 @@ async def propose_from_derived(
         links = sum(isinstance(change, RelationChange) for change in target.changes)
         domain = domains[domain_id]
         rationale = (
-            f"Nova derived {concepts} concept(s) and {links} relation(s) for {domain.name} from "
-            "published Semantic Views. Each change carries the evidence it came from; review "
+            f"LakeSpace derived {concepts} concept(s) and {links} relation(s) for {domain.name} "
+            "from published Semantic Views. Each change carries the evidence it came from; review "
             "the meaning, not the typing.\n" + "\n".join(target.lines)
         )[:4000]
         digest = fingerprint([change.model_dump(mode="json") for change in target.changes])

@@ -1,4 +1,4 @@
-"""BI benchmark cases over the TPC-H lab dataset (BENCHMARK_PROTOCOL B6.1, Nova BI corpus).
+"""BI benchmark cases over the TPC-H lab dataset (BENCHMARK_PROTOCOL B6.1, LakeSpace BI corpus).
 
 Each case belongs to one workload class from ``corpus.WORKLOAD_CLASSES`` and
 has deterministic parameter variants (B8 ``REPEATED_FILTER_VARIANTS``), so
@@ -7,7 +7,7 @@ Every ordered case orders by a unique key, so the oracle can compare order.
 
 The dataset is ``tests.benchmark.tpch_lab.seed`` (about scale factor 0.01).
 It is a deterministic fixture, not a production-sized dataset; reports state
-that. The case set is replaced by the redacted Nova corpus once S2's
+that. The case set is replaced by the redacted LakeSpace corpus once S2's
 extraction has run (see ``WORKLOAD_INVENTORY.md``).
 """
 

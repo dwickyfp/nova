@@ -473,9 +473,13 @@ class QueryService:
             if delegated is not None:
                 connection, encrypted_password = delegated, ""
                 worker_session = True
+        from app.sql_frontend.engine import current_engine
+
+        provenance = current_dataset_query()
+        native_dataset = provenance is not None and current_engine().binds_dataset_queries is True
         # Normalize Nova's editor-friendly db.default.table notation to the
         # StarRocks-compatible db.table form before validation/execution.
-        normalized_sql = await run_sql_cpu(
+        normalized_sql = sql if native_dataset else await run_sql_cpu(
             len(sql), self._normalize_default_schema_qualification, sql
         )
 
@@ -525,6 +529,29 @@ class QueryService:
         from app.core.metadata_scope import acting_as_sync
 
         with acting_as_sync(security):
+            if native_dataset:
+                assert provenance is not None
+                status = "ERROR"
+                try:
+                    if (not worker_session or client_transaction or connection is None
+                            or not role or type(max_rows) is not int
+                            or not 1 <= max_rows <= 100_000):
+                        raise SemanticError("Dataset execution requires a bounded caller session")
+                    result = await self._repo.execute_as_user(
+                        sql, username, "", database=database, role=role, max_rows=max_rows,
+                        connected=connection, parameters=parameters, row_sink=row_sink,
+                    )
+                    if not result.error:
+                        status = "SUCCESS"
+                    return result
+                finally:
+                    await write_audit_log(
+                        event_type="query", action="execute", status=status, object_type="dataset",
+                        object_name=str(provenance.dataset_id), user_name=username,
+                        active_role=role,
+                        session_id=session_id, security_context_version=security_context_version,
+                        database_name=database, schema_name=schema, sql_text=provenance.label,
+                    )
             context = ExecutionContext(
                 username=username,
                 encrypted_password=encrypted_password,

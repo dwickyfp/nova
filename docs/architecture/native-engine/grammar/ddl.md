@@ -85,7 +85,7 @@ create_schema   ::= CREATE [ OR REPLACE ] SCHEMA [ IF NOT EXISTS ] schema_name
   other schemas that read them, in one metadata commit. A schema's
   `RETENTION` is the default for its tables that set none. `SHOW SCHEMAS`
   reads the owner, comment and creation time of schemas LakeSpace made.
-- Not served yet: `CREATE DATABASE` and `DROP DATABASE` are
+- For locally provisioned catalogs, `CREATE DATABASE` and `DROP DATABASE` are
   `LAKESPACE_FEATURE_UNSUPPORTED`. A database is a catalog the deployment
   configures; creating one is control-plane provisioning, so NSQL-NAME-003
   (a new database contains `public`) stays pending until that exists.
@@ -292,17 +292,20 @@ Implemented now (NSQL-DDL-021):
   ARN, or `nova://<connection>` for a credential entered through LakeSpace.
   Anything else is `LAKESPACE_INVALID_PROPERTY`, and so is an `ENDPOINT` with user
   information or a query string; neither error repeats the value written.
-  The engine stores and returns only the reference and never resolves it.
+  Connection DDL stores and returns the reference. An authorized PostgreSQL scan resolves it through the private control-plane broker.
 - `DESCRIBE CONNECTION` returns one row per property (`name`, `type`,
-  `endpoint`, `secret`, `owner_role`, `created_at`, `comment`); `secret` is
+  `endpoint`, `secret`, `object_id`, `endpoint_revision`, `owner_role`, `created_at`, `comment`); `secret` is
   the reference.
 - The gateway keeps connections in its coordinator's engine database
   (`nova_engine.engine_connections`, migration `0025_connections.sql`),
   whose `CHECK` refuses a non-reference `secret_ref` even when written
   directly. A gateway without a coordinator database does not serve
   connections (`LAKESPACE_FEATURE_UNSUPPORTED`).
-- Not served yet: a linked database `FROM CONNECTION` (NSQL-DDL-020), and
-  ownership transfer of a connection with `GRANT OWNERSHIP`.
+- `CREATE DATABASE name FROM CONNECTION source` requires account-level
+  `CREATE DATABASE` and access to the PostgreSQL connection. Query
+  `name.schema.table` with database and connection usage and table read
+  privileges. A linked database is read-only. Drop the link before dropping
+  its connection. Ownership transfer with `GRANT OWNERSHIP` remains open.
 
 ## 6. Model `[v1.x]` and semantic view `[P2]`
 

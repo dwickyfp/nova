@@ -4,7 +4,7 @@
         --run baseline=/path/bench/baseline --run rebench=/path/bench/rebench \\
         --out /path/outside/repo [--rca units.csv]
 
-Reads ``<run>/turns/*.json`` (no Nova, no model). Writes ``rescore.csv`` (one
+Reads ``<run>/turns/*.json`` (no LakeSpace, no model). Writes ``rescore.csv`` (one
 row per run and turn), ``summary.json`` and ``flips.md`` (v1 -> v2 per run,
 and the paired comparison of the first two runs).
 """

@@ -450,7 +450,7 @@ async def test_reconcile_retires_the_objects_and_columns_of_a_vanished_catalog(m
 
 
 async def test_reconcile_retires_objects_of_a_catalog_already_marked_dropped(memory_repo):
-    # A drop through Nova marks the catalog row first; the next pass must
+    # A drop through LakeSpace marks the catalog row first; the next pass must
     # still retire the objects it left live.
     repo = memory_repo(
         [

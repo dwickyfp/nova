@@ -28,9 +28,9 @@ log = logging.getLogger(__name__)
 CurrentUser = Annotated[dict, Depends(get_current_user)]
 UserConnection = Annotated[Any, Depends(get_user_connection)]
 
-#: The only catalog Nova creates databases in. StarRocks' ``default_catalog`` is
+#: The only catalog LakeSpace creates databases in. StarRocks' ``default_catalog`` is
 #: the internal, writable catalog; every other catalog is external (Hive,
-#: Iceberg, …) and its databases are managed by that system, not by Nova.
+#: Iceberg, …) and its databases are managed by that system, not by LakeSpace.
 INTERNAL_CATALOG = "default_catalog"
 
 
@@ -55,9 +55,9 @@ async def create_database(
     """Create a database on the internal catalog, on the caller's connection.
 
     DDL runs as the caller, so StarRocks RBAC decides who may create a database
-    (Nova needs no separate permission model). The catalog is restricted to the
+    (LakeSpace needs no separate permission model). The catalog is restricted to the
     internal ``default_catalog``: an external catalog's databases are provisioned
-    by that system, and Nova would only surface a confusing engine error.
+    by that system, and LakeSpace would only surface a confusing engine error.
     """
     if catalog != INTERNAL_CATALOG:
         raise HTTPException(
@@ -155,7 +155,7 @@ async def get_table_detail(
 ):
     """Get table detail with columns, partitions, and properties.
 
-    ``catalog`` selects an external catalog; its columns come from the Nova
+    ``catalog`` selects an external catalog; its columns come from the LakeSpace
     Catalog store. It defaults to ``default_catalog``.
     """
     try:

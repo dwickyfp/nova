@@ -1,4 +1,4 @@
-"""The model plans semantic questions in any language; Nova validates and compiles.
+"""The model plans semantic questions in any language; LakeSpace validates and compiles.
 
 The model sees the catalog (names, synonyms, sample values) and returns a
 ``SemanticPlan``. It never writes SQL. The same rules serve the turn planner's
@@ -47,7 +47,7 @@ PLANNER_RULES = (
     "is shown rather than what it measures (keeping ties, an extra note) is never "
     "material: list it with material false when the plan cannot express it. A request "
     "for the dates the data covers is listed with type_hint 'data_period' and material "
-    "false; Nova reads those dates itself. A judgement with no stated threshold "
+    "false; LakeSpace reads those dates itself. A judgement with no stated threshold "
     "('unusual', 'suspicious', 'tidak wajar') is not an unresolved constraint: plan the "
     "named metrics by the requested grouping, ordered by the first metric descending, so "
     "the values can be judged. Add a dimension only when the question asks to see the "
@@ -236,7 +236,7 @@ async def generate_plan(
     prior_plan: SemanticPlan | None = None,
     business_concepts: list[dict[str, Any]] | None = None,
 ) -> SemanticPlan:
-    """Ask the model for a SemanticPlan, with one repair; Nova compiles it.
+    """Ask the model for a SemanticPlan, with one repair; LakeSpace compiles it.
 
     ``business_concepts`` are approved ontology concepts the question names,
     each with the catalog metric that computes it; the plan must use them.

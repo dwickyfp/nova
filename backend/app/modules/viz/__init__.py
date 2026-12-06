@@ -1,4 +1,4 @@
-"""Nova's visualization core: worksheets, calculations, dashboards.
+"""LakeSpace's visualization core: worksheets, calculations, dashboards.
 
 The core keeps three layers apart:
 
