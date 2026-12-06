@@ -5251,6 +5251,9 @@ mod iceberg_stack {
         let suffix = uuid::Uuid::now_v7().simple().to_string();
         let copied = format!("{schema}.copied_{suffix}");
         let piped = format!("{schema}.piped_{suffix}");
+        let sink = format!("{schema}.consumed_{suffix}");
+        let stream = format!("{schema}.changes");
+        let task = format!("{schema}.consume");
         let stage = format!("{schema}.drop");
         let pipe = format!("{schema}.feed");
         let dir = dir();
@@ -5266,10 +5269,14 @@ mod iceberg_stack {
                     "access_key_id":stack.stage_vendor_access_key(),
                     "secret_key":{"file":secret_file.to_string_lossy()}}}}],
             "users":[{"name":"mia","salt":"0a0b","password_sha256":password_hash("0a0b","mia-pw"),"default_role":"loader","roles":["loader"]}],
-            "roles":[{"name":"loader","grants":[{"table":copied},{"table":piped}],"privileges":[
+            "roles":[{"name":"loader","grants":[{"table":copied},{"table":piped},{"table":stream},{"table":sink}],"privileges":[
                 {"privilege":"create","on":schema},
                 {"privilege":"create stage","on":schema},
                 {"privilege":"create pipe","on":schema},
+                {"privilege":"create task","on":schema},
+                {"kind":"task","privilege":"ownership","on":task},
+                {"privilege":"ownership","on":stream},
+                {"privilege":"ownership","on":sink},
                 {"privilege":"ownership","on":copied},
                 {"privilege":"ownership","on":piped},
                 {"kind":"stage","privilege":"ownership","on":stage},
@@ -5292,7 +5299,7 @@ mod iceberg_stack {
                 .unwrap();
         tokio::spawn(connection);
 
-        for t in [&copied, &piped] {
+        for t in [&copied, &piped, &sink] {
             query(
                 &mut mia,
                 &format!("CREATE TABLE {t} (id BIGINT NOT NULL, name VARCHAR)"),
@@ -5365,6 +5372,24 @@ mod iceberg_stack {
         assert!(again.iter().all(|r| r.contains("|SKIPPED|")), "{again:?}");
         assert_eq!(count(&mut mia, &copied).await, "3");
 
+        query(
+            &mut mia,
+            &format!("CREATE STREAM {stream} ON TABLE {piped}"),
+        )
+        .await
+        .unwrap();
+        query(
+            &mut mia,
+            &format!(
+                "CREATE TASK {task} WHEN STREAM {stream} HAS DATA SCHEDULE = EVERY 1 DAY \
+             AS INSERT INTO {sink} SELECT id, name FROM {stream}"
+            ),
+        )
+        .await
+        .unwrap();
+        query(&mut mia, &format!("ALTER TASK {task} RESUME"))
+            .await
+            .unwrap();
         // A pipe: each REFRESH is a load run as mia under loader, and loads
         // only the files it has not loaded yet.
         query(
@@ -5392,11 +5417,79 @@ mod iceberg_stack {
         };
         assert_eq!(refresh(&mut mia).await, ("succeeded".into(), None));
         assert_eq!(count(&mut mia, &piped).await, "3");
+        let task_id: String = pg
+            .query_one(
+                "SELECT object_id::text FROM nova_engine.engine_objects
+                 WHERE database_name=$1 AND kind='task' AND object_name='consume'",
+                &[&db],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        let due = async |previous_runs: i64| {
+            // Bring this task's daily occurrence due on the gateway scheduler.
+            let updated = pg
+                .execute(
+                    "UPDATE nova_engine.engine_tasks SET next_run_at=clock_timestamp()
+                     WHERE task_id=$1::text::uuid",
+                    &[&task_id],
+                )
+                .await
+                .unwrap();
+            assert_eq!(updated, 1);
+            let run_id: String = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+                loop {
+                    let run = pg
+                        .query_opt(
+                            "SELECT run_id::text FROM nova_engine.engine_task_runs
+                             WHERE task_id=$1::text::uuid AND trigger='schedule'
+                             ORDER BY created_at, run_id OFFSET $2",
+                            &[&task_id, &previous_runs],
+                        )
+                        .await
+                        .unwrap();
+                    if let Some(row) = run {
+                        return row.get(0);
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .expect("scheduler did not submit the stream task");
+            await_run(&pg, &run_id).await
+        };
+        assert_eq!(due(0).await, ("succeeded".into(), None));
+        let consumed = format!("SELECT id, name FROM {sink} ORDER BY id");
+        assert_eq!(
+            query(&mut mia, &consumed).await.unwrap(),
+            ["1|ann", "2|bo", "3|cy"]
+        );
         put("c.csv", "id,name\n4,eve\n").await;
         assert_eq!(refresh(&mut mia).await, ("succeeded".into(), None));
         assert_eq!(count(&mut mia, &piped).await, "4");
+        drop(mia);
+        drop(child);
+        let (child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut mia = FlightSqlServiceClient::new(channel);
+        mia.handshake("mia", "mia-pw").await.unwrap();
+        assert_eq!(due(1).await, ("succeeded".into(), None));
         assert_eq!(refresh(&mut mia).await, ("succeeded".into(), None));
         assert_eq!(count(&mut mia, &piped).await, "4");
+
+        assert_eq!(due(2).await, ("skipped".into(), None));
+        assert_eq!(
+            query(&mut mia, &consumed).await.unwrap(),
+            ["1|ann", "2|bo", "3|cy", "4|eve"]
+        );
+        query(&mut mia, &format!("DROP TASK {task}")).await.unwrap();
+        query(&mut mia, &format!("DROP STREAM {stream}"))
+            .await
+            .unwrap();
 
         // Unloading: the query's rows go to a new file below the path, which
         // LIST then shows and a READ key reads back.

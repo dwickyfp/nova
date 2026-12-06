@@ -148,6 +148,9 @@ class StarRocksSession:
                               bound: BoundParameters | None = None) -> DatasetQuery:
         raise AnalysisUnavailable("Dataset query binding requires the LakeSpace gateway")
 
+    async def verify_semantic_query(self, expected: str, supplied: str) -> bool:
+        raise AnalysisUnavailable("Semantic verification requires the LakeSpace engine")
+
     async def analyze(
         self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
     ) -> StatementAnalysis:
@@ -211,6 +214,8 @@ class StarRocksEngine:
     signs_in_by_identity = False
     #: Statement analysis is the gateway's (W5 R11); StarRocks has none.
     binds_dataset_queries = False
+
+    verifies_semantic_queries = False
     analyzes_statements = False
 
     @asynccontextmanager

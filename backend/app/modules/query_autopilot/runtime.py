@@ -45,7 +45,7 @@ class AuthorizedSQL:
     def __init__(self, executor: DelegateExecutor | None = None) -> None:
         self.executor = executor
 
-    async def job_binding(self, scope: Scope) -> ActingAs:
+    async def job_binding(self, scope: Scope, *, sandbox: bool = False) -> ActingAs:
         async with repository.transaction():
             job = await repository.delegated_job()
             if not job or not job.get("enrollment_id"):
@@ -55,13 +55,22 @@ class AuthorizedSQL:
                 raise AuthorizationUnavailable("job_enrollment_unavailable")
             enrollment = Enrollment.model_validate(raw)
             policy = Policy.model_validate(await repository.get("policies", "default") or {})
+        expected = enrollment.scope
+        if sandbox:
+            expected = Scope(
+                principal=enrollment.execution_principal, active_role=enrollment.execution_role,
+                database=enrollment.sandbox_database, security_context_version=enrollment.version,
+                policy_revision=enrollment.scope.policy_revision,
+            )
         if (not enrollment.enabled or not policy.collection_enabled
                 or job.get("enrollment_revision") != enrollment.version
                 or job.get("policy_version") != policy.version
-                or scope != enrollment.scope or job.get("cohort_id") != scope.cohort_id):
+                or scope != expected or job.get("cohort_id") != enrollment.scope.cohort_id):
             raise AuthorizationUnavailable("job_enrollment_changed")
+        kind = "autopilot-sandbox" if sandbox else "autopilot"
         return ActingAs(
-            owner=scope.principal, role=scope.active_role, work=f"autopilot:{job['id']}",
+            owner=scope.principal, role=scope.active_role, work=f"{kind}:{job['id']}",
+            sandbox_database=enrollment.sandbox_database if sandbox else None,
             enrollment_id=enrollment.id, enrollment_revision=enrollment.version,
             security_context_version=scope.security_context_version,
         )
@@ -73,7 +82,8 @@ class AuthorizedSQL:
         return await current_engine().capabilities()
 
     @asynccontextmanager
-    async def connection(self, scope: Scope, *, session_id: str | None = None):
+    async def connection(self, scope: Scope, *, session_id: str | None = None,
+                         sandbox: bool = False):
         from app.sql_frontend.engine import current_engine
 
         if not scope.active_role:
@@ -81,6 +91,8 @@ class AuthorizedSQL:
         if scope.catalog != "default_catalog":
             raise EvidenceUnsupported("external_catalog_replay_not_enrolled")
         await validate_policy_revision(scope)
+        if sandbox and session_id:
+            raise AuthorizationUnavailable("sandbox_worker_binding_required")
         if session_id:
             session = await session_store.get(session_id)
             if not session:
@@ -102,7 +114,7 @@ class AuthorizedSQL:
         elif self.executor is not None:
             try:
                 if current_engine().signs_in_by_identity:
-                    binding = await self.job_binding(scope)
+                    binding = await self.job_binding(scope, sandbox=sandbox)
                     connection = self.executor.autopilot_connection(binding)
                 else:
                     connection = self.executor.owner_connection(scope.principal)
@@ -127,7 +139,8 @@ class AuthorizedSQL:
         from app.sql_frontend.engine import current_engine
 
         if current_lease() is not None and current_engine().signs_in_by_identity:
-            await self.job_binding(scope)
+            sandbox = bool(getattr(connection, "sandbox_database", None))
+            await self.job_binding(scope, sandbox=sandbox)
         await validate_policy_revision(scope)
         try:
             with purpose(category):

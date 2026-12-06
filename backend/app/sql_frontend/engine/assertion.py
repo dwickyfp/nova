@@ -180,8 +180,11 @@ def sign_assertion(
         if set(act) == {"sub", "role", "task"}:
             if not act["task"].startswith(TASK_WORK) or act["task"] == TASK_WORK:
                 raise AssertionRefused("act names task work as task:<id>")
-        elif set(act) == {"sub", "role", "work_ref", "enrollment", "revision"}:
-            work = act["work_ref"].removeprefix("autopilot:")
+        elif set(act) - {"sandbox_database"} == {
+            "sub", "role", "work_ref", "enrollment", "revision",
+        }:
+            prefix = "autopilot-sandbox:" if "sandbox_database" in act else "autopilot:"
+            work = act["work_ref"].removeprefix(prefix)
             revision = act["revision"]
             if (work == act["work_ref"] or not work or any(c.isspace() for c in work)
                     or not revision.isascii() or not revision.isdecimal()

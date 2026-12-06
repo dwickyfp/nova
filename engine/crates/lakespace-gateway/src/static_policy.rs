@@ -221,6 +221,27 @@ impl PolicyProvider for StaticPolicy {
             .is_some_and(|roles| roles.contains(role)))
     }
 
+    fn sandbox_roles(&self, role: &str, database: &str) -> LakeSpaceResult<Option<Vec<String>>> {
+        let in_database = |name: &str| name.split_once('.').is_some_and(|(db, _)| db == database);
+        let confined =
+            !role.eq_ignore_ascii_case("accountadmin")
+                && self
+                    .grants
+                    .get(role)
+                    .into_iter()
+                    .flat_map(|tables| tables.keys())
+                    .all(|t| in_database(t))
+                && self.privileges.get(role).into_iter().flatten().all(
+                    |(kind, privilege, object)| {
+                        *kind != Some(PrivilegeKind::Connection)
+                            && *privilege != Privilege::CreateConnection
+                            && object != "account"
+                            && (object == database || in_database(object))
+                    },
+                );
+        Ok(confined.then(|| vec![role.to_owned()]))
+    }
+
     fn revision(&self) -> LakeSpaceResult<String> {
         Ok(self.revision.clone())
     }

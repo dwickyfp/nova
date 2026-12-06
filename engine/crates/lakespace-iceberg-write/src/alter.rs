@@ -59,6 +59,7 @@ pub enum SchemaChange {
     WidenColumn {
         name: String,
         to: PrimitiveType,
+        declared: Option<Declared>,
     },
     MakeOptional {
         name: String,
@@ -175,7 +176,7 @@ pub fn evolve_schema(table: &Table, changes: &[SchemaChange]) -> Result<Schema> 
                 f.name = to.clone();
                 fields[i] = f.into();
             }
-            SchemaChange::WidenColumn { name, to } => {
+            SchemaChange::WidenColumn { name, to, .. } => {
                 let i = find(&fields, name)?;
                 let mut f = fields[i].as_ref().clone();
                 let from = match f.field_type.as_ref() {
@@ -322,9 +323,21 @@ pub fn evolve_declared(table: &Table, changes: &[SchemaChange]) -> Result<Declar
                     ids.insert(to.clone(), id);
                 }
             }
-            SchemaChange::WidenColumn { name, .. } => {
+            SchemaChange::WidenColumn {
+                name,
+                declared: requested,
+                ..
+            } => {
                 if let Some(id) = ids.get(name) {
-                    declared.remove(id);
+                    if let Some(requested) = requested {
+                        if declared.get(id) != Some(requested) {
+                            return Err(invalid(format!(
+                                "cannot narrow the declared type of column {name}"
+                            )));
+                        }
+                    } else {
+                        declared.remove(id);
+                    }
                 }
             }
             SchemaChange::DropColumn { name } => {

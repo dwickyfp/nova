@@ -28,13 +28,17 @@ pub const MAX_AGE: Duration = Duration::from_secs(30);
 pub fn start(
     config: &GatewayConfig,
 ) -> Result<(Arc<Snapshot>, Option<tokio::task::JoinHandle<()>>), String> {
-    let snapshot = Arc::new(Snapshot::new(MAX_AGE));
     let Some(store) = &config.policy_store else {
-        return Ok((snapshot, None));
+        return Ok((Arc::new(Snapshot::new(MAX_AGE)), None));
     };
     let client = PgImpersonations::new(&store.db, &store.epoch)
         .map_err(|e| format!("policy_store: {}", e.message))?;
-    let task = snapshot.clone().refresh(Arc::new(client), REFRESH);
+    let client = Arc::new(client);
+    let snapshot = Arc::new(Snapshot {
+        store: Some(client.clone()),
+        ..Snapshot::new(MAX_AGE)
+    });
+    let task = snapshot.clone().refresh(client, REFRESH);
     Ok((snapshot, Some(task)))
 }
 
@@ -46,6 +50,7 @@ struct Loaded {
 
 /// The policy store's impersonation grants, as last read.
 pub struct Snapshot {
+    store: Option<Arc<PgImpersonations>>,
     loaded: RwLock<Option<Loaded>>,
     max_age: Duration,
 }
@@ -54,6 +59,7 @@ impl Snapshot {
     /// A snapshot that answers for `max_age` after each successful read.
     pub fn new(max_age: Duration) -> Self {
         Snapshot {
+            store: None,
             loaded: RwLock::new(None),
             max_age,
         }
@@ -90,7 +96,18 @@ impl Snapshot {
     }
 }
 
+#[async_trait::async_trait]
 impl ImpersonationGrants for Snapshot {
+    async fn grants_no_impersonation(&self, roles: &[String]) -> bool {
+        let Some(store) = &self.store else {
+            return false;
+        };
+        store
+            .grants()
+            .await
+            .is_ok_and(|grants| !grants.iter().any(|(r, _)| roles.contains(r)))
+    }
+
     fn may_impersonate(&self, role: &str, user: &str) -> Option<bool> {
         let loaded = self.loaded.read().ok()?;
         let loaded = loaded.as_ref()?;

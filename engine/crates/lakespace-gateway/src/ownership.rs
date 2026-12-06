@@ -126,6 +126,10 @@ pub trait LiveObjects: Send + Sync {
     /// for a database, which is not a catalog object.
     async fn live(&self, object: &Securable) -> Result<Option<String>>;
 
+    async fn in_database(&self, _id: &str, _database: &str) -> Result<bool> {
+        Ok(false)
+    }
+
     fn writable_catalog(&self) -> Option<&ObjectCatalog> {
         None
     }
@@ -133,6 +137,13 @@ pub trait LiveObjects: Send + Sync {
 
 #[async_trait]
 impl LiveObjects for ObjectCatalog {
+    async fn in_database(&self, id: &str, database: &str) -> Result<bool> {
+        Ok(self
+            .by_id(id)
+            .await?
+            .is_some_and(|object| object.name.database == database))
+    }
+
     fn writable_catalog(&self) -> Option<&ObjectCatalog> {
         Some(self)
     }
@@ -200,6 +211,24 @@ impl StoreOwners {
 
 #[async_trait]
 impl OwnerLookup for StoreOwners {
+    async fn only_owns_in(&self, roles: &[String], database: &str) -> Result<bool> {
+        let revision = self.store.revision().await?;
+        let mut after = None;
+        loop {
+            let ids = self.store.owned(after.as_deref(), 256).await?;
+            if ids.is_empty() {
+                break;
+            }
+            for (id, role) in self.store.owners(&ids).await? {
+                if roles.contains(&role) && !self.catalog.in_database(&id, database).await? {
+                    return Ok(false);
+                }
+            }
+            after = ids.last().cloned();
+        }
+        Ok(revision == self.store.revision().await?)
+    }
+
     async fn owner(&self, object: &Securable) -> Result<Option<String>> {
         let Some(id) = self.catalog.live(object).await? else {
             return Ok(None);
@@ -331,6 +360,10 @@ impl PolicyProvider for WithOwners {
 
     fn may_activate(&self, user: &str, role: &str) -> Result<bool> {
         self.inner.may_activate(user, role)
+    }
+
+    fn sandbox_roles(&self, role: &str, database: &str) -> Result<Option<Vec<String>>> {
+        self.inner.sandbox_roles(role, database)
     }
 
     fn revision(&self) -> Result<String> {

@@ -186,6 +186,15 @@ def build_vectors() -> dict:
          "refused", "role_not_granted"),
         ("impersonation_with_a_role_the_service_lacks",
          acting(32, role="ANALYST"), "refused", "role_not_granted"),
+        ("valid_autopilot_sandbox", sign_assertion(
+            key, principal="task_worker", role="TASK_ROLE", security_context_version=2,
+            session="autopilot-sandbox:job-7", kind="service", purpose="task_worker_impersonation",
+            act={**autopilot, "work_ref": "autopilot-sandbox:job-7", "sandbox_database": "trial"},
+            now=NOW, jti=_jti(39),
+        ), "ok", None),
+        ("sandbox_namespace_missing", acting(40, act={
+            **autopilot, "work_ref": "autopilot-sandbox:job-7",
+        }), "refused", "bad_claims"),
         ("valid_autopilot", sign_assertion(
             key, principal="task_worker", role="TASK_ROLE", security_context_version=1,
             session="autopilot:job-7", kind="service", purpose="task_worker_impersonation",
@@ -262,10 +271,13 @@ def reference_verify(token: str, vectors: dict, used: set[str]) -> str | None:
         if set(act) == {"sub", "role", "task"}:
             if not act["task"].startswith("task:") or act["task"] == "task:":
                 return "bad_claims"
-        elif set(act) == {"sub", "role", "work_ref", "revision", "enrollment"}:
+        elif set(act) - {"sandbox_database"} == {
+            "sub", "role", "work_ref", "revision", "enrollment",
+        }:
             revision = act["revision"]
             prefix, _, identifier = act["work_ref"].partition(":")
-            if (prefix != "autopilot" or not identifier or any(c.isspace() for c in identifier)
+            kind = "autopilot-sandbox" if "sandbox_database" in act else "autopilot"
+            if (prefix != kind or not identifier or any(c.isspace() for c in identifier)
                     or not revision.isascii() or not revision.isdecimal()
                     or revision.startswith("0") or len(revision) > 18):
                 return "bad_claims"

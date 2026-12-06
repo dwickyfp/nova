@@ -197,10 +197,10 @@ class VizDocumentRepository(WorkspaceMetadataScope):
             "INSERT INTO nova_meta.viz_rebind_receipts "
             " (window_id,dataset_id,revision,metadata_revision,proposal_digest,"
             "field_count,field_index,exact_match) "
-            "SELECT %s,%s,%s,%s,%s,%s,i,e FROM unnest(%s::int[],%s::boolean[]) AS f(i,e) "
+            "SELECT %s,%s,%s,%s,%s,%s,i,e FROM jsonb_to_recordset(%s) AS f(i integer,e boolean) "
             "ON CONFLICT DO NOTHING",
             (window, identity, revision, metadata_revision, digest, count,
-             [i for i, _ in fields], [exact for _, exact in fields]),
+             Jsonb([{"i": i, "e": exact} for i, exact in fields])),
         )
 
     async def head(self, identity: UUID) -> dict[str, Any]:
@@ -850,9 +850,9 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         if references:
             archived = await self.connection.execute(
                 "SELECT 1 FROM nova_meta.viz_archival_publications a "
-                "JOIN unnest(%s::uuid[],%s::bigint[]) AS refs(resource_id,revision) "
+                "JOIN jsonb_to_recordset(%s) AS refs(resource_id uuid,revision bigint) "
                 "USING (resource_id,revision) LIMIT 1",
-                ([i for i, _ in references], [r for _, r in references]),
+                (Jsonb([{"resource_id": str(i), "revision": r} for i, r in references]),),
             )
             if await archived.fetchone():
                 raise LakeSpaceException("A pinned source needs a reviewed rebind", status_code=409)

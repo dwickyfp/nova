@@ -95,6 +95,12 @@ pub trait PolicyProvider: Send + Sync + Debug {
     /// role hierarchy. `false` for a role that does not exist.
     fn may_activate(&self, user: &str, role: &str) -> Result<bool>;
 
+    /// Roles whose privileges the active role inherits, when every grant
+    /// is confined to this database. An incomplete inventory refuses.
+    fn sandbox_roles(&self, _role: &str, _database: &str) -> Result<Option<Vec<String>>> {
+        Ok(None)
+    }
+
     /// The revision of the store the answers come from; it changes with
     /// every grant, revoke and policy change.
     fn revision(&self) -> Result<String>;
@@ -155,6 +161,10 @@ pub trait OwnerLookup: Send + Sync + Debug {
     /// (or no record). An error fails the statement: an unreachable store
     /// grants nothing.
     async fn owner(&self, object: &Securable) -> Result<Option<String>>;
+
+    async fn only_owns_in(&self, _roles: &[String], _database: &str) -> Result<bool> {
+        Ok(false)
+    }
 
     /// `GRANT OWNERSHIP`: makes `role` the owner of the live `object` in
     /// the store, which stays the authority, as `actor` (the signed-in user

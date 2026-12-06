@@ -225,6 +225,7 @@ async fn schema_and_partition_evolution_with_time_travel() {
                 SchemaChange::WidenColumn {
                     name: "quantity".into(),
                     to: PrimitiveType::Long,
+                    declared: None,
                 },
             ],
         )
@@ -247,6 +248,7 @@ async fn schema_and_partition_evolution_with_time_travel() {
             SchemaChange::WidenColumn {
                 name: "quantity".into(),
                 to: PrimitiveType::Int,
+                declared: None,
             },
             SchemaChange::AddColumn {
                 name: "note".into(),

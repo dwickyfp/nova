@@ -145,6 +145,15 @@ def test_starrocks_lifecycle_is_unchanged() -> None:
     assert type(StarRocksEngine().admin("engine_lifecycle")) is StarRocksAdmin
 
 
+async def test_scheduler_reads_the_gateway_session_timezone(client, jakarta, monkeypatch) -> None:
+    from app.modules.task_orchestration.repository import task_orchestration_repository
+
+    engine, system = _engine(client)
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: engine)
+    assert await task_orchestration_repository.get_engine_timezone() == "Asia/Jakarta"
+    assert system.admins["engine_lifecycle"].calls == []
+
+
 async def test_start_fails_closed_while_the_gateway_is_not_ready(
     server, client, quick_wait, jakarta
 ) -> None:

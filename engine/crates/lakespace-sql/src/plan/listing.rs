@@ -70,7 +70,10 @@ impl LakeSpaceSession {
             (_, role) => role.clone(),
         };
         let mut out = vec![];
-        let mut databases = self.ctx.catalog_names();
+        let mut databases = match &self.sandbox_database {
+            Some(database) => vec![database.clone()],
+            None => self.ctx.catalog_names(),
+        };
         databases.sort();
         // The per-statement catalogs (`lakespace$...`) hold no user tables.
         databases.retain(|d| !d.starts_with("lakespace$"));

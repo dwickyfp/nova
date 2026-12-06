@@ -14,7 +14,7 @@ from prometheus_client.parser import text_string_to_metric_families
 
 from app.core.config import settings
 from app.observability.metrics import metrics_port
-from app.worker.__main__ import METRICS_SERVICES
+from app.worker.supervisor import METRICS_SERVICES
 
 
 def healthy(

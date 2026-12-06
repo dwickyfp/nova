@@ -160,8 +160,16 @@ e520ed56. R11 moves each one to the gateway API or retires it.
 | Tasks | `modules/task_orchestration/ddl.py`, `lowering.py`, `stream_when.py` | Task DDL, lowering of a task's statement, stream conditions | Not moved |
 | Streams | `modules/streams/sql.py`, `streams/namespace.py` | Stream DDL and names, literal rewrites | Not moved |
 | Pipes | `modules/pipes/definition.py`, `pipes/sql.py`, `pipes/views.py`, `pipes/storage.py` | Pipe definitions and their `INSERT`, stage references (moves with R8) | Not moved |
-| Ontology and semantic agents | `modules/ontology/derived.py`, `ontology/lint.py`, `ontology/evidence/discovery.py`, `modules/agents/semantic/expressions.py`, `agents/semantic/verification.py` | Parsing metric and concept expressions, join discovery | Not moved |
+| Ontology and semantic agents | `modules/ontology/derived.py`, `ontology/lint.py`, `ontology/evidence/discovery.py`, `modules/agents/semantic/expressions.py`, `agents/semantic/verification.py` | Parsing metric and concept expressions, join discovery | Verified examples use VerifySemanticQuery under the caller’s role on the native engine. Metric and concept expression parsing and join discovery remain open |
 | Other | `integrations/ranger/migration.py` (tokenizer), `modules/monitoring/ai_usage.py` (lexer), `modules/llm_functions/service.py` (R9), `core/config.py` (capability overrides) | Tokenizing policy expressions, counting tokens, AI function DDL, configuration | Not moved |
+
+Before cutover, run the legacy Semantic View import and review
+`needs_caller_bound_import`. Each entry identifies a model and its human
+owner. The service skips models with verified SQL before writing and keeps the
+originals available. Each owner must re-import their model through a
+caller-bound import that verifies the SQL with their active role. Reconcile
+those imports by model ID and owner. The deferred list must be empty before
+cutover.
 
 ### Audit follow-up after R11
 
@@ -276,6 +284,7 @@ production.
 | C4 | Users and policies into a scratch PG `nova_control`: user import plan, apply, verify (R5); Ranger plan and equivalence on the snapshot (R3, R4) | Lane A, Lane C | Import and verify reports, `report.json`, `policy-equivalence.json` |
 | C5 | Tables: runbook steps 3–7 against the scratch stack, timing each step per table | Operator, Lane A | Plan, load and `VERIFIED` reports, timings |
 | C5a | Pipes: `python -m app.modules.pipes.migration` `export`, `plan`, `files` (before C5's load), `apply` and `resume` against the scratch stack (Migrated pipes). Every `FINISHED` file of a migrated pipe has a key or a recorded decision; after `RESUME` the first load loads no old file, and a pipe with a changed or missing file stayed suspended until decided | Operator, Lane B | The five reports, `SHOW PIPES`, the first load's result |
+| C5b | Before enabling the LakeSpace pipe UI, create a stream on the pipe target and a scheduled task that consumes it into a sink. Load two distinguishable batches separately. Let the task consume the first, then restart the gateway after the second load commits and before the task consumes it. Refresh the pipe again without adding files and let the task schedule come due. | Operator, Lane B | Pipe load IDs, task run IDs and states, and source and sink counts per batch. Require one successful task run per committed load, every row delivered once, and no additional successful run for the empty refresh. |
 | C6 | Canary reads: the agreed query set on the copy and on StarRocks, compared row for row | Lane A, Lane C | Comparison report |
 | C7 | Tear down the scratch stack and delete the copy at the end of its retention | Operator | Teardown log |
 
