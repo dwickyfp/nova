@@ -176,7 +176,7 @@ async fn scalar_round_trip(alice: &mut FlightSqlServiceClient<Channel>, table: &
         ("SMALLINT", "-32768"),
         ("INT", "2147483647"),
         ("BIGINT", "9007199254740993"),
-        ("DECIMAL(24,6)", "12345678901234567.123456"),
+        ("DECIMAL(24,6)", "'12345678901234567.123456'"),
         ("REAL", "0.125"),
         ("DOUBLE", "-123456.125"),
         ("VARCHAR", "'café'"),
@@ -602,6 +602,16 @@ async fn declared_types_refuse_values_beyond_them() {
     assert_eq!(
         declared(catalog.as_ref(), &ident).await.as_deref(),
         Some(r#"{"2":"SMALLINT","3":"VARCHAR(3)"}"#)
+    );
+    assert_eq!(
+        query(&mut alice, &format!("DESCRIBE TABLE {t}"))
+            .await
+            .unwrap(),
+        [
+            "id|BIGINT|false|NULL",
+            "n|SMALLINT|true|NULL",
+            "s|VARCHAR(3)|true|NULL"
+        ]
     );
     // The limits fit; `s` counts characters, not bytes.
     query(
