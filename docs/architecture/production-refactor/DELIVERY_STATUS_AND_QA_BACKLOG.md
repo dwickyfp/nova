@@ -216,7 +216,7 @@ Anonymous-route refusal does not establish cross-user or role isolation.
 | Identity/governance | Login/logout and concurrent role changes; users/roles; Ranger enforcement, masks/filters, shares, audit/refusal, revocation and cross-user access on the migrated runtime |
 | Data/SQL | Explorer, DDL/DML, views, stages/file query/load, catalogs/connections, migration, Pipes and MySQL proxy; permission and dependency-failure cases |
 | Tasks/Streams | SQL/Python tasks, schedules, DAG/finalizer, overlap, cancel/retry, every schedule/WHEN combination, offsets on skip, receipts and crash recovery |
-| Workspace/Notebook | File revisions/shares, concurrent edits, SQL/Python cells, novaduck, packages, output limits, interrupt/restart/reconnect and runtime isolation |
+| Workspace/Notebook | File revisions/shares, concurrent edits, SQL/Python cells, lakespace, packages, output limits, interrupt/restart/reconnect and runtime isolation |
 | Studio/Dataviz | History and replay, artifacts/charts, publication repair, dashboard permissions, assistant behavior, cancellation and dependency failures |
 | AI/ML | Provider/model configuration, aliases, AI SQL, search, agents, tools/MCP, skills, semantic views, ontology, feature store, training/prediction, error/timeout/rate-limit/malformed-response and prompt-injection contracts |
 | Operations | Settings/monitoring/usage, maintenance refusal, fresh install/upgrade, backup/restore, restart, quotas and controlled shutdown |

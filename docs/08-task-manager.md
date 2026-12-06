@@ -298,15 +298,15 @@ CREATE TASK sales.etl.close_day_2 AS $$
   INSERT INTO daily_totals SELECT order_date, SUM(amount) FROM orders GROUP BY order_date;
 $$;
 
--- Python with novaduck, in its own runtime.
+-- Python with lakespace, in its own runtime.
 CREATE TASK sales.etl.score_customers
   SCHEDULE = 'USING CRON 0 2 * * * Asia/Jakarta'
   LANGUAGE PYTHON
   RUNTIME_VERSION = '3.12'
   PACKAGES = ('scikit-learn==1.5.2', 'tabulate')
 AS $$
-import novaduck
-con = novaduck.connect()
+import lakespace
+con = lakespace.connect()
 df = con.sql("SELECT * FROM nova.sales.customers").df()
 df["score"] = df["orders"] / df["orders"].max()
 con.write(df, "nova.sales.customer_scores", mode="overwrite")
@@ -357,7 +357,7 @@ Python printed), shown under the node in run history.
   run, so removing one from the allowlist stops the tasks that need it.
 - Each run gets a new sandbox from the notebook runtime image
   (`NOTEBOOK_RUNTIME_IMAGE`, `NOTEBOOK_RUNTIME_CPU/MEMORY`), so the code has
-  what a notebook kernel has: `novaduck.connect()` with every catalog the run's
+  what a notebook kernel has: `lakespace.connect()` with every catalog the run's
   role sees, `con.write` / `con.merge_into` / `con.put` done by LakeSpace as the run's
   user, and pandas, numpy, pyarrow, polars and DuckDB preinstalled. A pinned
   version that conflicts with those preinstalled libraries fails the install.

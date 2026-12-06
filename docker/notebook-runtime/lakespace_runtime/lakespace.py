@@ -1,6 +1,6 @@
-"""novaduck: this notebook's DuckDB, connected to Nova.
+"""lakespace: this notebook's DuckDB, connected to Nova.
 
-``con = novaduck.connect()`` is the only Nova call. It returns the kernel's
+``con = lakespace.connect()`` is the only Nova call. It returns the kernel's
 DuckDB 2.0 connection (the same one SQL cells and ``duckdb.sql`` use) with
 every catalog your role sees attached under its Nova name: ``nova`` for Nova's
 own tables, then ``pg_shop``, ``sf_sales`` and so on. From there everything is
@@ -33,11 +33,11 @@ RPC_DIR = "/tmp/nova/rpc"
 _FORMATS = {".parquet": "parquet", ".csv": "csv", ".json": "json"}
 
 
-class NovaError(Exception):
+class LakeSpaceError(Exception):
     """Nova refused or could not complete a request from this notebook."""
 
 
-class NovaConnection:
+class LakeSpaceConnection:
     """A DuckDB connection with Nova's catalogs and write calls.
 
     Attribute access falls through to the DuckDB connection, so ``con.sql``,
@@ -53,7 +53,7 @@ class NovaConnection:
 
     def __repr__(self) -> str:
         names = [item["alias"] for item in self._state.catalogs if item.get("attached")]
-        return f"<novaduck connection: {', '.join(names) or 'no Nova catalogs'}>"
+        return f"<lakespace connection: {', '.join(names) or 'no Nova catalogs'}>"
 
     @property
     def duckdb(self) -> duckdb.DuckDBPyConnection:
@@ -69,7 +69,7 @@ class NovaConnection:
     def nova(self, sql: str) -> duckdb.DuckDBPyRelation:
         """Run Nova SQL in Nova (full pushdown) and return the result as a relation."""
         if not self._state.nova_attached:
-            raise NovaError(self._state.nova_error or "Nova data is not available here")
+            raise LakeSpaceError(self._state.nova_error or "Nova data is not available here")
         return self._con.sql("SELECT * FROM mysql_query('nova', ?)", params=[sql])
 
     # ── Writing ──────────────────────────────────────────────────────
@@ -128,7 +128,7 @@ class NovaConnection:
             None,
         )
         if catalog is None:
-            raise NovaError(f"{alias} is not a catalog your role sees here")
+            raise LakeSpaceError(f"{alias} is not a catalog your role sees here")
         return {"catalog": catalog, "schema": schema, "table": table}
 
     def _send(self, op: str, data: Any, extension: str | None, **fields: Any) -> dict[str, Any]:
@@ -157,7 +157,7 @@ class NovaConnection:
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(path)
         if not result.get("ok"):
-            raise NovaError(str(result.get("error") or "Nova could not complete this request"))
+            raise LakeSpaceError(str(result.get("error") or "Nova could not complete this request"))
         result.pop("ok", None)
         return result
 
@@ -165,7 +165,7 @@ class NovaConnection:
 def _relation(con: duckdb.DuckDBPyConnection, data: Any) -> duckdb.DuckDBPyRelation:
     if isinstance(data, duckdb.DuckDBPyRelation):
         return data
-    if isinstance(data, NovaConnection):
+    if isinstance(data, LakeSpaceConnection):
         raise TypeError("Pass the data to write, not the connection")
     if isinstance(data, (str, os.PathLike)):
         text = os.fspath(data)
@@ -230,19 +230,19 @@ def _wait(path: str, timeout: float) -> dict[str, Any]:
                 pass  # still being written
         time.sleep(delay)
         delay = min(delay * 1.5, 0.25)
-    raise NovaError("Nova did not answer in time; the write may still finish")
+    raise LakeSpaceError("Nova did not answer in time; the write may still finish")
 
 
-_CONNECTION: NovaConnection | None = None
+_CONNECTION: LakeSpaceConnection | None = None
 
 
-def connect() -> NovaConnection:
+def connect() -> LakeSpaceConnection:
     """This notebook's DuckDB connection, with Nova's catalogs attached."""
     from .kernel import _STATE
 
     global _CONNECTION
     if _STATE.con is None:
-        raise NovaError("The runtime is not ready yet")
+        raise LakeSpaceError("The runtime is not ready yet")
     if _CONNECTION is None or _CONNECTION._con is not _STATE.con:
-        _CONNECTION = NovaConnection(_STATE.con, _STATE)
+        _CONNECTION = LakeSpaceConnection(_STATE.con, _STATE)
     return _CONNECTION
