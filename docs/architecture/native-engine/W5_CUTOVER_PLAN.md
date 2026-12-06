@@ -72,7 +72,7 @@ of W5.
 | R12 | Production Compose with the gateway, Polaris, object storage and the engine database | Lane A with the deployment owner | `docker compose config` on the credential-free template. Startup is fail-closed when the gateway is not ready (#499). FE served by its own nginx image: a frontend service separate from the API gateway nginx, which routes `/` to it and `/api` to the backend on one origin | Template in [deploy/production](../../../deploy/production/README.md): secrets from files, `__REQUIRED__` stops startup, only 443 and 4406 published. CI checks the resolved file, a refused start without secrets, and healthy infrastructure from generated secrets. The app, gateway, Polaris and OpenSandbox have not started together on a production host. CI builds and checks the [frontend nginx image](../../../docker/frontend/README.md) |
 | R13 | Recovery on the new engine | Lane A (`lakespace-dr`), Owner (RPO/RTO) | Checkpoint, scratch restore and verify drills pass. Off-host copy tested. RPO/RTO recorded | Drills on the catalog stack. Off-host retention open |
 | R14 | Signed benchmark (M6-006) | Owner and Lane A | Signed Tracks A–D report | Needs an approved window |
-| R15 | Migration rehearsal | Lane A | Offline: `lakespace-migrate` `tests/it/rehearsal.rs` in CI (#507). On a copy: the full runbook on an export of production into a scratch catalog, with every table `VERIFIED` or decided | Offline rehearsal in review. The copy rehearsal has not been run |
+| R15 | Migration rehearsal | Lane A | Offline: `lakespace-migrate` `tests/it/rehearsal.rs` in CI (#507). On a copy: the full runbook on an export of production into a scratch catalog, with every table `VERIFIED` or decided. Record the Dataviz pending count, affected owners and review times to size step 8 | Offline rehearsal in review. The copy rehearsal has not been run |
 | R16 | VARIANT write path for migrated `JSON` columns | Lane B (NSQL-TYPE-009), then Lane A (`lakespace-migrate` load and verify of VARIANT) | The gateway creates and writes VARIANT columns. `lakespace-migrate` loads and verifies a `JSON` export as VARIANT, with tests, and drops the `variant_write_pending` hold | Built. Owner decision 2026-12-05: `JSON` maps to `VARIANT`. The gateway writes VARIANT (#522); `lakespace-migrate` maps `JSON` exactly (info `json_as_variant`), loads each document as a variant and verifies row count and content digest, refusing a document that does not convert exactly as `inexact_value`. The offline rehearsal moves a `JSON` table end to end. The `variant_write_pending` hold is gone |
 | R17 | Stage credential vendor in production | Owner (deployment), Lane A (gateway) | The owner creates one object storage user for the gateway whose policy allows only the lake root's `_stages/` folder: get, put, delete and multipart upload on `<lake_root>/_stages/*`, and listing with that prefix. Its secret goes in a file with mode 600 next to the deployment file, and the gateway's `stage_vendor` names it with `secret_key: {"file": ...}`. The secret is never written in the configuration or in Git. Smoke: `LIST @stage` as a role with `READ`, and a role without it gets `LAKESPACE_OBJECT_NOT_FOUND` | Gateway side on the stage credential vending PR, tested on the catalog stack (MinIO STS). Production user and secret not created |
 
@@ -95,8 +95,8 @@ must hold before moving on, and how to go back.
 | 6 | **Create and load.** Gateway stages first (a pipe's loaded-file keys name the stage's object ID). `accountadmin` owns migrated objects. The governance script grants it `USAGE` and `CREATE SCHEMA` on each migrated database. Through the gateway it creates each schema (`CREATE SCHEMA db.public`) and runs runbook step 4 (`CREATE TABLE`). Then the Ranger plan's grants apply. One targets file per database (one Polaris catalog each), then `lakespace-migrate load` until `LOADED` | Operator, Lane A | Every planned table is `LOADED` | Drop the targets. The source is unchanged |
 | 7 | **Verify.** Runbook step 7: `lakespace-migrate verify` pinned to the loaded snapshots | Operator, Lane A | Run result `VERIFIED`. Reports kept as acceptance evidence | As step 6 |
 | 7a | **Pipes.** The pipe migration step (Migrated pipes, below), as `accountadmin`: each translated pipe is created suspended, its ownership granted to the original owner role and its run-as user set to the original owner. Untranslatable pipes and files that need a decision are only reported | Operator, Lane B | Every pipe is created and verified (`SHOW PIPES`: owner role and run-as user) or reported. Every pipe's `FINISHED` files have keys, or the pipe stays suspended with a recorded decision | Drop the created pipes. The app's pipes are unchanged |
-| 8 | **Switch, read-only.** Set the engine to the gateway (`NOVA_ENGINE=nova`) in the deployment file, with the proxy on the gateway. Restart the app processes. Writes stay frozen | Operator, Lane C | Processes start only after gateway readiness (#499). Smoke checks: sign-in for a migrated user (forced reset), worksheet `SELECT`, Studio, Dataviz, a BI client through 4406, monitoring (#500). The canary queries agreed in R15 return the same rows as on StarRocks | Set the engine back to `starrocks` and restart. No write reached LakeSpace |
-| 9 | **Point of no return.** Lift the freeze on the gateway: tasks, streams and ingestion resume there. A migrated pipe is resumed only when all its `FINISHED` files have keys | Owner | Owner sign-off on step 8's evidence | Not by routing. After this step, writes exist only on LakeSpace. Going back means a reverse migration, which is not built |
+| 8 | **Switch, read-only.** Set the engine to the gateway (`NOVA_ENGINE=nova`) in the deployment file, with the proxy on the gateway. Restart the app processes. Writes stay frozen | Operator, Lane C | Processes start only after gateway readiness (#499). Smoke checks: sign-in for a migrated user (forced reset), worksheet `SELECT`, Studio, Dataviz, a BI client through 4406, monitoring (#500). The R15 canaries return the same rows. Run the time-boxed [Dataviz owner review](#dataviz-dataset-rebind-review) against the final catalog | Set the engine back to `starrocks` and restart. No write reached LakeSpace |
+| 9 | **Point of no return.** Lift the freeze on the gateway: tasks, streams and ingestion resume there. A migrated pipe is resumed only when all its `FINISHED` files have keys | Owner | The Dataviz step 9 command reports zero pending live revisions for the final window and the owner signs off on step 8. Otherwise execute step 8 rollback | Not by routing. After this step, writes exist only on LakeSpace. Going back means a reverse migration, which is not built |
 | 10 | **Retire.** Stop StarRocks and Ranger. Keep their volumes and backups for the agreed retention | Operator | A retention period runs on LakeSpace with no incident that needs StarRocks | Start StarRocks again for reads of the frozen state only |
 | 11 | **Remove.** One change removes the StarRocks and Ranger services, images, patches, CI real-engine job, observability and DR scripts, and updates docs, `README.md`, `HOW_TO_RUN.md` and the `AGENTS.md` contract statements listed in ADR-003 | W5 change (all lanes review) | All CI gates pass on the gateway. The `/docs` pages that describe StarRocks behavior are updated | Revert the change. Volumes from step 10 are still there |
 
@@ -148,7 +148,7 @@ e520ed56. R11 moves each one to the gateway API or retires it.
 | Studio assistant: tool policy | `assistant/tools/policy.py` | Read-only and effect checks before a tool runs | Moved for `query_execute`: on the LakeSpace engine its consent classification and its run-time check come from `analyze` on the caller's session, and an unanswered check denies. Moved for Studio agents' custom tools (`agents/tools/custom_tool.py`): consent comes from `analyze` on the caller's session in the tool's database; a write asks first, and a statement the engine refuses or cannot check is denied. Custom tool execution also checks each gateway statement before execution and retains the protected-SQL guard. Semantic View verified-query admission and artifact result proofs use the caller's session to require one read. Semantic View structural verification and the offline legacy semantic-model import still use the app parser |
 | Query Autopilot | `modules/query_autopilot/actions.py`, `service.py`, `telemetry.py`, `payloads.py`, `engine_state.py`, `evidence.py`, `acceptance.py` | Rewrites, query fingerprints and shapes, materialized view shapes | Not moved |
 | MySQL proxy | `proxy/session.py`, `proxy/executor.py` | Parsing each client statement, stage views, correlation | Binary prepare syntax checks, read-only transactions, catalog read checks, result description eligibility and multi-statement preflight use the held gateway session. Execution, script splitting and proxy-managed session commands still have local processing |
-| Dataviz | `modules/viz/dataset_service.py`, `viz/studio_publish.py`, `viz/aggregate.py`, `viz/parameters.py`, `viz/contracts/parameters.py` | Source lineage of a dataset query, binding, bound parameters, identifier quoting | Publishing a Studio result derives its source database from the gateway's resolved read relations. Dataset inspection, previews, aggregates and parameter binding remain open |
+| Dataviz | `modules/viz/dataset_service.py`, `viz/studio_publish.py`, `viz/aggregate.py`, `viz/parameters.py`, `viz/contracts/parameters.py` | Source lineage of a dataset query, binding, bound parameters, identifier quoting | The gateway describes dataset sources on the caller's session. Previews and aggregates bind values through Flight SQL. Studio derives source databases from resolved read relations. Existing publications need the [reviewed rebind](#dataviz-dataset-rebind-review) before reuse when their source identity changes. |
 | Catalog lineage | `modules/catalog/lineage.py` | Statement lineage | Not moved |
 | Tasks | `modules/task_orchestration/ddl.py`, `lowering.py`, `stream_when.py` | Task DDL, lowering of a task's statement, stream conditions | Not moved |
 | Streams | `modules/streams/sql.py`, `streams/namespace.py` | Stream DDL and names, literal rewrites | Not moved |
@@ -299,3 +299,57 @@ the load held 1.7 MB. Free disk stayed at or above 14 GiB.
 ## Open decisions
 
 - The retention period in step 10, and the RPO/RTO in R13.
+
+### Dataviz dataset rebind review
+
+At R15, inventory every affected dataset revision and the charts and
+publications that pin it. Record their IDs and owners, the field mapping from
+the caller-bound target inspection, and the number still awaiting review.
+Use the R15 counts per owner and measured review times to set a review
+deadline and rollback time before the window. Notify each owner of the affected
+IDs, their review appointment, and the deadline before the window opens.
+
+During step 8, route to the final gateway read-only and keep the write freeze.
+Recompute the inventory against the frozen source and the final object IDs.
+Approvals write only audit receipts in control metadata. An unavailable
+inspection counts as unreviewed. At the deadline, if any entry remains pending
+or the inventory cannot be verified, refuse step 9 and route back to StarRocks
+with the freeze still in place. Record the pending IDs and owners before
+following the step 8 rollback procedure.
+
+An owner can approve exact field matches in bulk. A change of source name,
+type, nullability, or ordinal, an ambiguous match, an addition, or a removal
+requires individual review. Record the authenticated owner and revisions for
+each approval. A changed revision or inspection invalidates that approval.
+Existing publications retain their original pins until the owner explicitly
+publishes a reviewed revision.
+
+The gate follows every live draft and every publication of a live resource,
+including older publications and their transitive pinned dataset revisions.
+Report publications belonging only to deleted resources by ID and owner as
+archival. They cannot execute and do not block step 9. Restoring a document
+does not rebind its publications: the owner reviews the target source and
+explicitly publishes the rebound revision before it can run.
+
+The operator runs `python -m app.modules.viz.rebind_cutover open` with a new
+`--window` UUID, an offset-aware ISO timestamp for `--deadline`, and
+`--purpose rehearsal` at R15 or `--purpose cutover` during step 8. Save its
+JSON inventory and send each owner only their own rows and the window ID.
+Count pending dataset revisions with `report --window UUID`. The inventory
+identifies the chart or dashboard and each retained publication that pins a
+dataset. The separate archival list records deleted-resource publications.
+
+From the backend environment, each owner runs
+`python -m app.modules.viz.rebind_owner propose` with `--input` pointing to
+their inventory, `--app` set to the HTTPS application URL and `--owner` set to
+their username. Their application session token is read at a hidden prompt.
+Save the output and inspect the fields. Pass that file as the input to
+`approve-exact` to approve all exact matches, or `approve-field` with
+`--dataset`, `--revision` and `--field-index` for one individually reviewed
+change. Each action binds again as the owner and refuses a changed proposal.
+An unavailable dataset stays pending. Protect reports as workspace metadata.
+
+At the deadline, run `python -m app.modules.viz.rebind_cutover step9 --window UUID`
+on the final window. A nonzero exit refuses step 9. Follow step 8 rollback
+while writes are frozen. At R15 use `gate` for the rehearsal decision and
+retain its inventory and pending count with the timings.

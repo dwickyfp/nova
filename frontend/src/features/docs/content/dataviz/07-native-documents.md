@@ -283,3 +283,16 @@ undelete operation in this API.
   per page.
 - Role changes, expired sessions and revoked access can refuse a pending action.
   A document grant does not bypass these checks.
+
+## Reviewing a dataset after an engine migration
+
+During the read-only review window, dataset owners receive a list of the
+datasets, charts and publications affected by the migration. Inspect each
+dataset under the role that reads its source. Review the proposed field names,
+types and positions. You can approve the exact matches together. Review a
+moved, changed, added or removed field individually.
+
+Approval records your decision. Publishing a revised dataset or chart is a
+separate owner action. A publication pinned to a stale revision refuses to
+run until you explicitly rebind and publish. The same rule applies when a
+deleted document is restored.

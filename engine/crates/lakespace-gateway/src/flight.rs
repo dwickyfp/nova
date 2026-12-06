@@ -1241,6 +1241,41 @@ impl FlightSqlService for FlightSqlGateway {
                 })]));
             return Ok(Response::new(output));
         }
+        if request.get_ref().r#type == crate::dataset_query::ACTION {
+            let session = self.session(request.metadata())?;
+            let connection = crate::connection::Connection::from_request(&request);
+            let nova = session.sql_session(connection.as_ref(), "").await?;
+            if session
+                .asserted
+                .as_ref()
+                .and_then(|a| a.delegation.as_ref())
+                .is_some_and(|d| !d.work_ref.starts_with("task:"))
+            {
+                session_record(
+                    "prepare_dataset_query",
+                    "denied",
+                    &session,
+                    nova.role().unwrap_or(&session.principal.role),
+                )
+                .emit();
+                return Err(Status::permission_denied(
+                    "dataset query requires a user or scheduled task",
+                ));
+            }
+            let result = crate::dataset_query::prepare(&nova, &request.get_ref().body).await;
+            let role = nova.role().unwrap_or(&session.principal.role);
+            session_record(
+                "prepare_dataset_query",
+                if result.is_ok() { "ok" } else { "denied" },
+                &session,
+                role,
+            )
+            .emit();
+            let body = result?.to_string().into_bytes().into();
+            let output: <Self as FlightService>::DoActionStream =
+                Box::pin(stream::iter([Ok(arrow_flight::Result { body })]));
+            return Ok(Response::new(output));
+        }
         if request.get_ref().r#type == crate::analyze::ANALYZE_STATEMENTS {
             let session = self.session(request.metadata())?;
             let analysed = {
@@ -1340,6 +1375,10 @@ impl FlightSqlService for FlightSqlGateway {
                 description: "The gateway's Prometheus metrics, for accountadmin".into(),
             }),
             Ok(ActionType {
+                r#type: crate::dataset_query::ACTION.into(),
+                description: "Bind a dataset source with typed query parameters".into(),
+            }),
+            Ok(ActionType {
                 r#type: crate::analyze::ANALYZE_STATEMENTS.into(),
                 description: "Parses, validates and classifies a script without running it".into(),
             }),
@@ -1370,13 +1409,30 @@ fn ready(coordinator: &Coordinator, body: &[u8]) -> Result<Vec<u8>, Status> {
 }
 
 /// Only native catalog bindings can attest to an object's identity. Never trust
-/// these reserved metadata keys in a source file or return them for a view.
-fn listing_schema(provider: Option<&dyn TableProvider>, columns: &SchemaRef) -> SchemaRef {
+/// these reserved metadata keys in a source file. Recorded views use their catalog IDs.
+fn listing_schema(
+    provider: Option<&dyn TableProvider>,
+    view: Option<&lakespace_sql::plan::views::ViewDefinition>,
+    columns: &SchemaRef,
+) -> SchemaRef {
+    use sha2::{Digest, Sha256};
     const UUID: &str = "nova.table_uuid";
     const VERSION: &str = "nova.schema_id";
     let mut metadata = columns.metadata().clone();
     metadata.remove(UUID);
     metadata.remove(VERSION);
+    metadata.remove("lakespace.view_id");
+    metadata.remove("lakespace.view_revision");
+    if let Some(view) = view
+        && view.invalid_reason.is_none()
+        && !columns.fields().is_empty()
+    {
+        metadata.insert("lakespace.view_id".into(), view.id.clone());
+        metadata.insert(
+            "lakespace.view_revision".into(),
+            format!("{:x}", Sha256::digest(view.definition.as_bytes())),
+        );
+    }
     if let Some(table) =
         provider.and_then(|p| p.downcast_ref::<crate::iceberg_source::IcebergTable>())
     {

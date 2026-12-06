@@ -12,6 +12,7 @@ import pytest
 
 from app.core.metadata_db import MetadataIntegrityViolation, MetadataPermissionDenied
 from app.core.metadata_migrations import migrate, revert
+from app.core.metadata_schema import load_migrations
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_policy_roles import (  # noqa: F401
     ADMIN,
@@ -146,8 +147,9 @@ async def test_the_migration_reverts_and_reapplies(environment, store):  # noqa:
     await grant(store, "alice", "task_role")
     migrator = environment.role_config("nova_meta_migrator")
     await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
-    # Migrations revert newest first: 0071 (the transfer grant) comes off first.
-    await revert(migrator, version=MIGRATION + 1)
+    versions = [m.version for m in load_migrations() if m.version >= MIGRATION]
+    for version in reversed(versions[1:]):
+        await revert(migrator, version=version)
     result = await revert(migrator, version=MIGRATION)
     assert result.schema_version == MIGRATION - 1
     assert await store.inspect(
@@ -156,4 +158,4 @@ async def test_the_migration_reverts_and_reapplies(environment, store):  # noqa:
         " WHERE object_type='nova_impersonation') AS kept_audit"
     ) == [{"grants": None, "kept_audit": 1}]
     reapplied = await migrate(migrator, app_version="d" * 40)
-    assert reapplied.applied_versions == (MIGRATION, MIGRATION + 1)
+    assert reapplied.applied_versions == tuple(versions)
