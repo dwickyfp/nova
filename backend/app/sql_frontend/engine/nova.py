@@ -457,6 +457,10 @@ class NovaSession:
             execution = EXECUTION.get()
             if execution is not None:
                 execution.query_ids.append(answer.query_id)
+                # The gateway keeps every statement's measured record (never
+                # its text), so a sampled execution can be read back with
+                # DESCRIBE QUERY; nothing has to be switched on first.
+                execution.profile_enabled = execution.capture_profile
         if row_sink is not None:
             await row_sink.begin(result.columns, result.column_types)
         rows: list[list] = []

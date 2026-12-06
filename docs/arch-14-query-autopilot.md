@@ -90,7 +90,30 @@ the history period. Completed periodic housekeeping jobs expire separately.
 Selective profiles, ANALYZE PROFILE, EXPLAIN COSTS, statistics metadata,
 resource-group metrics, and query-correlated BE logs use the caller's governed
 SQL path. Evidence distinguishes unavailable, expired, unsupported, and
-unauthorized. Local log fixtures require an operator configuration keyed by the
+unauthorized.
+
+On the LakeSpace gateway (`gateway_evidence.py`) the plan is `EXPLAIN <sample>`
+(the `logical_plan` row, summarized as operators, depth and scanned tables),
+the profile is the statement's query-history record from
+`DESCRIBE QUERY '<engine query id>'` (rows scanned, bytes read, peak memory,
+CPU time; never the text), and table evidence is the enrolled table's row of
+`SHOW TABLE HEALTH IN SCHEMA d.s`. A gateway result carries its query ID, so
+every sampled execution can be read back. `ANALYZE PROFILE`, logs,
+resource-group metrics and statistics metadata have no gateway statement; they
+are recorded as unsupported without sending SQL. Enrichment runs in the
+Autopilot service session acting as the enrollment's owner
+(`autopilot:<job_id>`), or in the caller's session for a request.
+
+Gateway recommendations are LakeSpace statements the owner runs and Autopilot
+never applies (`RECOMMEND_ONLY`): `TABLE_OPTIMIZE` (`ALTER TABLE t OPTIMIZE`
+[`STRATEGY = SORT`]), proposed by the `table_compaction` detector when the
+table's health recommends compaction for a family with at least 20
+executions, and `SORT_KEY` (`ALTER TABLE t CLUSTER BY (...)`). A proposal
+queues a `recommend` job in which the gateway analyzes the statement in the
+owner-acting service session; a refusal blocks the candidate with its reason.
+A saved candidate is analyzed in the caller's session. StarRocks-only kinds
+(statistics, histograms, indexes, resource groups, plan baselines, plan
+advisor, materialized views) are refused before any SQL is written. Local log fixtures require an operator configuration keyed by the
 exact cohort; paths do not enter responses. Log diagnoses require an explicit
 engine error on a line naming the exact query UUID. Nearby timestamps alone do
 not prove a cause.

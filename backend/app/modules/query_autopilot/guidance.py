@@ -134,6 +134,14 @@ def next_steps(detectors: set[str]) -> list[str]:
             ),
         ),
         (
+            "table_compaction",
+            (
+                "The table's health recommends compacting its files. Review the "
+                "suggested ALTER TABLE ... OPTIMIZE and run it as the table's owner, "
+                "then compare the family's latency on new executions."
+            ),
+        ),
+        (
             "contention",
             (
                 "Inspect resource-group limits and simultaneous demand; do not "
