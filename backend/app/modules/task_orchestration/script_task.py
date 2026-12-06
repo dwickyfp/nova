@@ -2,7 +2,7 @@
 
 A script task (``CREATE TASK ... AS BEGIN stmt; stmt; END`` or ``AS $$ ... $$``)
 cannot be one native ``SUBMIT TASK``: the engine's task body is a single
-CTAS / INSERT / CACHE SELECT. Nova therefore runs the script itself, through
+CTAS / INSERT / CACHE SELECT. LakeSpace therefore runs the script itself, through
 ``QueryService`` on a connection that executes as the run's user under the
 task's owner role, which the executor verified. Every statement gets the same
 guard, Ranger policy, ``@stage`` and ``MERGE INTO`` support and audit as in a

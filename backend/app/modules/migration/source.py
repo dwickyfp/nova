@@ -1,7 +1,7 @@
 """Resolve a registered migration source into a real StarRocks connection.
 
 Finding 1 (High) from QA: a source was registerable but never consumed, so
-enumerate/dry-run silently read Nova's *local* engine. This module is the fix:
+enumerate/dry-run silently read LakeSpace's *local* engine. This module is the fix:
 a registered source carries its own cluster address (host, port, username) and a
 **secret reference** for its password, and ``open_source_connection`` opens a
 connection to that cluster.

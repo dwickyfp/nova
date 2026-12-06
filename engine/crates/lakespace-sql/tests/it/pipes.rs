@@ -57,6 +57,7 @@ impl PolicyProvider for Grants {
             }
             (Privilege::Ownership | Privilege::Operate, Securable::Pipe(_)) => role == "loader",
             (Privilege::Monitor, Securable::Pipe(_)) => role == "watcher",
+            (Privilege::Operate, Securable::Task(_)) => role == "operator",
             _ => false,
         })
     }
@@ -200,6 +201,7 @@ impl TableDdl for Store {
                     next_run_at: None,
                     last_run_state: None,
                     last_run_at: None,
+                    last_scheduled_at: None,
                 }
             })
             .collect())
@@ -212,7 +214,7 @@ impl TableDdl for Store {
             .filter(|(known, ..)| known == id)
             .ok_or_else(|| LakeSpaceError::new(ErrorCode::ObjectNotFound, "missing"))?;
         entry.2 = match change {
-            TaskChange::Resume => TaskState::Started,
+            TaskChange::Resume | TaskChange::ResumeAfter(_) => TaskState::Started,
             TaskChange::Suspend => TaskState::Suspended,
             TaskChange::Owner(role) => {
                 entry.1.run_role = role.clone();
@@ -242,7 +244,12 @@ impl TableDdl for Store {
         }
     }
 
-    async fn execute_task(&self, task: &TableReference, id: &str, actor: &str) -> Result<String> {
+    async fn execute_task(
+        &self,
+        task: &TableReference,
+        id: &str,
+        request: &lakespace_sql::plan::tasks::ManualRun,
+    ) -> Result<String> {
         if self
             .defined
             .lock()
@@ -252,10 +259,15 @@ impl TableDdl for Store {
         {
             return Err(LakeSpaceError::new(ErrorCode::ObjectNotFound, "missing"));
         }
-        self.calls
-            .lock()
-            .unwrap()
-            .push(format!("execute {task} by {actor}"));
+        self.calls.lock().unwrap().push(format!(
+            "execute {task} by {} as {}",
+            request.user,
+            if request.as_requester {
+                "requester"
+            } else {
+                "run-as user"
+            }
+        ));
         Ok("run-1".into())
     }
 }
@@ -377,7 +389,7 @@ async fn nsql_stg_007_create_pipe_records_its_load_for_the_owner() {
     assert_eq!(
         store.calls.lock().unwrap()[1..],
         [
-            "execute sales.public.p by alice".to_owned(),
+            "execute sales.public.p by alice as run-as user".to_owned(),
             "Suspend sales.public.p".to_owned()
         ]
     );
@@ -794,4 +806,111 @@ async fn changing_a_pipes_owner_or_run_as_user_needs_both_privileges() {
     .err()
     .unwrap();
     assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{e:?}");
+}
+
+/// W5 R7 (decided 2026-12-06): a migrated task's scheduled runs are pinned
+/// to an execution account with `ALTER TASK ... SET RUN_AS_USER`, under the
+/// same checks as a pipe's; `EXECUTE TASK` is the requester's run under the
+/// requester's active role, admitted on `OPERATE`; `RESUME AFTER` takes an
+/// RFC 3339 instant.
+#[tokio::test]
+async fn a_tasks_schedule_is_pinned_and_execute_task_is_the_requesters() {
+    let (store, policy) = (
+        Arc::new(Store::default()),
+        Arc::new(PolicyStoreLog::default()),
+    );
+    let k = "sales.public.k";
+    store.defined.lock().unwrap().insert(
+        k.to_owned(),
+        (
+            "id-k".to_owned(),
+            NewTask {
+                kind: TaskKind::Task,
+                owner_principal: "alice".into(),
+                service_purpose: None,
+                after: vec![],
+                finalizer_of: None,
+                run_role: "analyst".into(),
+                body: vec!["SELECT 1".into()],
+                bindings: BTreeMap::new(),
+                schedule: Some(Schedule::every(Duration::from_secs(3600)).unwrap()),
+                when_streams: vec![],
+                when_connectives: vec![],
+                overlap: Overlap::Skip,
+                retries: 0,
+                timeout: None,
+                comment: None,
+            },
+            TaskState::Suspended,
+        ),
+    );
+    for (sql, code) in [
+        // carol cannot activate analyst.
+        (
+            format!("alter task {k} set run_as_user = carol"),
+            ErrorCode::PermissionDenied,
+        ),
+        (
+            format!("alter task {k} set run_as_user = bob comment = 'x'"),
+            ErrorCode::InvalidProperty,
+        ),
+        (
+            format!("alter task {k} resume after 'yesterday'"),
+            ErrorCode::InvalidProperty,
+        ),
+        (
+            format!("alter task {k} resume after '2026-12-06 09:00:00'"),
+            ErrorCode::InvalidProperty,
+        ),
+    ] {
+        let e = governed("accountadmin", &store, &policy, &sql)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, code, "{sql}: {e:?}");
+    }
+    assert_eq!(store.pipe(k).1.owner_principal, "alice");
+    governed(
+        "accountadmin",
+        &store,
+        &policy,
+        &format!("alter task {k} set run_as_user = bob"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(store.pipe(k).1.owner_principal, "bob");
+
+    // Not the owner and no IMPERSONATE: refused.
+    let e = governed(
+        "watcher",
+        &store,
+        &policy,
+        &format!("alter task {k} set run_as_user = bob"),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
+
+    run("operator", &store, &format!("execute task {k}"))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.calls.lock().unwrap().last().unwrap(),
+        &format!("execute {k} by alice as requester")
+    );
+    let e = run("watcher", &store, &format!("execute task {k}"))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
+
+    run(
+        "operator",
+        &store,
+        &format!("alter task {k} resume after '2026-12-06T09:00:00+07:00'"),
+    )
+    .await
+    .unwrap();
+    let last = store.calls.lock().unwrap().last().unwrap().clone();
+    assert!(last.starts_with("ResumeAfter("), "{last}");
+    assert_eq!(store.pipe(k).2, TaskState::Started);
 }

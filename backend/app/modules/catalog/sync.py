@@ -80,7 +80,7 @@ SUPERSEDED = "A newer sync of this catalog superseded this one"
 def nova_now() -> datetime:
     """Now as the engine's ``NOW()`` writes it: naive, in the deployment timezone.
 
-    Every Nova engine session pins ``time_zone`` to the deployment zone, so
+    Every LakeSpace engine session pins ``time_zone`` to the deployment zone, so
     naive ``DATETIME`` values read from the engine share that clock.
     """
     return datetime.now(ZoneInfo(configured_timezone())).replace(tzinfo=None)
@@ -310,7 +310,7 @@ async def classify_from_source(
 ) -> None:
     """Give a foreign catalog's relations their kinds from the source itself.
 
-    Only a catalog built from a Nova connection is classified. When the source
+    Only a catalog built from a LakeSpace connection is classified. When the source
     cannot be read, relations keep the kinds the last sync stored, so a brief
     outage does not move views back under tables. The connection and its
     stored credential are read in a short read-only transaction; the source is
@@ -516,7 +516,7 @@ def _type_changed(stored: dict, engine_type: str) -> bool:
 
 
 def _connection_of(stored: dict) -> str | None:
-    """The Nova connection a foreign catalog was built from, if any."""
+    """The LakeSpace connection a foreign catalog was built from, if any."""
     from .connections import CONNECTION_PROPERTY
 
     return (stored.get("properties") or {}).get(CONNECTION_PROPERTY)
@@ -597,7 +597,7 @@ async def reconcile_catalogs(
                     )
                     await repo.write_securables(name, [root.as_row()], generation=generation)
         # Objects and securables of a catalog the engine no longer has,
-        # including one dropped through Nova before this pass, are retired with it.
+        # including one dropped through LakeSpace before this pass, are retired with it.
         live_securables = {
             name for name, row in registered.items() if row.get("dropped_at") is None
         }

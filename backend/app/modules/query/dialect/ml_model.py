@@ -1,4 +1,4 @@
-"""Parser for Nova CREATE ML_MODEL worksheet DDL."""
+"""Parser for LakeSpace CREATE ML_MODEL worksheet DDL."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ _CLAUSE_NAMES = frozenset(
     }
 )
 #: The model types the surface documents. `FORECAST` and `ANOMALY_DETECTION` are
-#: Nova adaptations recorded in `docs/19-machine-learning.md:184,322` and
+#: LakeSpace adaptations recorded in `docs/19-machine-learning.md:184,322` and
 #: `AGENTS.md:245`; the previous pattern accepted only the two supervised types,
 #: so a documented `TYPE = FORECAST` failed as a syntax error (NOVA-17 defect 7).
 #: Keeping the set here — rather than a permissive identifier capture — is what
@@ -90,7 +90,7 @@ class CreateMLModelStatement:
 
 
 def is_create_ml_model(sql: str) -> bool:
-    """Return True when SQL starts with Nova's CREATE ML_MODEL DDL."""
+    """Return True when SQL starts with LakeSpace's CREATE ML_MODEL DDL."""
     return bool(re.match(r"^\s*CREATE\s+ML_MODEL\b", sql, re.IGNORECASE))
 
 

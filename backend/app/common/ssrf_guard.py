@@ -1,9 +1,9 @@
 """SSRF guard for user-supplied outbound HTTP endpoints.
 
-Nova lets an authenticated user name an arbitrary ``endpoint`` for an AI
+LakeSpace lets an authenticated user name an arbitrary ``endpoint`` for an AI
 provider and then performs a server-side ``httpx`` GET to it
 (``ai_ml.service.test_connection``). Without a guard that is a textbook SSRF
-primitive: the user can point Nova at the loopback interface, at RFC1918
+primitive: the user can point LakeSpace at the loopback interface, at RFC1918
 addresses inside the deployment network, or at the cloud metadata service
 (``169.254.169.254``) and read the response back through the API.
 
@@ -29,7 +29,7 @@ private (RFC1918 / ``fc00::/7``) addresses. Link-local addresses, including the
 cloud metadata service, and multicast, reserved, unspecified and CGNAT ranges
 stay blocked in that mode.
 
-When Nova runs in a container, ``localhost`` names the container rather than
+When LakeSpace runs in a container, ``localhost`` names the container rather than
 the machine the administrator typed it on. Provider clients therefore pass
 ``loopback_host`` (``AI_PROVIDER_LOOPBACK_HOST``, e.g. ``host.docker.internal``)
 and the transport sends loopback requests to that host instead. The rewritten
@@ -52,7 +52,7 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-#: Schemes Nova is willing to call. Everything else (``file:``, ``gopher:``,
+#: Schemes LakeSpace is willing to call. Everything else (``file:``, ``gopher:``,
 #: ``ftp:`` …) is rejected before any network activity.
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 
@@ -148,7 +148,7 @@ def _is_private_network_address(address: IPAddress) -> bool:
 def _resolve_host(host: str, port: int) -> tuple[IPAddress, ...]:
     """Resolve ``host`` to every address the system resolver returns.
 
-    A DNS failure is a block, not an allow: Nova must never fall back to
+    A DNS failure is a block, not an allow: LakeSpace must never fall back to
     calling a hostname whose address it could not vet.
     """
     try:

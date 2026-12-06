@@ -1,4 +1,4 @@
-"""The MySQL proxy's sign-in on the Nova engine: TLS-only ``caching_sha2_password``.
+"""The MySQL proxy's sign-in on the LakeSpace engine: TLS-only ``caching_sha2_password``.
 
 The proxy listens on loopback with a certificate generated for the test. The
 user store and the gateway are replaced at their boundaries (``LakeSpaceSignIn``

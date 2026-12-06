@@ -82,6 +82,20 @@ pub struct GatewayConfig {
     /// spend. Without it, a call is an unknown function.
     #[serde(default)]
     pub ai_functions: Option<AiFunctionsConfig>,
+    #[serde(default)]
+    pub postgres_reader: Option<PostgresReaderConfig>,
+}
+
+/// Trust roots and the gateway signing identity for private credential vending.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PostgresReaderConfig {
+    pub broker_url: String,
+    pub broker_ca: PathBuf,
+    pub source_ca: PathBuf,
+    pub tenant: String,
+    pub signing_key_id: String,
+    pub signing_key: SecretSource,
 }
 
 /// Where the AI functions are answered, and the limits of one statement
@@ -382,14 +396,18 @@ impl<'de> Deserialize<'de> for SecretSource {
 impl SecretSource {
     /// Reads the secret. Errors name the variable or file, never a value.
     pub fn read(&self) -> Result<String, String> {
-        let value = match self {
+        let value = self.read_raw()?;
+        Ok(value.trim().to_owned())
+    }
+
+    pub(crate) fn read_raw(&self) -> Result<zeroize::Zeroizing<String>, String> {
+        let value = zeroize::Zeroizing::new(match self {
             SecretSource::Env(name) => std::env::var(name)
                 .map_err(|_| format!("environment variable {name} is not set"))?,
             SecretSource::File(path) => std::fs::read_to_string(path)
                 .map_err(|e| format!("{} cannot be read: {}", path.display(), e.kind()))?,
-        };
-        let value = value.trim().to_string();
-        if value.is_empty() {
+        });
+        if value.trim().is_empty() {
             return Err(match self {
                 SecretSource::Env(name) => format!("environment variable {name} is empty"),
                 SecretSource::File(path) => format!("{} is empty", path.display()),
@@ -756,7 +774,10 @@ impl GatewayConfig {
                 return Err(format!("role {:?} is empty or listed twice", r.name));
             }
             for g in &r.grants {
-                if !known_table(&g.table) {
+                let linked_grant = self.postgres_reader.is_some()
+                    && g.table.split('.').count() == 3
+                    && g.table.split('.').all(|part| !part.is_empty());
+                if !known_table(&g.table) && !linked_grant {
                     return Err(format!(
                         "role {} grants table {}, which is not configured",
                         r.name, g.table
@@ -802,7 +823,8 @@ impl GatewayConfig {
                                         t.rsplit_once('.').is_some_and(|(s, _)| s == p.on)
                                     }))
                         }
-                        "create connection" => p.on == "account",
+                        "create database" | "create connection" => p.on == "account",
+                        "usage" => self.postgres_reader.is_some() && parts == 1,
                         "create" => (parts == 1 || parts == 2) && in_database,
                         "drop" | "ownership" => {
                             (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))

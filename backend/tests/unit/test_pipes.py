@@ -141,7 +141,7 @@ async def test_poll_interval_above_engine_limit_rejected_before_execution(calls)
     ],
 )
 async def test_pipe_statements_run_as_nova_pipes_never_as_engine_sql(sql):
-    """Pipes run as their owner role in Nova; the engine never stores or runs one."""
+    """Pipes run as their owner role in LakeSpace; the engine never stores or runs one."""
     plan = await SQLPlanner().plan(ast_builders.build(parse_statement(sql)), PlanningContext())
     assert plan.action == "pipe" and not hasattr(plan, "engine_sql")
 

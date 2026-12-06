@@ -58,7 +58,7 @@ def _plan(plan: Any):
 
 
 async def _rows_query(adapters: Any, plan: Any, context: Any, sql: str) -> QueryResult:
-    """Run Nova-rendered rows on the engine as the caller; the audit names the statement."""
+    """Run LakeSpace-rendered rows on the engine as the caller; the audit names the statement."""
     from app.sql_frontend.planning.execution import EngineSqlPlan
 
     parsed = context.statements[plan.payload.source_key].parsed
@@ -145,7 +145,7 @@ async def handle(adapters: Any, plan: Any, context: Any) -> QueryResult:
 
 
 async def intercept(adapters: Any, plan: Any, context: Any) -> QueryResult | None:
-    """A query over ``information_schema.pipes`` or ``pipe_files`` reads Nova's pipes."""
+    """A query over ``information_schema.pipes`` or ``pipe_files`` reads LakeSpace's pipes."""
     from app.modules.pipes import views
     from app.modules.pipes.control import PipeError, pipe_control
 

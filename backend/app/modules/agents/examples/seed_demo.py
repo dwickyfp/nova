@@ -1,4 +1,4 @@
-"""Seed a Nova sales agent bound to an existing published Semantic View.
+"""Seed a LakeSpace sales agent bound to an existing published Semantic View.
 
 Create and publish a View from ``nova_sales.ossie.yaml`` first, then run:
 
@@ -17,7 +17,7 @@ from app.modules.agents.repository import agent_repository
 from app.modules.intelligence.semantic_views import semantic_view_service
 
 
-#: Owner is a Nova/StarRocks user name. Root is the local default; pass another
+#: Owner is a LakeSpace/StarRocks user name. Root is the local default; pass another
 #: as the first argument to seed under a different account.
 def _engine_lifecycle():
     """The engine's administrative pool, opened and closed through the Engine Port."""
@@ -47,7 +47,7 @@ async def seed(owner: str, view_id: str) -> tuple[str, str]:
             "name": "Revenue Analyst",
             "description": (
                 "Answers sales, order, customer, and product questions from the "
-                "Nova e-commerce sample data."
+                "LakeSpace e-commerce sample data."
             ),
             "database_name": "NOVA_DEMO",
             "schema_name": None,
@@ -88,7 +88,7 @@ def main() -> None:
     view_id, agent_id = asyncio.run(seed(owner, sys.argv[2]))
     print(f"semantic_view_id: {view_id}")
     print(f"agent_id:          {agent_id}")
-    print("Open Nova Studio and pick 'Revenue Analyst'.")
+    print("Open LakeStudio and pick 'Revenue Analyst'.")
 
 
 if __name__ == "__main__":

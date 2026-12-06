@@ -43,6 +43,7 @@ from .metadata_repository import (
     CatalogMetadataRepository,
     catalog_transaction,
 )
+from .postgres_binding import PostgresBinding, gateway_binding
 from .repository import CatalogRepository, catalog_repo
 from .schemas import ConnectionSummary, SyncRun
 from .service import CatalogAccessDenied
@@ -172,12 +173,13 @@ class ConnectionRepository:
             return await repo.has_credentials(name, write=write)
 
     async def put_credentials(
-        self, name: str, username: str, password: str, by: str, *, write: bool = False
+        self, name: str, username: str, password: str, by: str, *, write: bool = False,
+        binding: PostgresBinding | None = None,
     ) -> None:
         async with catalog_transaction() as repo:
             if repo.actor.principal != by:
                 raise MetadataPermissionDenied()
-            await repo.put_credentials(name, username, password, write=write)
+            await repo.put_credentials(name, username, password, write=write, binding=binding)
 
     async def roles(self, name: str) -> builtins.list[str]:
         from app.modules.routine_load.repository import RoutineLoadRepository
@@ -370,9 +372,18 @@ class ConnectionService:
                 }
             )
             if entered:
-                await self.repo.put_credentials(
-                    name, str(username), str(password), security.principal
+                binding = (
+                    await gateway_binding(name, security, parsed)
+                    if connector_type == "postgres" else None
                 )
+                if binding:
+                    await self.repo.put_credentials(
+                        name, str(username), str(password), security.principal, binding=binding,
+                    )
+                else:
+                    await self.repo.put_credentials(
+                        name, str(username), str(password), security.principal,
+                    )
         except Exception as exc:
             await _audit(user, "CREATE_CONNECTION", name, "ERROR", str(exc))
             raise
@@ -391,7 +402,16 @@ class ConnectionService:
                 raise CatalogConnectionError(f"Connection '{name}' does not exist")
             if not username or not password:
                 raise CatalogConnectionError("Enter both a username and a password")
-            await self.repo.put_credentials(name, username, password, security.principal)
+            binding = (
+                await gateway_binding(name, security, endpoint_of(row))
+                if row["connector_type"] == "postgres" else None
+            )
+            if binding:
+                await self.repo.put_credentials(
+                    name, username, password, security.principal, binding=binding,
+                )
+            else:
+                await self.repo.put_credentials(name, username, password, security.principal)
             if row["secret_ref"] != _managed_ref(name):
                 await self.repo.upsert(
                     {**row, "secret_ref": _managed_ref(name), "updated_at": nova_now()}

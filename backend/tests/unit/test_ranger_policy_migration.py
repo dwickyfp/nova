@@ -1,4 +1,4 @@
-"""Ranger → Nova policy migration (ADR-003 D1.6): translate exactly or report."""
+"""Ranger → LakeSpace policy migration (ADR-003 D1.6): translate exactly or report."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ def test_roles_become_nova_roles_and_memberships():
 
 def test_a_member_role_is_reported_never_granted():
     # Ranger in active_role mode gives SENIOR none of ANALYST's policies; a
-    # Nova role grant would let it inherit them, which widens its access.
+    # LakeSpace role grant would let it inherit them, which widens its access.
     plan = translate(
         [{"name": "ANALYST", "users": [{"name": "alice"}],
           "roles": [{"name": "SENIOR"}, {"name": "INTERN"}]}],
@@ -337,7 +337,7 @@ def test_every_exact_mask_type_and_custom_expressions():
 ])
 def test_mask_hash_on_a_column_that_is_not_text_is_null(column, nova_type, hashed):
     # StarRocks casts the 128-digit hash back to the column type: a number or
-    # a date overflows to NULL. NULL keeps the type; Nova's hash is text.
+    # a date overflows to NULL. NULL keeps the type; LakeSpace's hash is text.
     plan = translate(
         [], [mask(7, [(["AUDIT"], "MASK_HASH", None), (["OPS"], "MASK_NULL", None)],
                   column=column)],
@@ -606,7 +606,7 @@ def test_object_names_that_fold_to_one_name_are_refused(policies, collisions):
 
 
 def test_information_schema_grants_are_noted_not_migrated():
-    # Nova shows information_schema by its own rules; a Ranger grant on it
+    # LakeSpace shows information_schema by its own rules; a Ranger grant on it
     # has no target, and is not a gap to decide either.
     plan = translate(
         [{"name": "ANALYST"}],
@@ -623,9 +623,9 @@ def test_information_schema_grants_are_noted_not_migrated():
     ]
     assert not any("information_schema" in s.lower() for s in plan.statements)
     assert [n for n in plan.notes if "information_schema" in n] == [
-        "p1: grants on information_schema are not migrated; Nova serves information_schema "
+        "p1: grants on information_schema are not migrated; LakeSpace serves information_schema "
         "by its own rules",
-        "p2: grants on INFORMATION_SCHEMA are not migrated; Nova serves information_schema "
+        "p2: grants on INFORMATION_SCHEMA are not migrated; LakeSpace serves information_schema "
         "by its own rules",
     ]
 

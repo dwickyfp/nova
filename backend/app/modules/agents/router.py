@@ -1,4 +1,4 @@
-"""Agent Studio API router — agent CRUD, skills, and Nova Studio runs.
+"""Agent Studio API router — agent CRUD, skills, and LakeStudio runs.
 
 Endpoints under ``/api/v1/agents``:
   GET    /agents                                  → list the caller's agents
@@ -270,7 +270,7 @@ def _skill_view(row: dict) -> SkillView:
 async def _require_agent(agent_id: str, user: dict | str, *, platform: bool = False) -> dict:
     """The agent the caller may use, or 404.
 
-    ``platform`` admits Nova's Dataviz assistant on conversation routes only:
+    ``platform`` admits LakeSpace's Dataviz assistant on conversation routes only:
     it is not a user agent, so it has no versions, memory, access grants or
     settings to manage (docs/arch-19-studio-dataviz.md, D6).
     """
@@ -1378,7 +1378,7 @@ async def delete_agent(agent_id: str, user: dict = Depends(get_current_user)):
     return None
 
 
-# ── Nova Studio runs (agent-scoped threads + the SSE turn) ─────
+# ── LakeStudio runs (agent-scoped threads + the SSE turn) ─────
 
 
 @router.get("/{agent_id}/memories")
@@ -2143,7 +2143,7 @@ async def send_agent_message(
         from app.modules.agents.prompt import build_system_prompt
 
         registry = ToolRegistry()
-        system_prompt = build_system_prompt({"name": "Nova Studio"}, actual_tools=[])
+        system_prompt = build_system_prompt({"name": "LakeStudio"}, actual_tools=[])
         system_prompt += "\n\n" + SKILL_AUTHORING_PROMPT
     elif agent_id != SKILL_AUTHOR_ID:
         native = body.dataviz.native_dashboard if body.dataviz is not None else None

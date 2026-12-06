@@ -21,7 +21,10 @@
 //!
 //! Never in a record: a password, a token, an assertion, a statement's text
 //! or a value it reads. Events: `sign_in`, `statement`, `session_closed`,
-//! `authorize_create_model`, `analyze_statements`.
+//! `authorize_create_model`, `analyze_statements`, `execute_task` (a manual
+//! task run queued: `principal` and `role` are the requester and its active
+//! role, `owner` the task's owner role, `object` the task and `task` the
+//! run ID).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

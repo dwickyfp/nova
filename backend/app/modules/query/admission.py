@@ -1,4 +1,4 @@
-"""Per-process cap on statements Nova runs at once."""
+"""Per-process cap on statements LakeSpace runs at once."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from app.core.config import settings
 from app.core.deps import get_current_user
 from app.observability.metrics import QUERY_ADMISSION_ACTIVE, QUERY_ADMISSION_REFUSED
 
-REFUSAL = "Nova is running its maximum number of queries. Retry shortly."
+REFUSAL = "LakeSpace is running its maximum number of queries. Retry shortly."
 
 
 class QueryCapacityError(Exception):

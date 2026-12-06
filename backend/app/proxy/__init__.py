@@ -1,6 +1,6 @@
-"""Nova MySQL protocol proxy.
+"""LakeSpace MySQL protocol proxy.
 
-Any MySQL client — CLI, JDBC, Python driver, dbt — can connect to Nova on
+Any MySQL client — CLI, JDBC, Python driver, dbt — can connect to LakeSpace on
 ``PROXY_PORT`` (default 4406). The proxy:
 
 * authenticates against StarRocks (no second credential store),

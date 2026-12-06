@@ -114,13 +114,19 @@ class EngineNativeObserver:
 
 #: Written on a node when its worker's heartbeat lapses, before the outcome is known.
 STOPPED_REPORTING_MESSAGE = (
-    "This step stopped reporting progress; Nova is confirming its outcome and will not repeat it"
+    "This step stopped reporting progress; LakeSpace is confirming its outcome "
+    "and will not repeat it"
+)
+#: The same message as written before the rename; stored runs may still carry it.
+_LEGACY_STOPPED_REPORTING_MESSAGE = (
+    "This step stopped reporting progress; Nova is confirming its outcome "  # rebrand-r3f: keep
+    "and will not repeat it"
 )
 
 #: Written on a node when its run is ended without a confirmed outcome.
 UNKNOWN_OUTCOME_MESSAGE = (
     "This step stopped reporting progress (its worker or the metadata database was "
-    "interrupted), so its outcome is unknown. Nova ended the run without repeating the "
+    "interrupted), so its outcome is unknown. LakeSpace ended the run without repeating the "
     "step. Check whether its changes were applied before running the task again."
 )
 
@@ -145,7 +151,7 @@ def effect_deadline(row: dict[str, Any], task: dict[str, Any] | None) -> datetim
     * ``python`` — the sandbox lifetime and data-token TTL, the run timeout plus
       a margin; the sandbox is removed and its token stops working by then;
     * every other handler — the worker's native/statement poll window, which
-      bounds how long Nova ever waits on the engine for one node.
+      bounds how long LakeSpace ever waits on the engine for one node.
 
     A node whose task is gone (``DROP TASK`` refuses while a step could still be
     in flight) needs only the heartbeat window. ``None`` when the row carries no
@@ -505,7 +511,10 @@ class Reconciler:
             return False
         for row, _task in nodes:
             existing = row.get("error_message")
-            if not existing or existing == STOPPED_REPORTING_MESSAGE:
+            if not existing or existing in (
+                STOPPED_REPORTING_MESSAGE,
+                _LEGACY_STOPPED_REPORTING_MESSAGE,
+            ):
                 await self._repository.settle_abandoned_task_run(
                     str(row["id"]),
                     NodeState.ABANDONED.value,
@@ -645,7 +654,7 @@ class Reconciler:
 
         if node_state is NodeState.SUCCESS:
             # A success breaks the run: the engine's consecutive-failure
-            # counter resets, and so does Nova's (NOVA-37 AC #3).
+            # counter resets, and so does LakeSpace's (NOVA-37 AC #3).
             await self._repository.reset_consecutive_failures(str(task["id"]))
             return
         if node_state is NodeState.FAILED:
@@ -661,7 +670,7 @@ class Reconciler:
         """Surface an auto-paused task, but only at the real threshold.
 
         The engine pauses a task after ``max_task_consecutive_fail_count``
-        consecutive failures and exposes neither a count nor a pause flag. Nova
+        consecutive failures and exposes neither a count nor a pause flag. LakeSpace
         therefore keeps its own counter (`CONFIG_TASKS.consecutive_fail_count`,
         incremented here, reset on success) and compares it against the ceiling
         read live from the engine. A single failure is just a failure — only
@@ -675,7 +684,7 @@ class Reconciler:
             return
 
         # The engine may embed the count in the error text; prefer that when
-        # present, else use Nova's own persistent counter.
+        # present, else use LakeSpace's own persistent counter.
         engine_count = parse_consecutive_failures(observed.error_message)
         count = engine_count
         if count is None:

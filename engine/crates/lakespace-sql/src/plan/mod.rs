@@ -33,6 +33,7 @@ pub mod function_calls;
 mod functions;
 mod joined_change;
 mod keyed_rows;
+pub mod linked;
 mod listing;
 mod lower;
 pub mod maintenance;
@@ -162,6 +163,8 @@ pub struct LakeSpaceSession {
     table_maintenance: Option<Arc<dyn maintenance::TableMaintenance>>,
     /// Keeps the account's connections.
     connections: Option<Arc<dyn connections::ConnectionCatalog>>,
+    linked_catalog: Option<Arc<dyn linked::LinkedCatalog>>,
+    reader_session: Option<(String, u64)>,
     /// Keeps the databases' stages, and reads their files.
     stages: Option<Arc<dyn stages::StageCatalog>>,
     stage_storage: Option<Arc<dyn stages::StageStorage>>,
@@ -259,6 +262,8 @@ impl LakeSpaceSession {
             table_write: None,
             table_maintenance: None,
             connections: None,
+            linked_catalog: None,
+            reader_session: None,
             stages: None,
             stage_storage: None,
             functions: None,
@@ -1111,9 +1116,23 @@ impl LakeSpaceSession {
     }
 
     async fn plan_query(&self, query: Query) -> Result<LogicalPlan> {
+        let foreign = self.linked_providers(&query).await?;
         let statement =
             DfStatement::Statement(Box::new(sqlparser::ast::Statement::Query(Box::new(query))));
-        let state = self.ctx.state();
+        let mut state = self.ctx.state();
+        if !foreign.is_empty() {
+            use datafusion::catalog::{CatalogProviderList, MemoryCatalogProviderList};
+            let catalogs = MemoryCatalogProviderList::new();
+            for name in state.catalog_list().catalog_names() {
+                if let Some(provider) = state.catalog_list().catalog(&name) {
+                    catalogs.register_catalog(name, provider);
+                }
+            }
+            for (name, provider) in foreign {
+                catalogs.register_catalog(name, provider);
+            }
+            state.register_catalog_list(Arc::new(catalogs));
+        }
         let plan = state
             .statement_to_plan(statement)
             .await
@@ -1328,6 +1347,7 @@ impl LakeSpaceSession {
                 in_transaction: self.transaction.is_some(),
             },
         )?;
+        self.check_linked_target(&stmt).await?;
         let position = stmt.position;
         // The statement dispatch is one large state machine: keep it on the
         // heap, so a caller's stack does not grow with each statement kind.
@@ -1955,6 +1975,7 @@ impl LakeSpaceSession {
                 | policy::Privilege::CreateTask
                 | policy::Privilege::CreateDynamicTable
                 | policy::Privilege::CreateModel
+                | policy::Privilege::CreateDatabase
                 | policy::Privilege::CreateConnection
                 | policy::Privilege::CreateStage
                 | policy::Privilege::CreateFunction

@@ -5,10 +5,10 @@ Two kinds of custom tool, one runtime:
 * **function** — a StarRocks FUNCTION/UDF. The call is ``SELECT fn(arg, ...)``,
   where the arguments come from the model's call. The function name is validated
   as an identifier, so a function can be stored and called without injection.
-* **procedure** — a Nova-side SQL procedure: an ordered list of statements with
+* **procedure** — a LakeSpace-side SQL procedure: an ordered list of statements with
   named ``{{param}}`` placeholders. Parameters are substituted from the model's
   arguments, then the statements run in order as the caller. This is
-  Nova's procedure layer, because StarRocks has no callable stored procedure.
+  LakeSpace's procedure layer, because StarRocks has no callable stored procedure.
 
 Both paths go through ``QueryService`` on the requesting user's connection, so
 the SQL guard, ``@stage`` handling, credential redaction, and audit all apply
@@ -150,7 +150,7 @@ def _neutral_placeholders(statement: str, definition: dict[str, Any]) -> str:
     for match in _code_placeholders(statement):
         parts.append(statement[cursor : match.start()])
         kind = _parameter_type(definition, match.group(1))
-        parts.append("nova_parameter" if kind == "identifier" else "NULL")
+        parts.append("lakespace_parameter" if kind == "identifier" else "NULL")
         cursor = match.end()
     parts.append(statement[cursor:])
     return "".join(parts)
@@ -203,7 +203,7 @@ class CustomToolRunner:
 
     name = "custom_tool"
     description = (
-        "Run one of the user's custom tools: a StarRocks function, or a Nova SQL "
+        "Run one of the user's custom tools: a StarRocks function, or a LakeSpace SQL "
         "procedure with parameters."
     )
     #: Dynamic per tool kind; the registry reads ``classification`` per call, so
@@ -402,7 +402,7 @@ class CustomToolRunner:
             f" Use this only for the configured {kind}; it returns {returns}. "
             "Do not invent parameters outside its schema."
         )
-        return (description or f"Run the configured Nova custom {kind} tool.") + suffix
+        return (description or f"Run the configured LakeSpace custom {kind} tool.") + suffix
 
     def _parameters(self) -> dict[str, Any]:
         definition = self.tool.get("definition") or {}

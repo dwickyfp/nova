@@ -1,7 +1,7 @@
 """Index metadata reads on the caller's StarRocks connection.
 
 ``SHOW INDEX FROM`` is the documented way to list a table's indexes (StarRocks
-has no ``information_schema.statistics`` equivalent Nova can rely on across
+has no ``information_schema.statistics`` equivalent LakeSpace can rely on across
 versions). Like every other metadata read in the tree, it runs on the caller's
 connection so StarRocks RBAC decides visibility — never the root pool.
 """

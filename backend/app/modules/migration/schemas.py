@@ -382,7 +382,7 @@ class PreflightResponse(BaseModel):
 class EngineStatusResponse(BaseModel):
     """Whether the optional ``starrocks-cluster-sync`` binary is usable.
 
-    Nova never bundles or redistributes the binary (its license is undeclared);
+    LakeSpace never bundles or redistributes the binary (its license is undeclared);
     the operator provides it at a configured path. ``available`` is False and
     ``reason`` explains the typed error when it is missing.
     """

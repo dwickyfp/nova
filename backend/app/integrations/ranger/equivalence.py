@@ -1,4 +1,4 @@
-"""Compare Ranger's and the Nova policy engine's decisions (ADR-003 D1.7).
+"""Compare Ranger's and the LakeSpace policy engine's decisions (ADR-003 D1.7).
 
 Per case (user, role, table) both engines answer:
 
@@ -6,14 +6,14 @@ Per case (user, role, table) both engines answer:
   Ranger: a role granted to the user directly (`SET ROLE`). The expected
   answer comes from the snapshot's role membership.
 * table and column access: SELECT on the table, and on each column.
-* the row filter: Ranger's filter text, Nova's compiled filter as SQL.
+* the row filter: Ranger's filter text, LakeSpace's compiled filter as SQL.
 * each column's mask: its type and its value expression.
 
 Expressions are compared after normalization: case outside string
 literals, quoting, table qualifiers, casts of literals, redundant
 parentheses and the spelling of decimal numbers do not count.
 
-Mask outputs are not compared here; the Nova mask functions' unit tests
+Mask outputs are not compared here; the LakeSpace mask functions' unit tests
 check them against the transforms of the pinned StarRocks service
 definition. The one intended difference in output is listed in
 INTENDED with its reason.
@@ -29,7 +29,7 @@ from typing import Any
 #: the values the mask produces differ.
 INTENDED = {
     "MASK_HASH": (
-        "On a text column, Nova's MASK_HASH is the canonical lower-case hex SHA-256 of the "
+        "On a text column, LakeSpace's MASK_HASH is the canonical lower-case hex SHA-256 of the "
         "value "
         "(64 characters). StarRocks' Ranger MASK_HASH is the upper-case hex of that hex "
         "text (128 characters). Both hide the value and keep equal values equal."
@@ -116,7 +116,7 @@ def ranger_mask(mask: dict[str, Any] | None, column: str, text: bool = True) -> 
 
 
 def nova_mask(sql: str | None) -> str | None:
-    """Nova's compiled mask as a descriptor; None for the value itself."""
+    """LakeSpace's compiled mask as a descriptor; None for the value itself."""
     if sql is None:
         return None
     text = normalize(sql)

@@ -1,6 +1,6 @@
 """Authentication for the MySQL proxy.
 
-Nova has exactly one source of truth for credentials — StarRocks, reached
+LakeSpace has exactly one source of truth for credentials — StarRocks, reached
 through ``AuthService.verify_credentials``. This module does not add a second,
 and it never learns a password either.
 
@@ -9,7 +9,7 @@ a hand-written handshake with a hardcoded byte layout and no real verification.
 The delegation note proposed two alternatives. The one used here is the second
 half of its first option, and the reason is that no other option is sound:
 
-* *Send Nova's own ``mysql_native_password`` handshake, with the password sent
+* *Send LakeSpace's own ``mysql_native_password`` handshake, with the password sent
   cleartext alongside it.* Rejected: MySQL clients do **not** send a cleartext
   password. Measured against the real ``mysql`` 8.0.46 client, the handshake
   response carries a 20-byte scramble hash in every capability combination —
@@ -68,7 +68,7 @@ NATIVE_PLUGIN_NAME = b"mysql_native_password"
 #: StarRocks' own ER_ACCESS_DENIED_ERROR.
 ER_ACCESS_DENIED_ERROR = 1045
 
-# StarRocks keeps ``root`` for internal engine administration. Nova must never
+# StarRocks keeps ``root`` for internal engine administration. LakeSpace must never
 # publish that identity through its client-facing MySQL endpoint, even when the
 # credentials would otherwise be accepted by StarRocks.
 _INTERNAL_ONLY_USERS = frozenset({"root"})
@@ -133,7 +133,7 @@ class StarRocksLogin:
         uses.
 
         Raises:
-            AuthenticationError: Nova blocks the user or StarRocks refuses the
+            AuthenticationError: LakeSpace blocks the user or StarRocks refuses the
                 login.
         """
         del database
@@ -375,7 +375,7 @@ def _build_handshake_response(
 ) -> bytes:
     """Build the ``HandshakeResponse41`` the proxy sends upstream.
 
-    Nova always omits the database: StarRocks refuses ``CLIENT_CONNECT_WITH_DB``
+    LakeSpace always omits the database: StarRocks refuses ``CLIENT_CONNECT_WITH_DB``
     in the handshake with error 5501 (measured against 4.1.1), so neither the
     flag nor the field is sent and the database context is carried by the
     proxy's session instead. The parameter is kept because the field layout is

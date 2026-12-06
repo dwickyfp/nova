@@ -58,7 +58,7 @@ class MLForecastCall:
 
 
 def detect_ml_forecast(sql: str, *, parsed=None) -> MLForecastCall | None:
-    """Parse Nova's table-oriented persisted forecast statement.
+    """Parse LakeSpace's table-oriented persisted forecast statement.
 
     Supported forms are::
 

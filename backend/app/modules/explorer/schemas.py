@@ -18,14 +18,14 @@ class CatalogInfo(BaseModel):
     type: str = Field(default="Internal")
     comment: str | None = None
     databases: list[str] = Field(default_factory=list)
-    # From the Nova Catalog store: who recorded it and its last metadata sync.
+    # From the LakeSpace Catalog store: who recorded it and its last metadata sync.
     managed: bool = False
     source: str | None = None
     sync_status: str | None = None
     last_sync_at: datetime | None = None
     # What system the catalog reads and which explorer groups it shows.
     source_type: str = "internal"
-    source_label: str = "Nova"
+    source_label: str = "LakeSpace"
     object_groups: list[str] = Field(default_factory=list)
 
 
@@ -102,7 +102,7 @@ class StageSummary(BaseModel):
 
 
 class TaskSummary(BaseModel):
-    """A Nova ``CREATE TASK`` definition, credential-invisible (no body)."""
+    """A LakeSpace ``CREATE TASK`` definition, credential-invisible (no body)."""
 
     id: str | None = None
     name: str

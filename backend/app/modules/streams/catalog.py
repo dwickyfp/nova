@@ -58,7 +58,7 @@ class StreamCatalog:
             source, head.source_id, owner_role, head.cursor,
         )
         result = await self.repository.publish(record)
-        # Engine DDL does not participate in Nova's namespace claim.
+        # Engine DDL does not participate in LakeSpace's namespace claim.
         await self._namespace(name)
         return result
 

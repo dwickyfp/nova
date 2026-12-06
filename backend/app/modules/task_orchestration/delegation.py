@@ -6,7 +6,7 @@ no password. The proxy opens that session here: the dedicated worker account
 (``WORKER_IMPERSONATION_*``) impersonates the owner, which Ranger allows only
 for owners it was granted per owner (``scripts/provision_task_worker_access.py``).
 Delegation is authorized by actually impersonating the owner and activating
-the run's role in that session, so the engine, not a Nova lookup, decides.
+the run's role in that session, so the engine, not a LakeSpace lookup, decides.
 Nothing falls back to a service identity.
 """
 

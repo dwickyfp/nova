@@ -127,7 +127,7 @@ class NotebookRuntimeService:
         ch = state.channel(notebook_id, user["username"])
         if not settings.OPENSANDBOX_API_KEY:
             raise NotebookRuntimeError(
-                "Notebook runtimes are not set up on this Nova deployment",
+                "Notebook runtimes are not set up on this LakeSpace deployment",
                 status_code=503,
                 code="RUNTIME_UNAVAILABLE",
             )

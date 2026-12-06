@@ -288,7 +288,7 @@ def finalizers_ready(
     The alternative reading — "run once the specific finalized target's
     ancestors are done" — would let a finalizer run while a *downstream* node
     that does not feed it is still running. That is defensible in Snowflake's
-    model but it is not obviously what a reader of the Nova surface expects, and
+    model but it is not obviously what a reader of the LakeSpace surface expects, and
     it reintroduces a concurrency window. Finishing the whole dependency graph
     first is the safer contract, so it is the one implemented.
 

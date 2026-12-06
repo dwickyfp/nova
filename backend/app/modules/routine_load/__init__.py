@@ -1,1 +1,1 @@
-"""Routine Load from Kafka through Nova connections (see :mod:`.service`)."""
+"""Routine Load from Kafka through LakeSpace connections (see :mod:`.service`)."""

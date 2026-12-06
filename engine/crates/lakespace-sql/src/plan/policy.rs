@@ -223,6 +223,7 @@ pub enum Privilege {
     Delete,
     /// Create a connection, on the account (grammar/governance.md §2).
     CreateConnection,
+    CreateDatabase,
     /// Use a connection, or see a stage (grammar/governance.md §2).
     Usage,
     /// Read a stage's files (grammar/pipelines.md §1).
@@ -253,6 +254,7 @@ impl Privilege {
             Privilege::Insert => "INSERT",
             Privilege::Delete => "DELETE",
             Privilege::Update => "UPDATE",
+            Privilege::CreateDatabase => "CREATE DATABASE",
             Privilege::CreateConnection => "CREATE CONNECTION",
             Privilege::Usage => "USAGE",
             Privilege::Read => "READ",

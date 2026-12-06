@@ -28,6 +28,7 @@ import psycopg
 from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
 
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.access_control.security_context import SecurityContext
 
@@ -54,6 +55,17 @@ def _generation(value: int) -> int:
     if type(value) is not int or value < 1:
         raise ValueError("A positive lease generation is required")
     return value
+
+
+class TaskOwnedByGateway(LakeSpaceException):
+    """The task graph moved to the LakeSpace engine's scheduler at W5 (R7):
+    this scheduler neither plans it nor starts a manual run of it."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This task now runs on the LakeSpace engine's scheduler; run it there",
+            status_code=409,
+        )
 
 
 class TaskMetadataRepository:
@@ -204,8 +216,14 @@ class TaskMetadataRepository:
     # ── Graph runs ────────────────────────────────────────────────────────
 
     async def create_graph_run_once(self, data: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-        """Create a pending run by id, or return the existing one untouched."""
+        """Create a pending run by id, or return the existing one untouched.
+
+        Every run of this scheduler is created here, so the W5 fence is
+        checked here: a graph the gateway owns gets no run of any trigger.
+        """
         await self._bound()
+        if await self.gateway_owns_graph(str(data["graph_id"])):
+            raise TaskOwnedByGateway()
         run_id = data.get("id") or str(uuid4())
         wal = data.get("wal_marks")
         row = await self._one(
@@ -459,6 +477,21 @@ class TaskMetadataRepository:
             f"AND database_name IS NULL AND schema_name IS NULL) OR ({members}) ORDER BY name,id",
             (graph_id, graph_id, graph_id, graph_id),
         )
+
+    async def gateway_owns_graph(self, graph_id: str) -> bool:
+        """Whether a W5 transfer gave the graph to the gateway (R7)."""
+        await self._bound()
+        row = await self._one(
+            "SELECT 1 AS owned FROM nova_meta.config_task_transfers "
+            "WHERE graph_id=%s AND owner_scheduler='gateway' LIMIT 1",
+            (graph_id,),
+        )
+        return row is not None
+
+    async def list_task_transfers(self) -> list[dict[str, Any]]:
+        """Every W5 task transfer (R7), by task."""
+        await self._bound()
+        return await self._all("SELECT * FROM nova_meta.config_task_transfers ORDER BY task_id")
 
     async def list_all_edges(self) -> list[dict[str, Any]]:
         await self._bound()

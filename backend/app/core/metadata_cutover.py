@@ -1,4 +1,4 @@
-"""One-shot operator commands that freeze, publish and reopen Nova control metadata.
+"""One-shot operator commands that freeze, publish and reopen LakeSpace control metadata.
 
 Run outside application processes with the migrator login
 (`LAKESPACE_METADATA_MIGRATOR_DSN`), never from startup:

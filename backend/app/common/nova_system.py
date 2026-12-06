@@ -248,9 +248,9 @@ TASK_ORCHESTRATION_COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
     ("CONFIG_TASK_GRAPH_RUNS", "execution_role", "VARCHAR(128)"),
     ("CONFIG_TASK_RUNS", "heartbeat_at", "DATETIME"),
     ("CONFIG_TASK_GRAPH_RUNS", "heartbeat_at", "DATETIME"),
-    # Nova's own consecutive-failure counter. The engine auto-pauses a task
+    # LakeSpace's own consecutive-failure counter. The engine auto-pauses a task
     # after ``max_task_consecutive_fail_count`` consecutive failures but does
-    # not expose the count, so Nova keeps its own to detect the threshold
+    # not expose the count, so LakeSpace keeps its own to detect the threshold
     # (NOVA-37 AC #3). Reset to 0 on a successful run.
     ("CONFIG_TASKS", "consecutive_fail_count", 'INT DEFAULT "0"'),
     # Tasks are scoped to a database.schema like a stage (CONFIG_STAGES). The

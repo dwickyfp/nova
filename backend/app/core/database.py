@@ -35,7 +35,7 @@ DEFAULT_TIMEZONE = "Asia/Jakarta"
 
 
 def configured_timezone() -> str:
-    """The session timezone Nova pins, read from config at call time.
+    """The session timezone LakeSpace pins, read from config at call time.
 
     Whitespace is trimmed; an empty value falls back to
     :data:`DEFAULT_TIMEZONE`, so a deployment that clears the variable still gets

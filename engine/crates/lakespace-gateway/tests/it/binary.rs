@@ -2040,6 +2040,79 @@ mod iceberg_stack {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// NSQL-DDL-020: link a PostgreSQL database, enforce its dependency on
+    /// the connection, and refuse writes before opening the source. The CI
+    /// PostgreSQL stack also reads a real table through the HTTPS broker.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn a_linked_database_is_read_only_and_retains_its_connection() {
+        let stack = CatalogStack::load();
+        let dir = dir();
+        let ca = dir.join("ca.pem");
+        let generated = std::process::Command::new("openssl")
+            .current_dir(&dir)
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+                "-keyout",
+                "tls.key",
+                "-out",
+                "ca.pem",
+            ])
+            .output()
+            .unwrap();
+        assert!(generated.status.success());
+        let signing = dir.join("signing");
+        std::fs::write(&signing, "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=").unwrap();
+        let suffix = uuid::Uuid::now_v7().simple();
+        let db = format!("linked_{suffix}");
+        let conn = format!("source_{suffix}");
+        let config = serde_json::json!({
+            "listen":"127.0.0.1:0",
+            "coordinator":{"name":format!("linked-{suffix}"),"db":stack.engine_db_config()},
+            "postgres_reader":{"broker_url":"https://localhost:1/postgres-reader",
+                "broker_ca":ca,"source_ca":ca,"signing_key_id":"ci","signing_key":{"file":signing},"tenant":"tenant"},
+            "users":[{"name":"ada","salt":"0a0b","password_sha256":password_hash("0a0b","pw"),
+                      "default_role":"admin","roles":["admin"]}],
+            "roles":[{"name":"admin","grants":[],"privileges":[
+                {"privilege":"create connection","on":"account"},{"privilege":"create database","on":"account"}]}]
+        });
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, config.to_string()).unwrap();
+        let (_gateway, address) = start(&path);
+        let mut ada = super::transactions::client(&address).await;
+        ada.handshake("ada", "pw").await.unwrap();
+        query(&mut ada, &format!("CREATE CONNECTION {conn} TYPE=POSTGRES ENDPOINT='localhost:5432/sales' SECRET='nova://{conn}'")).await.unwrap();
+        query(
+            &mut ada,
+            &format!("CREATE DATABASE {db} FROM CONNECTION {conn}"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            lakespace_code(&mut ada, &format!("DELETE FROM {db}.public.orders")).await,
+            "LAKESPACE_FEATURE_UNSUPPORTED"
+        );
+        assert_eq!(
+            lakespace_code(&mut ada, &format!("DROP CONNECTION {conn}")).await,
+            "LAKESPACE_DEPENDENT_OBJECTS"
+        );
+        query(&mut ada, &format!("DROP DATABASE {db}"))
+            .await
+            .unwrap();
+        query(&mut ada, &format!("DROP CONNECTION {conn}"))
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Connections through the gateway (NSQL-DDL-021): the engine database
     /// keeps a connection's secret reference, never a credential;
     /// `DESCRIBE CONNECTION` and `SHOW CONNECTIONS` return that reference to
@@ -5592,8 +5665,8 @@ mod iceberg_stack {
     /// a different role and a scheduled run on the gateway's clock:
     /// NSQL-TASK-001 (a new task is suspended, `RESUME` schedules it),
     /// NSQL-TASK-004 (`AFTER` graphs, cycles refused), NSQL-TASK-005 (the
-    /// creator's user and role, a revoked role stops the run), NSQL-TASK-006
-    /// (`EXECUTE TASK` runs once) and NSQL-TASK-008 (a block stops at its
+    /// creator's user and role, a revoked role stops the scheduled run),
+    /// NSQL-TASK-006 (`EXECUTE TASK` runs once, as the requester) and NSQL-TASK-008 (a block stops at its
     /// first error; `BEGIN` inside a block is refused).
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore = "needs the catalog stack (engine/catalog-stack)"]
@@ -5693,12 +5766,21 @@ mod iceberg_stack {
             &format!("SELECT * FROM {db}.information_schema.dynamic_tables"),
         )
         .await;
-        let run = query(&mut operator, &format!("EXECUTE TASK {name}"))
+        // A manual run is the requester's: the owner's passes the body's
+        // identity check, the operator's runs as operator under ops and fails it.
+        let run = query(&mut owner, &format!("EXECUTE TASK {name}"))
             .await
             .unwrap();
         let id = run[0].split('|').next_back().unwrap();
         assert_eq!(await_run(&pg, id).await, ("succeeded".into(), None));
-        // One EXECUTE TASK is one run, and a suspended task has no other.
+        let theirs = query(&mut operator, &format!("EXECUTE TASK {name}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            await_run(&pg, theirs[0].split('|').next_back().unwrap()).await,
+            ("failed".into(), Some("LAKESPACE_INVALID_CAST".into()))
+        );
+        // Each EXECUTE TASK is one run, and a suspended task has no other.
         let runs: i64 = pg
             .query_one(
                 "SELECT count(*) FROM nova_engine.engine_task_runs WHERE task_id=\
@@ -5708,7 +5790,7 @@ mod iceberg_stack {
             .await
             .unwrap()
             .get(0);
-        assert_eq!(runs, 1);
+        assert_eq!(runs, 2);
         assert_eq!(
             lakespace_code(&mut operator, &format!("ALTER TASK {name} SET RETRIES = 2")).await,
             "LAKESPACE_PERMISSION_DENIED"
@@ -5769,7 +5851,7 @@ mod iceberg_stack {
         assert_eq!(position, 1);
 
         // Restart with the creator's recorded role revoked. The operator can
-        // still submit the occurrence; the runner must reject its execution.
+        // still resume the task; the runner must reject its scheduled run.
         drop(child);
         let mut revoked = settings.clone();
         revoked["users"][0]["roles"] = serde_json::json!(["ops"]);
@@ -5783,13 +5865,28 @@ mod iceberg_stack {
             .unwrap();
         let mut operator = FlightSqlServiceClient::new(channel);
         operator.handshake("operator", "operator-pw").await.unwrap();
-        let run = query(&mut operator, &format!("EXECUTE TASK {name}"))
+        query(&mut operator, &format!("ALTER TASK {name} RESUME"))
             .await
             .unwrap();
+        pg.execute("UPDATE nova_engine.engine_tasks SET next_run_at=clock_timestamp() WHERE task_id=(SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid)", &[&failed]).await.unwrap();
+        let denied = tokio::time::timeout(std::time::Duration::from_secs(45), async {
+            loop {
+                let row = pg.query_opt("SELECT state, error_code FROM nova_engine.engine_task_runs WHERE task_id=(SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid) AND trigger='schedule' AND state NOT IN ('pending','running') AND created_at > (SELECT created_at FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid)", &[&failed]).await.unwrap();
+                if let Some(row) = row {
+                    return (row.get::<_, String>(0), row.get::<_, Option<String>>(1));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap();
         assert_eq!(
-            await_run(&pg, run[0].split('|').next_back().unwrap()).await,
+            denied,
             ("failed".into(), Some("LAKESPACE_PERMISSION_DENIED".into()))
         );
+        query(&mut operator, &format!("ALTER TASK {name} SUSPEND"))
+            .await
+            .unwrap();
         drop(child);
 
         std::fs::write(&path, settings.to_string()).unwrap();

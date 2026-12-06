@@ -1,8 +1,8 @@
-"""L3: Nova Catalog sync against a real engine (StarRocks 4.1.4).
+"""L3: LakeSpace Catalog sync against a real engine (StarRocks 4.1.4).
 
 Proves the Phase 1 exit criteria on a real Iceberg (hadoop, MinIO) catalog:
 
-* a catalog created in raw SQL, outside Nova, is recorded by a sync with
+* a catalog created in raw SQL, outside LakeSpace, is recorded by a sync with
   ``source='engine'``, and its tables and columns land in the store;
 * a table that disappears is marked dropped, and so is a dropped catalog;
 * no credential reaches a ``CATALOG_*`` row, a sync run, or an API response;
@@ -59,7 +59,7 @@ def catalog_refresh(engine_workload):
 
 
 async def _create_raw_catalog(names: dict) -> None:
-    """``CREATE EXTERNAL CATALOG`` as root, the way a DBA would outside Nova."""
+    """``CREATE EXTERNAL CATALOG`` as root, the way a DBA would outside LakeSpace."""
     await _admin_execute(
         iceberg_catalog_sql(names["catalog"], f"s3://{BUCKET}/{names['warehouse']}")
     )
@@ -114,7 +114,7 @@ class TestRawSqlCatalogSync:
         assert columns[0][2] == "key"
         _assert_no_credential(rows)
 
-        # A table dropped outside Nova is marked, not forgotten.
+        # A table dropped outside LakeSpace is marked, not forgotten.
         await _admin_execute(f"DROP TABLE {catalog}.{database}.{table} FORCE")
         run = await catalog_refresh(catalog)
         assert run["counts"]["dropped"] == 1

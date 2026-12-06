@@ -80,7 +80,7 @@ def _forget_reads() -> None:
 
 
 class RangerClient:
-    """Small async client for the Ranger APIs Nova owns.
+    """Small async client for the Ranger APIs LakeSpace owns.
 
     Authentication values are only passed through httpx's auth object and are
     never interpolated into URLs, exceptions, or logs.
@@ -286,7 +286,7 @@ class RangerClient:
         user = {
             "name": username,
             "firstName": current.get("firstName") or username,
-            "description": current.get("description") or "Managed by Nova",
+            "description": current.get("description") or "Managed by LakeSpace",
             "userSource": int(current.get("userSource") or 1),
             "status": int(current.get("status") or 1),
             "isVisible": int(current.get("isVisible") or 1),

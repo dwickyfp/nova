@@ -379,6 +379,10 @@ impl Sessions {
         }
         let token = uuid::Uuid::new_v4().simple().to_string();
         let id = uuid::Uuid::new_v4().simple().to_string();
+        let (sid, scv) = asserted.as_ref().map_or((id.as_str(), 1), |identity| {
+            (identity.sid.as_str(), identity.scv)
+        });
+        nova.set_reader_identity(sid.to_owned(), scv);
         nova.set_result_cache(self.result_cache.clone(), id.clone());
         let session = Arc::new(GatewaySession {
             id,

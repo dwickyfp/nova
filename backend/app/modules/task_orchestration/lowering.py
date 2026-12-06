@@ -1,4 +1,4 @@
-"""Persist a lowered ``CREATE TASK`` as Nova metadata.
+"""Persist a lowered ``CREATE TASK`` as LakeSpace metadata.
 
 This is the I/O half of the lowering: :mod:`app.modules.task_orchestration.ddl`
 parses and validates the surface, and this module writes the resulting task and
@@ -61,7 +61,7 @@ async def persist_lowered_task(
 ) -> PersistedTask:
     """Write ``task`` and its edges, then validate the merged graph.
 
-    ``created_by`` is the Nova user who ran the statement; it becomes the task's
+    ``created_by`` is the LakeSpace user who ran the statement; it becomes the task's
     ``created_by`` audit field. ``owner_role`` controls shared access and must
     match the connected graph. No password is accepted or stored.
 
@@ -285,7 +285,7 @@ async def _rollback(task_row: dict[str, Any], edge_rows: list[dict[str, Any]]) -
 async def drop_nova_task(
     name: str, database_name: str | None, schema_name: str, user: dict[str, Any]
 ) -> dict[str, Any] | None:
-    """Remove a Nova task and the edges that make it a child; ``None`` if absent.
+    """Remove a LakeSpace task and the edges that make it a child; ``None`` if absent.
 
     The caller's active role must own the task (the rule every task API uses).
     A task other tasks run after, or finalize, is refused with their names:
@@ -329,7 +329,7 @@ async def drop_nova_task(
             if hold.settles_at is not None:
                 raise TaskLoweringError(
                     f"Task {task_graph_id(task)} has a run whose step outcome is not confirmed "
-                    "yet; Nova ends that run by "
+                    "yet; LakeSpace ends that run by "
                     f"{hold.settles_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC. "
                     "Drop the task after that"
                 )
@@ -370,9 +370,9 @@ async def _bind_streams(task: LoweredTask, created_by: str, owner_role: str | No
 
 
 async def _route_stream_body(task: LoweredTask) -> LoweredTask:
-    """A single statement that reads a stream runs through Nova, not SUBMIT TASK.
+    """A single statement that reads a stream runs through LakeSpace, not SUBMIT TASK.
 
-    The engine does not know Nova streams, and only Nova can advance a
+    The engine does not know LakeSpace streams, and only LakeSpace can advance a
     stream's offset after the insert is verified.
     """
     if task.handler != "sql":
@@ -392,7 +392,7 @@ async def _route_stream_body(task: LoweredTask) -> LoweredTask:
 async def set_task_lifecycle(
     name: str, database_name: str | None, schema_name: str, action: str, user: dict[str, Any]
 ) -> dict[str, Any] | None:
-    """``ALTER TASK … RESUME | SUSPEND`` on a Nova task; ``None`` if absent.
+    """``ALTER TASK … RESUME | SUSPEND`` on a LakeSpace task; ``None`` if absent.
 
     The root's state schedules its whole graph, so only a root (or standalone)
     task is resumed or suspended, as in Snowflake where the root controls the
@@ -406,7 +406,7 @@ async def set_task_lifecycle(
     if task is None:
         return None
     if action not in {"resume", "suspend"}:
-        raise TaskLoweringError("ALTER TASK on a Nova task supports RESUME and SUSPEND")
+        raise TaskLoweringError("ALTER TASK on a LakeSpace task supports RESUME and SUSPEND")
     if not owns_task(task, user):
         raise TaskLoweringError(
             f"Task {task_graph_id(task)} is owned by role {task.get('owner_role')!r}; "

@@ -37,6 +37,7 @@ from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.core.metadata_scope import metadata_transaction, scoped_transaction
 from app.modules.access_control.security_context import SecurityContext
 
+from .postgres_binding import PostgresBinding
 from .repository import credential_free, row_id
 
 #: Catalog definition fields a change may name (``properties`` is stored as JSON).
@@ -599,6 +600,7 @@ class CatalogMetadataRepository:
 
     async def put_credentials(
         self, name: str, username: str, password: str, *, write: bool = False,
+        binding: PostgresBinding | None = None,
     ) -> int:
         """Store an entered credential encrypted; returns its revision only.
 
@@ -609,20 +611,59 @@ class CatalogMetadataRepository:
         await self._bound()
         if not username or not password:
             raise ValueError("A username and a password are required")
+        if binding:
+            current = await self._one(
+                "SELECT name FROM nova_meta.catalog_connections "
+                "WHERE name=%s AND lower(connector_type)='postgres' AND lower(host)=%s "
+                "AND port=%s AND database_name=%s FOR UPDATE",
+                (name, binding.host, binding.port, binding.database),
+            )
+            if write or not current:
+                raise MetadataConflict()
         table = _CREDENTIAL_TABLES[write]
-        values = (encrypt(username), encrypt(password), name)
+        columns = ["username_enc", "password_enc"]
+        values: list[Any] = [encrypt(username), encrypt(password)]
+        if not write:
+            columns.extend(("gateway_connection_id", "gateway_endpoint_revision",
+                            "bound_host", "bound_port", "bound_database"))
+            values.extend((binding.connection_id, binding.endpoint_revision, binding.host,
+                           binding.port, binding.database) if binding else (None,) * 5)
+        params = (*values, name)
+        assignments = ", ".join(f"{col}=%s" for col in columns)
         row = await self._one(
-            f"UPDATE {table} SET username_enc=%s,password_enc=%s,"
-            "metadata_revision=metadata_revision+1 WHERE connection_name=%s "
-            "RETURNING metadata_revision", values,
+            f"UPDATE {table} SET {assignments},metadata_revision=metadata_revision+1 "
+            "WHERE connection_name=%s RETURNING metadata_revision", params,
         )
         if row is None:
+            columns.append("connection_name")
+            placeholders = ", ".join("%s" for _ in columns)
             row = await self._one(
-                f"INSERT INTO {table} (username_enc,password_enc,connection_name) "
-                "VALUES (%s,%s,%s) RETURNING metadata_revision", values,
+                f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders}) "
+                "RETURNING metadata_revision", params,
             )
         assert row is not None
         return int(row["metadata_revision"])
+
+    async def gateway_read_credentials(
+        self, name: str, binding: PostgresBinding,
+    ) -> tuple[str, str] | None:
+        """Only decrypt the read credential recorded for this object and destination."""
+        await self._bound()
+        row = await self._one(
+            "SELECT r.username_enc,r.password_enc FROM nova_meta.catalog_connections c "
+            "JOIN nova_meta.catalog_connection_credentials r ON r.connection_name=c.name "
+            "WHERE c.name=%s AND lower(c.connector_type)='postgres' AND c.secret_ref=%s "
+            "AND r.gateway_connection_id=%s AND r.gateway_endpoint_revision=%s "
+            "AND lower(c.host)=r.bound_host AND r.bound_host=%s "
+            "AND c.port=r.bound_port AND r.bound_port=%s "
+            "AND c.database_name=r.bound_database AND r.bound_database=%s",
+            (name, f"nova://{name}", binding.connection_id, binding.endpoint_revision,
+             binding.host, binding.port, binding.database),
+        )
+        if not row:
+            return None
+        username, password = decrypt(row["username_enc"]), decrypt(row["password_enc"])
+        return (username, password) if username and password else None
 
     async def delete_credentials(self, name: str, *, write: bool = False) -> bool:
         await self._bound()

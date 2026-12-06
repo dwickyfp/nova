@@ -207,7 +207,7 @@ def test_numeric_dotted_path_on_the_nova_surfaces(
 ) -> None:
     """``COPY INTO`` / ``LIST`` recover the same shape from the token scan.
 
-    The grammar cannot parse these Nova surfaces, so their references come from
+    The grammar cannot parse these LakeSpace surfaces, so their references come from
     the token scan in :func:`_nova_surface_stage_refs`; it must expand a fused
     numeric token exactly as the grammar's ``decimalAtom`` does.
     """
@@ -501,7 +501,7 @@ def test_trailing_dot_hyphen_form_translates_to_the_whole_object_key() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Defect 2e (NOVA-136): the Nova-surface token scan dropped hyphen + fused-dot
+# Defect 2e (NOVA-136): the LakeSpace-surface token scan dropped hyphen + fused-dot
 #
 # ``LIST`` and ``COPY INTO`` have no rule in the StarRocks grammar, so their
 # references come from the token scan in ``_nova_surface_stage_refs``. That scan
@@ -539,7 +539,7 @@ def test_nova_surface_token_scan_matches_the_grammar(
 ) -> None:
     """``LIST`` / ``COPY INTO`` read a reference exactly as ``FROM @...`` does.
 
-    The grammar path is the control: the Nova-surface scan has to return the
+    The grammar path is the control: the LakeSpace-surface scan has to return the
     same ``stage_name`` / ``path_parts`` / ``file_name`` from the same text, or
     the dialect disagrees with itself depending on which command the reference
     sits in.
@@ -589,7 +589,7 @@ def test_nova_surface_token_scan_keeps_the_whole_reference_span() -> None:
 # ``stageSeparator`` (``.`` / ``/``) or another ``fusedDecimal``. A ``MINUS_SYMBOL``
 # is neither, so the grammar cannot continue and rejects the statement
 # (``@stage1.data.2024-11-30.csv`` is a syntax error at the hyphen). The
-# Nova-surface token scan used to break out of the loop there and return the
+# LakeSpace-surface token scan used to break out of the loop there and return the
 # *truncated* ``@stage1.data.2024`` with ``errs=0`` — a valid-looking verdict on a
 # wrong path, and the dangerous direction of the NOVA-136 asymmetry. The scan must
 # mirror the grammar and reject instead.
@@ -614,7 +614,7 @@ def test_nova_surface_scan_rejects_fused_decimal_plus_hyphen(reference: str) -> 
     """When the grammar rejects a reference, the scan must not return a truncated one.
 
     NOVA-136 AC2 makes the grammar the control: wherever the grammar refuses the
-    text, the Nova surface must not claim a reference with the wrong
+    text, the LakeSpace surface must not claim a reference with the wrong
     ``stage_name``/``path_parts`` and ``errs=0``.
     """
     from_control = parse_sql(f"SELECT * FROM {reference}")

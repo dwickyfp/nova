@@ -65,6 +65,7 @@ of W5.
 | R5 | User import from StarRocks: role assignments, default roles, no password (D3.6), `ACCOUNTADMIN` kept | Lane A (import), Lane C (user store, roles in #513) | An import tool with tests that refuses to drop or demote `ACCOUNTADMIN`. Counts match on a copy | In progress: plan, apply and verify in the backend, on the user store repository |
 | R6 | MySQL proxy 4406 on the gateway | Lane C | TLS only, `caching_sha2_password` with full authentication, and data tokens for sandboxes (USER_STORE.md, "MySQL proxy sign-in"). Proxy client tests on the gateway. BI and `lakespace` connect. Step 8 lists the production BI tools that connect | Decided 2026-12-05. On `main` for the LakeSpace engine; mysql 8 CLI and Connector/J tested in CI |
 | R7 | Service principals for tasks and streams on the gateway | Lane C (identity, and the gateway's task impersonation), Lane B (stream journal in the same transaction) | Task run and stream consumption tests on the gateway | Decided 2026-12-05 (option B): the `task_worker` service acts as a task's owner through an `act` claim (owner, role, task), checked against `IMPERSONATE` on the owner, which the gateway reads from the policy store (metadata 0070) and fails closed when it cannot, the owner being enabled and holding the role, with the service and task in the audit. The gateway verifies it, with the shared vectors' negative cases. The app's Engine Port opens them on the LakeSpace engine: the stream writer as itself under its own role, and the scheduled task worker as the owner through `ActingAs` (owner, the task's recorded role, the typed work reference `task:<id>`; the gateway accepts only `task:`). Callers that record no role or work reference are refused on the LakeSpace engine, never given the owner's default role, and move one per PR: Query Autopilot, Studio agent automations, `delegation.py` and the internal task handlers. The task body's statements (`SET ROLE`, `USE`, `SUBMIT TASK`) are still StarRocks-shaped. Pipes no longer need it: on LakeSpace a pipe is the gateway's (#540), run by the gateway's task runner as its owner, and the app's pipes module only issues `CREATE`/`ALTER`/`DROP PIPE` and `SHOW PIPES` in the caller's session; the scheduler does not start `pipe.load` tasks there (R8) |
+| R7 task scheduler ownership | Move complete SQL-only graphs and standalone user SQL tasks to the gateway. PG retains Python/OpenSandbox, internal handlers, entire mixed graphs and all multi-root graphs. SQL nodes of mixed graphs execute on the gateway under the run's caller and role. | Gateway and task orchestration | The idempotent dry run lists every stable task ID, graph ID, target owner and refusal reason. Verify owner, execution role, schedule, dependencies, stream conditions and continuous API history. Drain and fence the source scheduler, including manual runs, before enabling the target. Mark each task that changes from catch-up to coalescing. Pin the scheduled execution account and role, verify the binding for each scheduled run and audit a refusal. Manual runs use the requester and active owner role. Preserve the creator for audit. Native scheduling starts strictly after the PG occurrence watermark and coalesces the cutover window into one due occurrence. On step 9 rollback PG resumes strictly after the native watermark and coalesces the rollback window once. Reapplying a completed transfer preserves its identity and watermark. | Decided 2026-12-06. Gateway side in review: `EXECUTE TASK` as the requester, `RESUME AFTER`, `SET RUN_AS_USER` and `last_scheduled_at` (#594), task body translation in `lakespace-migrate plan-tasks` (#595). App side: the transfer tool, the `config_task_transfers` fence (metadata 0073) and the app scheduler's rollback floor (Migrated tasks, below). Open: stream conditions are held on the app scheduler until `WHEN` is translated, and the copy rehearsal (C5c). PG-side task and pipe services move to Rust after W5. |
 | R8 | Ingestion: pipes on the gateway, routine load retired | Lane B (pipes on `COPY INTO` with a scheduled task, STG-001..007; the app's pipes are a control surface on LakeSpace, #554; migrated pipes, below) | No routine load is active. Every pipe runs on the gateway, with tests. Every migrated pipe runs as its original owner under its owner role, and loads no file the app's pipe already loaded | Gateway loads and pipes (#544), ownership transfer and run-as user (metadata 0071, #555), import file keys (#556), stage object IDs (#557) and external stages (#559) are on main. The migration command is covered by the gateway stack test. The W5 copy rehearsal remains open. |
 | R9 | AI functions without StarRocks UDFs | Lane A (M6-001) | The seven AI functions answered by the app's internal API under the caller, with batch, timeout, concurrency, row and token limits per statement, counted in `function_calls`, with tests. SQL UDFs (`CREATE FUNCTION`) on the gateway. Python UDFs are deferred (K1–K5) | AI functions on the gateway ([AI functions](grammar/ai_functions.md)), refused with the reason when the function's model alias, model or provider is turned off, and audited per batch under the caller; SQL UDFs on the gateway (#539). The per-provider switch for SQL AI functions arrives with the LakeSpace redesign branch merge. Production `ai_functions` setting comes with R12 |
 | R10 | `NOVA_SYSTEM` metadata off StarRocks | Metadata owners | Every row of `METADATA_OWNERSHIP.csv` is PG authority or retired | See the [ownership inventory](../production-refactor/METADATA_OWNERSHIP.csv) for each owner’s runtime disposition and the [metadata import step](#w5-control-metadata) for its receipt |
@@ -75,6 +76,7 @@ of W5.
 | R15 | Migration rehearsal | Lane A | Offline: `lakespace-migrate` `tests/it/rehearsal.rs` in CI (#507). On a copy: the full runbook on an export of production into a scratch catalog, with every table `VERIFIED` or decided. Record the Dataviz pending count, affected owners and review times to size step 8 | Offline rehearsal in review. The copy rehearsal has not been run |
 | R16 | VARIANT write path for migrated `JSON` columns | Lane B (NSQL-TYPE-009), then Lane A (`lakespace-migrate` load and verify of VARIANT) | The gateway creates and writes VARIANT columns. `lakespace-migrate` loads and verifies a `JSON` export as VARIANT, with tests, and drops the `variant_write_pending` hold | Built. Owner decision 2026-12-05: `JSON` maps to `VARIANT`. The gateway writes VARIANT (#522); `lakespace-migrate` maps `JSON` exactly (info `json_as_variant`), loads each document as a variant and verifies row count and content digest, refusing a document that does not convert exactly as `inexact_value`. The offline rehearsal moves a `JSON` table end to end. The `variant_write_pending` hold is gone |
 | R17 | Stage credential vendor in production | Owner (deployment), Lane A (gateway) | The owner creates one object storage user for the gateway whose policy allows only the lake root's `_stages/` folder: get, put, delete and multipart upload on `<lake_root>/_stages/*`, and listing with that prefix. Its secret goes in a file with mode 600 next to the deployment file, and the gateway's `stage_vendor` names it with `secret_key: {"file": ...}`. The secret is never written in the configuration or in Git. Smoke: `LIST @stage` as a role with `READ`, and a role without it gets `LAKESPACE_OBJECT_NOT_FOUND` | Gateway side on the stage credential vending PR, tested on the catalog stack (MinIO STS). Production user and secret not created |
+| R18 | Move PostgreSQL and Snowflake federation to native gateway readers before removing the StarRocks JDBC catalogs | Lane B (PostgreSQL), deployment owner (source accounts and rehearsal) | On the copy, compare reads for each deployed foreign catalog under the same roles. Verify connection and linked database grants, refused writes, and verified TLS with a read-only source account. | Open. PostgreSQL is the first reader (NSQL-DDL-020). Snowflake needs a separate implementation and rehearsal. |
 | Session self-revocation | Authenticated gateway control call for the LakeSpace Profile page (frame 62b) | Gateway and Profile owners, after the current R11 PRs | As the signed-in principal, end all other MySQL proxy (4406) and Flight SQL sessions for that principal, cancel their in-flight queries, preserve the calling session and audit the action. Verify other principals’ sessions remain usable. | Planned. Profile can currently end Console sessions. After W5 it will also call the gateway. |
 
 At W5, enable `DROP CURRENT GRANTS` on ownership transfer once the live
@@ -104,8 +106,9 @@ must hold before moving on, and how to go back.
 | 6 | **Create and load.** Gateway stages first (a pipe's loaded-file keys name the stage's object ID). `accountadmin` owns migrated objects. The governance script grants it `USAGE` and `CREATE SCHEMA` on each migrated database. Through the gateway it creates each schema (`CREATE SCHEMA db.public`) and runs runbook step 4 (`CREATE TABLE`). Then the Ranger plan's grants apply. One targets file per database (one Polaris catalog each), then `lakespace-migrate load` until `LOADED` | Operator, Lane A | Every planned table is `LOADED` | Drop the targets. The source is unchanged |
 | 7 | **Verify.** Runbook step 7: `lakespace-migrate verify` pinned to the loaded snapshots | Operator, Lane A | Run result `VERIFIED`. Reports kept as acceptance evidence | As step 6 |
 | 7a | **Pipes.** The pipe migration step (Migrated pipes, below), as `accountadmin`: each translated pipe is created suspended, its ownership granted to the original owner role and its run-as user set to the original owner. Untranslatable pipes and files that need a decision are only reported | Operator, Lane B | Every pipe is created and verified (`SHOW PIPES`: owner role and run-as user) or reported. Every pipe's `FINISHED` files have keys, or the pipe stays suspended with a recorded decision | Drop the created pipes. The app's pipes are unchanged |
+| 7b | **Tasks.** The task transfer (Migrated tasks, below): `export`, `lakespace-migrate plan-tasks`, `dry-run`, then `apply`. Each moving graph is fenced on the app scheduler, then created suspended on the gateway, owned by its role and pinned to the role's execution account | Operator, Lane B | Every graph is `applied` or stays on the app scheduler with a reason in the dry-run report | `rollback`: the app scheduler takes each graph back after its gateway watermark |
 | 8 | **Switch, read-only.** Set the engine to the gateway (`LAKESPACE_ENGINE=nova`) in the deployment file, with the proxy on the gateway. Restart the app processes. Writes stay frozen | Operator, Lane C | Processes start only after gateway readiness (#499). Smoke checks: sign-in for a migrated user (forced reset), worksheet `SELECT`, Studio, Dataviz, a BI client through 4406, monitoring (#500). The R15 canaries return the same rows. Run the time-boxed [Dataviz owner review](#dataviz-dataset-rebind-review) against the final catalog | Set the engine back to `starrocks` and restart. No write reached LakeSpace |
-| 9 | **Point of no return.** Lift the freeze on the gateway: tasks, streams and ingestion resume there. A migrated pipe is resumed only when all its `FINISHED` files have keys | Owner | The Dataviz step 9 command reports zero pending live revisions for the final window and the owner signs off on step 8. Otherwise execute step 8 rollback | Not by routing. After this step, writes exist only on LakeSpace. Going back means a reverse migration, which is not built |
+| 9 | **Point of no return.** Lift the freeze on the gateway: tasks, streams and ingestion resume there. A migrated pipe is resumed only when all its `FINISHED` files have keys. Migrated tasks resume with the task transfer's `resume` | Owner | The Dataviz step 9 command reports zero pending live revisions for the final window and the owner signs off on step 8. Otherwise execute step 8 rollback | Not by routing. After this step, writes exist only on LakeSpace. Going back means a reverse migration, which is not built |
 | 10 | **Retire.** Stop StarRocks and Ranger. Keep their volumes and backups for the agreed retention | Operator | A retention period runs on LakeSpace with no incident that needs StarRocks | Start StarRocks again for reads of the frozen state only |
 | 11 | **Remove.** One change removes the StarRocks and Ranger services, images, patches, CI real-engine job, observability and DR scripts, and updates docs, `README.md`, `HOW_TO_RUN.md` and the `AGENTS.md` contract statements listed in ADR-003 | W5 change (all lanes review) | All CI gates pass on the gateway. The `/docs` pages that describe StarRocks behavior are updated | Revert the change. Volumes from step 10 are still there |
 
@@ -280,6 +283,47 @@ once. In the stack test a `COPY INTO` of the keyed file stands in for the
 import's key, which `lakespace-migrate`'s load tests cover. The copy
 rehearsal (R15, C5a) runs this step before W5.
 
+### Migrated tasks
+
+Decided 2026-12-06 (R7). The gateway's scheduler takes every complete
+SQL-only graph and standalone SQL task with one root. The app scheduler
+keeps Python and OpenSandbox tasks, internal handlers, mixed SQL and Python
+graphs and graphs with more than one root. The cutover operator runs
+`python -m app.modules.task_orchestration.ownership_migration` (backend)
+during the freeze. Metadata is read and the fence is written through the
+metadata migrator login in maintenance; gateway statements run as
+`accountadmin`. Each command prints a JSON report and exits 0 when every
+graph passes, 2 when one is held, and 1 on a refusal. Reports never contain
+task SQL.
+
+| Command | When | What it does |
+|---|---|---|
+| `export --out snapshot.json --bodies bodies.json` | After the freeze (step 2) | Reads one frozen snapshot: tasks, edges, role bindings, each root's last app occurrence and graphs with an active run. Writes it and the bodies of the moving tasks (`lakespace-app-tasks/1`), both owner-only |
+| `lakespace-migrate plan-tasks --tasks bodies.json --names names.json` | After step 5 | Translates each body by the view rules (TABLE_MIGRATION.md, "Task bodies"); the app parses no SQL (R11) |
+| `dry-run --export snapshot.json --translated T` | Before step 7b | Lists every graph ID, task IDs, creators, target owner and why a graph is held: a statement that needs a decision, a stream condition, a schedule the gateway cannot express (a fixed-offset zone, `EVERY` under 10 seconds, no schedule), no execution account for the role, or an active run |
+| `apply ... --actor A` | Step 7b | Writes the fence first (one `config_task_transfers` row per task (metadata 0073) with the app's watermark), then creates each task suspended (root first, `AFTER` and `FINALIZER_OF` kept), grants ownership to the owner role, pins the role's execution account (`SET RUN_AS_USER`) and verifies them with `SHOW TASKS`. A gateway task of the same name that this tool did not create (its `COMMENT` names the app task) is reported, never taken |
+| `resume ... --actor A` | Step 9 | `ALTER TASK root RESUME AFTER '<app watermark>'`: the times the freeze skipped coalesce into one due run. A root the app had suspended stays suspended |
+| `rollback ... --actor A` | When a graph goes back | Suspends the gateway root, reads its `last_scheduled_at` and returns the graph to the app scheduler, which records the first skipped time once and then schedules strictly after the last schedule time at the rollback |
+
+From the fence on, the app scheduler plans no occurrence of a moved graph
+and the app refuses a manual run of it (409), because every app run is
+created in one repository call that checks the fence. Scheduled runs on the
+gateway run as the pinned execution account under the owner role, rechecked
+before every run; `EXECUTE TASK` runs as the requester under their active
+role. The creator is kept in the transfer row for audit. A transfer row is
+written only by the migrator in maintenance, is never deleted, and its
+app watermark never changes, so running a step again keeps the identity and
+watermark. Moving a rolled-back graph again needs a new watermark and is an
+owner decision; the tool reports it.
+
+Tests: `backend/tests/unit/test_task_ownership_migration.py` (graph
+statements, held reasons, idempotent apply, resume and rollback against a
+recorded gateway), `backend/tests/unit/test_task_scheduler_tick.py` (the
+fence and the rollback floor) and `backend/tests/integration/test_metadata_tasks.py`
+on PG17 (the transfer row's guard, RLS and the 409 fence). The gateway side
+is tested in `lakespace-gateway` and `lakespace-sql` (#594). The copy
+rehearsal (C5c) runs this step before W5.
+
 ### Runbook on a copy: steps
 
 It starts only with the owner's written permission, which names the source
@@ -295,6 +339,7 @@ production.
 | C5 | Tables: runbook steps 3–7 against the scratch stack, timing each step per table | Operator, Lane A | Plan, load and `VERIFIED` reports, timings |
 | C5a | Pipes: `python -m app.modules.pipes.migration` `export`, `plan`, `files` (before C5's load), `apply` and `resume` against the scratch stack (Migrated pipes). Every `FINISHED` file of a migrated pipe has a key or a recorded decision; after `RESUME` the first load loads no old file, and a pipe with a changed or missing file stayed suspended until decided | Operator, Lane B | The five reports, `SHOW PIPES`, the first load's result |
 | C5b | Before enabling the LakeSpace pipe UI, create a stream on the pipe target and a scheduled task that consumes it into a sink. Load two distinguishable batches separately. Let the task consume the first, then restart the gateway after the second load commits and before the task consumes it. Refresh the pipe again without adding files and let the task schedule come due. | Operator, Lane B | Pipe load IDs, task run IDs and states, and source and sink counts per batch. Require one successful task run per committed load, every row delivered once, and no additional successful run for the empty refresh. |
+| C5c | Tasks: the task transfer's `export`, `plan-tasks`, `dry-run`, `apply` and `resume` against the scratch stack (Migrated tasks), then `rollback` of one graph. No occurrence runs twice across the cutover or the rollback, a manual run of a moved graph is refused by the app, and scheduled runs run as the pinned execution account | Operator, Lane B | The reports, `SHOW TASKS`, the gateway's and the app's run history per graph |
 | C6 | Canary reads: the agreed query set on the copy and on StarRocks, compared row for row | Lane A, Lane C | Comparison report |
 | C7 | Tear down the scratch stack and delete the copy at the end of its retention | Operator | Teardown log |
 
@@ -519,3 +564,25 @@ Keep the validation file and its SHA-256. Publish through
 `python -m app.core.metadata_cutover publish-epoch` with that file, its
 digest, the operator and release. Run `verify-published` above and retain its
 output before proceeding. [Exporter](../../../backend/app/core/metadata_export.py) · [Importer](../../../backend/app/core/metadata_importer.py) · [Epoch publication](../../../backend/app/core/metadata_cutover.py)
+
+### PostgreSQL reader credential boundary
+
+Configure the gateway's `postgres_reader` with the private HTTPS `broker_url`,
+`broker_ca`, `source_ca`, deployment `tenant`, `signing_key_id` and a file
+reference for the Ed25519 `signing_key` (base64 seed). Configure the matching
+public key under that ID in the control plane's `LAKESPACE_GATEWAY_CALLBACK_KEYS`
+and the same `LAKESPACE_TENANT`. Use a dedicated gateway signing key. Keep the
+Fernet key in the control plane. Keep the broker route on the private network.
+
+Each table binding checks the active role before requesting the source
+credential. The signed request expires after 15 seconds and carries the
+session, connection identity, endpoint revision and source address. The broker
+consumes the nonce, verifies the saved binding and audits the outcome.
+The gateway verifies the certificates of both endpoints, bounds the broker
+call to ten seconds and source login to five seconds, and keeps no password cache.
+It wipes its credential buffer after configuring the login and drops the
+driver configuration after connection establishment. The TLS and HTTP libraries
+manage their own transport buffers. `tokio-postgres` 0.7.18 and
+`postgres-protocol` 0.6.12 make internal password copies and expose no API to
+erase them. Revisit this boundary when upstream offers a zeroizing API and
+verify the driver-owned copies are cleared on both success and failure.
