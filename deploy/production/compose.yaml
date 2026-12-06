@@ -238,11 +238,20 @@ services:
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       <<: *app-environment
+      LAKESPACE_INTERNAL_TRUSTED_PROXY: &gateway-peer 172.29.241.10
       LAKESPACE_PROCESS_ROLE: web
       LAKESPACE_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_web
-      LAKESPACE_SECRETS: *app-secrets
+      LAKESPACE_SECRETS: >-
+        SECRET_KEY=app_secret_key
+        FERNET_KEY=app_fernet_key
+        LAKESPACE_ASSERTION_SIGNING_KEY=assertion_signing_key
+        REDIS_URL=app_redis_url
+        S3_SECRET_KEY=app_s3_secret_key
+        OPENSANDBOX_API_KEY=opensandbox_api_key
+        WORKER_IMPERSONATION_PASSWORD=worker_impersonation_password
+        LAKESPACE_INTERNAL_TOKEN=web_internal_token
       LAKESPACE_SECRET_FILES: metadata_login_web
-    secrets: [metadata_login_web, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
+    secrets: [web_internal_token, metadata_login_web, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
     healthcheck: *http-ready
     mem_limit: 2g
     cpus: 2.0
@@ -817,6 +826,8 @@ services:
       LAKESPACE_LAKE_ENDPOINT: http://lakespace-lake:9000
       LAKE_BUCKET: lakespace-lake
       LAKESPACE_APP_UID: "10001"
+      LAKESPACE_AI_ENDPOINT: http://lakespace-web:8000
+      LAKESPACE_AI_TOKEN_FILE: /run/secrets/gateway_internal_token
       LAKESPACE_STAGE_VENDOR_ACCESS_KEY: lakespace-stage-vendor
       LAKESPACE_STAGE_VENDOR_SECRET_FILE: /run/secrets/stage_vendor_secret_key
       # The name MySQL clients use for port 4406, on the proxy's certificate.
@@ -856,8 +867,8 @@ services:
     entrypoint: ["sh", "/lakespace/secret-env.sh", "/usr/local/bin/lakespace-gateway"]
     command: ["--config", "/lakespace-engine/gateway.json"]
     environment:
-      LAKESPACE_SECRET_FILES: stage_vendor_secret_key
-    secrets: [stage_vendor_secret_key]
+      LAKESPACE_SECRET_FILES: stage_vendor_secret_key gateway_internal_token
+    secrets: [stage_vendor_secret_key, gateway_internal_token]
     volumes:
       - *config
       - engine_state:/lakespace-engine:ro
@@ -875,7 +886,10 @@ services:
     mem_limit: 8g
     cpus: 4.0
     pids_limit: 1024
-    networks: [app, catalog]
+    networks:
+      app:
+        ipv4_address: *gateway-peer
+      catalog: {}
 
   # ── notebook runtimes (OpenSandbox) ───────────────────────────────
 
@@ -922,6 +936,10 @@ networks:
   # The app's own state: nova_control, Redis, the gateway, storage.
   app:
     internal: true
+    ipam:
+      config:
+        - subnet: 172.29.241.0/24
+          ip_range: 172.29.241.128/25
   # Polaris, its database and the lake.
   catalog:
     internal: true
@@ -975,6 +993,8 @@ secrets:
   engine_db_owner_password: { file: ./secrets/engine_db_owner_password }
   engine_db_app_password: { file: ./secrets/engine_db_app_password }
   lake_root_password: { file: ./secrets/lake_root_password }
+  web_internal_token: { file: ./secrets/web_internal_token }
+  gateway_internal_token: { file: ./secrets/gateway_internal_token }
   stage_vendor_secret_key: { file: ./secrets/stage_vendor_secret_key }
   edge_tls_cert: { file: ./secrets/edge_tls_cert }
   edge_tls_key: { file: ./secrets/edge_tls_key }

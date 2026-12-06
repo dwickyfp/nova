@@ -178,6 +178,11 @@ class StarRocksAdmin:
         self._record("start")
         await db.init_system_pool()
 
+    async def session_time_zone(self) -> str | None:
+        result = await self.execute("SELECT @@time_zone AS time_zone")
+        value = result["rows"][0][0] if result["rows"] else None
+        return str(value) if value else None
+
     async def apply_global_time_zone(self) -> None:
         from app.core.database import db
 

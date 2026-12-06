@@ -929,6 +929,44 @@ jobs:
       - name: Fails fast without secrets; infrastructure starts with them
         run: bash deploy/production/check-startup.sh
 
+  production-full-stack:
+    name: Production full-stack startup and gateway AI
+    needs: [changes]
+    if: needs.changes.outputs.deploy == 'true' || needs.changes.outputs.engine_compose == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect the hosted runner
+        run: |
+          docker compose ls
+          docker ps
+      - uses: actions/cache/restore@v4
+        id: gateway-image
+        with:
+          path: ${{ runner.temp }}/gateway.tar
+          key: production-gateway-${{ runner.arch }}-${{ hashFiles('docker/nova-gateway.Dockerfile', 'engine/**', '.dockerignore') }}
+      - name: Build the gateway release image
+        if: steps.gateway-image.outputs.cache-hit != 'true'
+        run: |
+          docker build -f docker/nova-gateway.Dockerfile -t lakespace-gateway:ci .
+          docker save -o "$RUNNER_TEMP/gateway.tar" lakespace-gateway:ci
+          docker builder prune --all --force
+      - uses: actions/cache/save@v4
+        if: steps.gateway-image.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/gateway.tar
+          key: ${{ steps.gateway-image.outputs.cache-primary-key }}
+      - name: Load cached gateway image
+        if: steps.gateway-image.outputs.cache-hit == 'true'
+        run: docker load -i "$RUNNER_TEMP/gateway.tar"
+      - name: Build backend and frontend release images
+        run: |
+          docker build -f docker/backend.Dockerfile -t lakespace-backend:ci .
+          docker build -f docker/frontend.Dockerfile -t lakespace-frontend:ci .
+      - name: Start all services and call AI_COMPLETE through Flight SQL
+        run: bash deploy/production/check-full-stack.sh
+
   nova-engine-compose:
     # The `nova-engine` Compose profile (docker/nova-engine/README.md): the
     # Rust gateway, Polaris, the lake and the engine database start from a
