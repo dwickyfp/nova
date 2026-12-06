@@ -20,7 +20,7 @@ commands run from the repository root unless stated otherwise. Read
   deployment sets `NOVA_ENGINE=nova`.
 - `docker/docker-compose.split.yml` is an opt-in override that replaces the
   single backend with scalable web, query and MySQL proxy tiers behind the
-  `docker/gateway/` nginx gateway. `NOVA_PROCESS_ROLE` decides which startup
+  `docker/gateway/` nginx edge (`lakespace-edge`). `NOVA_PROCESS_ROLE` decides which startup
   duties a process runs. The integrated runtime requires a published PG schema
   and epoch for each workload; it never migrates metadata at application
   startup. The historical split manifests are not a completed production
