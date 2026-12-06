@@ -45,6 +45,7 @@ class MLWorkerSecurity:
     role: str | None
     tenant: str
     security_context_version: int = 1
+    session_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,7 @@ def execute_worker_job(job: MLWorkerJob) -> MLWorkerResult:
         role=job.security.role,
         tenant=job.security.tenant,
         security_context_version=job.security.security_context_version,
+        session_id=job.security.session_id,
     )
     if job.spec.budget is None:  # fail closed at the process boundary
         raise ValueError("ML worker job is missing an execution budget")

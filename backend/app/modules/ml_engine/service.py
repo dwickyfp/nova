@@ -209,6 +209,7 @@ class MLEngineService:
                             role=spec.security.role,
                             tenant=spec.security.tenant,
                             security_context_version=spec.security.security_context_version,
+                            session_id=spec.security.session_id,
                         ),
                         dispatched_at=time.perf_counter(),
                         artifact_key=artifact_key,
@@ -609,6 +610,7 @@ class MLEngineService:
                     role=role,
                     tenant=tenant,
                     security_context_version=security_context_version,
+                    session_id=session_id,
                 ),
                 (
                     ("TARGET", target_column),
@@ -1183,6 +1185,7 @@ class MLEngineService:
                     security.role,
                     security.tenant,
                     security.security_context_version,
+                    security.session_id,
                 ),
                 model_metadata={key: metadata[key] for key in ("artifact_uri", "artifact_sha256")},
                 result_prefix=prefix,

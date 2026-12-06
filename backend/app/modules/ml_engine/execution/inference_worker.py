@@ -48,6 +48,7 @@ def execute_inference_job(job: MLInferenceJob) -> dict[str, Any]:
         role=job.security.role,
         tenant=job.security.tenant,
         security_context_version=job.security.security_context_version,
+        session_id=job.security.session_id,
     )
     security.validate()
     return asyncio.run(
