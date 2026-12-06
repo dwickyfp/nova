@@ -495,6 +495,13 @@ class GraphRunWorker:
             return
 
         handler = task.get("handler") or "sql"
+        from app.sql_frontend.engine import current_engine
+
+        if handler == "sql" and current_engine().signs_in_by_identity:
+            # The gateway has no SUBMIT TASK: one statement of the app
+            # scheduler's graph runs on the gateway like a script's statements,
+            # in the owner's session under the task's role (W5 R7).
+            handler = "sql_script"
         if handler in SCRIPT_HANDLERS:
             await self._execute_script(job, task, run_id, lease, owner, handler)
             return

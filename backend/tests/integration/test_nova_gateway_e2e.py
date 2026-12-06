@@ -1107,6 +1107,55 @@ async def test_the_stage_manager_asks_the_gateway_as_the_caller(nova) -> None:
     assert nova.opened == [("alice", "analyst", 3)] * 2
 
 
+async def test_an_app_scheduler_sql_node_runs_on_the_gateway_as_the_starter(
+    nova, audited, monkeypatch
+) -> None:
+    """W5 R7: a SQL node of the app scheduler's graph (a task after a Python
+    task) runs on the gateway, not as ``SUBMIT TASK``. A manual run signs the
+    starter in by identity under the task's role; the gateway applies their
+    row filter and mask. A task role other than the session's fails the node."""
+    from app.modules.task_orchestration import execution
+    from app.modules.task_orchestration.execution import (
+        DelegateExecutor,
+        NodeExecutionError,
+        TaskSpec,
+    )
+    from app.modules.task_orchestration.script_task import run_sql_script
+
+    user = _studio_user()
+
+    async def stored(session_id):
+        return user if session_id == user["session_id"] else None
+
+    monkeypatch.setattr(execution.session_store, "get", stored)
+    monkeypatch.setattr("app.core.redis.session_store.get", stored)
+    executor = DelegateExecutor(
+        None, impersonation_user="task_worker", impersonation_password="unused"
+    )
+    task = {"id": "7", "name": "score", "handler": "sql",
+            "definition": "SELECT name, salary FROM emp"}
+    spec = TaskSpec(
+        "score", "", "nova", "analyst", execution_session_id=user["session_id"],
+        schema="public", work="task:7",
+    )
+    summary = await run_sql_script(task, spec, "alice", executor)
+    assert summary.startswith("1 statement ran")
+    assert set(nova.opened) == {("alice", "analyst", 3)}
+    actor, event, success = audited[-1]
+    assert (actor.principal, actor.active_role, actor.security_context_version, success) == (
+        "alice", "analyst", 3, True
+    )
+    assert (event.status, event.sql_text) == ("SUCCESS", "SELECT name, salary FROM emp")
+
+    with pytest.raises(NodeExecutionError, match="not this run's active role"):
+        await run_sql_script(
+            task, TaskSpec("score", "", "nova", "reader",
+                           execution_session_id=user["session_id"], schema="public",
+                           work="task:7"),
+            "alice", executor,
+        )
+
+
 async def test_routine_load_is_refused_as_retired_on_nova(nova, audited) -> None:
     """W5 R8: routine load is retired. The gateway refuses the statement at
     parsing, and the worksheet names the retirement and what to use."""

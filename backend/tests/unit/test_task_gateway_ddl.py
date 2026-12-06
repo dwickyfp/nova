@@ -196,6 +196,25 @@ async def test_alter_resumes_suspends_and_sets_schedule_and_overlap(
             await _apply(_item(task_alter=alteration))
 
 
+async def test_alter_if_exists_of_a_task_the_role_cannot_see_changes_nothing(
+    monkeypatch, repository,
+) -> None:
+    async def lifecycle(name, database, schema, action, user):
+        return None  # not found, or another role's
+
+    monkeypatch.setattr("app.modules.task_orchestration.lowering.set_task_lifecycle", lifecycle)
+    for alteration in (
+        TaskAlteration("resume", "gone", {}, if_exists=True),
+        TaskAlteration("set", "missing", {"OVERLAP": "SKIP"}, if_exists=True),
+    ):
+        assert await _apply(_item(task_alter=alteration)) == (
+            f"Task etl.public.{alteration.name} does not exist; nothing changed"
+        )
+    assert repository.updates == []
+    with pytest.raises(TaskLoweringError, match="does not exist"):
+        await _apply(_item(task_alter=TaskAlteration("resume", "gone", {})))
+
+
 async def test_a_child_task_is_not_scheduled_alone(repository) -> None:
     repository.edges = [{"child_task": "score", "parent_task": "load",
                          "graph_id": "etl.public.load"}]

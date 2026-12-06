@@ -131,6 +131,11 @@ that runs after one, and their graphs. For those tasks:
   read it. The task is tied to that stream: if the stream is dropped and
   created again, the task stops with an error until you create the task
   again.
+- A SQL task in such a graph runs on LakeSpace as the run's user under the
+  task's role, with the task's database and schema selected. A run you
+  start runs as you, and fails if your active role is not the task's
+  role. A scheduled run runs as the task's owner.
+- `ALTER TASK IF EXISTS` of a task your role cannot see changes nothing.
 - A task whose only trigger is `WHEN` starts a run when one of its streams
   has new changes. A scheduled task with `WHEN` skips a run when its streams
   have none. LakeSpace checks the streams as the task's owner under the

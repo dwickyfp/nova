@@ -8,6 +8,12 @@ task's owner role, which the executor verified. Every statement gets the same
 guard, Ranger policy, ``@stage`` and ``MERGE INTO`` support and audit as in a
 worksheet, and the script stops at the first failure.
 
+On the LakeSpace engine the statements run on the gateway in that session,
+signed in as the run's user (the starter, or the owner through the task
+worker) under the task's role, with its database and schema selected. A
+single-statement SQL node of the app scheduler's graph runs this way too:
+the gateway has no ``SUBMIT TASK`` (W5 R7).
+
 Statements that update, delete or drop were confirmed when the task was
 created (``CREATE TASK`` asks for that confirmation), so each run passes the
 confirmation on. Statements already run are not rolled back when a later one
@@ -65,13 +71,17 @@ async def run_sql_script(
         raise NodeExecutionError(f"task {spec.name!r} has no database")
     script = ";\n".join(statements)
     encrypted_password = ""
+    version = 1
     if spec.execution_session_id:
         from app.core.redis import session_store
 
         session = await session_store.get(spec.execution_session_id) or {}
         encrypted_password = str(session.get("encrypted_password") or "")
+        version = int(session.get("security_context_version") or 1)
 
-    async with executor._owner_conn(owner, spec.execution_session_id) as conn:
+    async with executor._owner_conn(
+        owner, spec.execution_session_id, role=spec.active_role or None, work=spec.work
+    ) as conn:
         async with _dict_cursor(conn) as cur:
             await executor._prepare_task_session(cur, spec)
         run = asyncio.create_task(
@@ -84,6 +94,7 @@ async def run_sql_script(
                 connection=conn,
                 confirm_destructive=True,
                 session_id=spec.execution_session_id,
+                security_context_version=version,
                 source="task",
             )
         )

@@ -499,6 +499,11 @@ class NovaSession:
         await self._update(f"USE DATABASE {name}")
         self._database = name  # selected again on a renewed session
 
+    async def select_schema(self, name: str) -> None:
+        """Selects ``name`` in the current database (``USE SCHEMA``)."""
+        name = check_identifier(name, field="schema")
+        await self._update(f"USE SCHEMA {name}")
+
     async def authorize_create_model(self, database: str | None, schema: str | None) -> None:
         """Whether this session's role may create an ML model in ``database.schema``.
 
@@ -510,8 +515,7 @@ class NovaSession:
         if database:
             await self.select_database(database)
         if schema:
-            name = check_identifier(schema, field="schema")
-            await self._update(f"USE SCHEMA {name}")
+            await self.select_schema(schema)
 
         def ask(gateway: GatewaySession) -> None:
             try:

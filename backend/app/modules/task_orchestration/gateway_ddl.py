@@ -302,6 +302,11 @@ async def _alter(
 
     name, task_database, task_schema = task_scope(alteration.name, database, schema)
     qualified = f"{task_database}.{task_schema}.{name}"
+    # A task the role cannot see is missing, and IF EXISTS makes that a no-op.
+    missing = (
+        f"Task {qualified} does not exist; nothing changed"
+        if alteration.if_exists else None
+    )
     if alteration.action in {"resume", "suspend"}:
         if alteration.resume_after is not None:
             raise TaskLoweringError(
@@ -311,6 +316,8 @@ async def _alter(
             name, task_database, task_schema, alteration.action, user,
         )
         if changed is None:
+            if missing:
+                return missing
             raise _not_found(qualified)
         return f"Task {qualified} is {changed['lifecycle_state'].lower()}"
     if alteration.action != "set":
@@ -326,6 +333,8 @@ async def _alter(
         )
     task = await task_orchestration_repository.find_task(name, task_database, task_schema)
     if task is None or not owns_task(task, user):
+        if missing:
+            return missing
         raise _not_found(qualified)
     changes: dict[str, Any] = {}
     if "OVERLAP" in alteration.properties:
