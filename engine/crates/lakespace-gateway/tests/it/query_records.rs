@@ -166,6 +166,35 @@ async fn live(stack: &CatalogStack, schema: &str, name: &str) -> Vec<i64> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn only_successful_writes_publish_lineage_and_purge_keeps_it() {
+    with_schema(|stack, schema| async move {
+        let app = connect(&stack.engine_db_config()).await;
+        let (log, _) = start(&stack, &schema, "writer").await;
+        let target = Uuid::now_v7();
+        let source = Uuid::now_v7();
+        let succeeded = Uuid::now_v7();
+        let failed = Uuid::now_v7();
+        let intent = serde_json::json!({"target_id": target.to_string(),
+            "sources": [{"kind":"engine","object_id":source.to_string()}],
+            "statement_kind": "insert"}).to_string();
+        for (id, outcome) in [(succeeded, Outcome::Succeeded), (failed, Outcome::Failed(ErrorCode::Internal))] {
+            log.begin(&begin(id, Kind::Write)).await.unwrap();
+            app.execute(&format!("UPDATE {schema}.gateway_queries SET lineage=$2::text::jsonb WHERE query_id=$1::text::uuid"),
+                &[&id.to_string(), &intent]).await.unwrap();
+            log.finish(id, outcome).await.unwrap();
+        }
+        app.batch_execute(&format!("DELETE FROM {schema}.gateway_queries")).await.unwrap();
+        let rows = app.query(&format!("SELECT query_id::text, target_id::text, sources->0->>'object_id' FROM {schema}.query_write_lineage"), &[]).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get::<_, String>(0), succeeded.to_string());
+        assert_eq!(rows[0].get::<_, String>(1), target.to_string());
+        assert_eq!(rows[0].get::<_, String>(2), source.to_string());
+        assert!(app.batch_execute(&format!("DELETE FROM {schema}.query_write_lineage")).await.is_err());
+    }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
 async fn a_restart_fences_the_old_instance_and_closes_what_it_left_open() {
     with_schema(|stack, schema| async move {
         let (old, closed) = start(&stack, &schema, "gw").await;

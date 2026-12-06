@@ -12,8 +12,9 @@ CREATE TABLE nova_engine.query_write_lineage (
 );
 CREATE INDEX query_lineage_target ON nova_engine.query_write_lineage(target_id,committed_at DESC);
 CREATE INDEX query_lineage_sources ON nova_engine.query_write_lineage USING gin(sources jsonb_path_ops);
+REVOKE INSERT, UPDATE, DELETE ON nova_engine.query_write_lineage FROM nova_engine_app;
 CREATE FUNCTION nova_engine.publish_query_lineage() RETURNS trigger
-LANGUAGE plpgsql SET search_path=pg_catalog AS $body$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $body$
 BEGIN
     INSERT INTO nova_engine.query_write_lineage
         (query_id,target_id,statement_kind,sources,principal,active_role,session_id,committed_at)
@@ -22,6 +23,7 @@ BEGIN
     RETURN NULL;
 END
 $body$;
+REVOKE ALL ON FUNCTION nova_engine.publish_query_lineage() FROM PUBLIC, nova_engine_app;
 CREATE TRIGGER publish_query_lineage AFTER UPDATE OF state ON nova_engine.gateway_queries
     FOR EACH ROW WHEN (NEW.state='succeeded' AND OLD.state<>'succeeded' AND NEW.lineage IS NOT NULL)
     EXECUTE FUNCTION nova_engine.publish_query_lineage();
