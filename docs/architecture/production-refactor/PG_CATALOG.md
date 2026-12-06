@@ -8,8 +8,8 @@ Revision 0019 prepares the thirteen Catalog tables in `nova_meta`:
 `CATALOG_SECURABLE_LINKS` and the retained legacy `CONFIG_EXTERNAL_CATALOGS`.
 `CatalogMetadataRepository` (`backend/app/modules/catalog/metadata_repository.py`)
 owns the ported catalog, connection, securable, business-metadata, lineage and
-link callers. Development activation still awaits verified cutover; the old
-source metadata is retained. See the [current delivery evidence](../../reports/production-refactor/importer-agent-cutover/README.md).
+link callers. The November cutover activated PG. The old external-catalog table is retired
+from application use and its imported rows remain under maintenance controls. See the [current delivery evidence](../../reports/production-refactor/importer-agent-cutover/README.md).
 
 Only LakeSpace's own rows move. What the engine lists for a caller, `SHOW CREATE`,
 information-schema harvests and source reads stay engine observations behind
