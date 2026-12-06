@@ -103,7 +103,8 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   calls `retire_object_privileges`.
 - **Resolving the Ranger plan.** The plan names objects. At apply time each
   object grant is resolved to the live object's ID in the object catalog;
-  the D1.7 equivalence check runs after apply as the gate (ADR-003 D1.7).
+  the [D1.7 gate](RANGER_POLICY_MIGRATION.md#apply-and-verify-committed-grants) reads
+  committed grants after apply and compares offline decisions to the Ranger snapshot.
 - **User role grants.** `nova_user_roles.role_name` references `nova_roles`,
   so a user is granted only a role the store has. The migration creates no
   role: once the epoch is published the migrator cannot write the audit log.
@@ -255,8 +256,6 @@ a user is refused, and the static configuration has no user privileges.
 - **The rest of D1.1:**
   - The engine reads roles, the hierarchy and privileges from this store
     instead of a governance script.
-  - The Ranger plan's apply resolves object names to IDs and writes the
-    grants here, and the D1.7 check runs after apply.
   - The ownership reconciler also calls `retire_object_privileges`.
   - Granting the task worker's role `IMPERSONATE` on each task owner: no
     caller writes these grants yet; an administrator calls

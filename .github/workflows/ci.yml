@@ -819,6 +819,17 @@ jobs:
           export LAKESPACE_TEST_METADATA_ADMIN_DSN LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged
           uv run pytest tests/integration/test_proxy_gateway_e2e.py -m "gateway and metadata_pg" -v -rs
 
+      - name: Ranger decisions after applying grants to PostgreSQL 17
+        working-directory: backend
+        env:
+          LAKESPACE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+          LAKESPACE_POLICY_DECISIONS_BIN: ${{ github.workspace }}/engine/target/debug/examples/policy_decisions
+        run: |
+          LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
+          export LAKESPACE_TEST_METADATA_ADMIN_DSN LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged
+          uv run pytest tests/integration/test_ranger_applied_gate.py -m "metadata_pg and policy_equivalence" -v -rs --junitxml="$RUNNER_TEMP/ranger-applied.xml"
+          python -c 'import sys, xml.etree.ElementTree as E; s=E.parse(sys.argv[1]).find("testsuite"); assert int(s.attrib["tests"]) > 0 and s.attrib["skipped"] == "0"' "$RUNNER_TEMP/ranger-applied.xml"
+
       - name: Tear down PostgreSQL
         if: always()
         run: docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" down -v || true
