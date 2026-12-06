@@ -308,7 +308,7 @@ class NotebookRuntimeWorker:
         *,
         timeout: float | None = None,
     ) -> dict[str, Any]:
-        """Run a trusted ``nova_runtime`` call and return its payload.
+        """Run a trusted ``lakespace_runtime`` call and return its payload.
 
         ``on_stream`` receives stdout/stderr that arrives during the call: the
         kernel can flush a cell's last output after the cell reports done.
@@ -776,7 +776,7 @@ class NotebookRuntimeWorker:
             status = "failed"
             message = collector.error.get("message") or ""
         # Jupyter restarts a kernel that died (most often out of memory) on its
-        # own, without Nova's bootstrap: novaduck and SQL cells would not work
+        # own, without Nova's bootstrap: lakespace and SQL cells would not work
         # until the person restarted the runtime. Restart it the Nova way.
         kernel_died = (collector.error or {}).get("name") == KERNEL_DIED
         if kernel_died:

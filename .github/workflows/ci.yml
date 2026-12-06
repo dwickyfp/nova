@@ -1160,6 +1160,90 @@ jobs:
         working-directory: backend
         run: docker compose down -v || true
 
+  frontend-image:
+    # The production frontend image (docker/frontend.Dockerfile, W5 R12):
+    # built and run read-only as its unprivileged user, then checked for SPA
+    # deep links, cache headers, precompressed assets, security headers,
+    # /config.js from the environment and /healthz, and smoke-tested in
+    # Chromium for Content-Security-Policy violations. Containers run only
+    # here, never on a developer machine.
+    name: Frontend image (nginx, CSP, smoke)
+    needs: [changes]
+    if: needs.changes.outputs.frontend == 'true' && needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -f docker/frontend.Dockerfile -t lakespace-frontend:ci .
+
+      - name: Report the image size (target 30 MB compressed)
+        run: |
+          size=$(docker image inspect lakespace-frontend:ci --format '{{.Size}}')
+          compressed=$(docker save lakespace-frontend:ci | gzip -c | wc -c)
+          mb() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1048576 }'; }
+          line="Frontend image: $(mb "$size") MB unpacked, $(mb "$compressed") MB compressed (target 30 MB)"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$compressed" -gt $((30 * 1048576)) ]; then
+            echo "::warning::$line"
+          fi
+
+      - name: A bad setting stops the container
+        run: |
+          if docker run --rm --read-only --tmpfs /tmp \
+              -e LAKESPACE_STUDIO_MAPCN_ENABLED=maybe lakespace-frontend:ci; then
+            echo "the container started with an invalid setting" >&2
+            exit 1
+          fi
+
+      - name: Start the container read-only, unprivileged
+        run: |
+          docker run -d --name lakespace-frontend-ci --read-only --tmpfs /tmp:rw,size=16m \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -e LAKESPACE_STUDIO_MAPCN_ENABLED=false -p 127.0.0.1:8080:8080 lakespace-frontend:ci
+          test "$(docker inspect lakespace-frontend-ci --format '{{.Config.User}}')" = "101"
+          for _ in $(seq 1 30); do
+            state=$(docker inspect lakespace-frontend-ci --format '{{.State.Health.Status}}')
+            [ "$state" = "healthy" ] && break
+            sleep 2
+          done
+          test "$state" = "healthy" || { docker logs lakespace-frontend-ci; exit 1; }
+
+      - name: Routes, headers and compression
+        run: bash docker/frontend/check-image.sh
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.8.0
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install Playwright
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium --with-deps
+
+      - name: Browser smoke (CSP, workers, notebook output frame)
+        working-directory: frontend
+        run: node scripts/image-smoke.mjs http://127.0.0.1:8080
+
+      - name: Container logs
+        if: failure()
+        run: docker logs lakespace-frontend-ci || true
+
+      - name: Remove the container
+        if: always()
+        run: docker rm -f lakespace-frontend-ci || true
+
   frontend:
     name: Frontend (lint, build, vitest)
     needs: [changes]
