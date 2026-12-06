@@ -5,8 +5,10 @@ Python client and the contract tests. The Engine Port exposes it as
 `EngineSession.analyze`, on engines whose `analyzes_statements` holds.
 Consumers move one at a time (Lane C, W5 R11); the checklist is in
 W5_CUTOVER_PLAN.md, "App users of the SQL parser". The first to move is the
-Studio assistant's `validate_sql`. Autopilot shapes and rewrites are a later
-stage.
+Studio assistant's `validate_sql`. Autopilot shapes use
+`AnalyzeAutopilotQuery` (below); Autopilot has no query rewrite on LakeSpace,
+and its materialized-view candidates become dynamic tables
+(W5_CUTOVER_PLAN.md, "Autopilot materialized-view candidates on LakeSpace").
 
 The gateway is meant to be the only SQL parser (W5 decision R11). The app
 classifies SQL through the `AnalyzeStatements` Flight action, which runs the
@@ -70,9 +72,10 @@ the statement count, never the text.
 
 Outside this contract: the tokenizer and lexer uses (the Ranger policy
 expression tokenizer, AI usage token counting) stay local, because they do
-not parse SQL statements. Rewrites (Autopilot's qualified names, snapshot
-pinning and materialized view shapes) are a later action, built when Lane C
-moves Autopilot.
+not parse SQL statements. Autopilot's qualified names, snapshot mapping and
+aggregate shapes come from `AnalyzeAutopilotQuery`. A transparent rewrite of
+a query onto a dynamic table is a post-cutover item (C in
+W5_CUTOVER_PLAN.md, "Autopilot materialized-view candidates on LakeSpace").
 
 ## Python client
 
