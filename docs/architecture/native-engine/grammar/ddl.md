@@ -373,9 +373,9 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   a table in it, as `SHOW` lists it. Kinds without objects yet are
   `LAKESPACE_FEATURE_UNSUPPORTED`.
 - Implemented now (NSQL-SHOW-001): `SHOW DATABASES | SCHEMAS | TABLES |
-  VIEWS | COLUMNS | STREAMS | TASKS | DYNAMIC TABLES` and the
+  VIEWS | COLUMNS | STREAMS | TASKS | TASK RUNS | DYNAMIC TABLES` and the
   `information_schema` views `databases`, `schemata`, `tables`, `views`,
-  `columns`, `streams`, `tasks` and `dynamic_tables`, with the same rows
+  `columns`, `streams`, `tasks`, `task_runs` and `dynamic_tables`, with the same rows
   and columns. `SHOW QUERIES` and `SHOW TABLE HEALTH` are inspectors
   without a view. The other kinds are `LAKESPACE_FEATURE_UNSUPPORTED` until
   their objects exist.
