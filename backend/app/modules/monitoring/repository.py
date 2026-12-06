@@ -34,16 +34,16 @@ def _admin():
 
 
 _INTERNAL_LOAD_DBS = ("_statistics_", "NOVA_SYSTEM")
-_LOADS_CACHE_KEY = "nova:monitoring:loads:recent"
-_LOADS_REFRESH_LOCK = "nova:monitoring:loads:refreshing"
+_LOADS_CACHE_KEY = "lakespace:monitoring:loads:recent"
+_LOADS_REFRESH_LOCK = "lakespace:monitoring:loads:refreshing"
 #: An answer this recent is served as is; an older one is served while refreshed.
 _LOADS_FRESH_SECONDS = 30
 #: How long a stale answer may still be served before a visit waits again.
 _LOADS_KEEP_SECONDS = 600
 _LOADS_LOCK_SECONDS = 60
 _BACKGROUND: set["asyncio.Task[Any]"] = set()
-_STATS_CACHE_KEY = "nova:monitoring:loads:stats"
-_STATS_REFRESH_LOCK = "nova:monitoring:loads:stats:refreshing"
+_STATS_CACHE_KEY = "lakespace:monitoring:loads:stats"
+_STATS_REFRESH_LOCK = "lakespace:monitoring:loads:stats:refreshing"
 #: The history page shows recent loads; older ones stay reachable by database.
 _LOADS_SCAN_LIMIT = 5000
 _LOAD_COLUMNS = (

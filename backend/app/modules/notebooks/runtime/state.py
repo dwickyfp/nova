@@ -4,19 +4,19 @@ Redis owns runtime sessions, queues, leases and events (root AGENTS.md); the
 durable record of executions and runtime lifecycles is in ``NOVA_SYSTEM``.
 Every key here expires on its own.
 
-* ``nova:nb:rt:<runtime>``      hash: the live runtime. Its existence is what a
+* ``lakespace:nb:rt:<runtime>``      hash: the live runtime. Its existence is what a
   notebook data token is bound to, so deleting it revokes Nova data access.
-* ``nova:nb:active:<notebook>`` the notebook's live runtime id.
-* ``nova:nb:last:<notebook>``   hash: how the last runtime ended.
-* ``nova:nb:runtimes``          set of live runtime ids (quotas, sweeps).
-* ``nova:nb:q:<runtime>``       list of queued job ids (FIFO).
-* ``nova:nb:job:<job>``         hash: one job (start, execute, restart, …).
-* ``nova:nb:lease:<runtime>``   the worker draining the runtime's queue.
-* ``nova:nb:exec:<execution>``  hash: an execution while queued or running.
-* ``nova:nb:inflight:<notebook>`` hash: cell id → execution id not yet finished.
-* ``nova:nb:cancel:<execution>`` flag: cancel this execution.
-* ``nova:nb:ev:<notebook>``     stream: events for the notebook's open tabs.
-* ``nova:nb:wake``              stream: "a runtime has work" signals.
+* ``lakespace:nb:active:<notebook>`` the notebook's live runtime id.
+* ``lakespace:nb:last:<notebook>``   hash: how the last runtime ended.
+* ``lakespace:nb:runtimes``          set of live runtime ids (quotas, sweeps).
+* ``lakespace:nb:q:<runtime>``       list of queued job ids (FIFO).
+* ``lakespace:nb:job:<job>``         hash: one job (start, execute, restart, …).
+* ``lakespace:nb:lease:<runtime>``   the worker draining the runtime's queue.
+* ``lakespace:nb:exec:<execution>``  hash: an execution while queued or running.
+* ``lakespace:nb:inflight:<notebook>`` hash: cell id → execution id not yet finished.
+* ``lakespace:nb:cancel:<execution>`` flag: cancel this execution.
+* ``lakespace:nb:ev:<notebook>``     stream: events for the notebook's open tabs.
+* ``lakespace:nb:wake``              stream: "a runtime has work" signals.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from typing import Any
 
 from app.core.redis import session_store
 
-PREFIX = "nova:nb:"
+PREFIX = "lakespace:nb:"
 RUNTIMES = f"{PREFIX}runtimes"
 WAKE = f"{PREFIX}wake"
 DAY = 86_400

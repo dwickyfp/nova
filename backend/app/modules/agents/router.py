@@ -1915,7 +1915,7 @@ async def cancel_agent_run(
     if state["status"] == "running":
         if session_store._redis is None:
             raise HTTPException(503, "Run coordination is unavailable")
-        await session_store._redis.set(f"nova:agent-run:cancel:{run_id}", "1", ex=3600)
+        await session_store._redis.set(f"lakespace:agent-run:cancel:{run_id}", "1", ex=3600)
         await write_audit_log(
             event_type="AGENT_RUN", user_name=user["username"], action="CANCEL",
             object_type="AGENT_RUN", object_name=run_id, status="SUCCESS",
@@ -2558,7 +2558,7 @@ async def send_agent_message(
                 await asyncio.sleep(0.5)
                 try:
                     if session_store._redis is not None and await session_store._redis.get(
-                        f"nova:agent-run:cancel:{run_id}"
+                        f"lakespace:agent-run:cancel:{run_id}"
                     ):
                         task.cancel()
                         return
@@ -2717,7 +2717,7 @@ async def send_agent_message(
         headers={
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
-            "X-Nova-Run-ID": run_id,
+            "X-LakeSpace-Run-ID": run_id,
         },
     )
 

@@ -1,10 +1,10 @@
 {
   "id": null,
   "uid": "nova-starrocks",
-  "title": "Nova | StarRocks engine",
+  "title": "LakeSpace | StarRocks engine",
   "description": "Frontend query service and backend storage and compute health.",
   "tags": [
-    "nova",
+    "lakespace",
     "operations"
   ],
   "timezone": "browser",

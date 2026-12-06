@@ -16,7 +16,7 @@ stages and, through governed write-back, Postgres and Snowflake tables.
 ```
 Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis queue + per-runtime lease
         ▲ SSE (Last-Event-ID)              │                         │
-        └── Redis stream nova:nb:ev:<nb>@<person> ◄─┴── notebook runtime worker (nova-worker)
+        └── Redis stream lakespace:nb:ev:<nb>@<person> ◄─┴── notebook runtime worker (nova-worker)
                                                     │ OpenSandbox SDK 1.2.0
                                                     ▼
                                   opensandbox-server (compose, only holder of docker.sock)

@@ -26,10 +26,10 @@ from app.modules.intelligence.contracts import fingerprint
 
 logger = logging.getLogger(__name__)
 
-_PREFIX = "nova:news:proof:"
-_EPOCH = "nova:news:access-epoch"
-_READERS = "nova:news:readers"
-_SETTLING = "nova:news:access-settling"
+_PREFIX = "lakespace:news:proof:"
+_EPOCH = "lakespace:news:access-epoch"
+_READERS = "lakespace:news:readers"
+_SETTLING = "lakespace:news:access-settling"
 
 Digests = dict[tuple[str, str, str | None], tuple[str, int]]
 

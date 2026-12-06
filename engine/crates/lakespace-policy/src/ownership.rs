@@ -17,7 +17,7 @@
 //! owner, so neither a retry nor the reconciler ever overrides a later
 //! `GRANT OWNERSHIP`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -101,6 +101,11 @@ pub trait CatalogObjects: Send + Sync {
 
     /// Those of `ids` the catalog has no object for.
     async fn missing(&self, ids: &[String]) -> Result<Vec<String>>;
+
+    /// Refreshes a writable catalog's display and run role from the authority.
+    async fn refresh_owner(&self, _id: &str, _store: &dyn OwnershipStore) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// What a `CREATE` did about the new object's owner.
@@ -188,22 +193,19 @@ impl Reconciler {
             let objects = self.catalog.scan(after.as_deref(), self.page).await?;
             let Some(last) = objects.last() else { break };
             after = Some(last.id.clone());
-            let recorded: BTreeMap<&str, &str> = objects
-                .iter()
-                .filter_map(|o| Some((o.id.as_str(), o.owner_role.as_deref()?)))
-                .collect();
-            let ids: Vec<String> = recorded.keys().map(|id| (*id).to_owned()).collect();
-            let owned: BTreeSet<String> = self
-                .store
-                .owners(&ids)
-                .await?
-                .into_iter()
-                .map(|(id, _)| id)
-                .collect();
-            for (id, role) in recorded {
-                if owned.contains(id) {
+            let ids: Vec<String> = objects.iter().map(|o| o.id.clone()).collect();
+            let owned: BTreeMap<_, _> = self.store.owners(&ids).await?.into_iter().collect();
+            for object in &objects {
+                let id = object.id.as_str();
+                if let Some(authority) = owned.get(id) {
+                    if object.owner_role.as_ref() != Some(authority) {
+                        self.catalog.refresh_owner(id, self.store.as_ref()).await?;
+                    }
                     continue;
                 }
+                let Some(role) = object.owner_role.as_deref() else {
+                    continue;
+                };
                 if self
                     .store
                     .grant_if_unowned(id, role, Source::Reconcile)

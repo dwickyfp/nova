@@ -7,10 +7,12 @@ from contextlib import asynccontextmanager
 from app.core.config import settings
 from app.core.redis import session_store
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.query_autopilot.models import Scope
+from app.modules.query_autopilot.models import Enrollment, Policy, Scope
+from app.modules.query_autopilot.repository import current_lease, repository
 from app.modules.query_autopilot.telemetry import purpose
 from app.modules.task_orchestration.credentials import CredentialUnavailable
 from app.modules.task_orchestration.execution import DelegateExecutor
+from app.sql_frontend.engine.port import ActingAs
 
 
 class AuthorizationUnavailable(ValueError):
@@ -43,6 +45,27 @@ class AuthorizedSQL:
     def __init__(self, executor: DelegateExecutor | None = None) -> None:
         self.executor = executor
 
+    async def job_binding(self, scope: Scope) -> ActingAs:
+        async with repository.transaction():
+            job = await repository.delegated_job()
+            if not job or not job.get("enrollment_id"):
+                raise AuthorizationUnavailable("job_enrollment_unavailable")
+            raw = await repository.get("enrollments", job["enrollment_id"])
+            if not raw:
+                raise AuthorizationUnavailable("job_enrollment_unavailable")
+            enrollment = Enrollment.model_validate(raw)
+            policy = Policy.model_validate(await repository.get("policies", "default") or {})
+        if (not enrollment.enabled or not policy.collection_enabled
+                or job.get("enrollment_revision") != enrollment.version
+                or job.get("policy_version") != policy.version
+                or scope != enrollment.scope or job.get("cohort_id") != scope.cohort_id):
+            raise AuthorizationUnavailable("job_enrollment_changed")
+        return ActingAs(
+            owner=scope.principal, role=scope.active_role, work=f"autopilot:{job['id']}",
+            enrollment_id=enrollment.id, enrollment_revision=enrollment.version,
+            security_context_version=scope.security_context_version,
+        )
+
     async def capabilities(self):
         """The selected engine's capabilities; Nova answers without StarRocks."""
         from app.sql_frontend.engine import current_engine
@@ -51,6 +74,8 @@ class AuthorizedSQL:
 
     @asynccontextmanager
     async def connection(self, scope: Scope, *, session_id: str | None = None):
+        from app.sql_frontend.engine import current_engine
+
         if not scope.active_role:
             raise AuthorizationUnavailable("explicit_active_role_required")
         if scope.catalog != "default_catalog":
@@ -68,15 +93,20 @@ class AuthorizedSQL:
             ):
                 raise AuthorizationUnavailable("security_context_changed")
             from app.core.security import session_password
-            from app.sql_frontend.engine import current_engine
 
             async with current_engine().connect_as_caller(
-                scope.principal, session_password(session["encrypted_password"])
+                scope.principal, session_password(session["encrypted_password"]),
+                identity=context, database=scope.database
             ) as engine_session:
                 yield engine_session
         elif self.executor is not None:
             try:
-                async with self.executor.owner_connection(scope.principal) as conn:
+                if current_engine().signs_in_by_identity:
+                    binding = await self.job_binding(scope)
+                    connection = self.executor.autopilot_connection(binding)
+                else:
+                    connection = self.executor.owner_connection(scope.principal)
+                async with connection as conn:
                     yield conn
             except CredentialUnavailable:
                 raise AuthorizationUnavailable("delegated_credential_unavailable") from None
@@ -94,7 +124,10 @@ class AuthorizedSQL:
         confirm: bool = False,
     ):
         from app.modules.query.service import query_service
+        from app.sql_frontend.engine import current_engine
 
+        if current_lease() is not None and current_engine().signs_in_by_identity:
+            await self.job_binding(scope)
         await validate_policy_revision(scope)
         try:
             with purpose(category):

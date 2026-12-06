@@ -273,8 +273,8 @@ async def test_supervisor_reaps_children_on_every_exit(reason, monkeypatch):
 ])
 def test_health_requires_this_roles_fresh_heartbeat(stamp, up, service, expected):
     body = (
-        f'nova_service_up{{service="{service}"}} {up}\n'
-        f'nova_service_last_heartbeat_timestamp_seconds{{service="{service}"}} {stamp}\n'
+        f'lakespace_service_up{{service="{service}"}} {up}\n'
+        f'lakespace_service_last_heartbeat_timestamp_seconds{{service="{service}"}} {stamp}\n'
     )
     assert healthy(body, "ml-worker", now=100, stale_seconds=30) is expected
 
@@ -489,10 +489,10 @@ async def test_monitors_run_beside_the_workload_and_stop_with_it():
 @pytest.mark.parametrize("ready_value,expected", [(1, True), (0, False), (None, False)])
 def test_readiness_also_requires_metadata(ready_value, expected):
     body = (
-        'nova_service_up{service="ml-worker"} 1\n'
-        'nova_service_last_heartbeat_timestamp_seconds{service="ml-worker"} 100\n'
+        'lakespace_service_up{service="ml-worker"} 1\n'
+        'lakespace_service_last_heartbeat_timestamp_seconds{service="ml-worker"} 100\n'
     )
     if ready_value is not None:
-        body += f'nova_metadata_ready{{service="ml-worker"}} {ready_value}\n'
+        body += f'lakespace_metadata_ready{{service="ml-worker"}} {ready_value}\n'
     assert healthy(body, "ml-worker", now=100, stale_seconds=30) is True
     assert healthy(body, "ml-worker", now=100, stale_seconds=30, ready=True) is expected

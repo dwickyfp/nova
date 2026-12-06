@@ -26,7 +26,10 @@ fn not_a_database_statement(what: &str) -> LakeSpaceError {
 impl LakeSpaceSession {
     /// `database.schema` from a schema name as written: one part names a
     /// schema of the current database.
-    fn schema_name(&self, name: &sqlparser::ast::ObjectName) -> Result<(String, String)> {
+    pub(super) fn schema_name(
+        &self,
+        name: &sqlparser::ast::ObjectName,
+    ) -> Result<(String, String)> {
         let (database, _) = self.current();
         match parts(name).as_slice() {
             [s] => Ok((database, s.clone())),

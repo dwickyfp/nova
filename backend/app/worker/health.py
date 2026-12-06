@@ -26,11 +26,11 @@ def healthy(
         for sample in family.samples
         if sample.labels == {"service": service}
     }
-    stamp = values.get("nova_service_last_heartbeat_timestamp_seconds", 0)
-    if ready and values.get("nova_metadata_ready") != 1:
+    stamp = values.get("lakespace_service_last_heartbeat_timestamp_seconds", 0)
+    if ready and values.get("lakespace_metadata_ready") != 1:
         return False
     return (
-        values.get("nova_service_up") == 1
+        values.get("lakespace_service_up") == 1
         and stamp > 0
         and 0 <= now - stamp <= stale_seconds
     )

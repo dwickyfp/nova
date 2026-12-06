@@ -380,7 +380,7 @@ it("remembers Stop before acceptance and cancels the accepted server run", async
   expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/cancel"))).toBe(false);
   accept!(new Response(new ReadableStream({
     start(controller) { responseStream = controller; },
-  }), { headers: { "Content-Type": "text/event-stream", "X-Nova-Run-ID": "pending-run" } }));
+  }), { headers: { "Content-Type": "text/event-stream", "X-LakeSpace-Run-ID": "pending-run" } }));
   await vi.waitFor(() => expect(fetch.mock.calls.filter(([url]) =>
     String(url).endsWith("/agents/a1/threads/t1/runs/pending-run/cancel"))).toHaveLength(1));
 });
@@ -1152,7 +1152,7 @@ describe("studio transcript click-through", () => {
               'event: thinking\ndata: {"phase":"plan","text":"Reconsidering","status":"running"}\n\n',
             )));
           },
-        }), { headers: { "Content-Type": "text/event-stream", "X-Nova-Run-ID": "deepen-run" } });
+        }), { headers: { "Content-Type": "text/event-stream", "X-LakeSpace-Run-ID": "deepen-run" } });
       }
       if (url.endsWith("/runs/deepen-run/cancel")) {
         if (serverCloses) {

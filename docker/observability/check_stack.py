@@ -222,26 +222,26 @@ def check_instant_vector(payload: Any, name: str) -> Check:
 def metric_queries(topology: str = "single") -> dict[str, str]:
     split = topology == "split"
     queries = {
-        f"Startup {service}": f'nova_service_up{{job="{job}",service="{service}"}}'
+        f"Startup {service}": f'lakespace_service_up{{job="{job}",service="{service}"}}'
         for job, (service, _, _) in APP_TARGETS.items()
     }
     for role in WORKER_TARGETS:
-        queries[f"Startup {role}"] = f'nova_service_up{{job="nova-worker",service="{role}"}}'
+        queries[f"Startup {role}"] = f'lakespace_service_up{{job="nova-worker",service="{role}"}}'
     if split:
         for job, service in SPLIT_TARGETS.items():
-            queries[f"Startup {service}"] = f'nova_service_up{{job="{job}",service="{service}"}}'
+            queries[f"Startup {service}"] = f'lakespace_service_up{{job="{job}",service="{service}"}}'
     proxy_job = "nova-proxy" if split else "nova-backend"
-    queries["SQL proxy listener"] = f'nova_proxy_listener_up{{job="{proxy_job}"}}'
+    queries["SQL proxy listener"] = f'lakespace_proxy_listener_up{{job="{proxy_job}"}}'
     queries["Search indexing metrics"] = (
-        'count(nova_search_builds_active{job="nova-worker",'
+        'count(lakespace_search_builds_active{job="nova-worker",'
         'service="nova-maintenance-worker"}) > bool 0'
     )
     queries["Search build error metrics"] = (
-        'count(nova_search_build_errors_total{job="nova-worker",'
+        'count(lakespace_search_build_errors_total{job="nova-worker",'
         'service="nova-maintenance-worker"}) > bool 0'
     )
     queries["Search indexing poll succeeded"] = (
-        'nova_search_last_successful_poll_timestamp_seconds{job="nova-worker",'
+        'lakespace_search_last_successful_poll_timestamp_seconds{job="nova-worker",'
         'service="nova-maintenance-worker"} > bool 0'
     )
     queries["Redis service"] = 'redis_up{job="redis"}'
