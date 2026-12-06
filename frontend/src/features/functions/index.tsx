@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useNavigate } from '@tanstack/react-router'
 import {
@@ -14,7 +14,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -34,7 +33,8 @@ import { Fact, IconTile, TableFooterBar } from '@/features/stages/stage-ui'
 import { cn } from '@/lib/utils'
 import { NewFunctionDialog } from './new-function-dialog'
 import {
-  deleteUDF,
+  BUILTIN_UDFS,
+  dropFunctionSql,
   fetchBuiltinFunctions,
   fetchUDFs,
   type UserDefinedFunction,
@@ -57,12 +57,16 @@ function signature(fn: Pick<UserDefinedFunction, 'name' | 'args'>) {
   return `${fn.name}(${fn.args ?? ''})`
 }
 
+/** Global functions and LakeSpace's own AI and ML functions are not dropped from here. */
+function deletable(fn: UserDefinedFunction) {
+  return fn.scope !== 'global' && !BUILTIN_UDFS.has(fn.name.toUpperCase())
+}
+
 /**
  * Functions (frame 07): user-defined functions by language, and the engine's
  * built-in functions, in one table under the group header.
  */
 export default function FunctionsPage() {
-  const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [tab, setTab] = useState<Tab>('all')
   const [search, setSearch] = useState('')
@@ -70,7 +74,6 @@ export default function FunctionsPage() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(50)
   const [createOpen, setCreateOpen] = useState(false)
-  const [dropTarget, setDropTarget] = useState<UserDefinedFunction | null>(null)
 
   const udfQuery = useQuery({ queryKey: ['functions', 'udf'], queryFn: fetchUDFs })
   const builtinQuery = useQuery({
@@ -78,17 +81,11 @@ export default function FunctionsPage() {
     queryFn: fetchBuiltinFunctions,
   })
 
-  const deleteMutation = useMutation({
-    mutationFn: (fn: UserDefinedFunction) => deleteUDF(fn),
-    onSuccess: (_res, fn) => {
-      queryClient.invalidateQueries({ queryKey: ['functions', 'udf'] })
-      toast.success(`Function "${fn.name}" deleted`)
-      setDropTarget(null)
-    },
-    onError: (err: Error) => {
-      toast.error(err.message || 'Failed to delete function')
-    },
-  })
+  // Creating and deleting run as SQL in a new worksheet on the caller's
+  // session, so the engine's authorization decides and a refusal shows there.
+  const openSql = (title: string, sql: string) =>
+    void navigate({ to: '/workspaces', search: { q: sql, title } })
+  const dropFunction = (fn: UserDefinedFunction) => openSql(`Drop ${fn.name}`, dropFunctionSql(fn))
 
   const udfs = useMemo(() => udfQuery.data?.functions ?? [], [udfQuery.data])
   const builtins = useMemo(() => builtinQuery.data?.functions ?? [], [builtinQuery.data])
@@ -382,11 +379,11 @@ export default function FunctionsPage() {
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
                                   variant='destructive'
-                                  disabled={fn.scope === 'global'}
-                                  onClick={() => setDropTarget(fn)}
+                                  disabled={!deletable(fn)}
+                                  onClick={() => dropFunction(fn)}
                                 >
                                   <Trash2 />
-                                  {fn.scope === 'global' ? 'Global functions cannot be deleted here' : 'Delete function…'}
+                                  {deletable(fn) ? 'Delete function…' : 'LakeSpace functions cannot be deleted'}
                                 </DropdownMenuItem>
                               </DropdownMenuContent>
                             </DropdownMenu>
@@ -415,21 +412,7 @@ export default function FunctionsPage() {
       <NewFunctionDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        onOpenSql={(sql) => void navigate({ to: '/workspaces', search: { q: sql } })}
-      />
-      <ConfirmDialog
-        open={Boolean(dropTarget)}
-        onOpenChange={(open) => {
-          if (!open) setDropTarget(null)
-        }}
-        title={`Delete ${dropTarget?.name ?? ''}?`}
-        desc={`Queries, views and tasks that call ${dropTarget ? signature(dropTarget) : 'it'} stop working. This cannot be undone.`}
-        destructive
-        confirmText='Delete function'
-        isLoading={deleteMutation.isPending}
-        handleConfirm={() => {
-          if (dropTarget) deleteMutation.mutate(dropTarget)
-        }}
+        onOpenSql={(sql, name) => openSql(`Create ${name}`, sql)}
       />
     </div>
   )

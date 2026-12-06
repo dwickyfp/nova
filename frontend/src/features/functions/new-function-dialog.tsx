@@ -136,7 +136,7 @@ export function NewFunctionDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
   database?: string
-  onOpenSql: (sql: string) => void
+  onOpenSql: (sql: string, name: string) => void
 }) {
   const activeRole = useAuthStore((state) => state.auth.user?.activeRole ?? null)
   const epoch = useAuthStore((state) => state.securityEpoch)
@@ -353,7 +353,7 @@ export function NewFunctionDialog({
             <Button
               disabled={Boolean(problem)}
               onClick={() => {
-                onOpenSql(buildFunctionSql(fn))
+                onOpenSql(buildFunctionSql(fn), fn.name)
                 onOpenChange(false)
               }}
             >

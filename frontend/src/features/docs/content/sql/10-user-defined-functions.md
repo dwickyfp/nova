@@ -62,8 +62,8 @@ function your role can see. The tabs split them by language (**SQL**,
 **Python**, **Java**) and show the **Built-in** functions with their
 **Category** and **Description**. Search by name, or click **+ Database** (or
 **+ Category** on **Built-in**) to filter. Each function's **...** menu has
-**Copy signature** and **Delete function...**; global functions cannot be
-deleted there.
+**Copy signature** and **Delete function...**. LakeSpace's global and AI
+functions cannot be deleted there.
 
 **New function** (on the **Functions** page, or on a database's **Functions**
 in **Database Explorer**) opens a form:
@@ -98,7 +98,12 @@ tab in **Database Explorer** lists it.
 
 ## Remove a function
 
-Name the argument types, exactly as you created them:
+On the **Functions** page, open the function's **...** menu and choose
+**Delete function...**. A new SQL file opens with the `DROP FUNCTION`
+statement for that function. Read it, then click **Run**. If your role may not
+drop the function, the SQL file shows why and nothing is removed.
+
+To write it yourself, name the argument types exactly as you created them:
 
 ```sql
 DROP FUNCTION docs_udf_examples.add_one(INT)

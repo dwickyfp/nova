@@ -173,6 +173,7 @@ import { explainPlanFromResult } from "./explain-plan";
 import { roleSwitchFromResults } from "./session-role";
 import {
   createStarterTemplateFile,
+  createWorksheetFile,
   getStarterTemplate,
 } from "./starter-templates";
 import { ExplainTreeView } from "./explain-tree";
@@ -1679,21 +1680,21 @@ export function WorkspacesPage() {
 
   useEffect(() => {
     const templateId = search.template;
-    // Cleared once the file opens, so the same template can start another file.
-    if (!templateId) handledTemplateRef.current = null;
     const template = templateId ? getStarterTemplate(templateId) : undefined;
+    // `?q=<sql>` without a file is SQL another page hands over, such as New
+    // function's CREATE FUNCTION: it opens in a new worksheet of its own.
+    const handed = !template && !search.file && search.q ? search.q : undefined;
+    const key = template ? `template:${template.id}` : handed ? `q:${handed}` : null;
+    // Cleared once the file opens, so the same link can start another file.
+    if (!key) handledTemplateRef.current = null;
     const tree = workspaceTreeQuery.data;
     const context = queryContextQuery.data;
-    if (
-      !template ||
-      !tree ||
-      !context ||
-      handledTemplateRef.current === templateId
-    )
-      return;
-    handledTemplateRef.current = templateId ?? null;
+    if (!key || !tree || !context || handledTemplateRef.current === key) return;
+    handledTemplateRef.current = key;
 
-    void createStarterTemplateFile(template, tree.entries)
+    void (template
+      ? createStarterTemplateFile(template, tree.entries)
+      : createWorksheetFile(search.title ?? "Untitled", handed ?? "", tree.entries))
       .then((response) => {
         setOpenTabIds((prev) => [...new Set([...prev, response.entry.id])]);
         setActiveTabId(response.entry.id);
@@ -1727,11 +1728,14 @@ export function WorkspacesPage() {
         toast.error(
           error instanceof Error
             ? error.message
-            : "Failed to create template worksheet.",
+            : "Failed to create the worksheet.",
         );
       });
   }, [
     search.template,
+    search.q,
+    search.file,
+    search.title,
     workspaceTreeQuery.data,
     queryContextQuery.data,
     queryClient,
