@@ -291,16 +291,28 @@ class CustomToolRunner:
         if len(sql) > _MAX_SQL_CHARS:
             return ToolOutcome(ok=False, summary="", error="The custom tool SQL is too large.")
 
-        statements = split_sql_statements(sql)
-        if not statements:
-            return ToolOutcome(ok=False, summary="", error="This tool has no SQL to run.")
-
-        from app.modules.query.sql_pipeline import guard_user_statement
-
+        engine = current_engine()
         try:
-            guard_user_statement(
-                sql, confirm_destructive=True, allow_stage_export=True
-            )
+            if engine.analyzes_statements:
+                from app.common.sql_guard import guard_sql
+                from app.modules.assistant.tools import policy
+
+                analysis = await policy.analyze_as_caller(
+                    sql, user=user, engine=engine,
+                    database=self.tool.get("database_name") or getattr(context, "database", None),
+                )
+                if analysis is None or analysis.error or any(s.error for s in analysis.statements):
+                    raise ValueError("Engine analysis unavailable")
+                statements = [analysis.text(sql, s) for s in analysis.statements]
+                for statement in statements:
+                    guard_sql(statement, allow_stage_export=True)
+            else:
+                from app.modules.query.sql_pipeline import guard_user_statement
+
+                statements = split_sql_statements(sql)
+                guard_user_statement(sql, confirm_destructive=True, allow_stage_export=True)
+            if not statements:
+                return ToolOutcome(ok=False, summary="", error="This tool has no SQL to run.")
         except Exception:
             try:
                 await write_audit_log(
