@@ -191,6 +191,15 @@ class LakeSpaceUserRepository:
         row["roles"] = [role["role_name"] for role in await cursor.fetchall()]
         return row
 
+    async def role_holders(self, role: str) -> list[str]:
+        """The users granted ``role`` directly, by name. Administrators only."""
+        await self._bound()
+        cursor = await self.connection.execute(
+            "SELECT user_name FROM nova_meta.nova_user_roles WHERE role_name=%s "
+            "ORDER BY user_name", (fold_role(role.strip()),),
+        )
+        return [row["user_name"] for row in await cursor.fetchall()]
+
     async def accountadmin_holders(self) -> list[str]:
         """The unlocked users who hold ``accountadmin``, by name."""
         await self._bound()

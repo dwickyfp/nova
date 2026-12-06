@@ -173,6 +173,27 @@ Users and their role assignments are `app.modules.auth.user_store.LakeSpaceUserR
 LakeSpace engine use these two. Tests: `backend/tests/integration/test_metadata_policy_store_api.py`
 on PG17 in CI's metadata job.
 
+On the LakeSpace engine, the users router's role endpoints go to
+`app.modules.users.lakespace_roles.LakeSpaceRoleAdmin` over these two
+repositories. Those endpoints are list, create, detail, drop, members,
+the privileges read, and assigning and revoking a user's role. Responses
+keep the shapes of the StarRocks path:
+
+- members are `users`, `nested_roles` (what the role inherits) and
+  `parent_roles` (roles that inherit it);
+- privileges use the grant row keys, with `AUTHORIZATION_PROVIDER`
+  `LakeSpace`.
+
+The `ACCOUNTADMIN` guards stay in the app as well as in the store. A store
+refusal keeps its status (403, 409, 503).
+
+Changing table privileges from these pages is refused with 501 until a grant
+on one object can resolve its engine object ID. User create, update, password
+reset and drop still go to StarRocks.
+
+Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` on
+PG17 and `backend/tests/unit/test_users_lakespace_roles.py`.
+
 ## Why object IDs, and why no shared transaction
 
 - **Object IDs, not names.** An object that takes a dropped object's name
