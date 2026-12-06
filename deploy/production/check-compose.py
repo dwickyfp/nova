@@ -136,6 +136,49 @@ def check(config: dict) -> list[str]:
         for host in sorted((public_hosts | notebook_hosts | {"host.docker.internal"}) - names):
             errors.append(f"{name}: LAKESPACE_PROXY_TLS_NAMES does not name {host}")
     errors.extend(gateway_sizing(services))
+    errors.extend(frontend_boundary(config))
+    return errors
+
+
+#: The frontend's only setting (docker/frontend/README.md).
+FRONTEND_ENVIRONMENT = {"LAKESPACE_STUDIO_MAPCN_ENABLED"}
+
+
+def frontend_boundary(config: dict) -> list[str]:
+    """The frontend image serves only the built app; the edge owns routing.
+
+    ``lakespace-frontend`` joins only the ``front`` network and receives no
+    secret, volume or setting other than its own. The edge sends ``/`` to it
+    and ``/api/`` to the app, never to the frontend.
+    """
+    errors: list[str] = []
+    frontend = config["services"].get("lakespace-frontend")
+    if not frontend:
+        return ["lakespace-frontend is missing"]
+
+    def fail(message: str) -> None:
+        errors.append(f"lakespace-frontend: {message}")
+
+    if set(frontend.get("networks", {})) != {"front"}:
+        fail("must join only the front network")
+    if frontend.get("secrets") or frontend.get("volumes") or frontend.get("configs"):
+        fail("serves only the built app: no secret, volume or config")
+    if extra := sorted(set(frontend.get("environment") or {}) - FRONTEND_ENVIRONMENT):
+        fail(f"sets {extra}; its only setting is LAKESPACE_STUDIO_MAPCN_ENABLED")
+
+    edge = config.get("configs", {}).get("lakespace-edge-nginx", {}).get("content", "")
+    routes = {
+        path: target
+        for path, target in re.findall(
+            r"location (/|/api/) \{[^{}]*?proxy_pass http://(\w+);", edge
+        )
+    }
+    if not re.search(r"upstream lakespace_frontend \{[^}]*server lakespace-frontend:8080", edge):
+        errors.append("lakespace-edge: no lakespace_frontend upstream on lakespace-frontend:8080")
+    if routes.get("/") != "lakespace_frontend":
+        errors.append("lakespace-edge: / must go to the frontend")
+    if routes.get("/api/") in (None, "lakespace_frontend"):
+        errors.append("lakespace-edge: /api/ must go to the app, not the frontend")
     return errors
 
 
