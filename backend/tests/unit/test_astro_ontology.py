@@ -11,7 +11,7 @@ from app.modules.agents.tools import ontology as tools
 from app.modules.assistant import router as neva
 from app.modules.assistant.plain_language import make_plain
 from app.modules.assistant.planning import validate_turn_plan
-from app.modules.assistant.registry import build_neva_registry
+from app.modules.assistant.registry import build_astro_registry
 from app.modules.assistant.state import ConsentPolicy
 from app.modules.assistant.tools import ToolInvocation, requires_consent
 from tests.unit._ontology import ADMIN, ANALYST, OUTSIDER, SALES_STEWARD
@@ -28,10 +28,10 @@ async def world(monkeypatch):
     return world
 
 
-def test_neva_has_the_glossary_and_grounds_terms_in_order():
-    registry = build_neva_registry()
+def test_astro_has_the_glossary_and_grounds_terms_in_order():
+    registry = build_astro_registry()
     assert all(registry.get(name) is not None for name in GLOSSARY)
-    prompt = neva.NEVA_GROUNDING
+    prompt = neva.ASTRO_GROUNDING
     order = [prompt.index(word) for word in
              ("business glossary", "Semantic View", "verified query", "new SQL")]
     assert order == sorted(order)
@@ -54,13 +54,13 @@ def test_writing_sql_may_check_what_a_business_word_means():
 
 @pytest.mark.parametrize("name", ["knowledge_propose", "knowledge_withdraw"])
 def test_a_glossary_change_asks_every_time_even_with_read_access_allowed(name):
-    tool = build_neva_registry().get(name)
+    tool = build_astro_registry().get(name)
     assert requires_consent(tool)
     assert not ConsentPolicy().covers(tool.classification)
 
 
 def test_reads_are_read_only_and_names_stay_out_of_the_answer():
-    registry = build_neva_registry()
+    registry = build_astro_registry()
     assert all(registry.get(name).classification == "read_only"
                for name in ("ontology_resolve", "ontology_explain", "ontology_status"))
     assert "ontology_status" not in make_plain("I used ontology_status to check.")

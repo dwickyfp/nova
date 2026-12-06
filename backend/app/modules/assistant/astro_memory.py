@@ -2,7 +2,7 @@
 
 Neva keeps durable facts the person stated in their own words ("our fiscal
 year starts in April", "call the retail tables 'toko'") in the same memory
-store Studio agents use, under the system agent id ``neva-assistant``. A fact
+store Studio agents use, under the system agent id ``astro-assistant``. A fact
 is scoped to the user and the role active when it was said: a different role
 starts without it. Facts never come from data, tool results or the model,
 credentials and questions are refused, every write is audited, and the person
@@ -17,7 +17,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 #: The memory store's agent key for Neva; Neva has no agent record.
-NEVA_MEMORY_ID = "neva-assistant"
+ASTRO_MEMORY_ID = "astro-assistant"
 
 
 def _role(user: dict[str, Any]) -> str:
@@ -37,7 +37,7 @@ async def memory_note(user: dict[str, Any], question: str) -> str:
 
     try:
         memories = await memory_repository.list(
-            user_name=user["username"], agent_id=NEVA_MEMORY_ID, role_name=_role(user),
+            user_name=user["username"], agent_id=ASTRO_MEMORY_ID, role_name=_role(user),
         )
         if not memories:
             return ""
@@ -67,7 +67,7 @@ async def learn(
     try:
         return await remember_user_message(
             user_name=user["username"],
-            agent_id=NEVA_MEMORY_ID,
+            agent_id=ASTRO_MEMORY_ID,
             role_name=_role(user),
             thread_id=thread_id,
             message=message,

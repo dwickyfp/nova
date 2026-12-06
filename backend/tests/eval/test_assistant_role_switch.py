@@ -156,7 +156,7 @@ async def test_role_switch_trajectory(monkeypatch, approved, granted):
 
 
 @pytest.mark.asyncio
-async def test_neva_relists_readable_views_for_the_new_role(monkeypatch):
+async def test_astro_relists_readable_views_for_the_new_role(monkeypatch):
     # Views listed for the old role are dropped; the new role's own list is
     # used for the rest of the turn.
     from app.modules.auth.service import auth_service

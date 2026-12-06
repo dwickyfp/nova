@@ -61,10 +61,10 @@ the same rows as the original.
 |---|---|---|
 | All system instructions sent as one message | Keep: the gateway dropped the page context, plans and loop corrections | live before/after; `test_provider_request_options.py` |
 | SQL proposed into the editor as a reviewed diff, explained after | Keep | page set PW01–PW05 |
-| Only SQL that passed its check reaches the editor | Keep | `test_neva_lookups_and_views.py`, `test_neva_editor_proposal.py` |
-| `validate_sql` plans one SELECT as the caller | Keep; Ranger acceptance passes | `test_neva_sql_planning_ranger.py` |
+| Only SQL that passed its check reaches the editor | Keep | `test_astro_lookups_and_views.py`, `test_astro_editor_proposal.py` |
+| `validate_sql` plans one SELECT as the caller | Keep; Ranger acceptance passes | `test_astro_sql_planning_ranger.py` |
 | Written tables read back | Keep | `test_query_mutate_readback.py` |
-| Source label, Trusted only for governed sources | Keep | `test_neva_answer_source.py`, `answer-source.test.tsx` |
+| Source label, Trusted only for governed sources | Keep | `test_astro_answer_source.py`, `answer-source.test.tsx` |
 | Ontology reader boundaries (4.1–4.3) | Keep; real-metadata acceptance by five roles | `test_ontology_reader_boundaries.py` |
 | Neva glossary tools and grounding order | Keep | PO01/PO02 1.00 |
 | Filter values matched to the page's spelling, page summaries sent | Keep: before, three of the filters would have failed in the real page | `surface-registry.test.ts`, page set PU01/PR01/PM01 |

@@ -81,7 +81,7 @@ async def test_studio_loop_runs_an_action_without_asking(audit):
     assert len(tool.invocations) == 1
 
 
-async def test_neva_and_unattended_loops_keep_the_gate(audit):
+async def test_astro_and_unattended_loops_keep_the_gate(audit):
     tool = StubTool(classification="destructive")
     registry = ToolRegistry()
     registry.register(tool)

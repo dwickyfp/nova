@@ -336,7 +336,7 @@ def _build(**spec):
                               dataset=DATASET_DEF)
 
 
-def test_neva_builds_a_shaded_pivot_with_totals_and_reads_it_back():
+def test_astro_builds_a_shaded_pivot_with_totals_and_reads_it_back():
     chart = _build(visual="pivot", dimensions=["City"],
                    columns=[{"field": "Order date", "date_grain": "month"}],
                    measures=[{"field": "Revenue"}], totals=True, shade=["Revenue"])
@@ -445,7 +445,7 @@ async def test_a_concurrent_edit_of_the_same_widget_is_reported_not_overwritten(
 
 
 @pytest.mark.asyncio
-async def test_a_person_editing_another_widget_and_neva_moving_one_both_survive(docs):
+async def test_a_person_editing_another_widget_and_astro_moving_one_both_survive(docs):
     """NDV-AGENT-003: the person moves widget A while Neva moves widget B."""
     from app.modules.viz.contracts.commands import LayoutChange, Operation
     from app.modules.viz.operations import apply_operation
@@ -809,7 +809,7 @@ async def test_a_query_refusal_is_plain(docs, data, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_wrong_argument_is_handed_back_for_neva_to_correct(docs, data):
+async def test_a_wrong_argument_is_handed_back_for_astro_to_correct(docs, data):
     # Live run 2026-11-16: a date level on a text field ended the turn.
     outcome = await _run("native_dataset_query", {
         "dataset_id": str(DATASET),
@@ -914,7 +914,7 @@ PARITY = json.loads((Path(__file__).parents[3] / "frontend/src/features/native-d
 
 
 @pytest.mark.parametrize("name", ["bar", "line", "kpi"])
-def test_neva_builds_the_chart_the_chart_builder_saves(name):
+def test_astro_builds_the_chart_the_chart_builder_saves(name):
     # The frontend test pins PARITY["manual"] to builder-model.toChart.
     manual = ChartDefinition.model_validate(PARITY["manual"][name])
     neva = native.build_chart(native.ChartSpec.model_validate(PARITY["neva_specs"][name]),

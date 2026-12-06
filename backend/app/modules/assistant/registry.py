@@ -115,7 +115,7 @@ def build_registry() -> ToolRegistry:
 tool_registry = build_registry()
 
 
-def build_neva_registry() -> ToolRegistry:
+def build_astro_registry() -> ToolRegistry:
     """Neva's tools: every console tool, plus governed business answers.
 
     ``semantic_query`` answers metric questions from the Semantic Views the

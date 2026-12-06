@@ -122,7 +122,7 @@ def _finish(frames: list[str]) -> str | None:
 # ── NDV-AGENT-011: no share or grant path ────────────────────────────────
 
 
-def test_neva_has_no_tool_that_changes_who_can_see_a_dashboard():
+def test_astro_has_no_tool_that_changes_who_can_see_a_dashboard():
     names = set(native_dataviz.TOOL_NAMES)
     assert not {name for name in names
                 if any(word in name for word in ("grant", "share", "permission", "access"))}

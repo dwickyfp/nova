@@ -351,7 +351,7 @@ _STUDIO_INSTRUCTIONS = (
     "Use only tools present in the catalog. Return JSON only."
 )
 
-def _neva_instructions() -> str:
+def _astro_instructions() -> str:
     """Planner instructions for Neva, the general database assistant."""
     return (
         "Plan one Nova Assistant turn. Understand the user's objective in any language. "
@@ -503,7 +503,7 @@ async def plan_turn(
         }
         for name in available
     ]
-    instructions = _STUDIO_INSTRUCTIONS if agent_scope is not None else _neva_instructions()
+    instructions = _STUDIO_INSTRUCTIONS if agent_scope is not None else _astro_instructions()
     schema = _plan_schema(semantic_context)
     instructions += "\n" + _output_instructions(schema)
     messages = [

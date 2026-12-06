@@ -68,7 +68,7 @@ def _invocation(**overrides):
     )
 
 
-def test_neva_registers_typed_creation_without_api_actions():
+def test_astro_registers_typed_creation_without_api_actions():
     names = set(build_registry().names())
     assert {"create_semantic_view", "provision_user", "query_mutate"} <= names
     assert not {"list_ui_operations", "call_ui_operation"} & names
