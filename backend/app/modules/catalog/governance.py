@@ -422,7 +422,16 @@ class GovernanceService:
 
     # ── Lineage ─────────────────────────────────────────────────
 
-    async def lineage(self, securable_id: str, user: dict) -> LineageResponse:
+    async def lineage(
+        self, securable_id: str, user: dict, live_name: tuple[str, str, str] | None = None,
+    ) -> LineageResponse:
+        from app.modules.catalog.native_lineage import lookup
+        from app.sql_frontend.engine import current_engine
+
+        if current_engine().records_catalog_lineage is True:
+            if live_name is not None and relation_id(*live_name) != securable_id:
+                raise MetadataNotFound()
+            return await lookup(user, securable_id, live_name)
         view = CallerView(user)
         row = await self._visible(securable_id, view)
         if not row.is_relation:

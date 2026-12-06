@@ -145,6 +145,9 @@ class StarRocksSession:
     async def select_database(self, name: str) -> None:
         await self._handle.select_db(name)
 
+    async def catalog_lineage(self, request: dict[str, Any]) -> dict[str, Any]:
+        raise AnalysisUnavailable("The legacy engine harvests lineage from its audit log")
+
     async def prepare_dataset(self, sql: str, specs: tuple[ParameterSpec, ...],
                               bound: BoundParameters | None = None) -> DatasetQuery:
         raise AnalysisUnavailable("Dataset query binding requires the LakeSpace gateway")
@@ -218,6 +221,7 @@ class StarRocksEngine:
     name = "starrocks"
     signs_in_by_identity = False
     #: Statement analysis is the gateway's (W5 R11); StarRocks has none.
+    records_catalog_lineage = False
     binds_dataset_queries = False
     analyzes_autopilot = False
 

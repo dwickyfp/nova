@@ -519,6 +519,7 @@ impl LakeSpaceSession {
                     consumes.into_iter().next(),
                 )
                 .await?;
+            transaction.remember_sources(self.query_history.as_deref());
             if self.refresh_context()? != context {
                 return Err(LakeSpaceError::new(
                     ErrorCode::PermissionDenied,

@@ -59,6 +59,22 @@ impl super::LakeSpaceSession {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LineageEndpoint {
+    Engine { object_id: String },
+    Stage { object_id: String },
+    ExternalIceberg { catalog: String, table_uuid: String },
+}
+
+impl LineageEndpoint {
+    pub fn engine(id: &str) -> Self {
+        Self::Engine {
+            object_id: id.to_owned(),
+        }
+    }
+}
+
 /// Table bindings from the gateway's statement records.
 #[async_trait]
 pub trait QueryHistory: Send + Sync + Debug {
@@ -66,6 +82,18 @@ pub trait QueryHistory: Send + Sync + Debug {
     fn pin_reads(&self, plan: LogicalPlan, _partitions: usize) -> Result<LogicalPlan> {
         Ok(plan)
     }
+
+    fn copy_from_stage(&self, _stage_id: &str) {}
+
+    async fn copy_to_stage(&self, _stage_id: &str) -> Result<()> {
+        Ok(())
+    }
+
+    fn lineage_sources(&self) -> std::collections::BTreeSet<LineageEndpoint> {
+        Default::default()
+    }
+
+    fn resume_lineage(&self, _sources: std::collections::BTreeSet<LineageEndpoint>) {}
 
     /// Resolve an authorized statement's immutable table binding.
     async fn at_query(

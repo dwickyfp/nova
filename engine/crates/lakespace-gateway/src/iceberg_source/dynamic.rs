@@ -143,7 +143,10 @@ impl IcebergSource {
             &format!("{}.{namespace}.{name}", self.database),
             &pinned.schema(),
         );
-        Ok(Arc::new(PublishedTable::new(Arc::new(pinned), sources)))
+        Ok(Arc::new(PublishedTable::new(
+            Arc::new(pinned.with_catalog_object_id(target.id)),
+            sources,
+        )))
     }
 }
 
@@ -250,28 +253,35 @@ impl IcebergDdl {
             properties: physical.properties,
         })
         .map_err(|_| unverifiable())?;
+        for id in sources.values() {
+            crate::lineage::read(crate::lineage::Endpoint::engine(id));
+        }
+        let id = crate::lineage::new_target("create_dynamic_table").await?;
         let object = writer
             .objects
-            .create(&NewObject {
-                name: object_name(target),
-                kind: NewKind::DynamicTable(Box::new(lakespace_objects::dynamic::Definition {
-                    creator: new.owner,
-                    role: new.role.clone(),
-                    service_purpose: new.purpose,
-                    query: new.query,
-                    columns,
-                    target_template,
-                    sources,
-                    lag_seconds: new.lag,
-                    requested_mode: new.mode,
-                    chosen_mode: chosen.into(),
-                    initialize: new.initialize,
-                })),
-                owner_role: Some(new.role.clone()),
-                comment: new.table.comment,
-                retention_days: retention(new.table.retention_days),
-                created_at: None,
-            })
+            .create_with_id(
+                &NewObject {
+                    name: object_name(target),
+                    kind: NewKind::DynamicTable(Box::new(lakespace_objects::dynamic::Definition {
+                        creator: new.owner,
+                        role: new.role.clone(),
+                        service_purpose: new.purpose,
+                        query: new.query,
+                        columns,
+                        target_template,
+                        sources,
+                        lag_seconds: new.lag,
+                        requested_mode: new.mode,
+                        chosen_mode: chosen.into(),
+                        initialize: new.initialize,
+                    })),
+                    owner_role: Some(new.role.clone()),
+                    comment: new.table.comment,
+                    retention_days: retention(new.table.retention_days),
+                    created_at: None,
+                },
+                id,
+            )
             .await?;
         self.provision_dynamic(&object).await
     }
@@ -352,6 +362,10 @@ impl IcebergDdl {
         let (writer, ident) = self.writer(&target)?;
         let definition = writer.objects.refresh_definition(claim).await?;
         let bindings = definition.sources;
+        for id in bindings.values() {
+            crate::lineage::read(crate::lineage::Endpoint::engine(id));
+        }
+        crate::lineage::bind(&claim.object_id, "refresh_dynamic_table").await?;
         let mut current = BTreeMap::new();
         for (written, id) in &bindings {
             let o = writer
