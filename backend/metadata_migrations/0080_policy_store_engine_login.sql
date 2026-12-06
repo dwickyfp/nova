@@ -15,6 +15,10 @@
 --   state every metadata connection checks before it serves,
 --   actor_context_valid() for the row policies it reads under, and the
 --   functions below. It holds no app table.
+-- * The policy store's audit triggers write as the schema owner, and
+--   audit_trigger_insert (0009) admits only sessions of nova_meta_app
+--   members. audit_engine_trigger_insert admits the engine login's rows
+--   with the same actor checks, for the policy store's object types only.
 -- * The maintenance login keeps nothing of the policy store.
 -- * Signatures, results, revisions and audit records do not change.
 --
@@ -132,6 +136,18 @@ BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended('nova_meta.nova_data_policies',0));
 END
 $body$;
+-- The audit rows of the policy store's triggers, written on the engine login.
+CREATE POLICY audit_engine_trigger_insert ON nova_meta.audit_log FOR INSERT TO nova_meta_owner
+    WITH CHECK (session_user='nova_meta_engine'
+        AND nova_meta.actor_context_valid()
+        AND user_name=current_setting('nova.principal',true)
+        AND active_role=current_setting('nova.active_role',true)
+        AND security_context_version=current_setting('nova.security_context_version',true)::bigint
+        AND principal_type=current_setting('nova.principal_type',true)
+        AND writer_role=session_user AND event_type='metadata' AND metadata_table IS NOT NULL
+        AND object_type IN ('engine_object','nova_role','nova_privilege','nova_impersonation',
+                            'nova_data_policy'));
+
 ALTER POLICY nova_object_ownership_read ON nova_meta.nova_object_ownership TO nova_meta_engine;
 ALTER POLICY nova_policy_revision_read ON nova_meta.nova_policy_revision TO nova_meta_engine;
 ALTER POLICY nova_policy_revision_reader ON nova_meta.nova_policy_revision TO nova_meta_engine;

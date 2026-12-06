@@ -57,6 +57,7 @@ BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended('nova_meta.nova_data_policies',0));
 END
 $body$;
+DROP POLICY audit_engine_trigger_insert ON nova_meta.audit_log;
 ALTER POLICY nova_object_ownership_read ON nova_meta.nova_object_ownership TO nova_meta_maintenance;
 ALTER POLICY nova_policy_revision_read ON nova_meta.nova_policy_revision TO nova_meta_maintenance;
 ALTER POLICY nova_policy_revision_reader ON nova_meta.nova_policy_revision TO nova_meta_maintenance;

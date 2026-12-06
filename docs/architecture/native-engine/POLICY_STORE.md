@@ -486,7 +486,12 @@ app's maintenance process.
   users' roles and impersonation reads; privilege grant, revoke and retire;
   row access and masking policies, listed and changed),
   `SELECT` on the ownership table and the store revision, and the three row
-  policies on them. 0080 revokes the same from `nova_meta_maintenance`. The
+  policies on them. The store's audit triggers write as the schema owner,
+  and 0009's `audit_trigger_insert` admits only sessions of `nova_meta_app`
+  members, so 0080 adds `audit_engine_trigger_insert`: the engine login's
+  audit rows, with the same actor checks, for the store's object types
+  (`engine_object`, `nova_role`, `nova_privilege`, `nova_impersonation`,
+  `nova_data_policy`) only. 0080 revokes the rest from `nova_meta_maintenance`. The
   actors are unchanged: `nova-object-ownership`, `nova-policy` and the
   signed-in USER. Reverse with
   `rollback/0080_policy_store_engine_login.sql` (`--revert 80`), which gives

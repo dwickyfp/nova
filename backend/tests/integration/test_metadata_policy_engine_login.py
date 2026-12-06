@@ -54,9 +54,11 @@ async def holder(environment, login):  # noqa: F811
         "SELECT bool_and(has_table_privilege(%s, t, 'SELECT')) AS tables "
         "FROM unnest(%s::text[]) AS t", (login, list(TABLES)))
     tables = await cursor.fetchone()
+    # Only the policy store's row policies: maintenance keeps its others.
     cursor = await environment.admin.execute(
         "SELECT array_agg(policyname ORDER BY policyname) AS policies FROM pg_policies "
-        "WHERE schemaname='nova_meta' AND %s = ANY(roles)", (login,))
+        "WHERE schemaname='nova_meta' AND %s = ANY(roles) AND policyname = ANY(%s)",
+        (login, list(POLICIES)))
     policies = await cursor.fetchone()
     return {
         "functions": functions["functions"], "any_function": functions["any_function"],
@@ -76,6 +78,11 @@ async def test_the_engine_login_holds_the_store_and_maintenance_nothing(environm
     assert await holder(environment, "nova_meta_maintenance") == NOTHING
     for login in ("nova_meta_web", "nova_meta_query", "nova_meta_task"):
         assert not (await holder(environment, login))["policies"]
+    # The policy store's audit rows on the engine login (audit_engine_trigger_insert).
+    cursor = await environment.admin.execute(
+        "SELECT count(*) AS n FROM pg_policies WHERE schemaname='nova_meta' "
+        "AND tablename='audit_log' AND policyname='audit_engine_trigger_insert'")
+    assert (await cursor.fetchone())["n"] == 1
 
     # Reverses to the maintenance login, in maintenance only, and reapplies.
     await environment.admin.execute(
@@ -84,6 +91,9 @@ async def test_the_engine_login_holds_the_store_and_maintenance_nothing(environm
     assert (await revert(migrator, version=80)).schema_version == 79
     assert await holder(environment, "nova_meta_maintenance") == ALL
     assert await holder(environment, "nova_meta_engine") == NOTHING
+    cursor = await environment.admin.execute(
+        "SELECT count(*) AS n FROM pg_policies WHERE policyname='audit_engine_trigger_insert'")
+    assert (await cursor.fetchone())["n"] == 0
     reapplied = await migrate(migrator, app_version="d" * 40)
     assert reapplied.applied_versions == (80,)
     assert await holder(environment, "nova_meta_engine") == ALL
