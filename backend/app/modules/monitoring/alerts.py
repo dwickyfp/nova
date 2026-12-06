@@ -94,6 +94,9 @@ class AlertMetrics:
     # Error counts for cross-checks
     be_compaction_failures: int | None = None
 
+    # LakeSpace gateway (``LAKESPACE_ENGINE=nova``): whether it answers Ready.
+    gateway_serving: bool | None = None
+
     # Whether the engine itself was reachable while building the snapshot.
     engine_reachable: bool = True
 
@@ -119,6 +122,9 @@ class AlertRule:
     metric: str
     evaluate: Callable[[Any], bool]
     detail: Callable[[Any], str]
+    #: False for a rule that observes reachability itself, so it still fires
+    #: when the engine cannot be reached instead of turning unknown.
+    needs_engine: bool = True
 
 
 def _detail_value(metric: str) -> Callable[[AlertMetrics], str]:
@@ -305,12 +311,56 @@ ALERT_RULES: tuple[AlertRule, ...] = (
 )
 
 
-def evaluate_rules(metrics: AlertMetrics) -> list[AlertResult]:
+#: The rules on the LakeSpace gateway. StarRocks FE, BE, journal, heap and
+#: compaction rules have no gateway counterpart and are not shown there.
+LAKESPACE_ALERT_RULES: tuple[AlertRule, ...] = (
+    AlertRule(
+        id="lakespace_gateway_unreachable",
+        title="LakeSpace gateway is not serving",
+        category="membership",
+        severity="critical",
+        description="The gateway does not answer its readiness check; no query can run.",
+        threshold="gateway ready",
+        metric="gateway_serving",
+        evaluate=lambda m: m.gateway_serving is False,
+        detail=_detail_value("gateway_serving"),
+        needs_engine=False,
+    ),
+    AlertRule(
+        id="lakespace_query_error_rate_high",
+        title="Query error rate high",
+        category="query",
+        severity="warning",
+        description="More than 10% of statements have failed since the gateway started.",
+        threshold="error rate <= 0.10",
+        metric="query_err_rate",
+        evaluate=lambda m: m.query_err_rate is not None and m.query_err_rate > 0.10,
+        detail=lambda m: f"error_rate={m.query_err_rate:.4f}"
+        if m.query_err_rate is not None
+        else "error_rate=?",
+    ),
+    AlertRule(
+        id="lakespace_query_latency_high",
+        title="P95 query latency high",
+        category="query",
+        severity="warning",
+        description="The 95th-percentile time until a result is ready exceeds 5 seconds.",
+        threshold="p95 <= 5000 ms",
+        metric="query_latency_p95_ms",
+        evaluate=lambda m: m.query_latency_p95_ms is not None and m.query_latency_p95_ms > 5000,
+        detail=_detail_value("query_latency_p95_ms"),
+    ),
+)
+
+
+def evaluate_rules(
+    metrics: AlertMetrics, rules: tuple[AlertRule, ...] = ALERT_RULES
+) -> list[AlertResult]:
     """Evaluate every rule against the snapshot, preserving rule order."""
     results: list[AlertResult] = []
-    for rule in ALERT_RULES:
+    for rule in rules:
         raw = getattr(metrics, rule.metric, None)
-        if raw is None or not metrics.engine_reachable:
+        if raw is None or (rule.needs_engine and not metrics.engine_reachable):
             results.append(
                 AlertResult(
                     id=rule.id,

@@ -344,7 +344,7 @@ async def get_alerts(
     Each rule reports ``firing`` / ``ok`` / ``unknown`` plus a severity, so the
     UI can distinguish "healthy" from "the engine did not expose this metric".
     """
-    return await monitoring_service.get_alerts()
+    return await monitoring_service.get_alerts(actor=actor_for(user))
 
 
 # ── Production readiness audit ───────────────────────────────────────
