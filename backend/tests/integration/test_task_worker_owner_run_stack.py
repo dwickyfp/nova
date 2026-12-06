@@ -77,7 +77,10 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
         pytest.skip("requires the disposable catalog stack")
     iceberg = catalog_config(Path(stack_dir))
     database = "taskrun_" + uuid4().hex[:12]
-    schema = f"{database}.public"
+    # A schema of its own: the catalog is shared, and only a schema this test
+    # creates has the catalog record a USAGE grant names.
+    space = "s_" + uuid4().hex[:12]
+    schema = f"{database}.{space}"
     orders = f"orders_{uuid4().hex[:12]}"
     table = f"{schema}.{orders}"
 
@@ -126,7 +129,7 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
                             system=starrocks.StarRocksEngine())
         monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
         run = m._gateway(m._actor(ADMIN.principal))
-        await run(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        await run(f"CREATE SCHEMA {schema}")
         await run(f"CREATE TABLE {table} (id BIGINT NOT NULL, region VARCHAR)")
         cleanup.push_async_callback(run, f"DROP TABLE {table}")
         await run(f"INSERT INTO {table} VALUES (1, 'east'), (2, 'west')")
@@ -144,9 +147,9 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
         # A read needs USAGE on the database and the schema as well as SELECT.
         for change in (
             RolePrivilegeChange(scope="CATALOG", catalog=database, privilege="USAGE"),
-            RolePrivilegeChange(scope="DATABASE", catalog=database, database="public",
+            RolePrivilegeChange(scope="DATABASE", catalog=database, database=space,
                                 privilege="USAGE"),
-            RolePrivilegeChange(scope="TABLE", catalog=database, database="public",
+            RolePrivilegeChange(scope="TABLE", catalog=database, database=space,
                                 object_name=orders, privilege="SELECT",
                                 selector_mode="specific"),
         ):
@@ -166,7 +169,7 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
         )
         task = {"id": "7", "name": "score", "handler": "sql",
                 "definition": f"SELECT id FROM {table}"}
-        spec = TaskSpec("score", "", database, "analyst", schema="public", work="task:7")
+        spec = TaskSpec("score", "", database, "analyst", schema=space, work="task:7")
 
         summary = await _until(
             lambda: run_sql_script(task, spec, "alice", executor),
@@ -184,7 +187,7 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
         # does not hold is refused at sign-in.
         with pytest.raises(CredentialUnavailable):
             await run_sql_script(
-                task, TaskSpec("score", "", database, "task_role", schema="public",
+                task, TaskSpec("score", "", database, "task_role", schema=space,
                                work="task:7"),
                 "alice", executor,
             )
