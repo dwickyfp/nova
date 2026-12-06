@@ -91,4 +91,4 @@ services:
       - ${LAKESPACE_TLS_CERT_DIR:-./gateway/tls}:/etc/nginx/certs:ro
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace

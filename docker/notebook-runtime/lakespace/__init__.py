@@ -1,4 +1,4 @@
-"""``import lakespace``: this notebook's DuckDB, connected to Nova.
+"""``import lakespace``: this notebook's DuckDB, connected to LakeSpace.
 
 See :mod:`lakespace_runtime.lakespace` for what the connection adds.
 """

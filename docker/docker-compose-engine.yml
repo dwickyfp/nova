@@ -1,5 +1,5 @@
 # ═══════════════════════════════════════════════════════════════════
-# Nova Engine — Docker Compose
+# LakeSpace Engine — Docker Compose
 # Patched StarRocks 4.1.4 + Apache Ranger 2.9.0 + MinIO + Redis
 # ═══════════════════════════════════════════════════════════════════
 #
@@ -16,7 +16,7 @@
 #     (docs/architecture/starrocks-compat/INFRA.md)
 #   - lakespace-gateway, lakespace-polaris, lakespace-catalog-db, lakespace-lake and their
 #     one-shot setup: the Rust engine, profile `lakespace-engine` only
-#     (docker/nova-engine/README.md). StarRocks stays the default engine.
+#     (docker/lakespace-engine/README.md). StarRocks stays the default engine.
 #
 # Quick Start:
 #   cp .env.example .env
@@ -99,7 +99,7 @@ services:
     volumes:
       - ./lakespace.yaml:/opt/lakespace/config/lakespace.yaml:ro
     networks:
-      - nova
+      - lakespace
 
   lakespace-worker: &lakespace-worker
     logging: *default-logging
@@ -152,7 +152,7 @@ services:
       - ./lakespace.yaml:/opt/lakespace/config/lakespace.yaml:ro
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace
 
   lakespace-ingestion-worker:
     <<: *lakespace-worker
@@ -264,7 +264,7 @@ services:
       retries: 30
       start_period: 30s
     networks:
-      - nova
+      - lakespace
 
   ranger-db:
     logging: *default-logging
@@ -282,7 +282,7 @@ services:
       timeout: 3s
       retries: 30
     networks:
-      - nova
+      - lakespace
 
   ranger-admin:
     logging: *default-logging
@@ -311,7 +311,7 @@ services:
       retries: 60
       start_period: 60s
     networks:
-      - nova
+      - lakespace
       - ranger-policy
 
   ranger-policy-proxy:
@@ -353,7 +353,7 @@ services:
       RANGER_SERVICE_NAME: ${RANGER_SERVICE_NAME:-nova_starrocks}
     restart: "no"
     networks:
-      - nova
+      - lakespace
 
   # ── MinIO (S3-compatible object storage) ──────────────────────────
   minio:
@@ -384,7 +384,7 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - nova
+      - lakespace
 
   # ── MinIO Init (auto-create buckets + service account) ────────────
   minio-init:
@@ -416,9 +416,9 @@ services:
     volumes:
       - /usr/share/zoneinfo/Asia/Jakarta:/usr/share/zoneinfo/Asia/Jakarta:ro
     networks:
-      - nova
+      - lakespace
 
-  # ── OpenSandbox server (Nova Notebook runtimes) ──────────────────
+  # ── OpenSandbox server (LakeSpace Notebook runtimes) ──────────────────
   # Trusted control plane: the only container with the Docker socket. It
   # creates one sibling sandbox per active notebook runtime from the pinned
   # lakespace-notebook-runtime image (docker/notebook-runtime). Published on
@@ -441,7 +441,7 @@ services:
       - opensandbox_data:/var/lib/opensandbox
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace
 
   # ── Redis (session store + cache) ─────────────────────────────────
   redis:
@@ -461,7 +461,7 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - nova
+      - lakespace
 
   # ── StarRocks FE (Frontend — query, metadata, auth) ──────────────
   starrocks-fe:
@@ -481,8 +481,8 @@ services:
         condition: service_healthy
     # No host ports. The FE HTTP API (8030, including its SQL endpoint), RPC
     # port (9020, rpc_port in fe.conf) and Arrow Flight (9408) would bypass
-    # Nova's guards, role rules and audit, and root bypasses Ranger there.
-    # Services reach the FE on the Docker network; people go through Nova.
+    # LakeSpace's guards, role rules and audit, and root bypasses Ranger there.
+    # Services reach the FE on the Docker network; people go through LakeSpace.
     environment:
       TZ: ${TZ:-Asia/Jakarta}
       HOST_TYPE: FQDN
@@ -512,13 +512,13 @@ services:
       retries: 30
       start_period: 120s
     networks:
-      - nova
+      - lakespace
       - ranger-policy
 
   # ── StarRocks BE (Backend — storage, compute) ────────────────────
   starrocks-be:
     logging: *default-logging
-    # Upstream BE plus the bundled JDBC drivers for Nova Catalog connections.
+    # Upstream BE plus the bundled JDBC drivers for LakeSpace Catalog connections.
     build:
       context: ..
       dockerfile: docker/starrocks-be.Dockerfile
@@ -557,9 +557,9 @@ services:
       retries: 30
       start_period: 120s
     networks:
-      - nova
+      - lakespace
 
-  # ── Nova Catalog acceptance source (profile `catalog-test`) ──────
+  # ── LakeSpace Catalog acceptance source (profile `catalog-test`) ──────
   # A disposable PostgreSQL for the phase 2 governed acceptance
   # (backend/scripts/verify_catalog_jdbc_e2e.py). Started only with
   # `--profile catalog-test`; no published port and no volume, so it is
@@ -584,7 +584,7 @@ services:
       timeout: 5s
       retries: 20
     networks:
-      - nova
+      - lakespace
 
   # ── StarRocks compat test services (profile `starrocks-compat`) ──
   # Kafka for Routine Load and an Iceberg REST catalog with table data in
@@ -638,7 +638,7 @@ services:
       start_period: 30s
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace
 
   # Creates the nova-iceberg bucket and a MinIO user limited to it. Leaves
   # every other bucket and user as it is.
@@ -667,7 +667,7 @@ services:
       ICEBERG_S3_SECRET_KEY: ${ICEBERG_S3_SECRET_KEY:-}
     restart: "no"
     networks:
-      - nova
+      - lakespace
 
   # Iceberg REST catalog. Catalog metadata in a SQLite file on its own
   # volume; table data and Iceberg metadata files in s3://nova-iceberg.
@@ -707,7 +707,7 @@ services:
       start_period: 20s
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace
 
   # ── StarRocks Init (auto-create NOVA_SYSTEM + admin) ─────────────
   starrocks-init:
@@ -726,16 +726,16 @@ services:
       - ./init-entrypoint.sh:/init-entrypoint.sh:ro
       - ./init-nova.sql:/docker-entrypoint-initdb.d/init-nova.sql:ro
     networks:
-      - nova
+      - lakespace
 
-  # ── Nova engine (profile `lakespace-engine`, pre-cutover) ──────────────
+  # ── LakeSpace engine (profile `lakespace-engine`, pre-cutover) ──────────────
   # The Rust gateway with its catalog (Polaris on PostgreSQL 17) and lake
   # (MinIO with STS), from the tested template in engine/catalog-stack.
   # Opt-in and separate from StarRocks and Ranger, which stay the default
   # until the W5 cutover. Nothing here is published on a host port: the
   # backend reaches the gateway on the Compose network over TLS. Secrets come
   # from the environment; the bootstrap fails without them. See
-  # docker/nova-engine/README.md.
+  # docker/lakespace-engine/README.md.
   lakespace-catalog-db:
     logging: *default-logging
     profiles: ["lakespace-engine"]
@@ -758,7 +758,7 @@ services:
     mem_limit: 512m
     cpus: 1.0
     networks:
-      - nova
+      - lakespace
 
   lakespace-lake:
     logging: *default-logging
@@ -778,7 +778,7 @@ services:
     mem_limit: 512m
     cpus: 1.0
     networks:
-      - nova
+      - lakespace
 
   # One-shot: the lake bucket and Polaris's storage user. Polaris holds the
   # only long-lived storage key; the gateway gets vended STS credentials.
@@ -799,7 +799,7 @@ services:
       - ../engine/catalog-stack/minio-init.sh:/minio-init.sh:ro
     entrypoint: ["/bin/sh", "-c", "sed 's#http://minio:9000#http://lakespace-lake:9000#' /minio-init.sh | sh"]
     networks:
-      - nova
+      - lakespace
 
   # One-shot, idempotent: the Polaris tables and the realm's root principal,
   # as the schema owner.
@@ -819,7 +819,7 @@ services:
     command:
       - exec java -jar /deployments/polaris-admin-tool.jar bootstrap -r nova -c "nova,root,$${POLARIS_ROOT_SECRET}"
     networks:
-      - nova
+      - lakespace
 
   lakespace-polaris:
     logging: *default-logging
@@ -851,11 +851,11 @@ services:
     mem_limit: 1g
     cpus: 2.0
     networks:
-      - nova
+      - lakespace
 
   # One-shot, idempotent: the engine database and its migrations, the lake
   # catalog and engine principals, runtime TLS for the gateway and the MySQL
-  # proxy, and the gateway configuration (docker/nova-engine/bootstrap.py).
+  # proxy, and the gateway configuration (docker/lakespace-engine/bootstrap.py).
   lakespace-engine-bootstrap:
     logging: *default-logging
     profiles: ["lakespace-engine"]
@@ -876,14 +876,14 @@ services:
       LAKESPACE_ASSERTION_KEY_ID: ${LAKESPACE_ASSERTION_KEY_ID:-}
       LAKESPACE_ENGINE_POLICY: /opt/lakespace-engine/policy.json
     volumes:
-      - ./nova-engine/bootstrap.py:/opt/lakespace-engine/bootstrap.py:ro
+      - ./lakespace-engine/bootstrap.py:/opt/lakespace-engine/bootstrap.py:ro
       - ../engine/crates:/engine/crates:ro
       - nova_engine_state:/nova-engine
       # Optional operator policy (users, roles or a governance script);
       # without it the gateway refuses every identity.
-      - ${LAKESPACE_ENGINE_POLICY_FILE:-./nova-engine/policy.example.json}:/opt/lakespace-engine/policy.json:ro
+      - ${LAKESPACE_ENGINE_POLICY_FILE:-./lakespace-engine/policy.example.json}:/opt/lakespace-engine/policy.json:ro
     networks:
-      - nova
+      - lakespace
 
   lakespace-gateway:
     logging: *default-logging
@@ -907,10 +907,10 @@ services:
     cpus: 4.0
     pids_limit: 512
     networks:
-      - nova
+      - lakespace
 
 networks:
-  nova:
+  lakespace:
   ranger-policy:
     internal: true
 

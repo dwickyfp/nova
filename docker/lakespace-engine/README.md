@@ -1,11 +1,11 @@
-# Nova engine Compose profile (`nova-engine`)
+# LakeSpace engine Compose profile (`nova-engine`)
 
 Status: **pre-cutover.** This profile runs the Rust engine next to the
 default stack. StarRocks and Ranger stay in the Compose file and stay the
 default engine; nothing here changes what the app uses unless a deployment
 sets `LAKESPACE_ENGINE=nova`. Switching the production default is the W5 cutover
 decision ([ADR-003](../../docs/architecture/native-engine/ADR-003-access-protocol-platform.md)).
-Which app paths serve the Nova engine is tracked in the
+Which app paths serve the LakeSpace engine is tracked in the
 [Engine Port cutover audit](../../docs/architecture/production-refactor/ENGINE_PORT_CUTOVER_AUDIT.md).
 
 ## Services
@@ -60,7 +60,7 @@ unprivileged user. Nothing is committed.
 
 ## Users and roles
 
-Until the Nova policy store serves roles and grants (ADR-003 D1, W3), the
+Until the LakeSpace policy store serves roles and grants (ADR-003 D1, W3), the
 gateway reads users and roles from an operator policy file:
 `LAKESPACE_ENGINE_POLICY_FILE` names a JSON file with `users`, `roles` and an
 optional `governance` script (for example the
@@ -82,7 +82,7 @@ To point the app at it, a deployment sets `LAKESPACE_ENGINE=nova`,
 `/nova-engine`). The app refuses to start with an incomplete gateway
 configuration.
 
-CI's "Nova engine Compose profile" job starts the profile from fresh volumes,
+CI's "LakeSpace engine Compose profile" job starts the profile from fresh volumes,
 reruns the bootstrap, and signs in to the gateway over this TLS by identity
 assertion.
 

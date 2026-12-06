@@ -1,7 +1,7 @@
 """``{{name}}`` references in SQL cells.
 
 A reference names a value in the kernel: another cell's result, a pandas,
-Polars or Arrow frame, or a scalar. It is a Nova SQL-cell feature, not DuckDB
+Polars or Arrow frame, or a scalar. It is a LakeSpace SQL-cell feature, not DuckDB
 syntax, so it is resolved here with a small scanner, never by string
 formatting or ``eval``:
 

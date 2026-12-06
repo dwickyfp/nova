@@ -88,7 +88,7 @@ RUN git -C /src sparse-checkout add \
 COPY patches/starrocks/4.1.4-query-schema.patch /tmp/query-schema.patch
 RUN git -C /src apply --check /tmp/query-schema.patch \
     && git -C /src apply /tmp/query-schema.patch
-# The FE uses upstream ANTLR 4.9.3; Nova's Python frontend has a separate runtime pin.
+# The FE uses upstream ANTLR 4.9.3; LakeSpace's Python frontend has a separate runtime pin.
 ARG FE_ANTLR_VERSION=4.9.3
 ARG FE_ANTLR_SHA256=afcd40946d3de4d81e28d7c88d467289e0587285d27adb172aecc5494a17df36
 RUN curl --http1.1 --retry 3 --retry-all-errors --connect-timeout 15 --max-time 300 -fsSLo /tmp/antlr.jar https://www.antlr.org/download/antlr-${FE_ANTLR_VERSION}-complete.jar \
@@ -124,7 +124,7 @@ RUN jar uf /opt/starrocks/fe/lib/fe-core-4.1.4.jar -C /tmp/classes com/starrocks
     && jar uf /opt/starrocks/fe/lib/fe-grammar-4.1.4.jar -C /tmp/grammar-classes com/starrocks/sql/parser
 
 FROM starrocks/fe-ubuntu:${STARROCKS_VERSION}
-LABEL org.opencontainers.image.title="Nova patched StarRocks FE"
+LABEL org.opencontainers.image.title="LakeSpace patched StarRocks FE"
 LABEL org.opencontainers.image.version="4.1.4-ranger-active-role-jdbc-snowflake-query-schema"
 LABEL org.opencontainers.image.revision="4a9848edf03f5c936dac664b2d52527f48e72eb0"
 COPY --from=patcher /opt/starrocks/fe/lib/fe-core-4.1.4.jar /opt/starrocks/fe/lib/fe-core-4.1.4.jar
@@ -132,7 +132,7 @@ COPY --from=patcher /opt/starrocks/fe/lib/fe-parser-4.1.4.jar /opt/starrocks/fe/
 COPY --from=patcher /opt/starrocks/fe/lib/fe-grammar-4.1.4.jar /opt/starrocks/fe/lib/fe-grammar-4.1.4.jar
 COPY --from=patcher /opt/starrocks/fe/lib/nashorn-core-15.4.jar /opt/starrocks/fe/lib/nashorn-core-15.4.jar
 COPY --from=patcher /opt/starrocks/fe/lib/asm-commons-9.4.jar /opt/starrocks/fe/lib/asm-commons-9.4.jar
-# Nova Catalog JDBC drivers (phase 2). A JDBC catalog's `driver_url` must name the
+# LakeSpace Catalog JDBC drivers (phase 2). A JDBC catalog's `driver_url` must name the
 # same file:// path on the FE and every BE, and is never downloaded at create
 # time. The upstream FE image already ships these two drivers in fe/lib; the
 # BE image (docker/starrocks-be.Dockerfile) copies the same files from it.

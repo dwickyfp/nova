@@ -19,7 +19,7 @@ services:
       - prometheus_data:/prometheus
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace
 
   grafana:
     image: grafana/grafana:13.2.2-ubuntu
@@ -40,7 +40,7 @@ services:
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace
 
   redis-exporter:
     image: oliver006/redis_exporter:v1.89.0-alpine
@@ -50,7 +50,7 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-novaredis}
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace
 
   blackbox-exporter:
     image: prom/blackbox-exporter:v0.28.0
@@ -60,7 +60,7 @@ services:
       - ./observability/blackbox.yml:/etc/blackbox/blackbox.yml:ro
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace
       - ranger-policy
 
   node-exporter:
@@ -113,7 +113,7 @@ services:
       - ./lakespace.yaml:/opt/lakespace/config/lakespace.yaml:ro
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace
 
 volumes:
   prometheus_data:

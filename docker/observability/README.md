@@ -1,4 +1,4 @@
-# Nova observability
+# LakeSpace observability
 
 Grafana and Prometheus are provisioned from files in this directory. The six
 dashboards open in Grafana's **LakeSpace** folder. Metric names use the
@@ -31,7 +31,7 @@ ML 9106, notebook 9107, automation 9108 and autopilot 9109, maintenance 9110. Do
 OrbStack must make this hostname available inside containers.
 
 1. Set `GRAFANA_ADMIN_PASSWORD` to a unique value in `docker/.env`. Keep the
-   existing Nova and dependency settings there. Set `LAKESPACE_METRICS_MODE=host`.
+   existing LakeSpace and dependency settings there. Set `LAKESPACE_METRICS_MODE=host`.
 2. From `docker/`, start the engine and observability stack:
 
    ```bash
@@ -39,7 +39,7 @@ OrbStack must make this hostname available inside containers.
      -f docker-compose-observability.yml up -d
    ```
 
-3. From the repository root, start Nova's host processes with `./dev.sh`.
+3. From the repository root, start LakeSpace's host processes with `./dev.sh`.
 
 The metrics servers bind to `0.0.0.0` so Prometheus in Docker can reach them.
 The API already binds there in `dev.sh`. Protect the development machine's
@@ -92,7 +92,7 @@ docker compose -f docker-compose-engine.yml \
 
 Log in to Grafana as `GRAFANA_ADMIN_USER` (default `admin`) with the password
 from `docker/.env`. In Prometheus Targets, confirm the FE, BE, Redis exporter,
-node exporter, four Nova processes, and both dependency probes are healthy. The SQL proxy
+node exporter, four LakeSpace processes, and both dependency probes are healthy. The SQL proxy
 listener is represented by `lakespace_proxy_listener_up` on the API target because
 it shares that process in the default deployment. If the proxy runs as a
 separate `app.proxy` process, configure `prometheus/targets/host/proxy.yml` for
@@ -174,7 +174,7 @@ downloads at startup; the dashboards use only its Prometheus datasource.
 
 Metric labels contain bounded route templates, outcome, source, job, and
 service names. They do not contain SQL text, user names, run IDs, storage
-paths, or credentials. Detailed per-query and per-run records stay in Nova's
+paths, or credentials. Detailed per-query and per-run records stay in LakeSpace's
 existing monitoring UI and `NOVA_SYSTEM`; Grafana shows operational aggregates.
 
 The source of the StarRocks FE/BE panel names and alert thresholds is the

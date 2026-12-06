@@ -1,4 +1,4 @@
-"""Generate the provisioned Nova Grafana dashboards from one panel catalog.
+"""Generate the provisioned LakeSpace Grafana dashboards from one panel catalog.
 
 Run ``python docker/observability/build_dashboards.py`` after changing a panel.
 The generated JSON files are committed so Grafana needs no build step.
@@ -549,7 +549,7 @@ api_sql = dashboard(
             "FE connections",
             'sum(starrocks_fe_connection_total{job="starrocks-fe"})',
             unit="short",
-            description="StarRocks FE connections, including clients that bypass Nova.",
+            description="StarRocks FE connections, including clients that bypass LakeSpace.",
         ),
         row("API process"),
         line(
