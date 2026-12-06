@@ -45,7 +45,7 @@ data, are kept with the message and audited. Read-only calls run without
 consent as the active role; only actions ask, one call at a time, with no
 conversation-wide grant. Durable facts the person
 states are remembered per user and role (Studio's memory store, system id
-`astro-assistant`; metadata migration `0073_astro_memory_agent_id.sql` moved
+`astro-assistant`; metadata migration `0074_astro_memory_agent_id.sql` moved
 rows stored under the earlier id `neva-assistant`), listed and removed through `/memories`, and given to the
 model as untrusted data.
 

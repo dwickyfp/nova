@@ -1,4 +1,4 @@
--- Reverses 0073: the assistant's memory rows return to 'neva-assistant'.
+-- Reverses *_astro_memory_agent_id.sql: the assistant's memory rows return to 'neva-assistant'.
 DECLARE
     tbl text;
     before_count bigint;
