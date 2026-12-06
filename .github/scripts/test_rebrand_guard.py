@@ -135,6 +135,73 @@ class LineTest(unittest.TestCase):
         self.assertEqual(len(bad), 1)
 
 
+FINAL = """
+[[phases]]
+id = "R1"
+done = true
+scope = "engine error codes"
+names = ['\\bNOVA_SYNTAX_ERROR\\b']
+
+[[phases]]
+id = "R6"
+done = false
+scope = "frontend"
+names = ['\\bNova\\b']
+
+[[phases]]
+id = "R7"
+done = false
+scope = "W5 physical names"
+names = ['\\bnova_meta\\b']
+
+[[phases]]
+id = "R8"
+done = false
+scope = "final guard"
+blocks_when_only = ["R7", "R9"]
+names = ['(?i)nova|neva']
+
+[[phases]]
+id = "R9"
+done = false
+scope = "repository rename"
+names = ['dwickyfp/nova\\b']
+"""
+
+
+# The guard's own configuration names the old names it looks for.
+CONFIG = """
+[[paths]]
+glob = ".github/rebrand-guard/**"
+reason = "the guard's configuration"
+removed_in = "never"
+"""
+
+
+class FinalGuardTest(unittest.TestCase):
+    def test_it_waits_while_another_phase_is_pending(self) -> None:
+        allow = guard.load_allowlist(ALLOW, guard.load_phases(FINAL))
+        self.assertFalse(allow.blocking)
+        self.assertFalse(guard.counts_line("useNevaSurface", allow))
+
+    def test_once_only_r7_and_r9_remain_every_other_old_name_counts(self) -> None:
+        phases = guard.load_phases(FINAL.replace('id = "R6"\ndone = false', 'id = "R6"\ndone = true'))
+        allow = guard.load_allowlist(ALLOW, phases)
+        self.assertTrue(allow.blocking)
+        for line in ("useNevaSurface", "nova-page", "Nova"):
+            self.assertTrue(guard.counts_line(line, allow), line)
+        # R7's and R9's names wait for their phases; allowlisted tokens and
+        # kept lines stay free.
+        for line in ("SELECT 1 FROM nova_meta.x", "github.com/dwickyfp/nova", "see NOVA-54",
+                     "useNevaSurface  # rebrand-r8: keep"):
+            self.assertFalse(guard.counts_line(line, allow), line)
+        self.assertTrue(guard.counts_line("nova_meta and Nova", allow))
+
+    def test_unknown_waiting_phases_are_refused(self) -> None:
+        with self.assertRaisesRegex(ValueError, "unknown phases"):
+            guard.load_phases(FINAL.replace('["R7", "R9"]', '["R7", "R10"]'))
+
+
 class CompareTest(unittest.TestCase):
     def test_any_area_above_the_baseline_fails(self) -> None:
         self.assertEqual(guard.compare(Counter(engine=3, docs=1), {"engine": 3, "docs": 2}), [])
@@ -198,6 +265,16 @@ class RepositoryTest(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "raise")
         self.assertEqual(guard.main(["--base", "HEAD~1"]), 1)
+
+    def test_the_final_guard_ignores_the_baseline(self) -> None:
+        # Activate R8: only R7 and R9 pending. The baseline still allows the
+        # NovaError line, the final guard does not.
+        phases = FINAL.replace('id = "R6"\ndone = false', 'id = "R6"\ndone = true')
+        (self.root / guard.PHASES).write_text(phases)
+        (self.root / guard.ALLOWLIST).write_text(ALLOW + CONFIG)
+        self.assertEqual(guard.main([]), 1)
+        (self.root / "engine/a.rs").write_text("LakeSpaceError\nok\n")
+        self.assertEqual(guard.main([]), 0)
 
     def test_a_lower_count_passes(self) -> None:
         (self.root / "engine/a.rs").write_text('NovaError\n"LAKESPACE_SYNTAX_ERROR"\nok\n')
