@@ -570,9 +570,11 @@ async def test_monitoring_reads_the_gateway_as_the_caller(nova, audited) -> None
     first = await _run(_studio_user(), "SELECT count(*) AS n FROM nova.public.emp")
     assert first.error is None, first.error
 
-    # Running statements come from SHOW QUERIES on the caller's own session;
-    # nothing else is running, and finished statements are not listed.
-    assert await monitoring_service.get_active_queries(actor=alice) == []
+    # Running statements come from SHOW QUERIES on the caller's own session.
+    # This gateway keeps no query records, so it answers that itself.
+    with pytest.raises(StarRocksError, match="keeps no query records"):
+        await monitoring_service.get_active_queries(actor=alice)
+    assert nova.opened[-1] == ("alice", "analyst", 3)
     # A malformed query ID is refused before any session opens.
     opened = len(nova.opened)
     assert await monitoring_service.kill_query("1; DROP", actor=alice) is False
