@@ -56,6 +56,7 @@ Each statement has these fields:
 | `target` | Index in `objects` of what the statement writes, creates, alters or drops, for lineage. `null` for a query |
 | `parameters` | `positional` is the number of `?` placeholders, or the highest `$n`. `named` lists the `IDENTIFIER(:name)` names |
 | `columns` | Only with `bind: true`, and only for a query: `{name, type, nullable}` with the LakeSpace type name, from the session's catalog and its active role's policies |
+| `detail` | Only for statements the app still applies itself on LakeSpace (W5 R11). `user` for `CREATE`, `ALTER` and `DROP USER`: `action` (`create`, `set`, `unset`, `reset_password`, `rename`, `drop`, `other`), `name`, `properties` (upper-case keys, booleans and strings as JSON and anything else as written), `unset`, `if_exists`, `if_not_exists`, `or_replace` and `rename_to`. The app applies these through its user store. `task` for `CREATE TASK`: `name`, `language` (`sql` or `python`), `body` (the SQL statements as the engine prints them, or the Python code), `after`, `when` (`streams` and `connectives`), `properties`, `or_replace` and `if_not_exists`. The app scheduler keeps Python bodies and mixed graphs. Nothing in it is bound |
 | `error` | `{code, sqlstate, message, position, statement_index, hint}` when the statement fails validation or binding. The other statements are still analysed |
 
 The analysis comes from the parse alone, so it reveals nothing about what

@@ -66,6 +66,40 @@ class OutputColumn:
 
 
 @dataclass(frozen=True)
+class UserStatement:
+    """``CREATE``, ``ALTER`` or ``DROP USER``, which the app applies through its user store."""
+
+    #: ``create``, ``set``, ``unset``, ``reset_password``, ``rename``, ``drop``
+    #: or ``other``.
+    action: str
+    name: str
+    #: Upper-case keys; booleans and strings as written, anything else as text.
+    properties: Mapping[str, Any]
+    unset: tuple[str, ...] = ()
+    if_exists: bool = False
+    if_not_exists: bool = False
+    or_replace: bool = False
+    rename_to: str | None = None
+
+
+@dataclass(frozen=True)
+class TaskDefinition:
+    """A ``CREATE TASK``: the app scheduler keeps Python bodies and mixed graphs."""
+
+    name: str
+    #: ``sql`` or ``python``.
+    language: str
+    #: The SQL statements as the engine prints them, or the Python code.
+    body: tuple[str, ...]
+    after: tuple[str, ...]
+    #: ``{"streams": [...], "connectives": ["and" | "or", ...]}``, or None.
+    when: Mapping[str, Any] | None
+    properties: Mapping[str, Any]
+    or_replace: bool = False
+    if_not_exists: bool = False
+
+
+@dataclass(frozen=True)
 class AnalyzedStatement:
     index: int
     #: Byte offsets into the UTF-8 script, end exclusive, without the ``;``.
@@ -89,6 +123,10 @@ class AnalyzedStatement:
     #: A query's output columns, when bound.
     columns: tuple[OutputColumn, ...] | None
     error: AnalysisError | None
+    #: User DDL the app applies itself (W5 R11).
+    user: UserStatement | None = None
+    #: A task definition (W5 R11).
+    task: TaskDefinition | None = None
 
     def objects_with(self, *access: str) -> tuple[AnalyzedObject, ...]:
         """The objects used with one of ``access``."""
@@ -206,7 +244,49 @@ def _statement(value: Any) -> AnalyzedStatement:
             for c in _require(columns, list, "columns")
         ),
         error=_error(s.get("error")),
+        **_detail(s.get("detail")),
     )
+
+
+def _strings(value: Any, what: str) -> tuple[str, ...]:
+    return tuple(_require(v, str, what) for v in _require(value, list, what))
+
+
+def _detail(value: Any) -> dict[str, Any]:
+    if value is None:
+        return {}
+    d = _require(value, Mapping, "detail")
+    if "user" in d:
+        u = _require(d["user"], Mapping, "detail.user")
+        rename = u.get("rename_to")
+        return {"user": UserStatement(
+            action=_require(u.get("action"), str, "user.action"),
+            name=_require(u.get("name"), str, "user.name"),
+            properties=dict(_require(u.get("properties", {}), Mapping, "user.properties")),
+            unset=_strings(u.get("unset", []), "user.unset"),
+            if_exists=bool(_require(u.get("if_exists", False), bool, "user.if_exists")),
+            if_not_exists=bool(_require(u.get("if_not_exists", False), bool,
+                                        "user.if_not_exists")),
+            or_replace=bool(_require(u.get("or_replace", False), bool, "user.or_replace")),
+            rename_to=None if rename is None else _require(rename, str, "user.rename_to"),
+        )}
+    if "task" in d:
+        t = _require(d["task"], Mapping, "detail.task")
+        language = _require(t.get("language"), str, "task.language")
+        if language not in {"sql", "python"}:
+            raise AnalysisFormatError("task.language is not valid")
+        when = t.get("when")
+        return {"task": TaskDefinition(
+            name=_require(t.get("name"), str, "task.name"),
+            language=language,
+            body=_strings(t.get("body"), "task.body"),
+            after=_strings(t.get("after"), "task.after"),
+            when=None if when is None else dict(_require(when, Mapping, "task.when")),
+            properties=dict(_require(t.get("properties"), Mapping, "task.properties")),
+            or_replace=_require(t.get("or_replace"), bool, "task.or_replace"),
+            if_not_exists=_require(t.get("if_not_exists"), bool, "task.if_not_exists"),
+        )}
+    raise AnalysisFormatError("detail is not valid")
 
 
 def parse_analysis(payload: Mapping[str, Any]) -> StatementAnalysis:
