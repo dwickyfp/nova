@@ -186,3 +186,13 @@ services after rotation.
 - Backups: `nova_control`, the catalog and engine databases, the lake and
   `secrets/` need off-host copies and a tested restore. That runbook is
   separate.
+
+
+### Upgrading writable gateway catalogs
+
+Before restarting the gateway, apply the engine migrations and configure
+`coordinator.db` with the engine application login and `coordinator.name` with
+the persistent instance name. A gateway configured with a DDL or maintenance
+credential refuses startup if the coordinator is missing. The production
+bootstrap already supplies both settings. Deployments that only read external
+catalogs can continue using their existing configuration.

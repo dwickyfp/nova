@@ -95,6 +95,7 @@ async fn incremental_snapshot_checks_the_readers_current_grants_and_target_polic
         json!({"table": target, "row_filter": "amount >= 20", "masks": {"amount": "-999"}});
     let settings = json!({
         "listen": "127.0.0.1:0",
+        "coordinator": {"db":stack.engine_db_config(),"name":database},
         "databases": [{"name": database, "iceberg": {
             "uri": read.uri, "warehouse": read.warehouse, "credential": read.credential,
             "scope": read.scope, "lake_root": stack.lake_root(),

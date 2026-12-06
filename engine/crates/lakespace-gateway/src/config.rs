@@ -675,6 +675,23 @@ impl GatewayConfig {
                 .check()
                 .map_err(|e| format!("ai_functions: {e}"))?;
         }
+        if self.coordinator.is_none()
+            && let Some(database) = self.databases.iter().find(|d| {
+                d.iceberg.ddl_credential.is_some() || d.iceberg.maintenance_credential.is_some()
+            })
+        {
+            return Err(format!(
+                "database {}: a writable native catalog requires coordinator.db and coordinator.name",
+                database.name
+            ));
+        }
+        if self
+            .coordinator
+            .as_ref()
+            .is_some_and(|c| c.db.trim().is_empty())
+        {
+            return Err("coordinator.db must identify the durable engine database".into());
+        }
         if let Some(c) = &self.coordinator
             && (!crate::queries::valid_name(&c.name)
                 || !(1..=60).contains(&c.heartbeat_secs)
@@ -1119,7 +1136,10 @@ mod tests {
         let file = |databases: &[String], store: &str| {
             config(
                 "127.0.0.1:0",
-                &format!(r#", "databases": [{}], {store}"#, databases.join(", ")),
+                &format!(
+                    r#", "coordinator": {{"db":"host=db","name":"gw"}}, "databases": [{}], {store}"#,
+                    databases.join(", ")
+                ),
             )
         };
         let one = [database("lake", "host=db"), database("sea", "host=db")];
@@ -1144,7 +1164,7 @@ mod tests {
     fn iceberg_databases_take_no_storage_keys() {
         let database = |storage: &str, ddl: &str| {
             format!(
-                r#", "databases": [{{"name": "lake", "iceberg": {{
+                r#", "coordinator": {{"db":"host=db","name":"gw"}}, "databases": [{{"name": "lake", "iceberg": {{
                      "uri": "http://127.0.0.1:1/api/catalog", "warehouse": "w",
                      "credential": "id:secret", "lake_root": "s3://b/w",
                      "storage": {{{storage}}}{ddl}}}}}]"#
@@ -1175,6 +1195,21 @@ mod tests {
                {"privilege": "drop", "on": "lake.staging"},
                {"privilege": "ownership", "on": "lake.staging"}"#,
         );
+        let mut without_journal: serde_json::Value = serde_json::from_str(&ok).unwrap();
+        without_journal
+            .as_object_mut()
+            .unwrap()
+            .remove("coordinator");
+        let error = GatewayConfig::parse(&without_journal.to_string())
+            .err()
+            .unwrap();
+        assert!(error.contains("coordinator.db") && error.contains("coordinator.name"));
+        let iceberg = without_journal["databases"][0]["iceberg"]
+            .as_object_mut()
+            .unwrap();
+        iceberg.remove("ddl_credential");
+        iceberg.remove("engine_db");
+        GatewayConfig::parse(&without_journal.to_string()).unwrap();
         let c = GatewayConfig::parse(&ok).unwrap();
         assert_eq!(c.databases[0].iceberg.scope, "PRINCIPAL_ROLE:ALL");
         assert_eq!(c.roles[0].privileges.len(), 5);
@@ -1312,7 +1347,7 @@ mod tests {
             config(
                 "127.0.0.1:0",
                 &format!(
-                    r#", "databases": [{{"name": "lake", "iceberg": {{
+                    r#", "coordinator": {{"db":"host=db","name":"gw"}}, "databases": [{{"name": "lake", "iceberg": {{
                          "uri": "http://127.0.0.1:1/api/catalog", "warehouse": "w",
                          "credential": "id:secret", "lake_root": "s3://b/w",
                          "ddl_credential": "wid:wsecret", "engine_db": "host=db password=p",

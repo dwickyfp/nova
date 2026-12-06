@@ -4068,6 +4068,7 @@ mod iceberg_stack {
         let filtered = |t: &str| serde_json::json!({"table": t, "row_filter": "region = 'north'", "masks": {"qty": "NULL"}});
         let text = serde_json::json!({
             "listen": "127.0.0.1:0",
+            "coordinator": {"db":stack.engine_db_config(),"name":uuid::Uuid::now_v7().simple().to_string()},
             "databases": [{"name": "lake", "iceberg": {
                 "uri": read.uri, "warehouse": read.warehouse,
                 "credential": read.credential, "scope": read.scope,
@@ -6477,6 +6478,7 @@ mod iceberg_stack {
         let upkeep = stack.catalog_config(MAINTENANCE);
         let text = serde_json::json!({
             "listen": "127.0.0.1:0",
+            "coordinator": {"db":stack.engine_db_config(),"name":uuid::Uuid::now_v7().simple().to_string()},
             "databases": [{"name": "lake", "iceberg": {
                 "uri": read.uri, "warehouse": read.warehouse,
                 "credential": read.credential, "scope": read.scope,
