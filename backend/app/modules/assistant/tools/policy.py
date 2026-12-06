@@ -35,6 +35,7 @@ from app.sql_frontend.engine.analysis import AnalyzedStatement, StatementAnalysi
 from app.sql_frontend.read_only import is_read_only_statement, statement_effects
 
 if TYPE_CHECKING:
+    from app.modules.access_control.security_context import SecurityContext
     from app.sql_frontend.analysis.effects import PlanEffects
     from app.sql_frontend.engine.port import Engine
 
@@ -535,6 +536,7 @@ def tool_classification(sql: str) -> ToolClassification:
 __all__ = [
     "StatementDecision",
     "classify_analysis",
+    "classify_as_caller",
     "classify_statements",
     "cte_body",
     "denial_reason",
@@ -567,6 +569,34 @@ async def analyze_as_caller(
             return await session.analyze(sql)
     except Exception:  # noqa: BLE001 - an unanswered check denies, it never allows
         return None
+
+
+async def classify_as_caller(
+    sql: str, *, identity: SecurityContext, database: str | None,
+) -> tuple[ToolClassification, list[StatementDecision]]:
+    """Classify ``sql`` as the caller (W5 R11).
+
+    On an engine that analyses statements, the engine decides on the caller's
+    own session under their active role and ``database``; a check it cannot
+    answer denies, and nothing falls back to the app's grammar. Elsewhere the
+    app's grammar decides (:func:`classify_statements`).
+    """
+    from app.common.sql_guard import split_sql_statements
+    from app.sql_frontend.engine import current_engine
+
+    engine = current_engine()
+    if not engine.analyzes_statements:
+        return classify_statements(split_sql_statements(sql))
+    try:
+        async with engine.connect_as_caller(
+            identity.principal, "", identity=identity, database=database
+        ) as session:
+            analysis = await session.analyze(sql)
+    except Exception:  # noqa: BLE001 - an unanswered check denies, it never allows
+        return "denied", [StatementDecision(
+            statement=sql, allowed=False, reason="The engine could not check the statement.",
+        )]
+    return classify_analysis(sql, analysis)
 
 
 async def single_read_as_caller(
