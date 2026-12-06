@@ -157,13 +157,15 @@ async fn statement_json(
                 "column": stmt.position.column,
             }),
         );
-        let checked = validate(
-            stmt,
-            &ValidationContext {
-                release: Phase::V1,
-                in_transaction: nova.in_transaction(),
-            },
-        );
+        let checked = nova.check_sandbox_statement(stmt).and_then(|()| {
+            validate(
+                stmt,
+                &ValidationContext {
+                    release: Phase::V1,
+                    in_transaction: nova.in_transaction(),
+                },
+            )
+        });
         let error = match checked {
             Err(e) => Some(e.with_statement_index(stmt.index)),
             Ok(()) if bind && matches!(stmt.statement, Statement::Query(_)) => {
