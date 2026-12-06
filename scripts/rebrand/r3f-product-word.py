@@ -5,9 +5,10 @@ Usage, from the repository root:
 
     python3 scripts/rebrand/r3f-product-word.py <path> [<path> ...]
 
-Each path is a file or a directory. Only tracked ``*.py``, ``*.md``, ``*.json``,
-``*.toml``, ``*.yml``, ``*.yaml``, ``*.sql`` and ``*.txt`` files change. "Nova Studio"
-becomes "LakeStudio" and the word "Nova" becomes "LakeSpace". Lower-case and
+Each path is a file or a directory. Only tracked ``*.py``, ``*.md``, ``*.json[l]``,
+``*.toml``, ``*.yml``, ``*.yaml``, ``*.sql``, ``*.txt``, ``*.sh`` and ``*.example`` files
+change. "Nova Studio" becomes "LakeStudio" and the word "Nova" becomes "LakeSpace".
+Names the rebrand guard's allowlist keeps stay as written. Lower-case and
 upper-case identifiers (``nova_*``, ``NOVA_*``, ``nova://``) are not touched:
 they are stored, engine-visible or belong to another phase. A line carrying a
 ``rebrand-<phase>: keep`` comment is left as it is. The script is idempotent.
@@ -17,30 +18,54 @@ Afterwards wrap any line that now exceeds the Ruff line length.
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
-SUFFIXES = {".py", ".md", ".json", ".toml", ".yml", ".yaml", ".sql", ".txt"}
+SUFFIXES = {
+    ".py", ".md", ".json", ".jsonl", ".toml", ".yml", ".yaml", ".sql", ".txt", ".sh", ".example",
+}
 PRODUCT = re.compile(r"\bNova(?: Studio)?\b")
 KEEP = re.compile(r"rebrand-[a-z0-9]+: keep")
+#: Old names the rebrand guard's allowlist keeps on purpose (stored or external
+#: values such as the ML UDF's header); they stay as written.
+ALLOWED = [
+    re.compile(entry["pattern"])
+    for entry in tomllib.loads(
+        Path(".github/rebrand-guard/allowlist.toml").read_text()
+    ).get("tokens", [])
+]
 
 
 def _product(match: re.Match[str]) -> str:
     return "LakeStudio" if match.group() == "Nova Studio" else "LakeSpace"
 
 
+def _rename_line(line: str) -> str:
+    if KEEP.search(line):
+        return line
+    kept: list[str] = []
+
+    def hold(match: re.Match[str]) -> str:
+        kept.append(match.group())
+        return f"\0{len(kept) - 1}\0"
+
+    for pattern in ALLOWED:
+        line = pattern.sub(hold, line)
+    line = PRODUCT.sub(_product, line)
+    return re.sub("\0([0-9]+)\0", lambda m: kept[int(m.group(1))], line)
+
+
 def rename(path: Path) -> bool:
     try:
-        source = path.read_text()
+        with open(path, newline="") as handle:
+            source = handle.read()
     except UnicodeDecodeError:
         return False
-    lines = [
-        line if KEEP.search(line) else PRODUCT.sub(_product, line)
-        for line in source.splitlines(keepends=True)
-    ]
-    result = "".join(lines)
+    result = "".join(_rename_line(line) for line in source.splitlines(keepends=True))
     if result == source:
         return False
-    path.write_text(result)
+    with open(path, "w", newline="") as handle:
+        handle.write(result)
     return True
 
 
