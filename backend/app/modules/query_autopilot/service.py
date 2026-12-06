@@ -184,6 +184,12 @@ class AutopilotService:
                 policy_revision=revision,
             )
             async with self.sql.connection(scope, session_id=user["session_id"]) as connection:
+                from app.sql_frontend.engine import current_engine
+
+                if value.enabled and current_engine().signs_in_by_identity:
+                    await connection.check_autopilot_sandbox(
+                        value.execution_principal, value.execution_role, value.sandbox_database,
+                    )
                 for source, target in value.table_mapping.items():
                     path, mapped = quote_path(source), quote_path(target)
                     if not mapped.startswith(
@@ -925,7 +931,7 @@ class AutopilotService:
             statements = action_sql(trial_candidate, targets=targets, sample_sql=replay)
             async with (
                 self.sql.connection(candidate.scope) as source_conn,
-                self.sql.connection(sandbox) as connection,
+                self.sql.connection(sandbox, sandbox=True) as connection,
             ):
                 group = check_identifier(enrollment.budget.resource_group, field="resource group")
                 if candidate.kind == "RESOURCE_GROUP":
@@ -1517,7 +1523,7 @@ class AutopilotService:
         async with (
             exclusive(self.client, tuple("object:" + t for t in candidate.targets)),
             self.sql.connection(candidate.scope) as source,
-            self.sql.connection(sandbox) as connection,
+            self.sql.connection(sandbox, sandbox=True) as connection,
         ):
             await self.sql.execute(
                 "EXPLAIN " + await self.sample(candidate),
@@ -1591,7 +1597,7 @@ class AutopilotService:
             security_context_version=enrollment.version, database=enrollment.sandbox_database,
             policy_revision=candidate.scope.policy_revision,
         )
-        async with self.sql.connection(sandbox) as snapshot_connection:
+        async with self.sql.connection(sandbox, sandbox=True) as snapshot_connection:
             current_snapshot = await registered_snapshot_state(
                 self.sql, enrollment, sandbox, snapshot_connection,
             )

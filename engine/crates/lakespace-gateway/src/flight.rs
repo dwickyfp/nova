@@ -136,6 +136,8 @@ pub(crate) fn session_record<'a>(
             .map(|d| d.work_ref.as_str())
             .filter(|s| s.starts_with("task:")),
         autopilot_job: delegation.and_then(|d| d.work_ref.strip_prefix("autopilot:")),
+        autopilot_sandbox_job: delegation
+            .and_then(|d| d.work_ref.strip_prefix("autopilot-sandbox:")),
         pool: Some(&session.pool.name),
         ..AuditRecord::default()
     }
@@ -424,7 +426,7 @@ impl FlightSqlGateway {
     /// Opens the session of an identity assertion. Every refusal is the
     /// same `Unauthenticated`; the reason goes to the audit record with the
     /// key, principal, assertion and LakeSpace session IDs, never the token.
-    pub(crate) fn sign_in_asserted(&self, token: &str) -> Result<String, Status> {
+    fn verify_asserted(&self, token: &str) -> Result<AssertedIdentity, Status> {
         let refused = || Status::unauthenticated("invalid identity assertion");
         let verifier = self.assertions.as_ref().ok_or_else(refused)?;
         let now = std::time::SystemTime::now()
@@ -432,12 +434,7 @@ impl FlightSqlGateway {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         match verifier.verify(token, now) {
-            Ok(identity) => {
-                let session = self.lakespace_session(&identity.principal);
-                let token = self.sessions.open_asserted(identity, session);
-                self.signed_in("assertion", &token);
-                Ok(token)
-            }
+            Ok(identity) => Ok(identity),
             Err((reason, c)) => {
                 self.metrics.sign_in("assertion", false);
                 AuditRecord {
@@ -453,6 +450,10 @@ impl FlightSqlGateway {
                         .work_ref
                         .as_deref()
                         .and_then(|s| s.strip_prefix("autopilot:")),
+                    autopilot_sandbox_job: c
+                        .work_ref
+                        .as_deref()
+                        .and_then(|s| s.strip_prefix("autopilot-sandbox:")),
                     jti: c.jti.as_deref(),
                     lakespace_session: c.sid.as_deref(),
                     ..AuditRecord::default()
@@ -461,6 +462,73 @@ impl FlightSqlGateway {
                 Err(refused())
             }
         }
+    }
+
+    fn open_verified(&self, identity: AssertedIdentity, session: LakeSpaceSession) -> String {
+        let token = self.sessions.open_asserted(identity, session);
+        self.signed_in("assertion", &token);
+        token
+    }
+
+    pub(crate) fn sign_in_asserted(&self, token: &str) -> Result<String, Status> {
+        let id = self.verify_asserted(token)?;
+        if id
+            .delegation
+            .as_ref()
+            .is_some_and(|d| d.sandbox_database.is_some())
+        {
+            return Err(Status::unauthenticated("invalid identity assertion"));
+        }
+        let session = self.lakespace_session(&id.principal);
+        Ok(self.open_verified(id, session))
+    }
+
+    async fn check_sandbox(
+        &self,
+        session: &LakeSpaceSession,
+        user: &str,
+        role: &str,
+        database: &str,
+    ) -> Result<(), Status> {
+        let denied = || Status::permission_denied("Autopilot sandbox admission refused");
+        let roles = session
+            .sandbox_roles(user, role, database)
+            .await
+            .map_err(|_| denied())?;
+        let verifier = self.assertions.as_ref().ok_or_else(denied)?;
+        if !verifier.sandbox_identity(user, role, &roles).await {
+            return Err(denied());
+        }
+        Ok(())
+    }
+
+    async fn open_flight_asserted(&self, token: &str) -> Result<String, Status> {
+        let id = self.verify_asserted(token)?;
+        let mut session = self.lakespace_session(&id.principal);
+        if let Some(d) = id.delegation.as_ref()
+            && let Some(db) = &d.sandbox_database
+        {
+            let admitted = self
+                .check_sandbox(&session, &id.principal.user, &id.principal.role, db)
+                .await;
+            if admitted.is_err() || session.confine_sandbox(db.clone()).is_err() {
+                self.metrics.sign_in("assertion", false);
+                AuditRecord {
+                    event: "sign_in",
+                    outcome: "refused",
+                    method: Some("assertion"),
+                    reason: Some("sandbox_scope_refused"),
+                    owner: Some(&id.principal.user),
+                    role: Some(&id.principal.role),
+                    service: Some(&d.service),
+                    autopilot_sandbox_job: d.work_ref.strip_prefix("autopilot-sandbox:"),
+                    ..AuditRecord::default()
+                }
+                .emit();
+                return Err(Status::unauthenticated("invalid identity assertion"));
+            }
+        }
+        Ok(self.open_verified(id, session))
     }
 
     /// The session a request's bearer token names, with the token.
@@ -795,7 +863,7 @@ impl FlightSqlService for FlightSqlGateway {
             .and_then(|v| v.strip_prefix("LakeSpace-Assertion "))
             .map(str::to_owned);
         let token = match assertion {
-            Some(jws) => self.sign_in_asserted(&jws)?,
+            Some(jws) => self.open_flight_asserted(&jws).await?,
             None => {
                 let (user, password) = basic_credentials(&metadata).ok_or_else(|| {
                     Status::invalid_argument(
@@ -908,6 +976,8 @@ impl FlightSqlService for FlightSqlGateway {
         let mut active = nova.active_statement();
         let stmt = LakeSpaceParser::new()
             .parse_one(&query.query)
+            .map_err(|e| status(&e))?;
+        nova.check_sandbox_statement(&stmt)
             .map_err(|e| status(&e))?;
         validate(
             &stmt,
@@ -1203,6 +1273,29 @@ impl FlightSqlService for FlightSqlGateway {
         &self,
         request: Request<Action>,
     ) -> Result<Response<<Self as FlightService>::DoActionStream>, Status> {
+        if request.get_ref().r#type == "CheckAutopilotSandbox" {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Scope {
+                principal: String,
+                role: String,
+                database: String,
+            }
+            let session = self.session(request.metadata())?;
+            if active_role(&session).await != cancel::ACCOUNTADMIN {
+                return Err(Status::permission_denied("accountadmin required"));
+            }
+            let scope: Scope = serde_json::from_slice(&request.get_ref().body)
+                .map_err(|_| Status::invalid_argument("invalid sandbox scope"))?;
+            let held = session.nova.lock().await;
+            self.check_sandbox(&held, &scope.principal, &scope.role, &scope.database)
+                .await?;
+            let output: <Self as FlightService>::DoActionStream =
+                Box::pin(stream::iter([Ok(arrow_flight::Result {
+                    body: b"{}".to_vec().into(),
+                })]));
+            return Ok(Response::new(output));
+        }
         if request.get_ref().r#type == READY {
             let body = ready(&self.coordinator, &request.get_ref().body)?;
             let output: <Self as FlightService>::DoActionStream =
@@ -1309,24 +1402,47 @@ impl FlightSqlService for FlightSqlGateway {
                 Box::pin(stream::iter([Ok(arrow_flight::Result { body })]));
             return Ok(Response::new(output));
         }
-        if request.get_ref().r#type == crate::analyze::ANALYZE_STATEMENTS {
+        let action = request.get_ref().r#type.as_str();
+        if matches!(
+            action,
+            crate::analyze::ANALYZE_STATEMENTS | crate::analyze::VERIFY_SEMANTIC
+        ) {
+            let verify = action == crate::analyze::VERIFY_SEMANTIC;
+            let event = if verify {
+                "verify_semantic_query"
+            } else {
+                "analyze_statements"
+            };
             let session = self.session(request.metadata())?;
             let analysed = {
                 let nova = session.nova.lock().await;
-                crate::analyze::analyze_request(&nova, &request.get_ref().body).await
+                if verify
+                    && session
+                        .asserted
+                        .as_ref()
+                        .is_some_and(|a| a.kind == crate::assertion::Kind::Service)
+                {
+                    Err(Status::permission_denied(
+                        "semantic verification requires a user session",
+                    ))
+                } else if verify {
+                    crate::analyze::verify_request(&nova, &request.get_ref().body).await
+                } else {
+                    crate::analyze::analyze_request(&nova, &request.get_ref().body).await
+                }
             };
             let role = active_role(&session).await;
             let (result, digest) = match analysed {
                 Ok(done) => done,
                 Err(e) => {
-                    session_record("analyze_statements", "invalid", &session, &role).emit();
+                    session_record(event, "invalid", &session, &role).emit();
                     return Err(e);
                 }
             };
             AuditRecord {
                 text_sha256: Some(&digest.sha256),
                 statements: Some(digest.statements as u64),
-                ..session_record("analyze_statements", "ok", &session, &role)
+                ..session_record(event, "ok", &session, &role)
             }
             .emit();
             let output: <Self as FlightService>::DoActionStream =
@@ -1414,6 +1530,10 @@ impl FlightSqlService for FlightSqlGateway {
             Ok(ActionType {
                 r#type: crate::dataset_query::ACTION.into(),
                 description: "Bind a dataset source with typed query parameters".into(),
+            }),
+            Ok(ActionType {
+                r#type: crate::analyze::VERIFY_SEMANTIC.into(),
+                description: "Compare two bound semantic queries under the active role".into(),
             }),
             Ok(ActionType {
                 r#type: crate::analyze::ANALYZE_STATEMENTS.into(),

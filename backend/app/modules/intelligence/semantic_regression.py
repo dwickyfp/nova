@@ -9,7 +9,7 @@ from typing import Any
 from app.modules.agents.semantic.compiler import SemanticCompiler
 from app.modules.agents.semantic.ir import SemanticModelIR
 from app.modules.agents.semantic.planning import SemanticPlan
-from app.modules.agents.semantic.verification import verify_sql_compatibility
+from app.modules.agents.semantic.verification import verify_as_caller
 
 MAX_VERIFIED_QUERIES = 20
 MAX_RESULT_ROWS = 100
@@ -30,6 +30,7 @@ async def compare_semantic_versions(
     baseline: dict[str, Any],
     verified_queries: list[dict[str, Any]],
     run_query: QueryRunner,
+    *, user: dict | None = None, database: str | None = None,
 ) -> dict[str, Any]:
     """Replay active verified plans against both versions without storing row data."""
     if len(verified_queries) > MAX_VERIFIED_QUERIES:
@@ -48,7 +49,7 @@ async def compare_semantic_versions(
             old_sql = compiler.compile(old_model, plan).sql
             new_sql = compiler.compile(new_model, plan).sql
             try:
-                verify_sql_compatibility(new_sql, item["verified_sql"])
+                await verify_as_caller(new_sql, item["verified_sql"], user, database)
                 sql_changed = False
             except (KeyError, TypeError, ValueError):
                 sql_changed = True

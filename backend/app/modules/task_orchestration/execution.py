@@ -389,7 +389,9 @@ class DelegateExecutor:
         return self._owner_conn(owner, role=role, work=work)
 
     def autopilot_connection(self, binding: ActingAs) -> Any:
-        if binding.work_kind != "autopilot" or not self._impersonation_user:
+        if not self._impersonation_user or binding.work_kind not in {
+            "autopilot", "autopilot-sandbox",
+        }:
             raise CredentialUnavailable("A bound Autopilot job requires the worker identity")
         return self._owner_conn(binding.owner, autopilot=binding)
 

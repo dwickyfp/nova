@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 #: The kinds of work a service principal may act as an owner for. Only task
 #: work signs in on Nova today; the others are named so later callers keep
 #: this shape (W5 R7).
-WORK_KINDS = ("task", "autopilot", "automation", "pipe", "delegation")
+WORK_KINDS = ("task", "autopilot", "autopilot-sandbox", "automation", "pipe", "delegation")
 _WORK = re.compile(rf"(?:{'|'.join(WORK_KINDS)}):\S+")
 
 
@@ -77,8 +77,12 @@ class ActingAs:
     enrollment_revision: int | None = None
     security_context_version: int | None = None
 
+    sandbox_database: str | None = None
+
     def __post_init__(self) -> None:
-        if self.work_kind == "autopilot":
+        if (self.work_kind == "autopilot-sandbox") != bool(self.sandbox_database):
+            raise ServicePrincipalRefused("Sandbox work requires its enrolled database")
+        if self.work_kind in {"autopilot", "autopilot-sandbox"}:
             if not self.role or not self.enrollment_id or (
                 type(self.enrollment_revision) is not int or self.enrollment_revision < 1
                 or type(self.security_context_version) is not int
@@ -179,6 +183,9 @@ class EngineSession(Protocol):
         """Describe a governed composable SELECT with private typed value slots."""
         ...
 
+    async def verify_semantic_query(self, expected: str, supplied: str) -> bool:
+        ...
+
     async def analyze(
         self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
     ) -> StatementAnalysis:
@@ -257,6 +264,9 @@ class Engine(Protocol):
 
     @property
     def binds_dataset_queries(self) -> bool: ...
+
+    @property
+    def verifies_semantic_queries(self) -> bool: ...
 
     @property
     def analyzes_statements(self) -> bool:

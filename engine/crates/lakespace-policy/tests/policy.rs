@@ -1579,3 +1579,43 @@ fn pipes_are_governed_in_their_schema() {
             .unwrap()
     );
 }
+
+#[test]
+fn sandbox_admission_checks_inherited_grants_and_the_statement_namespace() {
+    block_on(async {
+        let mut session = tables();
+        session.set_policy_provider(compiled(SCRIPT).await.unwrap());
+        assert!(
+            session
+                .sandbox_roles("bob", "reader", "sales")
+                .await
+                .is_ok()
+        );
+        assert!(
+            session
+                .sandbox_roles("alice", "reader", "sales")
+                .await
+                .is_err()
+        );
+        let widened = Governance::load(&format!(
+            "{SCRIPT}\nGRANT USAGE ON DATABASE prod TO ROLE analyst;"
+        ))
+        .unwrap();
+        assert!(widened.sandbox_roles("reader", "sales").is_none());
+        session.set_role("reader");
+        session.confine_sandbox("sales".into()).unwrap();
+        assert!(session.execute("SELECT 1").await.is_ok());
+        for sql in [
+            "SELECT * FROM prod.public.orders",
+            "USE DATABASE prod",
+            "SELECT 1 FROM prod.public.customers WHERE FALSE",
+            "SELECT * FROM sales.information_schema.tables",
+        ] {
+            assert_eq!(
+                session.execute(sql).await.unwrap_err().code,
+                ErrorCode::PermissionDenied,
+                "{sql}"
+            );
+        }
+    });
+}

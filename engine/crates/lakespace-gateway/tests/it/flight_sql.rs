@@ -1562,6 +1562,67 @@ fn analysis_request(sql: &str, bind: bool) -> serde_json::Value {
     })
 }
 
+#[test]
+fn semantic_verification_binds_both_queries_and_compares_joins_filters_and_projections() {
+    with_gateway(|channel| async move {
+        let alice = signed_in(&channel, "alice", "alice-pw").await;
+        let token = alice.token().unwrap();
+        let expected = "select a.v as first_value from t a left join t b on a.v=b.v where a.v>1";
+        let request = |supplied: &str| {
+            serde_json::json!({"format":"lakespace-verify-semantic/1","expected":expected,"supplied":supplied}).to_string().into_bytes()
+        };
+        for (supplied, matches) in [
+            (
+                "select x.v as val from t x left join t y on x.v=y.v where x.v>1",
+                true,
+            ),
+            (
+                "select b.v from t a left join t b on a.v=b.v where a.v>1",
+                false,
+            ),
+            (
+                "select a.v from t a inner join t b on a.v=b.v where a.v>1",
+                false,
+            ),
+            (
+                "select a.v from t a left join t b on a.v=b.v where a.v>2",
+                false,
+            ),
+        ] {
+            let out = raw_action(
+                &channel,
+                token,
+                lakespace_gateway::analyze::VERIFY_SEMANTIC,
+                request(supplied),
+            )
+            .await
+            .unwrap();
+            let actual: serde_json::Value = serde_json::from_slice(&out[0].body).unwrap();
+            assert_eq!(
+                actual,
+                serde_json::json!({"format":"lakespace-semantic-verification/1","equivalent":matches})
+            );
+        }
+        for supplied in [
+            "select v from missing",
+            "select * from t",
+            "delete from t",
+            "select 1; select 2",
+        ] {
+            assert!(
+                raw_action(
+                    &channel,
+                    token,
+                    lakespace_gateway::analyze::VERIFY_SEMANTIC,
+                    request(supplied)
+                )
+                .await
+                .is_err()
+            );
+        }
+    });
+}
+
 /// R11: `AnalyzeStatements` parses, validates and classifies a script for
 /// the caller's session without running it: byte spans into the text sent,
 /// kinds, effects, objects resolved in the session's current schema,

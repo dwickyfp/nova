@@ -103,6 +103,22 @@ more. An expiry on any later call, such as `DoGet` while rows stream, is
 reported as an error and never retried. A refused renewal reads as the
 engine refusing the caller's identity.
 
+### Autopilot sandbox
+
+An enabled enrollment records a sandbox database, execution principal and execution
+role. On enrollment, the gateway checks the proposed identity under the
+administrator's session. It checks again when opening the job's session. It
+inspects inherited grants, impersonation, catalog owners and the policy store.
+An unavailable authority or a privilege outside the database refuses admission.
+
+The worker signs `autopilot-sandbox:<job_id>` with the enrollment revision and
+`sandbox_database`. The gateway selects that database before opening the
+session, fixes the role and records `autopilot_sandbox_job` in the audit.
+Replay queries use the sandbox's tables and supported scalar and aggregate
+functions. Admission checks parsed references and the bound plan, including
+view expansion. Account operations, role changes and unverified references
+are refused. Source analysis uses its own `autopilot:<job_id>` session.
+
 ## Verification order
 
 The gateway checks, in this order, and stops at the first failure. The audit

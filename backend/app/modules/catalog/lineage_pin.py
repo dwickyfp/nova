@@ -12,6 +12,7 @@ from uuid import UUID
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from app.core.config import MetadataMigratorSettings
 from app.core.metadata_cutover import _admit, _connect
@@ -83,7 +84,7 @@ async def pin(
             await engine.execute(
                 "SELECT object_id AS id,database_name AS database,schema_name AS schema,"
                 "object_name AS name,kind,revision FROM nova_engine.engine_objects "
-                "WHERE dropped_at IS NULL AND object_id=ANY(%s::uuid[])",
+                "WHERE dropped_at IS NULL AND object_id=ANY(%s)",
                 ([c.native.id for c in claims],),
             )
         ).fetchall()
@@ -135,12 +136,12 @@ async def approve_external(
         ).fetchone()
         if not target:
             raise ValueError("The live native table does not match the approved Iceberg UUID")
-        source = json.dumps(
+        source = Jsonb(
             [{"kind": "external_iceberg", "catalog": catalog, "table_uuid": str(iceberg_uuid)}]
         )
         receipt = await (
             await journal.execute(
-                "SELECT 1 FROM nova_engine.query_write_lineage WHERE sources @> %s::jsonb LIMIT 1",
+                "SELECT 1 FROM nova_engine.query_write_lineage WHERE sources @> %s LIMIT 1",
                 (source,),
             )
         ).fetchone()
