@@ -191,6 +191,7 @@ fn the_verified_identity_is_the_signed_one() {
             service: "task_worker".into(),
             service_role: "TASK_ROLE".into(),
             work_ref: "task:7".into(),
+            sandbox_database: None,
         })
     );
 

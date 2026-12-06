@@ -79,6 +79,12 @@ usual, and can test and apply improvements such as refreshing table statistics.
   buttons to **Run sandbox experiment**, **Approve this version**, **Apply
   validated change**, or **Reject**.
 
+For gateway experiments, enroll a separate execution user and role with
+privileges confined to the sandbox database. LakeSpace checks this when you
+enroll and when a job opens its sandbox session. If you change the enrollment
+or grant the role access outside the sandbox, pending jobs lose that binding.
+Source diagnostics continue to use the enrolled source role.
+
 Autopilot needs enough history before it reports a slowdown: it compares
 30-minute windows against up to 14 days of past runs.
 

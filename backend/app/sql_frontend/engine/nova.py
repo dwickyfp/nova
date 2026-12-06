@@ -238,7 +238,9 @@ class NovaSession:
     not replayed, because its outcome is unknown.
     """
 
-    __slots__ = ("_caller", "_database", "_gateway", "_principal", "_reopen", "_role")
+    __slots__ = (
+        "_caller", "_database", "_gateway", "_principal", "_reopen", "_role", "sandbox_database",
+    )
 
     #: Tells a port session from a raw driver connection (see ``starrocks.py``).
     is_engine_session = True
@@ -255,6 +257,7 @@ class NovaSession:
         self._role = fold_role(role)
         self._gateway = gateway
         self._reopen = reopen
+        self.sandbox_database: str | None = None
         self._caller: SecurityContext | None = None
         self._database: str | None = None
 
@@ -315,6 +318,10 @@ class NovaSession:
             )
         except AnalysisFormatError:
             raise StarRocksError("The engine's statement analysis could not be read") from None
+
+    async def check_autopilot_sandbox(self, principal: str, role: str, database: str) -> None:
+        await self._run(partial(GatewaySession.check_autopilot_sandbox, principal=principal,
+                                role=fold_role(role), database=database))
 
     async def gateway_metrics(self) -> str:
         """The gateway's Prometheus exposition, for a session under ``accountadmin``."""
@@ -507,7 +514,9 @@ def open_nova_session(
         # The gateway runs the session as the owner, under the owner's role.
         # A new Autopilot session must recheck its enrollment first.
         reopen = None if "work_ref" in act else sign_in
-        return NovaSession(act["sub"], act["role"], sign_in(), reopen=reopen)
+        opened = NovaSession(act["sub"], act["role"], sign_in(), reopen=reopen)
+        opened.sandbox_database = act.get("sandbox_database")
+        return opened
     return NovaSession(principal, role, sign_in(), reopen=sign_in)
 
 
@@ -840,10 +849,12 @@ class NovaEngine:
                     "On Nova, acting as an owner needs the work's recorded role and a typed "
                     "work reference"
                 )
-            if acting_as.work_kind == "autopilot":
+            if acting_as.work_kind in {"autopilot", "autopilot-sandbox"}:
                 act = {"sub": acting_as.owner, "role": fold_role(acting_as.role),
                        "work_ref": acting_as.work, "enrollment": str(acting_as.enrollment_id),
                        "revision": str(acting_as.enrollment_revision)}
+                if acting_as.sandbox_database:
+                    act["sandbox_database"] = acting_as.sandbox_database
             elif acting_as.work_kind == "task":
                 act = {"sub": acting_as.owner, "role": fold_role(acting_as.role),
                        "task": acting_as.work}

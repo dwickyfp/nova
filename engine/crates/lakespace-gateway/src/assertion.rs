@@ -142,8 +142,13 @@ pub trait PrincipalStore: Send + Sync {
 /// Which role may act as which user: the policy store's `IMPERSONATE`
 /// grants (metadata 0070). `None` when the grants cannot be answered now,
 /// which refuses the impersonation.
+#[async_trait::async_trait]
 pub trait ImpersonationGrants: Send + Sync {
     fn may_impersonate(&self, role: &str, user: &str) -> Option<bool>;
+
+    async fn grants_no_impersonation(&self, _roles: &[String]) -> bool {
+        false
+    }
 }
 
 /// The service acting as an owner and the typed work reference it signed.
@@ -153,6 +158,7 @@ pub struct Delegation {
     /// The service's own role, which holds `IMPERSONATE` on the owner.
     pub service_role: String,
     pub work_ref: String,
+    pub sandbox_database: Option<String>,
 }
 
 /// A verified assertion: the identity a session opens with. For a task
@@ -216,6 +222,14 @@ impl AssertionVerifier {
             impersonations,
             used: Mutex::new(HashMap::new()),
         })
+    }
+
+    pub(crate) async fn sandbox_identity(&self, user: &str, role: &str, roles: &[String]) -> bool {
+        self.principals
+            .principal(user)
+            .is_some_and(|p| p.enabled && p.kind == Kind::User)
+            && self.policy.may_activate(user, role).unwrap_or(false)
+            && self.impersonations.grants_no_impersonation(roles).await
     }
 
     /// Verifies `token` at `now` (Unix seconds).
@@ -366,6 +380,7 @@ impl AssertionVerifier {
                 service: c.sub,
                 service_role: c.role,
                 work_ref: act.work_ref,
+                sandbox_database: act.sandbox_database,
             }),
         })
     }
@@ -395,6 +410,7 @@ struct Claims {
 
 /// The owner, role and work reference extracted from a signed delegation.
 struct Act {
+    sandbox_database: Option<String>,
     sub: String,
     role: String,
     work_ref: String,
@@ -417,9 +433,15 @@ impl Act {
                 }
                 task
             }
-            5 => {
+            5 | 6 => {
+                let prefix = if m.len() == 6 {
+                    text("sandbox_database")?;
+                    "autopilot-sandbox:"
+                } else {
+                    "autopilot:"
+                };
                 let work = text("work_ref")?;
-                let id = work.strip_prefix("autopilot:")?;
+                let id = work.strip_prefix(prefix)?;
                 let revision = text("revision")?;
                 text("enrollment")?;
                 if id.is_empty()
@@ -435,6 +457,7 @@ impl Act {
             _ => return None,
         };
         Some(Act {
+            sandbox_database: text("sandbox_database"),
             sub: text("sub")?,
             role: text("role")?,
             work_ref,

@@ -496,6 +496,16 @@ class GatewaySession:
         # The gateway checks the session before it reads the statement.
         return _update_count(self._client._call(put, first=True))
 
+    def check_autopilot_sandbox(self, principal: str, role: str, database: str) -> None:
+        body = json.dumps({"principal": principal, "role": role, "database": database}).encode()
+        def check():
+            return list(self._client._flight.do_action(
+                flight.Action("CheckAutopilotSandbox", body), self._options(),
+            ))
+        result = self._client._call(check, first=True)
+        if len(result) != 1 or result[0].body.to_pybytes() != b"{}":
+            raise AnalysisFormatError("the gateway did not confirm the sandbox scope")
+
     def authorize_create_model(self) -> None:
         """Ask whether the active role may create an ML model in the current schema.
 

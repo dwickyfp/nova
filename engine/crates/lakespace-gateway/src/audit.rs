@@ -56,6 +56,8 @@ pub struct AuditRecord<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autopilot_job: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub autopilot_sandbox_job: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub query_id: Option<&'a str>,

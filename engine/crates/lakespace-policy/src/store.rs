@@ -398,6 +398,32 @@ impl Governance {
                 .is_some_and(|direct| self.closure(direct.iter().cloned()).contains(role))
     }
 
+    pub fn sandbox_roles(&self, role: &str, database: &str) -> Option<Vec<String>> {
+        let roles = self.closure([role.to_owned()]);
+        if !self.role_exists(role) || roles.iter().any(|r| r.eq_ignore_ascii_case(ACCOUNTADMIN)) {
+            return None;
+        }
+        let confined = roles.iter().all(|r| {
+            self.privileges
+                .get(r)
+                .into_iter()
+                .flatten()
+                .all(|(_, object)| match object {
+                    Object::Database(db)
+                    | Object::Schema(db, _)
+                    | Object::TablesIn(db, _)
+                    | Object::Table((db, _, _))
+                    | Object::Task((db, _, _))
+                    | Object::DynamicTable((db, _, _))
+                    | Object::Stage((db, _, _))
+                    | Object::Function((db, _, _))
+                    | Object::Pipe((db, _, _)) => db == database,
+                    Object::Account | Object::Connection(_) => false,
+                })
+        });
+        confined.then(|| roles.into_iter().collect())
+    }
+
     /// Whether `role`, through itself or what it inherits, holds `privilege`
     /// (upper case), `ALL` or `OWNERSHIP` on `object`: an object's owner
     /// holds every privilege on it, as in Snowflake (grammar/governance.md).

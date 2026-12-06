@@ -520,6 +520,10 @@ impl PolicyProvider for LakeSpacePolicy {
         Ok(self.governance.may_activate(user, role))
     }
 
+    fn sandbox_roles(&self, role: &str, database: &str) -> Result<Option<Vec<String>>> {
+        Ok(self.governance.sandbox_roles(role, database))
+    }
+
     fn revision(&self) -> Result<String> {
         Ok(self.governance.revision().to_owned())
     }

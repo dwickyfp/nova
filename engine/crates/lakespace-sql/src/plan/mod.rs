@@ -48,6 +48,7 @@ pub mod queries;
 pub mod result_cache;
 pub mod row_change;
 mod sample;
+mod sandbox;
 pub mod schedule;
 pub mod schemas;
 mod semantics;
@@ -127,6 +128,7 @@ pub struct LakeSpaceSession {
     /// Whether the role was fixed by the identity that opened the session,
     /// so `USE ROLE` is refused.
     role_fixed: bool,
+    sandbox_database: Option<String>,
     policy: Option<Arc<dyn policy::PolicyProvider>>,
     /// Session parameters set by `ALTER SESSION SET`, by upper-case key.
     parameters: BTreeMap<String, PropertyValue>,
@@ -238,6 +240,7 @@ impl LakeSpaceSession {
             result_cache: None,
             access_epoch: Default::default(),
             role_fixed: false,
+            sandbox_database: None,
             policy: None,
             parameters: BTreeMap::new(),
             account_parameters: BTreeMap::new(),
@@ -570,6 +573,7 @@ impl LakeSpaceSession {
         &self,
         plan: LogicalPlan,
     ) -> Result<(LogicalPlan, Option<result_cache::Access>)> {
+        self.check_sandbox_plan(&plan)?;
         let access = materialized::contains_published(&plan)?
             .then(|| self.materialized_access())
             .transpose()?;
@@ -614,6 +618,7 @@ impl LakeSpaceSession {
         stmt: &ParsedStatement,
         params: &Parameters,
     ) -> Result<(LogicalPlan, Vec<streams::ConsumedStream>)> {
+        self.check_sandbox_statement(stmt)?;
         let Statement::Query(query) = &stmt.statement else {
             return Err(LakeSpaceError::new(
                 ErrorCode::FeatureUnsupported,
@@ -646,6 +651,13 @@ impl LakeSpaceSession {
         self.expand_views(&mut query)
             .await
             .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+        if self.sandbox_database.is_some() {
+            let expanded = ParsedStatement {
+                statement: Statement::Query(Box::new(query.clone())),
+                ..stmt.clone()
+            };
+            self.check_sandbox_statement(&expanded)?;
+        }
         let (sources, read) = match self.lower_streams(&mut query).await {
             Ok(s) => s,
             Err(e) => {
@@ -1307,6 +1319,7 @@ impl LakeSpaceSession {
 
     async fn run_statement(&mut self, source: Source<'_>, params: &Parameters) -> Result<Output> {
         let stmt = source.parse()?;
+        self.check_sandbox_statement(&stmt)?;
         validate(
             &stmt,
             &ValidationContext {

@@ -93,9 +93,11 @@ async def test_engine_authorization_codes_remain_distinct_from_operational_outag
 
 
 @pytest.mark.parametrize("changed", [
-    None, "reenrolled", "disabled", "policy_disabled", "policy_changed", "other_role", "lost_job",
+    None, "reenrolled", "disabled", "policy_disabled", "policy_changed",
+    "other_role", "swapped_principal", "lost_job",
 ])
-async def test_job_assertion_requires_current_enrollment(monkeypatch, changed):
+@pytest.mark.parametrize("sandbox", [False, True])
+async def test_job_assertion_requires_current_enrollment(monkeypatch, changed, sandbox):
     from app.modules.query_autopilot import runtime
     from tests.unit.query_autopilot.test_policy_experiments import fixtures
     from tests.unit.query_autopilot.test_service import MemoryRepository
@@ -108,6 +110,12 @@ async def test_job_assertion_requires_current_enrollment(monkeypatch, changed):
         "cohort_id": enrollment.scope.cohort_id,
     }
     scope = enrollment.scope
+    if sandbox:
+        scope = Scope(
+            principal=enrollment.execution_principal, active_role=enrollment.execution_role,
+            database=enrollment.sandbox_database, security_context_version=enrollment.version,
+            policy_revision=enrollment.scope.policy_revision,
+        )
     if changed == "reenrolled":
         enrollment = enrollment.model_copy(update={"version": enrollment.version + 1})
     if changed == "disabled":
@@ -118,16 +126,20 @@ async def test_job_assertion_requires_current_enrollment(monkeypatch, changed):
         policy = policy.model_copy(update={"version": policy.version + 1})
     if changed == "other_role":
         scope = scope.model_copy(update={"active_role": "ACCOUNTADMIN"})
+    if changed == "swapped_principal":
+        scope = scope.model_copy(update={"principal": "another-user"})
     store.delegated_job = AsyncMock(return_value=None if changed == "lost_job" else job)
     await store.put("enrollments", enrollment.id, enrollment.model_dump())
     await store.put("policies", "default", policy.model_dump())
     monkeypatch.setattr(runtime, "repository", store)
     if changed is not None:
         with pytest.raises(AuthorizationUnavailable):
-            await AuthorizedSQL().job_binding(scope)
+            await AuthorizedSQL().job_binding(scope, sandbox=sandbox)
     else:
-        binding = await AuthorizedSQL().job_binding(scope)
+        binding = await AuthorizedSQL().job_binding(scope, sandbox=sandbox)
         assert (binding.owner, binding.role, binding.work) == (
-            scope.principal, scope.active_role, "autopilot:finance-7",
+            scope.principal, scope.active_role,
+            "autopilot-sandbox:finance-7" if sandbox else "autopilot:finance-7",
         )
+        assert binding.sandbox_database == (enrollment.sandbox_database if sandbox else None)
         assert (binding.enrollment_id, binding.enrollment_revision) == (enrollment.id, 1)
