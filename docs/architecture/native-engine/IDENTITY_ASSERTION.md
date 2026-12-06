@@ -317,8 +317,10 @@ against the current enabled enrollment and policy before requesting a session.
 Changing or disabling the enrollment invalidates outstanding bindings. The
 gateway verifies the principal, role and impersonation grant and records the
 job ID in `autopilot_job`. An expired session requires a fresh enrollment
-check. Unbound jobs and requests for another role are refused. Ordinary
-delegation remains outside this contract. Pipes do not need it: on
+check. Unbound jobs and requests for another role are refused. A Python task
+run's delegated data token does not use it: on LakeSpace the proxy opens that
+run as its owner through the run's signed grant, and `delegation.py`, the
+StarRocks path, refuses there. Pipes do not need it: on
 LakeSpace the gateway's task runner loads a pipe as its owner. The scheduled task worker
 (`task:<task id>`), the scheduled internal task handlers (the run's role and
 `task:<task id>`), Studio agent automations (the automation's role and

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import asyncmy
@@ -151,11 +152,11 @@ async def _task_token(redis) -> str:
 
 
 async def test_a_task_token_logs_in_through_owner_impersonation(redis, monkeypatch):
-    opened: list[tuple[str, str]] = []
+    opened: list[tuple[str, str, str]] = []
 
     @asynccontextmanager
-    async def owner_session(username, role):
-        opened.append((username, role))
+    async def owner_session(username, role, run=""):
+        opened.append((username, role, run))
         yield object()
 
     monkeypatch.setattr(delegation, "owner_session", owner_session)
@@ -166,13 +167,13 @@ async def test_a_task_token_logs_in_through_owner_impersonation(redis, monkeypat
         await _connect(server, token)
     finally:
         await server.stop()
-    assert opened == [("alice", "marketing")]
+    assert [(user, role) for user, role, _run in opened] == [("alice", "marketing")]
     assert upstream.finished == [] and activation.requested == ["marketing"]
 
 
 async def test_a_refused_delegated_login_is_denied(redis, monkeypatch):
     @asynccontextmanager
-    async def owner_session(username, role):
+    async def owner_session(username, role, run=""):
         raise delegation.DelegationError("not authorized")
         yield
 
@@ -205,11 +206,15 @@ def test_delegation_needs_a_configured_worker_account(monkeypatch):
 async def test_owner_sessions_activate_exactly_the_requested_role(monkeypatch):
     from app.modules.task_orchestration.credentials import CredentialUnavailable
 
+    acting: list[tuple[str, str, str | None]] = []
+
     class Executor:
         def __init__(self, refuse: bool) -> None:
             self.refuse = refuse
 
-        def owner_connection(self, owner):
+        def owner_connection(self, owner, *, role, work):
+            acting.append((owner, role, work))
+
             @asynccontextmanager
             async def connection():
                 if self.refuse:
@@ -223,6 +228,10 @@ async def test_owner_sessions_activate_exactly_the_requested_role(monkeypatch):
     monkeypatch.setattr(delegation, "_executor", lambda: Executor(False))
     async with delegation.owner_session("alice", "marketing") as connection:
         assert connection is not None
+    # The worker acts for the owner under the run's role, and for the run.
+    async with delegation.owner_session("alice", "marketing", "runtime-7"):
+        pass
+    assert acting == [("alice", "marketing", None), ("alice", "marketing", "delegation:runtime-7")]
     activate.return_value = ("finance", RoleAssignments(("finance",), "finance"))
     with pytest.raises(delegation.DelegationError, match="could not be activated"):
         async with delegation.owner_session("alice", "marketing"):
@@ -231,6 +240,23 @@ async def test_owner_sessions_activate_exactly_the_requested_role(monkeypatch):
     with pytest.raises(delegation.DelegationError, match="not authorized"):
         async with delegation.owner_session("alice", "marketing"):
             pass
+
+
+async def test_owner_sessions_are_refused_on_lakespace_and_without_a_role(monkeypatch):
+    """On LakeSpace a delegated run signs in with its run grant, never here (W5 R7)."""
+    opened = []
+    monkeypatch.setattr(delegation, "_executor", lambda: opened.append("executor"))
+    monkeypatch.setattr(delegation, "current_engine",
+                        lambda: SimpleNamespace(signs_in_by_identity=True))
+    with pytest.raises(delegation.DelegationError, match="signed run grant"):
+        async with delegation.owner_session("alice", "marketing", "runtime-7"):
+            pass
+    monkeypatch.setattr(delegation, "current_engine",
+                        lambda: SimpleNamespace(signs_in_by_identity=False))
+    with pytest.raises(delegation.DelegationError, match="run's role"):
+        async with delegation.owner_session("alice", ""):
+            pass
+    assert opened == []
 
 
 class _UnadoptableUpstream(FakeUpstream):
