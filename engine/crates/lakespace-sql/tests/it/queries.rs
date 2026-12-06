@@ -37,6 +37,7 @@ fn row(id: &str, user: &str, state: &str, started: i64) -> QueryRow {
             bytes_read: 1024,
             estimated_rows: None,
             peak_memory_bytes: 2048,
+            cpu_time_ms: Some(7),
         }),
         // A failed statement keeps the calls it reached; a running one's are
         // live (gateway).
@@ -171,7 +172,7 @@ fn show_queries_columns_and_values() {
         out.unwrap()[1],
         format!(
             "{ALICE_1}|alice|analyst|default|read|failed|LAKESPACE_DIVISION_BY_ZERO|NULL|\
-             1970-01-01T00:00:01Z|1970-01-01T00:00:01.005Z|3|1024|NULL|2048"
+             1970-01-01T00:00:01Z|1970-01-01T00:00:01.005Z|3|1024|NULL|2048|7"
         )
     );
     assert_eq!(
@@ -190,9 +191,33 @@ fn show_queries_columns_and_values() {
             "rows_scanned",
             "bytes_read",
             "estimated_rows",
-            "peak_memory_bytes"
+            "peak_memory_bytes",
+            "cpu_time_ms"
         ]
     );
+}
+
+/// NSQL-SHOW-009: a statement's record carries `cpu_time_ms`, the
+/// milliseconds its operators spent computing; `NULL` for a record written
+/// before CPU time was counted, like the other counts of a statement
+/// without rows.
+#[test]
+fn nsql_show_009_queries_carry_their_cpu_time() {
+    use lakespace_sql::plan::progress::Progress;
+    let counted = Statistics::from(Progress {
+        cpu_time_ns: 7_900_000,
+        ..Progress::default()
+    });
+    assert_eq!(counted.cpu_time_ms, Some(7), "whole milliseconds");
+    let (out, _) = run("alice", "analyst", &format!("describe query '{ALICE_1}'"));
+    let out = out.unwrap();
+    let fields: Vec<&str> = out[0].split('|').collect();
+    let cpu = COLUMNS.iter().position(|c| *c == "cpu_time_ms").unwrap();
+    assert_eq!(fields[cpu], "7");
+    // A running statement of the hook has no counts yet.
+    let (out, _) = run("alice", "analyst", &format!("describe query '{ALICE_2}'"));
+    let fields: Vec<String> = out.unwrap()[0].split('|').map(str::to_owned).collect();
+    assert_eq!(fields[cpu], "NULL");
 }
 
 #[test]

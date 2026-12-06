@@ -284,6 +284,12 @@ class Settings(BaseSettings):
     #: sessions; StarRocks is the engine until the W5 cutover.
     LAKESPACE_ASSERTION_SIGNING_KEY: SecretStr = SecretStr("")
     LAKESPACE_ASSERTION_KEY_ID: str = ""
+    #: The syntax analysis service and its role, which holds no privilege
+    #: (W5 R11, STATEMENT_ANALYSIS.md): the gateway lets it ask only for
+    #: analysis that reads no catalog and no data. Anything that binds names
+    #: uses the caller's session instead.
+    LAKESPACE_SYNTAX_ANALYSIS_PRINCIPAL: str = "svc_syntax"
+    LAKESPACE_SYNTAX_ANALYSIS_ROLE: str = "syntax_analysis"
     # Public Ed25519 callback keys scoped to this deployment and gateway workload.
     LAKESPACE_GATEWAY_CALLBACK_KEYS: dict[str, str] = Field(default_factory=dict)
     LAKESPACE_TENANT: str = ""

@@ -43,6 +43,8 @@ class Gateway(FakeGateway):
 
     #: What the role may read: (database, schema, table), each with ``table``'s schema.
     listed = (("sales", "public", "orders"), ("sales", "public", "order_x"))
+    #: Listed names that are views.
+    views: tuple[str, ...] = ()
 
     def _listing(self, command: bytes) -> pa.Table:
         """``GetTables`` for the stand-in: filters, then the role's tables."""
@@ -71,7 +73,9 @@ class Gateway(FakeGateway):
             "catalog_name": pa.array([r[0] for r in rows], pa.string()),
             "db_schema_name": pa.array([r[1] for r in rows], pa.string()),
             "table_name": pa.array([r[2] for r in rows], pa.string()),
-            "table_type": pa.array(["TABLE"] * len(rows), pa.string()),
+            "table_type": pa.array(
+                ["VIEW" if r[2] in self.views else "TABLE" for r in rows], pa.string()
+            ),
             "table_schema": pa.array([encoded] * len(rows), pa.binary()),
         })
 
@@ -456,6 +460,42 @@ async def test_the_catalog_reads_columns_the_role_can_see(server, client) -> Non
         ("CommandGetTables", ("sales", None, "missing")),
     ]
     assert server.statements[-1] == ("CommandGetTables", ("sales", "public", "orders"))
+
+
+async def test_the_binder_names_gateway_tables_and_views_as_the_catalog_does(
+    server, client
+) -> None:
+    from app.core.metadata_scope import acting_as
+    from app.sql_frontend.binding.models import TableName
+    from app.sql_frontend.context import ExecutionContext
+
+    server.views = ("order_x",)
+    engine = StandInEngine(server, client)
+    catalog = engine.catalog(ExecutionContext(username="alice", database="sales"), lambda: "")
+    async with acting_as(_actor()):
+        table = await catalog.resolve_table(TableName("orders"))
+        view = await catalog.resolve_table(TableName("order_x"))
+        details = await catalog.get_details(TableName("order_x"))
+    assert table is not None and table.table_type == "BASE TABLE"
+    assert view is not None and view.table_type == "VIEW"
+    assert details.table_type == "VIEW"
+    assert [c.name for c in view.columns] == ["region", "amount"]
+
+
+async def test_the_binder_refuses_a_gateway_kind_it_does_not_know(server, client) -> None:
+    from app.core.metadata_scope import acting_as
+    from app.sql_frontend.binding.models import TableName
+    from app.sql_frontend.context import ExecutionContext
+    from app.sql_frontend.engine import nova
+    from app.sql_frontend.errors import BindingError
+
+    engine = StandInEngine(server, client)
+    catalog = engine.catalog(ExecutionContext(username="alice", database="sales"), lambda: "")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(nova, "_BOUND_KINDS", {"VIEW": "VIEW"})
+        async with acting_as(_actor()):
+            with pytest.raises(BindingError, match="Unsupported object kind"):
+                await catalog.resolve_table(TableName("orders"))
 
 
 def test_engine_surface_outside_user_data(server, client) -> None:

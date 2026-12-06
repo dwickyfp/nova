@@ -20,7 +20,7 @@ use lakespace_sql::plan::policy::{
 use lakespace_sql::plan::schedule::Schedule;
 use lakespace_sql::plan::stages::{NewStage, StageCatalog, StageChange, StageInfo, StageLocation};
 use lakespace_sql::plan::tasks::{
-    NewTask, Overlap, TaskChange, TaskKind, TaskState, TaskStatus, render_statement,
+    NewTask, Overlap, TaskChange, TaskKind, TaskRun, TaskState, TaskStatus, render_statement,
 };
 use lakespace_sql::plan::{LakeSpaceSession, Output};
 
@@ -106,6 +106,9 @@ impl StageCatalog for Stages {
 struct Store {
     defined: Mutex<BTreeMap<String, (String, NewTask, TaskState)>>,
     calls: Mutex<Vec<String>>,
+    /// Recorded runs, by task ID, and the task IDs each `task_runs` asked for.
+    runs: Mutex<Vec<(String, TaskRun)>>,
+    asked: Mutex<Vec<Vec<String>>>,
 }
 
 impl Store {
@@ -205,6 +208,27 @@ impl TableDdl for Store {
                 }
             })
             .collect())
+    }
+
+    async fn task_runs(
+        &self,
+        _: &str,
+        tasks: &[String],
+        kind: TaskKind,
+        limit: usize,
+    ) -> Result<Vec<TaskRun>> {
+        self.asked.lock().unwrap().push(tasks.to_vec());
+        let mut runs: Vec<TaskRun> = self
+            .runs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(id, run)| run.kind == kind && tasks.contains(id))
+            .map(|(_, run)| run.clone())
+            .collect();
+        runs.sort_by_key(|r| std::cmp::Reverse(r.scheduled_at));
+        runs.truncate(limit);
+        Ok(runs)
     }
 
     async fn alter_task(&self, task: &TableReference, id: &str, change: &TaskChange) -> Result<()> {
@@ -913,4 +937,96 @@ async fn a_tasks_schedule_is_pinned_and_execute_task_is_the_requesters() {
     let last = store.calls.lock().unwrap().last().unwrap().clone();
     assert!(last.starts_with("ResumeAfter("), "{last}");
     assert_eq!(store.pipe(k).2, TaskState::Started);
+}
+
+fn recorded_run(store: &Store, pipe: &str, run: &str, minute: u64, state: &str) {
+    let (id, new, _) = store.pipe(&format!("sales.public.{pipe}"));
+    store.runs.lock().unwrap().push((
+        id,
+        TaskRun {
+            run_id: run.into(),
+            name: TableReference::full("sales", "public", pipe),
+            kind: TaskKind::Pipe,
+            trigger: "schedule".into(),
+            state: state.into(),
+            run_as_user: new.owner_principal.clone(),
+            run_as_role: new.run_role.clone(),
+            requested_by: None,
+            scheduled_at: std::time::UNIX_EPOCH + Duration::from_secs(minute * 60),
+            started_at: None,
+            finished_at: None,
+            attempt: 1,
+            failed_statement: None,
+            error_code: (state == "failed").then(|| "LAKESPACE_LOAD_FAILED".into()),
+            reason: None,
+        },
+    ));
+}
+
+fn column(out: &[arrow::array::RecordBatch], name: &str) -> Vec<String> {
+    out.iter()
+        .flat_map(|b| {
+            let c = b.column_by_name(name).unwrap();
+            let c = c.as_any().downcast_ref::<StringArray>().unwrap();
+            (0..c.len())
+                .map(|i| c.value(i).to_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// NSQL-TASK-010: `SHOW TASK RUNS` and `information_schema.task_runs` list
+/// the recorded runs (a pipe's loads included) of the tasks and pipes the
+/// active role may monitor or operate, newest first. The visible tasks are
+/// decided before any run is read, so the hook is never asked for another's.
+#[tokio::test]
+async fn nsql_task_010_task_runs_list_what_the_role_may_monitor_newest_first() {
+    let store = Arc::new(Store::default());
+    run("loader", &store, PIPE).await.unwrap();
+    let other = PIPE.replace("sales.public.p ", "sales.public.q ");
+    run("loader", &store, &other).await.unwrap();
+    recorded_run(&store, "p", "r1", 1, "succeeded");
+    recorded_run(&store, "q", "r2", 2, "failed");
+    recorded_run(&store, "p", "r3", 3, "running");
+
+    // The owner (and a role that may only monitor pipes) sees every run.
+    for role in ["loader", "watcher"] {
+        let mut s = session(role, &store);
+        let out = s.execute("show task runs in database sales").await.unwrap();
+        assert_eq!(column(&out, "run_id"), ["r3", "r2", "r1"], "{role}");
+        assert_eq!(column(&out, "name"), ["p", "q", "p"], "{role}");
+        assert_eq!(column(&out, "kind"), ["pipe", "pipe", "pipe"], "{role}");
+        assert_eq!(column(&out, "state"), ["running", "failed", "succeeded"]);
+        assert_eq!(column(&out, "run_as_role"), ["loader", "loader", "loader"]);
+    }
+
+    // LIKE names the task; LIMIT keeps the newest.
+    let mut s = session("loader", &store);
+    let out = s
+        .execute("show task runs like 'Q' in database sales")
+        .await
+        .unwrap();
+    assert_eq!(column(&out, "run_id"), ["r2"]);
+    let out = s
+        .execute("show task runs in database sales limit 2")
+        .await
+        .unwrap();
+    assert_eq!(column(&out, "run_id"), ["r3", "r2"]);
+
+    // The view holds the same rows as SHOW for the database.
+    let shown = s.execute("show task runs in database sales").await.unwrap();
+    let viewed = s
+        .execute("select * from sales.information_schema.task_runs")
+        .await
+        .unwrap();
+    assert_eq!(column(&viewed, "run_id"), column(&shown, "run_id"));
+    assert_eq!(viewed[0].schema().fields(), shown[0].schema().fields());
+
+    // A role that may only operate tasks sees no pipe's runs, and the hook
+    // is never asked for a pipe it may not see.
+    store.asked.lock().unwrap().clear();
+    let mut s = session("operator", &store);
+    let out = s.execute("show task runs in database sales").await.unwrap();
+    assert!(column(&out, "run_id").is_empty());
+    assert!(store.asked.lock().unwrap().iter().all(Vec::is_empty));
 }

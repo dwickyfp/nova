@@ -322,7 +322,8 @@ in one JSON file, kept outside Git with the deployment's other files:
   bytes read, the scans' row estimate and peak memory; migration
   `0026_query_statistics.sql`), live while the query runs here, and the
   rows each user function evaluated (`DESCRIBE QUERY`'s `function_calls`;
-  migration `0028_query_function_calls.sql`).
+  migration `0028_query_function_calls.sql`), and its CPU time
+  (`cpu_time_ms`; migration `0034_query_cpu_time.sql`).
   `CANCEL QUERY` stops a statement wherever it is: still waiting for its pool, planning, running without rows (DML, DDL), or with
   rows kept or being read. It ends with `LAKESPACE_QUERY_CANCELLED` and frees its
   place; rows go through the same path as `CancelFlightInfo`. A user's own

@@ -33,6 +33,11 @@ AUDIENCE = "lakespace-gateway"
 TYPE = "lakespace-assertion+jwt"
 #: The gateway refuses a longer lifetime.
 MAX_LIFETIME_SECONDS = 60
+#: The purpose of the syntax analysis service (W5 R11), which exists on the
+#: gateway only: its sessions may ask only for analysis that reads nothing.
+SYNTAX_ANALYSIS = "syntax_analysis"
+#: The purposes a service assertion may name.
+GATEWAY_SERVICE_PURPOSES = SERVICE_PURPOSES | {SYNTAX_ANALYSIS}
 #: The purpose under which a service acts as a task's owner.
 TASK_WORKER_IMPERSONATION = "task_worker_impersonation"
 #: The only service principal the gateway lets act as a task's owner.
@@ -163,7 +168,7 @@ def sign_assertion(
     if type(security_context_version) is not int or security_context_version < 1:
         raise AssertionRefused("the security context version must be a positive integer")
     if kind == "service":
-        if purpose not in SERVICE_PURPOSES:
+        if purpose not in GATEWAY_SERVICE_PURPOSES:
             raise AssertionRefused("a service assertion names a configured purpose")
     elif kind == "user":
         if purpose is not None:
