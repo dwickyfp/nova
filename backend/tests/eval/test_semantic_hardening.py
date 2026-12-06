@@ -93,7 +93,7 @@ async def test_invalid_text_only_action_cannot_run_or_answer_with_data():
         )
     ]
     assert tool.runs == 0
-    # The model's unverified prose never reaches the person; only Nova's own
+    # The model's unverified prose never reaches the person; only LakeSpace's own
     # fixed "could not finish" words do.
     shown = "".join(
         json.loads(frame.split("data: ", 1)[1]).get("text", "")

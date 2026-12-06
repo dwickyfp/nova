@@ -9,7 +9,7 @@ they are asserted here rather than in the unit suite. Both landed upstream in
 1. **CTAS preserves an explicit ``VARCHAR(N)`` length** (StarRocks #73498,
    released in 4.1.3). On 4.1.1 a ``CREATE TABLE ... AS SELECT CAST(x AS VARCHAR(n))``
    widened the column to ``VARCHAR(MAX)``; from 4.1.3 the declared length
-   survives, so the column is created as ``varchar(n)``. A Nova CTAS path that
+   survives, so the column is created as ``varchar(n)``. A LakeSpace CTAS path that
    relied on the widening now enforces the length on later writes.
 
 2. **``isAdjustedToUTC=false`` INT64 Parquet timestamps are wall-clock**
@@ -170,7 +170,7 @@ class TestCtasPreservesVarcharLength:
             # preserved, so the assertion is the exact declared type.
             assert str(rows[0]["COLUMN_TYPE"]).lower() == "varchar(4)"
 
-            # The behaviour Nova must absorb: a longer write is now rejected,
+            # The behaviour LakeSpace must absorb: a longer write is now rejected,
             # where the widened 4.1.1 column accepted it.
             with pytest.raises(asyncmy.errors.ProgrammingError):
                 await _execute(

@@ -1,4 +1,4 @@
-"""IMPERSONATE grants in the Nova policy store on PG17 (0070): a role may act
+"""IMPERSONATE grants in the LakeSpace policy store on PG17 (0070): a role may act
 as a user only by a grant that names both; administrators grant, and only an
 accountadmin actor grants acting as a user who holds accountadmin; dropping
 the role drops its grants; every change bumps the store revision and is

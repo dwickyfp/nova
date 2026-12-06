@@ -2,15 +2,15 @@
 # requires-python = ">=3.11"
 # dependencies = ["mcp==1.30.0"]
 # ///
-"""Deterministic MCP server for end-to-end tests of Nova's MCP connectors.
+"""Deterministic MCP server for end-to-end tests of LakeSpace's MCP connectors.
 
-Run it beside a local Nova backend (the official MCP Python SDK is pinned in
+Run it beside a local LakeSpace backend (the official MCP Python SDK is pinned in
 the inline script metadata above, so the backend lock file is unchanged):
 
     uv run --script backend/tests/fixtures/mcp/nova_test_tools.py --port 8299
 
 It serves Streamable HTTP at ``http://127.0.0.1:8299/mcp``. ``--transport stdio``
-serves the same tools over stdio, which Nova stores but never executes.
+serves the same tools over stdio, which LakeSpace stores but never executes.
 
 ``--token VALUE`` (or ``LAKESPACE_TEST_MCP_TOKEN``) makes every HTTP request require
 ``Authorization: Bearer VALUE``; use it to test stored connector headers.
@@ -73,7 +73,7 @@ ACTION = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHi
 def build_server(host: str, port: int) -> FastMCP:
     server = FastMCP(
         "nova-test-tools",
-        instructions="Deterministic tools for Nova connector tests.",
+        instructions="Deterministic tools for LakeSpace connector tests.",
         host=host,
         port=port,
         json_response=True,
@@ -82,7 +82,7 @@ def build_server(host: str, port: int) -> FastMCP:
 
     @server.tool(annotations=READ_ONLY)
     def fx_convert(amount: float, from_currency: str, to_currency: str) -> dict[str, Any]:
-        """Convert an amount between USD, IDR, SGD, EUR and JPY at Nova's fixed test rates."""
+        """Convert an amount between USD, IDR, SGD, EUR and JPY at LakeSpace's fixed test rates."""
         source, target = from_currency.upper(), to_currency.upper()
         unknown = sorted({source, target} - RATES_PER_USD.keys())
         if unknown:

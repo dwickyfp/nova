@@ -90,7 +90,7 @@ async def test_a_route_is_fetched_at_city_level_and_stored_with_its_alternatives
     assert [(r["distance_m"], r["duration_s"]) for r in routes] == [(151_200, 10_801),
                                                                        (160_000, 12_000)]
     assert unavailable is None and optimized is False
-    # Only two decimals of each position leave Nova.
+    # Only two decimals of each position leave LakeSpace.
     url, params = calls[0]
     assert url.endswith("/route/v1/driving/106.85,-6.21;107.62,-6.92")
     assert params is not None and params["alternatives"] == "true"
@@ -215,7 +215,7 @@ async def test_the_model_cannot_write_a_checked_map_itself():
     for line in ['m = GeoMap({rows: []})',
                  'm = PlaceMap("x", [{label: "a", lat: 0, lon: 0, check: "verified"}], [])',
                  'p = Picture("https://upload.wikimedia.org/x.jpg", "x", "y")']:
-        with pytest.raises(ul.LayoutError, match="Nova"):
+        with pytest.raises(ul.LayoutError, match="LakeSpace"):
             await _check(line)
 
 
@@ -331,7 +331,7 @@ async def test_road_routes_follow_the_configured_routing_server(monkeypatch):
     monkeypatch.setattr(settings, "ROUTING_OSRM_URL", "http://osrm.internal:5000/")
     assert "routes" in await ui_public.road_routes(places)
     assert calls == ["http://osrm.internal:5000/route/v1/driving/106.85,-6.21;107.62,-6.92"]
-    # Empty turns road routes off: nothing leaves Nova and the places stay.
+    # Empty turns road routes off: nothing leaves LakeSpace and the places stay.
     monkeypatch.setattr(settings, "ROUTING_OSRM_URL", "")
     assert await ui_public.road_routes(places) == {
         "unavailable": "Road routes are not set up in this deployment."}

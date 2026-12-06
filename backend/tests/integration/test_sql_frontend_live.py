@@ -91,7 +91,7 @@ async def test_frontend_http_native_forms_task_metadata_and_explicit_binding(
         await execute(f"UPDATE {name} SET amount=11 WHERE id=1", True)
         await execute(f"DELETE FROM {name} WHERE id=2", True)
         assert (await execute(f"SELECT amount FROM {name}"))["rows"] == [[11]]
-        # Nova MERGE INTO: one Primary Key upsert, defaults for omitted columns.
+        # LakeSpace MERGE INTO: one Primary Key upsert, defaults for omitted columns.
         await execute(
             f"CREATE TABLE {name}_src (id INT, amount INT) DUPLICATE KEY(id) "
             "DISTRIBUTED BY HASH(id) BUCKETS 1 PROPERTIES('replication_num'='1')"

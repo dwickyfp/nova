@@ -33,7 +33,7 @@ pytestmark = pytest.mark.gateway
 
 
 class RecordingNovaEngine(NovaEngine):
-    """The Nova engine, recording each identity it signs an assertion for."""
+    """The LakeSpace engine, recording each identity it signs an assertion for."""
 
     def __init__(self, location: str) -> None:
         self.opened: list[tuple[str, str, int]] = []

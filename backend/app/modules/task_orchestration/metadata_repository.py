@@ -14,7 +14,7 @@ It closes the Wave B gaps in the new store:
   FROM``), never as "matches anything".
 
 Engine observations (native task traces, timezones, load evidence) stay with
-their engine adapters; this repository holds only Nova control rows.
+their engine adapters; this repository holds only LakeSpace control rows.
 """
 
 from __future__ import annotations

@@ -49,7 +49,7 @@ def test_mask_descriptors_meet_on_both_sides():
     assert ranger_mask({"type": "CUSTOM", "expr": "NULL"}, "c") == nova_mask("NULL") == "null"
     assert ranger_mask({"type": "CUSTOM", "expr": "'***'"}, "c") == nova_mask(
         "CAST('***' AS VARCHAR)") == "custom:'***'"
-    # CUSTOM `{col}` is the value itself, as Nova's identity branch.
+    # CUSTOM `{col}` is the value itself, as LakeSpace's identity branch.
     assert ranger_mask({"type": "CUSTOM", "expr": "c"}, "c") is None
     assert nova_mask(None) is None
 

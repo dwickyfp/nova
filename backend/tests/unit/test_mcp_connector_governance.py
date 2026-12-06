@@ -95,7 +95,7 @@ async def test_discover_against_cloud_metadata_is_refused():
 
 
 async def test_discover_on_a_stdio_server_names_the_step_that_works():
-    """Before: the message offered "register its tools manually", which Nova cannot do."""
+    """Before: the message offered "register its tools manually", which LakeSpace cannot do."""
     stdio = {**SERVER, "transport": "stdio", "endpoint": None, "command": "uv run tools.py"}
     with pytest.raises(mcp_client.McpError) as raised:
         await mcp_client.list_tools(stdio)

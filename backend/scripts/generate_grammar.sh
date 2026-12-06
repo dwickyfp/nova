@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Regenerate the Nova ANTLR4 Python parser from the vendored StarRocks grammar.
+# Regenerate the LakeSpace ANTLR4 Python parser from the vendored StarRocks grammar.
 #
 # This is the canonical generator. CI runs it and then `git diff --exit-code` on
 # `backend/app/sql_dialect/grammar/` to prove the committed artifacts match the

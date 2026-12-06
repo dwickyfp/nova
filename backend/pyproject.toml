@@ -72,7 +72,7 @@ packages = ["app"]
 [tool.uv]
 default-groups = ["dev"]
 # flaml[automl] pulls xgboost, whose Linux wheel requires NVIDIA NCCL (proprietary
-# license). NCCL is only used for multi-GPU training, which Nova does not run, so it
+# license). NCCL is only used for multi-GPU training, which LakeSpace does not run, so it
 # is never installed; CPU xgboost works without it. scripts/check_licenses.py enforces this.
 override-dependencies = ["nvidia-nccl-cu12; sys_platform == 'never'"]
 
@@ -86,7 +86,7 @@ markers = [
     "engine: requires the real StarRocks/Redis/MinIO stack from docker-compose.test.yml",
     "gateway: requires the lakespace-gateway binary on loopback; no Docker and no StarRocks",
     "policy_equivalence: Ranger's policy engine (JVM) against nova-policy; no Docker and no StarRocks",
-    "functional_sql: exhaustive SQL matrix against explicitly configured Nova proxy and API",
+    "functional_sql: exhaustive SQL matrix against explicitly configured LakeSpace proxy and API",
     "slow: excluded from the fast local loop",
     "benchmark: deterministic microbenchmark; offline, no network, no engine",
     "eval: deterministic agentic-harness behaviour evaluation; offline, no network, no engine",

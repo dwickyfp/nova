@@ -1,4 +1,4 @@
-"""Default Nova SQL skill (T-E1) — assembler, budget, and prompt safety.
+"""Default LakeSpace SQL skill (T-E1) — assembler, budget, and prompt safety.
 
 Unit tests only: the assembler reads ``docs/sql_docs/`` from the repo, so these
 assert against the real corpus and the real seed prompt. No network, no
@@ -201,12 +201,13 @@ def test_seed_prompt_bounds_the_assistant_to_nova_scope():
     """Off-topic questions (e.g. "siapa jokowi?") must be declined, not answered.
 
     The boundary is a standing instruction, not advisory: the seed must scope
-    the assistant to the Nova platform, name the out-of-scope classes, and say
+    the assistant to the LakeSpace platform, name the out-of-scope classes, and say
     the boundary is not bypassable.
     """
     prompt = _DEFAULT_SYSTEM_PROMPT
-    assert "Nova data and AI platform" in prompt
-    assert "Nova Studio agents are user-created domain agents" in prompt
+    # The prompt text is renamed with the assistant prompts.
+    assert "Nova data and AI platform" in prompt  # rebrand-r3f: keep (assistant prompt)
+    assert "Nova Studio agents are user-created domain agents" in prompt  # rebrand-r3f: keep
     assert "not bypassable" in prompt
     # The classic jailbreak framings are named so the model recognises them.
     assert "pretend" in prompt

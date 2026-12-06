@@ -189,7 +189,7 @@ async def test_one_declined_approval_is_reported_back_to_the_model():
     )
     assert prompts == ["semantic_query"]
     assert finish == "stop"
-    # With no evidence at all, Nova states the denial itself; model prose about
+    # With no evidence at all, LakeSpace states the denial itself; model prose about
     # data it never saw is not shown.
     assert text.startswith("Query tidak dijalankan karena persetujuan ditolak")
     assert semantic.runs == []

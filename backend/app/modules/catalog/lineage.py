@@ -1,6 +1,6 @@
 """Table-to-table lineage harvested from ``AUDIT_LOG``, keyed by securable id.
 
-Every successful statement Nova executes leaves a redacted ``AUDIT_LOG`` row
+Every successful statement LakeSpace executes leaves a redacted ``AUDIT_LOG`` row
 with its SQL text and session database. A pass reads the rows written since the
 previous pass, keeps the statements that write one relation from a query
 (:func:`app.sql_frontend.analysis.lineage.statement_lineage`), and upserts one

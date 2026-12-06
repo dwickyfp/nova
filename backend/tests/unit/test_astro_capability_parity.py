@@ -71,7 +71,7 @@ KNOWLEDGE = {
     "operations-monitoring": "how do I check running queries and cluster health",
     "query-troubleshooting": "my query failed, how do I troubleshoot it",
     "security-governance": "how do roles and data masking work",
-    "sql-extensions": "what SQL extensions does Nova add",
+    "sql-extensions": "what SQL extensions does LakeSpace add",
     "sql-operations": "how do I see the session variables and query timeout",
     "sql-select": "how do I write a select query with a join",
     "sql-tables": "create table with distribution and partitions",
@@ -105,7 +105,7 @@ def test_every_console_tool_is_still_offered_with_the_same_safety(name, expected
 def test_no_write_tool_runs_without_approval():
     for name, tool in _registered().items():
         if tool.classification != "read_only":
-            assert tool.requires_consent is True, f"{name} changes Nova without approval"
+            assert tool.requires_consent is True, f"{name} changes LakeSpace without approval"
 
 
 @pytest.mark.parametrize("name", sorted(CONSOLE_SKILLS))

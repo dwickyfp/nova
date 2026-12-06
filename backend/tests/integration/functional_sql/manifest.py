@@ -49,7 +49,7 @@ def capability_manifest(
         {
             "rule": rule,
             "source": "backend/app/sql_dialect/grammar/StarRocks.g4#statement",
-            "surface": "Nova extension" if rule.startswith("nova") else "grammar alternative",
+            "surface": "LakeSpace extension" if rule.startswith("nova") else "grammar alternative",
             "cases": statements.get(rule, []),
             "verification": "REQUIRES_EXECUTION" if rule in statements else
             "USER_EXCLUDED" if rule in excluded_rules else "BLOCKED",

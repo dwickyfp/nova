@@ -1,6 +1,6 @@
 """``MERGE INTO``: grammar, typed AST, validation, lowering and effects.
 
-The pinned engine has no MERGE, so Nova lowers it to a partial-update Primary
+The pinned engine has no MERGE, so LakeSpace lowers it to a partial-update Primary
 Key upsert (``INSERT INTO target (key, written columns) SELECT ... FROM source
 LEFT JOIN target``)
 and, for ``WHEN MATCHED ... THEN DELETE``, a DELETE that runs first. The

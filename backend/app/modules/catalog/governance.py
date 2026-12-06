@@ -11,7 +11,7 @@ the securable:
 * for a live relation or one of its columns, ``ALTER`` or ``ALL`` on that
   relation for the active role in Ranger, read through
   :meth:`AccessControlService.effective_access`, the same Ranger reading that
-  Verify Access uses. Nova keeps no permission table of its own.
+  Verify Access uses. LakeSpace keeps no permission table of its own.
 
 Setting the owner is a governance assignment and needs a security-admin role.
 Catalogs and databases are edited by security admins only.

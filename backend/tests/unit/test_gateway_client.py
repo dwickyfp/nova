@@ -1,4 +1,4 @@
-"""The Flight SQL client for the Nova gateway, against an in-process stand-in.
+"""The Flight SQL client for the LakeSpace gateway, against an in-process stand-in.
 
 The stand-in follows lakespace-gateway's wire behavior (engine/crates/lakespace-gateway,
 #316): the handshake answers ``authorization: Bearer <token>`` and the token as
@@ -78,7 +78,7 @@ class _Calls(flight.ServerMiddlewareFactory):
         call = _Call(headers, self.server, info.method)
         if info.method == flight.FlightMethod.DO_ACTION:
             # An action streams its results, so its headers leave before the
-            # handler runs: a refusal's Nova fields are set up front.
+            # handler runs: a refusal's LakeSpace fields are set up front.
             call.reply.update(self.server.action_reply)
         if info.method == flight.FlightMethod.HANDSHAKE:
             token = f"token-{len(self.server.sessions) + 1}"

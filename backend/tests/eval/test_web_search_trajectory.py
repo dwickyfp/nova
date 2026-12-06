@@ -153,7 +153,7 @@ async def test_without_a_key_the_agent_says_web_search_is_not_configured(monkeyp
         key=None,
         script=[
             tool_call_frame("w1", name="web_search", arguments={"query": "BI rate"}),
-            text_frame("Web search is not configured for Nova yet."),
+            text_frame("Web search is not configured for LakeSpace yet."),
         ],
     )
     joined = "".join(frames).replace(" ", "")

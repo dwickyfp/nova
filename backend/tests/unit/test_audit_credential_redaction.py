@@ -232,7 +232,7 @@ class TestResponseIsRedacted:
 
 
 class TestStagePipelineEndToEnd:
-    """The real ``@stage`` flow: user types ``@stage1.data.csv``, Nova injects.
+    """The real ``@stage`` flow: user types ``@stage1.data.csv``, LakeSpace injects.
 
     Criterion 3 asked explicitly whether ``QueryResponse.executed_sql`` carries
     credentials to the frontend. It did, and it was the *only* response field
