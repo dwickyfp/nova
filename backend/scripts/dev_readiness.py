@@ -38,7 +38,10 @@ def pending(web: int, query: int, frontend: int | None) -> list[str]:
                 for sample in family.samples
                 if sample.labels == {"service": service}
             }
-            ready = values.get("nova_service_up") == 1 and values.get("nova_metadata_ready") == 1
+            ready = (
+                values.get("lakespace_service_up") == 1
+                and values.get("lakespace_metadata_ready") == 1
+            )
             if role in METRICS_SERVICES:
                 ready = ready and healthy(
                     body, service, now=time.time(),

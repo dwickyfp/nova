@@ -32,6 +32,7 @@ from app.core.config import settings
 from app.modules.access_control import data_tokens
 from app.modules.notebooks.repository import job_actor, notebook_repository, runtime_actor
 from app.modules.notebooks.runtime import events, kernel_calls, rpc, state
+from app.modules.notebooks.runtime.key_sweep import sweep_legacy_keys
 from app.modules.notebooks.runtime.outputs import OutputCollector, payload_of, summary
 from app.modules.notebooks.runtime.provider import (
     TASK_RUNTIME_PREFIX,
@@ -174,6 +175,8 @@ class NotebookRuntimeWorker:
 
     async def run_forever(self, stop_event: asyncio.Event) -> None:
         await notebook_repository.ensure_schema()
+        # Runtime keys written before the LakeSpace rename (R5c; R5d removes it).
+        await sweep_legacy_keys()
         await self._reconcile(startup=True)
         last_sweep = last_reconcile = time.monotonic()
         while not stop_event.is_set():

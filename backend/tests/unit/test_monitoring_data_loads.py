@@ -88,7 +88,7 @@ async def test_a_database_filter_goes_straight_to_the_engine(engine, redis):
     assert all("DB_NAME = %s" in sql for sql, _ in engine)
     assert engine[0][1] == ["NOVA_SYSTEM", "FINISHED"]
     assert result["total"] == 1
-    assert "nova:monitoring:loads:recent" not in redis.data
+    assert "lakespace:monitoring:loads:recent" not in redis.data
 
 
 async def test_a_stale_answer_is_served_while_one_scan_refreshes_it(engine, redis, monkeypatch):

@@ -593,7 +593,10 @@ impl LakeSpaceSession {
 
     /// Whether the active role holds `privilege` on `stage`, or owns it.
     async fn authorize_stage(&self, privilege: policy::Privilege, stage: &StageInfo) -> Result<()> {
-        if self.role.is_some() && stage.owner_role == self.role {
+        if self.policy.as_ref().and_then(|p| p.owners()).is_none()
+            && self.role.is_some()
+            && stage.owner_role == self.role
+        {
             return Ok(());
         }
         self.authorize(privilege, &policy::Securable::Stage(stage.name.clone()))

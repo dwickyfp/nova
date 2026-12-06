@@ -527,6 +527,20 @@ impl OwnerLookup for PolicyStore {
         Ok(None)
     }
 
+    async fn transfer_catalog_object(
+        &self,
+        kind: lakespace_sql::ast::ObjectKind,
+        object: &Securable,
+        role: &str,
+        actor: &Actor,
+    ) -> Result<()> {
+        self.0.transfers.lock().unwrap().push(format!(
+            "{kind} {object} to {role} by {}/{}",
+            actor.user, actor.role
+        ));
+        Ok(())
+    }
+
     async fn transfer(&self, object: &Securable, role: &str, actor: &Actor) -> Result<()> {
         self.0.transfers.lock().unwrap().push(format!(
             "{object} to {role} by {}/{}",
@@ -577,6 +591,69 @@ async fn governed(
     let mut s = session(role, store);
     s.set_policy_provider(Arc::new(Governed(policy.clone())));
     s.execute(sql).await.map(|_| ())
+}
+
+#[tokio::test]
+async fn ownership_dispatch_preserves_kind_actor_and_current_grants() {
+    let store = Arc::new(Store::default());
+    let policy = Arc::new(PolicyStoreLog::default());
+    for kind in [
+        "schema",
+        "table",
+        "view",
+        "stream",
+        "stage",
+        "task",
+        "dynamic table",
+        "function",
+    ] {
+        for suffix in ["", " keep current grants"] {
+            let name = if kind == "schema" {
+                "sales.public"
+            } else {
+                "sales.public.object_name"
+            };
+            let sql = format!("grant ownership on {kind} {name} to role Analyst{suffix}");
+            governed("accountadmin", &store, &policy, &sql)
+                .await
+                .unwrap();
+            let events = policy.transfers.lock().unwrap();
+            let event = events.last().unwrap().to_ascii_lowercase();
+            assert!(
+                event.starts_with(kind)
+                    && event.contains(name)
+                    && event.ends_with("to analyst by alice/accountadmin"),
+                "{event}"
+            );
+        }
+    }
+    let count = policy.transfers.lock().unwrap().len();
+    for (target, suffix, reason) in [
+        ("database sales", "", "object ID"),
+        ("connection account_connection", "", "object ID"),
+        (
+            "table sales.public.t",
+            " drop current grants",
+            "W5 privilege-reader",
+        ),
+    ] {
+        let sql = format!("grant ownership on {target} to role analyst{suffix}");
+        let error = governed("accountadmin", &store, &policy, &sql)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::FeatureUnsupported);
+        assert!(error.message.contains(reason), "{error:?}");
+    }
+    let error = governed(
+        "watcher",
+        &store,
+        &policy,
+        "grant ownership on table sales.public.t to role watcher",
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(policy.transfers.lock().unwrap().len(), count);
 }
 
 /// The W5 migration of a pipe (W5_CUTOVER_PLAN R8): the cutover operator

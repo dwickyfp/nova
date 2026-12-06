@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
+from redis.exceptions import ResponseError
 
 from app.core.config import settings
 from app.core.security import encrypt_password
@@ -142,8 +143,17 @@ class Redis:
     async def get(self, key):
         return self.values.get(key)
 
-    async def delete(self, key):
-        self.values.pop(key, None)
+    async def delete(self, *keys):
+        for key in keys:
+            self.values.pop(key, None)
+
+    async def renamenx(self, old, new):
+        if old not in self.values:
+            raise ResponseError("no such key")
+        if new in self.values:
+            return False
+        self.values[new] = self.values.pop(old)
+        return True
 
     async def aclose(self):
         pass
@@ -204,7 +214,7 @@ async def test_a_job_names_the_session_and_stores_no_credential(queue):
         "analyst",
         4,
     )
-    assert redis.values == {f"nova:ml:job-session:{job_id}": "session-1"}
+    assert redis.values == {f"lakespace:ml:job-session:{job_id}": "session-1"}
     assert "session-1" not in stored and session["encrypted_password"] not in stored
     assert "alice-password" not in stored
     # The SQL is readable only by a process holding the encryption key.
@@ -305,7 +315,7 @@ async def test_same_user_on_another_login_cannot_resume_the_job(queue, trainer):
     repo, redis, session, sessions = queue
     job_id = await _submit()
     sessions["session-2"] = dict(session)
-    redis.values[f"nova:ml:job-session:{job_id}"] = "session-2"
+    redis.values[f"lakespace:ml:job-session:{job_id}"] = "session-2"
     await _run_one(redis)
     trainer.assert_not_awaited()
     assert repo.rows[job_id]["error_kind"] == "session_expired"

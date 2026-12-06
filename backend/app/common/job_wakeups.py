@@ -14,7 +14,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-WAKEUP_STREAM = "nova:jobs:wakeup"
+WAKEUP_STREAM = "lakespace:jobs:wakeup"
 WAKEUP_STREAM_MAXLEN = 10_000
 
 

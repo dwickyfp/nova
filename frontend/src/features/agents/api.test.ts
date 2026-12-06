@@ -60,7 +60,7 @@ function sseResponse(frames: string, runId?: string) {
     status: 200,
     headers: {
       "Content-Type": "text/event-stream",
-      ...(runId ? { "X-Nova-Run-ID": runId } : {}),
+      ...(runId ? { "X-LakeSpace-Run-ID": runId } : {}),
     },
   });
 }

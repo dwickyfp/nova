@@ -1,7 +1,9 @@
 # Nova observability
 
 Grafana and Prometheus are provisioned from files in this directory. The six
-dashboards open in Grafana's **Nova** folder:
+dashboards open in Grafana's **LakeSpace** folder. Metric names use the
+`lakespace_` prefix (they were `nova_*` before rebrand R5c); dashboard UIDs and
+URLs are unchanged:
 
 | Dashboard | What to inspect |
 | --- | --- |
@@ -91,7 +93,7 @@ docker compose -f docker-compose-engine.yml \
 Log in to Grafana as `GRAFANA_ADMIN_USER` (default `admin`) with the password
 from `docker/.env`. In Prometheus Targets, confirm the FE, BE, Redis exporter,
 node exporter, four Nova processes, and both dependency probes are healthy. The SQL proxy
-listener is represented by `nova_proxy_listener_up` on the API target because
+listener is represented by `lakespace_proxy_listener_up` on the API target because
 it shares that process in the default deployment. If the proxy runs as a
 separate `app.proxy` process, configure `prometheus/targets/host/proxy.yml` for
 port 9104 or `prometheus/targets/container/proxy.yml` for its container

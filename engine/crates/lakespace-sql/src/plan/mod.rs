@@ -1575,11 +1575,11 @@ impl LakeSpaceSession {
                 Ok(Output::Done)
             }
             Statement::Grant(crate::ast::Grant::Ownership {
-                target: crate::ast::GrantTarget::Object(crate::ast::ObjectKind::Pipe, name),
+                target,
                 role,
                 current_grants,
             }) => {
-                self.grant_pipe_ownership(name, role, *current_grants)
+                self.grant_ownership(target, role, *current_grants)
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)

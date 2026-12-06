@@ -42,7 +42,7 @@ from .service import (
 
 logger = logging.getLogger(__name__)
 
-_LOCK = "nova:routine-load:reconciler"
+_LOCK = "lakespace:routine-load:reconciler"
 #: Seconds between passes; a revoked owner's job is paused within about this long.
 INTERVAL_SECONDS = 60
 #: A CREATING row older than this lost its statement: verify it on the engine.

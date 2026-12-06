@@ -1,10 +1,10 @@
 {
   "id": null,
   "uid": "nova-host-system",
-  "title": "Nova | Host system",
+  "title": "LakeSpace | Host system",
   "description": "CPU, memory, filesystems, disk I/O, and networking of the Docker Linux runtime.",
   "tags": [
-    "nova",
+    "lakespace",
     "operations"
   ],
   "timezone": "browser",
