@@ -18,6 +18,7 @@ from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
 from app.core.exceptions import LakeSpaceException
 
+from . import rebind_review
 from .contracts.authoring import (
     DashboardDatasetCreate,
     DatasetCreate,
@@ -155,6 +156,17 @@ def command_matches(
 ) -> None:
     if body.operation_id != key or body.expected_revision != revision:
         raise LakeSpaceException("Command headers and body must agree", status_code=422)
+
+
+@router.get("/datasets/{identity}/rebind/{window}/{revision}")
+async def rebind_proposal(identity: UUID, window: UUID, revision: int, user: User) -> dict:
+    return await rebind_review.review(user, window, identity, revision)
+
+
+@router.post("/datasets/{identity}/rebind/{window}/{revision}")
+async def approve_rebind(identity: UUID, window: UUID, revision: int,
+                         body: rebind_review.Approval, user: User) -> dict:
+    return await rebind_review.review(user, window, identity, revision, body)
 
 
 @router.get("/{collection}", response_model=list[DocumentSummary])

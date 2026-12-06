@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
 from app.common.identifiers import check_identifier
 from app.sql_frontend.engine.autopilot import AutopilotStructure
+from app.sql_frontend.engine.dataset import DatasetQuery
 from app.sql_frontend.engine.port import ActingAs, AnalysisUnavailable, ServicePrincipalRefused
 
 if TYPE_CHECKING:
@@ -36,7 +37,7 @@ if TYPE_CHECKING:
     from app.sql_frontend.engine.admin import StarRocksAdmin
     from app.sql_frontend.engine.analysis import StatementAnalysis
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
-    from app.sql_frontend.parameters import BoundParameters
+    from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
 
 #: SERVER_STATUS_AUTOCOMMIT. An adopted session must report the server's
@@ -144,6 +145,10 @@ class StarRocksSession:
     async def select_database(self, name: str) -> None:
         await self._handle.select_db(name)
 
+    async def prepare_dataset(self, sql: str, specs: tuple[ParameterSpec, ...],
+                              bound: BoundParameters | None = None) -> DatasetQuery:
+        raise AnalysisUnavailable("Dataset query binding requires the LakeSpace gateway")
+
     async def autopilot_structure(self, sql: str, *, mapping: Mapping[str, str] | None = None,
                                   sandbox: str | None = None) -> AutopilotStructure:
         raise AnalysisUnavailable("Autopilot structural analysis requires the LakeSpace engine")
@@ -213,6 +218,7 @@ class StarRocksEngine:
     name = "starrocks"
     signs_in_by_identity = False
     #: Statement analysis is the gateway's (W5 R11); StarRocks has none.
+    binds_dataset_queries = False
     analyzes_autopilot = False
 
     verifies_semantic_queries = False

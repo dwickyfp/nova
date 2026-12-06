@@ -2221,3 +2221,72 @@ async def test_save_whose_acknowledgement_is_lost_is_resolved_by_its_receipt(
                                headers=http_headers(owner, key=uuid4(), revision=1))
     assert stale.status_code == 409
     assert await _saves(viz, document.dashboard_id) == {"draft_revision": 2, "operations": 2}
+
+
+async def test_rebind_cutover_counts_pins_and_requires_each_field_receipt(viz):
+    from app.modules.viz.rebind_cutover import run
+
+    source = dataset()
+    window = uuid4()
+    config = viz.environment.role_config("nova_meta_migrator")
+    async with viz.transaction() as (repo, _):
+        await repo.create(viz.workspace_id, source, operation_id=uuid4())
+        await repo.publish(source.dataset_id, PublicationRequest(operation_id=uuid4(),
+                           expected_revision=1))
+    report = await run(config, "open", window, "cutover", datetime.now(UTC) + timedelta(hours=1))
+    assert report["pending_dataset_revisions"] == 1
+    assert any(row["publication_id"] for row in report["inventory"])
+    async with viz.transaction() as (repo, _):
+        head = await repo.head(source.dataset_id)
+        await repo.approve_rebind(window, source.dataset_id, 1, head["metadata_revision"],
+                                  "a"*64, 2, [(0, True)])
+    assert (await run(config, "report", window))["pending_dataset_revisions"] == 1
+    async with viz.transaction() as (repo, _):
+        await repo.approve_rebind(window, source.dataset_id, 1, head["metadata_revision"],
+                                  "a"*64, 2, [(1, False)])
+    result = await run(config, "step9", window)
+    assert result["outcome"] == "approved"
+    assert result["pending_dataset_revisions"] == 0
+    assert len(await viz.inspect("SELECT * FROM nova_meta.viz_publications")) == 1
+    assert len(await viz.inspect("SELECT * FROM nova_meta.viz_revisions")) == 1
+
+
+async def test_step9_records_archival_publications_and_excludes_only_deleted_roots(viz):
+    from app.modules.viz.rebind_cutover import run
+
+    window = uuid4()
+    config = viz.environment.role_config("nova_meta_migrator")
+    source = dataset()
+    async with viz.transaction() as (repo, _):
+        await repo.create(viz.workspace_id, source, operation_id=uuid4())
+        await repo.publish(source.dataset_id, PublicationRequest(operation_id=uuid4(),
+                           expected_revision=1))
+        retired = (await repo.read(source.dataset_id))["publication_id"]
+        await repo.delete(source.dataset_id, "dataset", DeleteRequest(operation_id=uuid4(),
+                          expected_revision=1))
+    report = await run(config, "open", window, "cutover", datetime.now(UTC) + timedelta(hours=1))
+    assert report["inventory"] == []
+    assert report["archival"] == [{"publication_id": retired, "resource_id": source.dataset_id,
+                                   "owner_name": "owner"}]
+    assert (await run(config, "step9", window))["outcome"] == "approved"
+    assert await viz.inspect("SELECT publication_id FROM nova_meta.viz_archival_publications") == [
+        {"publication_id": retired}]
+
+
+async def test_live_dashboard_pins_require_review_and_pending_forces_rollback(viz):
+    from app.modules.viz.rebind_cutover import run
+
+    source, figure, board = await graph(viz)
+    window = uuid4()
+    config = viz.environment.role_config("nova_meta_migrator")
+    async with viz.transaction() as (repo, _):
+        await repo.publish(board.dashboard_id, PublicationRequest(operation_id=uuid4(),
+                           expected_revision=1))
+    report = await run(config, "open", window, "cutover", datetime.now(UTC) + timedelta(hours=1))
+    assert any(row["resource_id"] == board.dashboard_id and row["chart_id"] == figure.chart_id
+               and row["dataset_id"] == source.dataset_id and row["publication_id"]
+               for row in report["inventory"])
+    assert (await run(config, "step9", window))["outcome"] == "rollback"
+    async with viz.transaction() as (repo, _):
+        with pytest.raises(LakeSpaceException, match="window"):
+            await repo.rebind_window(window)
