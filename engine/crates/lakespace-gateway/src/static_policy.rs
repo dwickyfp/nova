@@ -619,10 +619,22 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         )),
         None => None,
     };
+    // FORECAST and PREDICT are answered by the app's internal ML API.
+    let ml_functions = match &config.ml_functions {
+        Some(c) => Some((
+            Arc::new(crate::ml_functions::AppMlProvider::open(c)?)
+                as Arc<dyn lakespace_sql::plan::ml_functions::MlProvider>,
+            c.limits(),
+        )),
+        None => None,
+    };
     let open: Arc<dyn Fn() -> LakeSpaceSession + Send + Sync> = Arc::new(move || {
         let mut session = LakeSpaceSession::new();
         if let Some((provider, limits)) = &ai_functions {
             session.set_ai_functions(provider.clone(), *limits);
+        }
+        if let Some((provider, limits)) = &ml_functions {
+            session.set_ml_functions(provider.clone(), *limits);
         }
         let ctx = session.context();
         for (name, table) in &tables {
@@ -704,7 +716,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
     // and its grants hold, besides what the policy grants.
     let ownership = crate::ownership::open(config)?;
     let (impersonations, impersonation_refresh) = crate::impersonation::start(config)?;
-    let (provider, grants_refresh) = match &ownership {
+    let backed = match &ownership {
         Some(store) => {
             crate::ownership::with_store_owners(
                 provider,
@@ -714,7 +726,21 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
             )
             .await?
         }
-        None => (provider, None),
+        None => crate::ownership::StoreBacked {
+            provider,
+            grants: None,
+            refresh: None,
+        },
+    };
+    let (provider, grants_refresh) = (backed.provider, backed.refresh);
+    // With the policy store, the user store's unlocked users are principals
+    // too (W5 R2); a configured principal is answered as configured.
+    let principals: Arc<dyn PrincipalStore> = match backed.grants {
+        Some(store) => Arc::new(crate::store_grants::StorePrincipals {
+            configured: policy.clone(),
+            store,
+        }),
+        None => policy.clone(),
     };
     let session_policy = provider.clone();
     let factory: Arc<SessionFactory> = Arc::new(move |_: &Principal| {
@@ -729,7 +755,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         auth: Arc::new(StaticUsers { users }),
         factory,
         policy: provider,
-        principals: policy,
+        principals,
         ownership,
         impersonations,
         impersonation_refresh,

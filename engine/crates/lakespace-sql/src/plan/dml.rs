@@ -52,7 +52,7 @@ pub const ROWS_INSERTED: &str = "rows_inserted";
 
 /// Schema metadata key of a DML result: its value names the column that
 /// holds the affected-row count (for Flight SQL update counts).
-pub const ROWS_AFFECTED: &str = "nova.rows_affected";
+pub const ROWS_AFFECTED: &str = "lakespace.rows_affected";
 
 /// One column of an `INSERT` target, in table order.
 #[derive(Debug, Clone)]
@@ -106,6 +106,14 @@ pub enum VerifiedWrite {
 /// statement and shaped the rows to the target's columns.
 #[async_trait]
 pub trait TableWrite: Debug + Send + Sync {
+    /// Records a finished load of a table of `database` in its load history
+    /// ([`super::loads`]). Called once the load committed or failed; an
+    /// error leaves the load's outcome as it is.
+    async fn record_load(&self, database: &str, load: &super::loads::LoadRecord) -> Result<()> {
+        let _ = (database, load);
+        Ok(())
+    }
+
     fn transactional_append(&self) -> Option<&dyn super::transactions::TransactionalAppend> {
         None
     }
@@ -502,7 +510,7 @@ impl LakeSpaceSession {
         }
 
         // Boxed: its future would make every statement's larger.
-        let rows = Box::pin(self.shaped_rows(plan, access, &target, &slots)).await?;
+        let rows = Box::pin(self.shaped_rows(plan, access, &target, &slots, false)).await?;
         if let Some((target, context)) = binding {
             let transaction = self.transaction.as_mut().ok_or_else(|| {
                 LakeSpaceError::new(
@@ -545,6 +553,7 @@ impl LakeSpaceSession {
         access: Option<super::result_cache::Access>,
         target: &[InsertColumn],
         slots: &[usize],
+        ordered: bool,
     ) -> Result<SendableRecordBatchStream> {
         // One expression per target column, in table order.
         let qualified: Vec<Expr> = plan
@@ -579,6 +588,14 @@ impl LakeSpaceSession {
             .execute_logical_plan(self.pin_read_inputs(plan)?)
             .await
             .map_err(engine_error)?;
+        // In file order: one partition, so rows run in the order read.
+        let df = if ordered {
+            let (mut state, plan) = df.into_parts();
+            state.config_mut().options_mut().execution.target_partitions = 1;
+            datafusion::prelude::DataFrame::new(state, plan)
+        } else {
+            df
+        };
         let stream = df.execute_stream().await.map_err(engine_error)?;
         let schema: SchemaRef = Arc::new(Schema::new(
             target.iter().map(InsertColumn::field).collect::<Vec<_>>(),
@@ -588,7 +605,7 @@ impl LakeSpaceSession {
             let schema = schema.clone();
             stream.map(move |b| {
                 if let Some(access) = &access {
-                    access.check().map_err(super::semantics::nova)?;
+                    access.check().map_err(super::semantics::lakespace)?;
                 }
                 let b = b?;
                 for (i, c) in b.columns().iter().enumerate() {

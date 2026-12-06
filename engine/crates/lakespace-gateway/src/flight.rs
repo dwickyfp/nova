@@ -295,24 +295,24 @@ pub(crate) struct Chosen {
 }
 
 impl Chosen {
-    fn new(nova: &LakeSpaceSession, sql: &str) -> Self {
+    fn new(lakespace: &LakeSpaceSession, sql: &str) -> Self {
         let (kind, control) = classify(sql);
-        Self::of(nova, kind, control)
+        Self::of(lakespace, kind, control)
     }
 
     /// A query a client protocol built without text: a read.
-    pub(crate) fn read(nova: &LakeSpaceSession) -> Self {
-        Self::of(nova, Kind::Read, false)
+    pub(crate) fn read(lakespace: &LakeSpaceSession) -> Self {
+        Self::of(lakespace, Kind::Read, false)
     }
 
-    fn of(nova: &LakeSpaceSession, kind: Kind, control: bool) -> Self {
+    fn of(lakespace: &LakeSpaceSession, kind: Kind, control: bool) -> Self {
         let id = Uuid::now_v7();
-        nova.set_next_query_id(id);
+        lakespace.set_next_query_id(id);
         Chosen {
             id,
             kind,
             control,
-            transaction: nova.active_statement(),
+            transaction: lakespace.active_statement(),
             cancel: Arc::default(),
         }
     }
@@ -356,7 +356,7 @@ fn classify(sql: &str) -> (Kind, bool) {
 /// The active role of a LakeSpace session, for metrics and audit.
 pub(crate) async fn active_role(session: &GatewaySession) -> String {
     session
-        .nova
+        .lakespace
         .lock()
         .await
         .role()
@@ -708,11 +708,14 @@ async fn run(
 ) -> Result<FlightInfo, Status> {
     let started = Instant::now();
     let (output, query_id, cancel, notice, role, owner) = {
-        let mut nova = session.sql_session(connection.as_ref(), sql).await?;
-        let role = nova.role().unwrap_or(&session.principal.role).to_owned();
+        let mut lakespace = session.sql_session(connection.as_ref(), sql).await?;
+        let role = lakespace
+            .role()
+            .unwrap_or(&session.principal.role)
+            .to_owned();
         let mut pending = Pending::new(metrics, session, &role);
-        let mut chosen = Chosen::new(&nova, sql);
-        let work = nova.execute_stream_with(sql, parameters);
+        let mut chosen = Chosen::new(&lakespace, sql);
+        let work = lakespace.execute_stream_with(sql, parameters);
         let output = in_pool(metrics, session, coordinator, &mut chosen, &role, work).await;
         pending.done();
         let query_id = chosen.id.to_string();
@@ -728,12 +731,12 @@ async fn run(
             output.map_err(|e| status(&e))?,
             query_id,
             chosen.cancel,
-            nova.notice(),
+            lakespace.notice(),
             role.clone(),
             connection
                 .as_ref()
                 .map(|c| c.id())
-                .zip(nova.transaction_read()),
+                .zip(lakespace.transaction_read()),
         )
     };
     let (output, admission, deadline, open) = output;
@@ -996,25 +999,26 @@ impl FlightSqlService for FlightSqlGateway {
     ) -> Result<ActionCreatePreparedStatementResult, Status> {
         let session = self.session(request.metadata())?;
         let connection = crate::connection::Connection::from_request(&request);
-        let nova = session
+        let lakespace = session
             .sql_session(connection.as_ref(), &query.query)
             .await?;
-        let mut active = nova.active_statement();
+        let mut active = lakespace.active_statement();
         let stmt = LakeSpaceParser::new()
             .parse_one(&query.query)
             .map_err(|e| status(&e))?;
-        nova.check_sandbox_statement(&stmt)
+        lakespace
+            .check_sandbox_statement(&stmt)
             .map_err(|e| status(&e))?;
         validate(
             &stmt,
             &ValidationContext {
                 release: Phase::V1,
-                in_transaction: nova.in_transaction(),
+                in_transaction: lakespace.in_transaction(),
             },
         )
         .map_err(|e| status(&e))?;
         let (dataset, parameters) = match &stmt.statement {
-            Statement::Query(_) => nova
+            Statement::Query(_) => lakespace
                 .describe(&stmt, &Parameters::default())
                 .await
                 .map_err(|e| status(&e))?,
@@ -1054,8 +1058,8 @@ impl FlightSqlService for FlightSqlGateway {
         let session = self.session(request.metadata())?;
         let handle = handle_text(&query.prepared_statement_handle)?;
         let connection = crate::connection::Connection::from_request(&request);
-        let nova = session.sql_session(connection.as_ref(), "").await?;
-        let mut active = nova.active_statement();
+        let lakespace = session.sql_session(connection.as_ref(), "").await?;
+        let mut active = lakespace.active_statement();
         let parameters = bound_values(request.into_inner()).await?;
         if !session.bind(&handle, parameters) {
             return Err(no_statement());
@@ -1077,17 +1081,20 @@ impl FlightSqlService for FlightSqlGateway {
         let mut prepared = prepared(&session, &query.prepared_statement_handle)?;
         let connection = crate::connection::Connection::from_request(&request);
         let started = Instant::now();
-        let mut nova = session
+        let mut lakespace = session
             .sql_session(connection.as_ref(), &prepared.sql)
             .await?;
-        let role = nova.role().unwrap_or(&session.principal.role).to_owned();
+        let role = lakespace
+            .role()
+            .unwrap_or(&session.principal.role)
+            .to_owned();
         let mut pending = Pending::new(&self.metrics, &session, &role);
-        let mut chosen = Chosen::new(&nova, &prepared.sql);
+        let mut chosen = Chosen::new(&lakespace, &prepared.sql);
         let values = bound_values(request.into_inner()).await?;
         if !values.values.is_empty() {
             prepared.parameters = values;
         }
-        let work = nova.execute_with(&prepared.sql, &prepared.parameters);
+        let work = lakespace.execute_with(&prepared.sql, &prepared.parameters);
         let result = in_pool(
             &self.metrics,
             &session,
@@ -1163,13 +1170,16 @@ impl FlightSqlService for FlightSqlGateway {
         let session = self.session(request.metadata())?;
         let started = Instant::now();
         let connection = crate::connection::Connection::from_request(&request);
-        let mut nova = session
+        let mut lakespace = session
             .sql_session(connection.as_ref(), &update.query)
             .await?;
-        let role = nova.role().unwrap_or(&session.principal.role).to_owned();
+        let role = lakespace
+            .role()
+            .unwrap_or(&session.principal.role)
+            .to_owned();
         let mut pending = Pending::new(&self.metrics, &session, &role);
-        let mut chosen = Chosen::new(&nova, &update.query);
-        let work = nova.execute(&update.query);
+        let mut chosen = Chosen::new(&lakespace, &update.query);
+        let work = lakespace.execute(&update.query);
         let result = in_pool(
             &self.metrics,
             &session,
@@ -1270,7 +1280,7 @@ impl FlightSqlService for FlightSqlGateway {
         let session = self.session(request.metadata())?;
         let mut builder = query.into_builder();
         let tables = session
-            .nova
+            .lakespace
             .lock()
             .await
             .readable_tables_with_schema(listing_schema)
@@ -1313,7 +1323,7 @@ impl FlightSqlService for FlightSqlGateway {
             }
             let scope: Scope = serde_json::from_slice(&request.get_ref().body)
                 .map_err(|_| Status::invalid_argument("invalid sandbox scope"))?;
-            let held = session.nova.lock().await;
+            let held = session.lakespace.lock().await;
             self.check_sandbox(&held, &scope.principal, &scope.role, &scope.database)
                 .await?;
             let output: <Self as FlightService>::DoActionStream =
@@ -1362,7 +1372,7 @@ impl FlightSqlService for FlightSqlGateway {
         }
         if request.get_ref().r#type == crate::lineage::ACTION {
             let session = self.session(request.metadata())?;
-            let nova = session.nova.lock().await;
+            let lakespace = session.lakespace.lock().await;
             if session
                 .asserted
                 .as_ref()
@@ -1372,7 +1382,7 @@ impl FlightSqlService for FlightSqlGateway {
                     "catalog_lineage",
                     "denied",
                     &session,
-                    nova.role().unwrap_or(&session.principal.role),
+                    lakespace.role().unwrap_or(&session.principal.role),
                 )
                 .emit();
                 return Err(Status::permission_denied(
@@ -1380,12 +1390,13 @@ impl FlightSqlService for FlightSqlGateway {
                 ));
             }
             let result =
-                crate::lineage::lookup(&nova, &self.coordinator, &request.get_ref().body).await;
+                crate::lineage::lookup(&lakespace, &self.coordinator, &request.get_ref().body)
+                    .await;
             session_record(
                 "catalog_lineage",
                 if result.is_ok() { "ok" } else { "denied" },
                 &session,
-                nova.role().unwrap_or(&session.principal.role),
+                lakespace.role().unwrap_or(&session.principal.role),
             )
             .emit();
             let body = result?.to_string().into_bytes().into();
@@ -1396,7 +1407,7 @@ impl FlightSqlService for FlightSqlGateway {
         if request.get_ref().r#type == crate::dataset_query::ACTION {
             let session = self.session(request.metadata())?;
             let connection = crate::connection::Connection::from_request(&request);
-            let nova = session.sql_session(connection.as_ref(), "").await?;
+            let lakespace = session.sql_session(connection.as_ref(), "").await?;
             if session
                 .asserted
                 .as_ref()
@@ -1407,15 +1418,15 @@ impl FlightSqlService for FlightSqlGateway {
                     "prepare_dataset_query",
                     "denied",
                     &session,
-                    nova.role().unwrap_or(&session.principal.role),
+                    lakespace.role().unwrap_or(&session.principal.role),
                 )
                 .emit();
                 return Err(Status::permission_denied(
                     "dataset query requires a user or scheduled task",
                 ));
             }
-            let result = crate::dataset_query::prepare(&nova, &request.get_ref().body).await;
-            let role = nova.role().unwrap_or(&session.principal.role);
+            let result = crate::dataset_query::prepare(&lakespace, &request.get_ref().body).await;
+            let role = lakespace.role().unwrap_or(&session.principal.role);
             session_record(
                 "prepare_dataset_query",
                 if result.is_ok() { "ok" } else { "denied" },
@@ -1435,29 +1446,36 @@ impl FlightSqlService for FlightSqlGateway {
                 | crate::analyze::VERIFY_SEMANTIC
                 | crate::analyze::AUTOPILOT_STRUCTURE
                 | crate::analyze::ANALYZE_EXPRESSIONS
+                | crate::analyze::ANALYZE_JOINS
         ) {
             let structural = action == crate::analyze::AUTOPILOT_STRUCTURE;
             let verify = action == crate::analyze::VERIFY_SEMANTIC;
             let expressions = action == crate::analyze::ANALYZE_EXPRESSIONS;
+            let joins = action == crate::analyze::ANALYZE_JOINS;
             let event = if structural {
                 "autopilot_structure"
             } else if expressions {
                 "analyze_expressions"
+            } else if joins {
+                "analyze_joins"
             } else if verify {
                 "verify_semantic_query"
             } else {
                 "analyze_statements"
             };
             let session = self.any_session(request.metadata())?;
-            if !expressions {
+            // Syntax-only actions: they read no catalog and no data.
+            if !expressions && !joins {
                 refuse_syntax_only(&session)?;
             }
             let analysed = {
-                let nova = session.nova.lock().await;
+                let lakespace = session.lakespace.lock().await;
                 if structural {
-                    crate::analyze::autopilot_request(&nova, &request.get_ref().body).await
+                    crate::analyze::autopilot_request(&lakespace, &request.get_ref().body).await
                 } else if expressions {
                     crate::analyze::expressions_request(&request.get_ref().body)
+                } else if joins {
+                    crate::analyze::joins_request(&request.get_ref().body)
                 } else if verify
                     && session
                         .asserted
@@ -1468,9 +1486,9 @@ impl FlightSqlService for FlightSqlGateway {
                         "semantic verification requires a user session",
                     ))
                 } else if verify {
-                    crate::analyze::verify_request(&nova, &request.get_ref().body).await
+                    crate::analyze::verify_request(&lakespace, &request.get_ref().body).await
                 } else {
-                    crate::analyze::analyze_request(&nova, &request.get_ref().body).await
+                    crate::analyze::analyze_request(&lakespace, &request.get_ref().body).await
                 }
             };
             let role = active_role(&session).await;
@@ -1496,8 +1514,8 @@ impl FlightSqlService for FlightSqlGateway {
         if request.get_ref().r#type == AUTHORIZE_CREATE_MODEL {
             let session = self.session(request.metadata())?;
             let decided = {
-                let nova = session.nova.lock().await;
-                nova.authorize_create_model().await
+                let lakespace = session.lakespace.lock().await;
+                lakespace.authorize_create_model().await
             };
             let role = active_role(&session).await;
             let error = decided.as_ref().err();
@@ -1674,8 +1692,8 @@ pub(crate) fn listing_schema(
 
 /// The tables the session's active role may read, sorted by name.
 async fn readable(session: &GatewaySession) -> Result<Vec<ListedTable>, Status> {
-    let nova = session.nova.lock().await;
-    nova.readable_tables().await.map_err(|e| status(&e))
+    let lakespace = session.lakespace.lock().await;
+    lakespace.readable_tables().await.map_err(|e| status(&e))
 }
 
 /// A listing's flight info: its schema and one ticket that carries the

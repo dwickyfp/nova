@@ -30,7 +30,7 @@ use datafusion::optimizer::AnalyzerRule;
 use crate::error::{ErrorCode, LakeSpaceError};
 
 /// Raises a LakeSpace error from inside a DataFusion rule.
-pub(crate) fn nova(e: LakeSpaceError) -> DataFusionError {
+pub(crate) fn lakespace(e: LakeSpaceError) -> DataFusionError {
     DataFusionError::External(Box::new(e))
 }
 
@@ -67,7 +67,7 @@ fn integer_as_decimal(t: &DataType) -> DataType {
 
 fn mismatch(left: &DataType, right: &DataType) -> DataFusionError {
     let other = if is_string(left) { right } else { left };
-    nova(
+    lakespace(
         LakeSpaceError::new(
             ErrorCode::TypeMismatch,
             format!(
@@ -266,7 +266,7 @@ fn hidden_cast(expr: &Expr, schema: &DFSchema) -> DfResult<()> {
         if let (Some(f), Some(t)) = (family(&from), family(to.data_type()))
             && f != t
         {
-            return Err(nova(
+            return Err(lakespace(
                 LakeSpaceError::new(
                     ErrorCode::TypeMismatch,
                     format!("{name} has no overload that takes {f} there; it would need {t}"),

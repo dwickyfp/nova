@@ -76,6 +76,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-SHOW-007 | v1 | `DESCRIBE SESSION` shows exactly one active role and the policy revision |
 | NSQL-SHOW-008 | v1 | `DESCRIBE QUERY` `function_calls` maps each user function (SQL function `database.schema.function`, AI function `database.function`) to the rows it evaluated; built-ins are not counted; `{}` when none ran |
 | NSQL-SHOW-009 | v1 | `SHOW QUERIES` and `DESCRIBE QUERY` carry `cpu_time_ms`, the milliseconds a statement's operators spent computing |
+| NSQL-SHOW-010 | v1 | `SHOW QUERIES` and `DESCRIBE QUERY` carry `rows_produced`, the rows a statement returned, beside `rows_scanned` |
 | NSQL-SESS-001 | v1 | `USE ROLE` switches the active role; a role not granted fails closed |
 | NSQL-SESS-002 | v1 | `USE SECONDARY ROLES` is rejected |
 | NSQL-SESS-003 | v1 | `ALTER SESSION SET TIMEZONE` changes display and `CURRENT_DATE`, not stored instants |
@@ -220,6 +221,7 @@ configured without write credentials.
 | NSQL-STG-006 | v1.x | `COPY INTO @stage` unloads a query result |
 | NSQL-STG-007 | v1.x | A pipe loads new files as its owner role |
 | NSQL-STG-008 | v1 | `FILE_FORMAT =` is `LAKESPACE_SYNONYM_NOT_ALLOWED` with hint `FORMAT =` |
+| NSQL-STG-009 | v1.x | A load is recorded with its load log and first rejected row's place, never a value; `SHOW LOADS` lists it only to its loader, `ACCOUNTADMIN` and roles that monitor its pipe |
 
 ## STRM: streams
 
@@ -258,6 +260,15 @@ configured without write credentials.
 | NSQL-DT-004 | v1.x | `REFRESH_MODE = AUTO` records the chosen mode |
 | NSQL-DT-005 | v1.x | Incremental and full refresh give identical rows |
 | NSQL-DT-006 | v1.x | `ALTER DYNAMIC TABLE ... REFRESH`, `SUSPEND` and `RESUME` |
+
+## ML: model functions (query.md §2.6)
+
+| ID | Phase | Case |
+|---|---|---|
+| NSQL-ML-001 | v1 | `TABLE(FORECAST(...))` returns the model's forecast rows, asked as the caller in the current database |
+| NSQL-ML-002 | v1 | `TABLE(PREDICT(...))` returns the input rows with `prediction`, sending only the rows the input returns, in batches |
+| NSQL-ML-003 | v1 | `PREDICT` past the statement's row limit fails with `LAKESPACE_RESOURCE_EXHAUSTED` |
+| NSQL-ML-004 | v1 | Without the ML service both forms fail with `LAKESPACE_FEATURE_UNSUPPORTED`; a malformed call is a syntax error and nothing runs |
 
 ## GOV and POL: grants and policies
 

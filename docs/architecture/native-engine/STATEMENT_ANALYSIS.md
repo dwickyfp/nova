@@ -56,6 +56,7 @@ Each statement has these fields:
 | `target` | Index in `objects` of what the statement writes, creates, alters or drops, for lineage. `null` for a query |
 | `parameters` | `positional` is the number of `?` placeholders, or the highest `$n`. `named` lists the `IDENTIFIER(:name)` names |
 | `columns` | Only with `bind: true`, and only for a query: `{name, type, nullable}` with the LakeSpace type name, from the session's catalog and its active role's policies |
+| `detail` | Only for statements the app still applies itself on LakeSpace (W5 R11). `user` for `CREATE`, `ALTER` and `DROP USER`: `action` (`create`, `set`, `unset`, `reset_password`, `rename`, `drop`, `other`), `name`, `properties` (upper-case keys, booleans and strings as JSON and anything else as written), `unset`, `if_exists`, `if_not_exists`, `or_replace` and `rename_to`. The app applies these through its user store. `task` for `CREATE TASK`: `name`, `language` (`sql` or `python`), `body` (the SQL statements as the engine prints them, or the Python code), `after`, `when` (`streams` and `connectives`), `properties`, `or_replace` and `if_not_exists`. The app scheduler keeps Python bodies and mixed graphs. `task_alter` for `ALTER TASK`: `action` (`resume`, `suspend`, `set`, `unset`, `add_after`, `remove_after`, `other`), `name`, `if_exists`, `properties`, `unset`, `after` and `resume_after`. `model` for `CREATE MODEL`: `name`, `or_replace`, `if_not_exists`, `properties` and `query` (the training query as the engine prints it); the app trains it after `AuthorizeCreateModel`. In `properties`, a list is a JSON array, `OPTIONS` is a JSON object and `SCHEDULE` is `{"every": "5 MINUTES"}` or `{"cron": ..., "timezone": ...}`. Nothing in it is bound |
 | `error` | `{code, sqlstate, message, position, statement_index, hint}` when the statement fails validation or binding. The other statements are still analysed |
 
 The analysis comes from the parse alone, so it reveals nothing about what
@@ -111,6 +112,46 @@ current path on StarRocks until the grammar is deleted (W5 step 11).
   `test_gateway_client.py`: the golden file read as typed statements, byte
   spans, errors, refused payloads, and the request sent over Flight.
 
+## Worksheet statements
+
+On an engine whose `analyzes_statements` holds, `QueryService.execute` and
+`execute_statements` (`app/modules/query/native.py`) parse nothing in the app.
+Each statement is analysed with binding on the caller's gateway session; its
+kind and effects decide the destructive confirmation (`confirmation_policy`)
+and a stage-write refusal, and fill the result and the audit. The statement
+then runs on that same session. A script is split by the app's lexical
+splitter (`common/sql_guard.py`), the ACCOUNTADMIN guard runs on each part,
+and every part is analysed without binding before the first one runs, so one
+confirmation covers the script. Binding waits until each part runs.
+
+The app keeps four intercepts, decided 6 December 2026:
+
+- a `user` detail runs through the user store as the caller
+  (`modules/auth/user_ddl.py`), with the Users page's authorization and audit;
+  SQL carries no password;
+- a task the app scheduler owns (a Python body, `AFTER` an app task, or
+  `ALTER`, `DROP` or `EXECUTE TASK` of an app task) is applied through the
+  scheduler from the `task` and `task_alter` details
+  (`modules/task_orchestration/gateway_ddl.py`), as the caller;
+- a `model` detail (`CREATE MODEL ... AS query`) is trained by the app's ML
+  engine as the caller (`modules/ml_engine/gateway_models.py`), after the
+  gateway's `AuthorizeCreateModel`;
+- the app's own ML syntax (`CREATE ML_MODEL`, `ML_PREDICT`, `ML_FORECAST`,
+  `ML_MATERIALIZE`), recognised lexically, is refused before analysis with
+  `feature_unsupported`, an audit event and a hint to `CREATE MODEL`,
+  `TABLE(PREDICT(...))`, `TABLE(FORECAST(...))` or `CREATE TABLE ... AS`
+  over them.
+
+Predictions and forecasts run on the gateway: `TABLE(PREDICT(...))` and
+`TABLE(FORECAST(...))` ([query.md §2.6](grammar/query.md)) plan the input
+as the caller and ask the app's internal ML API
+(`modules/ml_engine/engine_api.py`) under the caller's user, role, database
+and query ID, as AI functions ask the app's AI API. The query an ML job
+reads (training, batch prediction) is analysed with binding on the caller's
+session and must be exactly one read; an unanswered check refuses, and the
+app grammar parses none of it (`MLEngineService._gateway_read`). The app's ML
+syntax stays on StarRocks until step 11.
+
 ## Autopilot structural analysis
 
 `AnalyzeAutopilotQuery` accepts one read under the session's active role.
@@ -142,6 +183,10 @@ sources are outside this contract.
 The request format is `lakespace-verify-semantic/1`, with `expected` and
 `supplied` SQL strings. The response format is `lakespace-semantic-verification/1`
 with a boolean `equivalent`. Audit records the request digest.
+
+### Worksheet execution
+
+Each parsed statement includes worksheet requirements for destructive confirmation, stage export, the affected-row response and a standalone active-role change. The worksheet checks the whole script before executing any statement. It submits the original UTF-8 text for each admitted span on the same, non-renewing caller session. Session expiry ends the run. A parse failure carries a diagnostic command name drawn from grammar words. Protected commands use the app interface until their typed dispatch contracts land.
 
 ## Semantic expressions
 
@@ -186,6 +231,43 @@ is checked by the gateway's unit tests and read by the Python client's
 `analyze_expressions_reads_semantic_expressions_for_a_session` covers a signed-in
 session, a malformed request and an unauthenticated one.
 
+## Join discovery
+
+The `AnalyzeJoins` Flight action reads the column equalities between named
+tables that statements write, so the ontology's join discovery counts joins in
+query history without a parser of its own. `FROM a JOIN b ON a.x = b.y` and
+`FROM a, b WHERE a.x = b.y` both count. Only an `=` whose two sides are
+two-part column references (`q.column`) naming two different tables counts. A
+qualifier that names a subquery, a CTE, a stage or a table function does not.
+A one-part table name takes the statement's default database as written, with
+no lookup; without one it does not count. A three-part name drops its catalog.
+Nothing is bound or read, and the answer is the same under any role.
+
+The request format is `lakespace-joins-request/1`, with `statements`, a list of
+at most 512 entries of `sql` and an optional `database`, in a body of at most
+1 MiB. The result format is `lakespace-joins/1`, with `dialect` (as for
+expressions) and one entry per statement, in order: `pairs`, each with
+`left_table` and `right_table` (`database.table`) and `left_column` and
+`right_column`, or `{"error": ...}` for a statement that does not parse. The
+audit records the body's SHA-256 and the number of statements.
+
+`lakespace_sql::joins` holds the analysis, with its unit tests. The gateway's
+Flight test `analyze_joins_reads_equalities_between_named_tables` covers a
+signed-in session, a statement error and a malformed request. In Python,
+`GatewaySession.analyze_joins` batches under the statement and size limits, and
+answers a statement that alone exceeds the size limit as a syntax error,
+unasked (`app/sql_frontend/engine/joins.py`). `EngineSession.analyze_joins`
+raises `AnalysisUnavailable` on StarRocks.
+
+`ontology/evidence/discovery.history_joins` reads the caller's own Query
+Autopilot families, filtered to the caller's principal, active role and
+security-context version before anything is asked. On the LakeSpace engine it
+asks `syntax.analyze_joins`, which uses the syntax analysis service and a
+process-wide cache keyed by the dialect, the default database and the text. On
+StarRocks, `app/sql_frontend/analysis/joins.py` answers until W5 step 11.
+`backend/tests/unit/test_gateway_joins.py` checks the format, batching, the
+service and its cache, and history read with the app grammar disabled.
+
 ### The syntax analysis service
 
 The app asks as the syntax analysis service principal, `svc_syntax`
@@ -194,7 +276,7 @@ It signs in with a `service` assertion with the purpose `syntax_analysis` and
 the role `syntax_analysis` (`LAKESPACE_SYNTAX_ANALYSIS_ROLE`), which holds no
 privilege. The gateway needs one named active role on every session; this one
 grants nothing. On a session of that purpose, the gateway answers only
-`AnalyzeExpressions` and `CloseSession`. It refuses every other Flight and
+`AnalyzeExpressions`, `AnalyzeJoins` and `CloseSession`. It refuses every other Flight and
 Spark Connect request with `PERMISSION_DENIED` and an audit record with the
 reason `syntax_analysis_only`. The engine bootstrap adds the service to the
 operator policy file when the file does not name it. A governance script holds

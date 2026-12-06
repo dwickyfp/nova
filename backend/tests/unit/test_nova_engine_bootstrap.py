@@ -77,31 +77,37 @@ def test_without_a_policy_file_the_gateway_knows_no_user(bootstrap, monkeypatch)
     assert bootstrap.policy() == {"users": [], "roles": []}
 
 
-def test_a_policy_file_gains_the_syntax_analysis_service_with_a_bare_role(
+SYNTAX = {"name": "svc_syntax", "kind": "service", "purposes": ["syntax_analysis"]}
+AI_SEARCH = {"name": "svc_ai_search", "kind": "service", "purposes": ["ai_search"]}
+
+
+def test_a_policy_file_gains_the_apps_service_principals_with_their_roles(
     bootstrap, monkeypatch, tmp_path
 ) -> None:
     policy = tmp_path / "policy.json"
     policy.write_text(json.dumps({"users": [{"name": "alice", "roles": ["analyst"]}],
                                   "roles": [{"name": "analyst", "grants": []}]}))
     monkeypatch.setenv("LAKESPACE_ENGINE_POLICY", str(policy))
+    monkeypatch.setenv("LAKESPACE_ENGINE_DATABASE", "lake")
     loaded = bootstrap.policy()
-    assert loaded["users"][-1] == {"name": "svc_syntax", "kind": "service",
-                                   "purposes": ["syntax_analysis"],
-                                   "roles": ["syntax_analysis"]}
+    assert loaded["users"][1:] == [{**SYNTAX, "roles": ["syntax_analysis"]},
+                                   {**AI_SEARCH, "roles": ["ai_search"]}]
+    # The syntax analysis role holds no privilege; the AI Search role may
+    # create its projection schema in the engine database, and nothing else.
     assert {"name": "syntax_analysis", "grants": []} in loaded["roles"]
+    assert {"name": "ai_search", "grants": [],
+            "privileges": [{"privilege": "create", "on": "lake"}]} in loaded["roles"]
 
-    # A governance script grants roles itself; the service is listed without one.
+    # A governance script grants roles itself; the services are listed without one.
     policy.write_text(json.dumps({"users": [], "governance": "/policy/governance.sql"}))
     governed = bootstrap.policy()
-    assert governed["users"] == [{"name": "svc_syntax", "kind": "service",
-                                  "purposes": ["syntax_analysis"], "roles": []}]
+    assert governed["users"] == [{**SYNTAX, "roles": []}, {**AI_SEARCH, "roles": []}]
     assert "roles" not in governed
 
-    # An operator who names the service keeps their entry.
-    own = {"name": "svc_syntax", "kind": "service", "purposes": ["syntax_analysis"],
-           "roles": ["syntax_analysis"], "enabled": False}
+    # An operator who names a service keeps their entry.
+    own = {**SYNTAX, "roles": ["syntax_analysis"], "enabled": False}
     policy.write_text(json.dumps({"users": [own], "roles": []}))
-    assert bootstrap.policy()["users"] == [own]
+    assert bootstrap.policy()["users"] == [own, {**AI_SEARCH, "roles": ["ai_search"]}]
 
 
 def test_a_policy_file_may_hold_only_users_roles_and_governance(
@@ -182,3 +188,74 @@ def test_old_certificate_refuses_start_without_rotating(bootstrap, tmp_path):
     with pytest.raises(SystemExit, match="Offline certificate rotation"):
         bootstrap.main()
     assert original == {p.name: p.read_bytes() for p in (tmp_path / "tls").iterdir()}
+
+
+def _production_bootstrap_environment() -> dict[str, str]:
+    """The engine bootstrap's environment in the production template."""
+    import yaml
+
+    template = SCRIPT.parents[2] / "deploy/production/compose.yaml"
+    service = yaml.safe_load(template.read_text())["services"]["lakespace-engine-bootstrap"]
+    return {key: str(value) for key, value in service["environment"].items()}
+
+
+def _gateway_config(bootstrap, monkeypatch, environment: dict[str, str]) -> dict:
+    private, _ = _signing_key()
+    for name in (*(n for n, _ in bootstrap.AI_LIMITS.values()),
+                 *(n for n, _ in bootstrap.ML_LIMITS.values()),
+                 *(n for n, _ in bootstrap.POOL.values()), "LAKESPACE_GATEWAY_DRAIN_SECS",
+                 "LAKESPACE_AI_ENDPOINT", "LAKESPACE_ENGINE_POLICY"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("LAKESPACE_ASSERTION_SIGNING_KEY", private)
+    monkeypatch.setenv("LAKESPACE_ASSERTION_KEY_ID", "compose-1")
+    monkeypatch.setenv("LAKE_BUCKET", "nova-lake")
+    monkeypatch.delenv("LAKESPACE_ENGINE_POLICY", raising=False)
+    principals = {name: f"{name}-id:{name}-secret" for name in bootstrap.PRINCIPALS}
+    return bootstrap.gateway_config(principals, "host=lakespace-catalog-db dbname=nova_engine")
+
+
+def test_the_production_template_sets_every_gateway_limit(bootstrap, monkeypatch) -> None:
+    """W5 R12: the production gateway configuration states the AI and ML
+    function limits, its workload pool and its drain time, from the
+    template's own values; none is left to a built-in default."""
+    environment = _production_bootstrap_environment()
+    config = _gateway_config(bootstrap, monkeypatch, {
+        key: value for key, value in environment.items()
+        if key.startswith(("LAKESPACE_AI_", "LAKESPACE_ML_", "LAKESPACE_GATEWAY_"))
+    })
+    for settings in (bootstrap.AI_LIMITS, bootstrap.ML_LIMITS, bootstrap.POOL):
+        for name, _ in settings.values():
+            assert name in environment, f"the template does not set {name}"
+    assert config["ai_functions"] == {
+        "endpoint": "http://lakespace-web:8000",
+        "token": {"file": "/run/secrets/gateway_internal_token"},
+        "batch_rows": 16, "concurrency": 4, "timeout_secs": 60,
+        "max_rows": 10_000, "max_tokens": 1_000_000,
+    }
+    assert config["ml_functions"]["token"] == config["ai_functions"]["token"]
+    assert (config["ml_functions"]["batch_rows"], config["ml_functions"]["max_rows"]) == (
+        1000, 1_000_000)
+    [pool] = config["pools"]
+    assert pool["name"] == "default"
+    assert (pool["memory_bytes"], pool["spill_bytes"]) == (3 << 30, 3 << 30)
+    assert config["drain_secs"] == 45
+
+
+def test_without_settings_the_gateway_keeps_its_built_in_values(bootstrap, monkeypatch) -> None:
+    config = _gateway_config(bootstrap, monkeypatch, {
+        "LAKESPACE_AI_ENDPOINT": "http://app:8000", "LAKESPACE_AI_TOKEN_FILE": "/run/t"})
+    assert config["pools"] == [{
+        "name": "default", "max_concurrent": 16, "queue_len": 64, "queue_timeout_ms": 30_000,
+        "memory_bytes": 2 << 30, "spill_bytes": 16 << 30, "statement_timeout_ms": 0}]
+    assert config["drain_secs"] == 30
+    assert config["ai_functions"]["max_tokens"] == 1_000_000
+    assert config["ml_functions"]["timeout_secs"] == 120
+
+
+def test_a_limit_that_is_not_a_number_stops_the_bootstrap(bootstrap, monkeypatch) -> None:
+    with pytest.raises(SystemExit, match="^LAKESPACE_AI_MAX_TOKENS must be a whole number"):
+        _gateway_config(bootstrap, monkeypatch, {
+            "LAKESPACE_AI_ENDPOINT": "http://app:8000", "LAKESPACE_AI_TOKEN_FILE": "/run/t",
+            "LAKESPACE_AI_MAX_TOKENS": "1e6"})

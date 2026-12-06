@@ -180,7 +180,7 @@ impl Readable {
     }
 }
 
-fn nova(e: LakeSpaceError) -> DataFusionError {
+fn lakespace(e: LakeSpaceError) -> DataFusionError {
     DataFusionError::External(Box::new(e))
 }
 
@@ -376,7 +376,7 @@ impl IcebergSource {
             .objects
             .get(&ObjectName::new(&self.database, namespace, name))
             .await
-            .map_err(nova)?;
+            .map_err(lakespace)?;
         Ok(object.is_some_and(|o| o.kind == lakespace_objects::Kind::Table))
     }
 
@@ -394,7 +394,7 @@ impl IcebergSource {
             table.metadata().properties(),
         )
         .map(|schema| Some(Arc::new(schema)))
-        .map_err(|_| nova(unavailable("read the policy binding schema")))
+        .map_err(|_| lakespace(unavailable("read the policy binding schema")))
     }
 
     /// The table `namespace.name` as it is now; `None` if it does not exist.
@@ -415,13 +415,13 @@ impl IcebergSource {
                 .published(namespace, name, &loaded, id)
                 .await
                 .map(Some)
-                .map_err(nova);
+                .map_err(lakespace);
         }
         let recorded = if let Some(w) = &self.writer {
             w.objects
                 .get(&ObjectName::new(&self.database, namespace, name))
                 .await
-                .map_err(nova)?
+                .map_err(lakespace)?
         } else {
             None
         };
@@ -429,11 +429,11 @@ impl IcebergSource {
             .as_ref()
             .is_some_and(|o| o.kind == Kind::DynamicTable)
         {
-            return Err(nova(crate::dynamic_refresh::unverifiable()));
+            return Err(lakespace(crate::dynamic_refresh::unverifiable()));
         }
         let location = loaded
             .metadata_location()
-            .ok_or_else(|| nova(unavailable("give the table's metadata")))?
+            .ok_or_else(|| lakespace(unavailable("give the table's metadata")))?
             .to_owned();
         let full = format!("{}.{namespace}.{name}", self.database);
         let ident = format!("{namespace}.{name}");
@@ -484,7 +484,7 @@ impl IcebergSource {
                     waits += 1;
                     tokio::time::sleep(REPLACE_WAIT).await;
                 }
-                Err(_) => return Err(nova(unavailable("load the table"))),
+                Err(_) => return Err(lakespace(unavailable("load the table"))),
             }
         }
     }
@@ -518,7 +518,7 @@ impl IcebergSource {
                         .properties()
                         .contains_key(lakespace_iceberg_write::producer::DYNAMIC_OBJECT) =>
                 {
-                    return Err(nova(crate::dynamic_refresh::unverifiable()));
+                    return Err(lakespace(crate::dynamic_refresh::unverifiable()));
                 }
                 Some(t) if t.metadata_location().is_some_and(|l| l != location) => {
                     location = t.metadata_location().unwrap_or_default().to_owned();
@@ -539,7 +539,7 @@ impl IcebergSource {
             return self.bind(ident, options).await;
         };
         let loaded = self.load(namespace, name).await?.ok_or_else(|| {
-            nova(LakeSpaceError::new(
+            lakespace(LakeSpaceError::new(
                 ErrorCode::ObjectNotFound,
                 format!("table {}.{ident} no longer exists", self.database),
             ))
@@ -549,11 +549,11 @@ impl IcebergSource {
             .properties()
             .contains_key(lakespace_iceberg_write::producer::DYNAMIC_OBJECT)
         {
-            return Err(nova(crate::dynamic_refresh::unverifiable()));
+            return Err(lakespace(crate::dynamic_refresh::unverifiable()));
         }
         let location = loaded
             .metadata_location()
-            .ok_or_else(|| nova(unavailable("give the table's metadata")))?
+            .ok_or_else(|| lakespace(unavailable("give the table's metadata")))?
             .to_owned();
         self.bind_settled(namespace, name, location, options).await
     }
@@ -721,7 +721,7 @@ impl TableProvider for IcebergTable {
         };
         let current = self.source.bind_current(&self.ident, &options).await?;
         if current.schema() != self.schema {
-            return Err(nova(
+            return Err(lakespace(
                 LakeSpaceError::new(
                     ErrorCode::CatalogConflict,
                     format!("table {} changed while the query was planned", self.full),
@@ -2979,6 +2979,18 @@ impl TableDdl for IcebergDdl {
         }
     }
 
+    async fn loads(
+        &self,
+        database: &str,
+        scope: lakespace_sql::plan::loads::LoadScope<'_>,
+        limit: usize,
+    ) -> LakeSpaceResult<Vec<lakespace_sql::plan::loads::LoadRecord>> {
+        match self.sources.get(database).and_then(|s| s.writer.as_ref()) {
+            Some(w) => w.objects.loads(database, scope, limit).await,
+            None => Ok(vec![]),
+        }
+    }
+
     async fn alter_task(
         &self,
         task: &TableReference,
@@ -3597,6 +3609,17 @@ fn verified_write(
 
 #[async_trait]
 impl TableWrite for IcebergDdl {
+    async fn record_load(
+        &self,
+        database: &str,
+        load: &lakespace_sql::plan::loads::LoadRecord,
+    ) -> LakeSpaceResult<()> {
+        match self.sources.get(database).and_then(|s| s.writer.as_ref()) {
+            Some(w) => w.objects.record_load(database, load).await,
+            None => Ok(()),
+        }
+    }
+
     fn transactional_append(
         &self,
     ) -> Option<&dyn lakespace_sql::plan::transactions::TransactionalAppend> {

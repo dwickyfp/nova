@@ -71,6 +71,7 @@ fn provision(canonical: &str) -> Provision {
         "DATE_FROM_PARTS" => Renamed("make_date"),
         "APPROX_COUNT_DISTINCT" => Renamed("approx_distinct"),
         "APPROX_PERCENTILE" => Renamed("approx_percentile_cont"),
+        "VECTOR_L2_DISTANCE" => Renamed("array_distance"),
         "IFF"
         | "EQUAL_NULL"
         | "MOD"
@@ -101,7 +102,8 @@ fn provision(canonical: &str) -> Provision {
         | "MASK_HASH"
         | "MASK_YEAR"
         | "PERCENTILE_DISC"
-        | "OBJECT_AGG" => Lowered,
+        | "OBJECT_AGG"
+        | "VECTOR_COSINE_SIMILARITY" => Lowered,
         "PARSE_JSON" | "TRY_PARSE_JSON" | "TO_JSON" | "VARIANT_TYPE" | "IS_ARRAY" | "IS_OBJECT"
         | "IS_VARIANT_NULL" | "CURRENT_ROLE" | "CURRENT_USER" | "CURRENT_DATABASE"
         | "CURRENT_SCHEMA" | "UUID_RANDOM" | "OBJECT_CONSTRUCT" | "OBJECT_KEYS"
@@ -752,6 +754,16 @@ fn lower(f: &mut Function, canonical: &str) -> Result<Expr, LakeSpaceError> {
             let a = positional(f, canonical)?;
             arity(&a, canonical, &[1])?;
             call(datetime::MASK_YEAR, a)
+        }
+        // DataFusion has the cosine distance; the similarity is one minus it.
+        "VECTOR_COSINE_SIMILARITY" => {
+            let a = positional(f, canonical)?;
+            arity(&a, canonical, &[2])?;
+            nested(Expr::BinaryOp {
+                left: Box::new(Expr::value(Value::Number("1".into(), false))),
+                op: BinaryOperator::Minus,
+                right: Box::new(call("cosine_distance", a)),
+            })
         }
         // DataFusion's signum is a float; SIGN is -1, 0 or 1 as an INT.
         "SIGN" => {

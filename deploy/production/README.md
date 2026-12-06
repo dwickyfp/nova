@@ -74,6 +74,7 @@ environment still holds one exits with code 78 and names the variable.
 | `lakespace-backend:__REQUIRED__`, `lakespace-frontend:__REQUIRED__`, `lakespace-gateway:__REQUIRED__` | `image:` | The release tag of each image built from this repository: `docker/backend.Dockerfile`, `docker/frontend.Dockerfile`, `docker/lakespace-gateway.Dockerfile` |
 | `NOTEBOOK_RUNTIME_IMAGE` | `x-app-environment` | The notebook runtime image and tag (`docker/notebook-runtime`) |
 | `PROXY_PUBLIC_HOST` | `x-app-environment` | The host name users connect to for the app and for MySQL clients. It also goes on the MySQL proxy's certificate |
+| `LAKESPACE_PROXY_TLS_NAMES` | `lakespace-engine-bootstrap` | The names on the MySQL proxy's certificate: replace `__REQUIRED__` with the `PROXY_PUBLIC_HOST` value and keep `host.docker.internal`, the name notebook runtimes reach the proxy by. `check-compose.py` refuses a file that leaves either out |
 | `WORKER_IMPERSONATION_USER`, `WORKER_IMPERSONATION_ROLE` | `x-app-environment` | The dedicated account and role that scheduled work runs through, impersonating each owner. Never an administrator |
 | `LAKESPACE_METADATA_SCHEMA_VERSION`, `LAKESPACE_METADATA_EPOCH` (twice: the app and the outbox worker) | `x-app-environment`, `lakespace-outbox-worker` | The `nova_control` schema revision and the epoch this release serves. See [First start](#first-start) |
 | `LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID` | `lakespace-metadata-bootstrap` | A random UUID, generated once and kept for the life of the deployment |
@@ -81,6 +82,22 @@ environment still holds one exits with code 78 and names the variable.
 
 Capacity (`mem_limit`, `cpus`, `pids_limit`, `tmpfs` sizes) and the
 `lakespace-engine-policy` users and roles are adjustable in the same file.
+So are the gateway's limits, set on `lakespace-engine-bootstrap`, which
+writes them into the gateway configuration:
+
+| Setting | Value in the template | What it limits |
+| --- | --- | --- |
+| `LAKESPACE_AI_BATCH_ROWS`, `_CONCURRENCY`, `_TIMEOUT_SECS`, `_MAX_ROWS`, `_MAX_TOKENS` | 16, 4, 60, 10000, 1000000 | AI functions in SQL, per statement: rows per call to the app, calls in flight, seconds per call, rows and tokens per statement |
+| `LAKESPACE_ML_BATCH_ROWS`, `_CONCURRENCY`, `_TIMEOUT_SECS`, `_MAX_ROWS` | 1000, 4, 120, 1000000 | ML prediction functions in SQL, the same way |
+| `LAKESPACE_GATEWAY_POOL_MAX_CONCURRENT`, `_QUEUE_LEN`, `_QUEUE_TIMEOUT_MS` | 16, 64, 30000 | Statements running at once, waiting, and how long one waits |
+| `LAKESPACE_GATEWAY_POOL_MEMORY_BYTES`, `_SPILL_BYTES` | 3 GiB, 3 GiB | Query memory, and spill files in the gateway's `/tmp` |
+| `LAKESPACE_GATEWAY_POOL_STATEMENT_TIMEOUT_MS` | 0 (none) | The longest a statement runs |
+| `LAKESPACE_GATEWAY_DRAIN_SECS` | 45 | How long a stopping gateway lets running statements finish |
+
+The gateway's `/tmp` is a `tmpfs` and counts against its `mem_limit`, so
+query memory, spill and 1 GiB of headroom must fit in it, and the spill must
+fit in `/tmp`. The drain must end before Compose's `stop_grace_period`.
+`check-compose.py` refuses a file where any of these does not hold.
 
 ## Secrets
 
@@ -159,6 +176,9 @@ The `Production Compose` job runs on every change under `deploy/`:
   - No credential is written in the environment, and every secret a service
     loads is mounted in it.
   - Only OpenSandbox gets the Docker socket.
+  - The gateway's limits are whole numbers, its query memory and spill fit
+    its `mem_limit` and `/tmp`, and its drain ends within its stop grace
+    period.
 - [`check-startup.sh`](check-startup.sh) runs containers, in CI only:
   - Without secret files, startup is refused.
   - With every secret still `__REQUIRED__`, each infrastructure service and
@@ -186,12 +206,11 @@ services after rotation.
 ## Open items
 
 - Acceptance on the production host is part of the W5 go decision.
+- The gateway's policy store (`policy_store`: its `nova_control` login and
+  epoch) is not in this template yet. Until it is, the gateway reads users
+  and roles from the `lakespace-engine-policy` file.
 - Redis is one instance. The app reads one `REDIS_URL`, so critical state and
   caches cannot be split yet.
-- Notebook runtimes reach the MySQL proxy through `host.docker.internal:4406`.
-  The proxy's certificate carries that name only when it is added to
-  `LAKESPACE_PROXY_TLS_NAMES`; the first notebook check on the host decides
-  this.
 - Backups: `nova_control`, the catalog and engine databases, the lake and
   `secrets/` need off-host copies and a tested restore. That runbook is
   separate.

@@ -46,6 +46,7 @@ Optional bootstrap settings, used by the production Compose
 | `LAKESPACE_STAGE_VENDOR_ACCESS_KEY`, `LAKESPACE_STAGE_VENDOR_SECRET_FILE` | The gateway's stage vendor (W5 R17): the storage user's access key ID goes into the gateway configuration, with `secret_key: {"file": ...}` naming the file. The gateway reads the secret when it starts |
 | `LAKESPACE_APP_UID` | The user that owns the MySQL proxy's TLS key, so an unprivileged app can read it |
 | `LAKESPACE_PROXY_TLS_NAMES` | Extra comma-separated names on the proxy's certificate, such as the public host name |
+| `LAKESPACE_AI_*`, `LAKESPACE_ML_*`, `LAKESPACE_GATEWAY_POOL_*`, `LAKESPACE_GATEWAY_DRAIN_SECS` | The gateway's AI and ML function limits, its default pool and its drain time, written into the gateway configuration. Each must be a whole number. Unset, the gateway's built-in value is used. The names and the production values are in [deploy/production](../../deploy/production/README.md#settings-the-owner-fills-in) |
 
 Engine principal secrets that Polaris issues are kept in the
 `docker_nova_engine_state` volume (`principals.json`, mode 600).
@@ -66,11 +67,14 @@ gateway reads users and roles from an operator policy file:
 optional `governance` script (for example the
 [Ranger migration plan](../../docs/architecture/native-engine/RANGER_POLICY_MIGRATION.md)).
 The default, [`policy.example.json`](policy.example.json), names no user, so
-the gateway refuses every identity assertion. With a policy file, the bootstrap adds the syntax analysis
-service `svc_syntax` and its role `syntax_analysis`, which holds no privilege,
-when the file does not name the service. A `governance` script holds the roles
-itself and must create and grant that role
-([STATEMENT_ANALYSIS.md](../../docs/architecture/native-engine/STATEMENT_ANALYSIS.md#the-syntax-analysis-service)).
+the gateway refuses every identity assertion. With a policy file, the bootstrap adds the app's
+service principals the file does not name: the syntax analysis service
+`svc_syntax` with its role `syntax_analysis`, which holds no privilege
+([STATEMENT_ANALYSIS.md](../../docs/architecture/native-engine/STATEMENT_ANALYSIS.md#the-syntax-analysis-service)),
+and the AI Search service `svc_ai_search` with its role `ai_search`, which may
+create schemas in the engine database. An administrator grants `ai_search`
+`SELECT` on each table an AI Search index reads. A `governance` script holds
+the roles itself and must create and grant those roles.
 
 ## Run it
 

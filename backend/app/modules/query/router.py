@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, SecretStr
 
+from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
 from app.common.sql_guard import (
     split_sql_statements,
@@ -18,7 +19,9 @@ from app.modules.auth.exceptions import InvalidCredentialsError
 from app.modules.auth.service import auth_service
 from app.modules.query.admission import Admitted
 from app.modules.query.service import _context_after, query_service
+from app.modules.query.worksheet import WorksheetRoleChange, run_worksheet
 from app.proxy.session import parse_role_statement
+from app.sql_frontend.engine import current_engine
 
 router = APIRouter()
 
@@ -198,21 +201,37 @@ async def execute_query(
     Stops on first error — returns results collected so far plus an error result.
     Always returns a list (single statement → list with one element).
     """
-    sql = _bind_temporary_password(req)
-    if req.temporary_password is not None and _resolve_active_role(user) not in {
-        "ACCOUNTADMIN",
-        "SECURITYADMIN",
-        "user_admin",
-        "security_admin",
-    }:
-        raise HTTPException(
-            status_code=403,
-            detail="Activate a security-admin role before creating a temporary-password account.",
+    native = current_engine().guards_worksheets is True
+    worksheet = None
+    if native:
+        if req.temporary_password is not None:
+            raise HTTPException(
+                status_code=400, detail="CREATE USER requires its protected account interface"
+            )
+        worksheet = await run_worksheet(
+            req.sql, SecurityContext.from_session(user), database=req.database,
+            schema=req.schema_name, max_rows=req.max_rows, confirm=req.confirm_destructive,
+            allow_stage_export=True,
         )
-    try:
-        requested_role = _requested_role(req.sql)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        requested_role = worksheet.role if isinstance(worksheet, WorksheetRoleChange) else None
+        sql = req.sql
+    else:
+        sql = _bind_temporary_password(req)
+        if req.temporary_password is not None and _resolve_active_role(user) not in {
+            "ACCOUNTADMIN",
+            "SECURITYADMIN",
+            "user_admin",
+            "security_admin",
+        }:
+            raise HTTPException(
+                status_code=403,
+                detail=("Activate a security-admin role before creating a "
+                        "temporary-password account."),
+            )
+        try:
+            requested_role = _requested_role(req.sql)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     if requested_role is not None:
         target = user.get("default_role") if requested_role.upper() == "DEFAULT" else requested_role
         if not target:
@@ -236,29 +255,57 @@ async def execute_query(
             )
         ]
 
-    results = await query_service.execute_statements(
-        source="web",
-        tenant=user.get("tenant", "default"),
-        security_context_version=user.get("security_context_version", 1),
-        sql=sql,
-        username=user["username"],
-        encrypted_password=user["encrypted_password"],
-        database=req.database,
-        schema=req.schema_name,
-        role=_resolve_active_role(user),
-        max_rows=req.max_rows,
-        session_id=user["session_id"],
-        confirm_destructive=req.confirm_destructive,
-        file_id=req.file_id,
-        # The worksheet may unload to a stage the active role can write to,
-        # after confirmation; storage URLs and inline credentials stay refused.
-        allow_stage_export=True,
-    )
+    if isinstance(worksheet, list):
+        results = [entry.result for entry in worksheet]
+        for entry in worksheet:
+            result = entry.result
+            await write_audit_log(
+                event_type="query",
+                user_name=user["username"],
+                active_role=_resolve_active_role(user),
+                action="execute",
+                object_type="sql",
+                object_name=entry.database or "workspace",
+                status="SUCCESS" if result.success else "ERROR",
+                sql_text=result.original_sql or None,
+                rewritten_sql=None,
+                error_message=result.error,
+                duration_ms=int(result.elapsed_ms),
+                rows_affected=result.affected_rows,
+                database_name=entry.database,
+                schema_name=entry.schema,
+                session_id=user["session_id"],
+                file_id=req.file_id,
+                security_context_version=int(user.get("security_context_version") or 1),
+                nova_execution_id=result.nova_execution_id,
+                engine_query_ids=result.engine_query_ids,
+            )
+    else:
+        results = await query_service.execute_statements(
+            source="web",
+            tenant=user.get("tenant", "default"),
+            security_context_version=user.get("security_context_version", 1),
+            sql=sql,
+            username=user["username"],
+            encrypted_password=user["encrypted_password"],
+            database=req.database,
+            schema=req.schema_name,
+            role=_resolve_active_role(user),
+            max_rows=req.max_rows,
+            session_id=user["session_id"],
+            confirm_destructive=req.confirm_destructive,
+            file_id=req.file_id,
+            # The worksheet may unload to a stage the active role can write to,
+            # after confirmation; storage URLs and inline credentials stay refused.
+            allow_stage_export=True,
+        )
 
     responses = []
     context_database, context_schema = req.database, req.schema_name
-    for result in results:
-        if result.success:
+    for index, result in enumerate(results):
+        if isinstance(worksheet, list):
+            context_database, context_schema = worksheet[index].database, worksheet[index].schema
+        elif result.success:
             context_database, context_schema = _context_after(
                 result.original_sql, context_database, context_schema
             )
@@ -321,19 +368,28 @@ async def explain_query(
 
     Translates @stage references first, then returns the execution plan.
     """
-    result = await query_service.explain(
-        sql=req.sql,
-        username=user["username"],
-        encrypted_password=user["encrypted_password"],
-        database=req.database,
-        role=_resolve_active_role(user),
-        schema=req.schema_name,
-    )
+    if current_engine().guards_worksheets is True:
+        worksheet = await run_worksheet(
+            req.sql, SecurityContext.from_session(user), database=req.database,
+            schema=req.schema_name, max_rows=req.max_rows, confirm=False,
+            allow_stage_export=False, explain=True,
+        )
+        assert isinstance(worksheet, list)
+        result = worksheet[0].result
+    else:
+        result = await query_service.explain(
+            sql=req.sql,
+            username=user["username"],
+            encrypted_password=user["encrypted_password"],
+            database=req.database,
+            role=_resolve_active_role(user),
+            schema=req.schema_name,
+        )
 
-    # ``success`` is derived from ``error``, so the marker has to reach the
-    # response: omitting it here makes a refused ``@stage`` translation
-    # (``"success": false`` on the result) serialise as ``"error": null`` and
-    # leaves the client no reason for the failure.
+        # ``success`` is derived from ``error``, so the marker has to reach the
+        # response: omitting it here makes a refused ``@stage`` translation
+        # (``"success": false`` on the result) serialise as ``"error": null`` and
+        # leaves the client no reason for the failure.
     return QueryResponse(
         success=result.success,
         columns=result.columns,

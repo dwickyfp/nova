@@ -187,8 +187,9 @@ async def test_owners_and_grant_option_holders_grant_on_one_object(store):  # no
     reader = person("rob", "reader")
     with pytest.raises(MetadataPermissionDenied):
         await grant(store, owned, "table", "SELECT", "helper", actor=reader)
-    # Services and other logins never grant, nor read the tables directly.
-    for actor, workload in ((READER, "maintenance"), (ADMIN, "maintenance"), (ADMIN, "query"),
+    # Services and other logins never grant, nor read the tables directly
+    # (a USER on the maintenance login, as the gateway acts, is 0078).
+    for actor, workload in ((READER, "maintenance"), (ADMIN, "query"),
                             (OWNERSHIP, "maintenance")):
         with pytest.raises(MetadataPermissionDenied):
             await grant(store, owned, "table", "SELECT", "helper", actor=actor,

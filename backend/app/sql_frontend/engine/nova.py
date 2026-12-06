@@ -70,6 +70,7 @@ from app.sql_frontend.engine.gateway import (
     GatewaySignInRefused,
     GatewayTable,
 )
+from app.sql_frontend.engine.joins import AnalyzedJoins
 from app.sql_frontend.engine.port import ActingAs, ServicePrincipalRefused
 
 if TYPE_CHECKING:
@@ -357,6 +358,15 @@ class NovaSession:
         except AnalysisFormatError:
             raise StarRocksError("The engine's expression analysis could not be read") from None
 
+    async def analyze_joins(self, statements: Sequence[tuple[str, str | None]]) -> AnalyzedJoins:
+        """The gateway's join discovery reading (STATEMENT_ANALYSIS.md)."""
+        try:
+            return await self._run(
+                partial(GatewaySession.analyze_joins, statements=tuple(statements))
+            )
+        except AnalysisFormatError:
+            raise StarRocksError("The engine's join analysis could not be read") from None
+
     async def check_autopilot_sandbox(self, principal: str, role: str, database: str) -> None:
         await self._run(partial(GatewaySession.check_autopilot_sandbox, principal=principal,
                                 role=fold_role(role), database=database))
@@ -371,6 +381,19 @@ class NovaSession:
         if fold_role(role) != self._role:
             raise StarRocksError("This session's active role is fixed; switch roles through Nova")
 
+    async def prepare_worksheet(self, sql: str, schema: str | None) -> StatementAnalysis:
+        self._reopen = None
+        if schema:
+            name = check_identifier(schema, field="schema")
+            await self._update(f"USE SCHEMA {name}")
+        return await self.analyze(sql)
+
+    async def execute_worksheet(
+        self, sql: str, *, role: str, affected_rows: bool, max_rows: int | None,
+    ) -> QueryResult:
+        self._require_role(role)
+        return await self._execute_sql(sql, affected_rows, max_rows, None)
+
     async def execute(
         self,
         sql: str,
@@ -381,12 +404,20 @@ class NovaSession:
         row_sink: RowSink | None = None,
         parameters: BoundParameters | None = None,
     ) -> QueryResult:
-        from app.modules.query.repository import QueryResult
-
         self._require_role(role)
-        start = time.monotonic()
         if database:
             await self.select_database(database)
+        return await self._execute_sql(
+            sql, not _returns_rows(sql), max_rows, row_sink, parameters=parameters
+        )
+
+    async def _execute_sql(
+        self, sql: str, affected_rows: bool, max_rows: int | None, row_sink: RowSink | None,
+        *, parameters: BoundParameters | None = None,
+    ) -> QueryResult:
+        from app.modules.query.repository import QueryResult
+
+        start = time.monotonic()
         result = QueryResult(executed_sql=sql)
         from app.modules.query.provenance import current_dataset_query
         from app.sql_frontend.parameters import BoundParameters
@@ -404,7 +435,7 @@ class NovaSession:
                 batch = arrow_arguments(query, parameters, configured_timezone())
                 answer = await self._run(partial(GatewaySession.bound_query, sql=query.prepared,
                                                  batch=batch))
-        elif not _returns_rows(sql):
+        elif affected_rows:
             result.affected_rows = await self._update(sql)
             result.elapsed_ms = round((time.monotonic() - start) * 1000, 2)
             return result
@@ -426,6 +457,10 @@ class NovaSession:
             execution = EXECUTION.get()
             if execution is not None:
                 execution.query_ids.append(answer.query_id)
+                # The gateway keeps every statement's measured record (never
+                # its text), so a sampled execution can be read back with
+                # DESCRIBE QUERY; nothing has to be switched on first.
+                execution.profile_enabled = execution.capture_profile
         if row_sink is not None:
             await row_sink.begin(result.columns, result.column_types)
         rows: list[list] = []
@@ -840,12 +875,21 @@ class NovaEngine:
     analyzes_autopilot = True
 
     verifies_semantic_queries = True
+    guards_worksheets = True
     analyzes_statements = True
 
     def __init__(self, client: GatewayClient, key: AssertionKey, *, system: Engine) -> None:
         self._client = client
         self._key = key
         self._system = system
+
+    async def serving(self) -> bool:
+        """Whether the gateway answers its ``Ready`` action now, without a session."""
+        try:
+            await asyncio.to_thread(self._client.ready)
+        except GatewayFailure:
+            return False
+        return True
 
     def _open(self, identity: SecurityContext) -> NovaSession:
         from app.core.database import configured_timezone

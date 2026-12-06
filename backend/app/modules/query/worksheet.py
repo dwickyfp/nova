@@ -1,0 +1,196 @@
+"""Execute a preflighted worksheet on the Flight session that classified it."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+
+from app.common.sql_guard import redact_sql_credentials
+from app.modules.access_control.security_context import SecurityContext
+from app.modules.query.repository import QueryResult
+from app.modules.query.service import _observe_sql_execution
+from app.observability.metrics import SQL_SOURCE
+from app.sql_frontend.engine import current_engine
+from app.sql_frontend.engine.analysis import AnalyzedStatement
+from app.sql_frontend.engine.port import EngineSession
+
+
+@dataclass
+class WorksheetResult:
+    result: QueryResult
+    database: str | None
+    schema: str | None
+
+
+@dataclass
+class WorksheetRoleChange:
+    role: str
+
+
+def _refusal(message: str, code: str, statement: AnalyzedStatement | None = None) -> QueryResult:
+    return QueryResult(
+        error=message,
+        error_code=code,
+        statement_kind=statement.kind if statement else None,
+        effects=asdict(statement.effects) if statement else None,
+        needs_confirmation=code == "confirmation_required",
+        destructive=bool(statement and statement.worksheet and statement.worksheet.confirmation),
+    )
+
+
+@_observe_sql_execution
+async def _execute(
+    session: EngineSession,
+    sql: str,
+    username: str,
+    role: str,
+    database: str | None,
+    schema: str | None,
+    session_id: str | None,
+    max_rows: int | None,
+    affected_rows: bool,
+) -> QueryResult:
+    return await session.execute_worksheet(
+        sql, role=role, affected_rows=affected_rows, max_rows=max_rows
+    )
+
+
+async def run_worksheet(
+    sql: str,
+    identity: SecurityContext,
+    *,
+    database: str | None,
+    schema: str | None,
+    max_rows: int | None,
+    confirm: bool,
+    allow_stage_export: bool,
+    explain: bool = False,
+) -> list[WorksheetResult] | WorksheetRoleChange:
+    engine = current_engine()
+    async with engine.connect_as_caller(
+        identity.principal, "", database=database, identity=identity
+    ) as session:
+        analysis = await session.prepare_worksheet(sql, schema)
+        database, schema = analysis.database, analysis.schema
+
+        def refused(message: str, code: str, stmt: AnalyzedStatement | None = None):
+            return [WorksheetResult(_refusal(message, code, stmt), database, schema)]
+
+        if analysis.error:
+            command = analysis.error.worksheet_command or "SQL statement"
+            return refused(
+                f"Worksheet refused {command} at line {analysis.error.line or 1}, "
+                f"column {analysis.error.column or 1}",
+                analysis.error.code,
+            )
+        if not analysis.statements:
+            return refused("Empty SQL", "syntax_error")
+        if explain and len(analysis.statements) != 1:
+            return refused("EXPLAIN requires a single query", "syntax_error")
+        encoded = sql.encode("utf-8")
+        parts = []
+        previous = 0
+        for stmt in analysis.statements:
+            guard = stmt.worksheet
+            if guard is None or not previous <= stmt.start < stmt.end <= len(encoded):
+                return refused("Gateway worksheet admission is unavailable", "analysis_unavailable")
+            previous = stmt.end
+            if guard.refusal:
+                return refused(f"Worksheet refused {guard.refusal}", "security_rejection", stmt)
+            if stmt.error:
+                return refused(f"{stmt.kind.upper()}: {stmt.error.message}", stmt.error.code, stmt)
+            if stmt.carries_secret and not (stmt.target and stmt.target.kind == "connection"):
+                return refused(
+                    f"{stmt.kind.upper()} requires its protected command interface",
+                    "unsupported_worksheet_command",
+                    stmt,
+                )
+            if guard.switch_role is not None:
+                if len(analysis.statements) != 1 or explain:
+                    return refused("Run USE ROLE on its own", "security_rejection", stmt)
+                return WorksheetRoleChange(guard.switch_role)
+            if explain and not stmt.read_only:
+                return refused("EXPLAIN requires a read-only query", "security_rejection", stmt)
+            if guard.stage_export and not allow_stage_export:
+                return refused(
+                    "Stage export is unavailable in this context", "security_rejection", stmt
+                )
+            if guard.confirmation and not confirm:
+                return refused(
+                    f"{stmt.kind.upper()} requires confirmation", "confirmation_required", stmt
+                )
+            parts.append(
+                sql
+                if len(analysis.statements) == 1
+                else encoded[stmt.start : stmt.end].decode("utf-8")
+            )
+
+        results = []
+        transaction_open = False
+        for stmt, original in zip(analysis.statements, parts, strict=True):
+            assert stmt.worksheet is not None
+            query = f"EXPLAIN {original}" if explain else original
+            try:
+                token = SQL_SOURCE.set("web")
+                try:
+                    if stmt.target and stmt.target.kind == "connection":
+                        # Connection DDL can contain a rejected endpoint or secret.
+                        # Keep its SQL out of telemetry and history even on failure.
+                        result = await session.execute_worksheet(
+                            query,
+                            role=identity.active_role,
+                            affected_rows=stmt.worksheet.affected_rows,
+                            max_rows=max_rows,
+                        )
+                        result.executed_sql = ""
+                    else:
+                        result = await _execute(
+                            session,
+                            query,
+                            identity.principal,
+                            identity.active_role,
+                            database,
+                            schema,
+                            identity.session_id,
+                            max_rows,
+                            stmt.worksheet.affected_rows,
+                        )
+                finally:
+                    SQL_SOURCE.reset(token)
+            except Exception as error:
+                result = _refusal(str(error), getattr(error, "code", "execution_error"), stmt)
+            result.original_sql = (
+                stmt.kind.upper()
+                if stmt.target and stmt.target.kind == "connection"
+                else redact_sql_credentials(original)
+            )
+            result.statement_kind = stmt.kind
+            result.effects = asdict(stmt.effects)
+            result.destructive = stmt.worksheet.confirmation
+            if result.success and stmt.session_state:
+                context = await session.analyze("")
+                database, schema = context.database, context.schema
+            if result.success and stmt.transaction_control:
+                transaction_open = stmt.kind == "begin"
+            results.append(WorksheetResult(result, database, schema))
+            if not result.success:
+                break
+        if transaction_open:
+            from app.modules.query.worksheet_session import (
+                FAILED_TRANSACTION_ROLLED_BACK,
+                OPEN_TRANSACTION_ROLLED_BACK,
+                ROLLBACK_UNKNOWN,
+            )
+
+            try:
+                await session.execute_worksheet(
+                    "ROLLBACK", role=identity.active_role, affected_rows=False, max_rows=None
+                )
+            except Exception:
+                results[-1].result.warnings.append(ROLLBACK_UNKNOWN)
+            else:
+                results[-1].result.warnings.append(
+                    OPEN_TRANSACTION_ROLLED_BACK
+                    if results[-1].result.success
+                    else FAILED_TRANSACTION_ROLLED_BACK
+                )
+        return results

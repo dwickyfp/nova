@@ -142,3 +142,87 @@ async def test_other_engine_failures_propagate(engine):
 async def test_list_udfs_returns_only_the_functions(engine):
     functions = await FunctionService().list_udfs(database="analytics")
     assert [f.name for f in functions] == ["score_it", "bucket_it"]
+
+
+class _GatewaySession:
+    def __init__(self, seen):
+        self._seen = seen
+
+    async def execute(self, sql, *, role):
+        from app.modules.query.repository import QueryResult
+
+        self._seen.append((sql, role))
+        result = QueryResult()
+        result.columns = ["name", "database_name", "schema_name", "arguments", "return_type",
+                          "language", "body", "owner_role", "created_at", "comment"]
+        result.rows = [
+            ["net", "sales", "public", "(price DECIMAL(12,2), tax DECIMAL(4,2))",
+             "DECIMAL(12,2)", "SQL", "price * (1 + tax)", "maker", None, None],
+            ["quarter", "finance", "calendar", "(d DATE)", "INT", "SQL",
+             "extract(quarter from d)", "maker", None, None],
+        ]
+        return result
+
+
+class _GatewayEngine:
+    signs_in_by_identity = True
+
+    def __init__(self):
+        self.opened = []
+        self.seen = []
+
+    def connect_as_caller(self, username, password, *, database=None, identity=None):
+        from contextlib import asynccontextmanager
+
+        self.opened.append((username, password, identity))
+
+        @asynccontextmanager
+        async def session():
+            yield _GatewaySession(self.seen)
+
+        return session()
+
+    def admin(self, purpose):
+        raise AssertionError("LakeSpace function listing must not read as an administrator")
+
+
+_ALICE = {"username": "alice", "active_role": "analyst", "roles": ["analyst"],
+          "security_context_version": 2, "session_id": "s-1"}
+
+
+async def test_on_lakespace_the_callers_gateway_session_lists_its_functions(monkeypatch):
+    from app.sql_frontend.engine import selection
+
+    engine = _GatewayEngine()
+    monkeypatch.setattr(selection, "_ENGINE", engine)
+    functions, databases = await FunctionService().list_udfs_with_databases(user=_ALICE)
+
+    assert engine.seen == [("SHOW USER FUNCTIONS IN ACCOUNT", "analyst")]
+    ((username, password, identity),) = engine.opened
+    assert (username, password) == ("alice", "")  # by identity, never a password
+    assert (identity.principal, identity.active_role, identity.security_context_version) == (
+        "alice", "analyst", 2
+    )
+    assert databases == ["finance.calendar", "sales.public"]
+    assert [(f.name, f.database, f.args, f.return_type, f.function_type, f.body)
+            for f in functions] == [
+        ("net", "sales.public", "price DECIMAL(12,2), tax DECIMAL(4,2)", "DECIMAL(12,2)",
+         "SQL", "price * (1 + tax)"),
+        ("quarter", "finance.calendar", "d DATE", "INT", "SQL", "extract(quarter from d)"),
+    ]
+
+    narrowed, all_databases = await FunctionService().list_udfs_with_databases(
+        "finance.calendar", user=_ALICE
+    )
+    assert [f.name for f in narrowed] == ["quarter"]
+    assert all_databases == databases  # the filter keeps every choice
+
+
+async def test_on_lakespace_listing_without_the_caller_is_refused(monkeypatch):
+    from app.sql_frontend.engine import selection
+
+    engine = _GatewayEngine()
+    monkeypatch.setattr(selection, "_ENGINE", engine)
+    with pytest.raises(PermissionError):
+        await FunctionService().list_udfs_with_databases()
+    assert engine.opened == []

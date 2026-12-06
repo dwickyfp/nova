@@ -130,15 +130,15 @@ fn nested_values_convert_whatever_their_field_names() {
     b.append(true).unwrap();
     b.append(false).unwrap();
     let map: ArrayRef = Arc::new(b.finish());
-    let nova = lakespace_sql::plan::types::arrow_field(
+    let lakespace = lakespace_sql::plan::types::arrow_field(
         "m",
         &LakeSpaceType::Map(
             Box::new(LakeSpaceType::Varchar(None)),
             Box::new(LakeSpaceType::BigInt),
         ),
     );
-    let got = exact_cast(&map, nova.data_type()).unwrap();
-    assert_eq!(got.data_type(), nova.data_type());
+    let got = exact_cast(&map, lakespace.data_type()).unwrap();
+    assert_eq!(got.data_type(), lakespace.data_type());
     assert_eq!(got.null_count(), 1);
 }
 

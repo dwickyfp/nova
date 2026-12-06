@@ -4,6 +4,8 @@ Orchestrates metadata queries for the Snowsight-style sidebar:
   Catalog → Database → Schema → Tables/Views/MVs
 """
 
+from typing import Any
+
 from app.core.exceptions import InsufficientRoleError, StarRocksError
 from app.core.metadata_actor import actor_for
 from app.core.metadata_db import MetadataPermissionDenied
@@ -30,12 +32,17 @@ async def _stage_schemas(database: str, username: str, role: str | None) -> list
     rows = await _stage_identities(database, username, role)
     return sorted({row["schema_name"] for row in rows if row["schema_name"]})
 
-async def _gateway_tree(user: dict | None, role: str | None) -> list[dict]:
-    """Gateway databases the caller's session lists, with their relation counts.
+#: The schema a gateway table is in when the request names none.
+DEFAULT_GATEWAY_SCHEMA = "public"
+
+
+async def _gateway_tables(user: dict | None, role: str | None) -> list[Any]:
+    """The tables and views the caller's gateway session lists.
 
     The gateway fixes a session's role at sign-in, so a role other than the
     session's active role is refused, never switched to. One ``GetTables``
-    listing on the caller's own session answers it, as in the Explorer.
+    listing on the caller's own session answers it, as in the Explorer, with
+    each relation's columns as a ``SELECT *`` returns them under its policy.
     """
     if user is None or not user.get("active_role"):
         raise InsufficientRoleError("An active role is required")
@@ -47,6 +54,33 @@ async def _gateway_tree(user: dict | None, role: str | None) -> list[dict]:
         tables = await caller.tables()
         if caller.unreachable:
             raise StarRocksError("The catalog could not be listed; try again", status_code=503)
+    return tables
+
+
+async def _gateway_objects(
+    database: str, schema: str | None, user: dict | None, role: str | None,
+) -> dict[str, list[dict]]:
+    """A database's tables and views as the caller's gateway session lists them.
+
+    Entries keep the StarRocks shape (``name``, ``database``, ``type``) and add
+    ``schema``, since a gateway database holds schemas; ``schema`` narrows the
+    listing to one of them. The gateway has no materialized views.
+    """
+    tables: list[dict] = []
+    views: list[dict] = []
+    for t in sorted(await _gateway_tables(user, role), key=lambda t: (t.schema, t.name)):
+        if t.database != database or (schema and t.schema != schema):
+            continue
+        view = t.table_type == "VIEW"
+        entry = {"name": t.name, "database": database, "schema": t.schema,
+                 "type": "VIEW" if view else "TABLE"}
+        (views if view else tables).append(entry)
+    return {"tables": tables, "views": views, "materialized_views": []}
+
+
+async def _gateway_tree(user: dict | None, role: str | None) -> list[dict]:
+    """Gateway databases the caller's session lists, with their relation counts."""
+    tables = await _gateway_tables(user, role)
     counts: dict[str, dict[str, int]] = {}
     for table in tables:
         if not table.database:
@@ -63,6 +97,37 @@ async def _gateway_tree(user: dict | None, role: str | None) -> list[dict]:
         }
         for name, kinds in sorted(counts.items())
     ]
+
+
+async def _gateway_schema_tree(
+    database: str, schema: str, user: dict | None, role: str | None
+) -> dict:
+    """The tables and views of ``database.schema`` the caller's role may read.
+
+    Stages and tasks are the gateway's own objects on LakeSpace and are not
+    listed here; ``SHOW STAGES`` and ``SHOW TASKS`` list them in a worksheet.
+    """
+    relations = sorted(
+        (t for t in await _gateway_tables(user, role)
+         if t.database == database and t.schema == schema),
+        key=lambda t: t.name,
+    )
+
+    def items(view: bool) -> list[dict]:
+        kind = "VIEW" if view else "TABLE"
+        return [
+            {"name": t.name, "database": database, "type": kind}
+            for t in relations if (t.table_type == "VIEW") == view
+        ]
+    return {
+        "database": database,
+        "schema": schema,
+        "tables": items(view=False),
+        "views": items(view=True),
+        "materialized_views": [],
+        "stages": [],
+        "tasks": [],
+    }
 
 
 class ObjectService:
@@ -137,8 +202,20 @@ class ObjectService:
         username: str,
         encrypted_password: str,
         role: str | None = None,
+        user: dict | None = None,
     ) -> dict | None:
-        """Get database detail with object counts."""
+        """Get database detail with object counts.
+
+        On the gateway engine the counts are what the caller's session lists;
+        a database it lists nothing in is not found, as in the Explorer, and
+        there is no database DDL.
+        """
+        if on_gateway():
+            found = await _gateway_objects(name, None, user, role)
+            if not found["tables"] and not found["views"]:
+                return None
+            return {"name": name, "ddl": None, "table_count": len(found["tables"]),
+                    "view_count": len(found["views"]), "mv_count": 0}
         db_info = await self._repo.get_database(
             name,
             username=username,
@@ -167,16 +244,25 @@ class ObjectService:
         username: str,
         encrypted_password: str,
         role: str | None = None,
+        schema: str | None = None,
+        user: dict | None = None,
     ) -> dict:
         """List objects in a database, optionally filtered by type.
 
         Args:
             database: Database name
             object_type: "all", "table", "view", "materialized_view"
+            schema: On the gateway engine, narrows the listing to one schema
 
         Returns:
             {"tables": [...], "views": [...], "materialized_views": [...]}
         """
+        if on_gateway():
+            found = await _gateway_objects(database, schema, user, role)
+            keep = {"table": "tables", "view": "views",
+                    "materialized_view": "materialized_views"}.get(object_type)
+            return {key: (rows if keep in (None, key) else [])
+                    for key, rows in found.items()}
         if object_type == "table":
             tables = await self._repo.list_tables(
                 database,
@@ -253,8 +339,34 @@ class ObjectService:
         username: str,
         encrypted_password: str,
         role: str | None = None,
+        schema: str | None = None,
+        user: dict | None = None,
     ) -> list[dict]:
-        """Get column list for a table or view."""
+        """Get column list for a table or view.
+
+        On the gateway engine the columns are those a ``SELECT *`` returns
+        under the caller's policy, from the caller's own session; ``schema``
+        names the table's schema there (``public`` when empty).
+        """
+        if on_gateway():
+            from app.sql_frontend.engine.nova import column_type
+
+            for table_ in await _gateway_tables(user, role):
+                if (table_.database, table_.schema, table_.name) == (
+                    database, schema or DEFAULT_GATEWAY_SCHEMA, table,
+                ):
+                    return [
+                        {
+                            "name": field.name,
+                            "type": column_type(field),
+                            "null": "YES" if field.nullable else "NO",
+                            "key": "",
+                            "default": None,
+                            "extra": "",
+                        }
+                        for field in table_.columns
+                    ]
+            return []
         result = await self._repo._execute_user(
             f"DESC `{database}`.`{table}`",
             username=username,
@@ -281,7 +393,17 @@ class ObjectService:
         username: str,
         encrypted_password: str,
         role: str | None = None,
+        user: dict | None = None,
     ) -> list[dict]:
+        if on_gateway():
+            # The schemas holding a relation the caller's role may read.
+            return [
+                {"name": name}
+                for name in sorted({
+                    t.schema for t in await _gateway_tables(user, role)
+                    if t.database == database and t.schema
+                })
+            ]
         database_info = await self._repo.get_database(
             database,
             username=username,
@@ -314,7 +436,10 @@ class ObjectService:
         username: str,
         encrypted_password: str,
         role: str | None = None,
+        user: dict | None = None,
     ) -> dict:
+        if on_gateway():
+            return await _gateway_schema_tree(database, schema, user, role)
         # StarRocks objects are database-scoped in LakeSpace today, while stages are
         # schema-scoped. To avoid rendering the same table/view list under every
         # schema node, only surface database objects under the default schema.

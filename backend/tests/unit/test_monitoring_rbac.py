@@ -98,7 +98,7 @@ class _SpyService:
         self.read_calls.append("task_runs")
         return {"items": [], "total": 0}
 
-    async def get_tasks(self) -> list[dict[str, Any]]:
+    async def get_tasks(self, **kwargs) -> list[dict[str, Any]]:
         self.read_calls.append("tasks")
         return []
 
@@ -127,11 +127,11 @@ class _SpyService:
         self.read_calls.append("loads")
         return {"items": [], "total": 0}
 
-    async def get_load_stats(self) -> dict[str, Any]:
+    async def get_load_stats(self, **kwargs) -> dict[str, Any]:
         self.read_calls.append("load_stats")
         return {}
 
-    async def get_alerts(self) -> dict[str, Any]:
+    async def get_alerts(self, *, actor: Any) -> dict[str, Any]:
         self.read_calls.append("alerts")
         return {"summary": {}, "alerts": []}
 

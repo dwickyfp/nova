@@ -33,7 +33,7 @@ use parquet_variant_compute::{
 use crate::error::{ErrorCode, LakeSpaceError};
 
 use super::object;
-use super::semantics::{nova, rewrite_plan};
+use super::semantics::{lakespace, rewrite_plan};
 use super::types::{VARIANT_STORAGE, is_uuid, is_variant, variant_field};
 
 /// `lakespace$variant_get(v, key, ...)`: the variant at a path of literal keys
@@ -87,7 +87,7 @@ pub(crate) fn internal() -> Vec<ScalarUDF> {
 
 /// A variant function called on another type.
 fn takes_variant<T>(name: &str) -> DfResult<T> {
-    Err(nova(
+    Err(lakespace(
         LakeSpaceError::new(
             ErrorCode::TypeMismatch,
             format!("{name} takes a VARIANT argument"),

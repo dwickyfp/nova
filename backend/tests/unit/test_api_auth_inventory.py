@@ -17,6 +17,8 @@ from app.main import create_app
 NON_SESSION_OPERATIONS = {
     ("POST", "/api/v1/auth/login"),
     ("POST", "/api/v1/internal/ml/predict"),
+    ("POST", "/api/v1/internal/ml/functions/forecast"),
+    ("POST", "/api/v1/internal/ml/functions/predict"),
     ("GET", "/health"),
     ("GET", "/ready"),
 }

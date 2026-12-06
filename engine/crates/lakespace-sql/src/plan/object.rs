@@ -27,7 +27,7 @@ use parquet_variant_compute::{VariantArray, VariantArrayBuilder, cast_to_variant
 
 use crate::error::{ErrorCode, LakeSpaceError};
 
-use super::semantics::nova;
+use super::semantics::lakespace;
 use super::types::{is_variant, variant_field};
 
 /// `lakespace$object_from_pairs(ARRAY(STRUCT(k, v)))`: the object `OBJECT_AGG`
@@ -72,7 +72,7 @@ impl ObjectFn {
 }
 
 fn error(code: ErrorCode, message: impl Into<String>) -> datafusion::error::DataFusionError {
-    nova(LakeSpaceError::new(code, message))
+    lakespace(LakeSpaceError::new(code, message))
 }
 
 fn is_string(t: &DataType) -> bool {
@@ -304,7 +304,7 @@ fn insert(fields: &[FieldRef], arrays: &[ArrayRef], rows: usize) -> DfResult<Arr
             && o.get(key).is_some()
             && !replace
         {
-            return Err(nova(
+            return Err(lakespace(
                 LakeSpaceError::new(
                     ErrorCode::ConstraintViolation,
                     "object_insert was given a key the object already has",

@@ -15,6 +15,12 @@ To create or rebuild an index, use its owner account or an authorized administra
 Text search needs no AI provider. Meaning-based search needs a configured
 embedding model: a model that turns text into values used to compare meaning.
 
+An index is built by the AI Search service, which reads the source table
+under its own role, `ai_search`. On a LakeSpace engine deployment, an
+administrator grants that role `SELECT` on each table you index. Without it the
+build fails and the version shows **FAILED**. Search results still show only
+records your own role can read.
+
 ## Search an existing index
 
 1. Open **AI & ML → AI Search**.

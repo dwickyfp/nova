@@ -335,7 +335,7 @@ Rules:
   `SHOW DATABASES` reads the account, `SHOW SCHEMAS` the current database
   and the other kinds the current schema. `LIKE` is case-insensitive. The
   server limit (10,000 rows) caps every `SHOW`; a result it cuts carries a
-  `nova.warning` entry in its schema metadata. `DESCRIBE TABLE | VIEW`
+  `lakespace.warning` entry in its schema metadata. `DESCRIBE TABLE | VIEW`
   returns one row per column (`name`, `data_type`, `is_nullable`,
   `comment`) and is refused where a read is. `owner_role`, `created_at` and
   `comment` are `NULL` until the LakeSpace object store records them. The other
@@ -364,13 +364,13 @@ Rules:
   `information_schema` read the owner, comment and creation time from it.
   With a policy store, the creating role is granted ownership of the new
   table or schema there after it is recorded; a failed grant leaves the
-  `nova.warning` `ownership pending; reconciler will apply it` and the
+  `lakespace.warning` `ownership pending; reconciler will apply it` and the
   reconciler grants it later (POLICY_STORE.md). That ownership does not
   authorize yet: `PolicyProvider::may` answers from governance grants, so
   the creating role needs a granted `OWNERSHIP` (or `ALTER`/`DROP`) to
   change its own table until `may` reads owners from the store.
   `IF [NOT] EXISTS` on an object that does (not) exist does
-  nothing and returns a `nova.warning`. `CREATE OR REPLACE TABLE`
+  nothing and returns a `lakespace.warning`. `CREATE OR REPLACE TABLE`
   (NSQL-DDL-002) makes a new, empty table with its own object ID and
   location and drops the old one in the same metadata commit, restorable
   with `UNDROP TABLE ... RENAME TO` within its retention; a concurrent
@@ -525,6 +525,7 @@ same rules and are listed in their own ADR.
 | | `OBJECT_CONSTRUCT` → `VARIANT`; `OBJECT_KEYS`, `OBJECT_INSERT`, `OBJECT_DELETE` | ✓ | `OBJECT_CONSTRUCT_KEEP_NULL`, `{...}` literal |
 | | `STRUCT_CONSTRUCT(name => v, ...)` → `STRUCT` | ✓ | `ROW`, `NAMED_STRUCT` |
 | | `ARRAY_CONSTRUCT` → `ARRAY(T)`; `ARRAY_SIZE`, `ARRAY_CONTAINS(arr, v)`, `ARRAY_APPEND`, `ARRAY_CONCAT`, `ARRAY_SLICE`, `ARRAY_DISTINCT`, `ARRAY_SORT`, `ARRAY_TO_STRING` | ✓ | `[...]` literal, `ARRAY[...]`, `CARDINALITY`, `ARRAY_LENGTH`, `ARRAY_CAT`, `ARRAY_JOIN` |
+| | `VECTOR_COSINE_SIMILARITY(a, b)`, `VECTOR_L2_DISTANCE(a, b)` over numeric arrays of one length → `DOUBLE` (W5 R1, AI Search ranking) | ✓ | — |
 | | `VARIANT_TYPE`, `IS_ARRAY`, `IS_OBJECT`, `IS_VARIANT_NULL` | ✓ | `TYPEOF`, `IS_NULL_VALUE` |
 | | `FLATTEN` (table function) | — | `UNNEST`, `EXPLODE` |
 | Aggregate | `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `COUNT_IF` | — | `MEAN`, `COUNTIF` |

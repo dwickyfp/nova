@@ -104,6 +104,7 @@ def test_all_detectors():
         saturated=True,
         compatible_aggregates=3,
         mv_eligible=True,
+        compaction_recommended=True,
     )
     findings = detect(facts, Policy())
     assert {f.detector for f in findings} == set(Detector) - {Detector.RARE_SLOW}

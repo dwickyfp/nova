@@ -58,6 +58,7 @@ from app.modules.ml_engine.spec import (
     MLTask,
 )
 from app.modules.query.sql_pipeline import (
+    guard_user_statement,
     redact_for_output,
 )
 
@@ -1246,11 +1247,53 @@ class MLEngineService:
         what: str | None = None,
     ) -> str:
         del what
-        from app.sql_frontend.preparation import prepare_stream_sql
+        from app.sql_frontend.engine import current_engine
 
         security = security or MLSecurityContext(username="", password="", database=database_name)
+        if current_engine().analyzes_statements:
+            return await self._gateway_read(sql, security)
+        from app.sql_frontend.preparation import prepare_stream_sql
+
         prepared = await prepare_stream_sql(sql, security)
         return prepared.engine_sql
+
+    @staticmethod
+    async def _gateway_read(sql: str, security: MLSecurityContext) -> str:
+        """On the LakeSpace engine, the one read in ``sql``, checked by the
+        gateway on the caller's session (W5 R11).
+
+        The gateway binds the statement under the caller's role and database,
+        so a missing or unreadable object is refused here; the read itself
+        runs later on the caller's session, where the gateway resolves
+        ``@stage`` references. Anything but exactly one read is refused, and
+        an unanswered check refuses: nothing falls back to the app's grammar.
+        """
+        from app.sql_frontend.engine import current_engine
+        from app.sql_frontend.engine.analysis import StatementAnalysis
+
+        guard_user_statement(sql, check_confirmation=False)
+        if not security.username or not security.role:
+            raise InvalidMLSpec("ML data access requires caller credentials")
+        identity = SecurityContext(
+            security.username, security.role, session_id=security.session_id,
+            security_context_version=security.security_context_version,
+        )
+        try:
+            async with current_engine().connect_as_caller(
+                security.username, "", identity=identity, database=security.database,
+            ) as session:
+                analysis = await session.analyze(sql, bind=True)
+        except Exception as exc:
+            logger.info("ML query check unavailable: %s", type(exc).__name__)
+            raise InvalidMLSpec("The query could not be checked; try again") from exc
+        failure = analysis.error or next(
+            (s.error for s in analysis.statements if s.error is not None), None,
+        )
+        if failure is not None:
+            raise InvalidMLSpec(failure.message)
+        if len(analysis.statements) != 1 or not analysis.statements[0].read_only:
+            raise InvalidMLSpec("The ML input must be exactly one read-only query")
+        return StatementAnalysis.text(sql, analysis.statements[0]).strip()
 
     @staticmethod
     def _redacted_user_sql(sql: str) -> str:

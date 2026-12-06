@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from app.sql_frontend.engine.autopilot import AutopilotStructure
     from app.sql_frontend.engine.dataset import DatasetQuery
     from app.sql_frontend.engine.expressions import AnalyzedExpressions
+    from app.sql_frontend.engine.joins import AnalyzedJoins
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
@@ -192,6 +193,12 @@ class EngineSession(Protocol):
     async def verify_semantic_query(self, expected: str, supplied: str) -> bool:
         ...
 
+    async def prepare_worksheet(self, sql: str, schema: str | None) -> StatementAnalysis: ...
+
+    async def execute_worksheet(
+        self, sql: str, *, role: str, affected_rows: bool, max_rows: int | None,
+    ) -> QueryResult: ...
+
     async def analyze(
         self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
     ) -> StatementAnalysis:
@@ -212,6 +219,15 @@ class EngineSession(Protocol):
         (STATEMENT_ANALYSIS.md, ``AnalyzeExpressions``). Nothing is read. On
         an engine whose ``analyzes_statements`` is false it raises
         ``AnalysisUnavailable``.
+        """
+        ...
+
+    async def analyze_joins(self, statements: Sequence[tuple[str, str | None]]) -> AnalyzedJoins:
+        """Column equalities between named tables, per ``(sql, default database)``.
+
+        Join discovery's reading of query history (STATEMENT_ANALYSIS.md,
+        ``AnalyzeJoins``). Syntax only: nothing is bound or read. On an engine
+        whose ``analyzes_statements`` is false it raises ``AnalysisUnavailable``.
         """
         ...
 
@@ -286,6 +302,9 @@ class Engine(Protocol):
 
     @property
     def verifies_semantic_queries(self) -> bool: ...
+
+    @property
+    def guards_worksheets(self) -> bool: ...
 
     @property
     def analyzes_statements(self) -> bool:

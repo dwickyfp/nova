@@ -253,7 +253,6 @@ ADMIN_MIGRATED = (
     "modules/catalog/sync.py",
     "modules/functions/service.py",
     "common/nova_system.py",
-    "common/history_sort_keys.py",
     "modules/ontology/repository.py",
     "modules/intelligence/feature_store.py",
     "modules/intelligence/search.py",
