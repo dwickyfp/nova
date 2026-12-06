@@ -71,6 +71,10 @@ USERS = {
 #: Role -> the users it may act as (``GRANT IMPERSONATE ON USER u TO ROLE r``).
 IMPERSONATION_GRANTS = {"TASK_ROLE": ["alice", "bob", "nova_stream_writer"]}
 ACT = {"sub": "alice", "role": "ANALYST", "task": "task:7"}
+FEATURE_VIEW_ACT = {
+    "sub": "alice", "role": "ANALYST",
+    "work_ref": "feature_view:0f8e7d6c-5b4a-3928-1706-f5e4d3c2b1a0",
+}
 
 
 def _key(seed: bytes = TEST_SEED, kid: str = "test-2026-11") -> AssertionKey:
@@ -210,6 +214,21 @@ def build_vectors() -> dict:
          "refused", "bad_claims"),
         ("act_work_without_an_id", acting(34, act={**ACT, "task": "task:"}),
          "refused", "bad_claims"),
+        # The scheduler's stream trigger check for a task (W5 R7): the gateway
+        # confines the session to SHOW STREAMS.
+        ("valid_stream_trigger_check",
+         acting(41, act={**ACT, "check": "stream_trigger"}), "ok", None),
+        ("stream_trigger_check_other_value",
+         acting(42, act={**ACT, "check": "everything"}), "refused", "bad_claims"),
+        ("stream_trigger_check_on_autopilot_work",
+         acting(43, act={**autopilot, "check": "stream_trigger"}), "refused", "bad_claims"),
+        # A scheduled Feature View build, run as the view's owner.
+        ("valid_feature_view", acting(44, act=FEATURE_VIEW_ACT), "ok", None),
+        ("feature_view_without_a_uuid", acting(45, act={
+            **FEATURE_VIEW_ACT, "work_ref": "feature_view:churn",
+        }), "refused", "bad_claims"),
+        ("feature_view_in_task", acting(46, act={**ACT, "task": FEATURE_VIEW_ACT["work_ref"]}),
+         "refused", "bad_claims"),
     ]
     public = key.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     return {
@@ -268,8 +287,18 @@ def reference_verify(token: str, vectors: dict, used: set[str]) -> str | None:
     if act is not None:
         if not isinstance(act, dict) or not all(isinstance(v, str) and v for v in act.values()):
             return "bad_claims"
-        if set(act) == {"sub", "role", "task"}:
+        if set(act) - {"check"} == {"sub", "role", "task"}:
             if not act["task"].startswith("task:") or act["task"] == "task:":
+                return "bad_claims"
+            if act.get("check", "stream_trigger") != "stream_trigger":
+                return "bad_claims"
+        elif set(act) == {"sub", "role", "work_ref"}:
+            view = act["work_ref"].removeprefix("feature_view:")
+            compact = view.replace("-", "")
+            if (view == act["work_ref"] or len(compact) != 32
+                    or any(c not in "0123456789abcdef" for c in compact)
+                    or (len(view) != 32 and [i for i, c in enumerate(view) if c == "-"]
+                        != [8, 13, 18, 23])):
                 return "bad_claims"
         elif set(act) - {"sandbox_database"} == {
             "sub", "role", "work_ref", "revision", "enrollment",
@@ -387,6 +416,13 @@ def test_the_syntax_analysis_service_signs_with_its_purpose_and_no_act() -> None
          "act": {"sub": "alice", "role": "ANALYST", "task": "pipe:t"}},
         {"kind": "service", "principal": "task_worker", "purpose": "task_worker_impersonation",
          "act": {"sub": "alice", "role": "ANALYST", "task": "task:"}},
+        # A Feature View build names one view by its UUID, in work_ref.
+        {"kind": "service", "principal": "task_worker", "purpose": "task_worker_impersonation",
+         "act": {**FEATURE_VIEW_ACT, "work_ref": "feature_view:churn"}},
+        {"kind": "service", "principal": "task_worker", "purpose": "task_worker_impersonation",
+         "act": {**FEATURE_VIEW_ACT, "work_ref": FEATURE_VIEW_ACT["work_ref"].upper()}},
+        {"kind": "service", "principal": "task_worker", "purpose": "task_worker_impersonation",
+         "act": {**FEATURE_VIEW_ACT, "work_ref": "task:0f8e7d6c5b4a39281706f5e4d3c2b1a0"}},
         {"kind": "service", "principal": "task_worker", "purpose": "task_worker_impersonation",
          "act": {"sub": "alice", "role": "", "task": "t"}},
         {"kind": "service", "principal": "task_worker", "purpose": "stream_writer",

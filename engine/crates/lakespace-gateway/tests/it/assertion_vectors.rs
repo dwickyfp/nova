@@ -192,13 +192,40 @@ fn the_verified_identity_is_the_signed_one() {
             service_role: "TASK_ROLE".into(),
             work_ref: "task:7".into(),
             sandbox_database: None,
+            stream_trigger_check: false,
         })
     );
+
+    // The scheduler's stream trigger check (W5 R7): the same owner, role and
+    // task, flagged so the session runs SHOW STREAMS only.
+    let check = checker
+        .verify(&token("valid_stream_trigger_check"), now)
+        .unwrap();
+    assert_eq!(
+        (check.principal.user.as_str(), check.principal.role.as_str()),
+        ("alice", "ANALYST")
+    );
+    let delegation = check.delegation.unwrap();
+    assert!(delegation.stream_trigger_check);
+    assert_eq!(delegation.work_ref, "task:7");
 
     let job = checker.verify(&token("valid_autopilot"), now).unwrap();
     assert_eq!(job.principal.user, "alice");
     assert_eq!(job.principal.role, "ANALYST");
     assert_eq!(job.delegation.unwrap().work_ref, "autopilot:job-7");
+
+    // A scheduled Feature View build runs as the view's owner, for that view.
+    let build = checker.verify(&token("valid_feature_view"), now).unwrap();
+    assert_eq!(
+        (build.principal.user.as_str(), build.principal.role.as_str()),
+        ("alice", "ANALYST")
+    );
+    let delegation = build.delegation.unwrap();
+    assert_eq!(
+        delegation.work_ref,
+        "feature_view:0f8e7d6c-5b4a-3928-1706-f5e4d3c2b1a0"
+    );
+    assert_eq!(delegation.sandbox_database, None);
 
     // A refusal's audit context names the owner and the task acted for.
     let (reason, context) = checker

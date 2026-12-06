@@ -80,6 +80,33 @@ no menu item). It shows each stage's **Scope** (database and schema),
 > stored under it are not deleted. Delete the files first if you no longer
 > need them.
 
+## On the LakeSpace engine
+
+On the LakeSpace engine a stage is a LakeSpace object of its schema, and the
+**Stage Manager** works on those stages with your active role:
+
+- The list shows the stages your role may use, in every database.
+- **Create stage** with a configured storage connection such as `production`
+  makes a stage whose files LakeSpace keeps. Any other **Storage connection**
+  is a connection made with `CREATE CONNECTION`: the stage reads the files
+  already there and cannot change them. **Base prefix** names a folder below
+  the stage. Creating a stage needs `CREATE STAGE` on the schema.
+- **Browse** lists the stage's files and folders. It needs `READ` on the
+  stage. Deleting a file needs `WRITE` and asks you to confirm.
+- Deleting a stage needs its ownership. Its files are not deleted.
+- **Upload** and downloading a file are not available. Put files in a stage
+  with `COPY INTO @stage FROM (query)` and read them with
+  `SELECT ... FROM @stage`. The answer is `On LakeSpace, files reach a stage
+  with COPY INTO @stage and are read with SELECT ... FROM @stage; the stage has
+  no upload or download`.
+- File and folder names use letters, digits, `.`, `_`, `-` and `=`.
+
+```sql
+CREATE STAGE sales.public.landing;
+LIST @sales.public.landing;
+REMOVE @sales.public.landing/incoming/old.csv;
+```
+
 ## Limits and errors
 
 - JSON files can be uploaded but not queried. Use CSV, TSV, or Parquet.

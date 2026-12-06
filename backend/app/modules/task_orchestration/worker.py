@@ -441,7 +441,8 @@ class GraphRunWorker:
         rather than silently skipping it — an error is not "no data" (design §6).
         """
         expression = (task.get("when_expr") or "").strip()
-        if not expression:
+        if not expression and not task.get("when_ast"):
+            # A WHEN on the LakeSpace engine keeps no SQL text, only its streams.
             return True
         owner = task.get("created_by") or ""
         if task.get("when_ast"):
@@ -494,6 +495,13 @@ class GraphRunWorker:
             return
 
         handler = task.get("handler") or "sql"
+        from app.sql_frontend.engine import current_engine
+
+        if handler == "sql" and current_engine().signs_in_by_identity:
+            # The gateway has no SUBMIT TASK: one statement of the app
+            # scheduler's graph runs on the gateway like a script's statements,
+            # in the owner's session under the task's role (W5 R7).
+            handler = "sql_script"
         if handler in SCRIPT_HANDLERS:
             await self._execute_script(job, task, run_id, lease, owner, handler)
             return
@@ -800,10 +808,22 @@ def _to_node_state(raw: str) -> NodeState:
 async def _stream_when_allows(task: dict[str, Any], owner: str) -> bool:
     """Evaluate a compiled stream ``WHEN`` for the run's user and the task's role."""
     from app.modules.streams.service import StreamCaller, stream_service
-    from app.modules.task_orchestration import stream_when
+    from app.modules.task_orchestration import gateway_streams, stream_when
 
     tree = stream_when.load(task["when_ast"])
     bound = stream_when.dependencies(task["when_ast"])
+    if gateway_streams.is_gateway_binding(bound):
+        # LakeSpace (W5 R7): the gateway's streams, read as the task's owner
+        # under its role in the confined stream trigger check.
+        role = str(task.get("owner_role") or "")
+        async with gateway_streams.trigger_check_session(task) as session:
+
+            async def gateway_has_data(text: str) -> bool:
+                if text not in bound:
+                    raise stream_when.WhenError(f"The task is not bound to stream {text}")
+                return await gateway_streams.has_data(session, role, bound[text], text)
+
+            return tree is not None and await stream_when.evaluate(tree, gateway_has_data)
     caller = StreamCaller(owner, task.get("owner_role"))
 
     async def has_data(text: str) -> bool:

@@ -9,6 +9,10 @@ Endpoints:
   POST   /stages/{id}/files               → upload file
   GET    /stages/{id}/files/{filename}    → download file
   DELETE /stages/{id}/files/{filename}    → delete file
+
+On LakeSpace the stages are the gateway's (``gateway.py``): each route runs
+the stage statement in the caller's gateway session, a stage's ID is its
+``object_id``, and file upload and download are refused.
 """
 
 import hashlib
@@ -24,6 +28,7 @@ from fastapi.responses import StreamingResponse
 from app.common.audit import write_audit_log
 from app.core.deps import get_current_user
 from app.core.metadata_scope import actor_for
+from app.modules.stages import gateway
 from app.modules.stages.access import StageAccessDenied
 from app.modules.stages.schemas import (
     StageCreate,
@@ -42,7 +47,16 @@ require_user = Depends(get_current_user)
 
 
 async def _authorized_stage(stage_id: str, user: dict, action: str) -> dict:
-    """The registration after Ranger allows ``action`` on its schema (404 / 403)."""
+    """The registration after Ranger allows ``action`` on its schema (404 / 403).
+
+    On LakeSpace, the gateway stage of this ``object_id`` that the active role
+    may see; the statement run on it checks ``action`` itself.
+    """
+    if gateway.on_gateway():
+        found = await gateway.find_stage(stage_id, actor_for(user))
+        if found is None:
+            raise HTTPException(status_code=404, detail="Stage not found")
+        return found
     try:
         stage = await stage_service.get_stage(stage_id, actor_for(user), action=action)
     except StageAccessDenied as exc:
@@ -97,7 +111,10 @@ async def list_stages(
     user: dict = require_user,
 ):
     """List the registered stages in schemas the caller may read."""
-    rows = await stage_service.list_stages(actor_for(user))
+    if gateway.on_gateway():
+        rows = await gateway.list_stages(actor_for(user))
+    else:
+        rows = await stage_service.list_stages(actor_for(user))
     stages = [StageResponse(**row) for row in rows]
     return StageListResponse(stages=stages, count=len(stages))
 
@@ -121,6 +138,8 @@ async def create_stage(
     data = body.model_dump()
     actor = actor_for(user)
     async with _stage_mutation_audit(data, user, "CREATE_STAGE", data["name"]):
+        if gateway.on_gateway():
+            return StageResponse(**await gateway.create_stage(data, actor))
         # Ranger authorizes the schema inside the registration transaction,
         # before the storage connection is checked or anything is written.
         try:
@@ -140,6 +159,9 @@ async def delete_stage(
     """Delete a stage by ID."""
     stage = await _authorized_stage(stage_id, user, "delete")
     async with _stage_mutation_audit(stage, user, "DELETE_STAGE", stage_id):
+        if gateway.on_gateway():
+            await gateway.drop_stage(stage, actor_for(user))
+            return {"success": True, "message": f"Stage '{stage['name']}' deleted"}
         try:
             deleted = await stage_service.delete_stage(stage_id, actor_for(user))
         except StageAccessDenied as exc:
@@ -159,6 +181,10 @@ async def list_files(
     user: dict = require_user,
 ):
     """List files in a stage's storage path."""
+    if gateway.on_gateway():
+        stage = await _authorized_stage(stage_id, user, "read")
+        files = await gateway.list_files(stage, prefix, actor_for(user))
+        return {"files": files, "prefix": prefix, "count": len(files)}
     try:
         if prefix:
             stage_service._safe_relative_path(prefix, field="prefix")
@@ -182,6 +208,8 @@ async def upload_file(
     path: Annotated[str, Form()] = "",
 ):
     """Upload a file to the stage's storage path."""
+    if gateway.on_gateway():
+        raise HTTPException(status_code=400, detail=gateway.NO_FILE_TRANSFER)
     try:
         filename = stage_service._safe_relative_path(file.filename or "unknown")
         if path:
@@ -209,6 +237,8 @@ async def download_file(
     user: dict = require_user,
 ):
     """Download a file from the stage's storage path."""
+    if gateway.on_gateway():
+        raise HTTPException(status_code=400, detail=gateway.NO_FILE_TRANSFER)
     try:
         stage_service._safe_relative_path(filename)
     except StagePathError as exc:
@@ -244,6 +274,16 @@ async def delete_file(
     user: dict = require_user,
 ):
     """Delete a file from the stage's storage path."""
+    if gateway.on_gateway():
+        stage = await _authorized_stage(stage_id, user, "delete")
+        async with _stage_mutation_audit(
+            stage, user, "DELETE_STAGE_FILE", f"{stage_id}/{filename}"
+        ):
+            try:
+                await gateway.remove_file(stage, filename, actor_for(user))
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"success": True, "message": f"File '{filename}' deleted"}
     try:
         stage_service._safe_relative_path(filename)
     except StagePathError as exc:

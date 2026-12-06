@@ -49,7 +49,9 @@ if TYPE_CHECKING:
 #: The kinds of work a service principal may act as an owner for. Only task
 #: work signs in on Nova today; the others are named so later callers keep
 #: this shape (W5 R7).
-WORK_KINDS = ("task", "autopilot", "autopilot-sandbox", "automation", "pipe", "delegation")
+WORK_KINDS = (
+    "task", "autopilot", "autopilot-sandbox", "automation", "pipe", "delegation", "feature_view",
+)
 _WORK = re.compile(rf"(?:{'|'.join(WORK_KINDS)}):\S+")
 
 
@@ -82,7 +84,13 @@ class ActingAs:
 
     sandbox_database: str | None = None
 
+    #: The scheduler's check of a task's stream condition (W5 R7): on the
+    #: LakeSpace engine the session may only run ``SHOW STREAMS``.
+    stream_trigger_check: bool = False
+
     def __post_init__(self) -> None:
+        if self.stream_trigger_check and self.work_kind != "task":
+            raise ServicePrincipalRefused("A stream trigger check is a task's")
         if (self.work_kind == "autopilot-sandbox") != bool(self.sandbox_database):
             raise ServicePrincipalRefused("Sandbox work requires its enrolled database")
         if self.work_kind in {"autopilot", "autopilot-sandbox"}:

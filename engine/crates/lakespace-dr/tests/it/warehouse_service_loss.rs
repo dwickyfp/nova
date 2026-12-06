@@ -26,12 +26,19 @@ async fn checkpoints_every_table_before_store_loss() {
     for (name, start) in &fixtures {
         super::drill::seeded_orders(&stack, name, *start).await;
     }
-    let manifest = lakespace_dr::checkpoint(&dr, &Scope::default(), &dir)
-        .await
-        .unwrap();
+    // Only the drill's own tables: earlier steps of the same CI job leave
+    // theirs in the shared warehouse.
+    let scope = Scope {
+        namespaces: vec![],
+        tables: fixtures
+            .iter()
+            .map(|(name, _)| format!("{WRITE_NS}.{name}"))
+            .collect(),
+    };
+    let manifest = lakespace_dr::checkpoint(&dr, &scope, &dir).await.unwrap();
     assert_eq!(manifest["status"], "VERIFIED", "{:#}", manifest["reasons"]);
     let tables = manifest["catalog"]["tables"].as_array().unwrap();
-    assert_eq!(tables.len(), fixtures.len());
+    assert_eq!(tables.len(), fixtures.len(), "{tables:#?}");
     for (name, _) in fixtures {
         assert!(
             tables

@@ -29,7 +29,13 @@
 //!    on that user [`Refusal::ImpersonationNotGranted`]; and the owner holds
 //!    the claimed role now [`Refusal::RoleNotGranted`]. The session runs as
 //!    the owner under that role, and its audit records name the service, its
-//!    role and the task.
+//!    role and the task. With `act.check` = [`STREAM_TRIGGER_CHECK`] the
+//!    session is the scheduler's check of the task's stream condition: it
+//!    runs `SHOW STREAMS` and nothing else (W5 R7). The `act` claim is
+//!    `{sub, role, task: "task:<id>"}` (with `check` for a trigger check),
+//!    `{sub, role, work_ref: "feature_view:<uuid>"}` for a scheduled Feature
+//!    View build, or an Autopilot form with `work_ref`, `revision`,
+//!    `enrollment` and, for a sandbox, `sandbox_database`.
 //!
 //! Every refusal reaches the client as the same `Unauthenticated` "invalid
 //! identity assertion"; the reason goes only to the audit record. Used IDs
@@ -43,6 +49,7 @@ use std::sync::{Arc, Mutex};
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use lakespace_sql::plan::feature_view::feature_view_key;
 use lakespace_sql::plan::policy::PolicyProvider;
 use serde_json::Value;
 
@@ -62,6 +69,12 @@ pub const TASK_WORKER: &str = "task_worker";
 pub const SYNTAX_ANALYSIS: &str = "syntax_analysis";
 /// The prefix of the only work reference `act.task` may name.
 pub const TASK_WORK: &str = "task:";
+/// `act.check` of the scheduler's stream trigger check for a task (W5 R7):
+/// the session may only run `SHOW STREAMS`.
+pub const STREAM_TRIGGER_CHECK: &str = "stream_trigger";
+/// The prefix of a scheduled Feature View build's `act.work_ref`, followed by
+/// the view's UUID. Its session is confined to that view's build statements.
+pub const FEATURE_VIEW_WORK: &str = "feature_view:";
 
 /// Why an assertion was refused; for the audit record only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,6 +176,8 @@ pub struct Delegation {
     pub service_role: String,
     pub work_ref: String,
     pub sandbox_database: Option<String>,
+    /// The scheduler's stream trigger check: only `SHOW STREAMS` runs.
+    pub stream_trigger_check: bool,
 }
 
 /// A verified assertion: the identity a session opens with. For a task
@@ -385,6 +400,7 @@ impl AssertionVerifier {
                 service_role: c.role,
                 work_ref: act.work_ref,
                 sandbox_database: act.sandbox_database,
+                stream_trigger_check: act.stream_trigger_check,
             }),
         })
     }
@@ -415,6 +431,7 @@ struct Claims {
 /// The owner, role and work reference extracted from a signed delegation.
 struct Act {
     sandbox_database: Option<String>,
+    stream_trigger_check: bool,
     sub: String,
     role: String,
     work_ref: String,
@@ -430,12 +447,20 @@ impl Act {
                 .map(str::to_owned)
         };
         let work_ref = match m.len() {
-            3 => {
+            3 | 4 if m.contains_key("task") => {
+                if m.len() == 4 && text("check")? != STREAM_TRIGGER_CHECK {
+                    return None;
+                }
                 let task = text("task")?;
                 if task.strip_prefix(TASK_WORK).is_none_or(str::is_empty) {
                     return None;
                 }
                 task
+            }
+            3 => {
+                let work = text("work_ref")?;
+                feature_view_key(work.strip_prefix(FEATURE_VIEW_WORK)?)?;
+                work
             }
             5 | 6 => {
                 let prefix = if m.len() == 6 {
@@ -461,6 +486,7 @@ impl Act {
             _ => return None,
         };
         Some(Act {
+            stream_trigger_check: m.len() == 4,
             sandbox_database: text("sandbox_database"),
             sub: text("sub")?,
             role: text("role")?,
@@ -517,5 +543,65 @@ impl Claims {
             exp: m.get("exp")?.as_u64()?,
             jti,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    const VIEW: &str = "0f8e7d6c-5b4a-3928-1706-f5e4d3c2b1a0";
+
+    #[test]
+    fn a_feature_view_build_names_the_owner_the_role_and_the_view() {
+        let act = Act::read(&json!({
+            "sub": "alice",
+            "role": "ANALYST",
+            "work_ref": format!("feature_view:{VIEW}"),
+        }))
+        .unwrap();
+        assert_eq!(
+            (
+                act.sub.as_str(),
+                act.role.as_str(),
+                act.work_ref.as_str(),
+                act.sandbox_database
+            ),
+            (
+                "alice",
+                "ANALYST",
+                "feature_view:0f8e7d6c-5b4a-3928-1706-f5e4d3c2b1a0",
+                None
+            )
+        );
+    }
+
+    #[test]
+    fn a_feature_view_work_reference_must_name_one_view() {
+        for act in [
+            json!({"sub": "alice", "role": "ANALYST", "work_ref": "feature_view:"}),
+            json!({"sub": "alice", "role": "ANALYST", "work_ref": "feature_view:churn"}),
+            json!({"sub": "alice", "role": "ANALYST", "work_ref": format!("feature_view:{VIEW} ")}),
+            json!({"sub": "alice", "role": "ANALYST", "work_ref": format!("feature_view:{}", VIEW.to_uppercase())}),
+            json!({"sub": "alice", "role": "ANALYST", "work_ref": format!("feature-view:{VIEW}")}),
+            json!({"sub": "alice", "role": "ANALYST", "work_ref": format!("task:{VIEW}")}),
+            json!({"sub": "alice", "role": "ANALYST", "task": format!("feature_view:{VIEW}")}),
+            json!({"sub": "alice", "role": "", "work_ref": format!("feature_view:{VIEW}")}),
+            json!({"role": "ANALYST", "work_ref": format!("feature_view:{VIEW}"), "x": 1}),
+            json!({
+                "sub": "alice",
+                "role": "ANALYST",
+                "work_ref": format!("feature_view:{VIEW}"),
+                "sandbox_database": "sales",
+            }),
+        ] {
+            assert!(Act::read(&act).is_none(), "{act}");
+        }
+        // The task form is unchanged.
+        let task =
+            Act::read(&json!({"sub": "alice", "role": "ANALYST", "task": "task:7"})).unwrap();
+        assert_eq!(task.work_ref, "task:7");
     }
 }
