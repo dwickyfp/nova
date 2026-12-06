@@ -65,7 +65,7 @@ of W5.
 | R5 | User import from StarRocks: role assignments, default roles, no password (D3.6), `ACCOUNTADMIN` kept | Lane A (import), Lane C (user store, roles in #513) | An import tool with tests that refuses to drop or demote `ACCOUNTADMIN`. Counts match on a copy | In progress: plan, apply and verify in the backend, on the user store repository |
 | R6 | MySQL proxy 4406 on the gateway | Lane C | TLS only, `caching_sha2_password` with full authentication, and data tokens for sandboxes (USER_STORE.md, "MySQL proxy sign-in"). Proxy client tests on the gateway. BI and `lakespace` connect. Step 8 lists the production BI tools that connect | Decided 2026-12-05. On `main` for the LakeSpace engine; mysql 8 CLI and Connector/J tested in CI |
 | R7 | Service principals for tasks and streams on the gateway | Lane C (identity, and the gateway's task impersonation), Lane B (stream journal in the same transaction) | Task run and stream consumption tests on the gateway | Decided 2026-12-05 (option B): the `task_worker` service acts as a task's owner through an `act` claim (owner, role, task), checked against `IMPERSONATE` on the owner, which the gateway reads from the policy store (metadata 0070) and fails closed when it cannot, the owner being enabled and holding the role, with the service and task in the audit. The gateway verifies it, with the shared vectors' negative cases. The app's Engine Port opens them on the LakeSpace engine: the stream writer as itself under its own role, and the scheduled task worker as the owner through `ActingAs` (owner, the task's recorded role, the typed work reference `task:<id>`; the gateway accepts only `task:`). Callers that record no role or work reference are refused on the LakeSpace engine, never given the owner's default role, and move one per PR: Query Autopilot, Studio agent automations, `delegation.py` and the internal task handlers. The task body's statements (`SET ROLE`, `USE`, `SUBMIT TASK`) are still StarRocks-shaped. Pipes no longer need it: on LakeSpace a pipe is the gateway's (#540), run by the gateway's task runner as its owner, and the app's pipes module only issues `CREATE`/`ALTER`/`DROP PIPE` and `SHOW PIPES` in the caller's session; the scheduler does not start `pipe.load` tasks there (R8) |
-| R8 | Ingestion: pipes on the gateway, routine load retired | Lane B (pipes on `COPY INTO` with a scheduled task, STG-001..007) | No routine load is active. Every pipe runs on the gateway, with tests | Decided 2026-12-05. `COPY INTO` pending (Lane B) |
+| R8 | Ingestion: pipes on the gateway, routine load retired | Lane B (pipes on `COPY INTO` with a scheduled task, STG-001..007; the app's pipes are a control surface on LakeSpace, #554; migrated pipes, below) | No routine load is active. Every pipe runs on the gateway, with tests. Every migrated pipe runs as its original owner under its owner role, and loads no file the app's pipe already loaded | Decided 2026-12-05 and 2026-12-06. `COPY INTO` and pipes served (#544). Migrated pipes: `GRANT OWNERSHIP ON PIPE` and `ALTER PIPE ... SET RUN_AS_USER` in review (metadata 0071); the loaded-file keys in `lakespace-migrate` and the migration step are open |
 | R9 | AI functions without StarRocks UDFs | Lane A (M6-001) | The seven AI functions answered by the app's internal API under the caller, with batch, timeout, concurrency, row and token limits per statement, counted in `function_calls`, with tests. SQL UDFs (`CREATE FUNCTION`) on the gateway. Python UDFs are deferred (K1–K5) | AI functions on the gateway ([AI functions](grammar/ai_functions.md)); SQL UDFs in review (#539). Production `ai_functions` setting comes with R12 |
 | R10 | `NOVA_SYSTEM` metadata off StarRocks | Metadata owners | Every row of `METADATA_OWNERSHIP.csv` is PG authority or retired | 17 rows retained, reserved or absent |
 | R11 | The gateway is the only SQL parser | Lane A (parse, bind and classify API over Flight), then Lane C (app consumers, after roles and views/MVs) | The app parses no SQL. Each consumer in [App users of the SQL parser](#app-users-of-the-sql-parser) calls the gateway API, with tests, or is retired | Decided 2026-12-05. Stage 1 of the API built: [`AnalyzeStatements`](STATEMENT_ANALYSIS.md), `GatewaySession.analyze`, and in the Engine Port `EngineSession.analyze` with the engine capability `analyzes_statements` (StarRocks refuses `analyze` explicitly, with no fallback). A consumer uses `analyze` where the engine analyses statements and keeps its current path elsewhere until step 11. Moved: the Studio assistant's `validate_sql`, and its tool policy for `query_execute` and custom tools. No other consumer has moved yet. The checklist for step 11 is the Status column of [App users of the SQL parser](#app-users-of-the-sql-parser). Autopilot rewrites come later |
@@ -92,10 +92,11 @@ must hold before moving on, and how to go back.
 | 4 | **Users and policies.** Create the first `accountadmin` (`python -m app.modules.auth.first_admin`, USER_STORE.md), then import users (R5) as that administrator. The import skips the service accounts (task worker, stream writer); they are recreated as service principals through the run grant mechanism (#497), not as users. Apply the Ranger plan (R3) to the policy store, which stays inactive | Lane A, Lane C | User and role-assignment counts match. `ACCOUNTADMIN` is intact. The migration report is empty or decided. Equivalence on this snapshot has no mismatch | Remove the imported rows and grants. The store governs nothing yet |
 | 4a | **External stages.** For each app stage a migrated pipe reads (Migrated pipes), `accountadmin` creates an `S3` connection whose `ENDPOINT` is the app stage's bucket and prefix, then the gateway stage on it (`CREATE STAGE db.schema.s CONNECTION = c`, grammar/pipelines.md §1), and grants `READ` on it to the pipe's owner role. The `stage_vendor` storage user's policy is widened by the owner to read those locations only. Before the tables are imported (step 6), because a pipe's loaded-file keys name the stage's object ID | Operator, Lane B | `LIST @s` as the owner role shows the app stage's files with the same sizes and ETags | Drop the stages and connections. The files are untouched |
 | 5 | **Export and plan tables.** Runbook steps 2–3, one export directory per StarRocks database: `SHOW CREATE TABLE`, counts and Parquet per table, then `lakespace-migrate plan`. A primary key and column defaults are dropped and noted, not decisions (Decisions) | Operator, table owners | Every table is `exact` or has a recorded decision. Tables that stay are listed | Discard the export |
-| 6 | **Create and load.** `accountadmin` owns migrated objects. The governance script grants it `USAGE` and `CREATE SCHEMA` on each migrated database. Through the gateway it creates each schema (`CREATE SCHEMA db.public`) and runs runbook step 4 (`CREATE TABLE`). Then the Ranger plan's grants apply. One targets file per database (one Polaris catalog each), then `lakespace-migrate load` until `LOADED` | Operator, Lane A | Every planned table is `LOADED` | Drop the targets. The source is unchanged |
+| 6 | **Create and load.** Gateway stages first (a pipe's loaded-file keys name the stage's object ID). `accountadmin` owns migrated objects. The governance script grants it `USAGE` and `CREATE SCHEMA` on each migrated database. Through the gateway it creates each schema (`CREATE SCHEMA db.public`) and runs runbook step 4 (`CREATE TABLE`). Then the Ranger plan's grants apply. One targets file per database (one Polaris catalog each), then `lakespace-migrate load` until `LOADED` | Operator, Lane A | Every planned table is `LOADED` | Drop the targets. The source is unchanged |
 | 7 | **Verify.** Runbook step 7: `lakespace-migrate verify` pinned to the loaded snapshots | Operator, Lane A | Run result `VERIFIED`. Reports kept as acceptance evidence | As step 6 |
+| 7a | **Pipes.** The pipe migration step (Migrated pipes, below), as `accountadmin`: each translated pipe is created suspended, its ownership granted to the original owner role and its run-as user set to the original owner. Untranslatable pipes and files that need a decision are only reported | Operator, Lane B | Every pipe is created and verified (`SHOW PIPES`: owner role and run-as user) or reported. Every pipe's `FINISHED` files have keys, or the pipe stays suspended with a recorded decision | Drop the created pipes. The app's pipes are unchanged |
 | 8 | **Switch, read-only.** Set the engine to the gateway (`NOVA_ENGINE=nova`) in the deployment file, with the proxy on the gateway. Restart the app processes. Writes stay frozen | Operator, Lane C | Processes start only after gateway readiness (#499). Smoke checks: sign-in for a migrated user (forced reset), worksheet `SELECT`, Studio, Dataviz, a BI client through 4406, monitoring (#500). The canary queries agreed in R15 return the same rows as on StarRocks | Set the engine back to `starrocks` and restart. No write reached LakeSpace |
-| 9 | **Point of no return.** Lift the freeze on the gateway: tasks, streams and ingestion resume there | Owner | Owner sign-off on step 8's evidence | Not by routing. After this step, writes exist only on LakeSpace. Going back means a reverse migration, which is not built |
+| 9 | **Point of no return.** Lift the freeze on the gateway: tasks, streams and ingestion resume there. A migrated pipe is resumed only when all its `FINISHED` files have keys | Owner | Owner sign-off on step 8's evidence | Not by routing. After this step, writes exist only on LakeSpace. Going back means a reverse migration, which is not built |
 | 10 | **Retire.** Stop StarRocks and Ranger. Keep their volumes and backups for the agreed retention | Operator | A retention period runs on LakeSpace with no incident that needs StarRocks | Start StarRocks again for reads of the frozen state only |
 | 11 | **Remove.** One change removes the StarRocks and Ranger services, images, patches, CI real-engine job, observability and DR scripts, and updates docs, `README.md`, `HOW_TO_RUN.md` and the `AGENTS.md` contract statements listed in ADR-003 | W5 change (all lanes review) | All CI gates pass on the gateway. The `/docs` pages that describe StarRocks behavior are updated | Revert the change. Volumes from step 10 are still there |
 
@@ -164,6 +165,45 @@ e520ed56. R11 moves each one to the gateway API or retires it.
 | Switch and roll back | Staging deployment | Step 8 and its rollback, twice | Not run |
 | Recovery | Catalog stack (`lakespace-dr`) | Step 3 checkpoints restore and verify | Drills exist. Off-host copy open |
 
+### Migrated pipes
+
+Decided 2026-12-06 (R8). The app's pipes (metadata `config_pipes`, 0056)
+become gateway pipes in a runbook step that the cutover operator runs as
+`accountadmin`.
+
+1. **Translate.** A pipe whose `INSERT INTO t [(columns)] SELECT` reads its
+   stage path with `*` or plain columns becomes `CREATE PIPE ... AS COPY
+   INTO t FROM @stage/path` with its format. A pipe with a transformation in
+   its `SELECT`, or a path glob that `PATTERN` cannot express, is only
+   reported. `POLL_INTERVAL`, `BATCH_SIZE` and `BATCH_FILES` do not carry
+   over.
+2. **Create, then hand over.** The pipe is created suspended
+   (`AUTO_INGEST = FALSE`), then `GRANT OWNERSHIP ON PIPE p TO ROLE
+   <owner role>` and `ALTER PIPE p SET RUN_AS_USER = <original creator>`.
+   The pipe then never runs as `accountadmin`. Imported users have no
+   password (D3.6), so no step signs in as them. `SET RUN_AS_USER` needs
+   `OWNERSHIP` of the pipe and `IMPERSONATE` on the user, or
+   `accountadmin`, and the user must be able to activate the pipe's role;
+   the gateway checks the user and role again before every load.
+3. **No file loads twice.** `COPY INTO` reads what it loaded from the
+   target table's snapshots (`lakespace.copy.loaded-files`). For each
+   `FINISHED` file of the app's pipe, the step checks the file in object
+   storage (path, size, ETag against the app's `file_version`) and
+   `lakespace-migrate` writes its key in the import commit of the target
+   table. A file that changed, disappeared or has another ETag gets no key:
+   it is reported as needing a decision (load with `FORCE` or skip, as an
+   explicit list), and its pipe stays suspended.
+4. **Resume.** A pipe is resumed at step 9 only when every `FINISHED` file
+   has a key and the pipe is verified (`SHOW PIPES`: owner role, run-as
+   user). The step is idempotent: a pipe that already exists with the same
+   definition is skipped. The app's pipe is suspended only after its
+   gateway pipe exists and is verified.
+
+Tests: unit tests for the translation and the report, and one stack test
+(translate, create, transfer, run under the owner role; old files are not
+loaded again, a new file loads once; an ETag mismatch leaves the pipe
+suspended). The copy rehearsal (R15) runs this check before W5.
+
 ### Runbook on a copy: steps
 
 It starts only with the owner's written permission, which names the source
@@ -177,6 +217,7 @@ production.
 | C3 | Export from a StarRocks **replica or backup restore**, not the serving FE: table export per runbook step 2, users (`SHOW USERS`, `SHOW GRANTS FOR`, default roles) and the Ranger snapshot (`migrate --snapshot`) | Operator | Export manifest, users file and snapshot SHA-256 |
 | C4 | Users and policies into a scratch PG `nova_control`: user import plan, apply, verify (R5); Ranger plan and equivalence on the snapshot (R3, R4) | Lane A, Lane C | Import and verify reports, `report.json`, `policy-equivalence.json` |
 | C5 | Tables: runbook steps 3–7 against the scratch stack, timing each step per table | Operator, Lane A | Plan, load and `VERIFIED` reports, timings |
+| C5a | Pipes: the pipe migration step (Migrated pipes) against the scratch stack. Every `FINISHED` file of a migrated pipe has a key; no old file loads again after `RESUME` | Operator, Lane B | Pipe migration report, `SHOW PIPES`, the first load's result |
 | C6 | Canary reads: the agreed query set on the copy and on StarRocks, compared row for row | Lane A, Lane C | Comparison report |
 | C7 | Tear down the scratch stack and delete the copy at the end of its retention | Operator | Teardown log |
 

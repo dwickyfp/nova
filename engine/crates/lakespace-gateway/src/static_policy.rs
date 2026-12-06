@@ -335,6 +335,10 @@ pub struct Built {
     /// The policy store's object ownership, with `policy_store`; `None`
     /// without a policy database.
     pub ownership: Option<Arc<dyn lakespace_policy::ownership::OwnershipStore>>,
+    /// The policy store's impersonation grants as last read (never loaded
+    /// without a policy store), and the task that reads them again.
+    pub impersonations: Arc<crate::impersonation::Snapshot>,
+    pub impersonation_refresh: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// Opens the Parquet tables, connects to the catalog databases and
@@ -667,8 +671,17 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
     // With the policy store, an object's owner there holds OWNERSHIP on it,
     // besides what the policy grants.
     let ownership = crate::ownership::open(config)?;
+    let (impersonations, impersonation_refresh) = crate::impersonation::start(config)?;
     let provider = match &ownership {
-        Some(store) => crate::ownership::with_store_owners(provider, store.clone(), config).await?,
+        Some(store) => {
+            crate::ownership::with_store_owners(
+                provider,
+                store.clone(),
+                impersonations.clone(),
+                config,
+            )
+            .await?
+        }
         None => provider,
     };
     let session_policy = provider.clone();
@@ -686,6 +699,8 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         policy: provider,
         principals: policy,
         ownership,
+        impersonations,
+        impersonation_refresh,
     })
 }
 

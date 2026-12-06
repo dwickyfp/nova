@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
+use lakespace_sql::plan::policy::Actor;
 
 /// The warning a `CREATE` leaves when its ownership grant failed.
 pub const PENDING_WARNING: &str = "ownership pending; reconciler will apply it";
@@ -70,6 +71,17 @@ pub trait OwnershipStore: Send + Sync {
 
     /// The store revision; it changes with every ownership change.
     async fn revision(&self) -> Result<i64>;
+
+    /// `GRANT OWNERSHIP`: makes `role` the owner of the owned `object`, as
+    /// `actor`, whom the store checks again (an administrator role or the
+    /// current owner). An object without an owner is refused.
+    async fn transfer(&self, object: &str, role: &str, actor: &Actor) -> Result<()> {
+        let _ = (object, role, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "this ownership store does not transfer ownership",
+        ))
+    }
 }
 
 /// An object as the object catalog has it, live or dropped.
