@@ -504,7 +504,9 @@ def open_nova_session(
 
     if act is not None:
         # The gateway runs the session as the owner, under the owner's role.
-        return NovaSession(act["sub"], act["role"], sign_in(), reopen=sign_in)
+        # A new Autopilot session must recheck its enrollment first.
+        reopen = None if "work_ref" in act else sign_in
+        return NovaSession(act["sub"], act["role"], sign_in(), reopen=reopen)
     return NovaSession(principal, role, sign_in(), reopen=sign_in)
 
 
@@ -802,7 +804,8 @@ class NovaEngine:
         return self._caller(username, identity, database)
 
     def _open_service(
-        self, principal: str, role: str, purpose: str, act: dict[str, str] | None
+        self, principal: str, role: str, purpose: str, act: dict[str, str] | None,
+        security_context_version: int = 1,
     ) -> NovaSession:
         from app.core.database import configured_timezone
 
@@ -811,7 +814,7 @@ class NovaEngine:
             self._key,
             principal=principal,
             role=role,
-            security_context_version=1,
+            security_context_version=security_context_version,
             session=uuid.uuid4().hex,
             kind="service",
             purpose=purpose,
@@ -833,16 +836,27 @@ class NovaEngine:
                     "On Nova, acting as an owner needs the work's recorded role and a typed "
                     "work reference"
                 )
-            if acting_as.work_kind != "task":
+            if acting_as.work_kind == "autopilot":
+                act = {"sub": acting_as.owner, "role": fold_role(acting_as.role),
+                       "work_ref": acting_as.work, "enrollment": str(acting_as.enrollment_id),
+                       "revision": str(acting_as.enrollment_revision)}
+            elif acting_as.work_kind == "task":
+                act = {"sub": acting_as.owner, "role": fold_role(acting_as.role),
+                       "task": acting_as.work}
+            else:
                 raise ServicePrincipalRefused(
                     f"{acting_as.work_kind} work cannot act as its owner on Nova yet"
                 )
-            act = {"sub": acting_as.owner, "role": fold_role(acting_as.role),
-                   "task": acting_as.work}
         elif purpose == TASK_WORKER_IMPERSONATION:
             raise ServicePrincipalRefused("The task worker acts only as a task's owner")
         try:
-            session = await asyncio.to_thread(self._open_service, principal, role, purpose, act)
+            if acting_as is not None and acting_as.security_context_version is not None:
+                session = await asyncio.to_thread(
+                    self._open_service, principal, role, purpose, act,
+                    security_context_version=acting_as.security_context_version,
+                )
+            else:
+                session = await asyncio.to_thread(self._open_service, principal, role, purpose, act)
         except AssertionRefused:
             refused = "This service principal cannot sign in as asked"
             raise ServicePrincipalRefused(refused) from None
@@ -867,8 +881,8 @@ class NovaEngine:
         """A gateway session for one of Nova's service principals.
 
         Signed in by a service assertion for ``purpose`` under the service's
-        own ``role``; never with a password. With ``acting_as`` (task work
-        only) the assertion's ``act`` names the owner, the owner's role and
+        own role. For a task or an enrolled Autopilot job the assertion's
+        ``act`` names the owner, the owner's role and
         the work, and the gateway opens the session as that owner after
         checking its ``IMPERSONATE`` grant (IDENTITY_ASSERTION.md).
         """

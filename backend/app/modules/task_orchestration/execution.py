@@ -388,6 +388,11 @@ class DelegateExecutor:
         """
         return self._owner_conn(owner, role=role, work=work)
 
+    def autopilot_connection(self, binding: ActingAs) -> Any:
+        if binding.work_kind != "autopilot" or not self._impersonation_user:
+            raise CredentialUnavailable("A bound Autopilot job requires the worker identity")
+        return self._owner_conn(binding.owner, autopilot=binding)
+
     @asynccontextmanager
     async def _owner_conn(
         self,
@@ -396,6 +401,7 @@ class DelegateExecutor:
         *,
         role: str | None = None,
         work: str | None = None,
+        autopilot: ActingAs | None = None,
     ) -> AsyncIterator[NodeConnection]:
         """Open a fresh, verified owner session for one task operation.
 
@@ -426,7 +432,7 @@ class DelegateExecutor:
             if impersonation_password is None:
                 raise CredentialUnavailable("task worker account is not configured")
             try:
-                acting_as = ActingAs(owner, role, work)
+                acting_as = autopilot or ActingAs(owner, role, work)
             except ServicePrincipalRefused as refused:
                 raise CredentialUnavailable(str(refused)) from None
             connection = current_engine().connect_as_service_principal(

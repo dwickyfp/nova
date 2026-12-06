@@ -190,9 +190,14 @@ fn the_verified_identity_is_the_signed_one() {
         Some(Delegation {
             service: "task_worker".into(),
             service_role: "TASK_ROLE".into(),
-            task: "task:7".into(),
+            work_ref: "task:7".into(),
         })
     );
+
+    let job = checker.verify(&token("valid_autopilot"), now).unwrap();
+    assert_eq!(job.principal.user, "alice");
+    assert_eq!(job.principal.role, "ANALYST");
+    assert_eq!(job.delegation.unwrap().work_ref, "autopilot:job-7");
 
     // A refusal's audit context names the owner and the task acted for.
     let (reason, context) = checker
@@ -204,7 +209,7 @@ fn the_verified_identity_is_the_signed_one() {
         (
             context.sub.as_deref(),
             context.owner.as_deref(),
-            context.task.as_deref()
+            context.work_ref.as_deref()
         ),
         (Some("task_worker"), Some("carol"), Some("task:7"))
     );
