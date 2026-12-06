@@ -246,6 +246,7 @@ configured without write credentials.
 | NSQL-TASK-007 | v1.x | `OVERLAP = SKIP` skips a run while one is active |
 | NSQL-TASK-008 | v1.x | A block body stops at the first error; `BEGIN` inside a block is rejected |
 | NSQL-TASK-009 | v1.x | A string duration (`SCHEDULE = '5 MINUTES'`) is a syntax error with a hint |
+| NSQL-TASK-010 | v1.x | `SHOW TASK RUNS` and `information_schema.task_runs` list the runs of the tasks and pipes the role may monitor, newest first |
 
 ## DT: dynamic tables
 

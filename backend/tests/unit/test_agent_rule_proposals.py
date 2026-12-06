@@ -279,6 +279,11 @@ async def _preview_on_engine(monkeypatch, sales_definition, engine):
         "session_id": "session-1", "encrypted_password": "sealed",
     }
     monkeypatch.setattr(engines, "current_engine", lambda: engine)
+    # The metric expressions' structure on the gateway is covered by
+    # test_semantic_expressions_on_gateway; here it is the app's own reading.
+    from app.modules.agents.semantic import expressions
+
+    monkeypatch.setattr(expressions, "_gateway_structure", expressions._local_structure)
     monkeypatch.setattr(
         agent_router.rule_proposal_repository, "get", AsyncMock(return_value=proposal)
     )

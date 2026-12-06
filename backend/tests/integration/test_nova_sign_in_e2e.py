@@ -16,6 +16,7 @@ import itertools
 
 import pytest
 
+from app.core.exceptions import StarRocksError
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.auth import service as service_module
 from app.modules.auth.exceptions import InvalidCredentialsError
@@ -152,6 +153,31 @@ async def test_a_role_the_gateway_does_not_grant_is_refused_at_switch(
         await AuthService().switch_role(session_id, "READER")
     row = sessions.rows[session_id]
     assert (row["active_role"], row["security_context_version"]) == ("analyst", 1)
+
+
+async def test_a_granted_switch_moves_reads_to_the_new_role_and_back(
+    store, nova, sessions, audited  # noqa: F811
+) -> None:
+    await store.create("dana", ["analyst", "reader"], "analyst", password=CHOSEN,
+                       must_change_password=False)
+    auth = AuthService()
+    session_id = _session_id(await auth.login("dana", CHOSEN))
+
+    switched = await auth.switch_role(session_id, "READER")
+    assert (switched["active_role"], switched["security_context_version"]) == ("reader", 2)
+    row = sessions.rows[session_id]
+    assert (row["active_role"], row["security_context_version"]) == ("reader", 2)
+    # The reader role has no grant on emp: the read runs as reader and is refused.
+    with pytest.raises(StarRocksError, match="LAKESPACE_PERMISSION_DENIED"):
+        await _run(row, "SELECT name FROM nova.public.emp")
+
+    back = await auth.switch_role(session_id, "analyst")
+    assert (back["active_role"], back["security_context_version"]) == ("analyst", 3)
+    result = await _run(sessions.rows[session_id],
+                        "SELECT name FROM nova.public.emp ORDER BY name")
+    assert result.error is None and result.rows == [["ana"], ["bo"]]
+    # Each read opened a session for its own role and version; none was reused.
+    assert ("dana", "reader", 2) in nova.opened and ("dana", "analyst", 3) in nova.opened
 
 
 async def test_a_user_the_gateway_does_not_know_gets_no_session(

@@ -722,6 +722,7 @@ impl LakeSpaceSession {
                     Some(match view {
                         ObjectView::Streams => self.list_streams(&show).await?,
                         ObjectView::Tasks => self.list_tasks(&show, tasks::TaskKind::Task).await?,
+                        ObjectView::TaskRuns => self.list_task_runs(&show, self.show_limit).await?,
                         ObjectView::DynamicTables => self.dynamic_rows(Some(&show), None).await?,
                     })
                 }
@@ -1463,6 +1464,13 @@ impl LakeSpaceSession {
                     .await?;
                 Ok(Output::Done)
             }
+            Statement::Show(show) if show.kind == ["TASK", "RUNS"] => {
+                let batch = self
+                    .show_task_runs(show)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
+            }
             Statement::Show(show) if show.kind == ["TASKS"] || show.kind == ["PIPES"] => {
                 let kind = if show.kind == ["PIPES"] {
                     tasks::TaskKind::Pipe
@@ -1952,8 +1960,9 @@ impl LakeSpaceSession {
     }
 
     /// Whether the active role holds `privilege` (or `OWNERSHIP`) on
-    /// `object`, granted or as the object's owner in the provider's
-    /// [`owners`](policy::PolicyProvider::owners); `LAKESPACE_PERMISSION_DENIED`
+    /// `object`: granted by the provider or in its
+    /// [`grants`](policy::PolicyProvider::grants), or as the object's owner
+    /// in its [`owners`](policy::PolicyProvider::owners); `LAKESPACE_PERMISSION_DENIED`
     /// otherwise. A session without a policy provider is not governed.
     async fn authorize(
         &self,
@@ -1984,6 +1993,11 @@ impl LakeSpaceSession {
         );
         if provider.may(role, privilege, object)?
             || (!creating && provider.may(role, policy::Privilege::Ownership, object)?)
+        {
+            return Ok(());
+        }
+        if let Some(grants) = provider.grants()
+            && grants.may(role, privilege, object).await?
         {
             return Ok(());
         }
