@@ -96,7 +96,7 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
             KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         ).decode()},
         "coordinator": {"name": database.replace("_", "-"), "db": iceberg["engine_db"]},
-        "policy_store": {"db": store.environment.role_config("nova_meta_maintenance").dsn,
+        "policy_store": {"db": store.environment.role_config("nova_meta_engine").dsn,
                          "epoch": store.epoch, "reconcile_secs": RECONCILE_SECS},
         "databases": [{"name": database, "iceberg": iceberg}],
         "users": [

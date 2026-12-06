@@ -73,7 +73,7 @@ def _config(store: Any, database: str, table: str) -> dict[str, Any]:  # noqa: F
             KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         ).decode()},
         "coordinator": {"name": database.replace("_", "-"), "db": iceberg["engine_db"]},
-        "policy_store": {"db": store.environment.role_config("nova_meta_maintenance").dsn,
+        "policy_store": {"db": store.environment.role_config("nova_meta_engine").dsn,
                          "epoch": store.epoch, "reconcile_secs": RECONCILE_SECS},
         "databases": [{"name": database, "iceberg": iceberg}],
         "users": [{"name": ADMIN.principal, "roles": ["accountadmin"]}],

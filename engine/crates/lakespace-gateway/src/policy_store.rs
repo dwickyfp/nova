@@ -10,7 +10,7 @@
 //!    out of the log (as `logging_is_private` checks), or nothing is sent;
 //! 2. the actor context is set for this transaction only: SERVICE principal
 //!    `nova-object-ownership`, the only actor 0066 lets read or change
-//!    ownership on the `nova_meta_maintenance` login, or the policy reader
+//!    ownership on the `nova_meta_engine` login (0080), or the policy reader
 //!    that 0068 to 0070 let read the store;
 //! 3. the shared deployment lock is taken and the deployment state must
 //!    carry this deployment's epoch and at least the schema version that
@@ -39,7 +39,7 @@ pub const IMPERSONATION_SCHEMA_VERSION: i64 = 70;
 pub const PRIVILEGES_SCHEMA_VERSION: i64 = 69;
 /// The schema version that lets the policy reader read users' roles.
 pub const USER_ROLES_SCHEMA_VERSION: i64 = 77;
-/// The schema version that lets the maintenance login transfer ownership.
+/// The schema version that lets the gateway's login transfer ownership.
 pub const TRANSFER_SCHEMA_VERSION: i64 = 71;
 /// GRANT and REVOKE of privileges as the signed-in user (0078).
 pub const GRANT_SCHEMA_VERSION: i64 = 78;
@@ -131,7 +131,7 @@ pub struct PgOwnership {
 
 impl PgOwnership {
     /// The store at `config` (libpq `key=value` settings for the
-    /// `nova_meta_maintenance` login, with `sslmode=verify-full` and
+    /// `nova_meta_engine` login, with `sslmode=verify-full` and
     /// `sslrootcert`, as every metadata connection) for deployment epoch
     /// `epoch`. Nothing connects until the first call.
     pub fn new(config: &str, epoch: &str) -> Result<Self> {

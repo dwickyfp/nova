@@ -2,7 +2,7 @@
 
 Administrators create, attach, detach and drop policies through fixed
 functions, on the web login and, as the signed-in USER, on the engine's
-maintenance login; any other role or service changes nothing. The engine's
+login (``nova_meta_engine`` since 0080); any other role or service changes nothing. The engine's
 policy reader lists the policies and their attachments with the store
 revision. Every change bumps the revision and is audited without the
 policy's body, and the migration reverses cleanly.
@@ -67,7 +67,7 @@ async def listed(store, actor=ADMIN, workload="web"):  # noqa: F811
         return await cursor.fetchall()
 
 
-async def sqlstate(store, call, actor=ADMIN, workload="maintenance"):  # noqa: F811
+async def sqlstate(store, call, actor=ADMIN, workload="engine"):  # noqa: F811
     """The SQLSTATE a call raises, read past MetadataDatabase's categories."""
     sql, params = call
     with pytest.raises(psycopg.Error) as raised:
@@ -99,7 +99,9 @@ async def test_an_administrator_records_attaches_and_drops_policies(store):  # n
     ]
     assert {r["store_revision"] for r in rows} == {start + 4}
     # The engine's policy reader reads the same rows on its login.
-    assert await listed(store, READER, "maintenance") == rows
+    assert await listed(store, READER, "engine") == rows
+    with pytest.raises(MetadataPermissionDenied):  # not since 0080
+        await listed(store, READER, "maintenance")
 
     # An attached policy is not dropped; detached, it is.
     assert await sqlstate(store, drop("sales.public.mask_email", "masking")) == "2BP01"
@@ -158,8 +160,8 @@ async def test_only_administrators_change_policies(store):  # noqa: F811
         drop("sales.public.rap_orders", "row_access"),
     ]
     for actor, workload in [
-        (person("alice", "analyst"), "web"), (person("alice", "analyst"), "maintenance"),
-        (READER, "maintenance"), (ADMIN, "query"), (ADMIN, "agent"),
+        (person("alice", "analyst"), "web"), (person("alice", "analyst"), "engine"),
+        (READER, "engine"), (ADMIN, "query"), (ADMIN, "agent"), (ADMIN, "maintenance"),
     ]:
         for sql, params in changes:
             with pytest.raises(MetadataPermissionDenied):
@@ -169,7 +171,7 @@ async def test_only_administrators_change_policies(store):  # noqa: F811
         await listed(store, person("alice", "analyst"))
     assert await store.revision() == start
     # An administrator on the engine's login, as the signed-in user, does.
-    assert await outcome(store, *changes[1], workload="maintenance") == "attached"
+    assert await outcome(store, *changes[1], workload="engine") == "attached"
 
 
 async def test_the_migration_reverses(environment, tmp_path):  # noqa: F811

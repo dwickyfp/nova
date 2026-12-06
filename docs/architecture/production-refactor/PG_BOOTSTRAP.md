@@ -45,10 +45,14 @@ The deployment's actual Compose remains outside Git with restricted file access.
   `nova_meta_automation`, `nova_meta_maintenance` and `nova_meta_outbox`.
   They inherit the app group's common reads but cannot SET ROLE to it or to the
   owner. Future domain migrations must grant each workload's reviewed access.
+- `nova_meta_engine` is the LakeSpace engine gateway's policy-store login. It
+  is not an app workload and is not a member of the app group; migration
+  0080 grants it the policy store alone ([POLICY_STORE.md](../native-engine/POLICY_STORE.md)).
+  A deployment bootstrapped before it gains it on its next bootstrap.
 
 All logins receive CONNECT explicitly. PUBLIC database CONNECT/CREATE/TEMP and
 public-schema privileges are revoked. No managed role has superuser, CREATEDB,
-CREATEROLE or BYPASSRLS. There are 15 logins and two NOLOGIN roles; these are
+CREATEROLE or BYPASSRLS. There are 16 logins and two NOLOGIN roles; these are
 infrastructure identities, not a replacement store for LakeSpace user authentication.
 
 ## Atomic setup and reapplication
@@ -57,6 +61,9 @@ One transaction takes the exclusive metadata deployment lock and creates the
 roles, memberships, database grants and deployment markers together. A database
 with unexplained roles, schemas, objects, grants or a deployment marker is not
 adopted. A partial role set is refused rather than filled in around unknown state.
+The one exception is a login added in a later release (`ADDED_LOGINS`, today
+`nova_meta_engine`): a deployment with this marker and every other role gains
+it on reapplication, and the result names it in `added_logins`.
 
 Passwords are converted to SCRAM verifiers through
 [libpq's password API exposed by psycopg](https://www.psycopg.org/psycopg3/docs/api/pq.html#psycopg.pq.PGconn.encrypt_password).
