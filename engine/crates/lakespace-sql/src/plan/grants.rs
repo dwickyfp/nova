@@ -8,12 +8,16 @@
 //! and `FUTURE`). A grant on one object is keyed by its object ID in the
 //! engine object catalog, so the object must exist.
 
+use std::sync::Arc;
+
+use arrow::array::{ArrayRef, BooleanArray, RecordBatch, StringArray};
+use arrow::datatypes::{DataType, Field, Schema};
 use sqlparser::ast::Ident;
 
 use crate::ast::{GrantTarget, ObjectKind, Privilege, Scope, folded};
 use crate::error::{ErrorCode, LakeSpaceError, Result};
 
-use super::policy::{GrantOn, PrivilegeChange, Securable};
+use super::policy::{GrantLookup, GrantOn, PrivilegeChange, Securable};
 use super::{LakeSpaceSession, parts};
 
 fn unsupported(what: String) -> LakeSpaceError {
@@ -165,16 +169,59 @@ impl LakeSpaceSession {
             role: folded(role),
         };
         let actor = self.actor()?;
-        let grants = self
-            .policy
+        self.store_grants("GRANT and REVOKE of privileges")?
+            .change(&change, &actor)
+            .await
+    }
+
+    /// The policy store's grants; `what` needs them.
+    fn store_grants(&self, what: &str) -> Result<Arc<dyn GrantLookup>> {
+        self.policy
             .as_ref()
             .and_then(|p| p.grants())
             .ok_or_else(|| {
                 LakeSpaceError::new(
                     ErrorCode::FeatureUnsupported,
-                    "GRANT and REVOKE of privileges need the policy store",
+                    format!("{what} needs the policy store"),
                 )
-            })?;
-        grants.change(&change, &actor).await
+            })
+    }
+
+    /// `SHOW GRANTS TO ROLE r`: one row per privilege granted to `r`
+    /// directly, with the live names of the objects it is on. The store
+    /// decides who may see them.
+    pub(super) async fn show_grants_to(&self, role: &Ident) -> Result<RecordBatch> {
+        let actor = self.actor()?;
+        let rows = self
+            .store_grants("SHOW GRANTS TO ROLE")?
+            .grants_to(&folded(role), &actor)
+            .await?;
+        let text = |f: &dyn Fn(&super::policy::GrantRow) -> Option<String>| -> ArrayRef {
+            Arc::new(StringArray::from(rows.iter().map(f).collect::<Vec<_>>()))
+        };
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("privilege", DataType::Utf8, false),
+            Field::new("granted_on", DataType::Utf8, false),
+            Field::new("database", DataType::Utf8, true),
+            Field::new("schema", DataType::Utf8, true),
+            Field::new("name", DataType::Utf8, true),
+            Field::new("grant_option", DataType::Boolean, false),
+            Field::new("grantee", DataType::Utf8, false),
+        ]));
+        RecordBatch::try_new(
+            schema,
+            vec![
+                text(&|r| Some(r.privilege.clone())),
+                text(&|r| Some(r.granted_on.clone())),
+                text(&|r| r.database.clone()),
+                text(&|r| r.schema.clone()),
+                text(&|r| r.name.clone()),
+                Arc::new(BooleanArray::from(
+                    rows.iter().map(|r| r.grant_option).collect::<Vec<_>>(),
+                )),
+                text(&|r| Some(r.grantee.clone())),
+            ],
+        )
+        .map_err(|e| LakeSpaceError::new(ErrorCode::Internal, e.to_string()))
     }
 }

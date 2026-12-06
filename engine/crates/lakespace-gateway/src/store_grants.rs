@@ -32,12 +32,21 @@ use lakespace_policy::provider::object_of;
 use lakespace_policy::{Governance, Object};
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
 use lakespace_sql::plan::policy::{
-    Actor, GrantLookup, GrantOn, Privilege, PrivilegeChange, Securable,
+    Actor, GrantLookup, GrantOn, GrantRow, Privilege, PrivilegeChange, Securable,
 };
 
 use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
-use crate::ownership::LiveObjects;
+use crate::ownership::{LiveObjects, Named};
 use crate::policy_store::{PgPrivileges, StoreTarget, StoredPrivileges};
+
+/// The roles that administer the store (0065 `user_store_administrator`):
+/// they see every role's grants.
+const ADMINISTRATORS: &[&str] = &[
+    "accountadmin",
+    "securityadmin",
+    "user_admin",
+    "security_admin",
+];
 
 /// How often the store is read again.
 pub const REFRESH: Duration = Duration::from_secs(5);
@@ -55,6 +64,8 @@ pub struct StorePolicy {
     on_objects: BTreeMap<String, Vec<(String, String)>>,
     /// The unlocked users that hold a role.
     users: std::collections::BTreeSet<String>,
+    /// Every grant as read, for `SHOW GRANTS TO ROLE`.
+    listed: Vec<crate::policy_store::StoredGrant>,
 }
 
 impl StorePolicy {
@@ -69,6 +80,7 @@ impl StorePolicy {
         }
         let mut on_objects: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         let mut skipped = 0usize;
+        let listed = read.grants.clone();
         for g in read.grants {
             let object = match (g.scope.as_str(), g.object_kind.as_deref()) {
                 ("object", _) => {
@@ -101,7 +113,23 @@ impl StorePolicy {
             by_name,
             on_objects,
             users,
+            listed,
         }
+    }
+
+    /// Whether `actor_role` may list the grants to `role`: an administrator
+    /// role, or a role that holds `role` through the hierarchy.
+    pub fn may_list(&self, actor_role: &str, role: &str) -> bool {
+        ADMINISTRATORS.contains(&actor_role.to_lowercase().as_str())
+            || self.by_name.closure([actor_role.to_owned()]).contains(role)
+    }
+
+    /// The grants to `role` directly, as read.
+    pub fn granted_to<'a>(
+        &'a self,
+        role: &'a str,
+    ) -> impl Iterator<Item = &'a crate::policy_store::StoredGrant> + 'a {
+        self.listed.iter().filter(move |g| g.role == role)
     }
 
     pub fn revision(&self) -> i64 {
@@ -357,6 +385,63 @@ impl GrantLookup for StoreGrants {
         Ok(policy.may(role, privilege, object, &live))
     }
 
+    /// From the snapshot, which must be fresh: each grant to `role`, an
+    /// object grant under the live name of its object ID (left out when the
+    /// object is gone).
+    async fn grants_to(&self, role: &str, actor: &Actor) -> Result<Vec<GrantRow>> {
+        let policy = self.current().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::StorageUnavailable,
+                "the privileges of the policy store are not loaded",
+            )
+        })?;
+        if !policy.may_list(&actor.role, role) {
+            return Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                format!("the active role cannot see the grants to role {role}"),
+            )
+            .with_hint("use an administrator role, or a role that holds it"));
+        }
+        let mut rows = Vec::new();
+        for g in policy.granted_to(role) {
+            let (granted_on, database, schema, name) = match (g.scope.as_str(), &g.object_id) {
+                ("object", Some(id)) => {
+                    let Some(Named {
+                        kind,
+                        database,
+                        schema,
+                        name,
+                    }) = self.catalog.named(id).await?
+                    else {
+                        continue;
+                    };
+                    (kind.to_owned(), Some(database), Some(schema), name)
+                }
+                ("all" | "future", _) => (
+                    format!(
+                        "{} {}",
+                        g.scope,
+                        g.object_kind.as_deref().unwrap_or_default()
+                    ),
+                    g.database.clone(),
+                    g.schema.clone(),
+                    None,
+                ),
+                (scope, _) => (scope.to_owned(), g.database.clone(), None, None),
+            };
+            rows.push(GrantRow {
+                privilege: g.privilege.clone(),
+                granted_on,
+                database,
+                schema,
+                name,
+                grant_option: g.grant_option,
+                grantee: g.role.clone(),
+            });
+        }
+        Ok(rows)
+    }
+
     /// Records `change` in the store as `actor`, then reads the store again
     /// so the next statement sees it. A failed read leaves the snapshot to
     /// the next refresh; the change itself is already committed.
@@ -407,6 +492,7 @@ mod tests {
             schema: at.1.map(Into::into),
             privilege: privilege.into(),
             role: role.into(),
+            grant_option: false,
         }
     }
 
@@ -419,6 +505,7 @@ mod tests {
             schema: None,
             privilege: privilege.into(),
             role: role.into(),
+            grant_option: false,
         }
     }
 
@@ -583,6 +670,106 @@ mod tests {
                 None
             })
         }
+
+        async fn named(&self, id: &str) -> Result<Option<Named>> {
+            Ok((id == TABLE_ID).then(|| Named {
+                kind: "table",
+                database: "lake".into(),
+                schema: "sales".into(),
+                name: Some("orders".into()),
+            }))
+        }
+    }
+
+    /// `SHOW GRANTS TO ROLE`: the role's own grants with live names; a grant
+    /// on a gone object is left out; administrators and holders of the role
+    /// may list them, others are refused.
+    #[tokio::test]
+    async fn the_grants_to_a_role_are_listed_with_live_names() {
+        let grants = StoreGrants::new(Arc::new(Catalog), MAX_AGE);
+        let mut read = StoredPrivileges {
+            revision: 3,
+            roles: vec![
+                ("analyst".into(), vec!["reader".into()]),
+                ("reader".into(), vec![]),
+                ("outsider".into(), vec![]),
+            ],
+            grants: vec![
+                on_object(TABLE_ID, "table", "SELECT", "reader"),
+                on_object(
+                    "00000000-0000-7000-8000-00000000000f",
+                    "table",
+                    "SELECT",
+                    "reader",
+                ),
+                by_name(
+                    "future",
+                    Some("table"),
+                    (Some("lake"), Some("sales")),
+                    "INSERT",
+                    "reader",
+                ),
+                by_name("database", None, (Some("lake"), None), "USAGE", "reader"),
+                by_name("account", None, (None, None), "MONITOR", "analyst"),
+            ],
+            users: vec![],
+        };
+        read.grants[0].grant_option = true;
+        grants.replace(read);
+        let actor = |role: &str| Actor {
+            user: "ana".into(),
+            role: role.into(),
+        };
+        let rows = grants.grants_to("reader", &actor("analyst")).await.unwrap();
+        let listed: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.privilege.as_str(),
+                    r.granted_on.as_str(),
+                    r.database.as_deref(),
+                    r.schema.as_deref(),
+                    r.name.as_deref(),
+                    r.grant_option,
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (
+                    "SELECT",
+                    "table",
+                    Some("lake"),
+                    Some("sales"),
+                    Some("orders"),
+                    true
+                ),
+                (
+                    "INSERT",
+                    "future table",
+                    Some("lake"),
+                    Some("sales"),
+                    None,
+                    false
+                ),
+                ("USAGE", "database", Some("lake"), None, None, false),
+            ]
+        );
+        assert!(rows.iter().all(|r| r.grantee == "reader"));
+        assert_eq!(
+            grants
+                .grants_to("reader", &actor("securityadmin"))
+                .await
+                .unwrap()
+                .len(),
+            3
+        );
+        let e = grants
+            .grants_to("reader", &actor("outsider"))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::PermissionDenied);
     }
 
     /// Records each change; its read returns revision 9 with `reader`
