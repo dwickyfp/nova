@@ -1,10 +1,10 @@
 """Notebook data tokens: the runtime's governed proxy password.
 
 A notebook runtime's DuckDB logs in to the MySQL proxy with a token minted for
-the signed-in user's Nova session and the runtime. These tests pin that the
+the signed-in user's LakeSpace session and the runtime. These tests pin that the
 token lives in its own namespace, dies with the runtime and with the session's
 role, is accepted only from sandbox networks, and how the proxy answers a notebook
-connection: writes reach Nova as the user, the scanner's transaction control is
+connection: writes reach LakeSpace as the user, the scanner's transaction control is
 answered by the proxy, and a write through a Postgres/Snowflake attach is sent
 to write-back.
 """

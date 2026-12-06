@@ -57,7 +57,7 @@ EXPORT_FORMAT = "lakespace-starrocks-users/1"
 REPORT_FORMAT = "lakespace-user-import/1"
 
 #: StarRocks' own administration roles. They govern the StarRocks cluster and
-#: mean nothing in Nova, so a grant of one is dropped and reported; dropping
+#: mean nothing in LakeSpace, so a grant of one is dropped and reported; dropping
 #: it only narrows what the user may do.
 SYSTEM_ROLES = frozenset({"root", "db_admin", "cluster_admin"})
 #: Names the user store refuses as roles.
@@ -165,7 +165,7 @@ def plan(
 ) -> list[PlannedUser]:
     """Map each StarRocks identity to a store user, or hold it with a reason.
 
-    ``service_principals`` are accounts Nova's own services sign in with (the
+    ``service_principals`` are accounts LakeSpace's own services sign in with (the
     task worker, the stream writer). They are not users: W5 recreates them
     through the service principal and run grant mechanism, so they are
     skipped here.
@@ -179,13 +179,13 @@ def plan(
         planned.append(p)
         if name.lower() == "root":
             p.status = "skipped"
-            p.info.append(Finding("reserved_user", "root is StarRocks' own; Nova has none"))
+            p.info.append(Finding("reserved_user", "root is StarRocks' own; LakeSpace has none"))
             continue
         if name.casefold() in services:
             p.status = "skipped"
             p.info.append(Finding(
                 "service_principal",
-                "a Nova service account, recreated as a service principal, not a user",
+                "a LakeSpace service account, recreated as a service principal, not a user",
             ))
             continue
         if name != name.strip() or not name or "," in name:
@@ -194,11 +194,13 @@ def plan(
         if hosts[name] > 1:
             p.hold(
                 "host_collision",
-                "the name has several StarRocks hosts; Nova users have no host",
+                "the name has several StarRocks hosts; LakeSpace users have no host",
             )
             continue
         if host != "%":
-            p.info.append(Finding("host_dropped", f"host {host} is not kept; Nova users have none"))
+            p.info.append(
+                Finding("host_dropped", f"host {host} is not kept; LakeSpace users have none")
+            )
 
         roles: set[str] = set()
         for raw in entry.get("roles", []):
@@ -246,7 +248,7 @@ def _default_role(p: PlannedUser, entry: dict[str, Any], chosen: str | None) -> 
     if defaults:
         p.hold(
             "default_role_ambiguous",
-            f"StarRocks makes {len(defaults)} roles default; Nova activates one. "
+            f"StarRocks makes {len(defaults)} roles default; LakeSpace activates one. "
             "Choose one in --default-roles",
         )
     else:

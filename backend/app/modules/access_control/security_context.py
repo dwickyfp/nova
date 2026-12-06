@@ -29,7 +29,7 @@ class SecurityContext:
         if not principal:
             raise SecurityContextError("A principal is required for user-data execution")
         if principal.casefold() == "root" and self.principal_type == "USER":
-            raise SecurityContextError("root is not a Nova user-data identity")
+            raise SecurityContextError("root is not a LakeSpace user-data identity")
         if not role:
             raise SecurityContextError("Exactly one active role is required")
         if "," in role or role.upper() in _RESERVED_ROLE_TOKENS:
