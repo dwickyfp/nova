@@ -37,8 +37,12 @@ pub const OWNERSHIP_SCHEMA_VERSION: i64 = 66;
 pub const IMPERSONATION_SCHEMA_VERSION: i64 = 70;
 /// The schema version that created the roles (0068) and privileges (0069).
 pub const PRIVILEGES_SCHEMA_VERSION: i64 = 69;
+/// The schema version that lets the policy reader read users' roles.
+pub const USER_ROLES_SCHEMA_VERSION: i64 = 77;
 /// The schema version that lets the maintenance login transfer ownership.
 pub const TRANSFER_SCHEMA_VERSION: i64 = 71;
+/// GRANT and REVOKE of privileges as the signed-in user (0078).
+pub const GRANT_SCHEMA_VERSION: i64 = 78;
 
 /// The shared lock application transactions hold (`METADATA_DEPLOYMENT_LOCK`).
 const DEPLOYMENT_LOCK: i64 = 0x4E4F_5641_4D45_5441;
@@ -200,15 +204,19 @@ pub struct StoredGrant {
     pub schema: Option<String>,
     pub privilege: String,
     pub role: String,
+    /// Held `WITH GRANT OPTION`.
+    pub grant_option: bool,
 }
 
 /// What the store held at one store revision: every role with the roles it
-/// inherits directly, and every grant.
+/// inherits directly, every grant, and every unlocked user with the roles
+/// granted to it directly (a locked user is left out: it activates none).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StoredPrivileges {
     pub revision: i64,
     pub roles: Vec<(String, Vec<String>)>,
     pub grants: Vec<StoredGrant>,
+    pub users: Vec<(String, Vec<String>)>,
 }
 
 impl PgPrivileges {
@@ -216,11 +224,12 @@ impl PgPrivileges {
     /// [`PgOwnership::new`]. Nothing connects until the first read.
     pub fn new(config: &str, epoch: &str) -> Result<Self> {
         Ok(PgPrivileges {
-            store: Store::new(config, epoch, READER_PRINCIPAL, PRIVILEGES_SCHEMA_VERSION)?,
+            store: Store::new(config, epoch, READER_PRINCIPAL, USER_ROLES_SCHEMA_VERSION)?,
         })
     }
 
-    /// The roles and the grants, read in one transaction. Each list carries
+    /// The roles, the grants and the users' roles (0077), read in one
+    /// transaction. The roles and the grants each carry
     /// the store revision it was read at; a change between the two reads
     /// refuses this read, and the next one is consistent.
     pub async fn read(&self) -> Result<StoredPrivileges> {
@@ -238,8 +247,17 @@ impl PgPrivileges {
                     let grants = tx
                         .query(
                             "SELECT scope, object_id::text, object_kind, database_name, \
-                             schema_name, privilege, grantee_role, store_revision \
+                             schema_name, privilege, grantee_role, store_revision, \
+                             grant_option \
                              FROM nova_meta.policy_store_privileges()",
+                            &[],
+                        )
+                        .await
+                        .map_err(pg)?;
+                    let users = tx
+                        .query(
+                            "SELECT user_name, role_name, locked \
+                             FROM nova_meta.policy_store_user_roles()",
                             &[],
                         )
                         .await
@@ -262,9 +280,21 @@ impl PgPrivileges {
                             schema: r.try_get(4).map_err(|_| mismatch())?,
                             privilege: r.try_get(5).map_err(|_| mismatch())?,
                             role: r.try_get(6).map_err(|_| mismatch())?,
+                            grant_option: r.try_get(8).map_err(|_| mismatch())?,
                         });
                         revisions.insert(r.try_get::<_, i64>(7).map_err(|_| mismatch())?);
                     }
+                    let mut by_user: std::collections::BTreeMap<String, Vec<String>> =
+                        std::collections::BTreeMap::new();
+                    for r in &users {
+                        let user: String = r.try_get(0).map_err(|_| mismatch())?;
+                        let role: String = r.try_get(1).map_err(|_| mismatch())?;
+                        let locked: bool = r.try_get(2).map_err(|_| mismatch())?;
+                        if !locked {
+                            by_user.entry(user).or_default().push(role);
+                        }
+                    }
+                    out.users = by_user.into_iter().collect();
                     // accountadmin always exists, so there is a revision.
                     let mut revisions = revisions.into_iter();
                     match (revisions.next(), revisions.next()) {
@@ -569,13 +599,21 @@ impl OwnershipStore for PgOwnership {
             .await
     }
 
+    /// Retires the owners of `objects` and, in the same transaction, their
+    /// privilege grants (0069 `retire_object_privileges`), so a purged
+    /// object leaves nothing in the store. Needs schema version 69.
     async fn retire(&self, objects: &[String]) -> Result<Vec<String>> {
         let ids = uuids(objects);
         if ids.is_empty() {
             return Ok(Vec::new());
         }
+        let acting = Acting {
+            principal: OWNERSHIP_PRINCIPAL,
+            role: ACTIVE_ROLE,
+            kind: "SERVICE",
+        };
         self.store
-            .transaction(true, move |tx| {
+            .acting(true, &acting, PRIVILEGES_SCHEMA_VERSION, move |tx| {
                 Box::pin(async move {
                     let rows = tx
                         .query(
@@ -585,6 +623,12 @@ impl OwnershipStore for PgOwnership {
                         )
                         .await
                         .map_err(pg)?;
+                    tx.execute(
+                        "SELECT nova_meta.retire_object_privileges($1::text[]::uuid[])",
+                        &[&ids],
+                    )
+                    .await
+                    .map_err(pg)?;
                     rows.iter()
                         .map(|r| r.try_get(0).map_err(|_| mismatch()))
                         .collect()
@@ -656,6 +700,131 @@ impl OwnershipStore for PgOwnership {
                         .map_err(pg)?
                         .try_get(0)
                         .map_err(|_| mismatch())
+                })
+            })
+            .await
+    }
+}
+
+/// Where one `GRANT` or `REVOKE` lands in the store: one object by its
+/// object ID, or a grant by name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreTarget {
+    Object {
+        id: String,
+        kind: &'static str,
+    },
+    /// `scope` is `account`, `database`, `all` or `future`.
+    Scope {
+        scope: &'static str,
+        database: Option<String>,
+        schema: Option<String>,
+        kind: Option<&'static str>,
+    },
+}
+
+/// A refused privilege change, as the user reads it: the SQLSTATE decides,
+/// never the store's message.
+fn change_refused(e: tokio_postgres::Error) -> LakeSpaceError {
+    match e.code() {
+        Some(c) if *c == SqlState::INSUFFICIENT_PRIVILEGE => LakeSpaceError::new(
+            ErrorCode::PermissionDenied,
+            "the active role cannot change these privileges",
+        )
+        .with_hint(
+            "on one object: an administrator role, its owner or a holder WITH GRANT OPTION; \
+             on the account, a database, ALL or FUTURE: an administrator role",
+        ),
+        Some(c) if *c == SqlState::FOREIGN_KEY_VIOLATION => LakeSpaceError::new(
+            ErrorCode::ObjectNotFound,
+            "the role does not exist in the policy store",
+        ),
+        Some(c) if *c == SqlState::CHECK_VIOLATION || *c == SqlState::INVALID_PARAMETER_VALUE => {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "the policy store does not hold this privilege on this kind of object",
+            )
+        }
+        _ => pg(e),
+    }
+}
+
+impl PgPrivileges {
+    /// Records one `GRANT` (`grant`) or `REVOKE` of `privileges` on
+    /// `target` to or from `role`, as `actor`, in one transaction: each
+    /// privilege or none. `grant_option` is `WITH GRANT OPTION` on a grant
+    /// and `GRANT OPTION FOR` on a revoke. The store's functions check who
+    /// may (0069, 0078), bump the store revision and audit each change.
+    pub async fn change(
+        &self,
+        grant: bool,
+        grant_option: bool,
+        privileges: &[String],
+        target: &StoreTarget,
+        role: &str,
+        actor: &Actor,
+    ) -> Result<()> {
+        let acting = Acting {
+            principal: &actor.user,
+            role: &actor.role,
+            kind: "USER",
+        };
+        let (privileges, target, role) = (privileges.to_vec(), target.clone(), role.to_owned());
+        self.store
+            .acting(true, &acting, GRANT_SCHEMA_VERSION, move |tx| {
+                Box::pin(async move {
+                    for privilege in &privileges {
+                        let done = match (&target, grant) {
+                            (StoreTarget::Object { id, kind }, true) => {
+                                tx.execute(
+                                    "SELECT nova_meta.grant_object_privilege(\
+                                     $1::text::uuid, $2, $3, $4, $5)",
+                                    &[id, kind, privilege, &role, &grant_option],
+                                )
+                                .await
+                            }
+                            (StoreTarget::Object { id, .. }, false) => {
+                                tx.execute(
+                                    "SELECT nova_meta.revoke_object_privilege(\
+                                     $1::text::uuid, $2, $3, $4)",
+                                    &[id, privilege, &role, &grant_option],
+                                )
+                                .await
+                            }
+                            (
+                                StoreTarget::Scope {
+                                    scope,
+                                    database,
+                                    schema,
+                                    kind,
+                                },
+                                grant,
+                            ) => {
+                                let sql = if grant {
+                                    "SELECT nova_meta.grant_scope_privilege(\
+                                     $1, $2, $3, $4, $5, $6, $7)"
+                                } else {
+                                    "SELECT nova_meta.revoke_scope_privilege(\
+                                     $1, $2, $3, $4, $5, $6, $7)"
+                                };
+                                tx.execute(
+                                    sql,
+                                    &[
+                                        scope,
+                                        database,
+                                        schema,
+                                        kind,
+                                        privilege,
+                                        &role,
+                                        &grant_option,
+                                    ],
+                                )
+                                .await
+                            }
+                        };
+                        done.map_err(change_refused)?;
+                    }
+                    Ok(())
                 })
             })
             .await

@@ -148,10 +148,10 @@ view compiled last.
 a failure is logged and never undoes the publication. `POST /derived/compile`
 recompiles one visible view, or every published view the caller can see, and
 is audited as `DERIVE`. A compile replaces only its own view's evidence: an
-item no view proves any more becomes `RETIRED`. Writes are one batch under one
-lease (`RevisionRepository.save_many`), so a recompile with no change writes
-nothing. Records are stored append-only in `CONFIG_ONTOLOGY_DERIVED` and
-`CONFIG_ONTOLOGY_COMPILATIONS`.
+item no view proves any more becomes `RETIRED`. Writes are one batch in one
+PostgreSQL transaction (`OntologyRepository.save_many`), so a recompile with no
+change writes nothing. Records are stored append-only in
+`nova_meta.config_ontology_derived` and `nova_meta.config_ontology_compilations`.
 
 **Reading.** A reader sees only evidence from views they can see; an item
 left without evidence is hidden, its names come only from visible views, and

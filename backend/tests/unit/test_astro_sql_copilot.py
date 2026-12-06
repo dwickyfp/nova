@@ -431,3 +431,45 @@ def test_password_with_escaped_quote_and_semicolon_remains_one_statement():
     statements = split_sql_statements(sql)
     assert len(statements) == 2
     assert statements[1] == "ALTER USER 'audit.user' REQUIRE PASSWORD CHANGE"
+
+
+def test_lakespace_grammar_reference_matches_the_docs():
+    """The packaged reference is regenerated from the grammar docs (W5 R11)."""
+    from pathlib import Path
+
+    from app.modules.assistant.sql_reference import (
+        LAKESPACE_GRAMMAR,
+        render_lakespace_reference,
+    )
+
+    docs = Path(__file__).resolve().parents[3] / "docs/architecture/native-engine/grammar"
+    assert LAKESPACE_GRAMMAR.read_text(encoding="utf-8") == render_lakespace_reference(docs), (
+        "run backend/scripts/generate_lakespace_grammar_reference.py"
+    )
+
+
+def test_lakespace_syntax_lookup_reads_the_lakespace_grammar(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.modules.assistant import sql_reference
+
+    monkeypatch.setattr(
+        "app.sql_frontend.engine.current_engine",
+        lambda: SimpleNamespace(analyzes_statements=True),
+    )
+
+    def _no_starrocks_grammar():
+        raise AssertionError("the StarRocks grammar is not read on the LakeSpace engine")
+
+    monkeypatch.setattr(sql_reference, "grammar_rules", _no_starrocks_grammar)
+    rules = sql_reference.lakespace_rules()
+    assert "MUST_CHANGE_PASSWORD" in rules["create_user"]
+    assert "-- source: governance.md#" in rules["create_user"]
+    refs = search_references("syntax:CREATE USER")
+    assert refs[0]["source"] == "syntax:create_user"
+    assert refs[0]["text"].startswith("LakeSpace SQL grammar.")
+    assert all(len(r["text"]) <= 3500 for r in refs)
+    exact = search_references("syntax:create_stmt")
+    assert exact[0]["source"] == "syntax:create_stmt"
+    # A rule it refers to follows it, and a phase tag stays with its rule.
+    assert "kind ::=" in exact[0]["text"] and "-- [v1] general form" in exact[0]["text"]

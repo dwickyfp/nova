@@ -223,7 +223,7 @@ impl LakeSpaceSession {
 
     /// The signed-in user and active role that change a pipe's owner or
     /// run-as user.
-    fn actor(&self) -> Result<policy::Actor> {
+    pub(super) fn actor(&self) -> Result<policy::Actor> {
         let (user, role) = self.task_identity()?;
         Ok(policy::Actor { user, role })
     }

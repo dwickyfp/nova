@@ -48,16 +48,40 @@ class MonitoringService:
 
     # ── Tasks ────────────────────────────────────────────────────────
 
-    async def get_task_runs(self, **kwargs) -> dict:
+    async def get_task_runs(self, *, actor: SecurityContext, **kwargs) -> dict:
+        from app.modules.monitoring import gateway
+
+        if gateway.on_nova():
+            return await gateway.task_runs(actor, **kwargs)
         return await monitoring_repo.get_task_runs(**kwargs)
 
-    async def get_tasks(self) -> list[dict]:
+    async def get_tasks(self, *, actor: SecurityContext) -> list[dict]:
+        from app.modules.monitoring import gateway
+
+        if gateway.on_nova():
+            return await gateway.tasks(actor)
         return await monitoring_repo.get_tasks()
 
     # ── Query Cost ───────────────────────────────────────────────────
 
     async def get_query_cost_history(self, **kwargs) -> dict:
-        return await monitoring_repo.get_query_cost_history(**kwargs)
+        """Cost history; each event's ``cpu_time_ms`` on LakeSpace, else None.
+
+        On LakeSpace the CPU time is the sum over the event's engine statements
+        the caller may see in ``SHOW QUERIES`` (their own, or everyone's under
+        ``ACCOUNTADMIN``); None when none of them is visible or counted.
+        """
+        from app.modules.monitoring import gateway
+
+        result = await monitoring_repo.get_query_cost_history(**kwargs)
+        cpu: dict[str, int] = {}
+        if gateway.on_nova() and any(i["engine_query_ids"] for i in result["items"]):
+            cpu = await gateway.cpu_times(kwargs["actor"])
+        for item in result["items"]:
+            ids = [str(q).lower() for q in item.pop("engine_query_ids", None) or ()]
+            known = [cpu[q] for q in ids if q in cpu]
+            item["cpu_time_ms"] = sum(known) if known else None
+        return result
 
     async def get_cost_aggregation(self, **kwargs) -> list[dict]:
         return await monitoring_repo.get_cost_aggregation(**kwargs)
@@ -75,20 +99,41 @@ class MonitoringService:
 
     # ── Data Loads ───────────────────────────────────────────────────
 
-    async def get_data_loads(self, **kwargs) -> dict:
+    async def get_data_loads(self, *, actor: SecurityContext, **kwargs) -> dict:
+        from app.modules.monitoring import gateway
+
+        if gateway.on_nova():
+            return await gateway.loads(actor, **kwargs)
         return await monitoring_repo.get_data_loads(**kwargs)
 
-    async def get_load_stats(self) -> dict:
+    async def get_load_stats(self, *, actor: SecurityContext) -> dict:
+        from app.modules.monitoring import gateway
+
+        if gateway.on_nova():
+            return await gateway.load_stats(actor)
         return await monitoring_repo.get_load_stats()
 
     # ── Alerts ───────────────────────────────────────────────────────
 
-    async def get_alerts(self) -> dict:
-        """Evaluate production alert rules against live engine state."""
-        from app.modules.monitoring.alerts import evaluate_rules, summarize
+    async def get_alerts(self, *, actor: SecurityContext) -> dict:
+        """Evaluate production alert rules against live engine state.
 
-        metrics = await monitoring_repo.collect_alert_metrics()
-        results = evaluate_rules(metrics)
+        On the LakeSpace gateway the rule set is the gateway's own: its
+        readiness, error rate and latency, read as the caller.
+        """
+        from app.modules.monitoring import gateway
+        from app.modules.monitoring.alerts import (
+            LAKESPACE_ALERT_RULES,
+            evaluate_rules,
+            summarize,
+        )
+
+        if gateway.on_nova():
+            metrics = await gateway.alert_metrics(actor)
+            results = evaluate_rules(metrics, LAKESPACE_ALERT_RULES)
+        else:
+            metrics = await monitoring_repo.collect_alert_metrics()
+            results = evaluate_rules(metrics)
         summary = summarize(results, engine_reachable=metrics.engine_reachable)
         return {
             "summary": summary,

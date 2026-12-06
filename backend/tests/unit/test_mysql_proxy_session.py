@@ -893,3 +893,85 @@ def test_catalog_only_handshake_database_selects_no_database():
     assert connect_database("sales") == "sales"
     assert connect_database("default_catalog.sales") == "default_catalog.sales"
     assert connect_database("iceberg.") == "iceberg."
+
+
+class TestGatewayStageNames:
+    """On the LakeSpace engine the gateway names a statement's stages (W5 R11)."""
+
+    class _Session:
+        def __init__(self, stages=(), error=None, fail=False):
+            from types import SimpleNamespace
+
+            self.calls: list[str] = []
+            self._fail = fail
+            self._result = SimpleNamespace(error=error, statements=[SimpleNamespace(objects=[
+                SimpleNamespace(kind="stage", name=("db", "s", name)) for name in stages
+            ] + [SimpleNamespace(kind="relation", name=("db", "s", "x"))])])
+
+        async def analyze(self, sql):
+            self.calls.append(sql)
+            if self._fail:
+                raise RuntimeError("gateway down")
+            return self._result
+
+    @pytest.fixture(autouse=True)
+    def _lakespace(self, monkeypatch):
+        from types import SimpleNamespace
+
+        monkeypatch.setattr(
+            "app.sql_frontend.engine.current_engine",
+            lambda: SimpleNamespace(analyzes_statements=True),
+        )
+
+        def _no_app_grammar(*args, **kwargs):
+            raise AssertionError("the app grammar is not used on the LakeSpace engine")
+
+        monkeypatch.setattr("app.sql_frontend.parser.parse_statement", _no_app_grammar)
+
+    @staticmethod
+    def _state(**values: str) -> SessionState:
+        session = SessionState()
+        session.user_variables.update(values)
+        return session
+
+    async def test_a_stage_wins_over_a_variable_of_the_same_name(self):
+        from app.proxy.session import gateway_stage_names
+
+        state = self._state(landing="'x'")
+        connection = self._Session(stages=["landing"])
+        sql = "SELECT * FROM @landing/2026 l JOIN t ON l.k = t.k"
+        names = await gateway_stage_names(sql, state, connection)
+        assert names == frozenset({"landing"})
+        assert connection.calls == [sql]
+        assert substitute_user_variables(sql, state, names).sql == sql
+
+    async def test_the_gateway_is_asked_only_when_a_stored_variable_appears(self):
+        from app.proxy.session import gateway_stage_names
+
+        connection = self._Session(stages=["landing"])
+        names = await gateway_stage_names("SELECT * FROM @landing", self._state(), connection)
+        assert names == frozenset() and connection.calls == []
+        assert substitute_user_variables(
+            "SELECT * FROM @landing", self._state(), names,
+        ).sql == "SELECT * FROM @landing"
+
+    @pytest.mark.parametrize("connection", [
+        _Session(error=object()), _Session(fail=True),
+    ])
+    async def test_a_statement_the_gateway_cannot_analyse_names_no_stage(self, connection):
+        from app.proxy.session import gateway_stage_names
+
+        state = self._state(n="5")
+        assert await gateway_stage_names("SELECT @n", state, connection) == frozenset()
+
+    async def test_without_statement_analysis_the_app_classifies(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from app.proxy.session import gateway_stage_names
+
+        monkeypatch.setattr(
+            "app.sql_frontend.engine.current_engine",
+            lambda: SimpleNamespace(analyzes_statements=False),
+        )
+        assert await gateway_stage_names("SELECT @n", self._state(n="1"), self._Session()) is None
+        assert await gateway_stage_names("SELECT @n", self._state(n="1"), object()) is None

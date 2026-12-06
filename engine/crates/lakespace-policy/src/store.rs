@@ -53,6 +53,9 @@ pub enum Object {
     /// `ALL TABLES IN SCHEMA` or `FUTURE TABLES IN SCHEMA`: every table of the
     /// schema, whenever it was created, as a Ranger table wildcard is.
     TablesIn(String, String),
+    /// `ALL VIEWS IN SCHEMA` or `FUTURE VIEWS IN SCHEMA`, read from the
+    /// policy store: every view of the schema, whenever it was created.
+    ViewsIn(String, String),
 }
 
 /// A row access or masking policy: `CASE WHEN CURRENT_ROLE() ...`.
@@ -163,7 +166,8 @@ impl Governance {
     /// The roles and role hierarchy the policy store holds (metadata 0068),
     /// as `(role, roles it inherits directly)`, at store revision
     /// `revision`; no user, privilege or policy. `accountadmin` always
-    /// exists. Privileges are added with [`add_privilege`](Self::add_privilege).
+    /// exists. Users are added with [`add_user`](Self::add_user) and
+    /// privileges with [`add_privilege`](Self::add_privilege).
     pub fn from_store(
         roles: impl IntoIterator<Item = (String, Vec<String>)>,
         revision: String,
@@ -180,6 +184,11 @@ impl Governance {
             }
         }
         g
+    }
+
+    /// `user` is granted `roles` directly (the user store, metadata 0065).
+    pub fn add_user(&mut self, user: &str, roles: impl IntoIterator<Item = String>) {
+        self.users.entry(user.to_owned()).or_default().extend(roles);
     }
 
     /// `role` holds `privilege` (upper case, as the store and scripts
@@ -318,7 +327,7 @@ impl Governance {
             } => {
                 let role = self.role(role)?;
                 let object = object(target)?;
-                if matches!(object, Object::TablesIn(..)) {
+                if matches!(object, Object::TablesIn(..) | Object::ViewsIn(..)) {
                     return Err(refused("ownership is granted on one object at a time"));
                 }
                 if *current_grants == Some(false) {
@@ -443,6 +452,7 @@ impl Governance {
                     Object::Database(db)
                     | Object::Schema(db, _)
                     | Object::TablesIn(db, _)
+                    | Object::ViewsIn(db, _)
                     | Object::Table((db, _, _))
                     | Object::Task((db, _, _))
                     | Object::DynamicTable((db, _, _))
@@ -539,6 +549,16 @@ impl Governance {
                         || self.has_privilege(role, OWNERSHIP, object)
                 }
                 ("SELECT", Object::DynamicTable(_)) => self.has_privilege(role, privilege, object),
+                // Reading a table, as `may_read`: granted on the table or on
+                // all tables of its schema.
+                ("SELECT", Object::Table(_)) => {
+                    self.has_privilege(role, privilege, object)
+                        || self.has_privilege(
+                            role,
+                            privilege,
+                            &Object::TablesIn(d.clone(), s.clone()),
+                        )
+                }
                 // A stage's files: each privilege on its own, or the stage's
                 // ownership.
                 ("USAGE" | "READ" | "WRITE", Object::Stage(_)) => {
@@ -604,6 +624,14 @@ impl Governance {
             self.may_read(role, table)
                 || self.may_ddl(role, "SELECT", &Object::DynamicTable(table.clone()))
         })
+    }
+
+    /// Whether `role` may read the views of schema `d.s` through `SELECT` on
+    /// all views of the schema: `USAGE` on its database and schema too.
+    pub fn may_read_views_in(&self, role: &str, d: &str, s: &str) -> bool {
+        self.has_privilege(role, "USAGE", &Object::Database(d.to_owned()))
+            && self.has_privilege(role, "USAGE", &Object::Schema(d.to_owned(), s.to_owned()))
+            && self.has_privilege(role, "SELECT", &Object::ViewsIn(d.to_owned(), s.to_owned()))
     }
 
     /// Whether `role` may read `table`: `USAGE` on its database and schema,

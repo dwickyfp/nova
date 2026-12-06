@@ -39,6 +39,7 @@ class AnalysisError:
     column: int | None = None
     statement_index: int | None = None
     hint: str | None = None
+    worksheet_command: str | None = None
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,98 @@ class OutputColumn:
 
 
 @dataclass(frozen=True)
+class WorksheetRequirements:
+    confirmation: bool
+    stage_export: bool
+    affected_rows: bool
+    switch_role: str | None
+    refusal: str | None
+
+
+def _worksheet(value: Any) -> WorksheetRequirements | None:
+    if value is None:
+        return None
+    obj = _require(value, Mapping, "worksheet")
+    role = obj.get("switch_role")
+    refusal = obj.get("refusal")
+    return WorksheetRequirements(
+        _require(obj.get("confirmation"), bool, "worksheet.confirmation"),
+        _require(obj.get("stage_export"), bool, "worksheet.stage_export"),
+        _require(obj.get("affected_rows"), bool, "worksheet.affected_rows"),
+        None if role is None else _require(role, str, "worksheet.switch_role"),
+        None if refusal is None else _require(refusal, str, "worksheet.refusal"),
+    )
+
+
+@dataclass(frozen=True)
+class UserStatement:
+    """``CREATE``, ``ALTER`` or ``DROP USER``, which the app applies through its user store."""
+
+    #: ``create``, ``set``, ``unset``, ``reset_password``, ``rename``, ``drop``
+    #: or ``other``.
+    action: str
+    name: str
+    #: Upper-case keys; booleans and strings as written, anything else as text.
+    properties: Mapping[str, Any]
+    unset: tuple[str, ...] = ()
+    if_exists: bool = False
+    if_not_exists: bool = False
+    or_replace: bool = False
+    rename_to: str | None = None
+
+
+@dataclass(frozen=True)
+class TaskDefinition:
+    """A ``CREATE TASK``: the app scheduler keeps Python bodies and mixed graphs."""
+
+    name: str
+    #: ``sql`` or ``python``.
+    language: str
+    #: The SQL statements as the engine prints them, or the Python code.
+    body: tuple[str, ...]
+    after: tuple[str, ...]
+    #: ``{"streams": [...], "connectives": ["and" | "or", ...]}``, or None.
+    when: Mapping[str, Any] | None
+    #: Upper-case keys: booleans, strings and lists as written; ``SCHEDULE``
+    #: as ``{"every": "5 MINUTES"}`` or ``{"cron": ..., "timezone": ...}``.
+    properties: Mapping[str, Any]
+    or_replace: bool = False
+    if_not_exists: bool = False
+
+
+@dataclass(frozen=True)
+class TaskAlteration:
+    """An ``ALTER TASK``: the app applies it to a task its scheduler owns."""
+
+    #: ``resume``, ``suspend``, ``set``, ``unset``, ``add_after``,
+    #: ``remove_after`` or ``other``.
+    action: str
+    name: str
+    properties: Mapping[str, Any]
+    unset: tuple[str, ...] = ()
+    after: tuple[str, ...] = ()
+    if_exists: bool = False
+    #: ``RESUME AFTER '<instant>'``.
+    resume_after: str | None = None
+
+
+@dataclass(frozen=True)
+class ModelDefinition:
+    """A ``CREATE MODEL ... AS query``: the app trains it after the gateway's
+    ``AuthorizeCreateModel``."""
+
+    name: str
+    #: Keys as the gateway spells them (``TYPE``, ``TARGET``,
+    #: ``TIMESTAMP_COLUMN``, ``SERIES``, ``OPTIONS``, ``COMMENT``); ``OPTIONS``
+    #: is a mapping, ``SERIES`` a list.
+    properties: Mapping[str, Any]
+    #: The training query, as the gateway writes it back.
+    query: str
+    or_replace: bool = False
+    if_not_exists: bool = False
+
+
+@dataclass(frozen=True)
 class AnalyzedStatement:
     index: int
     #: Byte offsets into the UTF-8 script, end exclusive, without the ``;``.
@@ -89,6 +182,14 @@ class AnalyzedStatement:
     #: A query's output columns, when bound.
     columns: tuple[OutputColumn, ...] | None
     error: AnalysisError | None
+    #: User DDL the app applies itself (W5 R11).
+    user: UserStatement | None = None
+    #: A task definition (W5 R11).
+    task: TaskDefinition | None = None
+    task_alter: TaskAlteration | None = None
+    model: ModelDefinition | None = None
+
+    worksheet: WorksheetRequirements | None = None
 
     def objects_with(self, *access: str) -> tuple[AnalyzedObject, ...]:
         """The objects used with one of ``access``."""
@@ -133,6 +234,11 @@ def _error(value: Any) -> AnalysisError | None:
     position = e.get("position") or {}
     return AnalysisError(
         code=_require(e.get("code"), str, "error.code"),
+        worksheet_command=(
+            None
+            if e.get("worksheet_command") is None
+            else _require(e["worksheet_command"], str, "error.worksheet_command")
+        ),
         sqlstate=_require(e.get("sqlstate"), str, "error.sqlstate"),
         message=_require(e.get("message"), str, "error.message"),
         line=position.get("line"),
@@ -180,6 +286,7 @@ def _statement(value: Any) -> AnalyzedStatement:
         line=_require(span.get("line"), int, "span.line"),
         column=_require(span.get("column"), int, "span.column"),
         kind=_require(s.get("kind"), str, "kind"),
+        worksheet=_worksheet(s.get("worksheet")),
         effects=_effects(s.get("effects")),
         read_only=_require(s.get("read_only"), bool, "read_only"),
         transaction_control=_require(s.get("transaction_control"), bool, "transaction_control"),
@@ -206,7 +313,71 @@ def _statement(value: Any) -> AnalyzedStatement:
             for c in _require(columns, list, "columns")
         ),
         error=_error(s.get("error")),
+        **_detail(s.get("detail")),
     )
+
+
+def _strings(value: Any, what: str) -> tuple[str, ...]:
+    return tuple(_require(v, str, what) for v in _require(value, list, what))
+
+
+def _detail(value: Any) -> dict[str, Any]:
+    if value is None:
+        return {}
+    d = _require(value, Mapping, "detail")
+    if "user" in d:
+        u = _require(d["user"], Mapping, "detail.user")
+        rename = u.get("rename_to")
+        return {"user": UserStatement(
+            action=_require(u.get("action"), str, "user.action"),
+            name=_require(u.get("name"), str, "user.name"),
+            properties=dict(_require(u.get("properties", {}), Mapping, "user.properties")),
+            unset=_strings(u.get("unset", []), "user.unset"),
+            if_exists=bool(_require(u.get("if_exists", False), bool, "user.if_exists")),
+            if_not_exists=bool(_require(u.get("if_not_exists", False), bool,
+                                        "user.if_not_exists")),
+            or_replace=bool(_require(u.get("or_replace", False), bool, "user.or_replace")),
+            rename_to=None if rename is None else _require(rename, str, "user.rename_to"),
+        )}
+    if "task" in d:
+        t = _require(d["task"], Mapping, "detail.task")
+        language = _require(t.get("language"), str, "task.language")
+        if language not in {"sql", "python"}:
+            raise AnalysisFormatError("task.language is not valid")
+        when = t.get("when")
+        return {"task": TaskDefinition(
+            name=_require(t.get("name"), str, "task.name"),
+            language=language,
+            body=_strings(t.get("body"), "task.body"),
+            after=_strings(t.get("after"), "task.after"),
+            when=None if when is None else dict(_require(when, Mapping, "task.when")),
+            properties=dict(_require(t.get("properties"), Mapping, "task.properties")),
+            or_replace=_require(t.get("or_replace"), bool, "task.or_replace"),
+            if_not_exists=_require(t.get("if_not_exists"), bool, "task.if_not_exists"),
+        )}
+    if "task_alter" in d:
+        a = _require(d["task_alter"], Mapping, "detail.task_alter")
+        resume_after = a.get("resume_after")
+        return {"task_alter": TaskAlteration(
+            action=_require(a.get("action"), str, "task_alter.action"),
+            name=_require(a.get("name"), str, "task_alter.name"),
+            properties=dict(_require(a.get("properties", {}), Mapping, "task_alter.properties")),
+            unset=_strings(a.get("unset", []), "task_alter.unset"),
+            after=_strings(a.get("after", []), "task_alter.after"),
+            if_exists=_require(a.get("if_exists", False), bool, "task_alter.if_exists"),
+            resume_after=None if resume_after is None
+            else _require(resume_after, str, "task_alter.resume_after"),
+        )}
+    if "model" in d:
+        m = _require(d["model"], Mapping, "detail.model")
+        return {"model": ModelDefinition(
+            name=_require(m.get("name"), str, "model.name"),
+            properties=dict(_require(m.get("properties"), Mapping, "model.properties")),
+            query=_require(m.get("query"), str, "model.query"),
+            or_replace=_require(m.get("or_replace", False), bool, "model.or_replace"),
+            if_not_exists=_require(m.get("if_not_exists", False), bool, "model.if_not_exists"),
+        )}
+    raise AnalysisFormatError("detail is not valid")
 
 
 def parse_analysis(payload: Mapping[str, Any]) -> StatementAnalysis:

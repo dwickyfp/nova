@@ -34,6 +34,7 @@ from app.modules.agents.semantic.runtime import (
     SemanticModelRouter,
 )
 from app.modules.assistant.schemas import ToolClassification
+from app.modules.assistant.security import session_security
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome, policy
 from app.modules.assistant.tools.query_execute import (
     ASSISTANT_MAX_PREVIEW_CHARS,
@@ -164,8 +165,9 @@ class SemanticSearchTool:
             f"LIMIT {int(self.max_rows)}"
         )
 
-        statements = [sql]
-        classification, decisions = policy.classify_statements(statements)
+        classification, decisions = await policy.classify_as_caller(
+            sql, identity=session_security(user), database=_context_value(context, "database"),
+        )
         if classification != "read_only":
             offending = next((d for d in decisions if not d.allowed), None)
             reason = offending.reason if offending else "The search is not read-only."

@@ -304,3 +304,42 @@ async def test_function_tokens_count_towards_the_dashboard_totals(service):
 
     assert data["summary"]["total_tokens"] == 340
     assert {row["source"] for row in data["coverage"]} >= {"functions", "function_tokens"}
+
+
+async def test_lakespace_functions_come_from_the_gateways_audited_batches(
+    connection, monkeypatch,
+):
+    """On the LakeSpace engine the calls are measured, not lexed (W5 R11)."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "app.sql_frontend.engine.current_engine",
+        lambda: SimpleNamespace(analyzes_statements=True),
+    )
+
+    def _no_lexer(sql):
+        raise AssertionError("the StarRocks lexer is not used on the LakeSpace engine")
+
+    monkeypatch.setattr(ai_usage, "sql_actions", _no_lexer)
+    conn, cursor = connection
+    later = NOW.replace(minute=5)
+    cursor.fetchall.return_value = [
+        {"log_id": "a3", "event_time": later, "user_name": "alice", "object_name": "AI_COMPLETE",
+         "status": "SUCCESS", "duration_ms": 30, "query_id": "q-1"},
+        {"log_id": "a2", "event_time": NOW, "user_name": "alice", "object_name": "AI_SENTIMENT",
+         "status": "DENIED", "duration_ms": 5, "query_id": "q-1"},
+        {"log_id": "a1", "event_time": NOW, "user_name": "bob", "object_name": "AI_FILTER",
+         "status": "SUCCESS", "duration_ms": 7, "query_id": None},
+    ]
+    events, limited = await AIUsageService()._functions(NOW, NOW, actor=ADMIN)
+    sql, params = conn.execute.call_args.args
+    assert "event_type='AI_FUNCTION'" in sql and "sql_text" not in sql
+    assert params == (NOW, NOW, ai_usage.SOURCE_LIMIT + 1)
+    assert not limited
+    by_id = {e["id"]: e for e in events}
+    assert by_id["query:q-1"]["action"] == "AI_COMPLETE + AI_SENTIMENT"
+    assert by_id["query:q-1"]["at"] == NOW.isoformat()
+    assert by_id["query:q-1"]["status"] == "denied"
+    assert by_id["query:q-1"]["duration_ms"] == 35
+    assert by_id["query:batch:a1"]["user_name"] == "bob"
+    assert by_id["query:batch:a1"]["action"] == "AI_FILTER"

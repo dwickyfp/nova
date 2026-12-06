@@ -223,8 +223,10 @@ async def get_task_runs(
     state: str | None = None,
     user: dict = require_read,
 ):
-    """Paginated task run history from information_schema.task_runs."""
+    """Paginated task run history: ``information_schema.task_runs`` on StarRocks,
+    ``SHOW TASK RUNS`` in the caller's own session on LakeSpace."""
     result = await monitoring_service.get_task_runs(
+        actor=actor_for(user),
         limit=limit,
         offset=offset,
         task_name=task_name,
@@ -237,8 +239,9 @@ async def get_task_runs(
 async def get_tasks(
     user: dict = require_read,
 ):
-    """List defined async tasks from information_schema.tasks."""
-    return await monitoring_service.get_tasks()
+    """List defined tasks: ``information_schema.tasks`` on StarRocks, ``SHOW
+    TASKS`` in the caller's own session on LakeSpace."""
+    return await monitoring_service.get_tasks(actor=actor_for(user))
 
 
 # ── Query Cost ───────────────────────────────────────────────────────
@@ -312,8 +315,11 @@ async def get_data_loads(
     load_type: str | None = None,
     user: dict = require_read,
 ):
-    """Paginated data load history from information_schema.loads."""
+    """Paginated load history: ``information_schema.loads`` on StarRocks, ``SHOW
+    LOADS`` in the caller's own session on LakeSpace (with rejected rows, the
+    first rejected row's place and the load log)."""
     result = await monitoring_service.get_data_loads(
+        actor=actor_for(user),
         limit=limit,
         offset=offset,
         state=state,
@@ -328,7 +334,7 @@ async def get_load_stats(
     user: dict = require_read,
 ):
     """Aggregate load stats: total, finished, cancelled, loading."""
-    result = await monitoring_service.get_load_stats()
+    result = await monitoring_service.get_load_stats(actor=actor_for(user))
     return LoadStatsResponse(**result)
 
 
@@ -344,7 +350,7 @@ async def get_alerts(
     Each rule reports ``firing`` / ``ok`` / ``unknown`` plus a severity, so the
     UI can distinguish "healthy" from "the engine did not expose this metric".
     """
-    return await monitoring_service.get_alerts()
+    return await monitoring_service.get_alerts(actor=actor_for(user))
 
 
 # ── Production readiness audit ───────────────────────────────────────

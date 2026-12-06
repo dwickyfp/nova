@@ -117,6 +117,7 @@ def gateway(
         "users": [
             {"name": "alice", "roles": ["analyst"]}, {"name": "bob", "roles": ["reader"]},
             {"name": "dana", "roles": ["analyst", "reader"]},  # switches roles
+            {"name": "ada", "roles": ["accountadmin"]},  # reads gateway metrics
             # Service principals (W5 R7). No role holds IMPERSONATE here.
             {"name": "lakespace_stream_writer", "kind": "service",
              "purposes": ["stream_writer"], "roles": ["reader"]},
@@ -128,6 +129,7 @@ def gateway(
              "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}],
              "privileges": [{"privilege": "create model", "on": "nova.public"}]},
             {"name": "reader", "grants": []},
+            {"name": "accountadmin", "grants": []},
         ],
     }
     try:
@@ -560,6 +562,58 @@ async def test_the_worksheet_database_list_comes_from_the_callers_gateway_sessio
     assert len(nova.opened) == 2
 
 
+async def test_monitoring_reads_the_gateway_as_the_caller(nova, audited) -> None:
+    from app.modules.monitoring.service import monitoring_service
+
+    alice = SecurityContext.from_session(_studio_user())
+    ada = SecurityContext.from_session(_studio_user("ada", "ACCOUNTADMIN"))
+    first = await _run(_studio_user(), "SELECT count(*) AS n FROM nova.public.emp")
+    assert first.error is None, first.error
+
+    # Running statements come from SHOW QUERIES on the caller's own session.
+    # This gateway keeps no query records, so it answers that itself.
+    with pytest.raises(StarRocksError, match="keeps no query records"):
+        await monitoring_service.get_active_queries(actor=alice)
+    assert nova.opened[-1] == ("alice", "analyst", 3)
+    # A malformed query ID is refused before any session opens.
+    opened = len(nova.opened)
+    assert await monitoring_service.kill_query("1; DROP", actor=alice) is False
+    assert len(nova.opened) == opened
+
+    # Only ACCOUNTADMIN reads the gateway's metrics; anyone else gets nothing.
+    assert await monitoring_service.get_fe_metrics_summary(actor=alice) == {}
+    summary = await monitoring_service.get_fe_metrics_summary(actor=ada)
+    assert summary["query_total"] >= 1 and summary["query_success"] >= 1
+    assert summary["connection_total"] >= 1
+    assert ("ada", "ACCOUNTADMIN", 3) in nova.opened
+
+
+async def test_alerts_on_lakespace_are_the_gateways_own_rules(nova, audited) -> None:
+    from app.modules.monitoring.service import monitoring_service
+
+    alice = SecurityContext.from_session(_studio_user())
+    ada = SecurityContext.from_session(_studio_user("ada", "ACCOUNTADMIN"))
+    done = await _run(_studio_user(), "SELECT count(*) AS n FROM nova.public.emp")
+    assert done.error is None, done.error
+
+    report = await monitoring_service.get_alerts(actor=ada)
+    by_id = {alert["id"]: alert for alert in report["alerts"]}
+    assert list(by_id) == [
+        "lakespace_gateway_unreachable",
+        "lakespace_query_error_rate_high",
+        "lakespace_query_latency_high",
+    ]
+    assert by_id["lakespace_gateway_unreachable"]["status"] == "ok"
+    # ada reads the metrics: the error rate is known (the select succeeded).
+    assert by_id["lakespace_query_error_rate_high"]["status"] in {"ok", "firing"}
+    assert by_id["lakespace_query_error_rate_high"]["value"] is not None
+    # alice may not read metrics: those rules are unknown, never ok.
+    statuses = {a["id"]: a["status"] for a in
+                (await monitoring_service.get_alerts(actor=alice))["alerts"]}
+    assert statuses["lakespace_query_error_rate_high"] == "unknown"
+    assert statuses["lakespace_gateway_unreachable"] == "ok"
+
+
 async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
     nova, gateway_audit
 ) -> None:
@@ -735,3 +789,87 @@ async def test_the_assistant_checks_sql_with_the_gateways_own_analysis(nova) -> 
     assert [s["dialect"] for s in script.data["statements"]] == [
         "LakeSpace query", "LakeSpace delete"]
     assert not script.data["objects_verified"]
+
+
+async def test_task_runs_and_tasks_are_read_in_the_callers_gateway_session(nova) -> None:
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.monitoring.service import monitoring_service
+
+    alice = SecurityContext.from_session(_studio_user())
+    # No task store in this gateway: the statements parse and run as alice,
+    # and list nothing.
+    assert await monitoring_service.get_task_runs(actor=alice, limit=50, offset=0) == {
+        "items": [], "total": 0
+    }
+    assert await monitoring_service.get_task_runs(
+        actor=alice, limit=50, offset=0, task_name="nova.public.nightly"
+    ) == {"items": [], "total": 0}
+    assert await monitoring_service.get_tasks(actor=alice) == []
+    assert nova.opened == [("alice", "analyst", 3)] * 3
+
+
+async def test_loads_are_read_in_the_callers_gateway_session(nova) -> None:
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.monitoring.service import monitoring_service
+
+    alice = SecurityContext.from_session(_studio_user())
+    # No object store in this gateway: SHOW LOADS parses and runs as alice
+    # in both scopes, and lists nothing.
+    assert await monitoring_service.get_data_loads(actor=alice, limit=50, offset=0) == {
+        "items": [], "total": 0
+    }
+    assert await monitoring_service.get_data_loads(
+        actor=alice, limit=50, offset=0, db_name="nova"
+    ) == {"items": [], "total": 0}
+    assert await monitoring_service.get_load_stats(actor=alice) == {
+        "total": 0, "finished": 0, "cancelled": 0, "loading": 0, "other": 0
+    }
+    # A database name that is not a plain name opens no session.
+    assert await monitoring_service.get_data_loads(
+        actor=alice, limit=50, offset=0, db_name='nova" OR 1=1'
+    ) == {"items": [], "total": 0}
+    assert nova.opened == [("alice", "analyst", 3)] * 3
+
+
+async def test_user_functions_are_asked_of_the_gateway_as_the_caller(nova) -> None:
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.functions import gateway as functions
+    from app.modules.functions.schemas import UDFCreate
+
+    alice = SecurityContext.from_session(_studio_user())
+    # This gateway keeps no function store: it refuses the statements itself,
+    # after alice signed in, and the app reports the refusal.
+    with pytest.raises(functions.GatewayFunctionError, match="not served yet"):
+        await functions.list_functions(alice, None)
+    body = UDFCreate(
+        name="net_price", database="nova", args=[{"name": "price", "type": "INT"}],
+        return_type="INT", body="price * 2",
+    )
+    with pytest.raises(functions.GatewayFunctionError, match="not served yet"):
+        await functions.create_function(body, alice)
+    # A Java function has no LakeSpace form: refused before any session.
+    with pytest.raises(functions.GatewayFunctionError, match="SQL functions only"):
+        await functions.create_function(body.model_copy(update={"function_type": "java"}), alice)
+    assert nova.opened == [("alice", "analyst", 3)] * 2
+
+
+async def test_the_worksheet_object_tree_comes_from_the_callers_gateway_session(nova) -> None:
+    from app.modules.objects.service import object_service
+
+    def ask(user: dict) -> dict:
+        return {"username": user["username"], "encrypted_password": "", "user": user}
+
+    alice, bob = _studio_user(), _studio_user("bob", "reader")
+    assert await object_service.list_schemas("nova", **ask(alice)) == [{"name": "public"}]
+    tree = await object_service.get_schema_tree("nova", "public", **ask(alice))
+    assert tree["tables"] == [{"name": "emp", "database": "nova", "type": "TABLE"}]
+    assert (tree["views"], tree["stages"], tree["tasks"]) == ([], [], [])
+    columns = await object_service.get_columns("nova", "emp", schema="public", **ask(alice))
+    # The columns a SELECT * returns under alice's policy; salary is masked.
+    assert [(c["name"], c["type"]) for c in columns] == [
+        ("dept", "VARCHAR"), ("name", "VARCHAR"), ("salary", "INT")
+    ]
+    # bob's role reads nothing: no schema, no table, no columns.
+    assert await object_service.list_schemas("nova", **ask(bob)) == []
+    assert await object_service.get_columns("nova", "emp", schema="public", **ask(bob)) == []
+    assert nova.opened == [("alice", "analyst", 3)] * 3 + [("bob", "reader", 3)] * 2

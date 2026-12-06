@@ -12,11 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from antlr4 import CommonTokenStream, Token
-
 from app.modules.agents.semantic.planning import SemanticPlanError
-from app.modules.query.dialect.parser import CaseInsensitiveInputStream, _RecordingErrorListener
-from app.sql_dialect.grammar import StarRocksLexer, StarRocksParser
 
 _INVALID = "Invalid or unbounded semantic expression."
 _REFUSED = "Subqueries, variables, and windows are not semantic expressions."
@@ -112,6 +108,10 @@ def _gateway_structure(value: str) -> ExpressionStructure:
 
 
 def _local_structure(value: str) -> ExpressionStructure:
+    """StarRocks only: the app grammar's reading of the expression. The
+    LakeSpace path never imports the grammar (W5 R11)."""
+    from app.sql_dialect.grammar import StarRocksParser
+
     tree = _parse_tree(value)
     columns: list[ExpressionColumn] = []
     for node in walk(tree):
@@ -162,6 +162,8 @@ def _local_structure(value: str) -> ExpressionStructure:
 
 def _additive_terms(expression: Any) -> list:
     """The top-level ``+``/``-`` operands of an expression, left to right."""
+    from app.sql_dialect.grammar import StarRocksParser
+
     node = expression
     # Unwrap the single-child wrappers the grammar puts around a value expression.
     while (
@@ -178,6 +180,14 @@ def _additive_terms(expression: Any) -> list:
 
 
 def _parse_tree(value: str) -> Any:
+    from antlr4 import CommonTokenStream, Token
+
+    from app.modules.query.dialect.parser import (
+        CaseInsensitiveInputStream,
+        _RecordingErrorListener,
+    )
+    from app.sql_dialect.grammar import StarRocksLexer, StarRocksParser
+
     listener = _RecordingErrorListener()
     lexer = StarRocksLexer(CaseInsensitiveInputStream(value))
     lexer.removeErrorListeners()

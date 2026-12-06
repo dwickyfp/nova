@@ -202,3 +202,16 @@ fn spans_are_byte_ranges_of_the_script() {
     assert_eq!(all[1].statement.position.line, 2);
     assert_eq!(all[1].statement.position.column, 3);
 }
+
+#[test]
+fn worksheet_dispatch_recognizes_application_functions_in_expressions() {
+    assert_eq!(
+        one("SELECT ML_PREDICT(1)").worksheet_app_call,
+        Some("ML_PREDICT")
+    );
+    assert_eq!(one("SELECT 'ML_PREDICT(1)'").worksheet_app_call, None);
+    assert_eq!(
+        one("SELECT catalog_fn.ml_predict(1)").worksheet_app_call,
+        None
+    );
+}

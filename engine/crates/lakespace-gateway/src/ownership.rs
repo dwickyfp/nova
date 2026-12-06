@@ -119,6 +119,16 @@ pub struct StoreOwners {
     store: Arc<dyn OwnershipStore>,
 }
 
+/// A live catalog object by name: `kind` is the store's kind name; `name` is
+/// `None` for a schema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub kind: &'static str,
+    pub database: String,
+    pub schema: String,
+    pub name: Option<String>,
+}
+
 /// The object catalog's live object of a name, by its object ID.
 #[async_trait]
 pub trait LiveObjects: Send + Sync {
@@ -128,6 +138,17 @@ pub trait LiveObjects: Send + Sync {
 
     async fn in_database(&self, _id: &str, _database: &str) -> Result<bool> {
         Ok(false)
+    }
+
+    /// Whether the live object `id` is a view.
+    async fn is_view(&self, _id: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// The live object with `id`, by name; `None` when there is none (a
+    /// dropped or unknown object).
+    async fn named(&self, _id: &str) -> Result<Option<Named>> {
+        Ok(None)
     }
 
     fn writable_catalog(&self) -> Option<&ObjectCatalog> {
@@ -146,6 +167,26 @@ impl LiveObjects for ObjectCatalog {
 
     fn writable_catalog(&self) -> Option<&ObjectCatalog> {
         Some(self)
+    }
+
+    async fn is_view(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .by_id(id)
+            .await?
+            .is_some_and(|object| object.kind == crate::objects::Kind::View))
+    }
+
+    async fn named(&self, id: &str) -> Result<Option<Named>> {
+        Ok(self
+            .by_id(id)
+            .await?
+            .filter(|o| o.dropped_at.is_none())
+            .map(|o| Named {
+                kind: o.kind.as_str(),
+                name: (o.kind != crate::objects::Kind::Schema).then(|| o.name.name.clone()),
+                database: o.name.database,
+                schema: o.name.schema,
+            }))
     }
 
     async fn live(&self, object: &Securable) -> Result<Option<String>> {
@@ -322,7 +363,7 @@ fn matches_kind(record: Kind, requested: ObjectKind) -> bool {
 struct WithOwners {
     inner: Arc<dyn PolicyProvider>,
     owners: Arc<dyn OwnerLookup>,
-    grants: Option<Arc<dyn GrantLookup>>,
+    grants: Option<Arc<crate::store_grants::StoreGrants>>,
     impersonations: Arc<dyn ImpersonationGrants>,
 }
 
@@ -360,8 +401,33 @@ impl PolicyProvider for WithOwners {
         self.inner.owner_table_policy(table, role)
     }
 
+    fn granted_table_policy(
+        &self,
+        table: &datafusion::common::TableReference,
+        role: &str,
+    ) -> Result<TablePolicy> {
+        self.inner.granted_table_policy(table, role)
+    }
+
+    /// The policy's answer, or the user store's grants as last read (W5 R2).
+    /// When the policy refuses and the store's grants are too old to
+    /// answer, the activation fails rather than refuse or allow.
     fn may_activate(&self, user: &str, role: &str) -> Result<bool> {
-        self.inner.may_activate(user, role)
+        if self.inner.may_activate(user, role)? {
+            return Ok(true);
+        }
+        let Some(grants) = &self.grants else {
+            return Ok(false);
+        };
+        grants
+            .current()
+            .map(|store| store.may_activate(user, role))
+            .ok_or_else(|| {
+                LakeSpaceError::new(
+                    ErrorCode::StorageUnavailable,
+                    "the role grants of the policy store are not loaded",
+                )
+            })
     }
 
     fn sandbox_roles(&self, role: &str, database: &str) -> Result<Option<Vec<String>>> {
@@ -381,7 +447,7 @@ impl PolicyProvider for WithOwners {
     }
 
     fn grants(&self) -> Option<Arc<dyn GrantLookup>> {
-        self.grants.clone()
+        self.grants.clone().map(|g| g as Arc<dyn GrantLookup>)
     }
 
     /// From the policy store's grants as last read: grants that are too old
@@ -412,7 +478,7 @@ pub async fn with_store_owners(
     store: Arc<dyn OwnershipStore>,
     impersonations: Arc<dyn ImpersonationGrants>,
     config: &GatewayConfig,
-) -> std::result::Result<(Arc<dyn PolicyProvider>, Option<tokio::task::JoinHandle<()>>), String> {
+) -> std::result::Result<StoreBacked, String> {
     // GatewayConfig::check allows one object catalog with a policy store.
     let (Some(db), Some(settings)) = (
         config
@@ -421,7 +487,11 @@ pub async fn with_store_owners(
             .find_map(|d| d.iceberg.engine_db.as_deref()),
         &config.policy_store,
     ) else {
-        return Ok((provider, None));
+        return Ok(StoreBacked {
+            provider,
+            grants: None,
+            refresh: None,
+        });
     };
     let catalog: Arc<dyn LiveObjects> = Arc::new(
         ObjectCatalog::connect(db)
@@ -432,20 +502,30 @@ pub async fn with_store_owners(
         crate::policy_store::PgPrivileges::new(&settings.db, &settings.epoch)
             .map_err(|e| format!("policy_store: {}", e.message))?,
     );
-    let grants = Arc::new(crate::store_grants::StoreGrants::new(
-        catalog.clone(),
-        crate::store_grants::MAX_AGE,
-    ));
+    // The same store records GRANT and REVOKE as the signed-in user (0078).
+    let grants = Arc::new(
+        crate::store_grants::StoreGrants::new(catalog.clone(), crate::store_grants::MAX_AGE)
+            .with_writer(reader.clone()),
+    );
     let refresh = grants.clone().refresh(reader, crate::store_grants::REFRESH);
-    Ok((
-        Arc::new(WithOwners {
+    Ok(StoreBacked {
+        provider: Arc::new(WithOwners {
             inner: provider,
             owners: Arc::new(StoreOwners::new(catalog, store)),
-            grants: Some(grants),
+            grants: Some(grants.clone()),
             impersonations,
         }),
-        Some(refresh),
-    ))
+        grants: Some(grants),
+        refresh: Some(refresh),
+    })
+}
+
+/// What [`with_store_owners`] returns: the provider, the store's grants and
+/// users as last read, and the task that reads them again.
+pub struct StoreBacked {
+    pub provider: Arc<dyn PolicyProvider>,
+    pub grants: Option<Arc<crate::store_grants::StoreGrants>>,
+    pub refresh: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// Reports each reconciler repair as an `ownership_repair` audit record
@@ -556,6 +636,49 @@ mod tests {
         async fn owner(&self, _: &Securable) -> Result<Option<String>> {
             Ok(None)
         }
+    }
+
+    #[derive(Debug)]
+    struct NoObjects;
+
+    #[async_trait]
+    impl LiveObjects for NoObjects {
+        async fn live(&self, _: &Securable) -> Result<Option<String>> {
+            Ok(None)
+        }
+    }
+
+    /// A role the policy refuses is activated from the user store's grants
+    /// as last read; grants too old to answer fail the activation.
+    #[test]
+    fn the_user_store_adds_role_activations() {
+        let grants = Arc::new(crate::store_grants::StoreGrants::new(
+            Arc::new(NoObjects),
+            Duration::from_millis(50),
+        ));
+        let wrapped = WithOwners {
+            inner: Arc::new(Janitor),
+            owners: Arc::new(NoOwners),
+            grants: Some(grants.clone()),
+            impersonations: Arc::new(crate::impersonation::Snapshot::new(Duration::from_secs(60))),
+        };
+        // The policy's own answer needs no store.
+        assert!(wrapped.may_activate("jan", "JANITOR").unwrap());
+        let unloaded = wrapped.may_activate("ana", "analyst").unwrap_err();
+        assert_eq!(unloaded.code, ErrorCode::StorageUnavailable);
+        grants.replace(crate::policy_store::StoredPrivileges {
+            revision: 3,
+            roles: vec![("analyst".into(), vec![])],
+            grants: vec![],
+            users: vec![("ana".into(), vec!["analyst".into()])],
+        });
+        assert!(wrapped.may_activate("ana", "analyst").unwrap());
+        assert!(!wrapped.may_activate("bo", "analyst").unwrap());
+        std::thread::sleep(Duration::from_millis(80));
+        assert_eq!(
+            wrapped.may_activate("ana", "analyst").unwrap_err().code,
+            ErrorCode::StorageUnavailable
+        );
     }
 
     /// The store's owners are added; every other answer is the policy's.

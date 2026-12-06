@@ -69,6 +69,28 @@ SET DEFAULT ROLE DOCS_QA_ACL_ANALYST TO docs_qa_acl_user4;
 > *Assign roles through Ranger after creating the account*. Use the three
 > statements above.
 
+### Users with SQL on the LakeSpace engine
+
+On the LakeSpace engine, user statements name the default role in the same
+statement and never carry a password. Set the first password on the Users
+page; until then the user cannot sign in.
+
+```sql
+CREATE USER docs_qa_acl_user5 DEFAULT_ROLE = DOCS_QA_ACL_ANALYST;
+ALTER USER docs_qa_acl_user5 SET MUST_CHANGE_PASSWORD = FALSE;
+ALTER USER docs_qa_acl_user5 SET DISABLED = TRUE;
+DROP USER IF EXISTS docs_qa_acl_user5;
+```
+
+- `CREATE USER` needs `DEFAULT_ROLE`. A new user must choose their own
+  password at first sign-in unless you set `MUST_CHANGE_PASSWORD = FALSE`.
+- `ALTER USER ... SET` takes `DEFAULT_ROLE`, `MUST_CHANGE_PASSWORD` and
+  `DISABLED`. `DISABLED = TRUE` locks the account; `FALSE` unlocks it.
+- To set or reset a password, rename a user or clear a setting, use the Users
+  page. These statements are refused in a worksheet.
+- The same rules apply as on the Users page: only a role that may manage users
+  can run them, and each change is recorded in the audit log.
+
 ## Give a user another role
 
 1. In the user's row, open the **...** menu and click **Grant role**.
@@ -129,6 +151,22 @@ undone.
 
 In SQL, `DROP USER docs_qa_acl_user4;` asks you to confirm before it runs,
 because it cannot be undone.
+
+## On the LakeSpace engine
+
+When your workspace runs on the LakeSpace engine, this page works the same way,
+with these differences:
+
+- Role names are shown in lowercase, as LakeSpace stores them.
+- A new user, and a user whose password you reset, must choose a new password
+  the next time they sign in.
+- A user has exactly one default role. Nova also gives the user that role if
+  you did not grant it.
+- Connection limits, a default catalog or database, and session properties are
+  not available. A request that sets them is refused.
+- If someone else changed the same user while you were editing, the change is
+  refused. Refresh the page and try again.
+- The last enabled user with `ACCOUNTADMIN` cannot be deleted.
 
 ## Limits and errors
 

@@ -11,7 +11,7 @@ These endpoints power the Snowsight-style sidebar tree:
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.deps import get_current_user
 from app.modules.objects.service import object_service
@@ -167,14 +167,17 @@ async def get_columns(
     database: str,
     table: str,
     role: str | None = None,
+    schema: str | None = Query(None),
 ):
-    """Get column list for a table or view."""
+    """Get column list for a table or view (``schema`` names it on LakeSpace)."""
     columns = await object_service.get_columns(
         database,
         table,
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         role=role,
+        schema=schema,
+        user=user,
     )
     return {"columns": columns, "count": len(columns)}
 
@@ -210,6 +213,7 @@ async def list_schemas(
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         role=role,
+        user=user,
     )
     return {"schemas": schemas, "count": len(schemas)}
 
@@ -227,4 +231,5 @@ async def get_schema_tree(
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         role=role,
+        user=user,
     )

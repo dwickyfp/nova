@@ -30,6 +30,10 @@
 //! - The result has one row per file: `file`, `status` (`LOADED`,
 //!   `PARTIALLY_LOADED`, `LOAD_FAILED`, `SKIPPED`), `rows_loaded`,
 //!   `rows_skipped` and `note`.
+//! - **History.** A load that read at least one file is recorded in the
+//!   load history ([`super::loads`]) once it committed or failed, with
+//!   where its first rejected row is (`ON_ERROR = CONTINUE` reads each file
+//!   in order for that) but never a value.
 //! - Not served yet: loading from a query over a stage, and the
 //!   `SKIP_ROWS`, `ENCODING` and `STRIP_OUTER_ARRAY` format options.
 //!   Unloading (`COPY INTO @stage`) is [`super::unload`].
@@ -57,7 +61,7 @@ use sqlparser::ast::Ident;
 use crate::ast::{Copy, CopySource, Property, PropertyValue};
 use crate::error::{ErrorCode, LakeSpaceError, Result};
 
-use super::dml::InsertColumn;
+use super::dml::{InsertColumn, TableWrite};
 use super::merge::MergeBase;
 use super::stages::{self, FileFormat, FormatType, ResolvedStage, StageAccess, StagedFile};
 use super::{LakeSpaceSession, engine_error, policy};
@@ -227,7 +231,25 @@ struct Outcome {
     /// Rows left out under `ON_ERROR = CONTINUE`.
     skipped: Arc<AtomicU64>,
     note: Arc<Mutex<Option<String>>>,
+    /// The error code of a file that failed; the load history keeps it in
+    /// place of the note, which may quote a value.
+    code: Arc<Mutex<Option<&'static str>>>,
+    /// The first row `ON_ERROR = CONTINUE` left out.
+    first: Arc<Mutex<Option<Rejected>>>,
 }
+
+/// A row left out: its 1-based number among the file's data rows, the
+/// target column and why.
+#[derive(Debug, Clone)]
+struct Rejected {
+    row: u64,
+    column: String,
+    reason: String,
+}
+
+/// Why a row was left out, as `castable_rows` codes it.
+const DOES_NOT_CAST: u8 = 1;
+const EMPTY_NOT_NULL: u8 = 2;
 
 impl Outcome {
     fn new(path: &str, status: &'static str, note: Option<String>) -> Self {
@@ -237,6 +259,32 @@ impl Outcome {
             rows: Arc::default(),
             skipped: Arc::default(),
             note: Arc::new(Mutex::new(note)),
+            code: Arc::default(),
+            first: Arc::default(),
+        }
+    }
+
+    /// The file's entry in the load log: never an engine message.
+    fn logged(&self, failed: bool) -> super::loads::LoadFile {
+        let (status, note) = self.report();
+        let code = *self.code.lock().unwrap_or_else(|p| p.into_inner());
+        let (status, note) = match (failed, status) {
+            // Nothing of a failed load committed.
+            (true, "SKIPPED") => ("SKIPPED", note),
+            (true, _) => ("LOAD_FAILED", code.map(str::to_owned)),
+            (false, "LOAD_FAILED") => (
+                "LOAD_FAILED",
+                Some(code.unwrap_or("LAKESPACE_INTERNAL").to_owned()),
+            ),
+            (false, status) => (status, note),
+        };
+        let counted = |n: &AtomicU64| if failed { 0 } else { n.load(Ordering::Relaxed) };
+        super::loads::LoadFile {
+            file: self.path.clone(),
+            status: status.to_owned(),
+            rows_loaded: counted(self.rows.as_ref()),
+            rows_rejected: counted(self.skipped.as_ref()),
+            note,
         }
     }
 
@@ -413,9 +461,103 @@ impl LakeSpaceSession {
         if loading.is_empty() {
             return result(&outcomes);
         }
+        let started = SystemTime::now();
+        let attempt = self
+            .load_files(
+                &o,
+                &reference,
+                &stage,
+                &format,
+                &target,
+                &slots,
+                loading,
+                &hook,
+                &mut outcomes,
+            )
+            .await;
+        outcomes.sort_by(|a, b| a.path.cmp(&b.path));
+        let record = self.load_record(
+            &reference,
+            &stage,
+            &outcomes,
+            attempt.as_ref().err(),
+            started,
+        );
+        let recorded = hook
+            .record_load(reference.catalog().unwrap_or_default(), &record)
+            .await;
+        attempt?;
+        let batch = result(&outcomes)?;
+        if recorded.is_err() {
+            return with_warning(batch, super::loads::UNRECORDED);
+        }
+        Ok(batch)
+    }
 
+    /// The load's record ([`super::loads`]): never a value it read.
+    fn load_record(
+        &self,
+        table: &TableReference,
+        stage: &ResolvedStage,
+        outcomes: &[Outcome],
+        failure: Option<&LakeSpaceError>,
+        started: SystemTime,
+    ) -> super::loads::LoadRecord {
+        let failed = failure.is_some();
+        let files: Vec<_> = outcomes.iter().map(|o| o.logged(failed)).collect();
+        let first_rejected = (!failed)
+            .then(|| {
+                outcomes.iter().find_map(|o| {
+                    let first = o.first.lock().unwrap_or_else(|p| p.into_inner()).clone()?;
+                    // A file that failed loaded none of its rows.
+                    (o.report().0 == "PARTIALLY_LOADED").then_some((o, first))
+                })
+            })
+            .flatten()
+            .map(|(o, first)| super::loads::FirstRejected {
+                file: o.path.clone(),
+                row: first.row,
+                column: first.column.clone(),
+                reason: first.reason.clone(),
+            });
+        super::loads::LoadRecord {
+            load_id: self
+                .query_id()
+                .unwrap_or_else(|| uuid::Uuid::now_v7().to_string()),
+            table: table.clone(),
+            stage: stage.name.clone(),
+            user: self.user.clone().unwrap_or_default(),
+            role: self.role.clone().unwrap_or_default(),
+            run: self.task_run(),
+            pipe: None,
+            state: super::loads::LoadRecord::state_of(&files, failed).to_owned(),
+            error_code: failure.map(|e| e.code.as_str().to_owned()),
+            rows_loaded: files.iter().map(|f| f.rows_loaded).sum(),
+            rows_rejected: files.iter().map(|f| f.rows_rejected).sum(),
+            first_rejected,
+            files,
+            started_at: started,
+            finished_at: SystemTime::now(),
+        }
+    }
+
+    /// Reads the `loading` files and commits their rows as one snapshot;
+    /// `outcomes` gains each file's.
+    #[allow(clippy::too_many_arguments)]
+    async fn load_files(
+        &self,
+        o: &Options,
+        reference: &TableReference,
+        stage: &ResolvedStage,
+        format: &FileFormat,
+        target: &CopyTarget,
+        slots: &[usize],
+        loading: Vec<(&StagedFile, String)>,
+        hook: &Arc<dyn TableWrite>,
+        outcomes: &mut Vec<Outcome>,
+    ) -> Result<()> {
         // Read each file as its own plan, shaped to the table.
-        let store = self.stage_store(&stage).await?;
+        let store = self.stage_store(stage).await?;
         let url = ObjectStoreUrl::parse(format!(
             "lakespace-stage://{}",
             uuid::Uuid::now_v7().simple()
@@ -435,19 +577,20 @@ impl LakeSpaceSession {
                         store.root, f.path
                     ))
                 );
-                let df = self.read_files(vec![location], &format).await?;
-                let df = null_if(df, &format)?;
+                let df = self.read_files(vec![location], format).await?;
+                let df = null_if(df, format)?;
                 let (plan, file_slots) =
-                    self.file_columns(df, &target.columns, &slots, o.match_by_name, &f.path)?;
+                    self.file_columns(df, &target.columns, slots, o.match_by_name, &f.path)?;
                 let outcome = Outcome::new(&f.path, "LOADED", None);
                 let plan = match o.on_error {
                     OnError::Continue => {
-                        castable_rows(plan, &target.columns, &file_slots, &outcome.skipped)?
+                        castable_rows(plan, &target.columns, &file_slots, &outcome)?
                     }
                     OnError::Abort | OnError::SkipFile => plan,
                 };
+                let ordered = o.on_error == OnError::Continue;
                 let rows = self
-                    .shaped_rows(plan, None, &target.columns, &file_slots)
+                    .shaped_rows(plan, None, &target.columns, &file_slots, ordered)
                     .await?;
                 streams.push(FileRows {
                     rows,
@@ -455,6 +598,8 @@ impl LakeSpaceSession {
                     count: outcome.rows.clone(),
                     skipped: outcome.skipped.clone(),
                     note: outcome.note.clone(),
+                    code: outcome.code.clone(),
+                    first: outcome.first.clone(),
                 });
                 outcomes.push(outcome);
             }
@@ -475,7 +620,7 @@ impl LakeSpaceSession {
                 .collect::<Vec<_>>(),
         ));
         let rows = chained(streams, o.on_error, loaded.clone());
-        let check = self.stage_check(&stage)?;
+        let check = self.stage_check(stage)?;
         let checked = rows.chain(futures::stream::once(check).filter_map(|r| async move {
             match r {
                 Ok(()) => None,
@@ -486,7 +631,7 @@ impl LakeSpaceSession {
         }));
         let written = hook
             .copy(
-                &reference,
+                reference,
                 &target.base,
                 Box::pin(RecordBatchStreamAdapter::new(schema, checked)),
                 &loaded,
@@ -495,9 +640,7 @@ impl LakeSpaceSession {
         let _ = registry
             .object_store_registry
             .deregister_store(url.as_ref());
-        written?;
-        outcomes.sort_by(|a, b| a.path.cmp(&b.path));
-        result(&outcomes)
+        written.map(|_| ())
     }
 
     /// Staged files as one plan: CSV columns read as text.
@@ -675,16 +818,19 @@ pub(super) fn null_if(df: DataFrame, format: &FileFormat) -> Result<DataFrame> {
 }
 
 /// `plan` without the rows that would not load: a value that does not cast
-/// to its column, or no value for a `NOT NULL` column. `skipped` counts
-/// them as they are read. A column with an extension type (`VARIANT`)
-/// takes any value its conversion rule takes; one it refuses fails the file.
+/// to its column, or no value for a `NOT NULL` column. `outcome` counts
+/// them as they are read and keeps the first one's place, so the plan must
+/// run as one partition (`shaped_rows` with `ordered`). A column with an
+/// extension type (`VARIANT`) takes any value its conversion rule takes;
+/// one it refuses fails the file.
 fn castable_rows(
     plan: LogicalPlan,
     target: &[InsertColumn],
     slots: &[usize],
-    skipped: &Arc<AtomicU64>,
+    outcome: &Outcome,
 ) -> Result<LogicalPlan> {
-    let mut ok = lit(true);
+    // Per column: 0 when the value loads, else why it does not.
+    let mut codes = vec![];
     for (column, slot) in plan.schema().columns().into_iter().zip(slots) {
         let t = &target[*slot];
         let value = Expr::Column(column);
@@ -697,27 +843,47 @@ fn castable_rows(
         } else {
             lit(true)
         };
-        ok = ok.and(match t.nullable {
-            true => casts,
-            false => value.is_not_null().and(casts),
-        });
+        let mut code = if t.nullable {
+            when(!casts, lit(DOES_NOT_CAST as i8))
+        } else {
+            when(value.is_null(), lit(EMPTY_NOT_NULL as i8)).when(!casts, lit(DOES_NOT_CAST as i8))
+        };
+        codes.push(code.otherwise(lit(0i8)).map_err(engine_error)?);
+    }
+    if codes.is_empty() {
+        codes.push(lit(0i8));
     }
     let counted = ScalarUDF::new_from_impl(CountRejected {
-        rejected: skipped.clone(),
-        signature: Signature::exact(vec![DataType::Boolean], Volatility::Volatile),
+        rejected: outcome.skipped.clone(),
+        seen: Arc::default(),
+        first: outcome.first.clone(),
+        columns: slots
+            .iter()
+            .map(|s| {
+                let t = &target[*s];
+                (t.name.clone(), super::types::type_name(&t.field()))
+            })
+            .collect(),
+        signature: Signature::variadic_any(Volatility::Volatile),
     });
     LogicalPlanBuilder::from(plan)
-        .filter(counted.call(vec![ok]))
+        .filter(counted.call(codes))
         .and_then(|b| b.build())
         .map_err(engine_error)
 }
 
-/// Passes each row's verdict through and counts the rows it rejects.
-/// Volatile, so the filter that holds it runs once per row and is never
-/// pushed into a file scan.
+/// Takes each row's per-column codes, passes whether the row loads, counts
+/// the rows it rejects and keeps the first one's place. Volatile, so the
+/// filter that holds it runs once per row and is never pushed into a file
+/// scan.
 #[derive(Debug)]
 struct CountRejected {
     rejected: Arc<AtomicU64>,
+    /// Rows seen before this batch, for row numbers.
+    seen: Arc<AtomicU64>,
+    first: Arc<Mutex<Option<Rejected>>>,
+    /// The target column of each argument: its name and SQL type.
+    columns: Vec<(String, String)>,
     signature: Signature,
 }
 
@@ -752,10 +918,51 @@ impl ScalarUDFImpl for CountRejected {
         &self,
         args: ScalarFunctionArgs,
     ) -> datafusion::error::Result<ColumnarValue> {
-        let verdict = args.args[0].to_array(args.number_rows)?;
-        let rejected = verdict.as_boolean().false_count() + verdict.null_count();
-        self.rejected.fetch_add(rejected as u64, Ordering::Relaxed);
-        Ok(ColumnarValue::Array(verdict))
+        let rows = args.number_rows;
+        let codes = args
+            .args
+            .iter()
+            .map(|a| a.to_array(rows))
+            .collect::<datafusion::error::Result<Vec<_>>>()?;
+        let codes: Vec<&arrow::array::Int8Array> = codes
+            .iter()
+            .map(|c| c.as_primitive::<arrow::datatypes::Int8Type>())
+            .collect();
+        let seen = self.seen.fetch_add(rows as u64, Ordering::Relaxed);
+        let mut verdict = Vec::with_capacity(rows);
+        let mut rejected = 0u64;
+        for row in 0..rows {
+            let failed = codes
+                .iter()
+                .enumerate()
+                .find(|(_, c)| c.is_null(row) || c.value(row) != 0);
+            if let Some((arg, c)) = failed {
+                rejected += 1;
+                let mut first = self.first.lock().unwrap_or_else(|p| p.into_inner());
+                if first.is_none() {
+                    let (name, data_type) = self
+                        .columns
+                        .get(arg)
+                        .cloned()
+                        .unwrap_or_else(|| (format!("column {}", arg + 1), String::new()));
+                    let empty = !c.is_null(row) && c.value(row) as u8 == EMPTY_NOT_NULL;
+                    *first = Some(Rejected {
+                        row: seen + row as u64 + 1,
+                        column: name,
+                        reason: if empty {
+                            "is empty for a NOT NULL column".to_owned()
+                        } else {
+                            format!("does not cast to {data_type}")
+                        },
+                    });
+                }
+            }
+            verdict.push(failed.is_none());
+        }
+        self.rejected.fetch_add(rejected, Ordering::Relaxed);
+        Ok(ColumnarValue::Array(Arc::new(
+            arrow::array::BooleanArray::from(verdict),
+        )))
     }
 }
 
@@ -766,6 +973,8 @@ struct FileRows {
     count: Arc<AtomicU64>,
     skipped: Arc<AtomicU64>,
     note: Arc<Mutex<Option<String>>>,
+    code: Arc<Mutex<Option<&'static str>>>,
+    first: Arc<Mutex<Option<Rejected>>>,
 }
 
 /// The files' rows one file after another. A file whose rows are all read
@@ -783,6 +992,8 @@ fn chained(
             count,
             skipped,
             note,
+            code,
+            first,
         } = file;
         let loaded = loaded.clone();
         match on_error {
@@ -809,9 +1020,11 @@ fn chained(
                         batches
                     }
                     Err(e) => {
+                        let e = engine_error(e);
                         skipped.store(0, Ordering::Relaxed);
-                        *note.lock().unwrap_or_else(|p| p.into_inner()) =
-                            Some(engine_error(e).message);
+                        *first.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                        *code.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.code.as_str());
+                        *note.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.message);
                         vec![]
                     }
                 }
@@ -820,4 +1033,17 @@ fn chained(
             .boxed(),
         }
     })
+}
+
+/// `batch` carrying `warning` as its schema's warning, as a cut `SHOW` does.
+fn with_warning(batch: RecordBatch, warning: &str) -> Result<RecordBatch> {
+    let schema = Schema::new(batch.schema().fields().clone()).with_metadata(
+        std::collections::HashMap::from([(
+            super::discovery::WARNING.to_owned(),
+            warning.to_owned(),
+        )]),
+    );
+    batch
+        .with_schema(Arc::new(schema))
+        .map_err(|e| engine_error(e.into()))
 }

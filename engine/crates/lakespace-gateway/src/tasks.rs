@@ -280,6 +280,11 @@ impl Runner {
             };
             let mut session = (self.factory)(&principal);
             session.set_query_history(self.coordinator.clone());
+            // The loads its statements make belong to this run.
+            session.set_task_run(Some(lakespace_sql::plan::loads::LoadRun {
+                task_id: run.task_id.clone(),
+                run_id: run.id.clone(),
+            }));
             if let Some(purpose) = &run.service_purpose {
                 session.set_service_purpose(purpose.clone());
             }

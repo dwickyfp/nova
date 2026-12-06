@@ -1435,21 +1435,26 @@ impl FlightSqlService for FlightSqlGateway {
                 | crate::analyze::VERIFY_SEMANTIC
                 | crate::analyze::AUTOPILOT_STRUCTURE
                 | crate::analyze::ANALYZE_EXPRESSIONS
+                | crate::analyze::ANALYZE_JOINS
         ) {
             let structural = action == crate::analyze::AUTOPILOT_STRUCTURE;
             let verify = action == crate::analyze::VERIFY_SEMANTIC;
             let expressions = action == crate::analyze::ANALYZE_EXPRESSIONS;
+            let joins = action == crate::analyze::ANALYZE_JOINS;
             let event = if structural {
                 "autopilot_structure"
             } else if expressions {
                 "analyze_expressions"
+            } else if joins {
+                "analyze_joins"
             } else if verify {
                 "verify_semantic_query"
             } else {
                 "analyze_statements"
             };
             let session = self.any_session(request.metadata())?;
-            if !expressions {
+            // Syntax-only actions: they read no catalog and no data.
+            if !expressions && !joins {
                 refuse_syntax_only(&session)?;
             }
             let analysed = {
@@ -1458,6 +1463,8 @@ impl FlightSqlService for FlightSqlGateway {
                     crate::analyze::autopilot_request(&nova, &request.get_ref().body).await
                 } else if expressions {
                     crate::analyze::expressions_request(&request.get_ref().body)
+                } else if joins {
+                    crate::analyze::joins_request(&request.get_ref().body)
                 } else if verify
                     && session
                         .asserted
