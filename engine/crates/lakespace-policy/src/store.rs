@@ -163,7 +163,8 @@ impl Governance {
     /// The roles and role hierarchy the policy store holds (metadata 0068),
     /// as `(role, roles it inherits directly)`, at store revision
     /// `revision`; no user, privilege or policy. `accountadmin` always
-    /// exists. Privileges are added with [`add_privilege`](Self::add_privilege).
+    /// exists. Users are added with [`add_user`](Self::add_user) and
+    /// privileges with [`add_privilege`](Self::add_privilege).
     pub fn from_store(
         roles: impl IntoIterator<Item = (String, Vec<String>)>,
         revision: String,
@@ -180,6 +181,11 @@ impl Governance {
             }
         }
         g
+    }
+
+    /// `user` is granted `roles` directly (the user store, metadata 0065).
+    pub fn add_user(&mut self, user: &str, roles: impl IntoIterator<Item = String>) {
+        self.users.entry(user.to_owned()).or_default().extend(roles);
     }
 
     /// `role` holds `privilege` (upper case, as the store and scripts
