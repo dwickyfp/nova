@@ -529,7 +529,9 @@ class SemanticQueryTool:
                 error="The model produced no SQL.",
                 trace_detail=trace,
             )
-        classification, decisions = policy.classify_statements(statements)
+        classification, decisions = await policy.classify_as_caller(
+            sql, identity=session_security(user), database=_context_value(context, "database"),
+        )
         if classification != "read_only":
             offending = next((d for d in decisions if not d.allowed), None)
             reason = offending.reason if offending else "The generated SQL is not read-only."
@@ -893,7 +895,6 @@ class SemanticQueryTool:
         columns and rows and all results; ``None`` when it cannot run, so the
         caller reports the original gap.
         """
-        from app.common.sql_guard import split_sql_statements
         from app.modules.query.service import query_service
 
         plan = anchored.plan
@@ -911,7 +912,9 @@ class SemanticQueryTool:
             sql = self._compiler.compile(semantic_ir, plan, time_context=time_context).sql
         except (SemanticPlanError, KeyError, ValueError):
             return None
-        classification, _decisions = policy.classify_statements(split_sql_statements(sql))
+        classification, _decisions = await policy.classify_as_caller(
+            sql, identity=security, database=_context_value(context, "database"),
+        )
         if classification != "read_only":
             return None
         if callable(getattr(context, "execution_time_sink", None)):
