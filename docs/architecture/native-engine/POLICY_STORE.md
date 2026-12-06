@@ -148,6 +148,31 @@ a user is refused, and the static configuration has no user privileges.
 - Tests: `backend/tests/integration/test_metadata_policy_impersonation.py`
   on PG17 in CI's metadata job.
 
+## App API
+
+`app.modules.access_control.policy_store.LakeSpacePolicyRepository` is the
+app's API over the functions above, inside the caller's actor-bound metadata
+transaction (`metadata_db().transaction(actor)`). It reads the roles with
+their revisions and what each inherits (`roles()`), every grant (`grants()`)
+and every `IMPERSONATE` grant (`impersonations()`), each with the store
+revision. It changes them through the same functions: `create_role`,
+`set_role_comment`, `drop_role`, `grant_role` and `revoke_role` for the
+hierarchy; `grant_on_object` and `revoke_on_object` by object ID;
+`grant_by_name` and `revoke_by_name` for the account, a database, and `ALL` or
+`FUTURE`; and `grant_impersonation` and `revoke_impersonation`. It adds no rule
+of its own. The store's refusals reach the caller as the metadata database's
+errors:
+
+- `MetadataPermissionDenied` (`42501`)
+- `MetadataConflict` (`40001`, a stale revision)
+- `MetadataIntegrityViolation` (`23503` or `23514`)
+- `MetadataOperationFailed` (an unknown role)
+
+Users and their role assignments are `app.modules.auth.user_store.LakeSpaceUserRepository`
+(0065). The user import (D3.6) and the users and roles administration on the
+LakeSpace engine use these two. Tests: `backend/tests/integration/test_metadata_policy_store_api.py`
+on PG17 in CI's metadata job.
+
 ## Why object IDs, and why no shared transaction
 
 - **Object IDs, not names.** An object that takes a dropped object's name
