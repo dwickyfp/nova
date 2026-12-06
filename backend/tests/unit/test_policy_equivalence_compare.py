@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.policy_equivalence.compare import classify, normalize, nova_mask, ranger_mask
+from app.integrations.ranger.equivalence import classify, normalize, nova_mask, ranger_mask
 from tests.policy_equivalence.corpus import corpora, fixed, generated
 
 

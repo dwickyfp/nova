@@ -53,6 +53,7 @@ struct Corpus {
 #[derive(Deserialize)]
 struct Table {
     name: String,
+    parts: Option<[String; 3]>,
     columns: Vec<Column>,
 }
 
@@ -64,6 +65,7 @@ struct Column {
 
 #[derive(Deserialize)]
 struct Case {
+    parts: Option<[String; 3]>,
     id: String,
     user: String,
     role: String,
@@ -74,12 +76,15 @@ fn session(tables: &[Table]) -> Result<LakeSpaceSession, String> {
     let session = LakeSpaceSession::new();
     let ctx = session.context();
     for table in tables {
-        let [catalog, schema, name]: [&str; 3] = table
-            .name
-            .split('.')
-            .collect::<Vec<_>>()
-            .try_into()
-            .map_err(|_| format!("{} is not database.schema.table", table.name))?;
+        let [catalog, schema, name] = match &table.parts {
+            Some(parts) => parts.each_ref().map(String::as_str),
+            None => table
+                .name
+                .split('.')
+                .collect::<Vec<_>>()
+                .try_into()
+                .map_err(|_| format!("{} is not database.schema.table", table.name))?,
+        };
         let fields = table
             .columns
             .iter()
@@ -136,7 +141,12 @@ async fn decide(corpus: &Corpus) -> Result<(), String> {
             "id": case.id,
             "activate": policy.may_activate(&case.user, &case.role).unwrap_or(false),
         });
-        let table = TableReference::parse_str(&case.table);
+        let table = match &case.parts {
+            Some([db, schema, name]) => {
+                TableReference::full(db.as_str(), schema.as_str(), name.as_str())
+            }
+            None => TableReference::parse_str(&case.table),
+        };
         match policy.table_policy(&table, &case.role) {
             Ok(found) => {
                 line["table"] = Value::Bool(true);
