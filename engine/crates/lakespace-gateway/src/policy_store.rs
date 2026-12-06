@@ -37,6 +37,8 @@ pub const OWNERSHIP_SCHEMA_VERSION: i64 = 66;
 pub const IMPERSONATION_SCHEMA_VERSION: i64 = 70;
 /// The schema version that created the roles (0068) and privileges (0069).
 pub const PRIVILEGES_SCHEMA_VERSION: i64 = 69;
+/// The schema version that lets the policy reader read users' roles.
+pub const USER_ROLES_SCHEMA_VERSION: i64 = 77;
 /// The schema version that lets the maintenance login transfer ownership.
 pub const TRANSFER_SCHEMA_VERSION: i64 = 71;
 
@@ -203,12 +205,14 @@ pub struct StoredGrant {
 }
 
 /// What the store held at one store revision: every role with the roles it
-/// inherits directly, and every grant.
+/// inherits directly, every grant, and every unlocked user with the roles
+/// granted to it directly (a locked user is left out: it activates none).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StoredPrivileges {
     pub revision: i64,
     pub roles: Vec<(String, Vec<String>)>,
     pub grants: Vec<StoredGrant>,
+    pub users: Vec<(String, Vec<String>)>,
 }
 
 impl PgPrivileges {
@@ -216,11 +220,12 @@ impl PgPrivileges {
     /// [`PgOwnership::new`]. Nothing connects until the first read.
     pub fn new(config: &str, epoch: &str) -> Result<Self> {
         Ok(PgPrivileges {
-            store: Store::new(config, epoch, READER_PRINCIPAL, PRIVILEGES_SCHEMA_VERSION)?,
+            store: Store::new(config, epoch, READER_PRINCIPAL, USER_ROLES_SCHEMA_VERSION)?,
         })
     }
 
-    /// The roles and the grants, read in one transaction. Each list carries
+    /// The roles, the grants and the users' roles (0077), read in one
+    /// transaction. The roles and the grants each carry
     /// the store revision it was read at; a change between the two reads
     /// refuses this read, and the next one is consistent.
     pub async fn read(&self) -> Result<StoredPrivileges> {
@@ -240,6 +245,14 @@ impl PgPrivileges {
                             "SELECT scope, object_id::text, object_kind, database_name, \
                              schema_name, privilege, grantee_role, store_revision \
                              FROM nova_meta.policy_store_privileges()",
+                            &[],
+                        )
+                        .await
+                        .map_err(pg)?;
+                    let users = tx
+                        .query(
+                            "SELECT user_name, role_name, locked \
+                             FROM nova_meta.policy_store_user_roles()",
                             &[],
                         )
                         .await
@@ -265,6 +278,17 @@ impl PgPrivileges {
                         });
                         revisions.insert(r.try_get::<_, i64>(7).map_err(|_| mismatch())?);
                     }
+                    let mut by_user: std::collections::BTreeMap<String, Vec<String>> =
+                        std::collections::BTreeMap::new();
+                    for r in &users {
+                        let user: String = r.try_get(0).map_err(|_| mismatch())?;
+                        let role: String = r.try_get(1).map_err(|_| mismatch())?;
+                        let locked: bool = r.try_get(2).map_err(|_| mismatch())?;
+                        if !locked {
+                            by_user.entry(user).or_default().push(role);
+                        }
+                    }
+                    out.users = by_user.into_iter().collect();
                     // accountadmin always exists, so there is a revision.
                     let mut revisions = revisions.into_iter();
                     match (revisions.next(), revisions.next()) {
