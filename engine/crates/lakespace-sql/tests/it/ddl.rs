@@ -30,7 +30,8 @@ use lakespace_sql::plan::maintenance::{
     TableMaintenance,
 };
 use lakespace_sql::plan::policy::{
-    GrantLookup, OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy,
+    Actor, GrantLookup, GrantOn, OwnerLookup, PolicyProvider, Privilege, PrivilegeChange,
+    Securable, TablePolicy,
 };
 use lakespace_sql::plan::{LakeSpaceSession, Output, engine_error};
 use lakespace_sql::types::LakeSpaceType;
@@ -1600,4 +1601,222 @@ fn ctas_fails_on_a_row_its_table_cannot_take() {
         ctas("create table c (id INT NOT NULL) as select cast(null as int) from t");
     assert_eq!(code(&out), Some(ErrorCode::ConstraintViolation), "{out:?}");
     assert!(calls.is_empty(), "{calls:?}");
+}
+
+/// Records each `GRANT` and `REVOKE` of privileges with its actor; refuses
+/// role `refused`, as the store refuses a role that may not grant.
+#[derive(Debug, Default)]
+struct ChangeRecorder {
+    changes: Mutex<Vec<(PrivilegeChange, String, String)>>,
+}
+
+#[async_trait]
+impl GrantLookup for ChangeRecorder {
+    async fn may(&self, _: &str, _: Privilege, _: &Securable) -> Result<bool> {
+        Ok(false)
+    }
+
+    async fn change(&self, change: &PrivilegeChange, actor: &Actor) -> Result<()> {
+        if actor.role == "refused" {
+            return Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                "the active role cannot change these privileges",
+            ));
+        }
+        self.changes
+            .lock()
+            .unwrap()
+            .push((change.clone(), actor.user.clone(), actor.role.clone()));
+        Ok(())
+    }
+}
+
+/// Runs `sql` as user `ana` with `role` under `policy`.
+fn grant_as(policy: Arc<dyn PolicyProvider>, role: &str, sql: &str) -> Result<()> {
+    let (role, sql) = (role.to_owned(), sql.to_owned());
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let mut s = LakeSpaceSession::new();
+            s.set_policy_provider(policy);
+            s.set_user("ana");
+            s.set_role(&role);
+            rt.block_on(s.execute_stream(&sql)).map(|_| ())
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// `GRANT` and `REVOKE` of privileges reach the policy store's grants as
+/// the store records them, as the signed-in user and its active role:
+/// names resolved against the current database and schema, roles folded,
+/// `ALL` when no privilege is listed. The store decides who may.
+#[test]
+fn grant_and_revoke_of_privileges_reach_the_policy_store() {
+    let recorder = Arc::new(ChangeRecorder::default());
+    let policy: Arc<dyn PolicyProvider> = Arc::new(GrantedElsewhere(Arc::default()));
+    let with =
+        |grants: Arc<ChangeRecorder>| -> Arc<dyn PolicyProvider> { Arc::new(Recording(grants)) };
+    let table = |t: &str| GrantOn::Object {
+        kind: "table",
+        object: Securable::Table(TableReference::full("nova", "public", t)),
+    };
+    let cases: Vec<(&str, bool, bool, Vec<&str>, GrantOn, &str)> = vec![
+        (
+            "grant select, insert on table t to role Analyst with grant option",
+            true,
+            true,
+            vec!["SELECT", "INSERT"],
+            table("t"),
+            "analyst",
+        ),
+        (
+            "revoke grant option for select on table nova.public.t from role analyst",
+            false,
+            true,
+            vec!["SELECT"],
+            table("t"),
+            "analyst",
+        ),
+        (
+            "grant all on schema sales.s to role \"Ops\"",
+            true,
+            false,
+            vec!["ALL"],
+            GrantOn::Object {
+                kind: "schema",
+                object: Securable::Schema {
+                    database: "sales".into(),
+                    schema: "s".into(),
+                },
+            },
+            "Ops",
+        ),
+        (
+            "grant create table on schema s to role builder",
+            true,
+            false,
+            vec!["CREATE TABLE"],
+            GrantOn::Object {
+                kind: "schema",
+                object: Securable::Schema {
+                    database: "nova".into(),
+                    schema: "s".into(),
+                },
+            },
+            "builder",
+        ),
+        (
+            "grant usage on database sales to role analyst",
+            true,
+            false,
+            vec!["USAGE"],
+            GrantOn::Database("sales".into()),
+            "analyst",
+        ),
+        (
+            "grant select on future tables in schema sales.s to role analyst",
+            true,
+            false,
+            vec!["SELECT"],
+            GrantOn::Scope {
+                future: true,
+                kind: "table",
+                database: "sales".into(),
+                schema: Some("s".into()),
+            },
+            "analyst",
+        ),
+        (
+            "revoke select on all views in database sales from role analyst",
+            false,
+            false,
+            vec!["SELECT"],
+            GrantOn::Scope {
+                future: false,
+                kind: "view",
+                database: "sales".into(),
+                schema: None,
+            },
+            "analyst",
+        ),
+        (
+            "grant monitor on account to role ops",
+            true,
+            false,
+            vec!["MONITOR"],
+            GrantOn::Account,
+            "ops",
+        ),
+    ];
+    for (sql, grant, option, privileges, on, role) in &cases {
+        grant_as(with(recorder.clone()), "securityadmin", sql)
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        let (change, user, active) = recorder.changes.lock().unwrap().pop().unwrap();
+        assert_eq!(
+            change,
+            PrivilegeChange {
+                grant: *grant,
+                grant_option: *option,
+                privileges: privileges.iter().map(|p| (*p).to_owned()).collect(),
+                on: on.clone(),
+                role: (*role).to_owned(),
+            },
+            "{sql}"
+        );
+        assert_eq!((user.as_str(), active.as_str()), ("ana", "securityadmin"));
+    }
+
+    // The store's refusal is the statement's.
+    let e = grant_as(
+        with(recorder.clone()),
+        "refused",
+        "grant select on table t to role analyst",
+    )
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e}");
+    // Kinds the store does not hold, and a provider without a writable store.
+    for sql in [
+        "grant usage on connection c to role analyst",
+        "grant usage on function f to role analyst",
+        "grant usage on all schemas in database sales to role analyst",
+    ] {
+        let e = grant_as(with(recorder.clone()), "securityadmin", sql).unwrap_err();
+        assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{sql}: {e}");
+    }
+    let e = grant_as(
+        policy,
+        "securityadmin",
+        "grant select on table t to role analyst",
+    )
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{e}");
+    assert!(recorder.changes.lock().unwrap().is_empty());
+}
+
+/// Grants every read; its grants record changes.
+#[derive(Debug)]
+struct Recording(Arc<ChangeRecorder>);
+
+impl PolicyProvider for Recording {
+    fn table_policy(&self, _: &TableReference, _: &str) -> Result<TablePolicy> {
+        Ok(TablePolicy::default())
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn revision(&self) -> Result<String> {
+        Ok("r".into())
+    }
+
+    fn grants(&self) -> Option<Arc<dyn GrantLookup>> {
+        Some(self.0.clone())
+    }
 }
