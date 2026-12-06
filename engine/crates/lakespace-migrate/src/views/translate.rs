@@ -630,7 +630,7 @@ fn rewrite<T: Visit + VisitMut>(
     names: &Names,
 ) -> Rewrite {
     let mut ctes = CteNames::default();
-    let _ = query.visit(&mut ctes);
+    let _ = Visit::visit(query, &mut ctes);
     let mut rw = Rewrite::default();
     let _ = visit_relations_mut(query, |name: &mut ObjectName| {
         let Some(p) = parts(name) else {
