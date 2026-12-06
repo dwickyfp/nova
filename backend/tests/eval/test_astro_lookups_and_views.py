@@ -120,7 +120,7 @@ def two_views(monkeypatch):
     ])
 
 
-async def test_neva_does_not_guess_a_view(two_views):
+async def test_astro_does_not_guess_a_view(two_views):
     from app.modules.agents.tools.semantic_query import SemanticQueryTool, _view_choice
 
     tool = SemanticQueryTool()
@@ -152,7 +152,7 @@ async def test_a_studio_agent_keeps_its_first_view(two_views):
     assert model["semantic_model_id"] == "v-deliveries"
 
 
-def test_neva_sees_the_views_it_can_name(monkeypatch):
+def test_astro_sees_the_views_it_can_name(monkeypatch):
     import app.modules.assistant.service as service
 
     monkeypatch.setattr(service, "_readable_view_summaries", lambda context: [
@@ -206,7 +206,7 @@ async def _run_plan(tools, script, required, *, agent=False):
 SQL_DRAFT = "Use this:\n```sql\nSELECT 1\n```"
 
 
-async def test_neva_checks_the_sql_its_draft_proposes():
+async def test_astro_checks_the_sql_its_draft_proposes():
     validate = EvalTool("validate_sql", parameters={
         "type": "object", "properties": {"sql": {"type": "string"}}, "required": ["sql"],
     }, data={"valid": True, "objects_verified": True})
@@ -218,7 +218,7 @@ async def test_neva_checks_the_sql_its_draft_proposes():
     assert "SELECT 1" in "".join(result.frames)
 
 
-async def test_neva_looks_up_the_guide_the_model_skipped():
+async def test_astro_looks_up_the_guide_the_model_skipped():
     guide = EvalTool("search_knowledge", parameters={
         "type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"],
     })
@@ -277,17 +277,17 @@ async def _looping(intent, scale):
 
 
 async def test_a_quick_turn_gets_the_smaller_ceiling():
-    from app.modules.assistant.router import _neva_budget
+    from app.modules.assistant.router import _astro_budget
 
-    tool, _result, context = await _looping("capability_help", _neva_budget)
+    tool, _result, context = await _looping("capability_help", _astro_budget)
     assert len(tool.runs) <= 8
     assert any(step.get("budget") == "scaled" for step in context.steps or [])
 
 
 async def test_an_sql_turn_keeps_the_loop_s_own_ceiling():
-    from app.modules.assistant.router import _neva_budget
+    from app.modules.assistant.router import _astro_budget
 
-    tool, _result, context = await _looping("sql_authoring", _neva_budget)
+    tool, _result, context = await _looping("sql_authoring", _astro_budget)
     assert len(tool.runs) == 10
     assert not any(step.get("budget") == "scaled" for step in context.steps or [])
 
@@ -301,9 +301,9 @@ async def test_scaling_can_never_raise_a_limit():
 
 
 def _workspace(text="SELECT order_date FROM NOVA_RETAIL_FIELD.sales_orders"):
-    from app.modules.assistant.app_context import NevaAppContext
+    from app.modules.assistant.app_context import AstroAppContext
 
-    return NevaAppContext.model_validate({
+    return AstroAppContext.model_validate({
         "version": 1,
         "surface": {"id": "workspace.sql", "route": "/workspaces"},
         "capabilities": ["editor.propose_sql"],
@@ -369,10 +369,10 @@ async def test_a_question_back_is_an_answer_not_a_refusal():
 
 
 async def test_a_page_without_the_editor_action_gets_no_proposal():
-    from app.modules.assistant.app_context import NevaAppContext
+    from app.modules.assistant.app_context import AstroAppContext
 
     validate, propose, catalog = _page_tools()
-    app = NevaAppContext.model_validate({
+    app = AstroAppContext.model_validate({
         "version": 1, "surface": {"id": "roles.list", "route": "/roles"},
         "capabilities": ["surface.refresh"],
     })

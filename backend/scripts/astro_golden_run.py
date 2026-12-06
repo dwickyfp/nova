@@ -7,7 +7,7 @@ way a careful maintainer would: read-only checks are allowed once, anything that
 changes LakeSpace is declined (the request itself is recorded, because asking first
 is part of the grade). Nothing is changed on the shared stack.
 
-    LAKESPACE_ADMIN_TEST_PASSWORD=... uv run python scripts/neva_golden_run.py \
+    LAKESPACE_ADMIN_TEST_PASSWORD=... uv run python scripts/astro_golden_run.py \
         --runs 3 --out ../docs/testing/neva/runs/phase-0.jsonl
 
 The password is read from the environment and never printed or written.

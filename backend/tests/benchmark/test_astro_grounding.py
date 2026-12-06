@@ -9,13 +9,13 @@ from app.modules.assistant.skill_registry import skill_library
 from app.modules.assistant.tools.search_knowledge import search_references
 from tests.benchmark.harness import ScriptedProvider, measure, thread
 from tests.benchmark.test_assistant_loop import _print
+from tests.eval.astro_scenarios import astro_scenarios
 from tests.eval.harness import evaluate, run_scenario
-from tests.eval.neva_scenarios import neva_scenarios
 
 pytestmark = pytest.mark.benchmark
 
 
-async def test_neva_context_and_reference_cost():
+async def test_astro_context_and_reference_cost():
     registry = build_registry()
     loop = AssistantLoop(provider=ScriptedProvider([]), registry=registry)
 
@@ -41,19 +41,19 @@ async def test_neva_context_and_reference_cost():
         assert any(item["source"] == "knowledge:query-troubleshooting" for item in result)
 
     for name, operation in [
-        ("neva_context", context),
-        ("neva_skill_plan_validation", skills),
-        ("neva_reference_search", references),
+        ("astro_context", context),
+        ("astro_skill_plan_validation", skills),
+        ("astro_reference_search", references),
     ]:
         _print(name, await measure(operation, iterations=200))
 
 
-async def test_neva_two_query_trajectory_cost():
+async def test_astro_two_query_trajectory_cost():
     async def turn():
-        scenario = next(s for s in neva_scenarios() if s.name == "neva_schema_then_data_query")
+        scenario = next(s for s in astro_scenarios() if s.name == "astro_schema_then_data_query")
         result = await run_scenario(scenario)
         assert evaluate(scenario, result).passed
         assert result.tool_runs == ["query_execute", "query_execute"]
         assert result.provider_calls == 3
 
-    _print("neva_verified_two_query_turn", await measure(turn, iterations=200))
+    _print("astro_verified_two_query_turn", await measure(turn, iterations=200))

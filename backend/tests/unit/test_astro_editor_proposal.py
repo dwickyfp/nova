@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.modules.assistant.app_context import NevaAppContext
+from app.modules.assistant.app_context import AstroAppContext
 from app.modules.assistant.tools import ToolInvocation
 from app.modules.assistant.tools.client_capability import (
     InvokeClientCapabilityTool,
@@ -28,7 +28,7 @@ def test_only_a_bounded_proposal_is_accepted(args, ok):
 
 
 async def test_the_person_reads_plain_words_and_nothing_runs():
-    app = NevaAppContext.model_validate({
+    app = AstroAppContext.model_validate({
         "version": 1,
         "surface": {"id": "workspace.sql", "route": "/workspaces"},
         "capabilities": ["editor.propose_sql"],
@@ -46,7 +46,7 @@ async def test_the_person_reads_plain_words_and_nothing_runs():
 
 
 async def test_a_page_that_does_not_offer_it_cannot_receive_it():
-    app = NevaAppContext.model_validate({
+    app = AstroAppContext.model_validate({
         "version": 1, "surface": {"id": "roles.list", "route": "/roles"},
         "capabilities": ["surface.refresh"],
     })
@@ -62,12 +62,12 @@ async def test_a_page_that_does_not_offer_it_cannot_receive_it():
 def test_the_open_sql_is_the_reference_when_nothing_is_selected():
     from app.modules.assistant.app_context import resolve_app_references
 
-    app = NevaAppContext.model_validate({
+    app = AstroAppContext.model_validate({
         "version": 1, "surface": {"id": "workspace.sql", "route": "/workspaces"},
         "editor": {"language": "sql", "text": "SELECT city FROM NOVA_RETAIL_FIELD.outlets"},
     })
     assert resolve_app_references("make this faster", app)["editorText"].startswith("SELECT city")
-    selected = NevaAppContext.model_validate({
+    selected = AstroAppContext.model_validate({
         "version": 1, "surface": {"id": "workspace.sql", "route": "/workspaces"},
         "editor": {"language": "sql", "text": "SELECT 1; SELECT 2", "selectedText": "SELECT 2"},
     })
@@ -76,15 +76,15 @@ def test_the_open_sql_is_the_reference_when_nothing_is_selected():
 
 
 def test_an_editor_holding_a_credential_is_withheld_whole():
-    app = NevaAppContext.model_validate({
+    app = AstroAppContext.model_validate({
         "version": 1, "surface": {"id": "workspace.sql", "route": "/workspaces"},
         "editor": {"text": "CREATE USER x IDENTIFIED BY 'hunter22'; SELECT 1"},
     })
     assert app.editor.text == "***"
 
 
-async def test_a_wrongly_shaped_page_action_is_explained_so_neva_can_retry():
-    app = NevaAppContext.model_validate({
+async def test_a_wrongly_shaped_page_action_is_explained_so_astro_can_retry():
+    app = AstroAppContext.model_validate({
         "version": 1, "surface": {"id": "users.list", "route": "/users"},
         "capabilities": ["surface.set_filter"],
     })
@@ -100,8 +100,8 @@ async def test_a_wrongly_shaped_page_action_is_explained_so_neva_can_retry():
     assert cleared.ok
 
 
-def test_a_page_s_filter_choices_and_counts_reach_neva():
-    app = NevaAppContext.model_validate({
+def test_a_page_s_filter_choices_and_counts_reach_astro():
+    app = AstroAppContext.model_validate({
         "version": 1, "surface": {"id": "users.list", "route": "/users"},
         "view": {"filters": {"access": ""}, "filterOptions": {"access": ["", "Protected"]},
                  "summary": {"shown": 3, "total": 5}, "ignored": True},
@@ -113,7 +113,7 @@ def test_a_page_s_filter_choices_and_counts_reach_neva():
 
 
 async def test_the_editor_only_receives_sql_that_passed_its_check():
-    app = NevaAppContext.model_validate({
+    app = AstroAppContext.model_validate({
         "version": 1, "surface": {"id": "workspace.sql", "route": "/workspaces"},
         "capabilities": ["editor.propose_sql"],
     })

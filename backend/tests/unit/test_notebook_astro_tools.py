@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.modules.assistant.app_context import NevaAppContext
+from app.modules.assistant.app_context import AstroAppContext
 from app.modules.assistant.tools import ToolInvocation
 from app.modules.assistant.tools import notebook as notebook_tools
 from app.modules.assistant.tools.client_capability import invoke_client_capability_tool
@@ -17,7 +17,7 @@ USER = {"username": "alice", "session_id": "s1", "active_role": "analyst",
 
 
 def _app(entity_type: str = "notebook", capabilities=("notebook.propose_cell",)):
-    return NevaAppContext.model_validate(
+    return AstroAppContext.model_validate(
         {
             "version": 1,
             "surface": {"id": "workspace.notebook", "route": "/workspaces", "title": "Notebook"},
@@ -169,7 +169,7 @@ async def test_running_a_cell_starts_the_runtime_when_needed_and_reports_the_res
     )
     assert outcome.ok and outcome.data["status"] == "succeeded"
     assert notebook.started == 1
-    assert notebook.runs[0]["idempotency_key"] == "neva-call-9"
+    assert notebook.runs[0]["idempotency_key"] == "astro-call-9"
 
 
 async def test_running_an_unknown_cell_is_refused(notebook):

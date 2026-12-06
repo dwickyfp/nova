@@ -24,8 +24,8 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.mark.asyncio
-async def test_neva_creates_validates_publishes_and_cleans_up_view():
-    name = f"neva_live_{uuid4().hex[:8]}"
+async def test_astro_creates_validates_publishes_and_cleans_up_view():
+    name = f"astro_live_{uuid4().hex[:8]}"
     user = {
         "username": settings.STARROCKS_ROOT_USER,
         "encrypted_password": encrypt_password(settings.STARROCKS_ROOT_PASSWORD),

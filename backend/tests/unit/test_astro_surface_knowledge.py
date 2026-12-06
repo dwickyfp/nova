@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.modules.assistant.app_context import NevaAppContext
+from app.modules.assistant.app_context import AstroAppContext
 from app.modules.assistant.intelligence import TurnIntent, TurnRoute
 from app.modules.assistant.intent import IntentFrame
 from app.modules.assistant.provider import AssistantProviderClient
@@ -26,7 +26,7 @@ def _app(surface: str, entity_type: str | None = None, *, failed_sql: bool = Fal
         value["entity"] = {"type": entity_type}
     if failed_sql:
         value["execution"] = {"type": "sql", "status": "error"}
-    return NevaAppContext.model_validate(value)
+    return AstroAppContext.model_validate(value)
 
 
 @pytest.mark.parametrize(

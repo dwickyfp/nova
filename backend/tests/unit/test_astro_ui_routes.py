@@ -28,10 +28,10 @@ async def test_the_reply_is_stored_under_the_done_id_before_done_is_sent(monkeyp
     monkeypatch.setattr(neva, "_require_thread", AsyncMock(return_value={"title": "T"}))
     monkeypatch.setattr(neva.assistant_repository, "list_messages", AsyncMock(return_value=[]))
     monkeypatch.setattr(neva.assistant_repository, "append_message", append)
-    monkeypatch.setattr(neva, "_neva_loop", lambda _memory="": Loop())
+    monkeypatch.setattr(neva, "_astro_loop", lambda _memory="": Loop())
     monkeypatch.setattr(neva, "_readable_views", AsyncMock(return_value=[]))
-    monkeypatch.setattr(neva.neva_memory, "memory_note", AsyncMock(return_value=""))
-    monkeypatch.setattr(neva.neva_memory, "learn", AsyncMock(return_value=0))
+    monkeypatch.setattr(neva.astro_memory, "memory_note", AsyncMock(return_value=""))
+    monkeypatch.setattr(neva.astro_memory, "learn", AsyncMock(return_value=0))
     try:
         response = await neva.send_message(
             "t-done", MessageRequest(content="Show it"),

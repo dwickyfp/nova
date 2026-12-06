@@ -75,7 +75,7 @@ async def test_a_studio_agent_without_a_view_falls_back_to_clarification():
     assert "planning_failed" not in joined
 
 
-async def test_neva_falls_back_to_a_read_only_plan_when_planning_fails():
+async def test_astro_falls_back_to_a_read_only_plan_when_planning_fails():
     # Neva does not stop with nothing: a safe plan of read-only lookups, with
     # nothing required, replaces the plan the model could not shape.
     joined, _tool, context = await run("Berapa penjualan bulan ini?", studio=False)

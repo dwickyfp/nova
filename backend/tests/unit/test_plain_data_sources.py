@@ -14,7 +14,7 @@ from app.modules.assistant.plain_language import (
     plain_data_sources,
     source_label,
 )
-from app.modules.assistant.router import NEVA_GROUNDING
+from app.modules.assistant.router import ASTRO_GROUNDING
 
 VIEWS = ["retail_sales", "outlet_stock"]
 
@@ -73,10 +73,10 @@ def test_no_answering_view_changes_nothing():
     assert plain_data_sources(text, [], "en") == text
 
 
-def test_neva_is_told_to_name_sources_plainly():
-    assert "Never write a view's internal name, the words Semantic View" in NEVA_GROUNDING
-    assert "SQL the person asked to see or edit keeps its own words" in NEVA_GROUNDING
-    assert "could not be verified unless they asked" in NEVA_GROUNDING
+def test_astro_is_told_to_name_sources_plainly():
+    assert "Never write a view's internal name, the words Semantic View" in ASTRO_GROUNDING
+    assert "SQL the person asked to see or edit keeps its own words" in ASTRO_GROUNDING
+    assert "could not be verified unless they asked" in ASTRO_GROUNDING
     assert not find_technical_leaks(plain_data_sources("Per **retail_sales**.", VIEWS, "en"))
 
 

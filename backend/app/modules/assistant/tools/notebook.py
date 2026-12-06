@@ -233,7 +233,7 @@ class NotebookRunCellTool:
                 cell_id=cell_id,
                 base_revision=None,
                 on_error="stop",
-                idempotency_key=f"neva-{invocation.tool_call_id}" if invocation.tool_call_id
+                idempotency_key=f"astro-{invocation.tool_call_id}" if invocation.tool_call_id
                 else None,
             )
         except NotebookRuntimeError as exc:

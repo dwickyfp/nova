@@ -23,7 +23,7 @@ from LAKESPACE_QA_OWNER_PASSWORD (alice) and LAKESPACE_QA_OUTSIDER_PASSWORD (bob
 are never printed. Everything created is removed afterwards.
 
 Usage (from backend/, with nova-dev running on 5173):
-    UV_NO_SYNC=1 uv run python scripts/verify_native_neva_live.py \\
+    UV_NO_SYNC=1 uv run python scripts/verify_native_astro_live.py \\
         --output ../docs/reports/native-dataviz/neva-live-attempt-1.json
 """
 

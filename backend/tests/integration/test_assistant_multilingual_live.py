@@ -17,7 +17,7 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.mark.asyncio
-async def test_neva_model_plans_diverse_languages_without_lexical_routing():
+async def test_astro_model_plans_diverse_languages_without_lexical_routing():
     client = AssistantProviderClient()
     provider = await client.resolve()
     registry = build_registry()

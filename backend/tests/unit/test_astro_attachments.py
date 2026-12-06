@@ -52,10 +52,10 @@ async def test_the_file_is_read_as_data_kept_and_audited(monkeypatch):
     monkeypatch.setattr(neva.assistant_repository, "list_messages", AsyncMock(return_value=[]))
     monkeypatch.setattr(neva.assistant_repository, "append_message", append)
     monkeypatch.setattr(neva, "write_audit_log", audit)
-    monkeypatch.setattr(neva, "_neva_loop", lambda _memory="": Loop())
+    monkeypatch.setattr(neva, "_astro_loop", lambda _memory="": Loop())
     monkeypatch.setattr(neva, "_readable_views", AsyncMock(return_value=[]))
-    monkeypatch.setattr(neva.neva_memory, "memory_note", AsyncMock(return_value=""))
-    monkeypatch.setattr(neva.neva_memory, "learn", AsyncMock(return_value=0))
+    monkeypatch.setattr(neva.astro_memory, "memory_note", AsyncMock(return_value=""))
+    monkeypatch.setattr(neva.astro_memory, "learn", AsyncMock(return_value=0))
     body = MessageRequest(content="How many orders?", attachments=[
         {"name": "orders.csv", "content": CSV, "media_type": "text/plain"},
     ])
