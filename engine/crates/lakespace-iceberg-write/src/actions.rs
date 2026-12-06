@@ -206,6 +206,16 @@ pub async fn insert_overwrite(
     table: &str,
     batches: Vec<RecordBatch>,
 ) -> Result<CommitReport> {
+    insert_overwrite_bound(c, table, batches, None).await
+}
+
+/// Refuses a table replaced between the gateway's binding and the writer's base.
+pub async fn insert_overwrite_bound(
+    c: &Coordinator,
+    table: &str,
+    batches: Vec<RecordBatch>,
+    uuid: Option<&str>,
+) -> Result<CommitReport> {
     let (mut txn, data, deletes) = begin(
         c,
         table,
@@ -214,6 +224,13 @@ pub async fn insert_overwrite(
         None,
     )
     .await?;
+    if uuid.is_some_and(|id| id != txn.base.metadata().uuid().to_string()) {
+        c.abort(&mut txn, "overwrite target was replaced").await?;
+        return Err(iceberg::Error::new(
+            iceberg::ErrorKind::DataInvalid,
+            "overwrite target was replaced",
+        ));
+    }
     write_refresh_batches(
         c,
         &mut txn,

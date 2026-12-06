@@ -102,6 +102,7 @@ must hold before moving on, and how to go back.
 | 6 | **Create and load.** Gateway stages first (a pipe's loaded-file keys name the stage's object ID). `accountadmin` owns migrated objects. The governance script grants it `USAGE` and `CREATE SCHEMA` on each migrated database. Through the gateway it creates each schema (`CREATE SCHEMA db.public`) and runs runbook step 4 (`CREATE TABLE`). Then the Ranger plan's grants apply. One targets file per database (one Polaris catalog each), then `lakespace-migrate load` until `LOADED` | Operator, Lane A | Every planned table is `LOADED` | Drop the targets. The source is unchanged |
 | 7 | **Verify.** Runbook step 7: `lakespace-migrate verify` pinned to the loaded snapshots | Operator, Lane A | Run result `VERIFIED`. Reports kept as acceptance evidence | As step 6 |
 | 7a | **Pipes.** The pipe migration step (Migrated pipes, below), as `accountadmin`: each translated pipe is created suspended, its ownership granted to the original owner role and its run-as user set to the original owner. Untranslatable pipes and files that need a decision are only reported | Operator, Lane B | Every pipe is created and verified (`SHOW PIPES`: owner role and run-as user) or reported. Every pipe's `FINISHED` files have keys, or the pipe stays suspended with a recorded decision | Drop the created pipes. The app's pipes are unchanged |
+| 7b | Drain the legacy catalog lineage harvester through the write freeze. Record its terminal audit watermark and completed harvest before switching | Operator, Lane C | All eligible legacy audit rows visible at the drain have been processed. Keep historical edges. Route late pre-cutover rows to reconciliation by audit ID, without reparsing them or copying statement text | Hold the switch until the drain is verified |
 | 8 | **Switch, read-only.** Set the engine to the gateway (`LAKESPACE_ENGINE=nova`) in the deployment file, with the proxy on the gateway. Restart the app processes. Writes stay frozen | Operator, Lane C | Processes start only after gateway readiness (#499). Smoke checks: sign-in for a migrated user (forced reset), worksheet `SELECT`, Studio, Dataviz, a BI client through 4406, monitoring (#500). The R15 canaries return the same rows. Run the time-boxed [Dataviz owner review](#dataviz-dataset-rebind-review) against the final catalog | Set the engine back to `starrocks` and restart. No write reached LakeSpace |
 | 9 | **Point of no return.** Lift the freeze on the gateway: tasks, streams and ingestion resume there. A migrated pipe is resumed only when all its `FINISHED` files have keys | Owner | The Dataviz step 9 command reports zero pending live revisions for the final window and the owner signs off on step 8. Otherwise execute step 8 rollback | Not by routing. After this step, writes exist only on LakeSpace. Going back means a reverse migration, which is not built |
 | 10 | **Retire.** Stop StarRocks and Ranger. Keep their volumes and backups for the agreed retention | Operator | A retention period runs on LakeSpace with no incident that needs StarRocks | Start StarRocks again for reads of the frozen state only |
@@ -156,7 +157,7 @@ e520ed56. R11 moves each one to the gateway API or retires it.
 | Query Autopilot | `modules/query_autopilot/actions.py`, `service.py`, `telemetry.py`, `payloads.py`, `engine_state.py`, `evidence.py`, `acceptance.py` | Rewrites, query fingerprints and shapes, materialized view shapes | Not moved |
 | MySQL proxy | `proxy/session.py`, `proxy/executor.py` | Parsing each client statement, stage views, correlation | Binary prepare syntax checks, read-only transactions, catalog read checks, result description eligibility and multi-statement preflight use the held gateway session. Execution, script splitting and proxy-managed session commands still have local processing |
 | Dataviz | `modules/viz/dataset_service.py`, `viz/studio_publish.py`, `viz/aggregate.py`, `viz/parameters.py`, `viz/contracts/parameters.py` | Source lineage of a dataset query, binding, bound parameters, identifier quoting | The gateway describes dataset sources on the caller's session. Previews and aggregates bind values through Flight SQL. Studio derives source databases from resolved read relations. Existing publications need the [reviewed rebind](#dataviz-dataset-rebind-review) before reuse when their source identity changes. |
-| Catalog lineage | `modules/catalog/lineage.py` | Statement lineage | Not moved |
+| Catalog lineage | `modules/catalog/lineage.py` | Statement lineage | Native writes record caller-bound object IDs and typed external Iceberg sources. The legacy harvester drains before the switch. See [Catalog lineage at the switch](#catalog-lineage-at-the-switch). |
 | Tasks | `modules/task_orchestration/ddl.py`, `lowering.py`, `stream_when.py` | Task DDL, lowering of a task's statement, stream conditions | Not moved |
 | Streams | `modules/streams/sql.py`, `streams/namespace.py` | Stream DDL and names, literal rewrites | Not moved |
 | Pipes | `modules/pipes/definition.py`, `pipes/sql.py`, `pipes/views.py`, `pipes/storage.py` | Pipe definitions and their `INSERT`, stage references (moves with R8) | Not moved |
@@ -170,6 +171,32 @@ row-filter policies the gateway actually applied and the columns they affected.
 Omit data values. The LakeSpace Audit page can then show **Masked** when the
 receipt confirms masking. Until then, it can classify only records that carry
 an explicit decision.
+
+### Catalog lineage at the switch
+
+After the source write freeze, run `python -m app.modules.catalog.lineage_drain
+--freeze-time <timestamp-with-offset>` with the maintenance workload. Keep the
+drained row count and terminal audit ID and time. This drains the full 0039
+projection under its writer lock. Late pre-freeze rows go to
+`catalog_lineage_late_audit` by audit ID for administrator reconciliation.
+
+While both catalogs are frozen, retain an identity manifest with format
+`lakespace-lineage-identity/1`, the drain `epoch`, and `verified_pairs`.
+Each pair records the original legacy securable ID, catalog, database, name
+and kind, and the verified native object ID, database, schema, name, kind and
+revision. Omit uncertain correspondences. Seal it with
+`python -m app.modules.catalog.lineage_pin --operator <operator> seal
+--engine-service <libpq-service> --manifest <file>`. Keep the manifest with
+the W5 evidence. Only exact, one-to-one live identities enter that epoch's
+map. Administrators can list unresolved historical edge IDs with
+`nova_meta.catalog_lineage_unmapped_edges()`. Step 8 requires the current
+epoch's drain and sealed mapping receipts.
+
+On rollback, before resuming StarRocks writes, run
+`python -m app.modules.catalog.lineage_pin --operator <operator> rollback
+--epoch <frozen-epoch>`. The returned epoch starts at the recorded rollback
+time. Its next drain and mapping cover only the resumed interval. Prior
+mappings and historical edge IDs remain available for audit.
 
 ## Rehearsals
 

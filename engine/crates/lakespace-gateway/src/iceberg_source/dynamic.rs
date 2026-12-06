@@ -143,7 +143,10 @@ impl IcebergSource {
             &format!("{}.{namespace}.{name}", self.database),
             &pinned.schema(),
         );
-        Ok(Arc::new(PublishedTable::new(Arc::new(pinned), sources)))
+        Ok(Arc::new(PublishedTable::new(
+            Arc::new(pinned.with_catalog_object_id(target.id)),
+            sources,
+        )))
     }
 }
 
@@ -250,6 +253,9 @@ impl IcebergDdl {
             properties: physical.properties,
         })
         .map_err(|_| unverifiable())?;
+        for id in sources.values() {
+            crate::lineage::read(crate::lineage::Endpoint::engine(id));
+        }
         let object = writer
             .objects
             .create(&NewObject {
@@ -273,6 +279,7 @@ impl IcebergDdl {
                 created_at: None,
             })
             .await?;
+        crate::lineage::bind(&object.id, "create_dynamic_table").await?;
         self.provision_dynamic(&object).await
     }
 
@@ -352,6 +359,10 @@ impl IcebergDdl {
         let (writer, ident) = self.writer(&target)?;
         let definition = writer.objects.refresh_definition(claim).await?;
         let bindings = definition.sources;
+        for id in bindings.values() {
+            crate::lineage::read(crate::lineage::Endpoint::engine(id));
+        }
+        crate::lineage::bind(&claim.object_id, "refresh_dynamic_table").await?;
         let mut current = BTreeMap::new();
         for (written, id) in &bindings {
             let o = writer

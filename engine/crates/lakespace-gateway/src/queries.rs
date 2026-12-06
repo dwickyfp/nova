@@ -449,6 +449,72 @@ impl QueryLog {
         Ok(())
     }
 
+    pub(crate) async fn lineage(
+        &self,
+        key: &crate::lineage::Endpoint,
+        visible: &[&crate::lineage::Endpoint],
+    ) -> Result<Vec<crate::lineage::Edge>> {
+        let rows = self.client().await?.query(&format!(
+            "WITH anchor AS (SELECT $1::text::jsonb AS key), candidates AS (
+                SELECT src AS node,true AS upstream,l.statement_kind,l.committed_at,l.query_id
+                FROM {schema}.query_write_lineage l,anchor,jsonb_array_elements(l.sources) src
+                WHERE l.target_id=(anchor.key->>'object_id')::uuid
+                UNION ALL
+                SELECT jsonb_build_object('kind','engine','object_id',l.target_id),false,l.statement_kind,l.committed_at,l.query_id
+                FROM {schema}.query_write_lineage l,anchor WHERE l.sources @> jsonb_build_array(anchor.key)
+            ), latest AS (
+                SELECT DISTINCT ON (node,upstream) * FROM candidates,anchor
+                WHERE node<>anchor.key AND $2::text::jsonb @> jsonb_build_array(node)
+                ORDER BY node,upstream,committed_at DESC,query_id DESC
+            ) SELECT node::text,upstream,statement_kind,
+                to_char(committed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
+                FROM latest ORDER BY committed_at DESC, node LIMIT 200",
+            schema=self.schema
+        ), &[&serde_json::json!(key).to_string(), &serde_json::json!(visible).to_string()])
+        .await.map_err(|_| unavailable())?;
+        rows.into_iter()
+            .map(|r| {
+                let raw: &str = r.try_get(0).map_err(|_| unavailable())?;
+                Ok((
+                    serde_json::from_str(raw).map_err(|_| unavailable())?,
+                    r.try_get(1).map_err(|_| unavailable())?,
+                    r.try_get(2).map_err(|_| unavailable())?,
+                    r.try_get(3).map_err(|_| unavailable())?,
+                ))
+            })
+            .collect()
+    }
+
+    pub(crate) async fn bind_lineage(
+        &self,
+        id: Uuid,
+        target: &str,
+        kind: &str,
+        sources: &std::collections::BTreeSet<crate::lineage::Endpoint>,
+    ) -> Result<()> {
+        let value = serde_json::json!({"target_id":target,"statement_kind":kind,"sources":sources});
+        let n = self
+            .client()
+            .await?
+            .execute(
+                &format!(
+                    "UPDATE {} SET lineage=$3::text::jsonb WHERE query_id=$1::text::uuid
+             AND instance_id=$2::text::uuid AND state='running'
+             AND (lineage IS NULL OR lineage->>'target_id'=$4)",
+                    self.queries()
+                ),
+                &[
+                    &id.to_string(),
+                    &self.instance.to_string(),
+                    &value.to_string(),
+                    &target,
+                ],
+            )
+            .await
+            .map_err(|_| unavailable())?;
+        if n == 1 { Ok(()) } else { Err(fenced()) }
+    }
+
     pub(crate) async fn snapshot(
         &self,
         id: Uuid,

@@ -119,5 +119,57 @@ async fn a_database_without_write_credentials_refuses_every_dml() {
             .unwrap(),
         ["11"]
     );
+    query(
+        &mut cy,
+        &format!("INSERT INTO {t} SELECT id + 10, v FROM {r}"),
+    )
+    .await
+    .unwrap();
+    let mut action = cy
+        .do_action(arrow_flight::Action::new(
+            "CatalogLineage",
+            json!({"name":[db,WRITE_NS,name]}).to_string().into_bytes(),
+        ))
+        .await
+        .unwrap();
+    let answer: serde_json::Value =
+        serde_json::from_slice(&action.message().await.unwrap().unwrap().body).unwrap();
+    let physical = catalog
+        .load_table(&ident)
+        .await
+        .unwrap()
+        .metadata()
+        .uuid()
+        .to_string();
+    assert_eq!(answer["anchor"]["kind"], "engine");
+    assert!(
+        answer["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|edge| edge["upstream"] == true
+                && edge["endpoint"]
+                    == json!({
+            "kind":"external_iceberg","catalog":ro,"table_uuid":physical}))
+    );
+    query(&mut cy, &format!("DROP TABLE {t}")).await.unwrap();
+    query(
+        &mut cy,
+        &format!("CREATE TABLE {t} (id BIGINT NOT NULL, v INT)"),
+    )
+    .await
+    .unwrap();
+    let mut action = cy
+        .do_action(arrow_flight::Action::new(
+            "CatalogLineage",
+            json!({"name":[db,WRITE_NS,name]}).to_string().into_bytes(),
+        ))
+        .await
+        .unwrap();
+    let recreated: serde_json::Value =
+        serde_json::from_slice(&action.message().await.unwrap().unwrap().body).unwrap();
+    assert_eq!(recreated["anchor"]["kind"], "engine");
+    assert_ne!(recreated["anchor"], answer["anchor"]);
+    assert!(recreated["edges"].as_array().unwrap().is_empty());
     std::fs::remove_dir_all(&dir).ok();
 }

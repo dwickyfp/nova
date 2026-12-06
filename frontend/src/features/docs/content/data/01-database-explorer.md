@@ -81,6 +81,12 @@ INSERT INTO orders_archive SELECT * FROM orders WHERE order_date < '2026-05-04';
 the lineage of `orders_archive` shows `default_catalog.DOCS_QA_SQL.orders`
 upstream. **Used by** lists Semantic Views and Entities built on the table.
 
+Open **Lineage** on a table to see the relations that supplied its data and
+the relations written from it under your active role. An **External Iceberg**
+source is identified by its catalog and table UUID. Recreating a table with
+the same name starts a new lineage history. Historical edges appear after
+both endpoints have a verified mapping to their original objects.
+
 ## Stages in the tree
 
 Each database can have **Stages**: named folders of files. Click a stage to

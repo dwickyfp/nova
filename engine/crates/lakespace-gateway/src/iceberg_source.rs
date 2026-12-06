@@ -414,12 +414,17 @@ impl IcebergSource {
                 .map(Some)
                 .map_err(nova);
         }
-        if let Some(w) = &self.writer
-            && w.objects
+        let recorded = if let Some(w) = &self.writer {
+            w.objects
                 .get(&ObjectName::new(&self.database, namespace, name))
                 .await
                 .map_err(nova)?
-                .is_some_and(|o| o.kind == Kind::DynamicTable)
+        } else {
+            None
+        };
+        if recorded
+            .as_ref()
+            .is_some_and(|o| o.kind == Kind::DynamicTable)
         {
             return Err(nova(crate::dynamic_refresh::unverifiable()));
         }
@@ -435,6 +440,21 @@ impl IcebergSource {
         let schema = probe.schema();
         self.readable.see(&full, &schema);
         Ok(Some(Arc::new(IcebergTable {
+            lineage: Some(match recorded {
+                Some(object) if object.table_uuid.as_ref() == Some(&probe.binding().table_uuid) => {
+                    crate::lineage::Endpoint::engine(&object.id)
+                }
+                Some(_) => {
+                    return Err(nova(LakeSpaceError::new(
+                        ErrorCode::SerializationConflict,
+                        "the source catalog identity changed during binding",
+                    )));
+                }
+                None => crate::lineage::Endpoint::ExternalIceberg {
+                    catalog: self.database.clone(),
+                    table_uuid: probe.binding().table_uuid.clone(),
+                },
+            }),
             source: self.clone(),
             ident,
             full,
@@ -633,6 +653,7 @@ impl SchemaProvider for IcebergSchema {
 /// One Iceberg table as a statement found it; each scan binds its current
 /// snapshot.
 pub struct IcebergTable {
+    pub(crate) lineage: Option<crate::lineage::Endpoint>,
     source: Arc<IcebergSource>,
     /// `namespace.table`.
     ident: String,
@@ -747,6 +768,9 @@ impl TimeTravel for IcebergHistory {
                 format!("table {table} has no history to travel in"),
             ));
         };
+        if let Some(id) = &iceberg.lineage {
+            crate::lineage::read(id.clone());
+        }
         iceberg.at(point, before, None).await
     }
 
@@ -765,6 +789,9 @@ impl TimeTravel for IcebergHistory {
                 format!("table {table} has no changes to read"),
             ));
         };
+        if let Some(id) = &iceberg.lineage {
+            crate::lineage::read(id.clone());
+        }
         iceberg.changes(start, end, append_only).await
     }
 }
@@ -1745,6 +1772,7 @@ async fn record_created(
     ident: &TableIdent,
     uuid: &str,
     definition: &NewTable,
+    operation: &str,
 ) -> LakeSpaceResult<Created> {
     let new = NewObject {
         name: object_name(table),
@@ -1785,6 +1813,7 @@ async fn record_created(
             return Err(e);
         }
     };
+    crate::lineage::bind(&recorded.id, operation).await?;
     Ok(writer
         .grant_on_create(&recorded.id, definition.owner_role.as_deref())
         .await)
@@ -1965,6 +1994,7 @@ impl TableDdl for IcebergDdl {
                     &ident,
                     &created.metadata().uuid().to_string(),
                     definition,
+                    "create_table",
                 )
                 .await
             }
@@ -2029,7 +2059,15 @@ impl TableDdl for IcebergDdl {
             drop_staged().await;
             return Err(create_failed(table, &e));
         }
-        let created = record_created(writer, table, &ident, &uuid, definition).await?;
+        let created = record_created(
+            writer,
+            table,
+            &ident,
+            &uuid,
+            definition,
+            "create_table_as_select",
+        )
+        .await?;
         Ok((created, count))
     }
 
@@ -2404,7 +2442,7 @@ impl TableDdl for IcebergDdl {
                 .map(|c| serde_json::json!({"name": c.name, "type": c.data_type}))
                 .collect(),
         );
-        writer
+        let object = writer
             .objects
             .create(&NewObject {
                 name: object_name(view),
@@ -2418,8 +2456,11 @@ impl TableDdl for IcebergDdl {
                 retention_days: None,
                 created_at: None,
             })
-            .await
-            .map(|_| ())
+            .await?;
+        for id in &new.sources {
+            crate::lineage::read(crate::lineage::Endpoint::engine(id));
+        }
+        crate::lineage::bind(&object.id, "create_view").await
     }
 
     async fn replace_view(&self, view: &TableReference, new: &NewView) -> LakeSpaceResult<()> {
@@ -2441,6 +2482,10 @@ impl TableDdl for IcebergDdl {
                 .map(|c| serde_json::json!({"name": c.name, "type": c.data_type}))
                 .collect(),
         );
+        for id in &new.sources {
+            crate::lineage::read(crate::lineage::Endpoint::engine(id));
+        }
+        crate::lineage::bind(&current.id, "create_view").await?;
         writer
             .objects
             .replace_view(
@@ -2468,6 +2513,7 @@ impl TableDdl for IcebergDdl {
         if v.kind != Kind::View {
             return Ok(None);
         }
+        crate::lineage::read(crate::lineage::Endpoint::engine(&v.id));
         let columns = v
             .columns
             .as_ref()
@@ -3405,6 +3451,24 @@ impl IcebergDdl {
         Ok(self.bound_target(table).await?.map(|(target, _)| target))
     }
 
+    async fn bind_write_lineage(
+        &self,
+        table: &TableReference,
+        uuid: Option<&str>,
+        kind: &str,
+    ) -> LakeSpaceResult<String> {
+        let (writer, ident) = self.writer(table)?;
+        let object = record(writer, table, &ident).await?;
+        if uuid.is_some() && object.table_uuid.as_deref() != uuid {
+            return Err(LakeSpaceError::new(
+                ErrorCode::SerializationConflict,
+                "the lineage target was replaced",
+            ));
+        }
+        crate::lineage::bind(&object.id, kind).await?;
+        object.table_uuid.ok_or_else(|| not_found(table))
+    }
+
     /// The write target of `table` and the table version it was read at.
     async fn bound_target(
         &self,
@@ -3539,6 +3603,8 @@ impl TableWrite for IcebergDdl {
         rows: SendableRecordBatchStream,
         files: &LoadedFiles,
     ) -> LakeSpaceResult<u64> {
+        self.bind_write_lineage(table, Some(&base.table_uuid), "copy")
+            .await?;
         let (writer, ident) = self.writer(table)?;
         let c = &writer.coordinator;
         let name = format!("{}.{}", ident.namespace().join("."), ident.name());
@@ -3644,6 +3710,8 @@ impl TableWrite for IcebergDdl {
     async fn merge(&self, table: &TableReference, request: BoundMerge) -> LakeSpaceResult<u64> {
         use lakespace_iceberg_write::merge::{self, Merge, WhenMatched};
         use lakespace_iceberg_write::producer::{CONFLICT, WriteBase};
+        self.bind_write_lineage(table, Some(&request.base.table_uuid), "merge")
+            .await?;
         let (writer, ident) = self.writer(table)?;
         let name = format!("{}.{}", ident.namespace().join("."), ident.name());
         let base = WriteBase {
@@ -3753,6 +3821,16 @@ impl TableWrite for IcebergDdl {
             NO_ROWS_MATCHED, PinnedRowChange, RowPredicate, RowUpdate, change_rows_at,
         };
         use lakespace_iceberg_write::producer::WriteBase;
+        self.bind_write_lineage(
+            table,
+            Some(&change.base.table_uuid),
+            if change.assign.is_some() {
+                "update"
+            } else {
+                "delete"
+            },
+        )
+        .await?;
         let (writer, ident) = self.writer(table)?;
         let name = format!("{}.{}", ident.namespace().join("."), ident.name());
         let kind = if change.assign.is_some() {
@@ -3819,6 +3897,7 @@ impl TableWrite for IcebergDdl {
         mut rows: SendableRecordBatchStream,
         consumes: &[ConsumedStream],
     ) -> LakeSpaceResult<u64> {
+        let bound_uuid = self.bind_write_lineage(table, None, "insert").await?;
         let (writer, ident) = self.writer(table)?;
         let c = &writer.coordinator;
         let name = format!("{}.{}", ident.namespace().join("."), ident.name());
@@ -3838,9 +3917,14 @@ impl TableWrite for IcebergDdl {
                 count += b.num_rows() as u64;
                 batches.push(b);
             }
-            let report = lakespace_iceberg_write::actions::insert_overwrite(c, &name, batches)
-                .await
-                .map_err(|e| write_failed(&e))?;
+            let report = lakespace_iceberg_write::actions::insert_overwrite_bound(
+                c,
+                &name,
+                batches,
+                Some(&bound_uuid),
+            )
+            .await
+            .map_err(|e| write_failed(&e))?;
             return committed(table, report).map(|()| count);
         }
         // The stream ranges the rows come from, claimed before any row is
@@ -3861,6 +3945,16 @@ impl TableWrite for IcebergDdl {
                 return Err(write_failed(&e));
             }
         };
+        if txn.base.metadata().uuid().to_string() != bound_uuid {
+            consume::release(&writer.objects, &claimed).await;
+            c.abort(&mut txn, "lineage target changed before write")
+                .await
+                .map_err(|e| write_failed(&e))?;
+            return Err(LakeSpaceError::new(
+                ErrorCode::SerializationConflict,
+                "the lineage target was replaced",
+            ));
+        }
         record_consumption(writer, &mut txn, &claimed).await?;
         let (files, count) = match write_rows(c, &mut txn, rows).await {
             Ok(written) => written,

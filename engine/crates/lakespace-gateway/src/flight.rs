@@ -1241,6 +1241,39 @@ impl FlightSqlService for FlightSqlGateway {
                 })]));
             return Ok(Response::new(output));
         }
+        if request.get_ref().r#type == crate::lineage::ACTION {
+            let session = self.session(request.metadata())?;
+            let nova = session.nova.lock().await;
+            if session
+                .asserted
+                .as_ref()
+                .is_some_and(|a| a.kind == crate::assertion::Kind::Service)
+            {
+                session_record(
+                    "catalog_lineage",
+                    "denied",
+                    &session,
+                    nova.role().unwrap_or(&session.principal.role),
+                )
+                .emit();
+                return Err(Status::permission_denied(
+                    "catalog lineage requires a user session",
+                ));
+            }
+            let result =
+                crate::lineage::lookup(&nova, &self.coordinator, &request.get_ref().body).await;
+            session_record(
+                "catalog_lineage",
+                if result.is_ok() { "ok" } else { "denied" },
+                &session,
+                nova.role().unwrap_or(&session.principal.role),
+            )
+            .emit();
+            let body = result?.to_string().into_bytes().into();
+            let output: <Self as FlightService>::DoActionStream =
+                Box::pin(stream::iter([Ok(arrow_flight::Result { body })]));
+            return Ok(Response::new(output));
+        }
         if request.get_ref().r#type == crate::dataset_query::ACTION {
             let session = self.session(request.metadata())?;
             let connection = crate::connection::Connection::from_request(&request);
@@ -1375,6 +1408,10 @@ impl FlightSqlService for FlightSqlGateway {
                 description: "The gateway's Prometheus metrics, for accountadmin".into(),
             }),
             Ok(ActionType {
+                r#type: crate::lineage::ACTION.into(),
+                description: "Committed lineage visible to the active role".into(),
+            }),
+            Ok(ActionType {
                 r#type: crate::dataset_query::ACTION.into(),
                 description: "Bind a dataset source with typed query parameters".into(),
             }),
@@ -1410,7 +1447,7 @@ fn ready(coordinator: &Coordinator, body: &[u8]) -> Result<Vec<u8>, Status> {
 
 /// Only native catalog bindings can attest to an object's identity. Never trust
 /// these reserved metadata keys in a source file. Recorded views use their catalog IDs.
-fn listing_schema(
+pub(crate) fn listing_schema(
     provider: Option<&dyn TableProvider>,
     view: Option<&lakespace_sql::plan::views::ViewDefinition>,
     columns: &SchemaRef,
@@ -1419,6 +1456,7 @@ fn listing_schema(
     const UUID: &str = "nova.table_uuid";
     const VERSION: &str = "nova.schema_id";
     let mut metadata = columns.metadata().clone();
+    metadata.remove("lakespace.lineage_endpoint");
     metadata.remove(UUID);
     metadata.remove(VERSION);
     metadata.remove("lakespace.view_id");
@@ -1427,15 +1465,38 @@ fn listing_schema(
         && view.invalid_reason.is_none()
         && !columns.fields().is_empty()
     {
+        metadata.insert(
+            "lakespace.lineage_endpoint",
+            serde_json::json!(crate::lineage::Endpoint::engine(&view.id)).to_string(),
+        );
         metadata.insert("lakespace.view_id", view.id.clone());
         metadata.insert(
             "lakespace.view_revision",
             format!("{:x}", Sha256::digest(view.definition.as_bytes())),
         );
     }
+    if let Some(id) = provider
+        .and_then(|p| p.downcast_ref::<lakespace_sql::plan::materialized::PublishedTable>())
+        .and_then(|p| {
+            p.physical_provider()
+                .downcast_ref::<lakespace_iceberg::provider::LakeSpaceIcebergTableProvider>()
+        })
+        .and_then(|p| p.catalog_object_id())
+    {
+        metadata.insert(
+            "lakespace.lineage_endpoint",
+            serde_json::json!(crate::lineage::Endpoint::engine(id)).to_string(),
+        );
+    }
     if let Some(table) =
         provider.and_then(|p| p.downcast_ref::<crate::iceberg_source::IcebergTable>())
     {
+        if let Some(key) = &table.lineage {
+            metadata.insert(
+                "lakespace.lineage_endpoint",
+                serde_json::json!(key).to_string(),
+            );
+        }
         metadata.insert(UUID, table.table_uuid());
         metadata.insert(VERSION, table.schema_id().to_string());
     }

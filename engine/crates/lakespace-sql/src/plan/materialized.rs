@@ -45,6 +45,10 @@ impl PublishedTable {
     pub fn new(inner: Arc<dyn TableProvider>, sources: Vec<SourceAccess>) -> Self {
         Self { inner, sources }
     }
+    pub fn physical_provider(&self) -> &dyn TableProvider {
+        self.inner.as_ref()
+    }
+
     pub(super) fn authorize(
         &self,
         provider: &dyn PolicyProvider,

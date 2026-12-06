@@ -1,0 +1,27 @@
+-- Pending intent expires with its query. Committed receipts survive query-log retention.
+ALTER TABLE nova_engine.gateway_queries ADD COLUMN lineage jsonb;
+CREATE TABLE nova_engine.query_write_lineage (
+    query_id uuid PRIMARY KEY,
+    target_id uuid NOT NULL,
+    statement_kind text NOT NULL,
+    sources jsonb NOT NULL CHECK (jsonb_typeof(sources)='array'),
+    principal text NOT NULL,
+    active_role text NOT NULL,
+    session_id text NOT NULL,
+    committed_at timestamptz NOT NULL
+);
+CREATE INDEX query_lineage_target ON nova_engine.query_write_lineage(target_id,committed_at DESC);
+CREATE INDEX query_lineage_sources ON nova_engine.query_write_lineage USING gin(sources jsonb_path_ops);
+CREATE FUNCTION nova_engine.publish_query_lineage() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $body$
+BEGIN
+    INSERT INTO nova_engine.query_write_lineage
+        (query_id,target_id,statement_kind,sources,principal,active_role,session_id,committed_at)
+    VALUES (NEW.query_id,(NEW.lineage->>'target_id')::uuid,NEW.lineage->>'statement_kind',
+        NEW.lineage->'sources',NEW.principal,NEW.role,NEW.session_id,NEW.finished_at);
+    RETURN NULL;
+END
+$body$;
+CREATE TRIGGER publish_query_lineage AFTER UPDATE OF state ON nova_engine.gateway_queries
+    FOR EACH ROW WHEN (NEW.state='succeeded' AND OLD.state<>'succeeded' AND NEW.lineage IS NOT NULL)
+    EXECUTE FUNCTION nova_engine.publish_query_lineage();
