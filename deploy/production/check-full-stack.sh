@@ -7,13 +7,21 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 compose() { docker compose -p "full-stack-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f "$work/compose.yaml" "$@"; }
 cleanup() {
+  result=$?
   compose ps -a || true
+  if (( result != 0 )); then
+    # Only traceback locations and exception class names enter the CI log.
+    compose logs --no-color --no-log-prefix --tail 100 lakespace-web lakespace-proxy lakespace-outbox-worker |
+      sed -nE '/^[[:space:]]*File "[/[:alnum:]_.-]+", line [0-9]+, in [[:alnum:]_<>]+$/p; s/^([[:alnum:]_.]*(Error|Exception|Mismatch|Denied|Failed))(:.*)?$/\1/p' |
+      tail -80 || true
+  fi
   compose down -v --remove-orphans || true
   sudo rm -rf "$work"
 }
 trap cleanup EXIT
 epoch=$(cat /proc/sys/kernel/random/uuid)
-schema=$(find backend/metadata_migrations -name '[0-9][0-9][0-9][0-9]_*.sql' | wc -l)
+schema=$(docker run --rm --network none --entrypoint python lakespace-backend:ci -c \
+  'from app.core.metadata_schema import load_migrations; print(len(load_migrations()))')
 sed -e 's/:__REQUIRED__/:ci/g' \
     -e 's/&public-host __REQUIRED__/\&public-host localhost/' \
     -e "s/&schema-version __REQUIRED__/\&schema-version '$schema'/" \
