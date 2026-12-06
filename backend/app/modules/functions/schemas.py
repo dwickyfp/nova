@@ -19,6 +19,9 @@ class BuiltInFunction(BaseModel):
 class UDFCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=256)
     database: str = Field(default='', max_length=256)
+    #: The function's schema on LakeSpace, ``public`` when empty; StarRocks
+    #: functions have none.
+    schema_name: str | None = Field(default=None, max_length=256)
     function_type: Literal['sql', 'java', 'python'] = 'sql'
     scope: Literal['database', 'global'] = 'database'
     args: list[dict] = Field(default_factory=list)  # [{name, type}]
@@ -30,6 +33,8 @@ class UDFCreate(BaseModel):
 class UDFResponse(BaseModel):
     name: str
     database: str
+    #: Set for a LakeSpace function, which lives in a schema.
+    schema_name: str | None = None
     function_type: str
     scope: str
     args: str

@@ -381,9 +381,11 @@ function UDFTab() {
               </tr>
             )}
             {filtered.map((fn) => (
-              <tr key={`${fn.database}.${fn.name}`} className="border-b hover:bg-muted/50 transition-colors">
+              <tr key={`${fn.database}.${fn.schema_name ?? ''}.${fn.name}`} className="border-b hover:bg-muted/50 transition-colors">
                 <td className="px-3 py-2 font-mono font-medium">{fn.name}</td>
-                <td className="px-3 py-2 text-muted-foreground">{fn.database}</td>
+                <td className="px-3 py-2 text-muted-foreground">
+                  {fn.schema_name ? `${fn.database}.${fn.schema_name}` : fn.database}
+                </td>
                 <td className="px-3 py-2">
                   <Badge variant="outline" className="text-xs font-mono">
                     {fn.function_type}
