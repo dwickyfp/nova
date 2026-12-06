@@ -569,13 +569,21 @@ impl OwnershipStore for PgOwnership {
             .await
     }
 
+    /// Retires the owners of `objects` and, in the same transaction, their
+    /// privilege grants (0069 `retire_object_privileges`), so a purged
+    /// object leaves nothing in the store. Needs schema version 69.
     async fn retire(&self, objects: &[String]) -> Result<Vec<String>> {
         let ids = uuids(objects);
         if ids.is_empty() {
             return Ok(Vec::new());
         }
+        let acting = Acting {
+            principal: OWNERSHIP_PRINCIPAL,
+            role: ACTIVE_ROLE,
+            kind: "SERVICE",
+        };
         self.store
-            .transaction(true, move |tx| {
+            .acting(true, &acting, PRIVILEGES_SCHEMA_VERSION, move |tx| {
                 Box::pin(async move {
                     let rows = tx
                         .query(
@@ -585,6 +593,12 @@ impl OwnershipStore for PgOwnership {
                         )
                         .await
                         .map_err(pg)?;
+                    tx.execute(
+                        "SELECT nova_meta.retire_object_privileges($1::text[]::uuid[])",
+                        &[&ids],
+                    )
+                    .await
+                    .map_err(pg)?;
                     rows.iter()
                         .map(|r| r.try_get(0).map_err(|_| mismatch()))
                         .collect()
