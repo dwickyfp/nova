@@ -284,6 +284,9 @@ class Settings(BaseSettings):
     #: sessions; StarRocks is the engine until the W5 cutover.
     LAKESPACE_ASSERTION_SIGNING_KEY: SecretStr = SecretStr("")
     LAKESPACE_ASSERTION_KEY_ID: str = ""
+    # Public Ed25519 callback keys scoped to this deployment and gateway workload.
+    LAKESPACE_GATEWAY_CALLBACK_KEYS: dict[str, str] = Field(default_factory=dict)
+    LAKESPACE_TENANT: str = ""
     #: The engine this deployment runs governed SQL on (``current_engine()``).
     #: ``starrocks`` until the W5 cutover. ``nova`` runs caller sessions on the
     #: Rust gateway (docs/architecture/production-refactor/

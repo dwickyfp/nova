@@ -462,7 +462,7 @@ impl Governance {
     pub fn may_ddl(&self, role: &str, privilege: &str, object: &Object) -> bool {
         // Account-level objects: no database or schema to use.
         match (privilege, object) {
-            ("CREATE CONNECTION", Object::Account) => {
+            ("CREATE CONNECTION" | "CREATE DATABASE", Object::Account) => {
                 return self.has_privilege(role, privilege, object);
             }
             ("USAGE", Object::Connection(_)) => {
@@ -473,6 +473,7 @@ impl Governance {
                 return self.has_privilege(role, OWNERSHIP, object);
             }
             (_, Object::Account | Object::Connection(_)) => return false,
+            ("USAGE", Object::Database(_)) => return self.has_privilege(role, privilege, object),
             ("CREATE", Object::Database(_)) => {
                 return self.has_privilege(role, "USAGE", object)
                     && (self.has_privilege(role, "CREATE SCHEMA", object)

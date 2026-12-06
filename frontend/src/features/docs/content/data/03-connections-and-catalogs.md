@@ -24,7 +24,8 @@ into Nova tables. Iceberg has its own page:
   `ACCOUNTADMIN` or `SECURITYADMIN`. With another role, the **Connections**
   page says **Connections need a security admin role**.
 - The other database must be reachable from Nova, and you need an account on
-  it. Use an account that can only read.
+  it. For PostgreSQL, grant the source account only the schema access and
+  table reads that this connection needs. Keep a separate account for notebook writes.
 - New catalogs are private: nobody can read their tables until an access
   policy grants it. See [Data access](/docs/access-control/data-access).
 

@@ -272,7 +272,7 @@ impl LakeSpaceSession {
 
     /// Whether the active role holds `privilege` on `connection`, or is
     /// the role that owns it.
-    async fn authorize_connection(
+    pub(super) async fn authorize_connection(
         &self,
         privilege: policy::Privilege,
         connection: &ConnectionInfo,

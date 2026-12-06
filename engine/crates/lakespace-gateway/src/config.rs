@@ -802,7 +802,7 @@ impl GatewayConfig {
                                         t.rsplit_once('.').is_some_and(|(s, _)| s == p.on)
                                     }))
                         }
-                        "create connection" => p.on == "account",
+                        "create database" | "create connection" => p.on == "account",
                         "create" => (parts == 1 || parts == 2) && in_database,
                         "drop" | "ownership" => {
                             (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))

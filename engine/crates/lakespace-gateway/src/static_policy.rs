@@ -412,6 +412,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                     "update" => Privilege::Update,
                     "delete" => Privilege::Delete,
                     "usage" => Privilege::Usage,
+                    "create database" => Privilege::CreateDatabase,
                     "create connection" => Privilege::CreateConnection,
                     "create stage" => Privilege::CreateStage,
                     "create function" => Privilege::CreateFunction,
