@@ -617,3 +617,62 @@ async def test_a_gateway_that_is_not_serving_fires_and_opens_no_session(
     assert statuses["lakespace_query_error_rate_high"] == "unknown"
     assert report["summary"]["overall"] == "unavailable"
     assert engine.opened == []
+
+
+# ── readiness ─────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def readiness(engine, monkeypatch):
+    from app.modules.monitoring import repository as monitoring_repository
+    from app.sql_frontend.engine import nova as nova_module
+
+    async def starrocks(*_args, **_kwargs):  # pragma: no cover - must never be reached
+        raise AssertionError("the StarRocks readiness audit on LakeSpace")
+
+    state = {"serving": True}
+
+    async def serving():
+        return state["serving"]
+
+    monkeypatch.setattr(nova_module, "NovaEngine", Engine)
+    monkeypatch.setattr(engine, "serving", serving, raising=False)
+    monkeypatch.setattr(monitoring_repository.monitoring_repo, "collect_audit_input", starrocks)
+    return state
+
+
+def _statuses(report: dict) -> dict[str, str]:
+    return {f["name"]: f["status"] for f in report["findings"]}
+
+
+async def test_readiness_on_lakespace_is_the_gateways_own_read_as_the_caller(
+    engine, readiness,
+) -> None:
+    report = await monitoring_service.get_readiness(actor=ADMIN)
+    statuses = _statuses(report)
+    assert statuses["Gateway serving"] == "PASS"
+    assert statuses["Gateway metrics"] == "PASS"
+    assert statuses["Gateway replicas"] == "REVIEW"
+    assert statuses["Off-host recovery"] == "REVIEW"
+    # No StarRocks membership, root account or repository check is emitted.
+    assert not {"Root password policy", "Backup repository"} & set(statuses)
+    assert report["result"] == "PRODUCTION_ACCEPTANCE_PENDING"
+    assert report["metadata"]["engine_reachable"] is True
+    assert engine.opened == [("alice", "", ADMIN)]
+
+
+async def test_unreadable_metrics_are_unproven_and_a_silent_gateway_blocks(
+    engine, readiness,
+) -> None:
+    engine.refuse = True
+    assert _statuses(await monitoring_service.get_readiness(actor=ADMIN))[
+        "Gateway metrics"] == "REVIEW"
+    readiness["serving"] = False
+    engine.opened.clear()
+    report = await monitoring_service.get_readiness(actor=ADMIN)
+    assert _statuses(report)["Gateway serving"] == "BLOCKED"
+    assert "Gateway metrics" not in _statuses(report)
+    assert report["result"] == "PRODUCTION_ACCEPTANCE_BLOCKED"
+    assert report["metadata"]["engine_reachable"] is False
+    # A gateway that does not serve is not asked for a session.
+    assert engine.opened == []

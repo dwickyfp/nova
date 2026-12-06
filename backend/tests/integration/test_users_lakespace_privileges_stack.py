@@ -1,0 +1,142 @@
+"""Role privileges on the Access pages against a real gateway (W5 R1, Users and roles admin).
+
+The gateway runs on the CI catalog stack with the policy store on the
+disposable PG17 metadata fixture. An administrator creates a role through
+``LakeSpaceRoleAdmin`` on the web login, grants it ``SELECT`` on a table
+through the caller's own gateway session (``GRANT`` written to the store by
+the gateway as the signed-in user), reads it back with ``SHOW GRANTS TO ROLE``
+in the Access pages' shape, and revokes it. ACCOUNTADMIN's privileges are not
+changed, and nothing here reaches StarRocks.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import os
+import time
+from contextlib import AsyncExitStack
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from app.modules.pipes import migration as m
+from app.modules.users import lakespace_roles
+from app.modules.users.lakespace_roles import LakeSpaceRoleAdmin
+from app.modules.users.schemas import RolePrivilegeChange
+from app.sql_frontend.engine import selection, starrocks
+from app.sql_frontend.engine.gateway import GatewayClient
+from app.sql_frontend.engine.nova import NovaEngine
+from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
+from tests.integration.test_metadata_policy_roles import ADMIN, store  # noqa: F401
+
+from .test_nova_dataset_inspection import catalog_config
+from .test_nova_gateway_e2e import KEY, running_gateway
+
+pytestmark = [pytest.mark.gateway, pytest.mark.metadata_pg]
+
+#: The policy store's reconcile interval: a new object's owner and a changed
+#: grant are seen by the gateway within a pass or two.
+RECONCILE_SECS = 5
+
+
+async def _until(check: Any, what: str, timeout: float = 60) -> Any:
+    """``check()``'s first truthy answer; a refusal before then is retried."""
+    deadline = time.monotonic() + timeout
+    last: BaseException | None = None
+    while time.monotonic() < deadline:
+        try:
+            answer = await check()
+        except (PermissionError, lakespace_roles.RoleAdminError) as refused:
+            last, answer = refused, None
+        if answer:
+            return answer
+        await asyncio.sleep(1)
+    raise AssertionError(f"{what} within {timeout}s (last refusal: {last!r})")
+
+
+async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
+    store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    stack_dir = os.environ.get("LAKESPACE_INSPECT_TEST_CATALOG")
+    if not stack_dir:
+        pytest.skip("requires the disposable catalog stack")
+    iceberg = catalog_config(Path(stack_dir))
+    database = "access_" + uuid4().hex[:12]
+    schema = f"{database}.public"
+    orders = f"orders_{uuid4().hex[:12]}"
+    table = f"{schema}.{orders}"
+    role = f"analyst_{uuid4().hex[:8]}"
+
+    web = await store.database("web")
+    monkeypatch.setattr(lakespace_roles, "metadata_db", lambda: web)
+    config = {
+        "listen": "127.0.0.1:0",
+        "assertion_keys": {KEY.kid: base64.b64encode(
+            KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        ).decode()},
+        "coordinator": {"name": database.replace("_", "-"), "db": iceberg["engine_db"]},
+        "policy_store": {"db": store.environment.role_config("nova_meta_maintenance").dsn,
+                         "epoch": store.epoch, "reconcile_secs": RECONCILE_SECS},
+        "databases": [{"name": database, "iceberg": iceberg}],
+        "users": [{"name": ADMIN.principal, "roles": ["accountadmin"]}],
+        "roles": [{"name": "accountadmin", "grants": [{"table": table}], "privileges": [
+            {"privilege": "create", "on": database},
+            {"privilege": "create", "on": schema},
+            {"privilege": "ownership", "on": table},
+        ]}],
+    }
+    async with AsyncExitStack() as cleanup:
+        address = cleanup.enter_context(
+            running_gateway(config, tmp_path, tmp_path / "audit.log")
+        )
+        engine = NovaEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY,
+                            system=starrocks.StarRocksEngine())
+        monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
+        run = m._gateway(m._actor(ADMIN.principal))
+        await run(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        await run(f"CREATE TABLE {table} (id BIGINT NOT NULL, region VARCHAR)")
+        cleanup.push_async_callback(run, f"DROP TABLE {table}")
+
+        admin = LakeSpaceRoleAdmin()
+        assert await admin.create_role(ADMIN, role) == role
+        select = RolePrivilegeChange(scope="TABLE", catalog=database, database="public",
+                                     object_name=orders, privilege="SELECT",
+                                     selector_mode="specific")
+
+        # The grant runs in the administrator's own gateway session; until
+        # the store has the new table's owner the gateway refuses it.
+        statement = await _until(
+            lambda: admin.change_privilege(ADMIN, role, select, grant=True),
+            "the grant was accepted",
+        )
+        assert statement == (
+            f'GRANT SELECT ON TABLE "{database}"."public"."{orders}" TO ROLE "{role}"'
+        )
+
+        async def listed() -> list[dict[str, Any]]:
+            return [p for p in await admin.privileges(ADMIN, role)
+                    if p["OBJECT_NAME"] == orders]
+
+        [granted] = await _until(listed, "SHOW GRANTS TO ROLE listed the grant")
+        assert granted == {
+            "GRANTEE": role, "OBJECT_CATALOG": database, "OBJECT_DATABASE": "public",
+            "OBJECT_NAME": orders, "OBJECT_TYPE": "TABLE", "PRIVILEGE_TYPE": "SELECT",
+            "IS_GRANTABLE": "NO", "POLICY_NAME": None, "AUTHORIZATION_PROVIDER": "LakeSpace",
+        }
+        detail = await admin.detail(ADMIN, role)
+        assert detail["privileges"] == [granted]
+
+        # The listed row sent back as a revoke names the same grant.
+        await admin.change_privilege(ADMIN, role, select, grant=False)
+
+        async def gone() -> bool:
+            return not await listed()
+
+        await _until(gone, "the revoke was listed")
+
+        with pytest.raises(PermissionError, match="ACCOUNTADMIN"):
+            await admin.change_privilege(ADMIN, "accountadmin", select, grant=False)

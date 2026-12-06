@@ -464,4 +464,4 @@ async def get_readiness(
     audit only reads engine state, and external gates it cannot prove are
     reported as ``REVIEW`` rather than passed silently.
     """
-    return await monitoring_service.get_readiness()
+    return await monitoring_service.get_readiness(actor=actor_for(user))

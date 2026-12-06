@@ -34,6 +34,7 @@ from app.modules.intelligence.feature_store import (
     FeatureSchedule,
     _admin,
     _audit,
+    _column_stats,
     _literal,
     feature_store,
 )
@@ -474,9 +475,8 @@ class FeatureRuns:
                 counts = [int(value or 0) for value in measured["rows"][0]]
                 count = counts[0] or None
                 if count:
-                    stats = await feature_store._column_stats(
-                        view["id"], int(run["version"]), features, counts
-                    )
+                    types = await feature_store._starrocks_types(view["id"], int(run["version"]))
+                    stats = _column_stats(features, counts, types)
         except Exception as exc:
             logger.warning("Feature run verification failed: %s", type(exc).__name__)
             return
@@ -489,7 +489,7 @@ class FeatureRuns:
                 column_stats=stats,
             )
         if not count:
-            await feature_store._discard(relation)
+            await feature_store._discard(relation, {})
 
 
 feature_runs = FeatureRuns()

@@ -171,6 +171,9 @@ pub const FUNCTIONS: &[Function] = &[
     scalar("ARRAY_DISTINCT"),
     scalar("ARRAY_SORT"),
     scalar("ARRAY_TO_STRING"),
+    // Vector distance over numeric arrays of one length (AI Search)
+    scalar("VECTOR_COSINE_SIMILARITY"),
+    scalar("VECTOR_L2_DISTANCE"),
     scalar("VARIANT_TYPE"),
     scalar("IS_ARRAY"),
     scalar("IS_OBJECT"),

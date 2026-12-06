@@ -249,9 +249,16 @@ every `lakespace-migrate` step through the binary: a sample export of a
 duplicate key table and a primary key table, `plan`, `CREATE TABLE` with
 each plan's `columns_sql` (declared `VARCHAR(n)` lengths included) through
 a LakeSpace session as the owning role (its DDL hook creates the table in a
-local warehouse with the gateway's schema builder), `load`, a rerun that
-writes nothing, and `verify` at the loaded snapshots, with the primary key
-decision accepted. A second run moves a table with a `JSON` column and an
+local warehouse with the gateway's schema builder), `load` (the duplicate
+key table filled by an app pipe, with the files the pipe already loaded), a
+rerun that writes nothing, and `verify` at the loaded snapshots; the dropped
+primary key is a note, so nothing is accepted. It then recreates three
+views: `plan-views`, then `apply` through the session as the owner, in
+dependency order, with the loaded tables read by the gateway's Iceberg
+provider at the verified snapshots; a rerun reports each view `exists`, and
+each view returns the rows of its source. Last, `plan-tasks` translates an
+app task's `DELETE` (with `IFNULL`), and `CREATE TASK` with that body binds
+it to the loaded table under the owner's user and role. A second run moves a table with a `JSON` column and an
 `ARRAY<JSON>` column the same way, as `VARIANT`: `plan` maps it exactly,
 `load` writes it and `verify` finds the same row count and content digest;
 an export with a number a double does not keep, or with a repeated key, is

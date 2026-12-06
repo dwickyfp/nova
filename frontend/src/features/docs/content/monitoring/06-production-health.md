@@ -44,6 +44,12 @@ inside the engine, such as backup restore; check them separately. For example, a
 3-FE candidate/leader topology is the minimum for metadata fault tolerance.*
 That is expected on a development machine and important on a production one.
 
+On the LakeSpace engine the audit checks the engine itself: **Gateway serving**
+shows whether the engine answers, and **Gateway metrics** whether its metrics
+can be read, which takes `ACCOUNTADMIN`. **Gateway replicas** and **Off-host
+recovery** are always **REVIEW**: this release runs the engine on one host, and
+recovery from an off-host copy has to be proven with a restore drill.
+
 ## Limits
 
 The page only reads. It does not change the cluster. When the engine does not

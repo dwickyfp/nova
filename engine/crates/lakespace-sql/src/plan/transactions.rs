@@ -475,7 +475,7 @@ impl LakeSpaceSession {
             }
             let pinned = store
                 .pin_read(source_as_provider(&scan.source)?, &staged.base, partitions)
-                .map_err(super::semantics::nova)?;
+                .map_err(super::semantics::lakespace)?;
             let schema = pinned.schema();
             let batches = staged
                 .batches

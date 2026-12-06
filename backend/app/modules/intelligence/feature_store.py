@@ -1,13 +1,14 @@
 """Versioned features governed by shared LakeSpace entities.
 
 Feature View, Group, training-set and model-link control rows live in the PG
-metadata store (``IntelligenceMetadataRepository``); materialized feature tables
-stay in the engine under ``_NOVA_FEATURES``.
+metadata store (``IntelligenceMetadataRepository``). Materialized feature tables
+are engine tables: on StarRocks under ``_NOVA_FEATURES`` on the administrative
+connection until W5, and on the LakeSpace gateway Iceberg v3 tables in the
+caller's own session (:mod:`app.modules.intelligence.gateway_store`).
 """
 
 from __future__ import annotations
 
-import base64
 import logging
 import re
 from datetime import UTC, date, datetime
@@ -27,11 +28,14 @@ from app.core.metadata_db import MetadataConflict, MetadataIntegrityViolation
 from app.core.security import session_password
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.agents.semantic.expressions import quote_identifier, quote_source
+from app.modules.intelligence import gateway_store
 from app.modules.intelligence.access import can_manage
 from app.modules.intelligence.entities import entity_registry
 from app.modules.intelligence.feature_pit import (
+    FeaturePlanError,
     FeatureRelation,
     TrainingRelation,
+    compile_training_query,
     compile_training_set,
 )
 from app.modules.intelligence.metadata_repository import intelligence_metadata, user_actor
@@ -182,9 +186,22 @@ def _fields(row: dict[str, Any] | None, names: tuple[str, ...]) -> dict[str, Any
     return None if row is None else {name: row.get(name) for name in names}
 
 
+def _column_stats(
+    features: list[str], counts: list[int], types: dict[str, str]
+) -> dict[str, Any]:
+    """Each feature column's engine type and share of nulls in the built table (frame 19a)."""
+    total = counts[0]
+    return {
+        column: {
+            "type": types.get(column.casefold()),
+            "nulls": round(1 - counts[index + 1] / total, 4) if total else None,
+        }
+        for index, column in enumerate(features)
+    }
+
+
 def _literal(value: str | int | datetime) -> str:
-    encoded = base64.b64encode(str(value).encode()).decode()
-    return f"FROM_BASE64('{encoded}')"
+    return gateway_store.engine_literal(value)
 
 
 async def _audit(action: str, name: str, user: dict) -> None:
@@ -204,14 +221,14 @@ async def _source_access(relation: str, columns: list[str], user: dict) -> bool:
     try:
         sql = (
             "SELECT "
-            + ",".join(quote_identifier(column) for column in columns)
-            + f" FROM {quote_source(relation)} WHERE 1=0"
+            + ",".join(gateway_store.engine_identifier(column) for column in columns)
+            + f" FROM {gateway_store.engine_relation(relation)} WHERE 1=0"
         )
         result = await query_service.execute(
             sql=sql,
             username=user["username"],
             encrypted_password=user["encrypted_password"],
-            database=relation.split(".")[-2],
+            database=gateway_store.engine_database(relation),
             role=user.get("active_role"),
             session_id=user.get("session_id"),
             max_rows=0,
@@ -320,6 +337,8 @@ class FeatureStoreService:
         compact = view_id.replace("-", "")
         if not re.fullmatch(r"[0-9a-f]{32}", compact) or version < 1:
             raise ValueError("Invalid Feature View identity")
+        if gateway_store.on_gateway():
+            return gateway_store.table(gateway_store.FEATURE_SCHEMA, f"fv_{compact}_v{version}")
         return f"`_NOVA_FEATURES`.`FV_{compact}_V{version}`"
 
     async def _authorized_view(self, name: str, user: dict) -> dict:
@@ -399,34 +418,28 @@ class FeatureStoreService:
                 )
             raise FeatureRunRefused(refuse_empty)
         try:
-            await _admin().execute("CREATE DATABASE IF NOT EXISTS `_NOVA_FEATURES`")
-            await _admin().execute(f"DROP TABLE IF EXISTS {relation}")
-            await _admin().execute(
-                f"CREATE TABLE {relation} DUPLICATE KEY("
-                + ",".join(quote_identifier(column) for column in [*keys, timestamp])
-                + ") DISTRIBUTED BY HASH("
-                + ",".join(quote_identifier(column) for column in keys)
-                + ') BUCKETS 1 PROPERTIES("replication_num"="1") AS SELECT '
-                + ",".join(quote_identifier(column) for column in columns)
-                + f" FROM {quote_source(source)}"
-            )
-            measured = await _admin().execute(
-                "SELECT COUNT(*)"
-                + "".join(f",COUNT({quote_identifier(column)})" for column in features)
-                + f" FROM {relation}"
-            )
-            counts = [int(value or 0) for value in measured["rows"][0]]
+            if gateway_store.on_gateway():
+                counts = await self._materialize_on_gateway(
+                    relation, columns, features, source, user
+                )
+                # The gateway reports no column types here; nulls are still measured.
+                types: dict[str, str] = {}
+            else:
+                counts = await self._materialize_on_starrocks(
+                    relation, keys, timestamp, columns, features, source
+                )
+                types = await self._starrocks_types(view_id, version)
             count = counts[0]
-            stats = await self._column_stats(view_id, version, features, counts)
+            stats = _column_stats(features, counts, types)
         except Exception:
-            await self._discard(relation)
+            await self._discard(relation, user)
             async with intelligence_metadata(actor) as repo:
                 await repo.finish_feature_view_version(
                     name, version, row_count=None, error="The engine could not build the table."
                 )
             raise
         if count == 0 and version > 1:
-            await self._discard(relation)
+            await self._discard(relation, user)
             reason = f"The source table {source} had no rows."
             async with intelligence_metadata(actor) as repo:
                 await repo.finish_feature_view_version(name, version, row_count=None, error=reason)
@@ -444,34 +457,93 @@ class FeatureStoreService:
             row = await repo.get_feature_view_version(name, version) if finished else None
         if row is None:
             # The view was dropped while building: its table is no longer owned.
-            await self._discard(relation)
+            await self._discard(relation, user)
             raise HTTPException(status_code=409, detail="Feature View changed during the build")
         return row
 
     @staticmethod
-    async def _column_stats(
-        view_id: str, version: int, features: list[str], counts: list[int]
-    ) -> dict[str, Any]:
-        """Each feature column's engine type and share of nulls in the built table (frame 19a)."""
+    async def _materialize_on_gateway(
+        relation: str, columns: list[str], features: list[str], source: str, user: dict
+    ) -> list[int]:
+        """Create the version's Iceberg table in the caller's own gateway session.
+
+        The query reads under the caller's role, with its row filters and
+        masks, and that role owns the table. Returns its row count, then each
+        feature column's count of non-null values.
+        """
+        role = user_actor(user).active_role
+        select = ",".join(gateway_store.identifier(column) for column in columns)
+        async with gateway_store.caller_session(user) as session:
+            await gateway_store.run(
+                session,
+                "CREATE SCHEMA IF NOT EXISTS "
+                + gateway_store.schema(gateway_store.FEATURE_SCHEMA),
+                role=role,
+            )
+            await gateway_store.run(session, f"DROP TABLE IF EXISTS {relation}", role=role)
+            await gateway_store.run(
+                session,
+                f"CREATE TABLE {relation} AS SELECT {select} "
+                f"FROM {gateway_store.relation(source)}",
+                role=role,
+            )
+            rows = await gateway_store.run(
+                session,
+                "SELECT COUNT(*)"
+                + "".join(f",COUNT({gateway_store.identifier(column)})" for column in features)
+                + f" FROM {relation}",
+                role=role,
+                max_rows=1,
+            )
+        return [int(value or 0) for value in rows[0]]
+
+    @staticmethod
+    async def _materialize_on_starrocks(
+        relation: str, keys: list[str], timestamp: str, columns: list[str],
+        features: list[str], source: str,
+    ) -> list[int]:
+        """Create the version's table on StarRocks; returns its row count, then
+        each feature column's count of non-null values."""
+        await _admin().execute("CREATE DATABASE IF NOT EXISTS `_NOVA_FEATURES`")
+        await _admin().execute(f"DROP TABLE IF EXISTS {relation}")
+        await _admin().execute(
+            f"CREATE TABLE {relation} DUPLICATE KEY("
+            + ",".join(quote_identifier(column) for column in [*keys, timestamp])
+            + ") DISTRIBUTED BY HASH("
+            + ",".join(quote_identifier(column) for column in keys)
+            + ') BUCKETS 1 PROPERTIES("replication_num"="1") AS SELECT '
+            + ",".join(quote_identifier(column) for column in columns)
+            + f" FROM {quote_source(source)}"
+        )
+        result = await _admin().execute(
+            "SELECT COUNT(*)"
+            + "".join(f",COUNT({quote_identifier(column)})" for column in features)
+            + f" FROM {relation}"
+        )
+        return [int(value or 0) for value in result["rows"][0]]
+
+    @staticmethod
+    async def _starrocks_types(view_id: str, version: int) -> dict[str, str]:
+        """The built table's column types, by folded column name (frame 19a)."""
         table = f"FV_{view_id.replace('-', '')}_V{version}"
         described = await _admin().execute(
             "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.columns "
             f"WHERE TABLE_SCHEMA='_NOVA_FEATURES' AND TABLE_NAME={_literal(table)}"
         )
-        types = {str(row[0]).casefold(): str(row[1]).upper() for row in described["rows"]}
-        total = counts[0]
-        return {
-            column: {
-                "type": types.get(column.casefold()),
-                "nulls": round(1 - counts[index + 1] / total, 4) if total else None,
-            }
-            for index, column in enumerate(features)
-        }
+        return {str(row[0]).casefold(): str(row[1]).upper() for row in described["rows"]}
 
     @staticmethod
-    async def _discard(relation: str) -> None:
+    async def _discard(relation: str, user: dict) -> None:
+        """Drop a version's table: in the caller's gateway session on LakeSpace."""
         try:
-            await _admin().execute(f"DROP TABLE IF EXISTS {relation}")
+            if gateway_store.on_gateway():
+                async with gateway_store.caller_session(user) as session:
+                    await gateway_store.run(
+                        session, f"DROP TABLE IF EXISTS {relation}",
+                        role=user_actor(user).active_role,
+                    )
+            else:
+                await _admin().execute(f"DROP TABLE IF EXISTS {relation}")
         except Exception:
             logger.warning("Feature table cleanup failed")
 
@@ -542,7 +614,7 @@ class FeatureStoreService:
         # The metadata is gone first, so no group can pin a table being dropped;
         # DROP IF EXISTS is idempotent cleanup of tables nothing references.
         for version in versions:
-            await self._discard(self._physical(view["id"], version))
+            await self._discard(self._physical(view["id"], version), user)
         await _audit("DROP_VIEW", name, user)
 
     async def create_group(self, body: FeatureGroupDefinition, user: dict) -> dict:
@@ -676,24 +748,28 @@ class FeatureStoreService:
             columns = definition["feature_columns"]
             timestamp = definition["event_timestamp"]
             conditions = [
-                f"{quote_identifier(key)}={_literal(body.entity_key[key])}"
+                f"{gateway_store.engine_identifier(key)}={_literal(body.entity_key[key])}"
                 for key in entity.key_columns
             ]
             if body.as_of is not None:
-                conditions.append(f"{quote_identifier(timestamp)}<={_literal(body.as_of)}")
-            relation = quote_source(definition["source_relation"])
+                conditions.append(
+                    f"{gateway_store.engine_identifier(timestamp)}<={_literal(body.as_of)}"
+                )
+            relation = gateway_store.engine_relation(definition["source_relation"])
             sql = (
                 "SELECT "
-                + ",".join(quote_identifier(column) for column in [timestamp, *columns])
+                + ",".join(
+                    gateway_store.engine_identifier(column) for column in [timestamp, *columns]
+                )
                 + f" FROM {relation} WHERE "
                 + " AND ".join(conditions)
-                + f" ORDER BY {quote_identifier(timestamp)} DESC LIMIT 1"
+                + f" ORDER BY {gateway_store.engine_identifier(timestamp)} DESC LIMIT 1"
             )
             queried = await query_service.execute(
                 sql=sql,
                 username=user["username"],
                 encrypted_password=user["encrypted_password"],
-                database=definition["source_relation"].split(".")[-2],
+                database=gateway_store.engine_database(definition["source_relation"]),
                 role=user.get("active_role"),
                 session_id=user.get("session_id"),
                 max_rows=1,
@@ -774,44 +850,19 @@ class FeatureStoreService:
                     "transformation": "identity_projection",
                 }
             )
-        if len(features) == 1:
-            sql = compile_training_set(labels, features[0]).sql
-        else:
-            projections = [
-                f"l.{quote_identifier(column)} AS {quote_identifier(column)}"
-                for column in (*body.entity_keys, body.event_timestamp, *body.label_columns)
-            ]
-            joins = []
-            for index, feature in enumerate(features, 1):
-                alias = f"f{index}"
-                projections.extend(
-                    f"{alias}.{quote_identifier(column)} AS {quote_identifier(column)}"
-                    for column in feature.feature_columns
-                )
-                equality = " AND ".join(
-                    f"l.{quote_identifier(key)}={alias}.{quote_identifier(key)}"
-                    for key in body.entity_keys
-                )
-                joins.append(
-                    f"ASOF LEFT JOIN {quote_source(feature.relation)} AS {alias} ON {equality} "
-                    f"AND l.{quote_identifier(body.event_timestamp)}>="
-                    f"{alias}.{quote_identifier(feature.event_timestamp)}"
-                )
-            sql = (
-                "SELECT "
-                + ",".join(projections)
-                + f" FROM {quote_source(body.label_relation)} AS l "
-                + " ".join(joins)
-            )
+        try:
+            sql = compile_training_query(labels, features, gateway=gateway_store.on_gateway())
+        except FeaturePlanError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         range_result = await query_service.execute(
             sql=(
-                f"SELECT MIN({quote_identifier(body.event_timestamp)}),"
-                f"MAX({quote_identifier(body.event_timestamp)}) "
-                f"FROM {quote_source(body.label_relation)}"
+                f"SELECT MIN({gateway_store.engine_identifier(body.event_timestamp)}),"
+                f"MAX({gateway_store.engine_identifier(body.event_timestamp)}) "
+                f"FROM {gateway_store.engine_relation(body.label_relation)}"
             ),
             username=user["username"],
             encrypted_password=user["encrypted_password"],
-            database=body.label_relation.split(".")[-2],
+            database=gateway_store.engine_database(body.label_relation),
             role=user.get("active_role"),
             session_id=user.get("session_id"),
             max_rows=1,
@@ -846,7 +897,7 @@ class FeatureStoreService:
                 sql=f"{sql} LIMIT {body.preview_rows}",
                 username=user["username"],
                 encrypted_password=user["encrypted_password"],
-                database=body.label_relation.split(".")[-2],
+                database=gateway_store.engine_database(body.label_relation),
                 role=user.get("active_role"),
                 session_id=user.get("session_id"),
                 max_rows=body.preview_rows,
@@ -942,7 +993,7 @@ class FeatureStoreService:
                 feature_columns=feature_columns,
                 hyperparameters=None,
                 test_size=body.test_size,
-                database_name=body.label_relation.split(".")[-2],
+                database_name=gateway_store.engine_database(body.label_relation),
                 created_by=user["username"],
                 username=user["username"],
                 password=password,

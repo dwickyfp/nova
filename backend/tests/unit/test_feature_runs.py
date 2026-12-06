@@ -188,7 +188,8 @@ async def test_stalled_run_is_verified_not_rebuilt(monkeypatch):
         )
     )
     monkeypatch.setattr(runs_module, "_admin", lambda: admin)
-    monkeypatch.setattr(feature_store, "_column_stats", AsyncMock(return_value={"visits_7d": {}}))
+    monkeypatch.setattr(feature_store, "_starrocks_types", AsyncMock(return_value={}))
+    monkeypatch.setattr(runs_module, "_column_stats", lambda *_: {"visits_7d": {}})
     materialize = AsyncMock()
     monkeypatch.setattr(feature_store, "_materialize", materialize)
 

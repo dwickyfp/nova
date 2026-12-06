@@ -138,10 +138,10 @@ impl PartitionStream for GuardedPartition {
         let transaction = self.transaction.clone();
         let rows = futures::stream::once(async move {
             if let Some(access) = &access {
-                access.check().map_err(super::semantics::nova)?;
+                access.check().map_err(super::semantics::lakespace)?;
             }
             if transaction.as_ref().is_some_and(|t| t.ended()) {
-                return Err(super::semantics::nova(
+                return Err(super::semantics::lakespace(
                     super::transactions::TransactionRead::error(),
                 ));
             }
@@ -153,7 +153,7 @@ impl PartitionStream for GuardedPartition {
             if let Some(t) = transaction {
                 rows = Box::pin(t.guard(rows, super::transactions::TransactionRead::error));
             }
-            Ok::<_, datafusion::common::DataFusionError>(rows.map_err(super::semantics::nova))
+            Ok::<_, datafusion::common::DataFusionError>(rows.map_err(super::semantics::lakespace))
         })
         .try_flatten();
         Box::pin(RecordBatchStreamAdapter::new(self.schema.clone(), rows))

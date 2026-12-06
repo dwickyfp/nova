@@ -43,6 +43,7 @@ async def measured_facts(
         "execution_ms",
         "compatible_aggregates",
         "mv_eligible",
+        "compaction_recommended",
         "memory_limit_exceeded",
         "query_timed_out",
     }

@@ -671,3 +671,19 @@ async def test_a_remembered_setting_the_engine_refuses_is_cleared_with_a_notice(
     notices = await worksheet_session._apply_state(session, state, "analyst")
     assert state.settings == {} and state.variables == {}
     assert len(notices) == 2 and session.statements == []
+
+
+async def test_state_left_for_a_lakespace_script_is_cleared_with_a_notice(monkeypatch):
+    store = FakeStore()
+    monkeypatch.setattr(worksheet_session, "_store", lambda: store)
+    state = worksheet_session.WorksheetState("alice", "analyst", 3)
+    state.settings["query_timeout"] = "query_timeout = 60"
+    state.variables["v1"] = "1"
+    store.values[("sid", "file")] = worksheet_session._encode(state)
+    notices = await worksheet_session.discard_state(session_id="sid", file_id="file")
+    assert store.values == {}
+    assert len(notices) == 2
+    assert "query_timeout" in notices[0] and "@v1" in notices[1]
+    # Nothing remembered, or no worksheet: nothing to say.
+    assert await worksheet_session.discard_state(session_id="sid", file_id="file") == []
+    assert await worksheet_session.discard_state(session_id=None, file_id="file") == []

@@ -26,7 +26,7 @@ use datafusion::physical_plan::{
 };
 use datafusion::physical_planner::{DefaultPhysicalPlanner, ExtensionPlanner, PhysicalPlanner};
 
-use super::semantics::nova;
+use super::semantics::lakespace;
 use crate::{ErrorCode, LakeSpaceError};
 
 /// Keep the native join visible to type coercion and scan policy injection.
@@ -69,7 +69,7 @@ pub(super) fn bind(plan: LogicalPlan, state: &SessionState) -> Result<LogicalPla
             return Ok(Transformed::no(node));
         }
         if !local {
-            return Err(nova(
+            return Err(lakespace(
                 LakeSpaceError::new(
                     ErrorCode::FeatureUnsupported,
                     "ASOF JOIN requires single-node execution",

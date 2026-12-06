@@ -150,13 +150,13 @@ impl Runner {
                 user: claim.owner.clone(),
                 role: claim.role.clone(),
             };
-            let mut nova = (self.factory)(&principal);
+            let mut lakespace = (self.factory)(&principal);
             if let Some(purpose) = &claim.purpose {
-                nova.set_service_purpose(purpose.clone());
+                lakespace.set_service_purpose(purpose.clone());
             }
             let guard = SessionGuard(
                 &self.sessions,
-                self.sessions.open_fixed_role(principal, nova),
+                self.sessions.open_fixed_role(principal, lakespace),
             );
             let session = self.sessions.find(&guard.1).ok_or_else(|| {
                 LakeSpaceError::new(
@@ -165,7 +165,7 @@ impl Runner {
                 )
             })?;
             let admission = session.pool.admit().await?;
-            let nova = session.nova.lock().await;
+            let lakespace = session.lakespace.lock().await;
             let id = uuid::Uuid::now_v7();
             let mut open = self
                 .coordinator
@@ -181,7 +181,7 @@ impl Runner {
             let run = async {
                 let work = crate::merge_receipt::STATEMENT.scope(
                     (self.coordinator.clone(), id, open.merge.clone()),
-                    ddl.write_refresh(&nova, claim),
+                    ddl.write_refresh(&lakespace, claim),
                 );
                 let (result, receipts) =
                     crate::query_history::capture(&self.coordinator, work).await;
@@ -294,7 +294,7 @@ impl Runner {
                 LakeSpaceError::new(ErrorCode::Internal, "the task session could not be opened")
             })?;
             let admission = session.pool.admit().await?;
-            let mut nova = session.nova.lock().await;
+            let mut lakespace = session.lakespace.lock().await;
             let (name, kind) = current_object(store, &run.task_id).await?;
             match &run.manual_root {
                 // EXECUTE TASK: the requester under the active role, which
@@ -302,17 +302,18 @@ impl Runner {
                 // runs with the requester's own privileges.
                 Some(root) => {
                     let (root, _) = current_object(store, root).await?;
-                    nova.authorize_manual_run(root).await?;
+                    lakespace.authorize_manual_run(root).await?;
                 }
                 None => {
-                    nova.authorize_task_run(
-                        name,
-                        match kind {
-                            ObjectKind::Pipe => TaskKind::Pipe,
-                            _ => TaskKind::Task,
-                        },
-                    )
-                    .await?
+                    lakespace
+                        .authorize_task_run(
+                            name,
+                            match kind {
+                                ObjectKind::Pipe => TaskKind::Pipe,
+                                _ => TaskKind::Task,
+                            },
+                        )
+                        .await?
                 }
             }
             let statements = async {
@@ -321,7 +322,7 @@ impl Runner {
                 for (i, id) in run.streams.iter().enumerate() {
                     let name = current_name(store, id).await?;
                     let sql = format!("SELECT 1 FROM {} LIMIT 1", name.to_quoted_string());
-                    let ready = discard_rows(&mut nova, &sql).await?;
+                    let ready = discard_rows(&mut lakespace, &sql).await?;
                     if i > 0 && run.connectives[i - 1] == "or" {
                         disjunction |= conjunction;
                         conjunction = ready;
@@ -355,7 +356,7 @@ impl Runner {
                     dispatched_write |= is_write;
                     if is_write {
                         let id = uuid::Uuid::now_v7();
-                        nova.set_next_query_id(id);
+                        lakespace.set_next_query_id(id);
                         let mut open = self
                             .coordinator
                             .begin(&crate::queries::Begin {
@@ -369,7 +370,7 @@ impl Runner {
                             .await?;
                         let work = crate::merge_receipt::STATEMENT.scope(
                             (self.coordinator.clone(), id, open.merge.clone()),
-                            discard_rows(&mut nova, &sql),
+                            discard_rows(&mut lakespace, &sql),
                         );
                         let (result, receipts) =
                             crate::query_history::capture(&self.coordinator, work).await;
@@ -380,7 +381,7 @@ impl Runner {
                         });
                         result?;
                     } else {
-                        discard_rows(&mut nova, &sql).await?;
+                        discard_rows(&mut lakespace, &sql).await?;
                     }
                 }
                 Ok(true)
@@ -436,9 +437,9 @@ async fn current_object(store: &ObjectCatalog, id: &str) -> Result<(TableReferen
     ))
 }
 
-async fn discard_rows(nova: &mut LakeSpaceSession, sql: &str) -> Result<bool> {
+async fn discard_rows(lakespace: &mut LakeSpaceSession, sql: &str) -> Result<bool> {
     let mut any = false;
-    if let Output::Rows { mut stream, .. } = nova.execute_stream(sql).await? {
+    if let Output::Rows { mut stream, .. } = lakespace.execute_stream(sql).await? {
         while let Some(batch) = stream.try_next().await? {
             any |= batch.num_rows() != 0;
         }
