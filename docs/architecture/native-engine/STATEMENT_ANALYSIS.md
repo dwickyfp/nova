@@ -110,3 +110,17 @@ current path on StarRocks until the grammar is deleted (W5 step 11).
 - `backend/tests/unit/test_gateway_analysis.py` and
   `test_gateway_client.py`: the golden file read as typed statements, byte
   spans, errors, refused payloads, and the request sent over Flight.
+
+## Verified semantic examples
+
+The `VerifySemanticQuery` Flight action binds the compiled and supplied SELECT
+in one session under the caller's active role. It compares the logical plans,
+including join type and conditions, projection order, predicates, aggregation,
+ordering and limits. The action never runs either query. The result discloses
+only whether they match. A bind failure produces the same refusal for an absent
+source and one the role cannot access. Wildcards, nested queries and sampled
+sources are outside this contract.
+
+The request format is `lakespace-verify-semantic/1`, with `expected` and
+`supplied` SQL strings. The response format is `lakespace-semantic-verification/1`
+with a boolean `equivalent`. Audit records the request digest.

@@ -277,3 +277,36 @@ def test_an_order_field_may_name_its_dimension_qualified_or_not():
         assert "is not selected" in str(exc)
     else:
         raise AssertionError("an unselected order field must be refused")
+
+
+@pytest.mark.asyncio
+async def test_native_verification_uses_the_callers_session_without_local_parse(monkeypatch):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.modules.agents.semantic import verification
+    from app.sql_frontend import engine
+
+    calls = []
+    session = SimpleNamespace(verify_semantic_query=AsyncMock(return_value=True))
+
+    @asynccontextmanager
+    async def connect(username, password, *, identity, database):
+        calls.append((username, identity.active_role, identity.security_context_version, database))
+        yield session
+
+    monkeypatch.setattr(engine, "current_engine", lambda: SimpleNamespace(
+        verifies_semantic_queries=True, connect_as_caller=connect,
+    ))
+    monkeypatch.setattr(verification, "_signature", lambda *_: pytest.fail("local SQL parser"))
+    user = {"username": "ana", "active_role": "analyst", "assigned_roles": ["analyst"],
+            "security_context_version": 7}
+    await verification.verify_as_caller("compiled", "supplied", user, "sales")
+    assert calls == [("ana", "analyst", 7, "sales")]
+    session.verify_semantic_query.assert_awaited_once_with("compiled", "supplied")
+    session.verify_semantic_query.side_effect = RuntimeError("unavailable")
+    with pytest.raises(SemanticPlanError):
+        await verification.verify_as_caller("compiled", "supplied", user, "sales")
+    with pytest.raises(SemanticPlanError):
+        await verification.verify_as_caller("compiled", "supplied", None, "sales")

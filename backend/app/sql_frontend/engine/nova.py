@@ -308,6 +308,10 @@ class NovaSession:
     async def _update(self, sql: str) -> int:
         return await self._run(partial(GatewaySession.update, sql=sql))
 
+    async def verify_semantic_query(self, expected: str, supplied: str) -> bool:
+        return await self._run(partial(GatewaySession.verify_semantic_query,
+                                       expected=expected, supplied=supplied))
+
     async def analyze(
         self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
     ) -> StatementAnalysis:
@@ -756,6 +760,7 @@ class NovaEngine:
 
     name = "nova"
     signs_in_by_identity = True
+    verifies_semantic_queries = True
     analyzes_statements = True
 
     def __init__(self, client: GatewayClient, key: AssertionKey, *, system: Engine) -> None:

@@ -135,6 +135,47 @@ pub async fn analyze_request(
     ))
 }
 
+pub const VERIFY_SEMANTIC: &str = "VerifySemanticQuery";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerificationRequest {
+    format: String,
+    expected: String,
+    supplied: String,
+}
+
+pub async fn verify_request(
+    session: &LakeSpaceSession,
+    body: &[u8],
+) -> Result<(Value, AnalysisDigest), Status> {
+    if body.len() > MAX_SQL_BYTES {
+        return Err(Status::invalid_argument(
+            "semantic verification request too large",
+        ));
+    }
+    let request: VerificationRequest = serde_json::from_slice(body)
+        .map_err(|_| Status::invalid_argument("invalid semantic verification request"))?;
+    if request.format != "lakespace-verify-semantic/1" {
+        return Err(Status::invalid_argument(
+            "unknown semantic verification format",
+        ));
+    }
+    let equivalent = session
+        .verify_semantic_query(&request.expected, &request.supplied)
+        .await
+        .map_err(|_| {
+            Status::failed_precondition("semantic queries cannot be verified under the active role")
+        })?;
+    Ok((
+        json!({"format":"lakespace-semantic-verification/1","equivalent":equivalent}),
+        AnalysisDigest {
+            sha256: hex(&Sha256::digest(body)),
+            statements: 2,
+        },
+    ))
+}
+
 async fn statement_json(
     nova: &LakeSpaceSession,
     s: &SpannedStatement,

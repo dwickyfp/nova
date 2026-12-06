@@ -160,8 +160,16 @@ e520ed56. R11 moves each one to the gateway API or retires it.
 | Tasks | `modules/task_orchestration/ddl.py`, `lowering.py`, `stream_when.py` | Task DDL, lowering of a task's statement, stream conditions | Not moved |
 | Streams | `modules/streams/sql.py`, `streams/namespace.py` | Stream DDL and names, literal rewrites | Not moved |
 | Pipes | `modules/pipes/definition.py`, `pipes/sql.py`, `pipes/views.py`, `pipes/storage.py` | Pipe definitions and their `INSERT`, stage references (moves with R8) | Not moved |
-| Ontology and semantic agents | `modules/ontology/derived.py`, `ontology/lint.py`, `ontology/evidence/discovery.py`, `modules/agents/semantic/expressions.py`, `agents/semantic/verification.py` | Parsing metric and concept expressions, join discovery | Not moved |
+| Ontology and semantic agents | `modules/ontology/derived.py`, `ontology/lint.py`, `ontology/evidence/discovery.py`, `modules/agents/semantic/expressions.py`, `agents/semantic/verification.py` | Parsing metric and concept expressions, join discovery | Verified examples use VerifySemanticQuery under the caller’s role on the native engine. Metric and concept expression parsing and join discovery remain open |
 | Other | `integrations/ranger/migration.py` (tokenizer), `modules/monitoring/ai_usage.py` (lexer), `modules/llm_functions/service.py` (R9), `core/config.py` (capability overrides) | Tokenizing policy expressions, counting tokens, AI function DDL, configuration | Not moved |
+
+Before cutover, run the legacy Semantic View import and review
+`needs_caller_bound_import`. Each entry identifies a model and its human
+owner. The service skips models with verified SQL before writing and keeps the
+originals available. Each owner must re-import their model through a
+caller-bound import that verifies the SQL with their active role. Reconcile
+those imports by model ID and owner. The deferred list must be empty before
+cutover.
 
 ### Audit follow-up after R11
 
