@@ -169,6 +169,26 @@ impl StorePolicy {
         let Some(target) = object_of(object) else {
             return false;
         };
+        let governance = self.with_live(live);
+        governance.may_ddl(role, privilege.as_str(), &target)
+    }
+
+    /// Whether `role` may read `view` through `SELECT` on all views of its
+    /// schema, with the grants on `live` as for [`StorePolicy::may`].
+    pub fn may_read_view_in_schema(
+        &self,
+        role: &str,
+        view: &TableReference,
+        live: &[(Securable, String)],
+    ) -> bool {
+        match (view.catalog(), view.schema()) {
+            (Some(d), Some(s)) => self.with_live(live).may_read_views_in(role, d, s),
+            _ => false,
+        }
+    }
+
+    /// The grants by name with the grants on each live object of `live`.
+    fn with_live(&self, live: &[(Securable, String)]) -> Governance {
         let mut governance = self.by_name.clone();
         for (securable, id) in live {
             let (Some(granted), Some(on)) = (self.on_objects.get(id), object_of(securable)) else {
@@ -178,16 +198,7 @@ impl StorePolicy {
                 governance.add_privilege(grantee, privilege, on.clone());
             }
         }
-        governance.may_ddl(role, privilege.as_str(), &target)
-    }
-
-    /// Whether `role` may read `view` through `SELECT` on all views of its
-    /// schema.
-    pub fn may_read_view_in_schema(&self, role: &str, view: &TableReference) -> bool {
-        match (view.catalog(), view.schema()) {
-            (Some(d), Some(s)) => self.by_name.may_read_views_in(role, d, s),
-            _ => false,
-        }
+        governance
     }
 }
 
@@ -406,7 +417,7 @@ impl GrantLookup for StoreGrants {
         // Answer from the grants as they are after the catalog was read.
         let policy = self.current().ok_or_else(stale)?;
         Ok(policy.may(role, privilege, object, &live)
-            || view.is_some_and(|v| policy.may_read_view_in_schema(role, &v)))
+            || view.is_some_and(|v| policy.may_read_view_in_schema(role, &v, &live)))
     }
 
     /// From the snapshot, which must be fresh: each grant to `role`, an
