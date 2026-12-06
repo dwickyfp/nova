@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
@@ -58,6 +59,7 @@ from app.sql_frontend.engine.assertion import (
     sign_assertion,
 )
 from app.sql_frontend.engine.autopilot import AutopilotStructure
+from app.sql_frontend.engine.dataset import DatasetQuery, arrow_arguments, declarations
 from app.sql_frontend.engine.gateway import (
     GatewayClient,
     GatewayFailure,
@@ -81,7 +83,7 @@ if TYPE_CHECKING:
     from app.sql_frontend.engine.analysis import StatementAnalysis
     from app.sql_frontend.engine.port import Engine, EngineAdmin
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
-    from app.sql_frontend.parameters import BoundParameters
+    from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
 _T = TypeVar("_T")
 
@@ -317,6 +319,11 @@ class NovaSession:
     async def _update(self, sql: str) -> int:
         return await self._run(partial(GatewaySession.update, sql=sql))
 
+    async def prepare_dataset(self, sql: str, specs: tuple[ParameterSpec, ...],
+                              bound: BoundParameters | None = None) -> DatasetQuery:
+        return await self._run(partial(GatewaySession.dataset_query, sql=sql,
+                                       parameters=declarations(specs, bound)))
+
     async def autopilot_structure(self, sql: str, *, mapping: Mapping[str, str] | None = None,
                                   sandbox: str | None = None) -> AutopilotStructure:
         return await self._run(partial(GatewaySession.autopilot_structure, sql=sql, mapping=mapping,
@@ -364,22 +371,37 @@ class NovaSession:
         from app.modules.query.repository import QueryResult
 
         self._require_role(role)
-        if parameters is not None:
-            raise StarRocksError("Bound parameters need gateway prepared statements")
         start = time.monotonic()
         if database:
             await self.select_database(database)
         result = QueryResult(executed_sql=sql)
-        if not _returns_rows(sql):
+        from app.modules.query.provenance import current_dataset_query
+        from app.sql_frontend.parameters import BoundParameters
+
+        if parameters is not None and not isinstance(parameters, BoundParameters):
+            raise StarRocksError("Gateway prepared statements require typed parameters")
+        if current_dataset_query() is not None or parameters is not None:
+            from app.core.database import configured_timezone
+
+            specs = parameters.specs if parameters else ()
+            query = await self.prepare_dataset(sql, specs, parameters)
+            if parameters is None:
+                answer = await self._query(query.prepared)
+            else:
+                batch = arrow_arguments(query, parameters, configured_timezone())
+                answer = await self._run(partial(GatewaySession.bound_query, sql=query.prepared,
+                                                 batch=batch))
+        elif not _returns_rows(sql):
             result.affected_rows = await self._update(sql)
             result.elapsed_ms = round((time.monotonic() - start) * 1000, 2)
             return result
-        from app.modules.query_autopilot.telemetry import EXECUTION, collector
+        else:
+            from app.modules.query_autopilot.telemetry import EXECUTION, collector
 
-        observation = EXECUTION.get()
-        if observation is not None and observation.workload_digest:
-            await collector.analyze_workload(observation, self, sql)
-        answer = await self._query(sql)
+            observation = EXECUTION.get()
+            if observation is not None and observation.workload_digest:
+                await collector.analyze_workload(observation, self, sql)
+            answer = await self._query(sql)
         result.columns = list(answer.schema.names)
         result.column_types = tuple(column_type(field) for field in answer.schema)
         if answer.query_id:
@@ -619,16 +641,26 @@ class NovaCatalogProvider:
             raise SemanticError("Source identity is unavailable")
         async with self._engine.catalog_session(self._context) as session:
             listed = await self._exact_table(session, name.database, name.schema, name.table)
-        if listed is None or listed.table_type != "TABLE":
+        if listed is None or listed.table_type not in {"TABLE", "VIEW"}:
             raise SemanticError("Source is unavailable")
         metadata = listed.columns.metadata or {}
         try:
-            physical_id = str(uuid.UUID(metadata[b"nova.table_uuid"].decode("ascii")))
-            revision = int(metadata[b"nova.schema_id"])
+            revision: str | int
+            if listed.table_type == "VIEW":
+                physical_id = str(uuid.UUID(metadata[b"lakespace.view_id"].decode("ascii")))
+                view_revision: str = metadata[b"lakespace.view_revision"].decode("ascii")
+                if not re.fullmatch(r"[0-9a-f]{64}", view_revision):
+                    raise ValueError
+                revision = view_revision
+            else:
+                physical_id = str(uuid.UUID(metadata[b"nova.table_uuid"].decode("ascii")))
+                revision = int(metadata[b"nova.schema_id"])
+                if revision < 0:
+                    raise ValueError
         except (ValueError, KeyError):
             raise SemanticError("Source identity is unavailable") from None
         columns = _bound_columns(listed.columns)
-        if revision < 0 or not columns or len({c.name.casefold() for c in columns}) != len(columns):
+        if not columns or len({c.name.casefold() for c in columns}) != len(columns):
             raise SemanticError("Source schema is unavailable")
         # Include the policy-visible schema: a mask can change its nullability
         # without advancing Iceberg's physical schema revision.
@@ -636,7 +668,7 @@ class NovaCatalogProvider:
             [physical_id, revision, [(c.name, c.data_type, c.nullable) for c in columns]],
             separators=(",", ":"),
         ).encode()).hexdigest()
-        return BoundTable(name, "TABLE", columns=columns, physical_id=physical_id,
+        return BoundTable(name, listed.table_type, columns=columns, physical_id=physical_id,
                           schema_version=version)
 
     async def resolve_table(self, name: TableName) -> BoundTable | None:
@@ -779,6 +811,7 @@ class NovaEngine:
 
     name = "nova"
     signs_in_by_identity = True
+    binds_dataset_queries = True
     analyzes_autopilot = True
 
     verifies_semantic_queries = True
