@@ -15,8 +15,11 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+from app.core import security
+from app.core.config import settings
 from app.modules.functions.service import FunctionService
 from app.sql_frontend.engine import selection, starrocks
 from app.sql_frontend.engine.assertion import sign_assertion
@@ -34,6 +37,9 @@ def function(tmp_path, monkeypatch):
     stack = os.environ.get("LAKESPACE_INSPECT_TEST_CATALOG")
     if not stack:
         pytest.skip("requires the disposable catalog stack")
+    # The signed-in sessions carry an encrypted session password.
+    monkeypatch.setattr(settings, "FERNET_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr(security, "_fernet", None)
     namespace = "functions_" + uuid4().hex
     schema = "lake." + namespace
     name = schema + ".add_one"
