@@ -152,6 +152,37 @@ async fn a_database_without_write_credentials_refuses_every_dml() {
                     == json!({
             "kind":"external_iceberg","catalog":ro,"table_uuid":physical}))
     );
+    let (owner, connection) =
+        tokio_postgres::connect(&stack.engine_db_owner_config(), tokio_postgres::NoTls)
+            .await
+            .unwrap();
+    tokio::spawn(connection);
+    owner.execute("INSERT INTO nova_engine.external_lineage_approvals(catalog_identity,iceberg_uuid,engine_id,operator_name) VALUES($1,$2::text::uuid,$3::text::uuid,'operator')",
+        &[&ro, &physical, &answer["anchor"]["object_id"].as_str().unwrap()]).await.unwrap();
+    let mut action = cy
+        .do_action(arrow_flight::Action::new(
+            "CatalogLineage",
+            json!({"name":[db,WRITE_NS,name]}).to_string().into_bytes(),
+        ))
+        .await
+        .unwrap();
+    let linked: serde_json::Value =
+        serde_json::from_slice(&action.message().await.unwrap().unwrap().body).unwrap();
+    let external = linked["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["endpoint"]["kind"] == "external_iceberg")
+        .unwrap();
+    assert_eq!(external["endpoint"]["table_uuid"], physical);
+    assert_eq!(
+        external["mapping"]["object_id"],
+        answer["anchor"]["object_id"]
+    );
+    assert_eq!(
+        linked["edges"].as_array().unwrap().len(),
+        answer["edges"].as_array().unwrap().len()
+    );
     query(&mut cy, &format!("DROP TABLE {t}")).await.unwrap();
     query(
         &mut cy,

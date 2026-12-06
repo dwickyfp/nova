@@ -192,6 +192,15 @@ map. Administrators can list unresolved historical edge IDs with
 `nova_meta.catalog_lineage_unmapped_edges()`. Step 8 requires the current
 epoch's drain and sealed mapping receipts.
 
+After native admission of an external table, an operator may run
+`python -m app.modules.catalog.lineage_pin --operator <operator> approve-external
+--engine-service <catalog-service> --journal-service <query-journal-service>
+--catalog <external-catalog> --iceberg-uuid <uuid> --engine-id <object-id>`.
+The approval verifies the original receipt and locks the live native table identity.
+The API shows the approved link to callers who can see both objects. Historical
+upstream receipts keep their external identity. Later writes record the object
+identity selected by their session.
+
 On rollback, before resuming StarRocks writes, run
 `python -m app.modules.catalog.lineage_pin --operator <operator> rollback
 --epoch <frozen-epoch>`. The returned epoch starts at the recorded rollback

@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.catalog.metadata_repository import catalog_transaction
-from app.modules.catalog.metadata_schemas import LineageNode, LineageResponse
+from app.modules.catalog.metadata_schemas import LineageMapping, LineageNode, LineageResponse
 from app.sql_frontend.engine import current_engine
 
 
@@ -30,6 +30,7 @@ Name = tuple[str, str, str]
 
 
 class Edge(BaseModel):
+    mapping: LineageMapping | None = None
     endpoint: Endpoint
     name: Name
     upstream: bool
@@ -94,6 +95,7 @@ async def lookup(user: dict, identifier: str, name: Name | None) -> LineageRespo
     async with current_engine().connect_as_caller(
         identity.principal, "", identity=identity
     ) as session:
+
         async def visible_lookup(request: dict) -> Lookup:
             response = await session.catalog_lineage(request)
             if response.get("found") is False:
@@ -119,10 +121,12 @@ async def lookup(user: dict, identifier: str, name: Name | None) -> LineageRespo
                 }
                 ordered = sorted(str(x) for x in others)
                 for offset in range(0, len(ordered), 400):
-                    page = await visible_lookup({
-                        "object_id": str(anchor_id),
-                        "historical_endpoints": ordered[offset:offset + 400],
-                    })
+                    page = await visible_lookup(
+                        {
+                            "object_id": str(anchor_id),
+                            "historical_endpoints": ordered[offset : offset + 400],
+                        }
+                    )
                     if page.anchor != result.anchor:
                         raise MetadataNotFound()
                     visible.update((item.id, item.name) for item in page.history)
@@ -140,6 +144,8 @@ async def lookup(user: dict, identifier: str, name: Name | None) -> LineageRespo
             grouped.setdefault((upstream, candidate.id), candidate)
     for edge in result.edges:
         candidate = node(edge.endpoint, edge.name, edge.statement_kind, edge.last_seen_at)
+        if isinstance(edge.endpoint, ExternalIceberg):
+            candidate.mapping = edge.mapping
         previous = grouped.get((edge.upstream, candidate.id))
         if (
             previous is None

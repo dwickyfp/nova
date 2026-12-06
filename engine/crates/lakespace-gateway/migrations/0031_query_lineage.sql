@@ -10,6 +10,16 @@ CREATE TABLE nova_engine.query_write_lineage (
     session_id text NOT NULL,
     committed_at timestamptz NOT NULL
 );
+CREATE TABLE nova_engine.external_lineage_approvals (
+    catalog_identity text NOT NULL CHECK (length(trim(catalog_identity)) > 0),
+    iceberg_uuid uuid NOT NULL,
+    engine_id uuid NOT NULL,
+    operator_name text NOT NULL CHECK (length(trim(operator_name)) > 0),
+    approved_login name NOT NULL DEFAULT session_user,
+    approved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (catalog_identity, iceberg_uuid)
+);
+REVOKE INSERT, UPDATE, DELETE ON nova_engine.external_lineage_approvals FROM nova_engine_app;
 CREATE INDEX query_lineage_target ON nova_engine.query_write_lineage(target_id,committed_at DESC);
 CREATE INDEX query_lineage_sources ON nova_engine.query_write_lineage USING gin(sources jsonb_path_ops);
 REVOKE INSERT, UPDATE, DELETE ON nova_engine.query_write_lineage FROM nova_engine_app;

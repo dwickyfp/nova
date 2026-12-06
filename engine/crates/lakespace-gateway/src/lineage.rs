@@ -35,7 +35,7 @@ pub(crate) async fn bind(target: &str, kind: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) type Edge = (Endpoint, bool, String, String);
+pub(crate) type Edge = (Endpoint, bool, String, String, Option<String>);
 
 pub(crate) const ACTION: &str = "CatalogLineage";
 
@@ -109,9 +109,14 @@ pub(crate) async fn lookup(
         .await
         .map_err(|e| crate::status::status(&e))?;
     let mut edges = vec![];
-    for (key, upstream, kind, at) in rows {
+    for (key, upstream, kind, at, approved) in rows {
         if let Some(parts) = visible.get(&key) {
-            edges.push(serde_json::json!({"endpoint":key,"name":parts,"upstream":upstream,"statement_kind":kind,"last_seen_at":at}));
+            let mapping = approved.and_then(|id| {
+                visible
+                    .get(&Endpoint::engine(&id))
+                    .map(|name| serde_json::json!({"object_id":id,"name":name}))
+            });
+            edges.push(serde_json::json!({"mapping":mapping,"endpoint":key,"name":parts,"upstream":upstream,"statement_kind":kind,"last_seen_at":at}));
         }
     }
     Ok(serde_json::json!({"anchor":anchor,"name":name,"edges":edges,"history":history}))

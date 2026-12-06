@@ -107,6 +107,62 @@ async def pin(
         return {"mapped": len(pairs), "unverified_claims": len(claims) - len(pairs)}
 
 
+async def approve_external(
+    engine_service: str,
+    journal_service: str,
+    catalog: str,
+    iceberg_uuid: UUID,
+    engine_id: UUID,
+    operator: str,
+) -> None:
+    """Append a link only while the exact native object and original receipt are verifiable."""
+    if not all(re.fullmatch(r"[\w.-]{1,128}", v) for v in (engine_service, journal_service)):
+        raise ValueError("Expected named libpq services for the engine and query journal")
+    if not catalog.strip() or not operator.strip():
+        raise ValueError("The external catalog and approving operator are required")
+    async with (
+        await psycopg.AsyncConnection.connect(service=engine_service) as engine,
+        engine.transaction(),
+        await psycopg.AsyncConnection.connect(service=journal_service) as journal,
+        journal.transaction(),
+    ):
+        target = await (
+            await engine.execute(
+                "SELECT object_id FROM nova_engine.engine_objects WHERE object_id=%s AND table_uuid=%s "
+                "AND dropped_at IS NULL AND kind='table' FOR SHARE",
+                (engine_id, iceberg_uuid),
+            )
+        ).fetchone()
+        if not target:
+            raise ValueError("The live native table does not match the approved Iceberg UUID")
+        source = json.dumps(
+            [{"kind": "external_iceberg", "catalog": catalog, "table_uuid": str(iceberg_uuid)}]
+        )
+        receipt = await (
+            await journal.execute(
+                "SELECT 1 FROM nova_engine.query_write_lineage WHERE sources @> %s::jsonb LIMIT 1",
+                (source,),
+            )
+        ).fetchone()
+        if not receipt:
+            raise ValueError("No original external source receipt matches this catalog and UUID")
+        await journal.execute(
+            "INSERT INTO nova_engine.external_lineage_approvals"
+            "(catalog_identity,iceberg_uuid,engine_id,operator_name) VALUES(%s,%s,%s,%s) "
+            "ON CONFLICT(catalog_identity,iceberg_uuid) DO NOTHING",
+            (catalog, iceberg_uuid, engine_id, operator),
+        )
+        stored = await (
+            await journal.execute(
+                "SELECT engine_id FROM nova_engine.external_lineage_approvals "
+                "WHERE catalog_identity=%s AND iceberg_uuid=%s",
+                (catalog, iceberg_uuid),
+            )
+        ).fetchone()
+        if not stored or stored[0] != engine_id:
+            raise ValueError("The original approval links to a different native object")
+
+
 async def rollback(config: MetadataPoolConfig, epoch: int, operator: str) -> int:
     """Open exactly one new source interval before lifting the legacy write freeze."""
     async with await _connect(config) as control, control.transaction():
@@ -136,10 +192,28 @@ def main() -> None:
     seal = actions.add_parser("seal")
     seal.add_argument("--engine-service", required=True)
     seal.add_argument("--manifest", required=True, type=Path)
+    approval = actions.add_parser("approve-external")
+    approval.add_argument("--engine-service", required=True)
+    approval.add_argument("--journal-service", required=True)
+    approval.add_argument("--catalog", required=True)
+    approval.add_argument("--iceberg-uuid", type=UUID, required=True)
+    approval.add_argument("--engine-id", type=UUID, required=True)
     resume = actions.add_parser("rollback")
     resume.add_argument("--epoch", required=True, type=int)
     parser.add_argument("--operator", required=True)
     args = parser.parse_args()
+    if args.action == "approve-external":
+        asyncio.run(
+            approve_external(
+                args.engine_service,
+                args.journal_service,
+                args.catalog,
+                args.iceberg_uuid,
+                args.engine_id,
+                args.operator,
+            )
+        )
+        return
     settings = MetadataMigratorSettings()  # type: ignore[call-arg]
     config = MetadataPoolConfig(
         settings.dsn.get_secret_value(),

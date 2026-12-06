@@ -87,6 +87,8 @@ source is identified by its catalog and table UUID. Recreating a table with
 the same name starts a new lineage history. Historical edges appear after
 both endpoints have a verified mapping to their original objects.
 
+An approved external source shows **Mapped to** beside its native table name. Earlier writes keep their original external source.
+
 ## Stages in the tree
 
 Each database can have **Stages**: named folders of files. Click a stage to

@@ -439,6 +439,7 @@ export function CatalogMetadataSection({
                   <ArrowUp className='h-3.5 w-3.5 shrink-0 text-muted-foreground' aria-label='Reads from' />
                   <span className='truncate font-mono text-xs'>{node.full_name}</span>
                   {node.node_kind === 'external_iceberg' && <span className='text-xs'>External Iceberg</span>}
+                  {node.mapping && <span className='text-xs'>Mapped to {node.mapping.name.join('.')}</span>}
                   {node.status === 'dropped' && <Badge variant='outline'>Dropped</Badge>}
                 </li>
               ))}

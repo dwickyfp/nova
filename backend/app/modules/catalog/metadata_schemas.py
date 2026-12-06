@@ -122,7 +122,13 @@ class SearchResponse(BaseModel):
     truncated: bool = False
 
 
+class LineageMapping(BaseModel):
+    object_id: UUID
+    name: tuple[str, str, str]
+
+
 class LineageNode(BaseModel):
+    mapping: LineageMapping | None = None
     node_kind: Literal["engine", "external_iceberg", "legacy"] = "legacy"
     catalog_identity: str | None = None
     iceberg_uuid: UUID | None = None

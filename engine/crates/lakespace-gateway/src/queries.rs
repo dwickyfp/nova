@@ -468,7 +468,11 @@ impl QueryLog {
                 ORDER BY node,upstream,committed_at DESC,query_id DESC
             ) SELECT node::text,upstream,statement_kind,
                 to_char(committed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
-                FROM latest ORDER BY committed_at DESC, node LIMIT 200",
+                ,approval.engine_id::text FROM latest
+                LEFT JOIN {schema}.external_lineage_approvals approval
+                  ON node->>'kind'='external_iceberg' AND approval.catalog_identity=node->>'catalog'
+                  AND approval.iceberg_uuid=(node->>'table_uuid')::uuid
+                ORDER BY committed_at DESC, node LIMIT 200",
             schema=self.schema
         ), &[&serde_json::json!(key).to_string(), &serde_json::json!(visible).to_string()])
         .await.map_err(|_| unavailable())?;
@@ -480,6 +484,7 @@ impl QueryLog {
                     r.try_get(1).map_err(|_| unavailable())?,
                     r.try_get(2).map_err(|_| unavailable())?,
                     r.try_get(3).map_err(|_| unavailable())?,
+                    r.try_get(4).map_err(|_| unavailable())?,
                 ))
             })
             .collect()

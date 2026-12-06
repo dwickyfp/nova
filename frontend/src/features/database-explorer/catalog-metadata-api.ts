@@ -50,6 +50,7 @@ export interface SearchResponse {
 }
 
 export interface LineageNode {
+  mapping?: { object_id: string; name: [string, string, string] } | null
   node_kind?: 'engine' | 'external_iceberg' | 'legacy'
   catalog_identity?: string | null
   iceberg_uuid?: string | null
