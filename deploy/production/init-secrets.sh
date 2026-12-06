@@ -55,6 +55,16 @@ for name in polaris_owner_password polaris_app_password polaris_root_secret \
   password | put "$name" "$POLARIS" 600
 done
 password | put lake_root_password "$LAKE" 600
+if [ -e "$dir/gateway_internal_token" ]; then
+  cat "$dir/gateway_internal_token" | put web_internal_token "$APP" 600
+else
+  password | put web_internal_token "$APP" 600
+  cat "$dir/web_internal_token" | put gateway_internal_token "$GATEWAY" 600
+fi
+cmp -s "$dir/web_internal_token" "$dir/gateway_internal_token" || {
+  echo "internal token copies differ" >&2
+  exit 78
+}
 password | put stage_vendor_secret_key "$GATEWAY" 600
 
 openssl rand -hex 32 | put app_secret_key "$APP" 600

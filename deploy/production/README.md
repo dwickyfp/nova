@@ -162,16 +162,23 @@ The `Production Compose` job runs on every change under `deploy/`:
     the catalog database.
   - No secret value appears in the logs.
 
+The full-stack CI job builds the backend, frontend and gateway images, sets
+a disposable test epoch, waits for all roles, and requests `AI_COMPLETE`
+over Flight SQL. With an empty model registry the expected answer is the
+app’s no-model refusal. External provider inference requires a selected model.
+
+The gateway calls the web role on the private app network. The web role trusts
+the gateway’s fixed address there. Choose an unused subnet at deployment and
+keep its gateway address inside it. The app and gateway read identical tokens
+from separate mode-600 files owned by their respective users. Rotate
+`web_internal_token` and `gateway_internal_token` together and restart both
+services after rotation.
+
 ## Open items
 
-- The app, the engine gateway, Polaris and OpenSandbox have not started
-  together from this file. CI does not build the three images here.
-  Acceptance on the production host is part of the W5 go decision.
+- Acceptance on the production host is part of the W5 go decision.
 - Redis is one instance. The app reads one `REDIS_URL`, so critical state and
   caches cannot be split yet.
-- AI SQL functions on the engine (R9) need `ai_functions` in the gateway
-  configuration. That is added to the engine bootstrap once the AI
-  functions change is merged.
 - Notebook runtimes reach the MySQL proxy through `host.docker.internal:4406`.
   The proxy's certificate carries that name only when it is added to
   `LAKESPACE_PROXY_TLS_NAMES`; the first notebook check on the host decides
