@@ -118,6 +118,7 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
                     {"privilege": "create pipe", "on": schema},
                     {"privilege": "ownership", "on": table},
                     {"kind": "stage", "privilege": "ownership", "on": stage},
+                    {"kind": "pipe", "privilege": "operate", "on": f"{schema}.{pipe_name}"},
                 ]},
                 # The owner role: what its loads need, nothing to create.
                 {"name": "sales_etl", "grants": [{"table": table}], "privileges": [

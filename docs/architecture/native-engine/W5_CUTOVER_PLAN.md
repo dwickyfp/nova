@@ -171,7 +171,7 @@ become gateway pipes in a runbook step that the cutover operator runs as
 `accountadmin`: `python -m app.modules.pipes.migration` (backend). Each
 command prints a JSON report and exits 0 when every pipe passes, 2 when a
 pipe is held or reported, and 1 on a refusal. Reports name pipes, tables,
-stages and files, never a credential.
+stages and files, never a credential. The operator needs an explicit `OPERATE` grant on each destination pipe to inspect and resume it after ownership transfers.
 
 | Command | When | What it does |
 |---|---|---|
