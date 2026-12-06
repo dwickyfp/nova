@@ -66,7 +66,11 @@ gateway reads users and roles from an operator policy file:
 optional `governance` script (for example the
 [Ranger migration plan](../../docs/architecture/native-engine/RANGER_POLICY_MIGRATION.md)).
 The default, [`policy.example.json`](policy.example.json), names no user, so
-the gateway refuses every identity assertion.
+the gateway refuses every identity assertion. With a policy file, the bootstrap adds the syntax analysis
+service `svc_syntax` and its role `syntax_analysis`, which holds no privilege,
+when the file does not name the service. A `governance` script holds the roles
+itself and must create and grant that role
+([STATEMENT_ANALYSIS.md](../../docs/architecture/native-engine/STATEMENT_ANALYSIS.md#the-syntax-analysis-service)).
 
 ## Run it
 

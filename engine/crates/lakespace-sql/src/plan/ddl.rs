@@ -394,6 +394,23 @@ pub trait TableDdl: Debug + Send + Sync {
         Ok(vec![])
     }
 
+    /// The newest `limit` recorded runs of the tasks (or pipes, with
+    /// [`TaskKind::Pipe`]) of `database` whose IDs are `tasks`, newest
+    /// first. The session has already decided the active role may monitor
+    /// or operate each of them.
+    ///
+    /// [`TaskKind::Pipe`]: super::tasks::TaskKind::Pipe
+    async fn task_runs(
+        &self,
+        database: &str,
+        tasks: &[String],
+        kind: super::tasks::TaskKind,
+        limit: usize,
+    ) -> Result<Vec<super::tasks::TaskRun>> {
+        let _ = (database, tasks, kind, limit);
+        Ok(vec![])
+    }
+
     /// Resumes, suspends or changes the settings of `task`.
     async fn alter_task(
         &self,

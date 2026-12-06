@@ -360,6 +360,9 @@ pub struct Built {
     /// without a policy store), and the task that reads them again.
     pub impersonations: Arc<crate::impersonation::Snapshot>,
     pub impersonation_refresh: Option<tokio::task::JoinHandle<()>>,
+    /// The task that reads the policy store's privileges again, with a
+    /// policy store and an object catalog.
+    pub grants_refresh: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// Opens the Parquet tables, connects to the catalog databases and
@@ -698,10 +701,10 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         None => policy.clone(),
     };
     // With the policy store, an object's owner there holds OWNERSHIP on it,
-    // besides what the policy grants.
+    // and its grants hold, besides what the policy grants.
     let ownership = crate::ownership::open(config)?;
     let (impersonations, impersonation_refresh) = crate::impersonation::start(config)?;
-    let provider = match &ownership {
+    let (provider, grants_refresh) = match &ownership {
         Some(store) => {
             crate::ownership::with_store_owners(
                 provider,
@@ -711,7 +714,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
             )
             .await?
         }
-        None => provider,
+        None => (provider, None),
     };
     let session_policy = provider.clone();
     let factory: Arc<SessionFactory> = Arc::new(move |_: &Principal| {
@@ -730,6 +733,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         ownership,
         impersonations,
         impersonation_refresh,
+        grants_refresh,
     })
 }
 

@@ -232,6 +232,7 @@ gateway session is bound to the `scv` it was opened with:
 | Notebook data tokens | `user` | The token's principal and role, through the proxy | As for the proxy |
 | Task worker impersonation | `service` | `sub` `task_worker` with its own role, `purpose` `task_worker_impersonation`, and `act` naming the task's owner, the owner's role and the task (decided 2026-12-05, option B: StarRocks' `EXECUTE AS` with `IMPERSONATE`) | One per task operation |
 | Stream writer | `service` | The stream writer account; `purpose` `stream_writer` | One per capture |
+| Syntax analysis | `service` | `sub` `svc_syntax` with the role `syntax_analysis`, which holds no privilege; `purpose` `syntax_analysis`. The gateway answers only analysis that reads no catalog and no data, and refuses and audits anything else (W5 R11, [STATEMENT_ANALYSIS.md](STATEMENT_ANALYSIS.md#the-syntax-analysis-service)) | One per batch of expressions not yet cached |
 
 The Engine Port is where the app builds assertions: a LakeSpace implementation of
 `connect_as_caller` and `connect_as_service_principal` signs one and opens the
