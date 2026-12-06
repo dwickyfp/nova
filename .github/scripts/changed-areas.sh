@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prints the CI areas a change touches as GitHub step outputs
-# (engine, engine_stack, engine_compose, backend, frontend, notebook = true|false).
+# (engine, engine_stack, engine_compose, backend, frontend, notebook, deploy = true|false).
 # engine_stack (the container-backed engine gates) runs only for engine code,
 # not for the native-engine documents the conformance tests read.
 #
@@ -10,11 +10,11 @@
 set -euo pipefail
 
 out="${GITHUB_OUTPUT:-/dev/stdout}"
-engine=false engine_stack=false engine_compose=false backend=false frontend=false notebook=false
+engine=false engine_stack=false engine_compose=false backend=false frontend=false notebook=false deploy=false
 
 all() {
   echo "changed areas: all ($1)"
-  printf 'engine=true\nengine_stack=true\nengine_compose=true\nbackend=true\nfrontend=true\nnotebook=true\n' >>"$out"
+  printf 'engine=true\nengine_stack=true\nengine_compose=true\nbackend=true\nfrontend=true\nnotebook=true\ndeploy=true\n' >>"$out"
   exit 0
 }
 
@@ -34,6 +34,8 @@ while IFS= read -r f; do
     docs/architecture/native-engine/ADR-002-nova-sql-dialect.md \
       | docs/architecture/native-engine/grammar/*) engine=true ;;
     docker/notebook-runtime/*) notebook=true ;;
+    # The production Compose template (deploy/production/README.md).
+    deploy/*) deploy=true ;;
     # The frontend image (built and smoke-tested by the frontend image job).
     docker/frontend.Dockerfile | docker/frontend/*) frontend=true ;;
     backend/app/modules/viz/dataset_service.py | backend/app/proxy/* \
@@ -51,6 +53,6 @@ while IFS= read -r f; do
   esac
 done <<<"$files"
 
-echo "changed areas: engine=$engine engine_stack=$engine_stack engine_compose=$engine_compose backend=$backend frontend=$frontend notebook=$notebook"
-printf 'engine=%s\nengine_stack=%s\nengine_compose=%s\nbackend=%s\nfrontend=%s\nnotebook=%s\n' \
-  "$engine" "$engine_stack" "$engine_compose" "$backend" "$frontend" "$notebook" >>"$out"
+echo "changed areas: engine=$engine engine_stack=$engine_stack engine_compose=$engine_compose backend=$backend frontend=$frontend notebook=$notebook deploy=$deploy"
+printf 'engine=%s\nengine_stack=%s\nengine_compose=%s\nbackend=%s\nfrontend=%s\nnotebook=%s\ndeploy=%s\n' \
+  "$engine" "$engine_stack" "$engine_compose" "$backend" "$frontend" "$notebook" "$deploy" >>"$out"

@@ -1561,6 +1561,16 @@ impl LakeSpaceSession {
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)
             }
+            Statement::Grant(crate::ast::Grant::Ownership {
+                target: crate::ast::GrantTarget::Object(crate::ast::ObjectKind::Pipe, name),
+                role,
+                current_grants,
+            }) => {
+                self.grant_pipe_ownership(name, role, *current_grants)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
             Statement::Copy(c) => {
                 // Boxed: their futures would make every statement's larger.
                 let batch = match c.as_ref() {

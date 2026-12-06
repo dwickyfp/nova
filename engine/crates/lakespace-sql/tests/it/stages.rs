@@ -16,6 +16,9 @@ use lakespace_sql::ErrorCode;
 use lakespace_sql::ast::StageRef;
 use lakespace_sql::error::{LakeSpaceError, Result};
 use lakespace_sql::plan::LakeSpaceSession;
+use lakespace_sql::plan::connections::{
+    ConnectionCatalog, ConnectionChange, ConnectionInfo, NewConnection,
+};
 use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 use lakespace_sql::plan::stages::{
     FileFormat, FormatType, NewStage, ResolvedStage, StageAccess, StageCatalog, StageChange,
@@ -49,6 +52,11 @@ impl PolicyProvider for Grants {
             ("reader", Privilege::Read, Securable::Stage(s)) => landing(s),
             ("writer", Privilege::Write, Securable::Stage(s)) => landing(s),
             ("viewer", Privilege::Usage, Securable::Stage(s)) => landing(s),
+            // External stages: `maker` may use the connections `partner`,
+            // `pg` and `wide`, not `hidden`.
+            ("maker", Privilege::Usage, Securable::Connection(c)) => {
+                ["partner", "pg", "wide"].contains(&c.as_str())
+            }
             _ => false,
         })
     }
@@ -93,9 +101,15 @@ impl StageCatalog for Store {
             key,
             StageInfo {
                 name: name.clone(),
-                location: StageLocation::Internal {
-                    prefix: format!("s3://lake/stages/{id}/"),
-                    profile: "lake".into(),
+                location: match &new.connection {
+                    Some(connection) => StageLocation::External {
+                        connection: connection.clone(),
+                        url: None,
+                    },
+                    None => StageLocation::Internal {
+                        prefix: format!("s3://lake/stages/{id}/"),
+                        profile: "lake".into(),
+                    },
                 },
                 id,
                 revision: 1,
@@ -687,4 +701,161 @@ fn stage_paths_and_formats_are_checked() {
     csv.quote = Some("'".into());
     assert_eq!(csv.text(), "(TYPE = CSV QUOTE = '''' SKIP_ROWS = 1)");
     assert!(file_format(&[]).is_err());
+}
+
+/// The account's connections, in memory.
+#[derive(Debug, Default)]
+struct Connections {
+    rows: Mutex<BTreeMap<String, ConnectionInfo>>,
+}
+
+impl Connections {
+    fn with(list: &[(&str, &str, &str)]) -> Arc<Self> {
+        let c = Self::default();
+        for (name, kind, endpoint) in list {
+            c.rows.lock().unwrap().insert(
+                (*name).into(),
+                ConnectionInfo {
+                    name: (*name).into(),
+                    connector_type: (*kind).into(),
+                    endpoint: (*endpoint).into(),
+                    secret: "aws://partner".into(),
+                    owner_role: Some("admin".into()),
+                    comment: None,
+                    created_at: None,
+                },
+            );
+        }
+        Arc::new(c)
+    }
+}
+
+#[async_trait]
+impl ConnectionCatalog for Connections {
+    async fn create_connection(&self, _: &NewConnection, _: bool) -> Result<()> {
+        unreachable!("not created here")
+    }
+    async fn drop_connection(&self, name: &str) -> Result<()> {
+        self.rows.lock().unwrap().remove(name);
+        Ok(())
+    }
+    async fn alter_connection(&self, _: &str, _: &ConnectionChange) -> Result<()> {
+        unreachable!("not altered here")
+    }
+    async fn connections(&self, name: Option<&str>) -> Result<Vec<ConnectionInfo>> {
+        Ok(self
+            .rows
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|c| name.is_none_or(|n| c.name == n))
+            .cloned()
+            .collect())
+    }
+}
+
+/// A stage on an S3 connection reads the files where they are: creating
+/// one needs `USAGE` on the connection, the connection is fixed, the stage
+/// is read-only, and its location is resolved from the connection only
+/// after the privilege check, never shown.
+#[tokio::test]
+async fn an_external_stage_reads_its_connections_location() {
+    let store = Arc::new(Store::default());
+    let connections = Connections::with(&[
+        ("partner", "S3", "s3://partner-drops/orders/"),
+        ("hidden", "S3", "s3://secret-bucket"),
+        ("pg", "POSTGRES", "postgres://db.internal:5432/app"),
+        ("wide", "S3", "s3://partner-drops/*"),
+    ]);
+    let with = |role: &str| {
+        let mut s = session(role, &store, None);
+        s.set_connections(connections.clone());
+        s
+    };
+    let mut maker = with("maker");
+    for (sql, code) in [
+        ("hidden", ErrorCode::ObjectNotFound),
+        ("missing", ErrorCode::ObjectNotFound),
+        ("pg", ErrorCode::InvalidProperty),
+        ("wide", ErrorCode::InvalidProperty),
+    ] {
+        let e = rows(
+            &mut maker,
+            &format!("create stage sales.public.landing connection = {sql}"),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(e.code, code, "{sql}: {e}");
+        assert!(
+            !e.message.contains("s3://") && !e.message.contains("postgres://"),
+            "{e}"
+        );
+    }
+    assert!(store.rows.lock().unwrap().is_empty());
+    rows(
+        &mut maker,
+        "create stage sales.public.landing connection = Partner path = 'daily' \
+         format = (type = csv)",
+    )
+    .await
+    .unwrap();
+    let described = rows(&mut maker, "describe stage sales.public.landing")
+        .await
+        .unwrap();
+    let value = |key: &str| {
+        described
+            .iter()
+            .find(|r| r[0] == key)
+            .map(|r| r[1].clone())
+            .unwrap_or_else(|| panic!("{key}: {described:?}"))
+    };
+    assert_eq!(value("type"), "EXTERNAL");
+    assert_eq!(value("connection"), "partner");
+    assert!(
+        described.iter().all(|r| !r[1].contains("s3://")),
+        "an external stage's location is never shown: {described:?}"
+    );
+    let e = rows(
+        &mut maker,
+        "alter stage sales.public.landing set connection = wide",
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidProperty);
+
+    // Reading resolves the location from the connection.
+    let reader = with("reader");
+    let resolved = reader
+        .resolve_stage(&reference("sales.public.landing"), StageAccess::Read)
+        .await
+        .unwrap();
+    assert_eq!(
+        resolved.location,
+        StageLocation::External {
+            connection: "partner".into(),
+            url: Some("s3://partner-drops/orders".into()),
+        }
+    );
+    assert_eq!(resolved.path.as_deref(), Some("daily"));
+    // Writing is refused: an external stage is read-only.
+    let writer = with("writer");
+    let e = writer
+        .resolve_stage(&reference("sales.public.landing"), StageAccess::Write)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::FeatureUnsupported);
+    // A stranger learns nothing, the location included.
+    let stranger = with("stranger");
+    let e = stranger
+        .resolve_stage(&reference("sales.public.landing"), StageAccess::Read)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::ObjectNotFound);
+    // A connection dropped since is reported, never guessed.
+    connections.drop_connection("partner").await.unwrap();
+    let e = reader
+        .resolve_stage(&reference("sales.public.landing"), StageAccess::Read)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::ObjectNotFound);
 }

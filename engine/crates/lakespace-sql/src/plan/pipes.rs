@@ -25,6 +25,9 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use datafusion::common::TableReference;
+use sqlparser::ast::{Ident, ObjectName};
+
 use crate::ast::{Copy, CopySource, Create, CreateBody, Property, PropertyValue};
 use crate::error::{ErrorCode, LakeSpaceError, Result};
 
@@ -75,6 +78,12 @@ impl LakeSpaceSession {
                 ("AUTO_INGEST", PropertyValue::Boolean(b)) => auto_ingest = *b,
                 ("COMMENT", PropertyValue::String(s)) => comment = Some(s.clone()),
                 ("COMMENT", PropertyValue::Null) => comment = None,
+                ("RUN_AS_USER", _) => {
+                    return Err(invalid(
+                        "a new pipe runs as the user that creates it; \
+                         ALTER PIPE ... SET RUN_AS_USER changes it",
+                    ));
+                }
                 (key, _) => return Err(invalid(format!("{key} is not a pipe property"))),
             }
         }
@@ -194,4 +203,153 @@ impl LakeSpaceSession {
         }
         Ok(())
     }
+}
+
+/// A user or role name as `USE ROLE` reads it: folded to lower case unless
+/// quoted.
+fn folded(name: &Ident) -> String {
+    match name.quote_style {
+        None => name.value.to_lowercase(),
+        Some(_) => name.value.clone(),
+    }
+}
+
+impl LakeSpaceSession {
+    fn is_account_admin(&self) -> bool {
+        self.role
+            .as_deref()
+            .is_some_and(|r| r.eq_ignore_ascii_case(super::queries::ACCOUNTADMIN))
+    }
+
+    /// The signed-in user and active role that change a pipe's owner or
+    /// run-as user.
+    fn actor(&self) -> Result<policy::Actor> {
+        let (user, role) = self.task_identity()?;
+        Ok(policy::Actor { user, role })
+    }
+
+    /// `GRANT OWNERSHIP ON PIPE p TO ROLE r`: the pipe's owner role in the
+    /// policy store (the authority), then the role it runs under and the
+    /// catalog's display copy. Needs `OWNERSHIP` of the pipe, or
+    /// `accountadmin`. The pipe keeps its run-as user, which must be able
+    /// to activate `r` before the next load runs (`SET RUN_AS_USER`).
+    pub(crate) async fn grant_pipe_ownership(
+        &self,
+        name: &ObjectName,
+        role: &Ident,
+        current_grants: Option<bool>,
+    ) -> Result<()> {
+        if current_grants == Some(false) {
+            return Err(unsupported("DROP CURRENT GRANTS on a pipe"));
+        }
+        let reference = self.full_name(name)?;
+        let id = self
+            .task_id(&reference, TaskKind::Pipe)
+            .await?
+            .ok_or_else(|| pipe_not_found(&reference))?;
+        let actor = self.actor()?;
+        let pipe = policy::Securable::Pipe(reference.clone());
+        if !self.is_account_admin() {
+            self.authorize(policy::Privilege::Ownership, &pipe).await?;
+        }
+        let role = folded(role);
+        let owners = self
+            .policy
+            .as_ref()
+            .and_then(|p| p.owners())
+            .ok_or_else(|| unsupported("GRANT OWNERSHIP without the policy store"))?;
+        owners.transfer(&pipe, &role, &actor).await?;
+        let hook = self
+            .table_ddl
+            .clone()
+            .ok_or_else(|| no_ddl(TaskKind::Pipe, &reference))?;
+        hook.alter_task(&reference, &id, &TaskChange::Owner(role))
+            .await
+    }
+
+    /// `ALTER PIPE p SET RUN_AS_USER = u`: the user the pipe's loads run
+    /// as. Needs `OWNERSHIP` of the pipe and `IMPERSONATE` on `u`, or
+    /// `accountadmin`; `u` must be able to activate the pipe's role, which
+    /// the gateway checks again before every load.
+    pub(super) async fn set_pipe_run_as(
+        &self,
+        reference: &TableReference,
+        id: Option<String>,
+        props: &[Property],
+    ) -> Result<()> {
+        let [Property { key, value }] = props else {
+            return Err(invalid("ALTER PIPE ... SET changes RUN_AS_USER, alone"));
+        };
+        let PropertyValue::Name(user) = value else {
+            return Err(invalid(format!(
+                "{key} is not a pipe property ALTER PIPE sets"
+            )));
+        };
+        if key != "RUN_AS_USER" {
+            return Err(invalid(format!(
+                "{key} is not a pipe property ALTER PIPE sets"
+            )));
+        }
+        let [user] = user.0.as_slice() else {
+            return Err(invalid("RUN_AS_USER names one user"));
+        };
+        let user = user
+            .as_ident()
+            .map(folded)
+            .ok_or_else(|| invalid("RUN_AS_USER names one user"))?;
+        let id = id.ok_or_else(|| pipe_not_found(reference))?;
+        let actor = self.actor()?;
+        let provider = self.policy.as_ref().ok_or_else(|| {
+            LakeSpaceError::new(ErrorCode::PermissionDenied, "the session is not governed")
+        })?;
+        if !self.is_account_admin() {
+            self.authorize(
+                policy::Privilege::Ownership,
+                &policy::Securable::Pipe(reference.clone()),
+            )
+            .await?;
+            if !provider.may_impersonate(&actor.role, &user)? {
+                return Err(LakeSpaceError::new(
+                    ErrorCode::PermissionDenied,
+                    format!(
+                        "role {} does not hold IMPERSONATE on user {user}",
+                        actor.role
+                    ),
+                )
+                .with_hint("GRANT IMPERSONATE ON USER <user> TO ROLE <role>"));
+            }
+        }
+        let hook = self
+            .table_ddl
+            .clone()
+            .ok_or_else(|| no_ddl(TaskKind::Pipe, reference))?;
+        let status = hook
+            .task_status(
+                reference.catalog().unwrap_or_default(),
+                Some(reference),
+                TaskKind::Pipe,
+            )
+            .await?
+            .pop()
+            .ok_or_else(|| pipe_not_found(reference))?;
+        if !provider.may_activate(&user, &status.run_role)? {
+            return Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "user {user} cannot activate the pipe's role {}",
+                    status.run_role
+                ),
+            )
+            .with_hint("grant the role to the user, or GRANT OWNERSHIP of the pipe first"));
+        }
+        hook.alter_task(reference, &id, &TaskChange::RunAs(user))
+            .await
+    }
+}
+
+fn pipe_not_found(reference: &TableReference) -> LakeSpaceError {
+    LakeSpaceError::new(
+        ErrorCode::ObjectNotFound,
+        format!("pipe {reference} does not exist"),
+    )
 }

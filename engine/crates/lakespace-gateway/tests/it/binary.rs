@@ -2423,7 +2423,7 @@ mod iceberg_stack {
                 &format!("create stage {schema}.external connection = partner")
             )
             .await,
-            "LAKESPACE_FEATURE_UNSUPPORTED"
+            "LAKESPACE_OBJECT_NOT_FOUND"
         );
 
         // Only the owner changes it; each change moves the revision.
@@ -3079,6 +3079,200 @@ mod iceberg_stack {
                 .unwrap();
             let locations = futures::stream::iter(all.into_iter().map(|m| Ok(m.location))).boxed();
             let _: Vec<_> = store.store.delete_stream(locations).collect().await;
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An external stage on an S3 connection (grammar/pipelines.md §1):
+    /// files stay where a producer wrote them, outside the lake root. `LIST`
+    /// as a role with `READ` shows them with their sizes and ETags through
+    /// a read key issued for the connection's prefix; writing is refused;
+    /// a stage whose connection points into the lake root gets no key; and
+    /// no output shows the location. The catalog stack's stage vendor may
+    /// read `<lake bucket>/landing/` (`minio-init.sh`).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs the catalog stack (engine/catalog-stack)"]
+    async fn an_external_stage_lists_files_where_they_are() {
+        use datafusion::object_store::path::Path as ObjectPath;
+        use datafusion::object_store::{ObjectStoreExt, PutPayload};
+        use object_store::aws::AmazonS3Builder;
+
+        let stack = CatalogStack::load();
+        let db = format!("extstage_{}", uuid::Uuid::now_v7().simple());
+        let read = stack.catalog_config(PLANNER);
+        let write = stack.catalog_config(WRITER);
+        let writer = catalog::connect(&write).await.unwrap();
+        let ns = ::iceberg::NamespaceIdent::new(WRITE_NS.into());
+        if !writer.namespace_exists(&ns).await.unwrap() {
+            writer
+                .create_namespace(&ns, Default::default())
+                .await
+                .unwrap();
+        }
+        let schema = format!("{db}.{WRITE_NS}");
+        let stage = format!("{schema}.drops");
+        let inside = format!("{schema}.inside");
+        let bucket = stack
+            .lake_root()
+            .trim_start_matches("s3://")
+            .split('/')
+            .next()
+            .unwrap()
+            .to_owned();
+        let folder = format!("landing/{db}");
+        // The producer's files, written with the lake's storage user.
+        let (key, secret) = stack.lake_storage_key();
+        let producer = AmazonS3Builder::new()
+            .with_bucket_name(&bucket)
+            .with_region("us-east-1")
+            .with_endpoint(stack.s3_endpoint())
+            .with_allow_http(true)
+            .with_virtual_hosted_style_request(false)
+            .with_access_key_id(key)
+            .with_secret_access_key(secret)
+            .build()
+            .unwrap();
+        for (name, body) in [("a.csv", "a,b\n1,2\n"), ("in/b.csv", "a\n3\n")] {
+            producer
+                .put(
+                    &ObjectPath::parse(format!("{folder}/{name}")).unwrap(),
+                    PutPayload::from(body.as_bytes().to_vec()),
+                )
+                .await
+                .unwrap();
+        }
+        let etag = producer
+            .head(&ObjectPath::parse(format!("{folder}/a.csv")).unwrap())
+            .await
+            .unwrap()
+            .e_tag
+            .unwrap();
+
+        let dir = dir();
+        let secret_file = dir.join("stage-vendor-secret");
+        std::fs::write(&secret_file, stack.stage_vendor_secret()).unwrap();
+        let settings = serde_json::json!({
+            "listen":"127.0.0.1:0",
+            "coordinator":{"name":db,"db":stack.engine_db_config()},
+            "databases":[{"name":db,"iceberg":{"uri":read.uri,"warehouse":read.warehouse,"credential":read.credential,
+                "scope":read.scope,"lake_root":stack.lake_root(),"storage":{"s3.region":"us-east-1","s3.path-style-access":"true"},
+                "ddl_credential":write.credential,"engine_db":stack.engine_db_config(),
+                "stage_vendor":{"sts_endpoint":stack.s3_endpoint(),"s3_endpoint":stack.s3_endpoint(),
+                    "access_key_id":stack.stage_vendor_access_key(),
+                    "secret_key":{"file":secret_file.to_string_lossy()}}}}],
+            "users":[
+                {"name":"mia","salt":"0a0b","password_sha256":password_hash("0a0b","mia-pw"),"default_role":"maker","roles":["maker"]},
+                {"name":"rui","salt":"0c0d","password_sha256":password_hash("0c0d","rui-pw"),"default_role":"reader","roles":["reader"]},
+                {"name":"wes","salt":"0e0e","password_sha256":password_hash("0e0e","wes-pw"),"default_role":"cleaner","roles":["cleaner"]},
+                {"name":"sid","salt":"0e0f","password_sha256":password_hash("0e0f","sid-pw"),"default_role":"stranger","roles":["stranger"]}],
+            "roles":[
+                {"name":"maker","grants":[],"privileges":[
+                    {"privilege":"create stage","on":schema},
+                    {"privilege":"create connection","on":"account"}]},
+                {"name":"reader","grants":[],"privileges":[{"kind":"stage","privilege":"read","on":stage}]},
+                {"name":"cleaner","grants":[],"privileges":[{"kind":"stage","privilege":"write","on":stage}]},
+                {"name":"stranger","grants":[]}]
+        });
+        let path = dir.join("gateway.json");
+        std::fs::write(&path, settings.to_string()).unwrap();
+        let (mut child, address) = start(&path);
+        let channel = Channel::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let sign_in = async |user: &str| {
+            let mut c = FlightSqlServiceClient::new(channel.clone());
+            c.handshake(user, &format!("{user}-pw")).await.unwrap();
+            c
+        };
+        let mut mia = sign_in("mia").await;
+        let mut rui = sign_in("rui").await;
+        let mut wes = sign_in("wes").await;
+        let mut sid = sign_in("sid").await;
+
+        let partner = format!("partner_{}", &db[9..21]);
+        let lake = format!("lake_{}", &db[9..21]);
+        query(
+            &mut mia,
+            &format!(
+                "create connection {partner} type = s3 endpoint = 's3://{bucket}/{folder}' \
+                 secret = 'aws://partner'"
+            ),
+        )
+        .await
+        .unwrap();
+        query(
+            &mut mia,
+            &format!("create stage {stage} connection = {partner}"),
+        )
+        .await
+        .unwrap();
+        let described = query(&mut mia, &format!("describe stage {stage}"))
+            .await
+            .unwrap();
+        assert!(
+            described.iter().any(|r| r.starts_with("type|EXTERNAL|")),
+            "{described:?}"
+        );
+        assert!(
+            described.iter().all(|r| !r.contains("s3://")),
+            "{described:?}"
+        );
+
+        // READ lists the producer's files, with the ETags the store gives.
+        let listed = query(&mut rui, &format!("list @{stage}")).await.unwrap();
+        assert_eq!(listed.len(), 2, "{listed:?}");
+        assert!(listed[0].starts_with("a.csv|8|"), "{listed:?}");
+        assert!(listed[0].ends_with(&format!("|{etag}")), "{listed:?}");
+        assert!(listed[1].starts_with("in/b.csv|"), "{listed:?}");
+        let narrowed = query(&mut rui, &format!("list @{stage}/in")).await.unwrap();
+        assert_eq!(narrowed.len(), 1, "{narrowed:?}");
+        // An external stage is read-only, and invisible without a privilege.
+        assert_eq!(
+            lakespace_code(&mut wes, &format!("remove @{stage}")).await,
+            "LAKESPACE_FEATURE_UNSUPPORTED"
+        );
+        assert_eq!(
+            lakespace_code(&mut sid, &format!("list @{stage}")).await,
+            "LAKESPACE_OBJECT_NOT_FOUND"
+        );
+        // A connection into the lake root never gets a key.
+        query(
+            &mut mia,
+            &format!(
+                "create connection {lake} type = s3 endpoint = '{}' secret = 'aws://lake'",
+                stack.lake_root()
+            ),
+        )
+        .await
+        .unwrap();
+        query(
+            &mut mia,
+            &format!("create stage {inside} connection = {lake}"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            lakespace_code(&mut mia, &format!("list @{inside}")).await,
+            "LAKESPACE_PERMISSION_DENIED"
+        );
+        for sql in [
+            format!("drop stage {inside}"),
+            format!("drop stage {stage}"),
+            format!("drop connection {lake}"),
+            format!("drop connection {partner}"),
+        ] {
+            query(&mut mia, &sql).await.unwrap();
+        }
+
+        child.kill().ok();
+        child.wait().ok();
+        for name in ["a.csv", "in/b.csv"] {
+            producer
+                .delete(&ObjectPath::parse(format!("{folder}/{name}")).unwrap())
+                .await
+                .ok();
         }
         std::fs::remove_dir_all(&dir).ok();
     }

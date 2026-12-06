@@ -1601,3 +1601,90 @@ async fn check_downstream_refresh(stack: CatalogStack, schema: String) {
     let ready = catalog.claim_refresh("lake", 30).await.unwrap().unwrap();
     assert_eq!((ready.object_id, ready.id), (child.id, retry));
 }
+
+/// `GRANT OWNERSHIP` of a pipe and `SET RUN_AS_USER` change who its loads
+/// run as and the catalog's display copy of its owner; a run queued under
+/// the old identity is cancelled, never run as it. A pipe is a task row of
+/// kind `pipe`; the scratch schema holds the catalog before pipes (0029), so
+/// the change is made on a task, through the same `alter_task`.
+#[tokio::test]
+#[ignore = "needs catalog-stack PostgreSQL"]
+async fn a_pipes_owner_and_run_as_user_change_its_run_identity() {
+    use lakespace_sql::plan::schedule::Schedule;
+    use lakespace_sql::plan::tasks::{NewTask, Overlap, TaskChange, TaskKind};
+    use std::time::Duration;
+
+    with_schema(|stack, schema| async move {
+        let c = app(&stack, &schema).await;
+        let mut new = table("inbox");
+        new.kind = NewKind::Task(Box::new(NewTask {
+            kind: TaskKind::Task,
+            owner_principal: "operator".into(),
+            service_purpose: None,
+            after: vec![],
+            finalizer_of: None,
+            run_role: "accountadmin".into(),
+            body: vec!["COPY INTO t FROM @s".into()],
+            bindings: Default::default(),
+            schedule: Some(Schedule::every(Duration::from_secs(60)).unwrap()),
+            when_streams: vec![],
+            when_connectives: vec![],
+            overlap: Overlap::Skip,
+            retries: 0,
+            timeout: None,
+            comment: None,
+        }));
+        let object = c.create(&new).await.unwrap();
+        let queued = c.execute_task(&object, "operator").await.unwrap();
+
+        let current = c.get(&new.name).await.unwrap().unwrap();
+        c.alter_task(&current, &TaskChange::Owner("analyst".into()))
+            .await
+            .unwrap();
+        let current = c.get(&new.name).await.unwrap().unwrap();
+        assert_eq!(current.owner_role.as_deref(), Some("analyst"));
+        c.alter_task(&current, &TaskChange::RunAs("bob".into()))
+            .await
+            .unwrap();
+        // The old revision is a conflict, not a silent overwrite.
+        let e = c
+            .alter_task(&current, &TaskChange::RunAs("eve".into()))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::CatalogConflict, "{e}");
+
+        let [status] = c
+            .task_status("lake", None, TaskKind::Task)
+            .await
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(
+            (
+                status.owner_principal.as_str(),
+                status.run_role.as_str(),
+                status.owner_role.as_deref()
+            ),
+            ("bob", "analyst", Some("analyst"))
+        );
+        // The load queued as the operator never runs.
+        assert!(c.claim_task("lake", "w", 30).await.unwrap().is_none());
+        let admin = owner(&stack).await;
+        let state: String = admin
+            .query_one(
+                &format!("SELECT state FROM {schema}.engine_task_runs WHERE run_id=$1::text::uuid"),
+                &[&queued],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(state, "cancelled");
+        // A load queued now runs as bob under analyst.
+        c.execute_task(&c.get(&new.name).await.unwrap().unwrap(), "bob")
+            .await
+            .unwrap();
+        let run = c.claim_task("lake", "w", 30).await.unwrap().unwrap();
+        assert_eq!((run.owner.as_str(), run.role.as_str()), ("bob", "analyst"));
+    })
+    .await;
+}

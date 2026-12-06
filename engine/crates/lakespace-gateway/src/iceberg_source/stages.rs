@@ -24,7 +24,7 @@ fn stage_info(
     let location = match row.connection {
         Some(connection) => StageLocation::External {
             connection,
-            path: row.path.clone().unwrap_or_default(),
+            url: None,
         },
         None => StageLocation::Internal {
             prefix: internal_prefix(lake_root, &o.id),
