@@ -1,4 +1,4 @@
-"""Regression gates for Nova ML process, stream, cache, and SQL boundaries."""
+"""Regression gates for LakeSpace ML process, stream, cache, and SQL boundaries."""
 
 from __future__ import annotations
 

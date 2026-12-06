@@ -1,4 +1,4 @@
-"""``/external-catalogs`` API, an alias of Nova Catalog (``/catalog``).
+"""``/external-catalogs`` API, an alias of LakeSpace Catalog (``/catalog``).
 
   GET    /external-catalogs                         → external catalogs the caller can see
   GET    /external-catalogs/{name}                  → detail (redacted SHOW CREATE)

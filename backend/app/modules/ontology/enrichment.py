@@ -1,4 +1,4 @@
-"""Names and definitions for approved concepts, suggested by Nova, decided by stewards.
+"""Names and definitions for approved concepts, suggested by LakeSpace, decided by stewards.
 
 People ask in their own words: "sopir", "toko", "penjualan bersih". The
 resolver only matches names an approved concept carries, so every missing
@@ -72,7 +72,7 @@ SYSTEM = (
     "computes, and do not reuse a word for two concepts. "
     "Write a definition (one sentence, at most 300 characters, in the language of the "
     "existing names) only when the current definition is empty or says it was derived "
-    "by Nova; otherwise return an empty string. Never explain causes. List current "
+    "by LakeSpace; otherwise return an empty string. Never explain causes. List current "
     "names that could equally mean another listed concept, with a short reason. Use "
     "only the qualified names you were given. Return JSON matching the schema."
 )
@@ -475,7 +475,7 @@ async def enrich(
             continue
         domain = domains[domain_id]
         rationale = (
-            f"Nova suggests the everyday names people use for {len(changes)} concept(s) in "
+            f"LakeSpace suggests the everyday names people use for {len(changes)} concept(s) in "
             f"{domain.name}. Relation roles come from the derived layer; the rest from a "
             "language model, kept only after validation (no name another concept uses, no "
             "generic word, no causal claim). Check each word means exactly this concept.\n"

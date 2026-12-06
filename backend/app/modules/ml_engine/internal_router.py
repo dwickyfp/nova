@@ -1,14 +1,14 @@
 """ML Engine internal router — machine-to-machine ML prediction.
 
-This surface exists for the StarRocks UDF bridge, which has no Nova user
+This surface exists for the StarRocks UDF bridge, which has no LakeSpace user
 session and therefore cannot carry a JWT. It is authenticated with a
 pre-shared secret instead: the caller must send the token in
-``X-Nova-Internal-Token``, and the request is only accepted from a loopback
+``X-LakeSpace-Internal-Token``, and the request is only accepted from a loopback
 peer (see ``internal_auth.py``).
 
 The endpoint is fail-closed. If the deployment has not configured the secret,
 every request is rejected — the route never falls back to unauthenticated.
-Standalone StarRocks Java UDFs cannot read Nova's environment, so there is no
+Standalone StarRocks Java UDFs cannot read LakeSpace's environment, so there is no
 unauthenticated fallback for them either; they must use the authenticated
 ``/api/v1/ml/predict`` route or a trusted proxy configured with the secret.
 """

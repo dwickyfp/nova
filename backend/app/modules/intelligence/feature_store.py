@@ -1,4 +1,4 @@
-"""Versioned features governed by shared Nova entities.
+"""Versioned features governed by shared LakeSpace entities.
 
 Feature View, Group, training-set and model-link control rows live in the PG
 metadata store (``IntelligenceMetadataRepository``); materialized feature tables

@@ -17,7 +17,7 @@ def bind_parameters(
         return None
     if any(item.sensitive for item in declarations):
         # Engine log/process-list protection must be accepted before transmitting
-        # sensitive values; Nova-side redaction alone does not protect that boundary.
+        # sensitive values; LakeSpace-side redaction alone does not protect that boundary.
         raise SemanticError("Sensitive dataset parameters require protected engine execution")
     resolved: list[tuple[str, ParameterValue]] = []
     for declaration in declarations:

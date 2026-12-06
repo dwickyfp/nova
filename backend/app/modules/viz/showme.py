@@ -64,7 +64,7 @@ class ChartTemplate:
 
 #: The chart catalog. Ordering matters: it is the preference order for
 #: equally-valid suggestions (tables first when only dimensions exist, then
-#: heatmaps, bars, lines, ...). Types Nova cannot render yet are omitted.
+#: heatmaps, bars, lines, ...). Types LakeSpace cannot render yet are omitted.
 SHOWME_TYPES: tuple[ChartTemplate, ...] = (
     ChartTemplate(
         id="text_table",

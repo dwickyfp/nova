@@ -1,4 +1,4 @@
-"""Stable task and budget contract for every Nova ML entry point."""
+"""Stable task and budget contract for every LakeSpace ML entry point."""
 
 from __future__ import annotations
 

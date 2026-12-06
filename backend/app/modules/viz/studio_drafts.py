@@ -3,7 +3,7 @@
 A Studio data answer shows its charts as native Dataviz ``ChartDefinition``\\ s
 (the ``DatavizChart`` registry component) before anything is saved. Each one
 carries a ``draft_ref``: an HMAC-signed, caller-bound pointer
-``{thread, content}`` to the component Nova recorded in the caller's own
+``{thread, content}`` to the component LakeSpace recorded in the caller's own
 assistant message. The reference holds no SQL, rows or credentials.
 
 Reading a draft's data (``POST /agents/studio/dataviz/drafts/{ref}/query``):
@@ -13,7 +13,7 @@ Reading a draft's data (``POST /agents/studio/dataviz/drafts/{ref}/query``):
    messages on it must hold that component;
 3. the message must have been produced under the caller's current principal
    and active role (and, within one sign-in, security-context version);
-4. the statement is read back from Nova's own record, never from the client:
+4. the statement is read back from LakeSpace's own record, never from the client:
    the producing tool step named by the component (``tool_call_id``), or the
    statement the component recorded when its producer was in an earlier turn,
    and its fingerprint must match the one recorded with the chart;

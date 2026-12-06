@@ -1,6 +1,6 @@
 """Alert rule engine — production alert rules evaluated against live state.
 
-This is Nova's in-console counterpart to a Prometheus + Alertmanager stack. The
+This is LakeSpace's in-console counterpart to a Prometheus + Alertmanager stack. The
 rules and thresholds are adapted from the production StarRocks automation lab
 (``abdull93/StarRocks-Production-automation``) but evaluated against engine SQL
 instead of a time-series store, so they run with **zero extra infrastructure**:

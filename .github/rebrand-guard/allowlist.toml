@@ -137,6 +137,16 @@ reason = "Hidden StarRocks stream journal objects; retire with StarRocks."
 removed_in = "W5"
 
 [[tokens]]
+pattern = '\bX-Nova-Internal-Token\b'
+reason = "The StarRocks ML UDF sends this header to the ML endpoint; it retires with the UDF."
+removed_in = "W5"
+
+[[tokens]]
+pattern = '\bNova (scheduled run|content SHA-256)\b'
+reason = "Custom properties stored in exported Dataviz files and read back to verify them."
+removed_in = "never"
+
+[[tokens]]
 pattern = 'github\.com/dwickyfp/nova\b'
 reason = "Repository URL; GitHub redirects after the rename (K1)."
 removed_in = "R9"

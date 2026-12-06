@@ -1,4 +1,4 @@
-"""The derived layer: business meaning Nova compiles from published Semantic Views.
+"""The derived layer: business meaning LakeSpace compiles from published Semantic Views.
 
 Stewards write official meaning; the compiler writes everything a published
 Semantic View already proves, so the graph is never empty:

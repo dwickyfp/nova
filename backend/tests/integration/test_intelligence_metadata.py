@@ -73,8 +73,8 @@ async def test_runtime_bootstrap_and_migration_are_idempotent(intelligence_db):
     bootstrap = (
         Path("../docker/init-nova.sql")
         .read_text()
-        .split("-- Nova Intelligence Engine: immutable revisions and governed lifecycle", 1)[1]
-        .split("-- End Nova Intelligence Engine schema", 1)[0]
+        .split("-- LakeSpace Intelligence Engine: immutable revisions and governed lifecycle", 1)[1]
+        .split("-- End LakeSpace Intelligence Engine schema", 1)[0]
         .strip()
     )
     assert bootstrap == migration.split("\n", 1)[1].strip()
