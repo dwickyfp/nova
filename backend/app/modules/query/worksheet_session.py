@@ -171,6 +171,37 @@ async def load_state(
     return state, []
 
 
+async def discard_state(*, session_id: str | None, file_id: str | None) -> list[str]:
+    """Clear what this worksheet remembers, with a notice for each setting and variable.
+
+    A LakeSpace script holds its own session for one run and never applies
+    remembered state, so state left from a StarRocks run is cleared instead
+    of lingering. A store outage leaves it in place, without a notice.
+    """
+    if not session_id or not file_id:
+        return []
+    try:
+        raw = await _store().get_worksheet_state(session_id, file_id)
+        if not raw:
+            return []
+        await _store().clear_worksheet_state(session_id, file_id)
+    except Exception:
+        logger.warning("Worksheet session state is unavailable", exc_info=True)
+        return []
+    try:
+        state = _decode(raw)
+    except Exception:
+        state = None
+    if state is None:
+        return []
+    return [
+        *(f"The remembered setting {name} is not kept on LakeSpace and was cleared."
+          for name in state.settings),
+        *(f"The remembered variable @{name} is not kept on LakeSpace and was cleared."
+          for name in state.variables),
+    ]
+
+
 async def save_state(
     state: WorksheetState, *, session_id: str | None, file_id: str | None
 ) -> list[str]:

@@ -443,8 +443,12 @@ async def test_a_worksheet_session_statement_is_refused_before_anything_runs(
     results = await _run_script(
         _studio_user(), "SELECT name FROM nova.public.emp; SET @limit = 1"
     )
+    # The gateway's analysis of the whole script, in the caller's session,
+    # refuses it before any statement runs (W5 R11).
     assert len(results) == 1 and results[0].error
-    assert nova.opened == []  # refused by the frontend, not by a half-run script
+    assert "SET @limit" in results[0].original_sql
+    assert set(nova.opened) == {("alice", "analyst", 3)}
+    assert [success for _, _, success in audited] == [False]
 
 
 async def test_worksheet_state_left_from_starrocks_does_not_break_a_nova_run(
@@ -452,8 +456,9 @@ async def test_worksheet_state_left_from_starrocks_does_not_break_a_nova_run(
 ) -> None:
     """Redis sessions outlive a restart that switches the engine. A worksheet
     that remembers StarRocks settings runs on Nova: the held session keeps
-    its fixed role (no ``SET ROLE``), and the settings Nova refuses are
-    cleared with a notice instead of failing the run."""
+    its fixed role (no ``SET ROLE``), and the remembered settings and
+    variables, which a LakeSpace script never applies, are cleared with a
+    notice instead of failing the run."""
     from app.modules.query import worksheet_session
     from app.modules.query.worksheet_session import WorksheetState
 
