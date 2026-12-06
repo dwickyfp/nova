@@ -1420,7 +1420,14 @@ class QueryService:
         with ``***`` before the result — the only object the router serialises
         into the HTTP body — can leave this method.
         """
-        guard_user_statement(self._normalize_default_schema_qualification(sql))
+        from app.sql_frontend.engine import current_engine
+
+        # On the LakeSpace engine the gateway's analysis of the EXPLAIN decides
+        # (W5 R11); only StarRocks preflights the statement with the app grammar.
+        guard_user_statement(
+            self._normalize_default_schema_qualification(sql),
+            check_confirmation=not current_engine().analyzes_statements,
+        )
         result = await self.execute(
             sql=sql if re.match(r"^\s*EXPLAIN\b", sql, re.IGNORECASE) else "EXPLAIN " + sql,
             username=username,
