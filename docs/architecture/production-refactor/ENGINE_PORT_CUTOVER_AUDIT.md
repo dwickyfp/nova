@@ -47,8 +47,8 @@ proxy addendum, [IDENTITY_ASSERTION.md](../native-engine/IDENTITY_ASSERTION.md),
 
 | Path | Entry points | Engine calls | Status | What blocks it |
 |---|---|---|---|---|
-| HTTP sign-in | `modules/auth/service.py` `login`, `change_password`, `setup` | `verify_credentials` and `get_user_roles` open `asyncmy` connections to the FE; `_resolve_security_state` runs `connect_as_caller(...).activate_role(None)` | **Bypass** + Port | Sign-in must call the PG user store (`auth/user_store.py`, `LakeSpaceSignIn`) when the engine is LakeSpace; the Redis session must stop needing the engine password (ADR-003 D3.3); `get_user_roles` is also used by `query/service.py` for role lists |
-| Role switch | `auth/service.py` `switch_role` | `connect_as_caller(...).activate_role(role)` | **Port, refused** for a different role | LakeSpace fixes a session's role: a switch must raise the security context version and open new sessions, not ask the open one |
+| HTTP sign-in | `modules/auth/service.py` `login`, `change_password`, `setup` | On LakeSpace, the PG user store checks the password (`LakeSpaceSignIn`) and the gateway confirms the identity by assertion; on StarRocks, `verify_credentials` and `get_user_roles` still open `asyncmy` connections to the FE | **Port, LakeSpace-tested** (`test_nova_sign_in_e2e.py`: password change, sign-in, unknown user, wrong password, role lists) | None on LakeSpace: the Redis session holds no engine password (D3.3). The StarRocks FE path is removed with StarRocks at W5 |
+| Role switch | `auth/service.py` `switch_role` | On LakeSpace, the gateway confirms the requested role by assertion, then the session store advances the security context version | **Port, LakeSpace-tested** (`test_a_granted_switch_moves_reads_to_the_new_role_and_back`, `test_a_role_the_gateway_does_not_grant_is_refused_at_switch`) | None. Reads after a switch open new gateway sessions for the new role and version; a role the gateway does not grant leaves the session unchanged |
 | Request sessions | `core/deps.py` `get_user_connection` (explorer "create database") and `get_starrocks_user_connection` (tables, views, indexes, function UDF and tasks routers) | `connect_as_caller` with the request's security context on LakeSpace, with the decrypted password on StarRocks | **Port, LakeSpace-tested** (`test_a_request_session_is_the_callers_own_gateway_session`); the StarRocks-syntax routers are refused on LakeSpace | On LakeSpace the explorer creates `CREATE SCHEMA database.schema` in the tree's gateway database. Until the schema holds a table, the tree does not list it, because the tree comes from `GetTables`. The tables, views, indexes, UDF and tasks routes send backticked StarRocks DDL, `SHOW` forms and `SUBMIT TASK`; they have no frontend caller and answer 501 before any session opens. LakeSpace serves them as SQL in a worksheet and as task graphs |
 | Worksheet SQL (one statement) | `modules/query/repository.py` `execute`, `query/service.py` | `connect_as_caller`, then `session.execute` for an engine session | **Port, LakeSpace-tested** (`test_studio_runs_the_first_select_on_nova`) | Bound parameters are refused until the gateway serves prepared statements from Python |
 | Worksheet scripts | `modules/query/worksheet_session.py` `run`, `_apply_state`, `_read_variables` | `connect_as_caller`, then `SET ROLE`, `SET <setting>`, `SET @var` and variable reads on the held cursor | **Port, StarRocks SQL** | `SET ROLE` on a fixed-role gateway session is `LAKESPACE_PERMISSION_DENIED`; remembered settings and user variables have no LakeSpace equivalent yet; errors are caught as `asyncmy` types |
@@ -87,10 +87,10 @@ proxy addendum, [IDENTITY_ASSERTION.md](../native-engine/IDENTITY_ASSERTION.md),
    default, with a fail-closed check that a LakeSpace engine has a gateway
    location, an assertion key and TLS off loopback. The gateway tests then
    select it through the setting instead of replacing a module constant.
-2. **HTTP sign-in on the PG user store.** With the LakeSpace engine, `login`
-   authenticates through `LakeSpaceSignIn`, builds the session from `StoredUser`,
-   and the Redis session holds no engine password. Role switch raises the
-   security context version.
+2. **HTTP sign-in on the PG user store.** Done: with the LakeSpace engine,
+   `login` authenticates through `LakeSpaceSignIn`, builds the session from
+   `StoredUser`, and the Redis session holds no engine password. Role switch
+   raises the security context version (`test_nova_sign_in_e2e.py`).
 3. **Worksheet scripts.** Drive the held session through `activate_role`
    instead of `SET ROLE`, and refuse remembered settings and variables the
    gateway does not serve with a clear notice instead of an engine error.
