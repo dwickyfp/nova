@@ -19,7 +19,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use tonic::Status;
 
-pub const ACTION: &str = "PrepareDatasetQuery";
+pub(crate) const ACTION: &str = "PrepareDatasetQuery";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -248,7 +248,10 @@ impl Visitor for DatasetRead<'_> {
     }
 }
 
-pub async fn prepare(session: &LakeSpaceSession, body: &[u8]) -> Result<serde_json::Value, Status> {
+pub(crate) async fn prepare(
+    session: &LakeSpaceSession,
+    body: &[u8],
+) -> Result<serde_json::Value, Status> {
     if body.len() > 1_048_576 {
         return Err(refused());
     }
