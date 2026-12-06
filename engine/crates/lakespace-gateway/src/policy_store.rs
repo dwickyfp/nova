@@ -1,6 +1,7 @@
 //! The LakeSpace policy store in PostgreSQL (POLICY_STORE.md): object
-//! ownership (migration 0066) as the ownership service actor, and who may
-//! act as which user (migration 0070) as the policy reader.
+//! ownership (migration 0066) as the ownership service actor, and the
+//! roles, role hierarchy and privileges (0068, 0069) and who may act as
+//! which user (0070) as the policy reader.
 //!
 //! Every call is one transaction that follows the metadata transaction
 //! protocol of `backend/app/core/metadata_db.py`:
@@ -13,8 +14,8 @@
 //!    that 0068 to 0070 let read the store;
 //! 3. the shared deployment lock is taken and the deployment state must
 //!    carry this deployment's epoch and at least the schema version that
-//!    created what is read (66 for ownership, 70 for impersonation); a write
-//!    is refused while the store is in maintenance.
+//!    created what is read (66 for ownership, 69 for privileges, 70 for
+//!    impersonation); a write is refused while the store is in maintenance.
 //!
 //! Granting is if-unowned and retiring is idempotent, so a call whose commit
 //! outcome is unknown is never replayed here: the reconciler reads the store
@@ -34,6 +35,8 @@ use crate::pg_tls::VerifiedSettings;
 pub const OWNERSHIP_SCHEMA_VERSION: i64 = 66;
 /// The schema version that created the impersonation grants.
 pub const IMPERSONATION_SCHEMA_VERSION: i64 = 70;
+/// The schema version that created the roles (0068) and privileges (0069).
+pub const PRIVILEGES_SCHEMA_VERSION: i64 = 69;
 /// The schema version that lets the maintenance login transfer ownership.
 pub const TRANSFER_SCHEMA_VERSION: i64 = 71;
 
@@ -173,6 +176,107 @@ impl PgImpersonations {
                             ))
                         })
                         .collect()
+                })
+            })
+            .await
+    }
+}
+
+/// The roles, role hierarchy and privileges of the policy store
+/// (metadata 0068 and 0069), read as its policy reader.
+pub struct PgPrivileges {
+    store: Store,
+}
+
+/// One privilege as the store lists it: `scope` is `object` for a grant on
+/// one engine object (`object_id` set), otherwise `account`, `database`,
+/// `all` or `future`, by name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredGrant {
+    pub scope: String,
+    pub object_id: Option<String>,
+    pub object_kind: Option<String>,
+    pub database: Option<String>,
+    pub schema: Option<String>,
+    pub privilege: String,
+    pub role: String,
+}
+
+/// What the store held at one store revision: every role with the roles it
+/// inherits directly, and every grant.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoredPrivileges {
+    pub revision: i64,
+    pub roles: Vec<(String, Vec<String>)>,
+    pub grants: Vec<StoredGrant>,
+}
+
+impl PgPrivileges {
+    /// The store at `config` for deployment epoch `epoch`, as for
+    /// [`PgOwnership::new`]. Nothing connects until the first read.
+    pub fn new(config: &str, epoch: &str) -> Result<Self> {
+        Ok(PgPrivileges {
+            store: Store::new(config, epoch, READER_PRINCIPAL, PRIVILEGES_SCHEMA_VERSION)?,
+        })
+    }
+
+    /// The roles and the grants, read in one transaction. Each list carries
+    /// the store revision it was read at; a change between the two reads
+    /// refuses this read, and the next one is consistent.
+    pub async fn read(&self) -> Result<StoredPrivileges> {
+        self.store
+            .transaction(false, |tx| {
+                Box::pin(async move {
+                    let roles = tx
+                        .query(
+                            "SELECT role_name, inherits, store_revision \
+                             FROM nova_meta.policy_store_roles()",
+                            &[],
+                        )
+                        .await
+                        .map_err(pg)?;
+                    let grants = tx
+                        .query(
+                            "SELECT scope, object_id::text, object_kind, database_name, \
+                             schema_name, privilege, grantee_role, store_revision \
+                             FROM nova_meta.policy_store_privileges()",
+                            &[],
+                        )
+                        .await
+                        .map_err(pg)?;
+                    let mut revisions = std::collections::BTreeSet::new();
+                    let mut out = StoredPrivileges::default();
+                    for r in &roles {
+                        out.roles.push((
+                            r.try_get(0).map_err(|_| mismatch())?,
+                            r.try_get(1).map_err(|_| mismatch())?,
+                        ));
+                        revisions.insert(r.try_get::<_, i64>(2).map_err(|_| mismatch())?);
+                    }
+                    for r in &grants {
+                        out.grants.push(StoredGrant {
+                            scope: r.try_get(0).map_err(|_| mismatch())?,
+                            object_id: r.try_get(1).map_err(|_| mismatch())?,
+                            object_kind: r.try_get(2).map_err(|_| mismatch())?,
+                            database: r.try_get(3).map_err(|_| mismatch())?,
+                            schema: r.try_get(4).map_err(|_| mismatch())?,
+                            privilege: r.try_get(5).map_err(|_| mismatch())?,
+                            role: r.try_get(6).map_err(|_| mismatch())?,
+                        });
+                        revisions.insert(r.try_get::<_, i64>(7).map_err(|_| mismatch())?);
+                    }
+                    // accountadmin always exists, so there is a revision.
+                    let mut revisions = revisions.into_iter();
+                    match (revisions.next(), revisions.next()) {
+                        (Some(revision), None) => out.revision = revision,
+                        _ => {
+                            return Err(LakeSpaceError::new(
+                                ErrorCode::CatalogConflict,
+                                "the policy store changed while it was read; try again",
+                            ));
+                        }
+                    }
+                    Ok(out)
                 })
             })
             .await

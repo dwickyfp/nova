@@ -545,38 +545,24 @@ impl PolicyProvider for LakeSpacePolicy {
     }
 
     fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
-        let object = match object {
-            Securable::Database(database) => Object::Database(database.clone()),
-            Securable::Schema { database, schema } => {
-                Object::Schema(database.clone(), schema.clone())
-            }
-            Securable::DynamicTable(table) => match full_name(table) {
-                Some(name) => Object::DynamicTable(name),
-                None => return Ok(false),
-            },
-            Securable::Task(task) => match full_name(task) {
-                Some(name) => Object::Task(name),
-                None => return Ok(false),
-            },
-            Securable::Pipe(pipe) => match full_name(pipe) {
-                Some(name) => Object::Pipe(name),
-                None => return Ok(false),
-            },
-            Securable::Table(table) => match full_name(table) {
-                Some(name) => Object::Table(name),
-                None => return Ok(false),
-            },
-            Securable::Account => Object::Account,
-            Securable::Connection(c) => Object::Connection(c.clone()),
-            Securable::Stage(stage) => match full_name(stage) {
-                Some(name) => Object::Stage(name),
-                None => return Ok(false),
-            },
-            Securable::Function(function) => match full_name(function) {
-                Some(name) => Object::Function(name),
-                None => return Ok(false),
-            },
-        };
-        Ok(self.governance.may_ddl(role, privilege.as_str(), &object))
+        Ok(object_of(object)
+            .is_some_and(|object| self.governance.may_ddl(role, privilege.as_str(), &object)))
     }
+}
+
+/// The governance object a planner securable names; `None` for an object
+/// that is not fully named, which holds nothing.
+pub fn object_of(securable: &Securable) -> Option<Object> {
+    Some(match securable {
+        Securable::Database(database) => Object::Database(database.clone()),
+        Securable::Schema { database, schema } => Object::Schema(database.clone(), schema.clone()),
+        Securable::DynamicTable(table) => Object::DynamicTable(full_name(table)?),
+        Securable::Task(task) => Object::Task(full_name(task)?),
+        Securable::Pipe(pipe) => Object::Pipe(full_name(pipe)?),
+        Securable::Table(table) => Object::Table(full_name(table)?),
+        Securable::Account => Object::Account,
+        Securable::Connection(c) => Object::Connection(c.clone()),
+        Securable::Stage(stage) => Object::Stage(full_name(stage)?),
+        Securable::Function(function) => Object::Function(full_name(function)?),
+    })
 }

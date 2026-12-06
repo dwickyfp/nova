@@ -47,6 +47,7 @@ NSQL-SHOW-005	v1	pass	gateway:binary.rs	-
 NSQL-SHOW-006	v1	pass	tests/it/frontend.rs	-
 NSQL-SHOW-007	v1	pass	tests/it/policy.rs	-
 NSQL-SHOW-008	v1	pass	tests/it/queries.rs	-
+NSQL-SHOW-009	v1	pass	tests/it/queries.rs	-
 NSQL-SESS-001	v1	pass	tests/it/policy.rs	-
 NSQL-SESS-002	v1	pass	tests/it/frontend.rs	-
 NSQL-SESS-003	v1	pass	tests/it/session.rs	-
@@ -162,6 +163,7 @@ NSQL-TASK-006	v1.x	pass	gateway:binary.rs	-
 NSQL-TASK-007	v1.x	pass	gateway:binary.rs	-
 NSQL-TASK-008	v1.x	pass	gateway:binary.rs	-
 NSQL-TASK-009	v1.x	pass	tests/it/frontend.rs	-
+NSQL-TASK-010	v1.x	pass	tests/it/pipes.rs	-
 NSQL-DT-001	v1.x	pass	../lakespace-gateway/tests/it/binary.rs	-
 NSQL-DT-002	v1.x	pass	../lakespace-gateway/tests/it/objects.rs	-
 NSQL-DT-003	v1.x	pass	../lakespace-gateway/tests/it/binary.rs	-
