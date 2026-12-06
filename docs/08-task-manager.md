@@ -369,7 +369,7 @@ Python printed), shown under the node in run history.
   that the MySQL proxy opens through that same impersonation.
 - The sandbox gets a data token of purpose `task`
   (`access_control/data_tokens.py`), bound to that session and to the run's
-  sandbox (`nova:task:rt:<runtime id>`): it stops verifying when the run ends.
+  sandbox (`lakespace:task:rt:<runtime id>`): it stops verifying when the run ends.
   The proxy accepts it only from `NOTEBOOK_SANDBOX_NETWORKS` and treats the
   connection like a notebook's. Egress is the proxy only; the package index is
   open only while the task's packages install.

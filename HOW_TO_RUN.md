@@ -544,7 +544,7 @@ SCHEDULER_LEADER_LOCK_TTL_SECONDS=60
 # SELECT @@time_zone. Isi hanya untuk override.
 # SCHEDULER_ENGINE_TIMEZONE=Asia/Jakarta
 
-TASK_STREAM_KEY=nova:tasks:graph_runs
+TASK_STREAM_KEY=lakespace:tasks:graph_runs
 TASK_STREAM_GROUP=nova-workers
 TASK_STREAM_MAXLEN=10000
 ```
@@ -568,7 +568,7 @@ sama — instance lain menunggu leader-lock dan tidak akan enqueue.
 Untuk memverifikasi job masuk stream:
 
 ```bash
-docker exec -it nova-redis redis-cli -a nova_redis_2026 XLEN nova:tasks:graph_runs
+docker exec -it nova-redis redis-cli -a nova_redis_2026 XLEN lakespace:tasks:graph_runs
 ```
 
 ---
@@ -600,7 +600,7 @@ Setting yang dibutuhkan (default sudah cukup untuk development):
 ```dotenv
 REDIS_URL=redis://:nova_redis_2026@localhost:6379/0
 
-TASK_STREAM_KEY=nova:tasks:graph_runs
+TASK_STREAM_KEY=lakespace:tasks:graph_runs
 TASK_STREAM_GROUP=nova-workers
 
 WORKER_NAME=nova-worker
@@ -608,7 +608,7 @@ WORKER_TASK_POLL_INTERVAL_SECONDS=1
 WORKER_TASK_POLL_TIMEOUT_SECONDS=14400
 WORKER_HEARTBEAT_TIMEOUT_SECONDS=120
 WORKER_RECONCILE_INTERVAL_SECONDS=30
-WORKER_REGISTRY_KEY=nova:workers:heartbeats
+WORKER_REGISTRY_KEY=lakespace:workers:heartbeats
 WORKER_PROCESS_HEARTBEAT_INTERVAL_SECONDS=10
 WORKER_PROCESS_STALE_SECONDS=30
 ```
@@ -716,7 +716,7 @@ definisi task pemilik lain — `when_expr`, jadwal, dan `created_by`-nya.
 Untuk memverifikasi worker mengonsumsi:
 
 ```bash
-docker exec -it nova-redis redis-cli -a nova_redis_2026 XPENDING nova:tasks:graph_runs nova-workers
+docker exec -it nova-redis redis-cli -a nova_redis_2026 XPENDING lakespace:tasks:graph_runs nova-workers
 ```
 
 ### Rekonsiliasi native (NOVA-37)
@@ -931,6 +931,26 @@ Kemudian buka:
 ```text
 http://localhost:5173
 ```
+
+---
+
+## Upgrade: metric, header dan key Redis LakeSpace
+
+Mulai rebrand R5c, metric Prometheus memakai prefiks `lakespace_` (misalnya
+`lakespace_http_requests_total`). Dashboard Grafana dan alert di
+`docker/observability` sudah memakai nama baru. UID dan URL dashboard tidak
+berubah. Query atau dashboard buatan sendiri yang masih memakai `nova_*` perlu
+diganti dengan nama barunya. Header respons run Agent sekarang
+`X-LakeSpace-Run-ID`.
+
+Key Redis pindah dari `nova:` ke `lakespace:`. Sesi login, state worksheet,
+data token, sesi delegated dan sesi job ML/migrasi yang dibuat sebelum upgrade
+dipindahkan saat pertama kali dibaca, jadi tidak ada yang perlu login ulang.
+Saat startup, satu proses memegang leader lock dan memindahkan key runtime
+notebook sekali. Web dan worker notebook menunggu sampai pemindahan selesai. Lock, cache dan stream wakeup dibuat ulang dengan nama baru.
+
+Hentikan semua proses versi lama sebelum proses versi baru start. Jangan menjalankan
+proses lama dan baru bersamaan.
 
 ---
 

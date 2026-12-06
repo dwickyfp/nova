@@ -145,7 +145,7 @@ async def scheduler_infra(request, monkeypatch: pytest.MonkeyPatch):
 async def clean_stream(scheduler_infra):
     """A unique stream key per test, so tests cannot see each other's jobs."""
     client: aioredis.Redis = scheduler_infra
-    stream_key = f"nova:test:graph_runs:{uuid4().hex}"
+    stream_key = f"lakespace:test:graph_runs:{uuid4().hex}"
     settings.TASK_STREAM_KEY = stream_key
     yield stream_key
     await client.delete(stream_key)
@@ -304,7 +304,7 @@ class TestRealTransportEndToEnd:
 
     async def test_real_leader_lock_serialises_two_instances(self, scheduler_infra):
         client: aioredis.Redis = scheduler_infra
-        key = f"nova:test:leader:{uuid4().hex}"
+        key = f"lakespace:test:leader:{uuid4().hex}"
         first = LeaderLock(client, key=key, ttl_seconds=30)
         second = LeaderLock(client, key=key, ttl_seconds=30)
         try:

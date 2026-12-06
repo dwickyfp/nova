@@ -43,7 +43,7 @@ async def metadata_lock(key: str, *, timeout_seconds: int = 20):
     if not 1 <= timeout_seconds <= 120:
         raise ValueError("Metadata coordination deadline must be within 1..120 seconds")
     lock = LeaderLock(
-        client, key=f"nova:intelligence:write:{fingerprint(key)}",
+        client, key=f"lakespace:intelligence:write:{fingerprint(key)}",
         ttl_seconds=timeout_seconds + 10,
     )
     if not await lock.acquire():

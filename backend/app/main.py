@@ -98,7 +98,7 @@ logger = logging.getLogger(__name__)
 #: leave a window in which a function a query needs does not exist.
 
 #: Held by the one process that is creating or migrating ``NOVA_SYSTEM``.
-_BOOTSTRAP_LOCK = "nova:control-plane:bootstrap"
+_BOOTSTRAP_LOCK = "lakespace:control-plane:bootstrap"
 BOOTSTRAP_LOCK_TTL_SECONDS = 600
 BOOTSTRAP_LOCK_POLL_SECONDS = 1.0
 
@@ -112,7 +112,7 @@ def _owns_control_plane(role: str) -> bool:
 
 
 def _service_label(role: str) -> str:
-    """The ``nova_service_up`` label; the query tier reports separately."""
+    """The ``lakespace_service_up`` label; the query tier reports separately."""
     return "query" if role == "query" else "backend"
 
 
@@ -187,6 +187,11 @@ async def _serve(app: FastAPI, role: str, service: str):
     # gateway must accept the configured zone, which each session takes.
     await current_engine().admin("engine_lifecycle").apply_global_time_zone()
     await session_store.init()
+    # Notebook runtime keys written before the LakeSpace rename move before
+    # this process serves a notebook request (R5c; R5d removes it).
+    from app.modules.notebooks.runtime.key_sweep import sweep_legacy_keys
+
+    await sweep_legacy_keys()
     # Train the SQL parser's prediction caches before the first request, on
     # this thread and on every parse worker thread (bounded; logged).
     from app.sql_frontend.warmup import warm_parser
@@ -264,7 +269,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Nova-Run-ID", "ETag"],
+        expose_headers=["X-LakeSpace-Run-ID", "ETag"],
     )
     app.add_middleware(HTTPMetricsMiddleware)
 
