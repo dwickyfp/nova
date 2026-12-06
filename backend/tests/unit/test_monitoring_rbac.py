@@ -131,7 +131,7 @@ class _SpyService:
         self.read_calls.append("load_stats")
         return {}
 
-    async def get_alerts(self) -> dict[str, Any]:
+    async def get_alerts(self, *, actor: Any) -> dict[str, Any]:
         self.read_calls.append("alerts")
         return {"summary": {}, "alerts": []}
 

@@ -588,6 +588,32 @@ async def test_monitoring_reads_the_gateway_as_the_caller(nova, audited) -> None
     assert ("ada", "ACCOUNTADMIN", 3) in nova.opened
 
 
+async def test_alerts_on_lakespace_are_the_gateways_own_rules(nova, audited) -> None:
+    from app.modules.monitoring.service import monitoring_service
+
+    alice = SecurityContext.from_session(_studio_user())
+    ada = SecurityContext.from_session(_studio_user("ada", "ACCOUNTADMIN"))
+    done = await _run(_studio_user(), "SELECT count(*) AS n FROM nova.public.emp")
+    assert done.error is None, done.error
+
+    report = await monitoring_service.get_alerts(actor=ada)
+    by_id = {alert["id"]: alert for alert in report["alerts"]}
+    assert list(by_id) == [
+        "lakespace_gateway_unreachable",
+        "lakespace_query_error_rate_high",
+        "lakespace_query_latency_high",
+    ]
+    assert by_id["lakespace_gateway_unreachable"]["status"] == "ok"
+    # ada reads the metrics: the error rate is known (the select succeeded).
+    assert by_id["lakespace_query_error_rate_high"]["status"] in {"ok", "firing"}
+    assert by_id["lakespace_query_error_rate_high"]["value"] is not None
+    # alice may not read metrics: those rules are unknown, never ok.
+    statuses = {a["id"]: a["status"] for a in
+                (await monitoring_service.get_alerts(actor=alice))["alerts"]}
+    assert statuses["lakespace_query_error_rate_high"] == "unknown"
+    assert statuses["lakespace_gateway_unreachable"] == "ok"
+
+
 async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
     nova, gateway_audit
 ) -> None:

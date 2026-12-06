@@ -83,12 +83,25 @@ class MonitoringService:
 
     # ── Alerts ───────────────────────────────────────────────────────
 
-    async def get_alerts(self) -> dict:
-        """Evaluate production alert rules against live engine state."""
-        from app.modules.monitoring.alerts import evaluate_rules, summarize
+    async def get_alerts(self, *, actor: SecurityContext) -> dict:
+        """Evaluate production alert rules against live engine state.
 
-        metrics = await monitoring_repo.collect_alert_metrics()
-        results = evaluate_rules(metrics)
+        On the LakeSpace gateway the rule set is the gateway's own: its
+        readiness, error rate and latency, read as the caller.
+        """
+        from app.modules.monitoring import gateway
+        from app.modules.monitoring.alerts import (
+            LAKESPACE_ALERT_RULES,
+            evaluate_rules,
+            summarize,
+        )
+
+        if gateway.on_nova():
+            metrics = await gateway.alert_metrics(actor)
+            results = evaluate_rules(metrics, LAKESPACE_ALERT_RULES)
+        else:
+            metrics = await monitoring_repo.collect_alert_metrics()
+            results = evaluate_rules(metrics)
         summary = summarize(results, engine_reachable=metrics.engine_reachable)
         return {
             "summary": summary,
