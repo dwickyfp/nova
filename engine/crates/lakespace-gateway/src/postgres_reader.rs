@@ -227,7 +227,7 @@ impl PartitionStream for PgScan {
                 .query_raw(&sql, std::iter::empty::<&str>())
                 .await
                 .map_err(|_| source_error())?;
-            Ok(rows.try_chunks(512).map(move |chunk| {
+            Ok::<_, DataFusionError>(rows.try_chunks(512).map(move |chunk| {
                 let rows = chunk.map_err(|_| source_error())?;
                 batch(&schema, &rows)
             }))
