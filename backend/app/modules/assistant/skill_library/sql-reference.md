@@ -15,8 +15,10 @@ statement. Do not guess syntax from its name.
 
 For any native statement or clause beyond the examples, search_knowledge accepts
 `syntax:CREATE TABLE`, `syntax:SHOW RESOURCE GROUP`, or an exact grammar rule
-such as `syntax:createTableStatement`. This reads the same StarRocks 4.1.4
-grammar packaged with Nova. Follow referenced rule names when needed. It covers
+such as `syntax:createTableStatement`. On StarRocks this reads the StarRocks
+4.1.4 grammar packaged with Nova; on the LakeSpace engine it reads the LakeSpace
+SQL grammar, whose rules are named like `create_table`. Follow referenced rule
+names when needed. It covers
 the entire packaged grammar, but does not prove runtime support, installed
 functions, object types or permissions. Run validate_sql on the completed draft;
 if invalid, repair it and check again before answering.
