@@ -26,9 +26,12 @@ hold task SQL.
 
 ``dry-run`` reports every graph: its stable ID, task IDs, target owner and
 why it is held. A graph moves only when it is one SQL root with SQL
-members, every body translated, a schedule the gateway expresses, no stream
-condition, one owner role bound to an execution account and no active run.
-Everything else stays on the app scheduler.
+members, every body translated, a schedule the gateway expresses or a
+stream condition (on the root, translated by ``plan-tasks`` into the
+gateway's ``WHEN STREAM ... HAS DATA``), one owner role bound to an
+execution account and no active run. A root with neither a schedule nor a
+stream condition runs only when started by hand and stays on the app
+scheduler, as does everything else.
 
 ``apply`` fences each moving graph (one ``config_task_transfers`` row per
 task, with the app scheduler's watermark), then creates its tasks suspended
@@ -218,10 +221,20 @@ def bodies_file(snapshot: dict[str, Any]) -> dict[str, Any]:
         "format": BODIES_FORMAT,
         "tasks": [
             {"id": t["id"], "database": t["database_name"], "name": t["name"],
-             "statements": body_statements(t)}
+             "statements": body_statements(t), **_condition(t)}
             for t in sorted(moving, key=lambda t: t["id"])
         ],
     }
+
+
+def _condition(task: dict[str, Any]) -> dict[str, Any]:
+    """The task's stream condition tree for ``plan-tasks``: the stored typed
+    tree, never SQL (R11)."""
+    if not task.get("when_ast"):
+        return {}
+    from app.modules.task_orchestration.stream_when import load
+
+    return {"condition": load(task["when_ast"])}
 
 
 def _quote(identifier: str) -> str:
@@ -311,8 +324,10 @@ def graph_transfer(
             )
         else:
             names[task["name"]] = str(report["target"])
-        if task.get("when_expr") or task.get("when_ast"):
-            out.held.append(f"stream_condition:{task['name']}")
+        if task.get("when_expr") and not task.get("when_ast"):
+            # A WHEN without streams is SQL the engine evaluated; the
+            # gateway's WHEN is over streams only.
+            out.held.append(f"condition_sql:{task['name']}")
     edges = [e for e in snapshot["edges"] if e["graph_id"] == graph["graph_id"]]
     finalizes = finalizer_targets(edges)
     root_name = graph["roots"][0] if graph["roots"] else None
@@ -321,7 +336,18 @@ def graph_transfer(
         out.held.append("no_root")
         return out
     out.root_task_id = root["id"]
+    for task in members:
+        if task is not root and task.get("when_ast"):
+            out.held.append(f"condition_on_child:{task['name']}")
+    when = None
+    if root.get("when_ast"):
+        when = (translated.get(root["id"]) or {}).get("when")
+        if not when:
+            out.held.append(f"condition_not_translated:{root['name']}")
     schedule, reason = schedule_clause(root)
+    if reason == "unscheduled_root" and root.get("when_ast"):
+        # A stream-triggered root: the gateway checks its WHEN every minute.
+        reason = None
     if reason:
         out.held.append(reason)
     if any(parent != root_name for parent in finalizes.values()):
@@ -339,7 +365,10 @@ def graph_transfer(
         )
         clauses = []
         if task is root:
-            clauses.append(f"SCHEDULE = {schedule}")
+            if when:
+                clauses.append(f"WHEN {when}")
+            if schedule:
+                clauses.append(f"SCHEDULE = {schedule}")
             clauses.append(f"OVERLAP = {overlap}")
         elif task["name"] in finalizes:
             clauses.append(f"FINALIZER_OF = {names[root['name']]}")
