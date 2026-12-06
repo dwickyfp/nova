@@ -993,6 +993,10 @@ class NovaEngine:
                        "task": acting_as.work}
                 if acting_as.stream_trigger_check:
                     act["check"] = STREAM_TRIGGER_CHECK
+            elif acting_as.work_kind == "feature_view":
+                # A scheduled build, confined by the gateway to the view's tables.
+                act = {"sub": acting_as.owner, "role": fold_role(acting_as.role),
+                       "work_ref": acting_as.work}
             else:
                 raise ServicePrincipalRefused(
                     f"{acting_as.work_kind} work cannot act as its owner on Nova yet"

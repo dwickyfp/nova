@@ -162,6 +162,8 @@ impl LakeSpaceSession {
         Ok(())
     }
 
+    /// Refuses a statement outside the session's stream trigger check,
+    /// Feature View build scope or Autopilot sandbox.
     pub fn check_sandbox_statement(&self, statement: &ParsedStatement) -> Result<()> {
         if self.stream_trigger_check {
             return match &statement.statement {
@@ -169,6 +171,7 @@ impl LakeSpaceSession {
                 _ => Err(trigger_check_denied()),
             };
         }
+        self.check_feature_view_statement(statement)?;
         let Some(database) = &self.sandbox_database else {
             return Ok(());
         };

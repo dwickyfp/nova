@@ -51,7 +51,7 @@ Claims:
 | `scv` | Security context version, an integer ≥ 1 | Bound to the gateway session (see below) |
 | `sid` | The LakeSpace session the identity comes from; for service work, the purpose and run | Opaque to the gateway; recorded in its audit |
 | `purpose` | Service principals only: `task_worker_impersonation`, `stream_writer`, … | One of the gateway's configured purposes |
-| `act` | `task_worker_impersonation` only: the job's owner. Task work uses `{"sub", "role", "task"}` (owner, role and `task:<id>`); the scheduler's stream trigger check for a task adds `"check": "stream_trigger"` (W5 R7, below). Autopilot uses `sub`, `role`, `work_ref`, `enrollment` and `revision` | Present exactly on that purpose; only the `task_worker` service signs it. The owner is an enabled user who holds the role now, and the service's `role` holds `IMPERSONATE` on the owner |
+| `act` | `task_worker_impersonation` only: the job's owner. Task work uses `{"sub", "role", "task"}` (owner, role and `task:<id>`); the scheduler's stream trigger check for a task adds `"check": "stream_trigger"` (W5 R7, below). A scheduled Feature View build uses `{"sub", "role", "work_ref"}` with `feature_view:<view uuid>`. Autopilot uses `sub`, `role`, `work_ref`, `enrollment` and `revision` | Present exactly on that purpose; only the `task_worker` service signs it. The owner is an enabled user who holds the role now, and the service's `role` holds `IMPERSONATE` on the owner |
 | `iat` | Issued at, seconds | Not in the future, allowing 5 seconds of clock skew |
 | `exp` | Expiry, seconds | At most 60 seconds after `iat` |
 | `jti` | 128 random bits, base64url | Accepted once; the gateway keeps used IDs until they expire |
@@ -119,6 +119,30 @@ functions. Admission checks parsed references and the bound plan, including
 view expansion. Account operations, role changes and unverified references
 are refused. Source analysis uses its own `autopilot:<job_id>` session.
 
+### Scheduled Feature View build
+
+A scheduled build of a Feature View runs as the view's owner under the role
+the view records. The task worker signs `act` with `sub`, `role` and
+`work_ref` `feature_view:<view uuid>` (lower-case, with or without dashes).
+The gateway verifies the owner, role and `IMPERSONATE` grant as for a task,
+fixes the role and records the view in `feature_view` on the sign-in and
+statement audit records. The session then admits only the build's
+statements, on that view's own version tables
+`lakespace_features.fv_<uuid without dashes>_v<n>` in any database:
+
+- queries, read under the owner's role, grants, row filters and masks;
+- `CREATE SCHEMA IF NOT EXISTS <database>.lakespace_features`;
+- `DROP TABLE IF EXISTS` of one of the view's version tables;
+- `CREATE TABLE <version table> AS SELECT ...`, with no column list,
+  properties, clone or `OR REPLACE`.
+
+Anything else, another view's table, a stage read, a role change or the
+dataset query action is refused with "Feature View build scope refused" and
+audited. A malformed view ID refuses the sign-in
+(`feature_view_scope_refused`). A manual refresh stays in the caller's own
+session. The app side that signs this reference for scheduled runs lands
+with the scheduled runs themselves.
+
 ## Verification order
 
 The gateway checks, in this order, and stops at the first failure. The audit
@@ -131,7 +155,8 @@ reason for each step is in brackets.
    is not empty, only a `service` assertion has `purpose`, and `act` is
    present exactly when `purpose` is `task_worker_impersonation`, with
    non-empty `sub` and `role`. A task has exactly one additional claim,
-   `task:<id>` in `task`. An Autopilot job carries `autopilot:<job_id>` in
+   `task:<id>` in `task`. A Feature View build has exactly one,
+   `feature_view:<view uuid>` in `work_ref`. An Autopilot job carries `autopilot:<job_id>` in
    `work_ref`, the enrollment ID, and its positive decimal revision as a string.
    Unknown shapes and work kinds receive `bad_claims`.
 4. `exp` is at most 60 seconds after `iat` [`bad_lifetime`], `iat` is not more

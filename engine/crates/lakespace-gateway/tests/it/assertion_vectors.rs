@@ -214,6 +214,19 @@ fn the_verified_identity_is_the_signed_one() {
     assert_eq!(job.principal.role, "ANALYST");
     assert_eq!(job.delegation.unwrap().work_ref, "autopilot:job-7");
 
+    // A scheduled Feature View build runs as the view's owner, for that view.
+    let build = checker.verify(&token("valid_feature_view"), now).unwrap();
+    assert_eq!(
+        (build.principal.user.as_str(), build.principal.role.as_str()),
+        ("alice", "ANALYST")
+    );
+    let delegation = build.delegation.unwrap();
+    assert_eq!(
+        delegation.work_ref,
+        "feature_view:0f8e7d6c-5b4a-3928-1706-f5e4d3c2b1a0"
+    );
+    assert_eq!(delegation.sandbox_database, None);
+
     // A refusal's audit context names the owner and the task acted for.
     let (reason, context) = checker
         .verify(&token("impersonation_not_granted"), now)

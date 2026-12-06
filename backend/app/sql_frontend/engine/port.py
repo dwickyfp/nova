@@ -49,7 +49,9 @@ if TYPE_CHECKING:
 #: The kinds of work a service principal may act as an owner for. Only task
 #: work signs in on Nova today; the others are named so later callers keep
 #: this shape (W5 R7).
-WORK_KINDS = ("task", "autopilot", "autopilot-sandbox", "automation", "pipe", "delegation")
+WORK_KINDS = (
+    "task", "autopilot", "autopilot-sandbox", "automation", "pipe", "delegation", "feature_view",
+)
 _WORK = re.compile(rf"(?:{'|'.join(WORK_KINDS)}):\S+")
 
 

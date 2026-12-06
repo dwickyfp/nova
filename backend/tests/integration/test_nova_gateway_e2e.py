@@ -834,6 +834,30 @@ async def test_the_task_worker_without_impersonate_never_acts_as_the_owner(
     assert "eyJ" not in logged and "Bearer" not in logged
 
 
+async def test_a_feature_view_build_reaches_the_owner_check_and_is_audited(
+    nova, gateway_audit
+) -> None:
+    from app.sql_frontend.engine.port import ActingAs
+
+    # The gateway accepts the scheduled build's work reference and checks
+    # IMPERSONATE on the owner, which no role holds here; it names the view.
+    view = "0f8e7d6c-5b4a-3928-1706-f5e4d3c2b1a0"
+    with pytest.raises(StarRocksError, match="refused the caller's identity"):
+        async with nova.connect_as_service_principal(
+            "task_worker", "", purpose="task_worker_impersonation", role="reader",
+            acting_as=ActingAs("alice", "analyst", f"feature_view:{view}"),
+        ):
+            pass
+    prefix = "lakespace-gateway audit: "
+    refusals = [json.loads(line.removeprefix(prefix))
+                for line in gateway_audit.read_text().splitlines()
+                if line.startswith(prefix) and '"feature_view"' in line]
+    assert [(r["reason"], r["feature_view"], r["owner"]) for r in refusals] == [
+        ("impersonation_not_granted", view, "alice")
+    ]
+    assert "eyJ" not in gateway_audit.read_text()
+
+
 async def test_owner_work_without_a_recorded_role_and_reference_is_refused_on_nova(nova) -> None:
     from app.sql_frontend.engine.port import ActingAs, ServicePrincipalRefused
 

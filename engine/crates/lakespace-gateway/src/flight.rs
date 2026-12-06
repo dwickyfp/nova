@@ -86,7 +86,7 @@ use tonic::metadata::MetadataMap;
 use tonic::{Request, Response, Status, Streaming};
 use uuid::Uuid;
 
-use crate::assertion::{AssertedIdentity, AssertionVerifier};
+use crate::assertion::{AssertedIdentity, AssertionVerifier, FEATURE_VIEW_WORK};
 use crate::audit::AuditRecord;
 use crate::auth::{Authenticator, Principal};
 use crate::cancel::{self, Cancel};
@@ -138,6 +138,7 @@ pub(crate) fn session_record<'a>(
         autopilot_job: delegation.and_then(|d| d.work_ref.strip_prefix("autopilot:")),
         autopilot_sandbox_job: delegation
             .and_then(|d| d.work_ref.strip_prefix("autopilot-sandbox:")),
+        feature_view: delegation.and_then(|d| d.work_ref.strip_prefix(FEATURE_VIEW_WORK)),
         pool: Some(&session.pool.name),
         ..AuditRecord::default()
     }
@@ -454,6 +455,10 @@ impl FlightSqlGateway {
                         .work_ref
                         .as_deref()
                         .and_then(|s| s.strip_prefix("autopilot-sandbox:")),
+                    feature_view: c
+                        .work_ref
+                        .as_deref()
+                        .and_then(|s| s.strip_prefix(FEATURE_VIEW_WORK)),
                     jti: c.jti.as_deref(),
                     lakespace_session: c.sid.as_deref(),
                     ..AuditRecord::default()
@@ -464,7 +469,33 @@ impl FlightSqlGateway {
         }
     }
 
-    fn open_verified(&self, identity: AssertedIdentity, mut session: LakeSpaceSession) -> String {
+    /// Opens the session; a scheduled Feature View build's is first confined
+    /// to that view's build statements.
+    fn open_verified(
+        &self,
+        identity: AssertedIdentity,
+        mut session: LakeSpaceSession,
+    ) -> Result<String, Status> {
+        if let Some(view) = identity
+            .delegation
+            .as_ref()
+            .and_then(|d| d.work_ref.strip_prefix(FEATURE_VIEW_WORK))
+            && session.confine_feature_view(view).is_err()
+        {
+            self.metrics.sign_in("assertion", false);
+            AuditRecord {
+                event: "sign_in",
+                outcome: "refused",
+                method: Some("assertion"),
+                reason: Some("feature_view_scope_refused"),
+                owner: Some(&identity.principal.user),
+                role: Some(&identity.principal.role),
+                feature_view: Some(view),
+                ..AuditRecord::default()
+            }
+            .emit();
+            return Err(Status::unauthenticated("invalid identity assertion"));
+        }
         // The scheduler's stream trigger check runs SHOW STREAMS as the task's
         // owner and nothing else (W5 R7).
         if identity
@@ -476,7 +507,7 @@ impl FlightSqlGateway {
         }
         let token = self.sessions.open_asserted(identity, session);
         self.signed_in("assertion", &token);
-        token
+        Ok(token)
     }
 
     pub(crate) fn sign_in_asserted(&self, token: &str) -> Result<String, Status> {
@@ -489,7 +520,7 @@ impl FlightSqlGateway {
             return Err(Status::unauthenticated("invalid identity assertion"));
         }
         let session = self.lakespace_session(&id.principal);
-        Ok(self.open_verified(id, session))
+        self.open_verified(id, session)
     }
 
     async fn check_sandbox(
@@ -537,7 +568,7 @@ impl FlightSqlGateway {
                 return Err(Status::unauthenticated("invalid identity assertion"));
             }
         }
-        Ok(self.open_verified(id, session))
+        self.open_verified(id, session)
     }
 
     /// The session a request's bearer token names, with the token.
