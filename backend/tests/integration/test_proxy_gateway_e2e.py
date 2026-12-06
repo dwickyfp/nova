@@ -39,7 +39,7 @@ from tests.unit.test_proxy_engine_login import _certificate
 
 pytestmark = [pytest.mark.gateway, pytest.mark.metadata_pg]
 
-PASSWORD = "alice chose this password"
+PASSWORD = "alice chose this password 2"
 QUERY = "SELECT name, salary FROM nova.public.emp ORDER BY name"
 EXPECTED = ["ana\tNULL", "bo\tNULL"]  # eng rows only, salary masked
 PROBE = Path(__file__).parent / "clients" / "JdbcProbe.java"
