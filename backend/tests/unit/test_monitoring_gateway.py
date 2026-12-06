@@ -59,6 +59,13 @@ RUN_COLUMNS = ["run_id", "name", "database_name", "schema_name", "kind", "trigge
                "finished_at", "attempt", "failed_statement", "error_code", "reason"]
 
 
+LOAD_COLUMNS = ["load_id", "table_name", "database_name", "schema_name", "stage_name",
+                "user_name", "role_name", "pipe_name", "task_run_id", "state", "error_code",
+                "files_loaded", "files_failed", "rows_loaded", "rows_rejected",
+                "first_rejected_file", "first_rejected_row", "first_rejected_column",
+                "first_rejected_reason", "started_at", "finished_at", "load_log"]
+
+
 class Session:
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
@@ -71,6 +78,10 @@ class Session:
         if sql.startswith("SHOW TASK RUNS"):
             result.columns = RUN_COLUMNS
             result.rows = self.engine.runs
+            return result
+        if sql.startswith("SHOW LOADS"):
+            result.columns = LOAD_COLUMNS
+            result.rows = self.engine.loads
             return result
         if sql == "SHOW TASKS IN ACCOUNT":
             result.columns = ["name", "database_name", "schema_name", "state", "schedule",
@@ -100,6 +111,7 @@ class Engine:
         self.opened: list[tuple[str, str, SecurityContext | None]] = []
         self.records: list[list] = []
         self.runs: list[list] = []
+        self.loads: list[list] = []
         self.tasks: list[list] = []
         self.refuse = False
 
@@ -282,6 +294,71 @@ async def test_a_refused_task_run_listing_is_an_error(engine) -> None:
     engine.refuse = True
     with pytest.raises(StarRocksError):
         await monitoring_service.get_task_runs(actor=ADMIN, limit=50, offset=0)
+
+
+# ── loads ─────────────────────────────────────────────────────────────
+
+
+def _load(load_id: str, state: str, minute: int, **fields: object) -> list:
+    at = datetime(2026, 12, 6, 9, minute, tzinfo=UTC)
+    record = {"load_id": load_id, "table_name": "orders", "database_name": "sales",
+              "schema_name": "public", "stage_name": "sales.public.landing",
+              "user_name": "bob", "role_name": "loader", "pipe_name": None,
+              "task_run_id": None, "state": state, "error_code": None, "files_loaded": 1,
+              "files_failed": 0, "rows_loaded": 9, "rows_rejected": 0,
+              "first_rejected_file": None, "first_rejected_row": None,
+              "first_rejected_column": None, "first_rejected_reason": None,
+              "started_at": at, "finished_at": at + timedelta(seconds=2),
+              "load_log": '[{"file":"daily/a.csv","status":"LOADED","rows_loaded":9,'
+                          '"rows_rejected":0,"note":null}]', **fields}
+    return [record[c] for c in LOAD_COLUMNS]
+
+
+async def test_loads_come_from_the_callers_show_loads_with_rejected_rows(engine) -> None:
+    engine.loads = [
+        _load("l3", "partially_loaded", 3, pipe_name="p", task_run_id="run-1",
+              rows_loaded=7, rows_rejected=2, first_rejected_file="daily/b.csv",
+              first_rejected_row=4, first_rejected_column="qty",
+              first_rejected_reason="does not cast to INT"),
+        _load("l2", "load_failed", 2, rows_loaded=0, error_code="LAKESPACE_INVALID_CAST"),
+        _load("l1", "loaded", 1),
+    ]
+    page = await monitoring_service.get_data_loads(actor=ADMIN, limit=2, offset=0)
+    assert engine.opened == [("alice", "", ADMIN)]
+    assert engine.statements == [("SHOW LOADS IN ACCOUNT", "ACCOUNTADMIN")]
+    assert page["total"] == 3
+    partial, failed = page["items"]
+    assert (partial["label"], partial["state"], partial["load_type"]) == (
+        "l3", "PARTIALLY_LOADED", "PIPE")
+    assert (partial["sink_rows"], partial["scan_rows"], partial["rows_rejected"]) == (7, 9, 2)
+    assert partial["first_rejected"] == {"file": "daily/b.csv", "row": 4, "column": "qty",
+                                         "reason": "does not cast to INT"}
+    assert partial["pipe_name"] == "p"
+    assert partial["load_log"][0]["file"] == "daily/a.csv"
+    assert (failed["state"], failed["error_msg"], failed["load_commit_time"]) == (
+        "LOAD_FAILED", "LAKESPACE_INVALID_CAST", None)
+    assert failed["first_rejected"] is None and failed["load_type"] == "COPY"
+
+    only_failed = await monitoring_service.get_data_loads(
+        actor=ADMIN, limit=50, offset=0, state="load_failed", db_name="sales", load_type="copy")
+    assert engine.statements[-1] == ('SHOW LOADS IN DATABASE "sales"', "ACCOUNTADMIN")
+    assert [i["label"] for i in only_failed["items"]] == ["l2"]
+
+    stats = await monitoring_service.get_load_stats(actor=ADMIN)
+    assert stats == {"total": 3, "finished": 2, "cancelled": 0, "loading": 0, "other": 1}
+
+
+@pytest.mark.parametrize("db_name", ['sales"; DROP', "a b", "1db"])
+async def test_a_database_filter_that_is_not_a_name_never_reaches_sql(engine, db_name) -> None:
+    page = await monitoring_service.get_data_loads(actor=ADMIN, limit=50, offset=0,
+                                                   db_name=db_name)
+    assert page == {"items": [], "total": 0}
+    assert engine.statements == [] and engine.opened == []
+
+
+def test_a_malformed_load_log_reads_as_empty() -> None:
+    record = dict(zip(LOAD_COLUMNS, _load("l1", "loaded", 1, load_log="not json"), strict=True))
+    assert monitoring_gateway._load_item(record)["load_log"] == []
 
 
 # ── the default engine ────────────────────────────────────────────────

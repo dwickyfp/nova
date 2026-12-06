@@ -806,3 +806,26 @@ async def test_task_runs_and_tasks_are_read_in_the_callers_gateway_session(nova)
     ) == {"items": [], "total": 0}
     assert await monitoring_service.get_tasks(actor=alice) == []
     assert nova.opened == [("alice", "analyst", 3)] * 3
+
+
+async def test_loads_are_read_in_the_callers_gateway_session(nova) -> None:
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.monitoring.service import monitoring_service
+
+    alice = SecurityContext.from_session(_studio_user())
+    # No object store in this gateway: SHOW LOADS parses and runs as alice
+    # in both scopes, and lists nothing.
+    assert await monitoring_service.get_data_loads(actor=alice, limit=50, offset=0) == {
+        "items": [], "total": 0
+    }
+    assert await monitoring_service.get_data_loads(
+        actor=alice, limit=50, offset=0, db_name="nova"
+    ) == {"items": [], "total": 0}
+    assert await monitoring_service.get_load_stats(actor=alice) == {
+        "total": 0, "finished": 0, "cancelled": 0, "loading": 0, "other": 0
+    }
+    # A database name that is not a plain name opens no session.
+    assert await monitoring_service.get_data_loads(
+        actor=alice, limit=50, offset=0, db_name='nova" OR 1=1'
+    ) == {"items": [], "total": 0}
+    assert nova.opened == [("alice", "analyst", 3)] * 3
