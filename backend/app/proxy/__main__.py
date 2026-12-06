@@ -60,10 +60,14 @@ async def _run_admitted(metadata: MetadataDatabase, readiness_interval: float) -
     await _engine_lifecycle().start()
     # Notebook and task sandboxes log in with data tokens bound to LakeSpace sessions in Redis.
     await session_store.init()
-    # Train the SQL parser's prediction caches before the first connection.
-    from app.sql_frontend.warmup import warm_parser
+    # Train the app SQL parser's prediction caches before the first connection.
+    # The LakeSpace engine analyses statements itself (W5 R11).
+    from app.sql_frontend.engine import current_engine
 
-    warm_parser()
+    if not current_engine().analyzes_statements:
+        from app.sql_frontend.warmup import warm_parser
+
+        warm_parser()
     PROXY_EXPECTED.set(1)
     start_metrics_server("proxy")
     server = MySQLProxyServer()
