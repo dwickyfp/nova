@@ -1,9 +1,9 @@
 ---
-name: nova-page-layout
-description: Review or build Nova console pages with a persistent header and viewport-bounded content scrolling. Use for frontend route, page shell, card height, and scroll behavior changes.
+name: lakespace-page-layout
+description: Review or build LakeSpace console pages with a persistent header and viewport-bounded content scrolling. Use for frontend route, page shell, card height, and scroll behavior changes.
 ---
 
-# Nova page layout
+# LakeSpace page layout
 
 Use the Home page (`frontend/src/features/dashboard/index.tsx`) and the shared
 `Header`, `Main`, and `AuthenticatedLayout` components as the reference. Inspect
@@ -14,7 +14,7 @@ the routed page, including its loading, empty, error, and detail states.
 - Every console route has a visible application header with access to the main
   navigation and a visible page or view title. The title can sit in the header
   or at the top of the content, as it does on Home. A standalone surface such
-  as Nova Studio may use its own header, but it must still name the current view.
+  as LakeStudio may use its own header, but it must still name the current view.
 - The page occupies the available viewport height. Long content never increases
   the height of the application shell or pushes the header out of view.
 - Only the intended content region scrolls vertically. A simple page can use

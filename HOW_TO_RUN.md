@@ -1,6 +1,6 @@
-# Menjalankan Nova
+# Menjalankan LakeSpace
 
-Panduan ini menjelaskan cara menjalankan environment development Nova.
+Panduan ini menjelaskan cara menjalankan environment development LakeSpace.
 
 Refactor produksi sedang berlangsung mengikuti
 [kontrak acceptance](docs/architecture/production-refactor/ACCEPTANCE.md) dan
@@ -60,7 +60,7 @@ cd /Users/dwickyferiansyahputra/Public/Research/nova
 
 ## 1. Jalankan Infrastructure
 
-Backend Nova membutuhkan StarRocks, Redis, dan object storage sebelum dapat
+Backend LakeSpace membutuhkan StarRocks, Redis, dan object storage sebelum dapat
 berjalan. Untuk instalasi pertama, siapkan file environment; pertahankan file
 yang sudah ada bila stack sedang berjalan.
 
@@ -72,7 +72,7 @@ cp .env.example .env
 Isi `RANGER_ADMIN_PASSWORD` dengan secret lokal yang berbeda dari
 `RANGER_DB_PASSWORD`, serta konfigurasi signing/encryption yang diwajibkan file
 tersebut. Simpan `.env` dengan izin `600` dan jangan commit isinya. Password admin
-digunakan oleh Ranger Admin, policy proxy, bootstrap, dan client Nova. Mengubah
+digunakan oleh Ranger Admin, policy proxy, bootstrap, dan client LakeSpace. Mengubah
 file environment saja tidak merotasi akun Ranger yang sudah tersimpan; rotasi akun
 dan client harus diselaraskan. Catatan perbaikan stack lokal ada di
 [local-ranger.md](docs/local-ranger.md).
@@ -89,7 +89,7 @@ yang tercatat pada `docker compose ls`.
 Versi engine yang di-pin adalah **StarRocks 4.1.4** (commit `4a9848e`), naik dari
 4.1.1 pada NOVA-51. Bila volume data dari stack 4.1.1 masih ada, StarRocks
 melakukan upgrade metadata otomatis saat FE pertama kali start; tidak ada langkah
-manual yang diperlukan untuk skema Nova.
+manual yang diperlukan untuk skema LakeSpace.
 
 ### Catatan migrasi: timestamp Parquet `isAdjustedToUTC=false`
 
@@ -148,7 +148,7 @@ curl http://localhost:8040/api/health
 
 Kolom `STATUS` untuk `starrocks-fe` harus `healthy`. Port FE (HTTP 8030, RPC
 9020, Arrow Flight 9408) tidak dipublikasikan ke host, karena jalur itu
-melewati guard, aturan role dan audit Nova. Akses data selalu lewat Nova.
+melewati guard, aturan role dan audit LakeSpace. Akses data selalu lewat LakeSpace.
 
 Alamat development:
 
@@ -270,7 +270,7 @@ yang sama.
 | --- | --- | --- |
 | Web | `LAKESPACE_PROCESS_ROLE=web PROXY_ENABLED=false uvicorn app.main:app --port 8000` | API aplikasi, assistant dan Agent interaktif; memakai login metadata web. |
 | Query | `LAKESPACE_PROCESS_ROLE=query PROXY_ENABLED=false uvicorn app.main:app --port 8001` | SQL dan route ML; training memakai worker sesuai kontrak eksekusinya. |
-| Proxy MySQL | `python -m app.proxy` | SQL Nova di port 4406. |
+| Proxy MySQL | `python -m app.proxy` | SQL LakeSpace di port 4406. |
 | Scheduler | `python -m app.scheduler` | Reservasi jadwal dan pemeliharaan Streams. |
 | Worker launcher | `python -m app.worker` | Task, ingestion, ML, notebook, automation, Autopilot, maintenance dan outbox. |
 
@@ -383,7 +383,7 @@ menampilkan status job kepada sesi yang mengantrekannya. Pemanggil tanpa sesi
 
 Body fungsi `AI_*` di StarRocks tidak lagi memuat API key provider. Fungsi
 memanggil `<LLM_GATEWAY_URL>/api/v1/internal/llm/chat/completions` dengan token
-yang hanya menunjuk satu alias; Nova yang menambahkan key provider, menentukan
+yang hanya menunjuk satu alias; LakeSpace yang menambahkan key provider, menentukan
 model, dan mencatat pemakaian token di metadata PG (terlihat
 di AI Monitoring sebagai "Measured AI function tokens").
 
@@ -452,7 +452,7 @@ Karena itu, backend harus tetap berjalan pada port `8000`.
 
 ### Studio Dataviz
 
-Dashboard, chart dan dataset adalah dokumen native Nova
+Dashboard, chart dan dataset adalah dokumen native LakeSpace
 ([arsitektur](docs/arch-19-studio-dataviz.md)); tidak ada service tambahan
 yang perlu dijalankan selain backend dan frontend. Di Studio, tab **Dataviz**
 membuka daftar dashboard native di samping panel **Assistant**. Setiap query
@@ -465,16 +465,16 @@ Apache Superset (dulu di `/bi`) sudah dihapus sejak 2026-11-16
 boleh dihapus.
 
 Snapshot engine lama bukan backup lengkap control plane PG. Backup deployment
-harus mencakup PG Nova, database Ranger, StarRocks dan payload storage
+harus mencakup PG LakeSpace, database Ranger, StarRocks dan payload storage
 dengan recovery manifest yang cocok. Pengujian restore dan salinan di luar host
-memiliki gate tersendiri; jangan menganggap snapshot StarRocks memulihkan PG Nova.
+memiliki gate tersendiri; jangan menganggap snapshot StarRocks memulihkan PG LakeSpace.
 
-### Nova Notebook di Workspaces
+### LakeSpace Notebook di Workspaces
 
 File `.ipynb` di Workspaces terbuka sebagai notebook: sel Python, SQL, dan
 Markdown yang berjalan di runtime terisolasi, satu container OpenSandbox per
 notebook aktif ([arsitektur](docs/arch-20-nova-notebook.md)). DuckDB di dalam
-kernel membaca data Nova lewat proxy MySQL dengan role aktif user, read-only.
+kernel membaca data LakeSpace lewat proxy MySQL dengan role aktif user, read-only.
 
 Sekali saja:
 
@@ -496,7 +496,7 @@ NOTEBOOK_SANDBOX_NETWORKS=      # OrbStack: 127.0.0.1/32,0.250.250.0/24
 Runtime dijalankan oleh `lakespace-worker` (langkah 5), jadi worker harus hidup.
 Di notebook, `con = lakespace.connect()` (tanpa import) sudah terhubung
 ke semua catalog yang dilihat role aktif (`nova`, Postgres, Snowflake). Contoh
-lengkap (baca tiga catalog, transformasi, merge ke Nova dan Postgres) ada di
+lengkap (baca tiga catalog, transformasi, merge ke LakeSpace dan Postgres) ada di
 [`docs/examples/lakespace-tour.ipynb`](docs/examples/lakespace-tour.ipynb); upload
 ke Workspaces untuk mencobanya. `con.write(...)`,
 `con.merge_into(...)` dan `con.put(df, "@stage/path/file.parquet")` menulis
@@ -519,7 +519,7 @@ docker run --rm --entrypoint python lakespace-notebook-runtime:dev -m pytest -q 
 ```
 
 Cek ujung ke ujung terhadap stack dev yang sedang berjalan. Skrip membuat
-notebook `live-check-*.ipynb` di Workspace user, menjalankan sel DuckDB, Nova,
+notebook `live-check-*.ipynb` di Workspace user, menjalankan sel DuckDB, LakeSpace,
 dan Python, lalu menghentikan runtime; password dibaca dari environment dan
 tidak dicetak:
 
@@ -647,7 +647,7 @@ Catatan operasional:
 
 ### Semantik runtime `CREATE TASK` (NOVA-54)
 
-Task yang dibuat lewat surface Nova (`CREATE TASK … AFTER / FINALIZE / WHEN /
+Task yang dibuat lewat surface LakeSpace (`CREATE TASK … AFTER / FINALIZE / WHEN /
 OVERLAP_POLICY / SCHEDULE`) dieksekusi worker dengan aturan berikut. Detail
 lengkap + alasan keputusan ada di `docs/08-task-manager.md` § Runtime semantics.
 
@@ -668,7 +668,7 @@ bisa menjalankannya sekali. Task dengan `WHEN SYSTEM$STREAM_HAS_DATA('…')` tan
 `SCHEDULE` dijalankan scheduler saat stream punya data; lihat
 `docs/08-task-manager.md` § Stream-triggered tasks.
 
-### Nova Streams: akun stream writer
+### LakeSpace Streams: akun stream writer
 
 `CREATE STREAM` butuh principal khusus yang menulis perubahan sumber, journal,
 dan lineage dalam satu transaksi engine. Buat sekali (butuh akses admin engine
@@ -681,14 +681,14 @@ cd backend && uv run python scripts/provision_stream_writer.py --write-env .env
 Script ini mengisi `STREAM_WRITER_USER`, `STREAM_WRITER_PASSWORD`, dan
 `STREAM_WRITER_ROLE` di `.env`. Restart backend, scheduler, dan worker setelahnya.
 Tanpa akun ini `CREATE STREAM` gagal dengan `STREAM_CHANGE_TRACKING_UNAVAILABLE`.
-Hanya penulisan lewat Nova yang ditangkap; penulisan langsung ke engine membuat
+Hanya penulisan lewat LakeSpace yang ditangkap; penulisan langsung ke engine membuat
 stream `BLOCKED` sampai dibuat ulang. Perubahan yang belum dikonsumsi disimpan
 `STREAM_RETENTION_DAYS` hari (default 14); lewat dari itu stream menjadi `STALE`.
 Scheduler menjalankan pemeliharaan stream (tandai stale, bersihkan journal,
 perbarui metrik) setiap `STREAM_MAINTENANCE_INTERVAL_SECONDS` (default 300).
 Detail: `docs/sql_docs/13-nova-streams.md`.
 
-Amati graph dan node run lewat read API berikut serta audit Nova.
+Amati graph dan node run lewat read API berikut serta audit LakeSpace.
 Metadata PG tidak tersedia melalui SQL pengguna; salinan `NOVA_SYSTEM`
 sebelum cutover tidak mencerminkan aktivitas runtime baru.
 
@@ -753,7 +753,7 @@ diperluas. Setiap pass melakukan tiga hal, berurutan:
    - men-surface **auto-pause hanya pada ambang yang benar** ke
      audit PG dengan action `TASK_AUTO_PAUSE_SUSPECTED`, supaya
      DAG tidak menggantung diam-diam. Ambang dipenuhi bila:
-     - Nova menghitung **10 kegagalan beruntun** (kolom persisten
+     - LakeSpace menghitung **10 kegagalan beruntun** (kolom persisten
        `CONFIG_TASKS.consecutive_fail_count`, di-reset ke 0 tiap sukses) — atau
        jumlah yang dilaporkan engine di `ERROR_MESSAGE`; **atau**
      - `SCHEDULE` native menunjukkan marker `PAUSE`/`SUSPEND`.
@@ -816,7 +816,7 @@ berbeda dan `ADMIN SHOW FRONTEND CONFIG` tidak dapat dibaca.
 
 ---
 
-## 6. Login ke Nova
+## 6. Login ke LakeSpace
 
 Buka:
 
@@ -829,7 +829,7 @@ Username: nova_admin
 Password: nova
 ```
 
-Nova melakukan autentikasi langsung ke StarRocks. Nova tidak memiliki tabel
+LakeSpace melakukan autentikasi langsung ke StarRocks. LakeSpace tidak memiliki tabel
 user terpisah.
 
 Password default `nova_admin` hanya untuk setup development awal dan harus
@@ -978,7 +978,7 @@ hasil `docker compose config`. Ganti referensi file konfigurasi lokal menjadi
 dengan tag baru. Untuk volume engine yang sudah berisi sertifikat, ikuti
 [rotasi sertifikat offline](docker/nova-engine/README.md#offline-certificate-rotation).
 
-## Menghentikan Nova
+## Menghentikan LakeSpace
 
 Hentikan launcher `dev.sh` dengan `Ctrl+C`; launcher meneruskan shutdown ke
 seluruh proses miliknya.
@@ -1099,7 +1099,7 @@ lsof -i :8000
 lsof -i :9030
 ```
 
-Frontend Nova harus menggunakan `5173`, sedangkan backend menggunakan `8000`.
+Frontend LakeSpace harus menggunakan `5173`, sedangkan backend menggunakan `8000`.
 
 ### Backend gagal terhubung ke StarRocks
 
