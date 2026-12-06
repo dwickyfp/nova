@@ -49,6 +49,7 @@ from app.modules.ontology.evidence.profiling import (
 
 if TYPE_CHECKING:
     from app.modules.ontology.evaluation.service import EvaluationService
+    from app.sql_frontend.engine.joins import JoinPair
 
 TABLES_PER_STEP = 6
 SKETCH_PARALLEL = 4
@@ -233,6 +234,27 @@ async def _verified(
     return [verified.get((item.source, item.target), item) for item in found]
 
 
+async def _join_pairs(statements: list[tuple[str, str | None]]) -> list[list[JoinPair]]:
+    """The join pairs of each ``(sql, default database)``; a statement that does not parse has none.
+
+    On the LakeSpace engine the gateway's ``AnalyzeJoins`` reads them as the
+    syntax analysis service: only syntax is read, nothing is bound. StarRocks
+    keeps the app grammar until W5 step 11.
+    """
+    from app.sql_frontend.engine import current_engine
+
+    if not statements:
+        return []
+    if current_engine().analyzes_statements:
+        from app.sql_frontend.engine import syntax
+
+        answers = await syntax.analyze_joins(statements)
+        return [list(answers[item].pairs) for item in statements]
+    from app.sql_frontend.analysis.joins import join_pairs
+
+    return [join_pairs(sql, database=database) for sql, database in statements]
+
+
 async def history_joins(
     user: dict, tables: set[str], repository: Any = None,
 ) -> tuple[Counter[tuple[str, str]], int]:
@@ -243,7 +265,6 @@ async def history_joins(
     queries never become evidence for another. Pairs are sorted ``db.table.column``.
     """
     from app.modules.query_autopilot.repository import AutopilotRepository
-    from app.sql_frontend.analysis.joins import join_pairs
 
     repository = repository or AutopilotRepository()
     actor = Actor.from_user(user)
@@ -256,14 +277,16 @@ async def history_joins(
         if not page:
             break
         after = str(page[-1].get("id") or "")
+        statements: list[tuple[str, str | None]] = []
         for family in page:
             scope = family.get("scope") or {}
             if (scope.get("principal"), scope.get("active_role"),
                     int(scope.get("security_context_version") or 0)) != mine:
                 continue
             read += 1
-            for pair in join_pairs(str(family.get("canonical") or ""),
-                                   database=scope.get("database")):
+            statements.append((str(family.get("canonical") or ""), scope.get("database") or None))
+        for pairs in await _join_pairs(statements):
+            for pair in pairs:
                 left, right = pair.ordered()
                 if left.rsplit(".", 1)[0] in tables and right.rsplit(".", 1)[0] in tables:
                     counts[(left, right)] += 1

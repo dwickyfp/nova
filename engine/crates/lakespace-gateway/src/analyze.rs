@@ -360,6 +360,68 @@ pub fn expressions_request(body: &[u8]) -> Result<(Value, AnalysisDigest), Statu
     ))
 }
 
+pub const ANALYZE_JOINS: &str = "AnalyzeJoins";
+pub const JOINS_REQUEST_FORMAT: &str = "lakespace-joins-request/1";
+pub const JOINS_FORMAT: &str = "lakespace-joins/1";
+pub const MAX_JOIN_STATEMENTS: usize = 512;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JoinsRequest {
+    format: String,
+    statements: Vec<JoinStatement>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JoinStatement {
+    sql: String,
+    database: Option<String>,
+}
+
+/// The column equalities between named tables in each statement
+/// (`lakespace_sql::joins`). Syntax only: nothing is bound or read.
+pub fn joins_request(body: &[u8]) -> Result<(Value, AnalysisDigest), Status> {
+    if body.len() > MAX_SQL_BYTES {
+        return Err(Status::invalid_argument("the joins request is too large"));
+    }
+    let r: JoinsRequest = serde_json::from_slice(body).map_err(|_| {
+        Status::invalid_argument(format!("the body is not a {JOINS_REQUEST_FORMAT} request"))
+    })?;
+    if r.format != JOINS_REQUEST_FORMAT {
+        return Err(Status::invalid_argument(format!(
+            "the request format is not {JOINS_REQUEST_FORMAT}"
+        )));
+    }
+    if r.statements.len() > MAX_JOIN_STATEMENTS {
+        return Err(Status::invalid_argument(format!(
+            "at most {MAX_JOIN_STATEMENTS} statements"
+        )));
+    }
+    let statements: Vec<Value> = r.statements.iter().map(joins_json).collect();
+    Ok((
+        json!({"format": JOINS_FORMAT, "dialect": lakespace_sql::expression::DIALECT, "statements": statements}),
+        AnalysisDigest {
+            sha256: hex(&Sha256::digest(body)),
+            statements: r.statements.len(),
+        },
+    ))
+}
+
+fn joins_json(s: &JoinStatement) -> Value {
+    match lakespace_sql::joins::join_pairs(&s.sql, s.database.as_deref()) {
+        Err(e) => json!({"error": error_json(&e)}),
+        Ok(pairs) => json!({
+            "pairs": pairs.iter().map(|p| json!({
+                "left_table": p.left_table,
+                "left_column": p.left_column,
+                "right_table": p.right_table,
+                "right_column": p.right_column,
+            })).collect::<Vec<_>>(),
+        }),
+    }
+}
+
 fn expression_json(sql: &str) -> Value {
     match lakespace_sql::expression::analyze_expression(sql) {
         Err(e) => json!({"error": error_json(&e)}),

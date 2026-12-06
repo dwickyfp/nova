@@ -190,6 +190,43 @@ is checked by the gateway's unit tests and read by the Python client's
 `analyze_expressions_reads_semantic_expressions_for_a_session` covers a signed-in
 session, a malformed request and an unauthenticated one.
 
+## Join discovery
+
+The `AnalyzeJoins` Flight action reads the column equalities between named
+tables that statements write, so the ontology's join discovery counts joins in
+query history without a parser of its own. `FROM a JOIN b ON a.x = b.y` and
+`FROM a, b WHERE a.x = b.y` both count. Only an `=` whose two sides are
+two-part column references (`q.column`) naming two different tables counts. A
+qualifier that names a subquery, a CTE, a stage or a table function does not.
+A one-part table name takes the statement's default database as written, with
+no lookup; without one it does not count. A three-part name drops its catalog.
+Nothing is bound or read, and the answer is the same under any role.
+
+The request format is `lakespace-joins-request/1`, with `statements`, a list of
+at most 512 entries of `sql` and an optional `database`, in a body of at most
+1 MiB. The result format is `lakespace-joins/1`, with `dialect` (as for
+expressions) and one entry per statement, in order: `pairs`, each with
+`left_table` and `right_table` (`database.table`) and `left_column` and
+`right_column`, or `{"error": ...}` for a statement that does not parse. The
+audit records the body's SHA-256 and the number of statements.
+
+`lakespace_sql::joins` holds the analysis, with its unit tests. The gateway's
+Flight test `analyze_joins_reads_equalities_between_named_tables` covers a
+signed-in session, a statement error and a malformed request. In Python,
+`GatewaySession.analyze_joins` batches under the statement and size limits, and
+answers a statement that alone exceeds the size limit as a syntax error,
+unasked (`app/sql_frontend/engine/joins.py`). `EngineSession.analyze_joins`
+raises `AnalysisUnavailable` on StarRocks.
+
+`ontology/evidence/discovery.history_joins` reads the caller's own Query
+Autopilot families, filtered to the caller's principal, active role and
+security-context version before anything is asked. On the LakeSpace engine it
+asks `syntax.analyze_joins`, which uses the syntax analysis service and a
+process-wide cache keyed by the dialect, the default database and the text. On
+StarRocks, `app/sql_frontend/analysis/joins.py` answers until W5 step 11.
+`backend/tests/unit/test_gateway_joins.py` checks the format, batching, the
+service and its cache, and history read with the app grammar disabled.
+
 ### The syntax analysis service
 
 The app asks as the syntax analysis service principal, `svc_syntax`
@@ -198,7 +235,7 @@ It signs in with a `service` assertion with the purpose `syntax_analysis` and
 the role `syntax_analysis` (`LAKESPACE_SYNTAX_ANALYSIS_ROLE`), which holds no
 privilege. The gateway needs one named active role on every session; this one
 grants nothing. On a session of that purpose, the gateway answers only
-`AnalyzeExpressions` and `CloseSession`. It refuses every other Flight and
+`AnalyzeExpressions`, `AnalyzeJoins` and `CloseSession`. It refuses every other Flight and
 Spark Connect request with `PERMISSION_DENIED` and an audit record with the
 reason `syntax_analysis_only`. The engine bootstrap adds the service to the
 operator policy file when the file does not name it. A governance script holds
