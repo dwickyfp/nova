@@ -89,8 +89,8 @@ def test_the_gateway_configuration_carries_the_apps_public_key(
     bootstrap, monkeypatch, tmp_path
 ) -> None:
     private, public = _signing_key()
-    monkeypatch.setenv("NOVA_ASSERTION_SIGNING_KEY", private)
-    monkeypatch.setenv("NOVA_ASSERTION_KEY_ID", "compose-1")
+    monkeypatch.setenv("LAKESPACE_ASSERTION_SIGNING_KEY", private)
+    monkeypatch.setenv("LAKESPACE_ASSERTION_KEY_ID", "compose-1")
     monkeypatch.setenv("LAKE_BUCKET", "nova-lake")
     monkeypatch.delenv("LAKESPACE_ENGINE_POLICY", raising=False)
     principals = {name: f"{name}-id:{name}-secret" for name in bootstrap.PRINCIPALS}
@@ -107,10 +107,10 @@ def test_the_gateway_configuration_carries_the_apps_public_key(
 
 
 def test_a_missing_secret_stops_the_bootstrap(bootstrap, monkeypatch) -> None:
-    monkeypatch.delenv("NOVA_ASSERTION_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("LAKESPACE_ASSERTION_SIGNING_KEY", raising=False)
     with pytest.raises(SystemExit) as stopped:
         bootstrap.assertion_keys()
-    assert "NOVA_ASSERTION_SIGNING_KEY" in str(stopped.value)
+    assert "LAKESPACE_ASSERTION_SIGNING_KEY" in str(stopped.value)
 
 
 def test_an_old_engine_setting_stops_the_bootstrap(bootstrap, monkeypatch) -> None:

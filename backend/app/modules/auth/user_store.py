@@ -11,7 +11,7 @@ identity with exactly one active role, chosen from the user's stored roles
 what the app asserts to the Nova gateway (``open_user_session``): the
 gateway never sees a password.
 
-On the Nova engine (``NOVA_ENGINE=nova``) product sign-in, role switch and
+On the Nova engine (``LAKESPACE_ENGINE=nova``) product sign-in, role switch and
 password change use this store (``auth/service.py``). On StarRocks, the
 default until the W5 cutover, StarRocks still authenticates users.
 """

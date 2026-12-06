@@ -29,7 +29,7 @@ def _discard_interrupted_connection(conn: asyncmy.Connection) -> None:
     conn._connected = False
 
 
-#: Session timezone pinned on every connection when ``NOVA_TIMEZONE`` is unset.
+#: Session timezone pinned on every connection when ``LAKESPACE_TIMEZONE`` is unset.
 #: Matches ``init-nova.sql``'s ``SET GLOBAL time_zone``.
 DEFAULT_TIMEZONE = "Asia/Jakarta"
 
@@ -41,7 +41,7 @@ def configured_timezone() -> str:
     :data:`DEFAULT_TIMEZONE`, so a deployment that clears the variable still gets
     a deterministic zone rather than the engine's global.
     """
-    value = str(getattr(settings, "NOVA_TIMEZONE", "") or "").strip()
+    value = str(getattr(settings, "LAKESPACE_TIMEZONE", "") or "").strip()
     return value or DEFAULT_TIMEZONE
 
 
@@ -78,7 +78,7 @@ class StarRocksConnectionFactory:
     async def init_system_pool(self) -> None:
         """Create the system connection pool.
 
-        StarRocks' lifecycle calls it at startup. Under ``NOVA_ENGINE=nova``
+        StarRocks' lifecycle calls it at startup. Under ``LAKESPACE_ENGINE=nova``
         nothing does: the first ``system_conn`` opens it, so a process
         starts without StarRocks and only a StarRocks surface needs it.
         """

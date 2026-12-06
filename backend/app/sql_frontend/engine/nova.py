@@ -13,11 +13,11 @@ The differences are Nova's rules, not gaps:
   security context version and opens a new session with a new assertion;
 * ``wire_values`` never applies; Arrow results carry typed values;
 * bound parameters are refused until the gateway serves prepared statements;
-* each session takes Nova's configured time zone (``NOVA_TIMEZONE``) with
+* each session takes Nova's configured time zone (``LAKESPACE_TIMEZONE``) with
   ``ALTER SESSION SET TIMEZONE`` when it opens, as StarRocks connections pin
   ``time_zone``; a session that cannot take it is closed, not used.
 
-Under ``NOVA_ENGINE=nova`` the ``engine_lifecycle`` administration asks the
+Under ``LAKESPACE_ENGINE=nova`` the ``engine_lifecycle`` administration asks the
 gateway whether it serves (``NovaLifecycleAdmin``): a process does not start,
 and readiness fails, while the gateway is not ready or refuses the configured
 time zone. Neither needs StarRocks: a process starts and serves user data
@@ -25,7 +25,7 @@ with no StarRocks at all, as it must once W5 removes it. The StarRocks
 administrative pool opens only when a StarRocks administration surface is
 first used, and fails that use while StarRocks cannot be reached.
 
-A deployment selects this engine with ``NOVA_ENGINE=nova``
+A deployment selects this engine with ``LAKESPACE_ENGINE=nova``
 (``selection.py``); StarRocks stays the default until the W5 cutover
 (ADR-001, ADR-003). Which product paths serve it is tracked in
 docs/architecture/production-refactor/ENGINE_PORT_CUTOVER_AUDIT.md.
@@ -739,7 +739,7 @@ class NovaEngine:
     own control metadata stays with ``system`` (the engine that owns
     ``NOVA_SYSTEM``) until its verified cutover.
 
-    ``NOVA_ENGINE=nova`` selects it; StarRocks is the default before W5.
+    ``LAKESPACE_ENGINE=nova`` selects it; StarRocks is the default before W5.
     """
 
     name = "nova"

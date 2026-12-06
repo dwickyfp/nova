@@ -10,7 +10,7 @@ import sys
 
 ROLES = ("task", "ingestion", "ml", "notebook", "automation", "autopilot", "maintenance", "outbox")
 #: Tells a supervised role which launcher to outlive no longer than.
-PARENT_PID_ENV = "NOVA_WORKER_PARENT_PID"
+PARENT_PID_ENV = "LAKESPACE_WORKER_PARENT_PID"
 
 
 async def supervise_processes(

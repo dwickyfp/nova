@@ -74,7 +74,7 @@ def api(monkeypatch):
     provider = _Provider()
     llm = LLMGateway()
     alias = dict(ALIAS)
-    monkeypatch.setattr(settings, "NOVA_INTERNAL_TOKEN", SERVICE_TOKEN)
+    monkeypatch.setattr(settings, "LAKESPACE_INTERNAL_TOKEN", SERVICE_TOKEN)
     monkeypatch.setattr(gateway, "guarded_async_client", provider.client)
     monkeypatch.setattr(engine_api, "llm_gateway", llm)
     monkeypatch.setattr(llm, "resolve", AsyncMock(return_value=RESOLVED))
@@ -83,7 +83,7 @@ def api(monkeypatch):
     app = FastAPI()
     app.include_router(engine_api.router, prefix="/api/v1/internal/llm")
     # TestClient's peer is "testclient": trust it as the internal proxy.
-    monkeypatch.setattr(settings, "NOVA_INTERNAL_TRUSTED_PROXY", "testclient")
+    monkeypatch.setattr(settings, "LAKESPACE_INTERNAL_TRUSTED_PROXY", "testclient")
     return TestClient(app), provider, alias, selected
 
 
@@ -142,7 +142,7 @@ def test_the_internal_token_is_required(api, token, status):
 
 def test_an_untrusted_peer_is_refused(api, monkeypatch):
     client, provider, _alias, _selected = api
-    monkeypatch.setattr(settings, "NOVA_INTERNAL_TRUSTED_PROXY", "")
+    monkeypatch.setattr(settings, "LAKESPACE_INTERNAL_TRUSTED_PROXY", "")
 
     assert _post(client).status_code == 403
     assert provider.calls == []

@@ -235,5 +235,5 @@ async def resolve_engine_capabilities() -> EngineCapabilities:
         overrides=dict(config.feature_overrides),
         deployment_mode=config.deployment_mode,
         mode_reader=read_mode,
-        config_identity=settings.NOVA_CONFIG_PATH,
+        config_identity=settings.LAKESPACE_CONFIG_PATH,
     )

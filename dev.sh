@@ -253,7 +253,7 @@ free_port() {
 # Refuse on a busy port unless --kill was given (then reap it first).
 PORT_ENTRIES=("$BACKEND_PORT:backend/web" "$PROXY_PORT:backend/MySQL-proxy")
 for entry in "SCHEDULER:9101" "WORKER:9102" "PROXY:9104" "INGESTION_WORKER:9105" "ML_WORKER:9106" "NOTEBOOK_WORKER:9107" "AUTOMATION_WORKER:9108" "AUTOPILOT_WORKER:9109" "MAINTENANCE_WORKER:9110" "OUTBOX_WORKER:9111"; do
-  metrics_name="NOVA_METRICS_${entry%%:*}_PORT"
+  metrics_name="LAKESPACE_METRICS_${entry%%:*}_PORT"
   PORT_ENTRIES+=("${!metrics_name:-${entry#*:}}:metrics/${entry%%:*}")
 done
 [[ "$RUN_FRONTEND" -eq 1 ]] && PORT_ENTRIES+=("$FRONTEND_PORT:frontend")
@@ -371,7 +371,7 @@ BACKEND_ENV=(
   RANGER_USERNAME="$RANGER_USERNAME"
   RANGER_PASSWORD="$RANGER_PASSWORD_VALUE"
   RANGER_TLS_VERIFY="$RANGER_TLS_VERIFY"
-  NOVA_METRICS_HOST=127.0.0.1
+  LAKESPACE_METRICS_HOST=127.0.0.1
 )
 
 if ! (
@@ -398,11 +398,11 @@ fi
 # process runs SQL and ML, and the MySQL proxy is its own process. Vite routes
 # by path the way the gateway does in a deployment.
 run backend "$C_BLUE" "$BACKEND_DIR" \
-  "${BACKEND_ENV[@]}" NOVA_PROCESS_ROLE=web PROXY_ENABLED=false ML_TRAINING_EXECUTOR=worker \
+  "${BACKEND_ENV[@]}" LAKESPACE_PROCESS_ROLE=web PROXY_ENABLED=false ML_TRAINING_EXECUTOR=worker \
   uv run uvicorn app.main:app --reload --reload-dir app --host 127.0.0.1 --port "$BACKEND_PORT"
 
 run query "$C_BLUE" "$BACKEND_DIR" \
-  "${BACKEND_ENV[@]}" NOVA_PROCESS_ROLE=query PROXY_ENABLED=false ML_TRAINING_EXECUTOR=worker \
+  "${BACKEND_ENV[@]}" LAKESPACE_PROCESS_ROLE=query PROXY_ENABLED=false ML_TRAINING_EXECUTOR=worker \
   uv run uvicorn app.main:app --reload --reload-dir app --host 127.0.0.1 --port "$QUERY_PORT"
 
 run proxy "$C_BLUE" "$BACKEND_DIR" \
@@ -424,8 +424,8 @@ run worker "$C_CYAN" "$BACKEND_DIR" \
 if [[ "$RUN_FRONTEND" -eq 1 ]]; then
   # `pnpm dev` in package.json already passes `--port 5173`; use this to
   # control the port without stacking a second conflicting flag.
-  FRONTEND_ENV=(env NOVA_WEB_API_URL="http://localhost:${BACKEND_PORT}")
-  FRONTEND_ENV+=(NOVA_QUERY_API_URL="http://localhost:${QUERY_PORT}")
+  FRONTEND_ENV=(env LAKESPACE_WEB_API_URL="http://localhost:${BACKEND_PORT}")
+  FRONTEND_ENV+=(LAKESPACE_QUERY_API_URL="http://localhost:${QUERY_PORT}")
   run frontend "$C_YELLOW" "$FRONTEND_DIR" \
     "${FRONTEND_ENV[@]}" pnpm exec vite --host 127.0.0.1 --strictPort --port "$FRONTEND_PORT"
 fi

@@ -29,9 +29,9 @@ STATE = {"lakespace-metadata-db", "lakespace-redis", "lakespace-polaris",
          "lakespace-lake", "lakespace-catalog-db"}
 #: Environment names that look like credentials but hold none.
 NOT_SECRET = {"S3_ACCESS_KEY", "POLARIS_STORAGE_AWS_ACCESS_KEY", "STAGE_VENDOR_ACCESS_KEY",
-              "APP_ACCESS_KEY", "POLARIS_S3_ACCESS_KEY", "NOVA_ASSERTION_KEY_ID",
+              "APP_ACCESS_KEY", "POLARIS_S3_ACCESS_KEY", "LAKESPACE_ASSERTION_KEY_ID",
               "LAKESPACE_STAGE_VENDOR_ACCESS_KEY", "LAKESPACE_STAGE_VENDOR_SECRET_FILE",
-              "LAKESPACE_SECRETS", "LAKESPACE_SECRET_FILES", "NOVA_METADATA_PASSWORDS_FILE",
+              "LAKESPACE_SECRETS", "LAKESPACE_SECRET_FILES", "LAKESPACE_METADATA_PASSWORDS_FILE",
               "POLARIS_AUTHENTICATION_TOKEN_BROKER_TYPE",
               "POLARIS_AUTHENTICATION_TOKEN_BROKER_MAX_TOKEN_GENERATION"}
 #: Values of credential-like names that hold a path or an address instead.
