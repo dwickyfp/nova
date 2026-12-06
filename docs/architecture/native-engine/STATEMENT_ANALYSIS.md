@@ -142,3 +142,51 @@ sources are outside this contract.
 The request format is `lakespace-verify-semantic/1`, with `expected` and
 `supplied` SQL strings. The response format is `lakespace-semantic-verification/1`
 with a boolean `equivalent`. Audit records the request digest.
+
+## Semantic expressions
+
+The `AnalyzeExpressions` Flight action reads the metric and field expressions of
+a semantic model with the engine's grammar, so the ontology and semantic layer
+need no parser of their own. It parses each expression on its own, with the
+statement grammar's tokenizer and lexical rules (`!=` is refused, as in a
+statement). Nothing is read or bound. The result is the same under any role,
+and any signed-in session may ask.
+
+The request format is `lakespace-expressions-request/1`, with `expressions`, a
+list of at most 512 strings of at most 16,000 bytes each. The result format is
+`lakespace-expressions/1`, with one entry per expression, in order:
+
+- `columns`: every column reference, with its name `parts` as written (without
+  quotes), `quoted` for each part, and `start` and `end`, byte offsets into the
+  UTF-8 expression (end exclusive). A field after `.` in a variant path and a
+  date unit written as a function's first argument (`DATE_ADD(DAY, ...)`) are
+  not columns.
+- `aggregates`: the outermost aggregate calls, in order. Each has the
+  registry's `function` name (a synonym such as `STDDEV` reads as
+  `STDDEV_SAMP`), `distinct`, the call's `text` as the engine prints it, the
+  indexes of the `columns` it reads, and, for a call with one argument whose top
+  level adds or subtracts, that argument's operands as `terms`
+  (`SUM(a - b + c)`: `a`, `b`, `c`).
+- `whole`: the expression is one aggregate call, inside any parentheses.
+
+An expression that parses but is not a semantic expression is
+`{"refused": ...}`: `comment` (a comment or optimizer hint), `subquery`,
+`variable` (a placeholder or variable) or `window` (an `OVER` clause). A
+syntax error is `{"error": ...}`, in the format of a statement error. A
+refusal never echoes the text. A malformed request or too many or too long
+expressions is `INVALID_ARGUMENT`. The audit records the body's SHA-256 and the
+number of expressions.
+
+`lakespace_sql::expression` holds the analysis, with its unit tests. The golden
+file `engine/crates/lakespace-gateway/tests/fixtures/lakespace-expressions-1.json`
+is checked by the gateway's unit tests and read by the Python client's
+(`backend/tests/unit/test_gateway_expressions.py`). The gateway's Flight test
+`analyze_expressions_reads_semantic_expressions_for_a_session` covers a signed-in
+session, a malformed request and an unauthenticated one.
+
+In Python, `GatewaySession.analyze_expressions` sends the expressions in batches
+of 512 and reads the result into `ExpressionAnalysis`
+(`app/sql_frontend/engine/expressions.py`); `ExpressionAnalysis.replace_columns`
+rewrites column spans in the encoded text. In the Engine Port,
+`EngineSession.analyze_expressions` answers where the engine `analyzes_statements`
+and raises `AnalysisUnavailable` on StarRocks.

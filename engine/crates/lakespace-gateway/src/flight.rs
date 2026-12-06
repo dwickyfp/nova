@@ -1375,11 +1375,15 @@ impl FlightSqlService for FlightSqlGateway {
             crate::analyze::ANALYZE_STATEMENTS
                 | crate::analyze::VERIFY_SEMANTIC
                 | crate::analyze::AUTOPILOT_STRUCTURE
+                | crate::analyze::ANALYZE_EXPRESSIONS
         ) {
             let structural = action == crate::analyze::AUTOPILOT_STRUCTURE;
             let verify = action == crate::analyze::VERIFY_SEMANTIC;
+            let expressions = action == crate::analyze::ANALYZE_EXPRESSIONS;
             let event = if structural {
                 "autopilot_structure"
+            } else if expressions {
+                "analyze_expressions"
             } else if verify {
                 "verify_semantic_query"
             } else {
@@ -1390,6 +1394,8 @@ impl FlightSqlService for FlightSqlGateway {
                 let nova = session.nova.lock().await;
                 if structural {
                     crate::analyze::autopilot_request(&nova, &request.get_ref().body).await
+                } else if expressions {
+                    crate::analyze::expressions_request(&request.get_ref().body)
                 } else if verify
                     && session
                         .asserted

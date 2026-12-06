@@ -39,7 +39,7 @@ import json
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -60,6 +60,7 @@ from app.sql_frontend.engine.assertion import (
 )
 from app.sql_frontend.engine.autopilot import AutopilotStructure
 from app.sql_frontend.engine.dataset import DatasetQuery, arrow_arguments, declarations
+from app.sql_frontend.engine.expressions import ExpressionAnalysis
 from app.sql_frontend.engine.gateway import (
     GatewayClient,
     GatewayFailure,
@@ -343,6 +344,17 @@ class NovaSession:
             )
         except AnalysisFormatError:
             raise StarRocksError("The engine's statement analysis could not be read") from None
+
+    async def analyze_expressions(
+        self, expressions: Sequence[str]
+    ) -> tuple[ExpressionAnalysis, ...]:
+        """The gateway's reading of semantic expressions (STATEMENT_ANALYSIS.md)."""
+        try:
+            return await self._run(
+                partial(GatewaySession.analyze_expressions, expressions=tuple(expressions))
+            )
+        except AnalysisFormatError:
+            raise StarRocksError("The engine's expression analysis could not be read") from None
 
     async def check_autopilot_sandbox(self, principal: str, role: str, database: str) -> None:
         await self._run(partial(GatewaySession.check_autopilot_sandbox, principal=principal,
