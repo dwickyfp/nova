@@ -588,15 +588,21 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         m.run_workers(|database| workers.get(database).copied().unwrap_or(0));
     }
     // The account's connections live in the coordinator's engine database.
-    let connections: Option<Arc<dyn lakespace_sql::plan::connections::ConnectionCatalog>> =
-        match &config.coordinator {
-            Some(c) => Some(Arc::new(
-                crate::source_connections::SourceConnections::connect(&c.db)
-                    .await
-                    .map_err(|_| "the connection catalog cannot be reached".to_owned())?,
-            )),
-            None => None,
-        };
+    let connections = match &config.coordinator {
+        Some(c) => Some(Arc::new(
+            crate::source_connections::SourceConnections::connect(&c.db)
+                .await
+                .map_err(|_| "the connection catalog cannot be reached".to_owned())?
+                .with_broker(
+                    config
+                        .postgres_reader
+                        .as_ref()
+                        .map(crate::postgres_broker::Broker::new)
+                        .transpose()?,
+                ),
+        )),
+        None => None,
+    };
     // Stage files are served with credentials issued per authorized stage.
     let stage_storage: Option<Arc<dyn lakespace_sql::plan::stages::StageStorage>> =
         crate::stage_vending::StageVendor::open(config)?
@@ -660,6 +666,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         }
         if let Some(c) = &connections {
             session.set_connections(c.clone());
+            session.set_linked_catalog(c.clone());
         }
         if let Some(ddl) = &ddl {
             session.set_stages(ddl.clone());

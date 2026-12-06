@@ -22,6 +22,8 @@ use tokio_postgres::error::SqlState;
 pub struct SourceConnections {
     client: Mutex<Client>,
     table: String,
+    links: String,
+    broker: Option<crate::postgres_broker::Broker>,
 }
 
 fn unavailable() -> LakeSpaceError {
@@ -57,6 +59,10 @@ fn not_found(name: &str) -> LakeSpaceError {
 fn pg(e: tokio_postgres::Error) -> LakeSpaceError {
     match e.code() {
         Some(c) if *c == SqlState::T_R_SERIALIZATION_FAILURE => conflict(),
+        Some(c) if *c == SqlState::FOREIGN_KEY_VIOLATION => LakeSpaceError::new(
+            ErrorCode::DependentObjects,
+            "the connection has a linked database",
+        ),
         // The table's CHECK refused a value the planner let through: report
         // it as a property error, still without repeating the value.
         Some(c) if *c == SqlState::CHECK_VIOLATION => LakeSpaceError::new(
@@ -76,6 +82,11 @@ fn pg(e: tokio_postgres::Error) -> LakeSpaceError {
 const COLUMNS: &str = "connection_name, connector_type, endpoint, secret_ref, owner_role, comment, created_at, connection_id::text, endpoint_revision";
 
 impl SourceConnections {
+    pub(crate) fn with_broker(mut self, broker: Option<crate::postgres_broker::Broker>) -> Self {
+        self.broker = broker;
+        self
+    }
+
     /// Connects to the engine database (libpq `key=value` settings) and
     /// uses schema `nova_engine`.
     pub async fn connect(config: &str) -> Result<Self> {
@@ -105,6 +116,8 @@ impl SourceConnections {
         Ok(Self {
             client: Mutex::new(client),
             table: format!("{schema}.engine_connections"),
+            links: format!("{schema}.linked_databases"),
+            broker: None,
         })
     }
 }
@@ -267,5 +280,112 @@ impl ConnectionCatalog for SourceConnections {
         }
         .map_err(pg)?;
         rows.iter().map(read).collect()
+    }
+}
+
+#[async_trait]
+impl lakespace_sql::plan::linked::LinkedCatalog for SourceConnections {
+    async fn get(
+        &self,
+        database: &str,
+    ) -> Result<Option<lakespace_sql::plan::linked::LinkedDatabase>> {
+        let sql = format!(
+            "SELECT c.connection_name,c.connector_type,c.endpoint,c.secret_ref,c.owner_role,
+            c.comment,c.created_at,c.connection_id::text,c.endpoint_revision,l.owner_role
+            FROM {} l JOIN {} c USING (connection_id) WHERE l.database_name=$1",
+            self.links, self.table
+        );
+        self.client
+            .lock()
+            .await
+            .query_opt(&sql, &[&database])
+            .await
+            .map_err(pg)?
+            .map(|row| {
+                Ok(lakespace_sql::plan::linked::LinkedDatabase {
+                    connection: read(&row)?,
+                    owner: row.try_get(9).map_err(|_| unreadable())?,
+                })
+            })
+            .transpose()
+    }
+
+    async fn create(
+        &self,
+        database: &str,
+        connection: &ConnectionInfo,
+        owner: &str,
+        if_missing: bool,
+    ) -> Result<()> {
+        if self.broker.is_none() {
+            return Err(LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "the PostgreSQL credential broker is not configured",
+            ));
+        }
+        let sql = format!(
+            "INSERT INTO {} (database_name,connection_id,owner_role)
+            SELECT $1,connection_id,$2 FROM {} WHERE connection_id=$3::text::uuid AND
+            endpoint_revision=$4 AND connector_type='POSTGRES'",
+            self.links, self.table
+        );
+        match self
+            .client
+            .lock()
+            .await
+            .execute(
+                &sql,
+                &[
+                    &database,
+                    &owner,
+                    &connection.id,
+                    &connection.endpoint_revision,
+                ],
+            )
+            .await
+        {
+            Ok(1) => Ok(()),
+            Ok(_) => Err(conflict()),
+            Err(e) if e.code() == Some(&SqlState::UNIQUE_VIOLATION) && if_missing => Ok(()),
+            Err(e) if e.code() == Some(&SqlState::UNIQUE_VIOLATION) => Err(LakeSpaceError::new(
+                ErrorCode::ObjectExists,
+                "database already exists",
+            )),
+            Err(e) => Err(pg(e)),
+        }
+    }
+
+    async fn drop_link(&self, database: &str, connection_id: &str, owner: &str) -> Result<()> {
+        let sql = format!(
+            "DELETE FROM {} WHERE database_name=$1 AND connection_id=$2::text::uuid AND owner_role=$3",
+            self.links
+        );
+        match self
+            .client
+            .lock()
+            .await
+            .execute(&sql, &[&database, &connection_id, &owner])
+            .await
+            .map_err(pg)?
+        {
+            1 => Ok(()),
+            _ => Err(conflict()),
+        }
+    }
+
+    async fn table(
+        &self,
+        reader: &lakespace_sql::plan::linked::Reader,
+        connection: &ConnectionInfo,
+        db: &str,
+        schema: &str,
+        table: &str,
+    ) -> Result<std::sync::Arc<dyn datafusion::catalog::TableProvider>> {
+        let broker = self.broker.as_ref().ok_or_else(unavailable)?;
+        let client = broker.open(reader, connection, db).await?;
+        let relation = crate::postgres_reader::PostgresTable::open(client, schema, table)
+            .await
+            .map_err(lakespace_sql::plan::engine_error)?;
+        Ok(std::sync::Arc::new(relation))
     }
 }

@@ -386,3 +386,25 @@ source table, including a previously absent helper, requires source review.
 Keep the conflict report and resolve it before publishing an epoch. Use
 `metadata_cutover publish-epoch` with the verified receipt and its digest.
 [Exporter](../../../backend/app/core/metadata_export.py) · [Importer](../../../backend/app/core/metadata_importer.py) · [Epoch publication](../../../backend/app/core/metadata_cutover.py)
+
+### PostgreSQL reader credential boundary
+
+Configure the gateway's `postgres_reader` with the private HTTPS `broker_url`,
+`broker_ca`, `source_ca`, deployment `tenant`, `signing_key_id` and a file
+reference for the Ed25519 `signing_key` (base64 seed). Configure the matching
+public key under that ID in the control plane's `LAKESPACE_GATEWAY_CALLBACK_KEYS`
+and the same `LAKESPACE_TENANT`. Use a dedicated gateway signing key. Keep the
+Fernet key in the control plane. Keep the broker route on the private network.
+
+Each table binding checks the active role before requesting the source
+credential. The signed request expires after 15 seconds and carries the
+session, connection identity, endpoint revision and source address. The broker
+consumes the nonce, verifies the saved binding and audits the outcome.
+The gateway verifies the certificates of both endpoints, bounds the broker
+call to ten seconds and source login to five seconds, and keeps no password cache.
+It wipes its credential buffer after configuring the login and drops the
+driver configuration after connection establishment. The TLS and HTTP libraries
+manage their own transport buffers. `tokio-postgres` 0.7.18 and
+`postgres-protocol` 0.6.12 make internal password copies and expose no API to
+erase them. Revisit this boundary when upstream offers a zeroizing API and
+verify the driver-owned copies are cleared on both success and failure.

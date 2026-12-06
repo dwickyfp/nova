@@ -98,6 +98,25 @@ JOIN DOCS_QA_SQL.orders o ON o.customer_id = c.id;
 External catalogs list tables, views, and materialized views. Iceberg tables
 and views are labeled **Iceberg table** and **Iceberg view**.
 
+## Read a PostgreSQL connection from the native gateway
+
+Use a read-only PostgreSQL account with access to the source schemas and
+tables you want to share. An administrator creates the gateway connection
+with the same name and PostgreSQL endpoint as the connection in **Manage
+connections**, and uses `nova://` followed by that name as its secret
+reference. Choose **Enter credentials** to bind the account to that endpoint.
+
+For a connection named `sales_source`, run
+`CREATE DATABASE sales FROM CONNECTION sales_source` with a role that can
+create databases and use the connection. Query a table by its full name,
+such as `sales.public.orders`. Readers need access to the linked database,
+the connection and the table. Writes to linked tables are refused. If the
+source endpoint changes, enter the credentials again before querying.
+
+The PostgreSQL reader supports boolean, integer, floating-point, text,
+varchar and bytea columns. A relation containing another type cannot be
+read yet.
+
 ## Keep a catalog up to date
 
 Nova reads each catalog's list of schemas, tables, and columns and keeps it

@@ -45,6 +45,7 @@ pub mod ownership;
 pub mod pg_tls;
 pub mod policy_store;
 pub mod pools;
+mod postgres_broker;
 pub mod postgres_reader;
 pub mod queries;
 mod query_history;

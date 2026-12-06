@@ -33,7 +33,7 @@ NSQL-DDL-016	v1	pass	tests/it/frontend.rs	-
 NSQL-DDL-017	v1	pass	tests/it/frontend.rs	-
 NSQL-DDL-018	v1	pass	tests/it/frontend.rs	-
 NSQL-DDL-019	v1	pass	gateway:binary.rs	-
-NSQL-DDL-020	v1.x	pending	-	A-W3
+NSQL-DDL-020	v1.x	pass	gateway:binary.rs	-
 NSQL-DDL-021	v1.x	pass	gateway:binary.rs	-
 NSQL-DDL-022	v1	pass	tests/it/sql_functions.rs	-
 NSQL-DDL-023	v1	pass	tests/it/sql_functions.rs	-
