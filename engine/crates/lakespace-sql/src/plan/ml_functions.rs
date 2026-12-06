@@ -1264,8 +1264,10 @@ mod tests {
     #[test]
     fn limits_are_checked() {
         assert!(MlLimits::default().check().is_ok());
-        let mut l = MlLimits::default();
-        l.batch_rows = 0;
+        let l = MlLimits {
+            batch_rows: 0,
+            ..MlLimits::default()
+        };
         assert!(l.check().is_err());
     }
 }
