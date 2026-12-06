@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 from app.integrations.ranger.migration import GrantTarget, MigrationPlan
 from app.modules.auth.user_store import Connection
@@ -80,8 +81,8 @@ async def apply_grants(
                 if obj is None:
                     raise ApplyRefused(f"No live {target.sql()}")
                 await connection.execute(
-                    "SELECT nova_meta.grant_object_privilege(%s::uuid,%s,%s,%s,false)",
-                    (obj.object_id, obj.kind, privilege, grant.role),
+                    "SELECT nova_meta.grant_object_privilege(%s,%s,%s,%s,false)",
+                    (UUID(obj.object_id), obj.kind, privilege, grant.role),
                 )
 
 
