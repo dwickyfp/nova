@@ -51,7 +51,7 @@ Claims:
 | `scv` | Security context version, an integer ≥ 1 | Bound to the gateway session (see below) |
 | `sid` | The LakeSpace session the identity comes from; for service work, the purpose and run | Opaque to the gateway; recorded in its audit |
 | `purpose` | Service principals only: `task_worker_impersonation`, `stream_writer`, … | One of the gateway's configured purposes |
-| `act` | `task_worker_impersonation` only: the task's owner, as `{"sub", "role", "task"}` (owner, the owner's role, the work reference `task:<id>`) | Present exactly on that purpose; only the `task_worker` service signs it. The owner is an enabled user who holds the role now, and the service's `role` holds `IMPERSONATE` on the owner |
+| `act` | `task_worker_impersonation` only: the job's owner. Task work uses `{"sub", "role", "task"}` (owner, role and `task:<id>`). Autopilot uses `sub`, `role`, `work_ref`, `enrollment` and `revision` | Present exactly on that purpose; only the `task_worker` service signs it. The owner is an enabled user who holds the role now, and the service's `role` holds `IMPERSONATE` on the owner |
 | `iat` | Issued at, seconds | Not in the future, allowing 5 seconds of clock skew |
 | `exp` | Expiry, seconds | At most 60 seconds after `iat` |
 | `jti` | 128 random bits, base64url | Accepted once; the gateway keeps used IDs until they expire |
@@ -114,10 +114,10 @@ reason for each step is in brackets.
 3. The claims are exactly the contract's set, `iss` and `aud` match, `role`
    is not empty, only a `service` assertion has `purpose`, and `act` is
    present exactly when `purpose` is `task_worker_impersonation`, with
-   non-empty `sub`, `role` and `task` and nothing else, where `task` is a
-   typed work reference `task:<id>`; other work kinds (`automation:`,
-   `pipe:`, `delegation:`) are refused until the gateway accepts them
-   [`bad_claims`].
+   non-empty `sub` and `role`. A task has exactly one additional claim,
+   `task:<id>` in `task`. An Autopilot job carries `autopilot:<job_id>` in
+   `work_ref`, the enrollment ID, and its positive decimal revision as a string.
+   Unknown shapes and work kinds receive `bad_claims`.
 4. `exp` is at most 60 seconds after `iat` [`bad_lifetime`], `iat` is not more
    than 5 seconds in the future [`not_yet_valid`], `exp` has not passed
    [`expired`], and `iat` is not earlier than the gateway process's start
@@ -241,11 +241,15 @@ caller's login password. Its `connect_as_service_principal` signs a
 required: there is no default role. With `acting_as` (an `ActingAs` of the
 owner, the role the work records and a typed work reference, see `port.py`)
 the task worker's assertion carries `act`, and the session runs as the
-owner under that role. The work reference is `<kind>:<id>`. Only `task:`
-signs in today. A caller that records no role or work reference is refused
-before signing, and is never given the owner's default role. These callers
-are still refused: Query Autopilot, Studio agent automations,
-`delegation.py` and the internal task handlers. Pipes do not need it: on
+owner under that role. For an Autopilot job, the worker reads its claimed job, checks its lease
+generation, and matches the stored cohort and enrollment and policy revisions
+against the current enabled enrollment and policy before requesting a session.
+Changing or disabling the enrollment invalidates outstanding bindings. The
+gateway verifies the principal, role and impersonation grant and records the
+job ID in `autopilot_job`. An expired session requires a fresh enrollment
+check. Unbound jobs and requests for another role are refused. Studio agent
+automations, ordinary delegation and internal task handlers remain outside
+this contract. Pipes do not need it: on
 LakeSpace the gateway's task runner loads a pipe as its owner. The scheduled task worker
 (`task:<task id>`) and the stream writer use it. On StarRocks the same call
 logs in with the service account, activates and confirms its role, and

@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 #: The kinds of work a service principal may act as an owner for. Only task
 #: work signs in on Nova today; the others are named so later callers keep
 #: this shape (W5 R7).
-WORK_KINDS = ("task", "automation", "pipe", "delegation")
+WORK_KINDS = ("task", "autopilot", "automation", "pipe", "delegation")
 _WORK = re.compile(rf"(?:{'|'.join(WORK_KINDS)}):\S+")
 
 
@@ -72,7 +72,21 @@ class ActingAs:
     role: str | None = None
     work: str | None = None
 
+    enrollment_id: str | None = None
+    enrollment_revision: int | None = None
+    security_context_version: int | None = None
+
     def __post_init__(self) -> None:
+        if self.work_kind == "autopilot":
+            if not self.role or not self.enrollment_id or (
+                type(self.enrollment_revision) is not int or self.enrollment_revision < 1
+                or type(self.security_context_version) is not int
+                or self.security_context_version < 1
+            ):
+                raise ServicePrincipalRefused("Autopilot work requires a role and enrollment")
+        elif any(v is not None for v in (self.enrollment_id, self.enrollment_revision,
+                                         self.security_context_version)):
+            raise ServicePrincipalRefused("Only Autopilot work carries an enrollment")
         if not self.owner or self.role == "":
             raise ServicePrincipalRefused("acting as an owner names the owner and its role")
         if self.work is not None and not _WORK.fullmatch(self.work):

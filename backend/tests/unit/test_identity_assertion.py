@@ -114,6 +114,8 @@ def build_vectors() -> dict:
         claims = _claims(**{**worker, "act": ACT, "jti": _jti(n), **overrides})
         return sign_jws(key, _header(), claims)
 
+    autopilot = {"sub": "alice", "role": "ANALYST", "work_ref": "autopilot:job-7",
+                 "enrollment": "sales", "revision": "2"}
     raw = lambda header, claims: sign_jws(key, header, claims)  # noqa: E731
     cases = [
         ("valid_user", ok_user, "ok", None),
@@ -184,7 +186,17 @@ def build_vectors() -> dict:
          "refused", "role_not_granted"),
         ("impersonation_with_a_role_the_service_lacks",
          acting(32, role="ANALYST"), "refused", "role_not_granted"),
-        # The work reference is typed; the gateway accepts task work only.
+        ("valid_autopilot", sign_assertion(
+            key, principal="task_worker", role="TASK_ROLE", security_context_version=1,
+            session="autopilot:job-7", kind="service", purpose="task_worker_impersonation",
+            act=autopilot, now=NOW, jti=_jti(35),
+        ), "ok", None),
+        ("autopilot_revoked_role", acting(36, act={**autopilot, "role": "ACCOUNTADMIN"}),
+         "refused", "role_not_granted"),
+        ("autopilot_unknown_kind", acting(37, act={**autopilot, "work_ref": "other:job-7"}),
+         "refused", "bad_claims"),
+        ("autopilot_disabled_principal", acting(38, act={**autopilot, "sub": "bob"}),
+         "refused", "owner_unavailable"),
         ("act_work_not_a_task", acting(33, act={**ACT, "task": "automation:9"}),
          "refused", "bad_claims"),
         ("act_work_without_an_id", acting(34, act={**ACT, "task": "task:"}),
@@ -244,12 +256,21 @@ def reference_verify(token: str, vectors: dict, used: set[str]) -> str | None:
     if acting != ("act" in claims):
         return "bad_claims"
     act = claims.get("act")
-    if act is not None and (
-        not isinstance(act, dict) or set(act) != {"sub", "role", "task"}
-        or not all(isinstance(value, str) and value for value in act.values())
-        or not act["task"].startswith("task:") or act["task"] == "task:"
-    ):
-        return "bad_claims"
+    if act is not None:
+        if not isinstance(act, dict) or not all(isinstance(v, str) and v for v in act.values()):
+            return "bad_claims"
+        if set(act) == {"sub", "role", "task"}:
+            if not act["task"].startswith("task:") or act["task"] == "task:":
+                return "bad_claims"
+        elif set(act) == {"sub", "role", "work_ref", "revision", "enrollment"}:
+            revision = act["revision"]
+            prefix, _, identifier = act["work_ref"].partition(":")
+            if (prefix != "autopilot" or not identifier or any(c.isspace() for c in identifier)
+                    or not revision.isascii() or not revision.isdecimal()
+                    or revision.startswith("0") or len(revision) > 18):
+                return "bad_claims"
+        else:
+            return "bad_claims"
     now, skew = vectors["verify_at"], 5
     if claims["exp"] - claims["iat"] > MAX_LIFETIME_SECONDS:
         return "bad_lifetime"

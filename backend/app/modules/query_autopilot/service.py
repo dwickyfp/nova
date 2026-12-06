@@ -372,6 +372,10 @@ class AutopilotService:
                 "id": identifier,
                 "request_hash": request_hash,
                 "candidate_id": candidate_id,
+                "enrollment_id": candidate.enrollment_id,
+                "enrollment_revision": candidate.enrollment_version,
+                "policy_version": candidate.policy_version,
+                "cohort_id": candidate.scope.cohort_id,
                 "candidate_version": version,
                 "candidate_binding": candidate.binding,
                 "kind": operation,
@@ -510,6 +514,18 @@ class AutopilotService:
     async def run_operation(self, job: dict) -> dict:
         kind = job["kind"]
         if kind == "aggregate":
+            if "enrollment_id" in job:
+                raw = await self.repo.get("enrollments", job["enrollment_id"])
+                family = await self.repo.get("families", job["family_id"])
+                if not raw or not family:
+                    return {"state": "BLOCKED", "reason": "job_enrollment_unavailable"}
+                enrollment = Enrollment.model_validate(raw)
+                if (not enrollment.enabled or not enrollment.replay_opt_in
+                        or enrollment.version != job["enrollment_revision"]
+                        or family.get("cohort_id") != enrollment.scope.cohort_id):
+                    return {"state": "BLOCKED", "reason": "job_enrollment_changed"}
+                await self.enrich([(enrollment, family)])
+                return {"state": "COMPLETED"}
             await self.enrich()
             result = await aggregate(self.repo)
             await self.propose_detected()
@@ -603,15 +619,31 @@ class AutopilotService:
         )
         return result
 
-    async def enrich(self) -> None:
+    async def enrich(self, bound: list[tuple[Enrollment, dict]] | None = None) -> None:
         # A bounded sweep lets the next scheduler tick make progress without
         # turning every user statement into a diagnostic replay.
-        for enrollment, family in await self.discovery_batch("enrich", limit=4):
+        from app.sql_frontend.engine import current_engine
+
+        families = bound if bound is not None else await self.discovery_batch("enrich", limit=4)
+        for enrollment, family in families:
             checkpoint_id = "enrichment:" + family["id"]
             checkpoint = await self.repo.get("jobs", checkpoint_id)
             if checkpoint and datetime.fromisoformat(checkpoint["through"]) > utcnow() - timedelta(
                 minutes=5
             ):
+                continue
+            if bound is None and current_engine().signs_in_by_identity:
+                policy = await self.policy()
+                if policy.collection_enabled:
+                    job_id = "enrich:" + digest([enrollment.id, enrollment.version,
+                                                 family["id"], int(utcnow().timestamp()) // 300])
+                    job = {
+                        "id": job_id, "version": 1, "state": "QUEUED", "kind": "aggregate",
+                        "family_id": family["id"], "enrollment_id": enrollment.id,
+                        "enrollment_revision": enrollment.version, "policy_version": policy.version,
+                        "cohort_id": enrollment.scope.cohort_id,
+                    }
+                    await self.repo.put("jobs", job_id, job, state="QUEUED", insert_only=True)
                 continue
             placeholder = Candidate(
                 id="enrichment",
@@ -788,6 +820,10 @@ class AutopilotService:
                             "state": "QUEUED",
                             "version": 1,
                             "candidate_id": candidate.id,
+                            "enrollment_id": candidate.enrollment_id,
+                            "enrollment_revision": candidate.enrollment_version,
+                            "policy_version": candidate.policy_version,
+                            "cohort_id": candidate.scope.cohort_id,
                             "candidate_version": candidate.version,
                             "candidate_binding": candidate.binding,
                             "automatic": True,
