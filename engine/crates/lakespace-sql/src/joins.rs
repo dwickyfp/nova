@@ -19,6 +19,7 @@ use sqlparser::ast::{
     BinaryOperator, Expr, Ident, ObjectName, ObjectNamePart, Query, TableFactor, Visit, Visitor,
 };
 
+use crate::ast::Statement;
 use crate::error::Result;
 use crate::parser::LakeSpaceParser;
 
@@ -38,14 +39,14 @@ pub fn join_pairs(sql: &str, database: Option<&str>) -> Result<Vec<JoinPair>> {
     let mut pairs = Vec::new();
     for stmt in &parsed {
         let mut ctes = Ctes::default();
-        let _ = stmt.statement.visit(&mut ctes);
+        visit_upstream(&stmt.statement, &mut ctes);
         let mut walk = Walk {
             database,
             ctes: &ctes.0,
             tables: HashMap::new(),
             equalities: Vec::new(),
         };
-        let _ = stmt.statement.visit(&mut walk);
+        visit_upstream(&stmt.statement, &mut walk);
         for (left, right) in &walk.equalities {
             let (Some(left_table), Some(right_table)) = (
                 walk.tables.get(&left[0].value.to_lowercase()),
@@ -65,6 +66,17 @@ pub fn join_pairs(sql: &str, database: Option<&str>) -> Result<Vec<JoinPair>> {
         }
     }
     Ok(pairs)
+}
+
+/// Visits the query or DML a statement holds in the upstream AST; other
+/// statements hold no join.
+fn visit_upstream<V: Visitor<Break = ()>>(statement: &Statement, visitor: &mut V) {
+    let _ = match statement {
+        Statement::Query(query) => query.visit(visitor),
+        Statement::Dml(dml) => dml.visit(visitor),
+        Statement::InsertByName { source, .. } => source.visit(visitor),
+        _ => ControlFlow::Continue(()),
+    };
 }
 
 /// The names of every CTE in a statement, lowercased.
