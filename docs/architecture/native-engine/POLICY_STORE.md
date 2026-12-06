@@ -330,7 +330,7 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
 - With `policy_store`, `CREATE TABLE`, `CREATE SCHEMA` and the new table of
   `CREATE OR REPLACE TABLE` (a new object) call `grant_on_create` for the
   creating role after the object is recorded. When the grant fails, the
-  statement succeeds with the `nova.warning` `ownership pending; reconciler
+  statement succeeds with the `lakespace.warning` `ownership pending; reconciler
   will apply it`; the record keeps the owner, and the next reconciler pass
   grants it. `UNDROP` keeps the object ID, so it needs no grant. Without
   `policy_store` (the static configuration) nothing is granted. The

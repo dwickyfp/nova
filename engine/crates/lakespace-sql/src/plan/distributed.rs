@@ -76,11 +76,12 @@ fn encode(udf: &ScalarUDF, buf: &mut Vec<u8>) -> DfResult<bool> {
             .map_err(|e| DataFusionError::External(Box::new(e)))?;
         return Ok(true);
     }
-    let nova = semantics::is_null_strict(udf) || shippable().iter().any(|f| f.name() == udf.name());
-    if nova {
+    let lakespace =
+        semantics::is_null_strict(udf) || shippable().iter().any(|f| f.name() == udf.name());
+    if lakespace {
         buf.extend_from_slice(MAGIC);
     }
-    Ok(nova)
+    Ok(lakespace)
 }
 
 /// Rebuilds a LakeSpace function from the definition [`encode`] wrote; `None`
