@@ -20,6 +20,7 @@ fn task(id: &str, statements: &[&str]) -> ExportTask {
         database: "sales".into(),
         name: format!("task_{id}"),
         statements: statements.iter().map(|s| (*s).to_owned()).collect(),
+        condition: None,
     }
 }
 
@@ -166,4 +167,64 @@ fn a_tasks_file_of_another_format_or_with_a_repeated_task_is_refused() {
     std::fs::write(&path, repeated.to_string()).unwrap();
     assert!(tasks::read_tasks(&path).unwrap_err().contains("twice"));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn has(stream: &str) -> serde_json::Value {
+    serde_json::json!({"op": "has_data", "stream": stream})
+}
+
+fn with_condition(condition: serde_json::Value) -> tasks::TaskReport {
+    let mut t = task("9", &["INSERT INTO daily SELECT 1"]);
+    t.condition = Some(condition);
+    tasks::translate_task(&t, &names())
+}
+
+#[test]
+fn a_stream_condition_becomes_an_or_of_and_groups_with_stream_names() {
+    let r = with_condition(has("sales.orders_feed"));
+    assert_eq!(r.status, TaskStatus::Translated, "{:?}", r.manual);
+    assert_eq!(
+        r.when.as_deref(),
+        Some("STREAM sales.public.orders_feed HAS DATA")
+    );
+    // (a OR b) AND c: AND binds tighter than OR on the gateway, so it is
+    // written as a AND c OR b AND c; the renamed stream follows the names file.
+    let r = with_condition(serde_json::json!({"op": "and", "args": [
+        {"op": "or", "args": [has("sales.a"), has("sales.legacy_orders")]},
+        has("hr.c"),
+    ]}));
+    assert_eq!(
+        r.when.as_deref(),
+        Some(
+            "STREAM sales.public.a HAS DATA AND STREAM people.public.c HAS DATA OR \
+             STREAM sales.archive.orders HAS DATA AND STREAM people.public.c HAS DATA"
+        )
+    );
+    // A task without a condition has none in its report.
+    let plain = tasks::translate_task(&task("8", &["SELECT 1"]), &names());
+    assert!(plain.when.is_none());
+}
+
+#[test]
+fn a_condition_the_gateway_cannot_express_stays_manual() {
+    let not = with_condition(serde_json::json!({"op": "not", "args": [has("sales.a")]}));
+    let unmapped = with_condition(has("finance.ledger_feed"));
+    let shape = with_condition(serde_json::json!({"op": "xor", "args": []}));
+    let wide: Vec<_> = (0..5)
+        .map(|i| {
+            serde_json::json!({"op": "or", "args": [
+            has(&format!("sales.a{i}")), has(&format!("sales.b{i}"))]})
+        })
+        .collect();
+    let large = with_condition(serde_json::json!({"op": "and", "args": wide}));
+    for (r, code) in [
+        (not, "condition_not"),
+        (unmapped, "unmapped_stream"),
+        (shape, "condition_shape"),
+        (large, "condition_too_large"),
+    ] {
+        assert_eq!(r.status, TaskStatus::Manual);
+        assert!(r.when.is_none() && r.statements.is_empty());
+        assert_eq!(r.manual[0].code, code, "{:?}", r.manual);
+    }
 }

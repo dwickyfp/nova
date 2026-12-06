@@ -130,7 +130,8 @@ class JourneySamples:
             "limitations": [
                 "Small sample smoke measurement; p95 is the maximum with fewer than 20 samples.",
                 "Shared host load and service contention confound timing; no absolute timing gate.",
-                "Nova API uses in-process HTTP ASGI; SQL and Ranger policy I/O use real services.",
+                "LakeSpace API uses in-process HTTP ASGI; "
+                "SQL and Ranger policy I/O use real services.",
                 "The unchanged contract tests policy, consent, Action, verification and Outcome.",
                 "Scripted semantic planning; seeded observations and advanced observation time.",
                 "No real inference vendor latency, business intervention effect, or causal proof.",

@@ -1,9 +1,9 @@
 """Variables & settings schemas — session/global browse + ``SET`` validation.
 
-The engine is the source of truth for variable names and values: Nova reads
+The engine is the source of truth for variable names and values: LakeSpace reads
 them back with ``SHOW [GLOBAL] VARIABLES`` and writes them with
 ``SET [SESSION|GLOBAL]``. These schemas only shape the request/response and
-validate the inputs Nova interpolates into the ``SET`` statement.
+validate the inputs LakeSpace interpolates into the ``SET`` statement.
 """
 
 from __future__ import annotations

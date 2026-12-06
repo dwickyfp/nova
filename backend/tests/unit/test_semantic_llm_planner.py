@@ -1,6 +1,6 @@
 """semantic_query plans every question with the model, in any language.
 
-The model returns a SemanticPlan from the catalog; Nova validates and compiles
+The model returns a SemanticPlan from the catalog; LakeSpace validates and compiles
 it. The user's own constraints come from the turn's IntentFrame, never from
 parsing the question text.
 """

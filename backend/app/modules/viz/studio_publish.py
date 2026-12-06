@@ -3,7 +3,7 @@
 One server-side path serves the "Add to Dataviz" button on an agent answer or
 a notebook table (docs/arch-19-studio-dataviz.md):
 
-* :func:`check` reads each located result back from Nova's own record of it
+* :func:`check` reads each located result back from LakeSpace's own record of it
   (:mod:`app.modules.viz.studio_results`) and decides, without running a query,
   whether a native chart can show the same thing. Supported results get a
   signed ``preview_ref`` bound to the caller; it carries no SQL or rows.

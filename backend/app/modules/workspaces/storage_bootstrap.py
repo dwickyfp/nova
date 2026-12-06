@@ -39,7 +39,7 @@ def ensure_workspace_bucket() -> None:
     Raises:
         StorageError: classified failure if the bucket cannot be reached or
             created. The caller decides whether that is fatal; at startup it is
-            logged, never fatal, because the rest of Nova (query, explorer)
+            logged, never fatal, because the rest of LakeSpace (query, explorer)
             does not depend on object storage.
     """
     config = load_lakespace_app_config()

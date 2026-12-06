@@ -274,7 +274,7 @@ class ObjectService:
         encrypted_password: str,
         role: str | None = None,
     ) -> dict:
-        # StarRocks objects are database-scoped in Nova today, while stages are
+        # StarRocks objects are database-scoped in LakeSpace today, while stages are
         # schema-scoped. To avoid rendering the same table/view list under every
         # schema node, only surface database objects under the default schema.
         objects: dict[str, list[dict]] = {"tables": [], "views": [], "materialized_views": []}
@@ -329,7 +329,7 @@ class ObjectService:
     ) -> list[dict]:
         """Tasks scoped to ``database.schema``, filtered by the caller's access.
 
-        Tasks are Nova metadata, not engine objects, so StarRocks' own privilege
+        Tasks are LakeSpace metadata, not engine objects, so StarRocks' own privilege
         filter does not apply. Authorization is enforced by asking the engine what
         databases the **caller** can see (``SHOW DATABASES`` runs as the caller);
         a database the caller cannot access yields no tasks, the same fail-closed

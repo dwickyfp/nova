@@ -1,4 +1,4 @@
-# HTTPS listener for the Nova gateway.
+# HTTPS listener for the LakeSpace gateway.
 #
 # To enable: copy this file to docker/gateway/tls/tls.conf, put the certificate
 # and key in the directory named by LAKESPACE_TLS_CERT_DIR (default

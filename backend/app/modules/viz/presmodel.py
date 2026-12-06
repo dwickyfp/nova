@@ -483,7 +483,7 @@ def _order_rows(
         return rows
     if not dimensions or not measures:
         return rows
-    # Default reading order, matching Nova's chart taste: bars by measure
+    # Default reading order, matching LakeSpace's chart taste: bars by measure
     # (largest first), time and ordinal dimensions in natural order.
     first = dimensions[0]
     if first.field_type in {"temporal", "ordinal"}:

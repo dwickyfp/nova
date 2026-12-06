@@ -1,4 +1,4 @@
-"""Install the acceptance SQL examples on an explicitly selected Nova instance."""
+"""Install the acceptance SQL examples on an explicitly selected LakeSpace instance."""
 
 from __future__ import annotations
 

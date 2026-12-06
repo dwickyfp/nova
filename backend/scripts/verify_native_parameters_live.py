@@ -1,7 +1,7 @@
 """Read-only parameter acceptance against the existing governed QA sales fixture.
 
 LAKESPACE_QA_OWNER_PASSWORD supplies the principal's credential. This does not create,
-alter or reset fixture data or grants. Nova records the normal query audit events.
+alter or reset fixture data or grants. LakeSpace records the normal query audit events.
 """
 
 from __future__ import annotations
@@ -184,7 +184,7 @@ async def run(principal: str, city: str, output: Path) -> dict:
             history = await service.get_history(username=principal, limit=100)
         owned = [item for item in history["items"] if item["session_id"] == session]
         check("normal query audit is durable", len(owned) >= 5)
-        check("parameter values absent from Nova history",
+        check("parameter values absent from LakeSpace history",
               canary not in json.dumps(owned, default=str))
         report["result"] = "PASS"
     except Exception as error:
@@ -197,7 +197,7 @@ async def run(principal: str, city: str, output: Path) -> dict:
         await db.close_system_pool()
         report["scope"] = (
             "Direct QueryService with existing caller credentials and active roles; read-only. "
-            "Includes Nova history checks. Engine audit/profile redaction is not tested."
+            "Includes LakeSpace history checks. Engine audit/profile redaction is not tested."
         )
         output.write_text(json.dumps(report, indent=2) + "\n")
     return report

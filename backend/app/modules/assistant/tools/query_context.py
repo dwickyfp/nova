@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.modules.assistant.app_context import NevaAppContext, NevaApplicationEvent, _safe_text
+from app.modules.assistant.app_context import AstroAppContext, AstroApplicationEvent, _safe_text
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome
 
@@ -16,19 +16,19 @@ _SECRET_WORD = re.compile(
 )
 
 
-def _current_app(context: Any) -> NevaAppContext | None:
+def _current_app(context: Any) -> AstroAppContext | None:
     if getattr(context, "agent_id", None) is not None:
         return None
     app = getattr(context, "app_context", None)
-    return app if isinstance(app, NevaAppContext) else None
+    return app if isinstance(app, AstroAppContext) else None
 
 
-def _event_execution_id(event: NevaApplicationEvent) -> str | None:
+def _event_execution_id(event: AstroApplicationEvent) -> str | None:
     value = event.execution_id or event.payload.get("executionId")
     return value if isinstance(value, str) else None
 
 
-def _safe_sql(event: NevaApplicationEvent | None) -> str | None:
+def _safe_sql(event: AstroApplicationEvent | None) -> str | None:
     if event is None:
         return None
     value = event.payload.get("sql")

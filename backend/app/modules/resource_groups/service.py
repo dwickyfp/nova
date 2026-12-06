@@ -6,7 +6,7 @@ Design constraints (roadmap #16, ``docs/12-resource-groups.md``):
   through the shared ``QueryService`` pipeline, so the engine's
   ``CREATE RESOURCE GROUP ON SYSTEM`` privilege decides who may manage groups
   and the pipeline's guard/audit apply unchanged.
-- **Quota enforcement is the engine's, never simulated.** Nova writes the
+- **Quota enforcement is the engine's, never simulated.** LakeSpace writes the
   ``WITH (...)`` attributes and reads back ``SHOW USAGE RESOURCE GROUPS``; it
   never tracks running/queued counts itself.
 - **Only documented attributes are serialized.** A property the doc does not
@@ -308,7 +308,7 @@ class ResourceGroupService:
     ) -> list[dict]:
         """``SHOW USAGE RESOURCE GROUPS`` — engine-reported running/queued counts.
 
-        Nova reports what the engine says; it never computes or stores the
+        LakeSpace reports what the engine says; it never computes or stores the
         counts, which is the whole point of *quota enforcement is the engine's*.
         """
         result = await self._query(

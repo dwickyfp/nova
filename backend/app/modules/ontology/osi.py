@@ -9,7 +9,7 @@ per Semantic View its metrics are bound to:
   ``synonyms``, and the concept in ``ai_context``;
 * the document's ``ai_context.nova_ontology`` holds the complete release the
   caller may see (domains, concepts, relations, bindings) with each record's
-  revision, so Nova can read it back without losing anything.
+  revision, so LakeSpace can read it back without losing anything.
 
 Reading back recomputes every record's content fingerprint and the release's
 manifest hash from the documents alone. The same hash proves nothing was lost.
@@ -148,7 +148,7 @@ def read_documents(texts: list[str]) -> dict[str, Any]:
         bundle = context.get(EXTENSION) if isinstance(context, dict) else None
         if not isinstance(bundle, dict):
             raise HTTPException(status_code=422,
-                                detail="The document carries no Nova ontology extension")
+                                detail="The document carries no LakeSpace ontology extension")
         bundles.append(bundle)
     releases = {bundle.get("release_id") for bundle in bundles}
     if len(releases) != 1:

@@ -1,4 +1,4 @@
-"""Build the redacted workload corpus from Nova query history (C1 S2).
+"""Build the redacted workload corpus from LakeSpace query history (C1 S2).
 
 Run from ``backend/`` with the deployment's normal metadata settings in the
 environment (the same ``LAKESPACE_METADATA_*`` values the web process uses)::
@@ -14,7 +14,7 @@ What it does, and does not do:
 - Selects only ``sql_text``, ``status``, ``duration_ms``, ``file_id`` and
   ``event_time``. User names, roles, sessions, client addresses, error
   messages and rewritten SQL are never read.
-- Redacts every literal with the Nova lexer before anything is kept in memory
+- Redacts every literal with the LakeSpace lexer before anything is kept in memory
   as corpus data; statements that may carry credentials, or that the lexer
   cannot read, are counted and dropped. ``file_id`` is reduced to "came from a
   worksheet" and ``event_time`` to its month.
@@ -40,7 +40,7 @@ PAGE_ROWS = 5000
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--principal", required=True,
-                        help="An existing Nova administrator user; used only as the actor")
+                        help="An existing LakeSpace administrator user; used only as the actor")
     parser.add_argument("--role", default="ACCOUNTADMIN",
                         help="Administrator role for the actor context")
     parser.add_argument("--out", required=True, type=Path)

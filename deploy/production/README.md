@@ -37,7 +37,7 @@ on a production host: see [Open items](#open-items).
 | `lakespace-lake`, `lakespace-lake-init` | MinIO: the lake bucket, the app's bucket and their storage users | app, catalog |
 | `lakespace-catalog-db` | PostgreSQL 17: the Polaris database and the engine database | catalog |
 | `lakespace-polaris-bootstrap`, `lakespace-polaris` | The Iceberg REST catalog | catalog |
-| `lakespace-engine-bootstrap` | One-shot ([`bootstrap.py`](../../docker/nova-engine/bootstrap.py)): engine database migrations, engine principals, the engine's TLS and the gateway configuration with the stage vendor | catalog |
+| `lakespace-engine-bootstrap` | One-shot ([`bootstrap.py`](../../docker/lakespace-engine/bootstrap.py)): engine database migrations, engine principals, the engine's TLS and the gateway configuration with the stage vendor | catalog |
 | `lakespace-gateway` | The engine's Flight SQL gateway | app, catalog |
 | `lakespace-opensandbox` | Notebook runtimes. The only container with the Docker socket | app, egress |
 
@@ -61,7 +61,7 @@ Keep the original Compose project name. Each volume declares its physical name f
 that project name and its original suffix. Compare the resolved volume definitions
 of the deployed file and its replacement before switching. Existing engine certificates
 must cover the configured service names. Follow the [offline certificate rotation
-procedure](../../docker/nova-engine/README.md#offline-certificate-rotation) if bootstrap
+procedure](../../docker/lakespace-engine/README.md#offline-certificate-rotation) if bootstrap
 refuses the saved TLS set.
 
 ## Settings the owner fills in

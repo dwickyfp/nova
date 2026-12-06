@@ -22,7 +22,7 @@ Each reference has a curated `Keywords:` line. Exact topic aliases rank above in
 | `dashboards-sharing` | Dashboards, charting, saved results, data sharing | Modules 02, 23, 27 and Workspaces UI |
 | Existing skill and knowledge files | Nova SQL, stage syntax, procedures, query troubleshooting | `docs/sql_docs/`, Neva skill library |
 
-The sources were checked against current routes and services before summarizing. Some module documents include target behavior. Packaged references describe only implemented or explicitly qualified behavior; they cannot establish live deployment health, data contents, grants, or provider configuration. On a feature change, update the relevant reference and its implementation citation, then add a retrieval and routing case to `test_neva_grounding.py` and a behavior trajectory to `tests/eval/` when tool selection or consent changes.
+The sources were checked against current routes and services before summarizing. Some module documents include target behavior. Packaged references describe only implemented or explicitly qualified behavior; they cannot establish live deployment health, data contents, grants, or provider configuration. On a feature change, update the relevant reference and its implementation citation, then add a retrieval and routing case to `test_astro_grounding.py` and a behavior trajectory to `tests/eval/` when tool selection or consent changes.
 
 ## Runtime boundary
 

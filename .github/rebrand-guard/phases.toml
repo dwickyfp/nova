@@ -172,8 +172,8 @@ names = ['(?i)neva']
 
 [[phases]]
 id = "R5e"
-done = false
-scope = "Remaining deployment and CI configuration, project identities and network names. Preserve physical volume bindings."
+done = true
+scope = "Remaining deployment and CI configuration, project identities and network names (scripts/rebrand/r5e-deployment.py). The Compose network becomes lakespace, CI projects become lakespace-*, docker/nova-engine moves to docker/lakespace-engine. Physical volume bindings, the engine catalog stack project and the /nova-engine state mount stay."
 paths = ["docker/**", "deploy/**", ".github/workflows/**", "engine/*-stack/**"]
 names = ['nova-(?:engine-catalog|metadata-ci|metadata-pg)']
 
@@ -207,8 +207,8 @@ names = ['(?i)nova[.-]|neva[-_]']
 
 [[phases]]
 id = "R6g"
-done = false
-scope = "Remaining engineering prose, repository guides and design skill references outside the frontend."
+done = true
+scope = "Remaining engineering prose, repository guides and design skill references outside the frontend (scripts/rebrand/r6g-docs.py). The page-layout skill moves to skills/lakespace-page-layout. Owner-provided source specifications, generated inventories, code spans and lines that describe the rename keep their wording."
 names = ['\bnova-page-layout\b']
 
 [[phases]]

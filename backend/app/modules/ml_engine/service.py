@@ -1,4 +1,4 @@
-"""Nova ML orchestrator: columnar extraction, worker execution, and registry lifecycle."""
+"""LakeSpace ML orchestrator: columnar extraction, worker execution, and registry lifecycle."""
 
 from __future__ import annotations
 

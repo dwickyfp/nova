@@ -47,7 +47,7 @@ TAXONOMY = (
     "action_not_done", "silent_failure",
 )
 
-RUBRIC = f"""You are a strict evaluator of Nova Studio, a governed business-analytics chat.
+RUBRIC = f"""You are a strict evaluator of LakeStudio, a governed business-analytics chat.
 A user under a restricted role asked a question; you see what Studio showed them.
 Score each dimension from 1 (broken) to 5 (excellent), with one or two sentences each.
 
@@ -97,7 +97,7 @@ single figure or short list must stay plain text (expected.absent names what mus
 not appear): a page, chart or map there is overbuilt_answer, ui at most 3. A what-if
 answer should offer a control whose scenario follows from the verified figures
 (control_inert if it changes nothing). Public places and road routes (PlaceMap) are
-checked by Nova: judge whether the places are the asked ones (place_wrong), whether
+checked by LakeSpace: judge whether the places are the asked ones (place_wrong), whether
 alternatives, stops and an optimised order appear when asked, and that a crossing
 between islands is explained rather than drawn as a road (route_wrong). A picture
 that is missing or unrelated is picture_missing; a stated "image unavailable" with a

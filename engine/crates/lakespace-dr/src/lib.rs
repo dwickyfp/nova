@@ -15,6 +15,10 @@
 //!   one, and verifies them against the manifest and storage. Anything it
 //!   cannot prove puts the result in `SAFE_HOLD` with the reasons.
 //! - [`discard`] drops a drill's scratch databases, and only those.
+//! - [`offsite::copy`] sends a `VERIFIED` checkpoint and the warehouse
+//!   objects it names to an S3-compatible store on another host and reads
+//!   each back; [`offsite::fetch`] brings a complete copy back with every
+//!   digest checked, for a restore after the host is lost.
 //!
 //! Database access to the stack's PostgreSQL goes through `docker exec` on
 //! its running `catalog-db` container (`pg_dump`, `pg_restore`, `psql`,
@@ -28,6 +32,7 @@ mod stack;
 mod streams;
 
 pub mod checkpoint;
+pub mod offsite;
 pub mod restore;
 
 pub use checkpoint::{Scope, checkpoint};

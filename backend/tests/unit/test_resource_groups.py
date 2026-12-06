@@ -202,7 +202,7 @@ class TestQuotaNotSimulated:
         import inspect
 
         source = inspect.getsource(service_module)
-        # No Nova-side running/queued bookkeeping and no direct connection.
+        # No LakeSpace-side running/queued bookkeeping and no direct connection.
         assert "self._running" not in source
         assert "self._queued" not in source
         assert "asyncmy" not in source

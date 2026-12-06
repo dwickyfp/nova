@@ -1,13 +1,13 @@
-"""Run the StarRocks BI baseline through Nova's product path (C1 S3).
+"""Run the StarRocks BI baseline through LakeSpace's product path (C1 S3).
 
-Run from ``backend/`` against an existing, running Nova stack; this command
+Run from ``backend/`` against an existing, running LakeSpace stack; this command
 never starts, stops or recreates containers::
 
     LAKESPACE_BENCH_USER=<non-root user> LAKESPACE_BENCH_PASSWORD=<password> \\
     uv run python -m tests.benchmark.engine.run_baseline --out <directory>
 
 The user signs in exactly as the browser does (``/auth/login``) and every
-statement runs through ``POST /query/execute``: the Nova SQL frontend, Ranger
+statement runs through ``POST /query/execute``: the LakeSpace SQL frontend, Ranger
 and audit apply. ``root`` is refused. Without ``LAKESPACE_BENCH_USER`` the
 ``docker/.env`` test principals are used (``--principal steward|admin``). The
 password is never printed or written.
@@ -166,7 +166,7 @@ async def _session(args: argparse.Namespace) -> tuple[Any, str]:
     if args.role:
         who.role = args.role
     if who.username.strip().casefold() == "root":
-        raise BaselineRefused("The baseline runs as a Nova user, never as root")
+        raise BaselineRefused("The baseline runs as a LakeSpace user, never as root")
     session = await sign_in(who, api=args.api)
     client = session.nova()
     me = await client.get("/auth/me")

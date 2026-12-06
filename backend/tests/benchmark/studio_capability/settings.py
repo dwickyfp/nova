@@ -1,7 +1,7 @@
 """Where the benchmark runs and as whom. Secrets come from the environment only.
 
 =============================  ==============================================
-``LAKESPACE_BENCH_API``             Nova base URL (default ``http://127.0.0.1:8000``)
+``LAKESPACE_BENCH_API``             LakeSpace base URL (default ``http://127.0.0.1:8000``)
 ``LAKESPACE_BENCH_UI``              Studio web URL for screenshots (default
                                ``http://127.0.0.1:5173``)
 ``LAKESPACE_BENCH_USER``            The person under test (default ``alice``)

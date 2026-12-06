@@ -29,7 +29,7 @@ class ArtifactStore(Protocol):
 
 
 class ObjectArtifactStore:
-    """Store artifacts in Nova's configured storage without exposing provider details."""
+    """Store artifacts in LakeSpace's configured storage without exposing provider details."""
 
     scheme = "nova-artifact"
 

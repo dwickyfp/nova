@@ -19,6 +19,13 @@
 //! `translated` only when every statement is; otherwise every manual item
 //! is reported and the task stays on the app's scheduler until decided.
 //! The app parses no SQL (R11): the transfer tool reads this report.
+//!
+//! A task with a stream condition carries the app's condition tree
+//! (`condition`: `and`, `or` and `not` over `has_data` of `database.name`
+//! streams), never SQL. It becomes the gateway's `WHEN STREAM s HAS DATA
+//! [AND | OR ...]`, where `AND` binds tighter than `OR`: the tree is written
+//! as an `OR` of `AND` groups, each stream named by the names file as a table
+//! is. `NOT` has no gateway form and is a manual item (`condition_not`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -52,6 +59,9 @@ pub struct ExportTask {
     pub database: String,
     pub name: String,
     pub statements: Vec<String>,
+    /// The app's stream condition tree, when the task has one.
+    #[serde(default)]
+    pub condition: Option<Value>,
 }
 
 /// One task's translation.
@@ -64,6 +74,9 @@ pub struct TaskReport {
     pub status: TaskStatus,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub statements: Vec<String>,
+    /// The gateway condition after `WHEN`, when the task has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub manual: Vec<Finding>,
 }
@@ -110,6 +123,7 @@ pub fn translate_task(task: &ExportTask, names: &Names) -> TaskReport {
         target: None,
         status: TaskStatus::Manual,
         statements: vec![],
+        when: None,
         manual: vec![],
     };
     let Some(target) = names.resolve(&task.database, &task.name) else {
@@ -142,11 +156,127 @@ pub fn translate_task(task: &ExportTask, names: &Names) -> TaskReport {
             })),
         }
     }
+    let when = match &task.condition {
+        Some(tree) => match condition(tree, names) {
+            Ok(when) => Some(when),
+            Err(f) => {
+                r.manual.push(f);
+                None
+            }
+        },
+        None => None,
+    };
     if r.manual.is_empty() {
         r.status = TaskStatus::Translated;
         r.statements = out;
+        r.when = when;
     }
     r
+}
+
+/// The most `AND` groups a condition becomes; a larger one is a manual item.
+pub const MAX_CONDITION_GROUPS: usize = 16;
+
+fn condition_finding(code: &'static str, detail: impl Into<String>) -> Finding {
+    Finding {
+        column: None,
+        code,
+        detail: detail.into(),
+    }
+}
+
+/// The app's condition tree as an `OR` of `AND` groups of streams.
+fn groups(tree: &Value) -> Result<Vec<Vec<String>>, Finding> {
+    let shape = || {
+        condition_finding(
+            "condition_shape",
+            "the stream condition is not a known tree",
+        )
+    };
+    let op = tree.get("op").and_then(Value::as_str).ok_or_else(shape)?;
+    let args = || -> Result<Vec<Vec<Vec<String>>>, Finding> {
+        let args = tree
+            .get("args")
+            .and_then(Value::as_array)
+            .ok_or_else(shape)?;
+        if args.is_empty() {
+            return Err(shape());
+        }
+        args.iter().map(groups).collect()
+    };
+    let out: Vec<Vec<String>> = match op {
+        "has_data" => {
+            let stream = tree
+                .get("stream")
+                .and_then(Value::as_str)
+                .ok_or_else(shape)?;
+            vec![vec![stream.to_owned()]]
+        }
+        "or" => args()?.into_iter().flatten().collect(),
+        "and" => args()?.into_iter().try_fold(
+            vec![Vec::<String>::new()],
+            |left: Vec<Vec<String>>, right: Vec<Vec<String>>| {
+                let mut product: Vec<Vec<String>> = Vec::new();
+                for l in &left {
+                    for r in &right {
+                        let mut group: Vec<String> = l.to_vec();
+                        for s in r {
+                            if !group.contains(s) {
+                                group.push(s.clone());
+                            }
+                        }
+                        product.push(group);
+                    }
+                }
+                if product.len() > MAX_CONDITION_GROUPS {
+                    Err(condition_finding(
+                        "condition_too_large",
+                        format!(
+                            "the stream condition needs more than {MAX_CONDITION_GROUPS} AND groups"
+                        ),
+                    ))
+                } else {
+                    Ok(product)
+                }
+            },
+        )?,
+        "not" => {
+            return Err(condition_finding(
+                "condition_not",
+                "the gateway's WHEN has no NOT; a condition that negates a stream needs a decision",
+            ));
+        }
+        _ => return Err(shape()),
+    };
+    if out.len() > MAX_CONDITION_GROUPS {
+        return Err(condition_finding(
+            "condition_too_large",
+            format!("the stream condition needs more than {MAX_CONDITION_GROUPS} AND groups"),
+        ));
+    }
+    Ok(out)
+}
+
+/// The gateway `WHEN` condition of an app condition tree.
+pub fn condition(tree: &Value, names: &Names) -> Result<String, Finding> {
+    let mut out = Vec::new();
+    for group in groups(tree)? {
+        let mut terms = Vec::new();
+        for stream in group {
+            let target = stream
+                .split_once('.')
+                .and_then(|(database, name)| names.resolve(database, name))
+                .ok_or_else(|| {
+                    condition_finding(
+                        "unmapped_stream",
+                        format!("stream {stream} has no LakeSpace name in the names file"),
+                    )
+                })?;
+            terms.push(format!("STREAM {target} HAS DATA"));
+        }
+        out.push(terms.join(" AND "));
+    }
+    Ok(out.join(" OR "))
 }
 
 /// `plan-tasks`: every task's statements or manual items, nothing written.

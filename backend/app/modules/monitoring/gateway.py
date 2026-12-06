@@ -1,11 +1,11 @@
-"""Monitoring on the Nova gateway (``LAKESPACE_ENGINE=nova``).
+"""Monitoring on the LakeSpace gateway (``LAKESPACE_ENGINE=nova``).
 
 Running statements come from ``SHOW QUERIES`` and stopping one is ``CANCEL
 QUERY``, both in the caller's own gateway session: the gateway decides whose
 statements a caller sees or stops (their own; everyone's under the active role
 ``ACCOUNTADMIN``). Gateway metrics come from its ``Metrics`` Flight action,
 which only ``ACCOUNTADMIN`` may read. No statement text leaves the gateway, and
-Nova never substitutes an administrative identity for the caller here.
+LakeSpace never substitutes an administrative identity for the caller here.
 
 StarRocks stays the default engine; its ``SHOW PROCESSLIST``, ``KILL QUERY``
 and ``fe_metrics`` path in ``repository.py`` is unchanged.
@@ -39,7 +39,7 @@ _LABEL = re.compile(r'(\w+)="((?:[^"\\]|\\.)*)"')
 
 
 def on_nova() -> bool:
-    """Whether this process runs governed SQL on the Nova gateway."""
+    """Whether this process runs governed SQL on the LakeSpace gateway."""
     from app.sql_frontend.engine import current_engine
 
     return current_engine().name == "nova"
@@ -48,7 +48,7 @@ def on_nova() -> bool:
 def _session(actor: SecurityContext) -> Any:
     from app.sql_frontend.engine import current_engine
 
-    # Nova signs in by identity assertion; it never takes the login password.
+    # LakeSpace signs in by identity assertion; it never takes the login password.
     return current_engine().connect_as_caller(actor.principal, "", identity=actor)
 
 

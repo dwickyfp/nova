@@ -41,6 +41,8 @@ product behavior unless it says so.
 - [W5 cutover execution plan](W5_CUTOVER_PLAN.md): readiness gates by
   lane, the window's ordered steps with a gate and rollback each, the point
   of no return and the rehearsals.
+- [Native Snowflake reader](SNOWFLAKE_READER.md): accepted design for a
+  read-only Snowflake linked database, postponed until after W5.
 - [LakeSpace hybrid backend roadmap](../../roadmap/BACKEND_RUST.md) covers
   the post-W5 Rust front door, Python service boundary and route-by-route
   migration alongside the engine v2.1 waves.

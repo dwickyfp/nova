@@ -996,7 +996,7 @@ REFUSED = (LakeSpaceException, HTTPException)
 
 
 @pytest.mark.parametrize("claim", [
-    # A service or metadata login name with no Nova sign-in session.
+    # A service or metadata login name with no LakeSpace sign-in session.
     {"username": "nova_meta_web", "session_id": "nova_meta_web", "active_role": "NOVA_SERVICE"},
     {"username": "root", "session_id": "root-login", "active_role": "ACCOUNTADMIN"},
     # A forged scheduled-task session with no impersonated engine connection.

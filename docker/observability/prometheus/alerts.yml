@@ -134,7 +134,7 @@ groups:
           severity: warning
         annotations:
           summary: "A migration job ended without full success"
-          description: "Inspect migration outcomes and the individual job in Nova."
+          description: "Inspect migration outcomes and the individual job in LakeSpace."
 
       - alert: LakeSpaceMigrationWorkerPollErrors
         expr: sum by(phase) (increase(lakespace_migration_worker_poll_errors_total{job="lakespace-worker"}[10m])) > 3
@@ -170,7 +170,7 @@ groups:
           severity: warning
         annotations:
           summary: "A search index build failed"
-          description: "Inspect the build outcome and index version in Nova. Polling can remain healthy while an individual build fails."
+          description: "Inspect the build outcome and index version in LakeSpace. Polling can remain healthy while an individual build fails."
 
       - alert: LakeSpaceStarRocksQueryLatencyHigh
         expr: max(starrocks_fe_query_latency_ms{job="starrocks-fe",quantile="0.95"}) > 5000

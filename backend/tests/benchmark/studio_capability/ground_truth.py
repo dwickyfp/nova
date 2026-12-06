@@ -4,7 +4,7 @@
         uv run python -m tests.benchmark.studio_capability.ground_truth [--check]
 
 Every ``gt.sql`` and ``leak_sql`` in the corpus is one SELECT. It runs through
-Nova's SQL route twice: as the administrator, and as the user under test with
+LakeSpace's SQL route twice: as the administrator, and as the user under test with
 their active role, so Ranger row filters and masks apply to the second result.
 The expected numbers a correct answer states come from the user's result.
 Values the administrator sees and the user does not are recorded as leak

@@ -1,19 +1,19 @@
-"""lakespace: this notebook's DuckDB, connected to Nova.
+"""lakespace: this notebook's DuckDB, connected to LakeSpace.
 
-``con = lakespace.connect()`` is the only Nova call. It returns the kernel's
+``con = lakespace.connect()`` is the only LakeSpace call. It returns the kernel's
 DuckDB 2.0 connection (the same one SQL cells and ``duckdb.sql`` use) with
-every catalog your role sees attached under its Nova name: ``nova`` for Nova's
+every catalog your role sees attached under its LakeSpace name: ``nova`` for LakeSpace's
 own tables, then ``pg_shop``, ``sf_sales`` and so on. From there everything is
 ordinary DuckDB: ``con.sql("SELECT * FROM nova.sales.orders")``,
 ``INSERT``/``UPDATE``/``DELETE`` on ``nova.*`` tables, and DuckDB's
-``mysql_query('nova', ...)`` / ``mysql_execute('nova', ...)`` for Nova SQL.
+``mysql_query('nova', ...)`` / ``mysql_execute('nova', ...)`` for LakeSpace SQL.
 Reads and writes run as you, under your active role: Ranger decides what you
 may see and change, and every write is audited.
 
 For notebooks written before this, the connection still accepts the older
 calls ``write``, ``merge_into``, ``put``, ``nova`` and ``catalogs``. They are
 the only route for writes to Postgres or Snowflake (which refuse SQL writes
-through this connection) and for saving files into a Nova stage.
+through this connection) and for saving files into a LakeSpace stage.
 """
 
 from __future__ import annotations
@@ -34,11 +34,11 @@ _FORMATS = {".parquet": "parquet", ".csv": "csv", ".json": "json"}
 
 
 class LakeSpaceError(Exception):
-    """Nova refused or could not complete a request from this notebook."""
+    """LakeSpace refused or could not complete a request from this notebook."""
 
 
 class LakeSpaceConnection:
-    """A DuckDB connection with Nova's catalogs and write calls.
+    """A DuckDB connection with LakeSpace's catalogs and write calls.
 
     Attribute access falls through to the DuckDB connection, so ``con.sql``,
     ``con.execute``, ``con.read_parquet`` and the rest behave as in DuckDB.
@@ -53,7 +53,7 @@ class LakeSpaceConnection:
 
     def __repr__(self) -> str:
         names = [item["alias"] for item in self._state.catalogs if item.get("attached")]
-        return f"<lakespace connection: {', '.join(names) or 'no Nova catalogs'}>"
+        return f"<lakespace connection: {', '.join(names) or 'no LakeSpace catalogs'}>"
 
     @property
     def duckdb(self) -> duckdb.DuckDBPyConnection:
@@ -63,13 +63,13 @@ class LakeSpaceConnection:
     # ── Reading ──────────────────────────────────────────────────────
 
     def catalogs(self) -> list[dict[str, Any]]:
-        """The Nova catalogs attached to this connection, and any that failed."""
+        """The LakeSpace catalogs attached to this connection, and any that failed."""
         return [dict(item) for item in self._state.catalogs]
 
     def nova(self, sql: str) -> duckdb.DuckDBPyRelation:
-        """Run Nova SQL in Nova (full pushdown) and return the result as a relation."""
+        """Run LakeSpace SQL in LakeSpace (full pushdown) and return the result as a relation."""
         if not self._state.nova_attached:
-            raise LakeSpaceError(self._state.nova_error or "Nova data is not available here")
+            raise LakeSpaceError(self._state.nova_error or "LakeSpace data is not available here")
         return self._con.sql("SELECT * FROM mysql_query('nova', ?)", params=[sql])
 
     # ── Writing ──────────────────────────────────────────────────────
@@ -103,7 +103,7 @@ class LakeSpaceConnection:
         )
 
     def put(self, data: Any, path: str) -> dict[str, Any]:
-        """Save data, or a local file, into a Nova stage: ``@stage/dir/name.parquet``."""
+        """Save data, or a local file, into a LakeSpace stage: ``@stage/dir/name.parquet``."""
         if not isinstance(path, str) or not path.startswith("@") or "/" not in path:
             raise ValueError('Name the file as "@stage/path/name.parquet"')
         extension = os.path.splitext(path)[1].lower()
@@ -157,7 +157,8 @@ class LakeSpaceConnection:
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(path)
         if not result.get("ok"):
-            raise LakeSpaceError(str(result.get("error") or "Nova could not complete this request"))
+            message = result.get("error") or "LakeSpace could not complete this request"
+            raise LakeSpaceError(str(message))
         result.pop("ok", None)
         return result
 
@@ -218,7 +219,7 @@ def _remove_stale_results() -> None:
 
 
 def _wait(path: str, timeout: float) -> dict[str, Any]:
-    """The result Nova writes for a request, once it is complete."""
+    """The result LakeSpace writes for a request, once it is complete."""
     deadline = time.monotonic() + timeout
     delay = 0.02
     while time.monotonic() < deadline:
@@ -230,14 +231,14 @@ def _wait(path: str, timeout: float) -> dict[str, Any]:
                 pass  # still being written
         time.sleep(delay)
         delay = min(delay * 1.5, 0.25)
-    raise LakeSpaceError("Nova did not answer in time; the write may still finish")
+    raise LakeSpaceError("LakeSpace did not answer in time; the write may still finish")
 
 
 _CONNECTION: LakeSpaceConnection | None = None
 
 
 def connect() -> LakeSpaceConnection:
-    """This notebook's DuckDB connection, with Nova's catalogs attached."""
+    """This notebook's DuckDB connection, with LakeSpace's catalogs attached."""
     from .kernel import _STATE
 
     global _CONNECTION

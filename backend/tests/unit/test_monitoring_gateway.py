@@ -1,4 +1,4 @@
-"""Monitoring on the Nova gateway: SHOW QUERIES, CANCEL QUERY and its metrics.
+"""Monitoring on the LakeSpace gateway: SHOW QUERIES, CANCEL QUERY and its metrics.
 
 Everything runs in the caller's own gateway session; the gateway decides what
 the caller sees or stops. StarRocks stays the default and is unchanged.

@@ -4,7 +4,7 @@ Run against the development stack as a QA user (no administrator):
 
 - Pages (NDV-CHART-016): a SQL dataset with about 262,000 distinct keys is read
   page by page. Pages are disjoint, in order, equal to the same SQL run through
-  Nova's SQL endpoint with LIMIT/OFFSET, and stop at the 10,000-row offset cap.
+  LakeSpace's SQL endpoint with LIMIT/OFFSET, and stop at the 10,000-row offset cap.
   The API process's resident memory is sampled before and after.
 - Bursts (NDV-CACHE-011): many chart queries at once from one person. Each one
   either answers or is refused with 429; none fails with a server error, the
@@ -115,7 +115,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                                        json={**base, "offset": 10_001})
             probe.steps.append({"request": "page past the cap", "status": beyond.status_code})
             probe.check("a page past the cap is refused", beyond.status_code == 422)
-            # Nova's SQL endpoint returns at most 500 rows, so the oracle reads twice.
+            # LakeSpace's SQL endpoint returns at most 500 rows, so the oracle reads twice.
             want = []
             for start in (2 * PAGE, 2 * PAGE + PAGE // 2):
                 oracle = (await probe.call(f"oracle rows at {start}", "POST",

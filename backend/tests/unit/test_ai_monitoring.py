@@ -41,7 +41,7 @@ def event(name="one", at="2026-09-25T10:00:00", **kwargs):
     values = dict(
         user="alice",
         source="assistant",
-        action="Nova Studio / Assistant",
+        action="LakeStudio / Assistant",
         model="model-a",
         prompt=100,
         completion=20,

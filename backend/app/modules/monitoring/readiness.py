@@ -1,6 +1,6 @@
 """Production readiness audit — read-only findings against a running cluster.
 
-StarRocks provides Nova's analytical engine. This module audits an already-deployed
+StarRocks provides LakeSpace's analytical engine. This module audits an already-deployed
 cluster and answers the operator's question *"is this cluster actually production
 grade right now?"* without ever mutating it — no node is added, dropped, moved
 or restarted, and no application data is touched.
@@ -8,7 +8,7 @@ or restarted, and no application data is touched.
 Attribution: the finding taxonomy and thresholds are adapted from the
 production acceptance automation in
 ``abdull93/StarRocks-Production-automation`` (``sr/production_acceptance.py``),
-rewritten against Nova's system-pool reads instead of SSH. The key idea carried
+rewritten against LakeSpace's system-pool reads instead of SSH. The key idea carried
 over verbatim is the **status vocabulary**:
 
 - ``PASS``          — proven good from inside the engine.
@@ -342,7 +342,7 @@ def assess_storage(data: AuditInput) -> list[Finding]:
 def assess_security(data: AuditInput) -> list[Finding]:
     """The engine's ``root`` account must not accept an empty password.
 
-    Nova itself never exposes ``root`` (Docker-internal only, AGENTS.md §5).
+    LakeSpace itself never exposes ``root`` (Docker-internal only, AGENTS.md §5).
     This is a check on the underlying cluster, reported because a cluster that
     still accepts an empty root password is not production grade.
     """
@@ -368,7 +368,7 @@ def assess_security(data: AuditInput) -> list[Finding]:
 
 
 def external_gate_findings(metrics_ready: bool = True) -> list[Finding]:
-    """Gates Nova cannot prove from inside the engine.
+    """Gates LakeSpace cannot prove from inside the engine.
 
     Always emitted as ``REVIEW``. The lab's acceptance run makes the same
     distinction; omitting them would let an audit read as fully green while

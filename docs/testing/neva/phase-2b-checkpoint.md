@@ -7,7 +7,7 @@ and judge as [phase 0](phase-0-checkpoint.md) and [phase 2](phase-2-checkpoint.m
 40 tasks × 3 runs = 120 turns. Facts checked against the engine with read-only
 SQL (best month for sales, revenue per channel, order counts per dataset).
 
-Runner changes since phase 2 (closer to the real app, see `backend/scripts/neva_golden_run.py`):
+Runner changes since phase 2 (closer to the real app, see `backend/scripts/astro_golden_run.py`):
 SQL tasks also send the `query_failed` event the SQL Workspace sends, and each
 stream is read to the end like the panel.
 

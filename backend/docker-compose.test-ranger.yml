@@ -24,7 +24,7 @@ services:
     # reachable by BE. Admin joins it for the service's JDBC connection.
     networks:
       - default
-      - nova
+      - lakespace
       - ranger-policy
 
   ranger-bootstrap:
@@ -40,5 +40,5 @@ volumes:
     name: "${COMPOSE_PROJECT_NAME}_ranger_solr_data"
 
 networks:
-  nova:
+  lakespace:
   ranger-policy:

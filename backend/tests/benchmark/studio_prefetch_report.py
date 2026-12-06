@@ -286,7 +286,7 @@ def main() -> None:
     if args.backend_root is not None:
         backend = args.backend_root.resolve()
         if not (backend / "app/modules/assistant/service.py").is_file():
-            parser.error("--backend-root must contain the Nova backend")
+            parser.error("--backend-root must contain the LakeSpace backend")
         sys.path.insert(0, str(backend))
     elif importlib.util.find_spec("app") is None:
         sys.path.insert(0, str(Path(__file__).resolve().parents[2]))

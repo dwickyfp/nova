@@ -1,1 +1,1 @@
-"""Repeatable demo fixtures for Nova Intelligence."""
+"""Repeatable demo fixtures for LakeSpace Intelligence."""

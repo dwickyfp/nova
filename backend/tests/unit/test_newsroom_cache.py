@@ -343,7 +343,7 @@ async def test_same_role_readers_of_different_cities_never_share_a_proof(room):
 async def test_a_reader_moved_to_another_city_loses_the_old_city_at_once(room):
     assert await subjects(room, "news_bandung") == [BANDUNG]
 
-    # An administrator changes the reader's city scope through Nova.
+    # An administrator changes the reader's city scope through LakeSpace.
     room.warehouse.principals["news_bandung"].scopes = {"city": {"Jakarta"}}
     await room.cache.bump()
 
