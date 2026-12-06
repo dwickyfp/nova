@@ -15,12 +15,15 @@ The app keeps only what it owns (coordinator decisions, 6 December 2026):
   ``ALTER``, ``DROP`` or ``EXECUTE TASK`` of an app task, from the analysis's
   ``task`` and ``task_alter`` details
   (``app.modules.task_orchestration.gateway_ddl``);
-* ML training, prediction and forecasting (``CREATE ML_MODEL``,
-  ``ML_PREDICT``, ``ML_FORECAST``, ``ML_MATERIALIZE``).
+* ``CREATE MODEL ... AS query``, from the analysis's ``model`` detail: the
+  app's ML engine trains it as the caller after the gateway's
+  ``AuthorizeCreateModel`` (``app.modules.ml_engine.gateway_models``).
 
-ML still goes through the app's statement pipeline until the gateway reports
-model definitions: ``QueryService`` routes it there before any analysis, and
-W5_CUTOVER_PLAN.md records it as open.
+The app's own ML syntax (``CREATE ML_MODEL``, ``ML_PREDICT``, ``ML_FORECAST``,
+``ML_MATERIALIZE``) still goes through the app's statement pipeline:
+``QueryService`` routes it there before any analysis until the gateway's
+``FORECAST`` and ``PREDICT`` table functions replace it, and
+W5_CUTOVER_PLAN.md records that as open.
 Everything else, AI functions included, runs on the gateway.
 """
 
@@ -143,6 +146,7 @@ async def run_statement(
     row_sink: Any = None,
     parameters: Any = None,
     transaction_active: bool = False,
+    tenant: str = "default",
 ) -> QueryResult:
     """Analyse and run one statement on the caller's gateway session."""
     username = security.principal
@@ -220,6 +224,39 @@ async def run_statement(
             object_type="USER", object_name=item.user.name, status="SUCCESS",
             session_id=session_id, active_role=role,
         )
+    elif item.model is not None:
+        from app.modules.ml_engine.gateway_models import (
+            ModelStatementRefused,
+            train_from_analysis,
+        )
+
+        started = time.monotonic()
+        try:
+            columns, rows, _ = await train_from_analysis(
+                item.model, security=security, session_id=session_id, database=database,
+                schema=schema, tenant=tenant,
+            )
+        except ValueError as exc:
+            # ``ModelStatementRefused`` and the ML engine's own refusals.
+            from app.modules.query.service import _redact_error_message
+
+            message = _redact_error_message(str(exc))
+            await audit("ERROR", text=text, error=message)
+            code = "model_statement_refused" if isinstance(exc, ModelStatementRefused) else (
+                "execution_error"
+            )
+            return _failure(sql, message, code, item)
+        except Exception as exc:
+            from app.modules.query.service import _redact_error_message
+
+            await audit("ERROR", text=text, error=_redact_error_message(str(exc)))
+            raise
+        result = QueryResult(
+            columns=columns, rows=rows, row_count=len(rows),
+            elapsed_ms=(time.monotonic() - started) * 1000,
+            original_sql=redact_for_output(sql), executed_sql=redact_for_output(sql),
+        )
+        await audit("SUCCESS", text=text, result=result)
     elif await app_owned_task(item, database, schema):
         from app.modules.task_orchestration.ddl import TaskDDLError
         from app.modules.task_orchestration.gateway_ddl import apply_task_statement

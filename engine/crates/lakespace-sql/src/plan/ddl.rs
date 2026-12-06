@@ -569,6 +569,14 @@ pub(super) fn partition(p: &PartitionTransform) -> Result<Partition> {
 
 /// Checks `CREATE TABLE`.
 pub(crate) fn plan_create(c: &Create) -> Result<CreatePlan> {
+    if matches!(c.body, CreateBody::Model { .. }) {
+        // The app trains models: its statement path reads the analysis's
+        // `model` detail and asks `AuthorizeCreateModel` first.
+        return Err(unsupported("CREATE MODEL on this connection").with_hint(
+            "run CREATE MODEL in a LakeStudio worksheet or over the MySQL connection, \
+             where LakeSpace trains the model",
+        ));
+    }
     let CreateBody::Table(t) = &c.body else {
         return Err(unsupported(&format!(
             "CREATE {}",

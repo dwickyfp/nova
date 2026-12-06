@@ -130,6 +130,35 @@ remove the example database only if it contains no work you need:
 DROP DATABASE ml_examples;
 ```
 
+## Train a model on the LakeSpace engine
+
+On the LakeSpace engine, write `CREATE MODEL`. LakeSpace checks that your
+active role holds **CREATE MODEL** on the current schema before it reads any
+data, then trains the model from the query with your data permissions:
+
+```sql
+CREATE MODEL loyalty
+  TYPE = CLASSIFICATION
+  TARGET = loyal
+  OPTIONS = (ALGORITHM = random_forest FEATURES = (visits, spend))
+AS SELECT visits, spend, loyal FROM training_examples;
+```
+
+- `TYPE` is `CLASSIFICATION`, `REGRESSION`, `FORECAST`, `ANOMALY` or
+  `CLUSTERING`. The first three need `TARGET`.
+- A forecast names its time column with `TIMESTAMP_COLUMN` and at most one
+  series column with `SERIES = (column)`.
+- `OPTIONS` takes `ALGORITHM`, `FEATURES`, `HYPERPARAMETERS` (a JSON object
+  in quotes), `TEST_SIZE`, `HORIZON`, `FREQUENCY` and `MODE` (`FAST`,
+  `BALANCED` or `BEST`). Any other property or option is refused before
+  training.
+- `CREATE MODEL` refuses a name that already exists. `CREATE OR REPLACE MODEL`
+  trains a new version of it, and `CREATE MODEL IF NOT EXISTS` leaves it as
+  it is.
+
+The result is the same as `CREATE ML_MODEL`'s. Predictions and forecasts
+still use `ML_PREDICT` and `ML_FORECAST` with an alias.
+
 ## Limits and errors
 
 - Training needs enough usable rows. Classification also needs enough examples

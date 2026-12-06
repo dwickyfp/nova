@@ -248,6 +248,50 @@ async def test_a_sql_task_after_a_gateway_task_runs_on_the_gateway(
     assert session.executed == [sql]
 
 
+async def test_create_model_trains_in_the_app_from_the_analysis(
+    monkeypatch, audits, no_app_grammar,
+) -> None:
+    sql = "CREATE MODEL churn TYPE = CLASSIFICATION TARGET = churned AS SELECT * FROM c"
+    create = _kind(SELECT, "create model", detail={"model": {
+        "name": "churn", "or_replace": False, "if_not_exists": False,
+        "properties": {"TYPE": "CLASSIFICATION", "TARGET": "churned"},
+        "query": "SELECT * FROM c",
+    }})
+    session = _Session({sql: _analysis(create)})
+    service, _ = _service(monkeypatch, session)
+    trained = []
+
+    async def train(model, *, security, session_id, database, schema, tenant):
+        trained.append((model.name, model.query, security.principal, database))
+        return ["model_name", "version"], [["churn", 1]], "trained"
+
+    async def pipeline(**kwargs):
+        raise AssertionError("the app statement pipeline is not used")
+
+    monkeypatch.setattr("app.modules.ml_engine.gateway_models.train_from_analysis", train)
+    monkeypatch.setattr(service, "_execute_planned", pipeline)
+    result = await _run(service, sql)
+    assert trained and trained[0][:2] == ("churn", "SELECT * FROM c")
+    assert result.rows == [["churn", 1]] and result.error is None
+    assert result.statement_kind == "create model"
+    assert session.executed == []
+
+
+async def test_a_model_the_app_cannot_train_is_a_failed_result(
+    monkeypatch, audits, no_app_grammar,
+) -> None:
+    sql = "CREATE MODEL m TYPE = REGRESSION AS SELECT 1"
+    create = _kind(SELECT, "create model", detail={"model": {
+        "name": "m", "properties": {"TYPE": "REGRESSION"}, "query": "SELECT 1",
+    }})
+    session = _Session({sql: _analysis(create)})
+    service, _ = _service(monkeypatch, session)
+    result = await _run(service, sql)
+    assert result.error == "CREATE MODEL TYPE = REGRESSION needs TARGET"
+    assert result.error_code == "model_statement_refused"
+    assert session.executed == []
+
+
 async def test_ml_statements_still_go_to_the_app(monkeypatch, audits) -> None:
     assert native.is_ml_statement("SELECT ML_PREDICT('m', a) FROM t")
     assert native.is_ml_statement("  create ml_model m TYPE = REGRESSION AS SELECT 1")

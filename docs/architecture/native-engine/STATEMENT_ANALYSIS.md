@@ -56,7 +56,7 @@ Each statement has these fields:
 | `target` | Index in `objects` of what the statement writes, creates, alters or drops, for lineage. `null` for a query |
 | `parameters` | `positional` is the number of `?` placeholders, or the highest `$n`. `named` lists the `IDENTIFIER(:name)` names |
 | `columns` | Only with `bind: true`, and only for a query: `{name, type, nullable}` with the LakeSpace type name, from the session's catalog and its active role's policies |
-| `detail` | Only for statements the app still applies itself on LakeSpace (W5 R11). `user` for `CREATE`, `ALTER` and `DROP USER`: `action` (`create`, `set`, `unset`, `reset_password`, `rename`, `drop`, `other`), `name`, `properties` (upper-case keys, booleans and strings as JSON and anything else as written), `unset`, `if_exists`, `if_not_exists`, `or_replace` and `rename_to`. The app applies these through its user store. `task` for `CREATE TASK`: `name`, `language` (`sql` or `python`), `body` (the SQL statements as the engine prints them, or the Python code), `after`, `when` (`streams` and `connectives`), `properties`, `or_replace` and `if_not_exists`. The app scheduler keeps Python bodies and mixed graphs. `task_alter` for `ALTER TASK`: `action` (`resume`, `suspend`, `set`, `unset`, `add_after`, `remove_after`, `other`), `name`, `if_exists`, `properties`, `unset`, `after` and `resume_after`. In `properties`, a list is a JSON array and `SCHEDULE` is `{"every": "5 MINUTES"}` or `{"cron": ..., "timezone": ...}`. Nothing in it is bound |
+| `detail` | Only for statements the app still applies itself on LakeSpace (W5 R11). `user` for `CREATE`, `ALTER` and `DROP USER`: `action` (`create`, `set`, `unset`, `reset_password`, `rename`, `drop`, `other`), `name`, `properties` (upper-case keys, booleans and strings as JSON and anything else as written), `unset`, `if_exists`, `if_not_exists`, `or_replace` and `rename_to`. The app applies these through its user store. `task` for `CREATE TASK`: `name`, `language` (`sql` or `python`), `body` (the SQL statements as the engine prints them, or the Python code), `after`, `when` (`streams` and `connectives`), `properties`, `or_replace` and `if_not_exists`. The app scheduler keeps Python bodies and mixed graphs. `task_alter` for `ALTER TASK`: `action` (`resume`, `suspend`, `set`, `unset`, `add_after`, `remove_after`, `other`), `name`, `if_exists`, `properties`, `unset`, `after` and `resume_after`. `model` for `CREATE MODEL`: `name`, `or_replace`, `if_not_exists`, `properties` and `query` (the training query as the engine prints it); the app trains it after `AuthorizeCreateModel`. In `properties`, a list is a JSON array, `OPTIONS` is a JSON object and `SCHEDULE` is `{"every": "5 MINUTES"}` or `{"cron": ..., "timezone": ...}`. Nothing in it is bound |
 | `error` | `{code, sqlstate, message, position, statement_index, hint}` when the statement fails validation or binding. The other statements are still analysed |
 
 The analysis comes from the parse alone, so it reveals nothing about what
@@ -124,7 +124,7 @@ splitter (`common/sql_guard.py`), the ACCOUNTADMIN guard runs on each part,
 and every part is analysed without binding before the first one runs, so one
 confirmation covers the script. Binding waits until each part runs.
 
-The app keeps three intercepts, decided 6 December 2026:
+The app keeps four intercepts, decided 6 December 2026:
 
 - a `user` detail runs through the user store as the caller
   (`modules/auth/user_ddl.py`), with the Users page's authorization and audit;
@@ -133,12 +133,16 @@ The app keeps three intercepts, decided 6 December 2026:
   `ALTER`, `DROP` or `EXECUTE TASK` of an app task) is applied through the
   scheduler from the `task` and `task_alter` details
   (`modules/task_orchestration/gateway_ddl.py`), as the caller;
-- ML training, prediction and forecasting (`CREATE ML_MODEL`, `ML_PREDICT`,
-  `ML_FORECAST`, `ML_MATERIALIZE`), recognised lexically, go through the app's
+- a `model` detail (`CREATE MODEL ... AS query`) is trained by the app's ML
+  engine as the caller (`modules/ml_engine/gateway_models.py`), after the
+  gateway's `AuthorizeCreateModel`;
+- the app's own ML syntax (`CREATE ML_MODEL`, `ML_PREDICT`, `ML_FORECAST`,
+  `ML_MATERIALIZE`), recognised lexically, still goes through the app's
   pipeline.
 
-ML still uses the app grammar until the gateway reports ML forms. AI functions
-run on the gateway.
+The app's ML syntax uses the app grammar until the gateway's `FORECAST` and
+`PREDICT` table functions replace it (W5 R11). AI functions run on the
+gateway.
 
 ## Autopilot structural analysis
 
