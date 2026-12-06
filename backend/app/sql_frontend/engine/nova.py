@@ -616,6 +616,10 @@ def _bound_columns(schema: pa.Schema) -> tuple[BoundColumn, ...]:
     )
 
 
+#: Gateway ``GetTables`` kinds as the binder names them.
+_BOUND_KINDS = {"TABLE": "BASE TABLE", "VIEW": "VIEW"}
+
+
 class NovaCatalogProvider:
     """The binder's catalog on Nova, read through the caller's own session.
 
@@ -707,9 +711,16 @@ class NovaCatalogProvider:
 
     async def resolve_table(self, name: TableName) -> BoundTable | None:
         from app.sql_frontend.binding.models import BoundTable
+        from app.sql_frontend.errors import BindingError
 
-        columns = await self._columns(name)
-        return None if columns is None else BoundTable(name, "TABLE", columns)
+        listed = await self._listed(name)
+        if listed is None:
+            return None
+        # The binder names kinds as ``information_schema.tables`` does.
+        kind = _BOUND_KINDS.get(listed.table_type)
+        if kind is None:
+            raise BindingError(f"Unsupported object kind for {name.table}")
+        return BoundTable(name, kind, _bound_columns(listed.columns))
 
     async def get_columns(self, name: TableName) -> tuple[BoundColumn, ...]:
         return await self._columns(name) or ()

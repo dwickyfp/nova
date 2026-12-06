@@ -225,6 +225,10 @@ async fn nsql_show_001_show_returns_its_information_schema_view_body() {
             "select * from nova.information_schema.tasks",
         ),
         (
+            "show task runs in database nova",
+            "select * from nova.information_schema.task_runs",
+        ),
+        (
             "show dynamic tables in database nova",
             "select * from information_schema.dynamic_tables",
         ),
