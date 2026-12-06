@@ -187,8 +187,17 @@ keep the shapes of the StarRocks path:
 The `ACCOUNTADMIN` guards stay in the app as well as in the store. A store
 refusal keeps its status (403, 409, 503).
 
-Changing table privileges from these pages is refused with 501 until a grant
-on one object can resolve its engine object ID.
+Privileges on these pages are listed and changed through the caller's own
+engine session, because only the engine names an object by its object ID:
+`SHOW GRANTS TO ROLE` lists them, and `GRANT` and `REVOKE` change them
+(`LakeSpaceRoleAdmin.privileges` and `change_privilege`). The request and
+response shapes stay the Ranger ones, read with the LakeSpace meaning:
+`catalog`/`OBJECT_CATALOG` is the database, `database`/`OBJECT_DATABASE` the
+schema, and `object_name`/`OBJECT_NAME` the object. `OBJECT_TYPE` and the
+request `scope` are `SYSTEM` (the account), `CATALOG` (a database),
+`DATABASE` (a schema), the object kind (`TABLE`, `DYNAMIC TABLE`, ...), or
+`ALL <kind>` / `FUTURE <kind>`, so a listed row sent back revokes the same
+grant. Every name is written as a quoted identifier.
 
 The user endpoints go to `app.modules.users.lakespace_users.LakeSpaceUserAdmin`
 on LakeSpace. These are list, detail, create, update, password reset, drop,

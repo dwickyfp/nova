@@ -1,9 +1,10 @@
 """The users router's role endpoints on the LakeSpace engine.
 
 On LakeSpace the role endpoints answer from the PG policy store
-(``lakespace_roles``) and never reach StarRocks or Ranger; table privilege
-changes are refused explicitly; a refusal of the store keeps its own status.
-On StarRocks nothing changes.
+(``lakespace_roles``) and never reach StarRocks or Ranger; privileges are
+listed and changed through the caller's engine session (``SHOW GRANTS TO
+ROLE``, ``GRANT``, ``REVOKE``) in the Ranger request and response shapes; a
+refusal keeps its own status. On StarRocks nothing changes.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ def lakespace(monkeypatch):
         members=AsyncMock(return_value={"users": [], "nested_roles": [], "parent_roles": []}),
         add_member=AsyncMock(),
         remove_member=AsyncMock(),
+        change_privilege=AsyncMock(return_value="GRANT SELECT ON TABLE ..."),
     )
     monkeypatch.setattr(router, "lakespace_role_admin", admin)
     never = AsyncMock(side_effect=AssertionError("StarRocks or Ranger was asked"))
@@ -81,17 +83,28 @@ async def test_role_endpoints_answer_from_the_policy_store(lakespace) -> None:
     assert lakespace.remove_member.await_count == 2
 
 
-async def test_table_privilege_changes_are_refused_on_lakespace(lakespace) -> None:
+async def test_table_privilege_changes_run_in_the_engine_on_lakespace(lakespace) -> None:
     from app.modules.users.schemas import RolePrivilegeChange
 
     body = RolePrivilegeChange(
-        scope="TABLE", selector_mode="specific", database="sales", object_name="orders",
-        privilege="SELECT",
+        scope="TABLE", selector_mode="specific", catalog="sales", database="public",
+        object_name="orders", privilege="SELECT",
     )
-    for change in (router.grant_privilege, router.revoke_privilege):
-        with pytest.raises(HTTPException) as refused:
-            await change("analyst", body, user=ADMIN)
-        assert refused.value.status_code == 501
+    granted = await router.grant_privilege("analyst", body, user=ADMIN)
+    assert granted == {"message": "Privilege granted to role 'analyst'",
+                       "sql": "GRANT SELECT ON TABLE ..."}
+    revoked = await router.revoke_privilege("analyst", body, user=ADMIN)
+    assert revoked["message"] == "Privilege revoked from role 'analyst'"
+    calls = lakespace.change_privilege.await_args_list
+    assert [c.kwargs["grant"] for c in calls] == [True, False]
+    assert all(c.args[1:] == ("analyst", body) for c in calls)
+    lakespace.change_privilege.side_effect = PermissionError("not permitted")
+    with pytest.raises(ForbiddenSQLError):
+        await router.grant_privilege("analyst", body, user=ADMIN)
+    lakespace.change_privilege.side_effect = ValueError("A schema is required")
+    with pytest.raises(HTTPException) as refused:
+        await router.revoke_privilege("analyst", body, user=ADMIN)
+    assert refused.value.status_code == 400
 
 
 async def test_refusals_keep_their_status_on_lakespace(lakespace) -> None:

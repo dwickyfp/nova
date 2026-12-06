@@ -132,8 +132,19 @@ roles on this page the same way, with these differences:
 - Putting a role inside another role is refused when it would make a loop.
 - A role that a user still has, or that owns an object, cannot be deleted.
   Take it away from its users and transfer what it owns first.
-- Changing table privileges on this page is not available yet. Use `GRANT` and
-  `REVOKE` in a worksheet.
+- Privileges on this page are the same ones `GRANT` and `REVOKE` give in a
+  worksheet, and a change runs as you, under your active role. In the
+  privilege form, **Catalog** is the LakeSpace database, **Database** is the
+  schema, and **Object** is the table, view or other object.
+- A **Scope** of `ALL TABLE` or `FUTURE TABLE` (and the same for views,
+  streams, tasks, stages, pipes and models) covers every object of that kind
+  in the **Catalog**, or only in the schema named under **Database**. Leave
+  **Object** empty for these scopes.
+- An administrator role can change any privilege. The owner of an object, or
+  a role that holds a privilege with grant option, can grant that privilege
+  on that one object. Only an administrator role can change privileges on the
+  account, a database, or `ALL` and `FUTURE` scopes.
+- A privilege on an object that has been deleted is no longer listed.
 
 ## Limits
 
