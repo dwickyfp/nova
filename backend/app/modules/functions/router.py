@@ -38,13 +38,13 @@ async def list_built_in_functions(
 
 @router.get("/udf", response_model=UDFListResponse)
 async def list_udfs(
-    _user: CurrentUser,
+    user: CurrentUser,
     database: str | None = None,
 ):
-    """List user-defined functions via SHOW FULL FUNCTIONS."""
+    """List the user-defined functions the caller may see."""
     try:
         functions, databases = await function_service.list_udfs_with_databases(
-            database=database
+            database=database, user=user
         )
     except Exception as e:
         logger.warning("UDF listing failed: %s", type(e).__name__)

@@ -957,9 +957,14 @@ class FunctionService:
             return list(rows), [d[0] for d in cur.description or ()]
 
     async def list_udfs_with_databases(
-        self, database: str | None = None
+        self, database: str | None = None, *, user: dict | None = None
     ) -> tuple[list[UDFResponse], list[str]]:
         """List UDFs, plus every database holding one.
+
+        On LakeSpace the caller's own gateway session lists the SQL functions
+        its active role may use (``SHOW USER FUNCTIONS IN ACCOUNT``); a function
+        lives in a schema, so its ``database`` is ``database.schema``. Nothing
+        is read as an administrator there.
 
         The pinned StarRocks lists functions one database at a time
         (``SHOW FULL FUNCTIONS FROM db``) and global functions separately
@@ -970,6 +975,12 @@ class FunctionService:
         full set of choices, so the UI filter keeps every option. Global
         functions have no database and appear only in the unfiltered list.
         """
+        from app.sql_frontend.engine import current_engine
+
+        if current_engine().signs_in_by_identity:
+            if user is None:
+                raise PermissionError("Listing functions on LakeSpace needs the caller")
+            return await self._gateway_udfs(database, user)
         global_rows, global_desc = await self._show("SHOW FULL GLOBAL FUNCTIONS")
         names = [str(row[0]) for row in (await self._show("SHOW DATABASES"))[0]]
         limit = asyncio.Semaphore(_UDF_SCAN_CONCURRENCY)
@@ -995,6 +1006,42 @@ class FunctionService:
                 databases.append(name)
             if not database or name == database:
                 functions += self._project_udfs(rows, desc, name, "database")
+        return functions, sorted(databases)
+
+    @staticmethod
+    async def _gateway_udfs(
+        database: str | None, user: dict
+    ) -> tuple[list[UDFResponse], list[str]]:
+        from app.modules.access_control.security_context import SecurityContext
+        from app.sql_frontend.engine import current_engine
+
+        identity = SecurityContext.from_session(user)
+        async with current_engine().connect_as_caller(
+            identity.principal, "", identity=identity
+        ) as session:
+            result = await session.execute(
+                "SHOW USER FUNCTIONS IN ACCOUNT", role=identity.active_role
+            )
+        functions: list[UDFResponse] = []
+        databases: set[str] = set()
+        for row in result.rows:
+            record = dict(zip(result.columns, row, strict=False))
+            where = f"{record['database_name']}.{record['schema_name']}"
+            databases.add(where)
+            if database and where != database:
+                continue
+            arguments = str(record.get("arguments") or "")
+            if arguments.startswith("(") and arguments.endswith(")"):
+                arguments = arguments[1:-1]
+            functions.append(UDFResponse(
+                name=str(record["name"]),
+                database=where,
+                function_type=str(record.get("language") or "SQL"),
+                scope="database",
+                args=arguments,
+                return_type=str(record.get("return_type") or ""),
+                body=record.get("body"),
+            ))
         return functions, sorted(databases)
 
     @staticmethod

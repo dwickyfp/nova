@@ -79,7 +79,7 @@ proxy addendum, [IDENTITY_ASSERTION.md](../native-engine/IDENTITY_ASSERTION.md),
 | Monitoring | `modules/monitoring/repository.py`, `routine_load/reconciler.py` | `admin("engine_monitoring")`, direct FE settings | System | Gateway metrics and `SHOW QUERIES` replace FE monitoring |
 | AI functions | `modules/llm_functions/*` | `admin("ai_functions")`, root connection | System | StarRocks UDF registration; no LakeSpace UDF sandbox yet (M6-001) |
 | Migration target | `modules/migration/repository.py` | `admin("migration_target")` | System | Table migration to Iceberg v3 is a W5 task (D4) |
-| Functions | `modules/functions/service.py` | `admin("object_lifecycle")` | System | StarRocks function DDL |
+| Functions | `modules/functions/service.py`, `functions/router.py` | On LakeSpace, `connect_as_caller` by identity and `SHOW USER FUNCTIONS IN ACCOUNT` for the UDF list; on StarRocks, `admin("object_lifecycle")` | **Port, LakeSpace-tested** for the UDF list (`test_a_role_with_usage_lists_the_function_and_one_without_does_not`) | On LakeSpace the list shows the SQL functions the active role may use, under `database.schema`, and reads nothing as an administrator. Creating and dropping a function from the page answer 501 there (StarRocks UDF forms); `CREATE FUNCTION` and `DROP FUNCTION` run in a worksheet. The built-in reference list is static and reaches no engine |
 
 ## Gaps to close, in order
 
