@@ -82,12 +82,12 @@ export function taskName(fileName: string) {
 
 /**
  * A `CREATE TASK ... LANGUAGE PYTHON` statement that runs the notebook's code
- * cells in order: Python as written, SQL through novaduck (LakeSpace SQL
+ * cells in order: Python as written, SQL through lakespace (LakeSpace SQL
  * cells through the `nova` catalog), Markdown as comments. The person reviews
  * it in a SQL file and runs it; a new task starts suspended.
  */
 export function notebookTaskSql(fileName: string, cells: NotebookCell[], packages: string[]) {
-  const lines = ["import novaduck", "con = novaduck.connect()"];
+  const lines = ["import lakespace", "con = lakespace.connect()"];
   for (const cell of cells) {
     if (!cell.source.trim()) continue;
     lines.push("");

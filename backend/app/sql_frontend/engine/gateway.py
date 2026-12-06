@@ -1,7 +1,7 @@
 """Flight SQL client for the Nova gateway (ADR-003 D2.2 and its addendum).
 
 The Nova implementation of the Engine Port and the MySQL proxy reach the Rust
-gateway (``engine/crates/nova-gateway``) through this client. It opens one
+gateway (``engine/crates/lakespace-gateway``) through this client. It opens one
 gateway session per identity with a signed identity assertion
 (docs/architecture/native-engine/IDENTITY_ASSERTION.md) and runs statements
 on that session:
@@ -10,6 +10,9 @@ on that session:
   returned ticket. Rows arrive as Arrow record batches, one at a time, and are
   never collected into one result here.
 * ``update``: ``DoPut`` with a statement update, for statements without rows.
+* ``analyze``: the ``AnalyzeStatements`` action (``lakespace-analysis/1``,
+  ``app.sql_frontend.engine.analysis``): a script parsed, validated and
+  classified without running it.
 * ``close``: the ``CloseSession`` action.
 
 A gateway error becomes ``GatewayFailure`` with the ``lakespace-*`` fields the
@@ -19,7 +22,7 @@ expired session raises ``GatewaySessionExpired``: the caller signs a fresh
 assertion and opens a new session, and never replays a statement whose
 outcome is unknown.
 
-The Nova engine uses it when ``NOVA_ENGINE=nova``; StarRocks stays the default
+The Nova engine uses it when ``LAKESPACE_ENGINE=nova``; StarRocks stays the default
 until the W5 cutover. The Flight SQL messages are a handful of short protobuf
 messages, encoded here by hand so no protobuf runtime is needed.
 """
@@ -27,6 +30,7 @@ messages, encoded here by hand so no protobuf runtime is needed.
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import threading
 from collections.abc import Iterator, Mapping
@@ -38,7 +42,19 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.flight as flight
 
+from app.sql_frontend.engine.analysis import (
+    ACTION as ANALYZE_ACTION,
+)
+from app.sql_frontend.engine.analysis import (
+    AnalysisFormatError,
+    StatementAnalysis,
+    analysis_request,
+    parse_analysis,
+)
 from app.sql_frontend.engine.assertion import authorization_header
+from app.sql_frontend.engine.autopilot import AutopilotStructure
+from app.sql_frontend.engine.dataset import FORMAT as DATASET_FORMAT
+from app.sql_frontend.engine.dataset import DatasetQuery
 
 _SQL = "type.googleapis.com/arrow.flight.protocol.sql."
 #: The ``lakespace-*`` metadata the gateway sets on an error status.
@@ -307,7 +323,7 @@ def _failure(
         if signing_in:
             return GatewaySignInRefused("The gateway refused the identity assertion", fields)
         return GatewaySessionExpired(message, fields, before_statement=before_statement)
-    unreachable = isinstance(error, (flight.FlightUnavailableError, flight.FlightTimedOutError))
+    unreachable = isinstance(error, flight.FlightUnavailableError | flight.FlightTimedOutError)
     return GatewayFailure(message, fields, unreachable=unreachable)
 
 
@@ -375,9 +391,11 @@ class GatewaySession:
     def query(self, sql: str) -> GatewayResult:
         """Run a statement with rows and stream its batches."""
         descriptor = flight.FlightDescriptor.for_command(_statement("CommandStatementQuery", sql))
+        return self._query_result(descriptor, first=True)
+
+    def _query_result(self, descriptor: flight.FlightDescriptor, *, first: bool) -> GatewayResult:
         info = self._client._call(
-            lambda: self._client._flight.get_flight_info(descriptor, self._options()),
-            first=True,
+            lambda: self._client._flight.get_flight_info(descriptor, self._options()), first=first
         )
         query_id = _text(info.app_metadata or b"")
         if not info.endpoints:
@@ -397,32 +415,72 @@ class GatewaySession:
             if chunk.data is not None:
                 yield chunk.data
 
-    def describe(self, sql: str) -> pa.Schema:
-        """Ask the session's policy-aware planner for a projection's Arrow schema."""
-        def action(name: str, body: bytes) -> list:
-            request = flight.Action(name, _any("Action" + name + "Request", body))
-            return self._client._call(
-                lambda: list(self._client._flight.do_action(request, self._options()))
-            )
+    def dataset_query(self, sql: str, parameters: list[dict]) -> DatasetQuery:
+        body = json.dumps({"format": DATASET_FORMAT, "sql": sql, "parameters": parameters}).encode()
+        action = flight.Action("PrepareDatasetQuery", body)
+        replies = self._client._call(
+            lambda: list(self._client._flight.do_action(action, self._options())), first=True
+        )
+        try:
+            [reply] = replies
+            return DatasetQuery.read(json.loads(bytes(reply.body)))
+        except (TypeError, ValueError):
+            raise GatewayFailure("Invalid dataset query description") from None
 
-        replies = action("CreatePreparedStatement", _bytes_field(1, sql.encode()))
+    def _prepared_action(self, name: str, body: bytes) -> list:
+        request = flight.Action(name, _any("Action" + name + "Request", body))
+        return self._client._call(
+            lambda: list(self._client._flight.do_action(request, self._options()))
+        )
+
+    @contextlib.contextmanager
+    def _prepared(self, sql: str) -> Iterator[tuple[bytes, dict[int, bytes]]]:
+        replies = self._prepared_action("CreatePreparedStatement", _bytes_field(1, sql.encode()))
         try:
             [reply] = replies
             envelope = _message_fields(bytes(reply.body))
             if envelope[1] != (_SQL + "ActionCreatePreparedStatementResult").encode():
-                raise ValueError("unexpected Flight SQL response")
+                raise ValueError
             prepared = _message_fields(envelope[2])
             handle = prepared[1]
             if not handle:
-                raise ValueError("missing prepared statement handle")
+                raise ValueError
         except (KeyError, ValueError):
             raise GatewayFailure("Invalid projection description") from None
         try:
-            return pa.ipc.read_schema(pa.py_buffer(prepared[2]))
-        except (KeyError, pa.ArrowException):
-            raise GatewayFailure("Invalid projection schema") from None
+            yield handle, prepared
         finally:
-            action("ClosePreparedStatement", _bytes_field(1, handle))
+            self._prepared_action("ClosePreparedStatement", _bytes_field(1, handle))
+
+    def describe(self, sql: str) -> pa.Schema:
+        """Ask the session's policy-aware planner for a projection's Arrow schema."""
+        with self._prepared(sql) as (_, prepared):
+            try:
+                return pa.ipc.read_schema(pa.py_buffer(prepared[2]))
+            except (KeyError, pa.ArrowException):
+                raise GatewayFailure("Invalid projection schema") from None
+
+    def bound_query(self, sql: str, batch: pa.RecordBatch) -> GatewayResult:
+        with self._prepared(sql) as (handle, _):
+            descriptor = flight.FlightDescriptor.for_command(
+                _any("CommandPreparedStatementQuery", _bytes_field(1, handle))
+            )
+
+            def bind() -> None:
+                writer, response = self._client._flight.do_put(
+                    descriptor, batch.schema, self._options()
+                )
+                try:
+                    writer.write_batch(batch)
+                    writer.done_writing()
+                    metadata = response.read()
+                    if metadata is None or _message_fields(bytes(metadata)).get(1) != handle:
+                        raise GatewayFailure("Gateway did not confirm the parameter binding")
+                finally:
+                    writer.close()
+
+            self._client._call(bind)
+            return self._query_result(descriptor, first=False)
 
     def metrics(self) -> str:
         """The gateway's Prometheus exposition; only ``accountadmin`` may read it."""
@@ -483,6 +541,16 @@ class GatewaySession:
         # The gateway checks the session before it reads the statement.
         return _update_count(self._client._call(put, first=True))
 
+    def check_autopilot_sandbox(self, principal: str, role: str, database: str) -> None:
+        body = json.dumps({"principal": principal, "role": role, "database": database}).encode()
+        def check():
+            return list(self._client._flight.do_action(
+                flight.Action("CheckAutopilotSandbox", body), self._options(),
+            ))
+        result = self._client._call(check, first=True)
+        if len(result) != 1 or result[0].body.to_pybytes() != b"{}":
+            raise AnalysisFormatError("the gateway did not confirm the sandbox scope")
+
     def authorize_create_model(self) -> None:
         """Ask whether the active role may create an ML model in the current schema.
 
@@ -499,6 +567,66 @@ class GatewaySession:
             )
 
         self._client._call(ask, first=True)
+
+    def autopilot_structure(self, sql: str, *, mapping: Mapping[str, str] | None = None,
+                                  sandbox: str | None = None) -> AutopilotStructure:
+        body = json.dumps({"format": "lakespace-autopilot-request/1", "sql": sql,
+                           "mapping": dict(mapping or {}), "sandbox": sandbox}).encode()
+
+        def ask() -> list:
+            return list(self._client._flight.do_action(
+                flight.Action("AnalyzeAutopilotQuery", body), self._options()
+            ))
+
+        results = self._client._call(ask, first=True)
+        if len(results) != 1:
+            raise AnalysisFormatError("The gateway returned no workload structure")
+        return AutopilotStructure.model_validate_json(results[0].body.to_pybytes())
+
+    def verify_semantic_query(self, expected: str, supplied: str) -> bool:
+        body = json.dumps({"format": "lakespace-verify-semantic/1",
+                           "expected": expected, "supplied": supplied}).encode()
+
+        def ask() -> list:
+            return list(self._client._flight.do_action(
+                flight.Action("VerifySemanticQuery", body), self._options(),
+            ))
+
+        results = self._client._call(ask, first=True)
+        if len(results) != 1:
+            raise AnalysisFormatError("Missing semantic verification")
+        result = json.loads(results[0].body.to_pybytes())
+        if (not isinstance(result, dict) or result.get("format") !=
+                "lakespace-semantic-verification/1" or type(result.get("equivalent")) is not bool):
+            raise AnalysisFormatError("Invalid semantic verification")
+        return result["equivalent"]
+
+    def analyze(
+        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
+    ) -> StatementAnalysis:
+        """Parse, validate and classify ``sql`` on the gateway without running it.
+
+        The analysis is the session's own: names resolve in its current
+        database and schema, and ``bind`` reads a query's output columns
+        through its catalog and its active role's policies. ``names`` binds
+        ``IDENTIFIER(:name)``. SQL errors are part of the result; a malformed
+        request or a lost session is a ``GatewayFailure``.
+        """
+        body = json.dumps(analysis_request(sql, bind=bind, names=names)).encode()
+
+        def ask() -> list:
+            return list(
+                self._client._flight.do_action(flight.Action(ANALYZE_ACTION, body), self._options())
+            )
+
+        results = self._client._call(ask, first=True)
+        if len(results) != 1:
+            raise AnalysisFormatError("the gateway answered no analysis")
+        try:
+            payload = json.loads(results[0].body.to_pybytes())
+        except ValueError as exc:
+            raise AnalysisFormatError("the gateway's analysis is not JSON") from exc
+        return parse_analysis(payload)
 
     def close(self) -> None:
         """End the session on the gateway; an open transaction rolls back there."""

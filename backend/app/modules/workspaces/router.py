@@ -19,7 +19,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 
 from app.core.deps import get_current_user
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.workspaces.actor import acting_as
 from app.modules.workspaces.schemas import (
     WorkspaceEntry,
@@ -181,7 +181,7 @@ async def upload_workspace_file(
     """
     data = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
-        raise NovaException("Files can be up to 50 MB", status_code=413)
+        raise LakeSpaceException("Files can be up to 50 MB", status_code=413)
     target = await space_service.resolve(user, space, edit=True)
     with acting_as(user):
         entry = await workspace_service.create_file_bytes(

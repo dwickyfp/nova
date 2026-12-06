@@ -23,7 +23,7 @@ It closes the Wave E and Wave H gaps in the new store:
 Whether a caller may see a Semantic View, story or decision remains the owning
 service's (and the engine's) check. Vector/full-text index payloads and
 materialized feature tables keep their engine owner and News access proofs stay
-in Redis; this repository holds only Nova control rows.
+in Redis; this repository holds only LakeSpace control rows.
 """
 
 from __future__ import annotations
@@ -169,7 +169,7 @@ class IntelligenceMetadataRepository:
         )
 
     async def view_query_counts(self, view_ids: list[str]) -> dict[str, int]:
-        """Everyone's semantic queries per visible view, last seven days (0082)."""
+        """Everyone's semantic queries per visible view, last seven days (0090)."""
         await self._bound()
         rows = await self._all(
             "SELECT view_id,queries_7d FROM nova_meta.semantic_view_query_counts(%s)",
@@ -178,7 +178,7 @@ class IntelligenceMetadataRepository:
         return {str(row["view_id"]): int(row["queries_7d"]) for row in rows}
 
     async def metric_reference_counts(self, view_id: str, metrics: list[str]) -> dict[str, int]:
-        """How many places use each metric of a view, for everyone (0083)."""
+        """How many places use each metric of a view, for everyone (0091)."""
         await self._bound()
         rows = await self._all(
             "SELECT metric_name,places FROM nova_meta.semantic_metric_reference_counts(%s,%s)",
@@ -189,7 +189,7 @@ class IntelligenceMetadataRepository:
     async def metric_dashboard_impact(
         self, view_id: str, changed: list[list[str]],
     ) -> list[int | None]:
-        """Distinct dashboards, for everyone, using any metric of each set (0085)."""
+        """Distinct dashboards, for everyone, using any metric of each set (0093)."""
         await self._bound()
         out: list[int | None] = []
         for metrics in changed:
@@ -204,7 +204,7 @@ class IntelligenceMetadataRepository:
     async def metric_places(
         self, view_id: str, metric: str, session: Mapping[str, Any],
     ) -> list[dict[str, Any]]:
-        """The places using one metric that the caller can open, by name (0083).
+        """The places using one metric that the caller can open, by name (0091).
 
         Files and dashboards are opened through the caller's workspace roles,
         so the call runs in the workspace scope bound from the server session.
@@ -258,7 +258,7 @@ class IntelligenceMetadataRepository:
     ) -> dict[str, Any]:
         """Add the next draft version, only if ``expected_latest`` is still the newest.
 
-        The database records the bound principal as its author (0084).
+        The database records the bound principal as its author (0092).
         """
         await self._bound()
         if type(expected_latest) is not int or expected_latest < 0:
@@ -909,7 +909,7 @@ class IntelligenceMetadataRepository:
         )
 
     async def entity_sources(self, entity_id: str) -> list[str]:
-        """The sources that feature views not yet retired bind to one entity (0086)."""
+        """The sources that feature views not yet retired bind to one entity (0094)."""
         await self._bound()
         rows = await self._all(
             "SELECT DISTINCT source_relation FROM nova_meta.config_feature_views "
@@ -1018,7 +1018,7 @@ class IntelligenceMetadataRepository:
         """Mark a building version READY with its row count, or FAILED when None.
 
         A failure keeps a short, value-free ``error``; a success keeps the
-        per-column ``column_stats`` measured on the built table (0087).
+        per-column ``column_stats`` measured on the built table (0095).
         """
         await self._bound()
         if row_count is None:

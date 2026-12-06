@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.common.metadata_actors import metadata_scope, session_actor
 from app.core.deps import get_current_user
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.role_gates import require_active_role
 from app.modules.llm_functions.metadata_repository import LLMUsageMetadataRepository
 from app.modules.llm_functions.schemas import (
@@ -67,7 +67,7 @@ async def create_alias(
         result = await llm_function_service.create_alias(
             body.model_dump(), user["username"], actor=session_actor(user)
         )
-    except NovaException:
+    except LakeSpaceException:
         raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
@@ -95,7 +95,7 @@ async def update_alias(
         result = await llm_function_service.update_alias(
             alias_id, data, actor=session_actor(user)
         )
-    except NovaException:
+    except LakeSpaceException:
         raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e)) from None

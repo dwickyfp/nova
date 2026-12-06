@@ -1,17 +1,17 @@
-# ADR-002: Nova SQL dialect
+# ADR-002: LakeSpace SQL dialect
 
 - Status: accepted. The owner accepted all nine recommendations (Q1 to Q9) on
   2026-11-30. The dialect is a design target: no parser in the product path
   implements it, and nothing in this ADR changes product behavior.
 - Amended by [ADR-003](ADR-003-access-protocol-platform.md) (2026-11-30): Ranger is
-  replaced by the Nova policy engine. Q5 keeps its policy form (a `CASE` on
-  `CURRENT_ROLE()`), but policies are evaluated by the Nova policy engine in
+  replaced by the LakeSpace policy engine. Q5 keeps its policy form (a `CASE` on
+  `CURRENT_ROLE()`), but policies are evaluated by the LakeSpace policy engine in
   the planner, not compiled to Ranger. Wherever this ADR says "compiled to
-  Ranger", read "enforced by the Nova policy engine".
+  Ranger", read "enforced by the LakeSpace policy engine".
 - Amended 2026-12-01 (M4-009): table maintenance (`ALTER TABLE ... OPTIMIZE`,
   `EXPIRE SNAPSHOTS`, `REMOVE ORPHAN FILES`, `REWRITE MANIFESTS`, `DRY RUN`)
   and `SHOW TABLE HEALTH` move from v1.x to v1. The owner lists `ALTER TABLE
-  OPTIMIZE` and `EXPIRE SNAPSHOTS` as part of the Nova dialect, and the engine
+  OPTIMIZE` and `EXPIRE SNAPSHOTS` as part of the LakeSpace dialect, and the engine
   ships its maintenance (M4) with v1; the statements run as maintenance jobs,
   with `OPERATE` for destructive actions and `ALTER` for the others
   ([maintenance.md](grammar/maintenance.md)). Approved by the coordinator.
@@ -26,7 +26,7 @@
 
 ## Ringkasan (Bahasa Indonesia)
 
-Nova membangun dialek SQL sendiri untuk engine Rust (DataFusion/Ballista,
+LakeSpace membangun dialek SQL sendiri untuk engine Rust (DataFusion/Ballista,
 sqlparser-rs) dengan tabel Iceberg v3. Dialek ini **terinspirasi** Snowflake
 SQL (pola statement yang rapi dan seragam), tetapi **tidak mengklaim
 kompatibel** dan tidak punya jalur migrasi dari dialek StarRocks yang lama.
@@ -55,7 +55,7 @@ Isi dokumen:
    tipe variant Iceberg v3; `TIMESTAMP(9)` = `timestamp_ns`.
 4. **Daftar nama fungsi kanonik** beserta sinonim yang ditolak (§4).
 5. **Gaya pesan error**: kode stabil + SQLSTATE + baris:kolom + hint (§5).
-6. **Desain implementasi** (§6): `NovaParser`/`NovaDialect` membungkus
+6. **Desain implementasi** (§6): `LakeSpaceParser`/`LakeSpaceDialect` membungkus
    `SnowflakeDialect` milik sqlparser-rs **tanpa fork**, lalu **validator AST
    berbasis allowlist sebelum planning**. Validator ini wajib karena DataFusion
    55.3 terbukti diam-diam membuang `AT/BEFORE`, `CHANGES`, `SAMPLE` dan
@@ -77,9 +77,9 @@ disalin atau diterjemahkan; sumber hanya dirujuk lewat tautan.
 
 ## Context
 
-[ADR-001](ADR-001-engine-strategy.md) decided that Nova owns its engine (Q1),
+[ADR-001](ADR-001-engine-strategy.md) decided that LakeSpace owns its engine (Q1),
 that the engine and the SQL layer are Rust (Q12), that a Rust SQL frontend
-replaces the Python `sql_frontend` at cutover (Q13), that Nova builds its own
+replaces the Python `sql_frontend` at cutover (Q13), that LakeSpace builds its own
 dialect modelled on Snowflake SQL (Q4), and that managed tables use Iceberg
 format v3 (Q14). It left the syntax and semantics to a separate proposal.
 Saved SQL in today's StarRocks dialect needs no migration path (ADR-001
@@ -90,7 +90,7 @@ The research for that proposal found:
 - What makes the reference dialect pleasant is a small set of patterns, not
   its keywords: one statement shape for every object kind, symmetric
   `SET`/`UNSET`, atomic `OR REPLACE`, and uniform `SHOW`/`DESCRIBE`/`USE`.
-- The reference dialect also has inconsistencies Nova should not copy: object
+- The reference dialect also has inconsistencies LakeSpace should not copy: object
   names written as strings, durations as free-form strings, two syntaxes for
   one feature, type and function aliases everywhere, `INT` meaning
   `NUMBER(38,0)`, `TIMESTAMP` whose meaning depends on a session parameter,
@@ -103,7 +103,7 @@ The research for that proposal found:
 - Row access and masking policies can compile to Ranger row filters and data
   masks only if their body is restricted to a per-role decision.
 - The reference vendor's site terms protect its name and forbid derivative
-  works of its site materials, so Nova must not claim compatibility or reuse
+  works of its site materials, so LakeSpace must not claim compatibility or reuse
   its documentation text.
 
 ## 1. Decisions
@@ -112,11 +112,11 @@ The owner accepted every recommendation on 2026-11-30:
 
 | # | Question | Decision | Rationale |
 |---|---|---|---|
-| Q1 | Case folding of unquoted identifiers | **Fold to lowercase.** Quoted identifiers are exact and case-sensitive. | Matches NOVA-SQL-002 §2, DataFusion's default identifier normalization (no extra code) and Iceberg catalogs, which store lowercase names. Uppercase folding would need Nova's own folding in the binder and still conflict with Iceberg catalogs. |
-| Q2 | Relation to the reference dialect | **Inspired by it, with no claim of compatibility.** Nova deviates on purpose where the reference is inconsistent. | A compatible subset or a clone would inherit the inconsistencies listed above and carry trademark and documentation risk. Nova's users get a cleaner language; no migration promise is made. |
+| Q1 | Case folding of unquoted identifiers | **Fold to lowercase.** Quoted identifiers are exact and case-sensitive. | Matches NOVA-SQL-002 §2, DataFusion's default identifier normalization (no extra code) and Iceberg catalogs, which store lowercase names. Uppercase folding would need LakeSpace's own folding in the binder and still conflict with Iceberg catalogs. |
+| Q2 | Relation to the reference dialect | **Inspired by it, with no claim of compatibility.** LakeSpace deviates on purpose where the reference is inconsistent. | A compatible subset or a clone would inherit the inconsistencies listed above and carry trademark and documentation risk. LakeSpace's users get a cleaner language; no migration promise is made. |
 | Q3 | Spelling of types and functions | **One spelling for each type, function and keyword. A synonym is an error with a hint naming the canonical spelling** (`LAKESPACE_SYNONYM_NOT_ALLOWED`). | One spelling makes queries, documentation, autocomplete and AI-generated SQL consistent. The hint keeps the cost of a habit from another dialect to one edit. |
 | Q4 | Transaction rules | **Strict:** DDL inside a transaction is an error, a failed statement aborts the transaction, and a transaction writes one target table. | No implicit commit and no partial commit. Multi-table atomic commit is not in the initial engine scope (Master spec §3.3) and must not be faked. |
-| Q5 | Form of SQL policies | **Row access and masking policies are a `CASE` on `CURRENT_ROLE()`, compiled to Ranger. Any other body is rejected.** | Ranger stays the only policy store and decision point (root contract). A per-role `CASE` decomposes exactly into Ranger row-filter and data-mask items; a free-form body would need a Nova policy evaluator, which ADR-001 Q7 has not approved. |
+| Q5 | Form of SQL policies | **Row access and masking policies are a `CASE` on `CURRENT_ROLE()`, compiled to Ranger. Any other body is rejected.** | Ranger stays the only policy store and decision point (root contract). A per-role `CASE` decomposes exactly into Ranger row-filter and data-mask items; a free-form body would need a LakeSpace policy evaluator, which ADR-001 Q7 has not approved. |
 | Q6 | Tags and tag-based masking | **Phase 2.** The syntax is reserved and rejected until then. | Needs the Ranger tag service and tag synchronization, which are new components. |
 | Q7 | Default schema | **`public`.** | `default` is a reserved SQL keyword and must be quoted in many positions. |
 | Q8 | Maintenance statements | **`ALTER TABLE t OPTIMIZE` and `ALTER TABLE t EXPIRE SNAPSHOTS`.** | Follows the one-statement-shape principle (P1) instead of adding top-level verbs. The illustrative `OPTIMIZE TABLE` in the Master spec §3.4 is replaced. |
@@ -137,7 +137,7 @@ Consequences:
    `backend/app/sql_frontend/` stays its owner, until ADR-001's replacement is
    approved and cut over. This ADR adds no second parser to the product path.
 4. Product documentation for the dialect is written independently from the
-   grammar and Nova's own behavior, and published only after the Q9 review.
+   grammar and LakeSpace's own behavior, and published only after the Q9 review.
 5. A feature is advertised (`/docs`, Studio autocomplete, the assistant's
    capability list) only when its conformance cases pass. A phase-2 form is
    never shown as available.
@@ -224,16 +224,16 @@ Iceberg v3 type in managed tables
 ([Iceberg spec](https://iceberg.apache.org/spec/),
 [Arrow canonical extensions](https://arrow.apache.org/docs/format/CanonicalExtensions.html)).
 
-| Nova type | Arrow | Iceberg v3 | Rules |
+| LakeSpace type | Arrow | Iceberg v3 | Rules |
 |---|---|---|---|
 | `BOOLEAN` | Boolean | `boolean` | Three-valued logic. |
-| `SMALLINT` | Int16 | `int` | Iceberg has no 16-bit type; Nova records the declared type and checks the range on write. |
+| `SMALLINT` | Int16 | `int` | Iceberg has no 16-bit type; LakeSpace records the declared type and checks the range on write. |
 | `INT` | Int32 | `int` | Fixed width. Overflow is `LAKESPACE_NUMERIC_OUT_OF_RANGE`, never a wrap. |
 | `BIGINT` | Int64 | `long` | As `INT`. |
 | `DECIMAL(p,s)` | Decimal128(p,s) | `decimal(p,s)`, p ≤ 38 | Precision and scale are required. Casts round half away from zero at the target scale, then check overflow. |
 | `REAL` | Float32 | `float` | NaN sorts after every number and equals itself in grouping, joins and `DISTINCT`; documented, not hidden. |
 | `DOUBLE` | Float64 | `double` | As `REAL`. |
-| `VARCHAR` / `VARCHAR(n)` | Utf8 (Utf8View at runtime) | `string` | UTF-8, binary code point comparison. `n` is stored in Nova metadata and enforced on write. |
+| `VARCHAR` / `VARCHAR(n)` | Utf8 (Utf8View at runtime) | `string` | UTF-8, binary code point comparison. `n` is stored in LakeSpace metadata and enforced on write. |
 | `BINARY` | Binary | `binary` | Byte comparison. External `fixed(L)` columns read as `BINARY`. |
 | `DATE` | Date32 | `date` | |
 | `TIME` | Time64(µs) | `time` | Microseconds; Iceberg has no nanosecond time. |
@@ -245,7 +245,7 @@ Iceberg v3 type in managed tables
 | `ARRAY(T)` | List | `list` | Element type is required; element nullability is tracked. |
 | `MAP(K, V)` | Map | `map` | Keys are non-null; a duplicate key on write is an error. |
 | `STRUCT(name T, ...)` | Struct | `struct` | Fields evolve by field ID, not by name. |
-| `VARIANT` | `arrow.parquet.variant` (metadata and value, optionally shredded) | `variant` | v3 type. SQL `NULL` and variant null are different values. Must default to null in Iceberg. |
+| `VARIANT` | `arrow.parquet.variant` (metadata and value, optionally shredded) | `variant` | v3 type. SQL `NULL` and variant null are different values. Must default to null in Iceberg. LakeSpace writes it unshredded, as a Parquet `VARIANT` group (NSQL-TYPE-009). A value written to a `VARIANT` column becomes a variant, as a cast to `VARIANT` would make it. |
 | `GEOMETRY`, `GEOGRAPHY` | WKB | `geometry`, `geography` | Phase 3; rejected until then. |
 | `INTERVAL` | Interval | — | Expressions only (durations and date arithmetic); not a column type. |
 
@@ -254,8 +254,8 @@ Iceberg v3 features that surface in the dialect:
 - **Default values.** `DEFAULT` on a column is the Iceberg `write-default`;
   `ADD COLUMN ... DEFAULT` also sets `initial-default` for existing rows.
 - **Row lineage.** `_row_id` and `_last_updated_sequence_number` back the
-  stream and `CHANGES` metadata columns `nova$row_id` and
-  `nova$commit_sequence`.
+  stream and `CHANGES` metadata columns `lakespace$row_id` and
+  `lakespace$commit_sequence`.
 - **Deletion vectors.** `UPDATE`, `DELETE` and `MERGE` write deletion vectors;
   `ALTER TABLE ... OPTIMIZE` applies them.
 - The v3 `unknown` type is not exposed as a column type.
@@ -294,7 +294,7 @@ Rules:
 - **`EXPLAIN`** of a query (NSQL-SESS-006) is authorized like the query:
   with the active role's policies, so it fails where the query would. It
   shows the query's own optimized logical plan, without row filters or
-  masks, and one `nova_policy` row naming each table a policy applies to.
+  masks, and one `lakespace_policy` row naming each table a policy applies to.
   A policy expression never reaches the output, including after the
   optimizer pushes a filter into a scan. `EXPLAIN PHYSICAL`/`DISTRIBUTED`
   (their plans name storage locations) and `EXPLAIN ANALYZE` of a query
@@ -338,7 +338,7 @@ Rules:
   `nova.warning` entry in its schema metadata. `DESCRIBE TABLE | VIEW`
   returns one row per column (`name`, `data_type`, `is_nullable`,
   `comment`) and is refused where a read is. `owner_role`, `created_at` and
-  `comment` are `NULL` until the Nova object store records them. The other
+  `comment` are `NULL` until the LakeSpace object store records them. The other
   `SHOW` and `DESCRIBE` kinds are `LAKESPACE_FEATURE_UNSUPPORTED` until their
   objects exist.
 - **Table DDL** (NSQL-DDL-001, -002, -003, -005, -009, -010, -011, -012, -013, -014): `CREATE TABLE`
@@ -378,9 +378,12 @@ Rules:
   and `OWNERSHIP` of the existing table, the replacing role owns the new
   one, and grants on the old table do not carry over (`COPY GRANTS` is a
   follow-up). A table a view reads, or one whose columns a row access or
-  masking policy reads, is `LAKESPACE_DEPENDENT_OBJECTS`. Forms that need more
-  of the object store or the grammar (`AS query`, `DEFAULT` in `CREATE TABLE`,
-  `PRIMARY KEY`, `CLUSTER BY`, other properties, masking policies,
+  masking policy reads, is `LAKESPACE_DEPENDENT_OBJECTS`. `CREATE TABLE ... AS
+  query` (NSQL-DDL-015) commits the table and its rows together: the table
+  is filled under a staged name and renamed once it holds every row, and a
+  failure drops the staged table (grammar/ddl.md §3). Forms that need more
+  of the object store or the grammar (`OR REPLACE ... AS query`, `DEFAULT`
+  in `CREATE TABLE`, `PRIMARY KEY`, `CLUSTER BY`, other properties, masking policies,
   `UNDROP` of other kinds, `DATE` to `TIMESTAMP`) are
   `LAKESPACE_FEATURE_UNSUPPORTED`.
 - **Dynamic table reads (M5 invoker contract).** The reader needs current
@@ -388,7 +391,7 @@ Rules:
   Target row filters and masks apply to the result. Each published snapshot
   carries the effective source filters and masks from its refresh, bound to
   source identities, Iceberg field IDs and relevant session inputs. A reader
-  can consume it only when Nova verifies equivalent source access for the
+  can consume it only when LakeSpace verifies equivalent source access for the
   current role. This includes aggregates and sources materialized by earlier
   refreshes. The proof includes the session time zone for temporal policy
   expressions and functions whose zone independence is unknown. Deferred reads
@@ -408,7 +411,7 @@ Rules:
   schema and is planned as the creating role, so a role that cannot read a
   source cannot create a view of it. The gateway records a view only in the
   engine object catalog, with its query stored with each source written as
-  its object ID (`"nova$object"."<id>"."s"`): a renamed source keeps the
+  its object ID (`"lakespace$object"."<id>"."s"`): a renamed source keeps the
   view working and a table re-created under a dropped source's name is
   never read. The view's column names and types are fixed at `CREATE`.
   When its query no longer returns those types, or a column it reads is
@@ -441,7 +444,7 @@ Rules:
   are `LAKESPACE_FEATURE_UNSUPPORTED`: a database is a catalog the deployment
   configures, so NSQL-NAME-003 stays pending until control-plane
   provisioning exists.
-- **Unsigned integers** are not Nova types. External unsigned columns read as
+- **Unsigned integers** are not LakeSpace types. External unsigned columns read as
   the next wider signed type, or `DECIMAL(20,0)` for 64-bit.
 
 Rejected type spellings (`LAKESPACE_SYNONYM_NOT_ALLOWED`, hint in the last column):
@@ -536,7 +539,7 @@ same rules and are listed in their own ADR.
 | Context | `CURRENT_ROLE`, `CURRENT_USER`, `CURRENT_DATABASE`, `CURRENT_SCHEMA`, `CURRENT_QUERY_ID` | `CURRENT_ROLE` only in role tests | `IS_ROLE_IN_SESSION`, `CURRENT_SECONDARY_ROLES`, `USER`, `SESSION_USER`, `LAST_QUERY_ID` |
 | Generation | `UUID_RANDOM()` → `UUID` | — (volatile) | `UUID`, `UUID_STRING`, `GEN_RANDOM_UUID`, `NEWID` |
 
-Some canonical names also exist in other dialects. The table is Nova's own
+Some canonical names also exist in other dialects. The table is LakeSpace's own
 choice for consistency; it is not a mapping to any vendor.
 
 ## 5. Errors
@@ -623,9 +626,9 @@ no fork of `sqlparser` or DataFusion.
 
 ```mermaid
 flowchart TD
-  A[SQL text and typed parameters] --> B[NovaParser: tokenize with NovaDialect]
-  B --> C{First tokens are a Nova statement?}
-  C -->|yes| D[Nova recursive-descent parser]
+  A[SQL text and typed parameters] --> B[LakeSpaceParser: tokenize with LakeSpaceDialect]
+  B --> C{First tokens are a LakeSpace statement?}
+  C -->|yes| D[LakeSpace recursive-descent parser]
   C -->|no| E[sqlparser Parser::parse_statement]
   D --> F[NovaStatement]
   E --> F
@@ -634,18 +637,18 @@ flowchart TD
   G --> H[Bind names to IDs and types]
   H --> I[Authorize and attach Ranger policy]
   I --> J{Command or relation}
-  J -->|platform command| K[Nova command service]
+  J -->|platform command| K[LakeSpace command service]
   J -->|query or DML| L[SqlToRel with ExprPlanner, TypePlanner, RelationPlanner]
-  L --> M[DataFusion optimizer, Nova rules, physical plan, Ballista]
+  L --> M[DataFusion optimizer, LakeSpace rules, physical plan, Ballista]
 ```
 
-### 6.1 NovaDialect
+### 6.1 LakeSpaceDialect
 
-`NovaDialect` wraps `sqlparser::dialect::SnowflakeDialect` and overrides
+`LakeSpaceDialect` wraps `sqlparser::dialect::SnowflakeDialect` and overrides
 `Dialect::dialect()` to return the `SnowflakeDialect` type ID. The trait
 documents this override for wrapping dialects, and the `dialect_of!` checks
-in the tokenizer and parser use it, so Nova inherits the stage reference
-(`@stage`), `$$` strings and the `:` variant path tokenization. Nova turns off
+in the tokenizer and parser use it, so LakeSpace inherits the stage reference
+(`@stage`), `$$` strings and the `:` variant path tokenization. LakeSpace turns off
 behavior it does not want through the `supports_*` flags (for example
 unquoted `$` at the start of an identifier, `TOP`, and `MINUS`), and anything
 the flags cannot turn off is rejected by the validator.
@@ -654,9 +657,9 @@ Pin: `sqlparser` follows the DataFusion version (DataFusion 55.x pins 0.62.0,
 56.0 pins 0.63.0). Every upgrade re-runs the parser corpus and the validator
 inventory as a blocking gate (NSQL-PARSE-004).
 
-### 6.2 NovaParser
+### 6.2 LakeSpaceParser
 
-`NovaParser` follows the same pattern as DataFusion's own `DFParser`, which
+`LakeSpaceParser` follows the same pattern as DataFusion's own `DFParser`, which
 wraps `sqlparser::ast::Statement` in its own enum:
 
 ```rust
@@ -673,12 +676,12 @@ enum NovaStatement {
 }
 ```
 
-- It tokenizes with `NovaDialect` and the upstream `Parser`, looks at the
-  leading tokens, and parses Nova statements with the public parser API
+- It tokenizes with `LakeSpaceDialect` and the upstream `Parser`, looks at the
+  leading tokens, and parses LakeSpace statements with the public parser API
   (`parse_object_name`, `parse_identifier`, `expect_keyword`, `parse_query`,
   `parse_expr`, `parse_data_type`). Everything else goes to
   `Parser::parse_statement`.
-- Nova-parsed statements: stream, task (including `EXECUTE TASK`), row access
+- LakeSpace-parsed statements: stream, task (including `EXECUTE TASK`), row access
   and masking policies, tag, `UNDROP`, generic `ALTER <kind> SET/UNSET`, all
   `SHOW`/`DESCRIBE`, connection, linked database, model, semantic view,
   dynamic table properties with typed durations, and maintenance actions.
@@ -692,7 +695,7 @@ enum NovaStatement {
   `LIST/REMOVE`, `BEGIN/COMMIT/ROLLBACK` and `EXPLAIN`.
 - Gaps in standard grammar are contributed upstream (Apache-2.0):
   `CREATE OR ALTER`, `EXECUTE TASK`, `ALTER TABLE ... SET/UNSET`,
-  `MERGE ... ALL BY NAME`, `UNDROP`. Until a release contains them, Nova
+  `MERGE ... ALL BY NAME`, `UNDROP`. Until a release contains them, LakeSpace
   intercepts them. No local patch is carried.
 
 Every node keeps its source span so errors report line and column.
@@ -701,11 +704,11 @@ Every node keeps its source span so errors report line and column.
 cannot read the normative grammar losslessly: typed durations
 (`RETENTION = 7 DAYS`), `PARTITION BY (DAY(c))`, symmetric `SET`/`UNSET`,
 `INSERT ... BY NAME` and `ARRAY(T)` fail, and `STRUCT(...)`/`MAP(...)` become
-raw strings. `NovaParser` in `engine/crates/nova-sql` therefore parses every
-statement except queries and `INSERT`/`UPDATE`/`DELETE`/`MERGE` into the Nova
+raw strings. `LakeSpaceParser` in `engine/crates/lakespace-sql` therefore parses every
+statement except queries and `INSERT`/`UPDATE`/`DELETE`/`MERGE` into the LakeSpace
 AST, including `CREATE TABLE/VIEW/SCHEMA/DATABASE`, `DROP`, `GRANT/REVOKE`,
 `USE`, `ALTER SESSION`, stages, `COPY`, transactions and `EXPLAIN`. Complex
-types in casts are parsed with the Nova type grammar and passed to the upstream
+types in casts are parsed with the LakeSpace type grammar and passed to the upstream
 parser as opaque references. No upstream contribution is needed for parsing,
 and no fork or local patch is carried.
 
@@ -729,7 +732,7 @@ Design:
   exhaustive `match` (not a wildcard arm) over every `Statement`, `Query`,
   `SetExpr`, `TableFactor`, `Expr`, `DataType`, `SelectItem` and
   `FunctionArg` variant, and every optional field inside them. Each field is
-  one of: **handled** (Nova lowers it), **rewritten** (turned into a Nova node,
+  one of: **handled** (LakeSpace lowers it), **rewritten** (turned into a LakeSpace node,
   for example `AT` into a snapshot scan), or **rejected**
   (`LAKESPACE_FEATURE_UNSUPPORTED` or `LAKESPACE_SYNONYM_NOT_ALLOWED`). A field that is
   set and not on the allowlist rejects the statement.
@@ -764,30 +767,30 @@ until their rewrites exist; they never reach the planner.
 DataFusion 55 provides planner extension points in `datafusion-expr`
 (`planner.rs`) registered on the session state
 ([extending SQL](https://datafusion.apache.org/library-user-guide/extending-sql.html)).
-Nova uses them as follows:
+LakeSpace uses them as follows:
 
-| Hook | Nova uses it for |
+| Hook | LakeSpace uses it for |
 |---|---|
-| `ExprPlanner` | Variant paths (`v:a.b[0]`, `v['a']`) to a `variant_get` function; `::` on Nova types; `ARRAY_CONSTRUCT` and `STRUCT_CONSTRUCT`; `LIKE ANY/ALL`; `EQUAL_NULL`. |
-| `TypePlanner` | Nova types to Arrow: `VARIANT` to the variant extension type, `TIMESTAMP(9)` and `TIMESTAMPTZ(9)` to nanosecond timestamps, `VARCHAR(n)` with its length kept in Nova metadata, `ARRAY(T)`, `MAP(K, V)`, `STRUCT(...)`. Synonyms never reach it; the validator already rejected them. |
+| `ExprPlanner` | Variant paths (`v:a.b[0]`, `v['a']`) to a `variant_get` function; `::` on LakeSpace types; `ARRAY_CONSTRUCT` and `STRUCT_CONSTRUCT`; `LIKE ANY/ALL`; `EQUAL_NULL`. |
+| `TypePlanner` | LakeSpace types to Arrow: `VARIANT` to the variant extension type, `TIMESTAMP(9)` and `TIMESTAMPTZ(9)` to nanosecond timestamps, `VARCHAR(n)` with its length kept in LakeSpace metadata, `ARRAY(T)`, `MAP(K, V)`, `STRUCT(...)`. Synonyms never reach it; the validator already rejected them. |
 | `RelationPlanner` | `AT/BEFORE` to an Iceberg snapshot scan; `CHANGES` to a change scan over row lineage; `SAMPLE` to a sample operator; `FLATTEN` and `TABLE(fn(...))` named-argument table functions; `PIVOT/UNPIVOT`, lowered to an aggregate with `FILTER` and to `UNNEST` (`plan/pivot.rs`); `SEMANTIC_VIEW(...)` (P2). |
 | UDF, UDAF, UDTF registry | The canonical function list in §4, each with its volatility and signature, registered identically on scheduler and executors. |
 | Custom logical and physical nodes, Ballista codecs | The single-node `ASOF JOIN` operator uses the DataFusion 56 sorted merge kernel and the session memory pool. Distributed execution requires a versioned Ballista codec and currently fails admission. |
 
 **Implementation note (M0, 2026-11-30).** The pinned DataFusion is 56.0.0
-(`engine/crates/nova-sql/src/plan/`). `NovaSession` plans a validated query in
+(`engine/crates/lakespace-sql/src/plan/`). `LakeSpaceSession` plans a validated query in
 three steps:
 
-- An AST lowering pass rewrites what DataFusion does not plan the Nova way.
+- An AST lowering pass rewrites what DataFusion does not plan the LakeSpace way.
   A complex type in a cast becomes a resolved type that carries its canonical
-  Nova text. A colon path (`v:a.b[0]`) becomes an internal
-  `nova$variant_get` call; the validator rejects user calls to any `nova$`
+  LakeSpace text. A colon path (`v:a.b[0]`) becomes an internal
+  `lakespace$variant_get` call; the validator rejects user calls to any `lakespace$`
   name. `* ILIKE` and `* RENAME` become explicit select lists: DataFusion 56
   ignores `ILIKE` on a wildcard and rejects `RENAME`, so the session first
   plans a probe of the select's `FROM` to learn the wildcard's columns.
 - The `TypePlanner` returns an Arrow field for every SQL type, so
   `SMALLINT`, `TIMESTAMP` (µs), `TIMESTAMP(9)` (ns), `TIMESTAMPTZ` (UTC),
-  `UUID` and `VARIANT` keep their Nova mapping and extension metadata.
+  `UUID` and `VARIANT` keep their LakeSpace mapping and extension metadata.
 - An `ExprPlanner` plans dot and bracket access on a `VARIANT` value as a
   variant path, and an analyzer rule ahead of type coercion turns casts from
   and to `VARIANT` into variant reads (`TRY_CAST` returns `NULL`) and
@@ -795,22 +798,22 @@ three steps:
 
 DataFusion 56 plans `QUALIFY`, `GROUP BY ALL`, `* EXCLUDE`, `* REPLACE`,
 `UNION [ALL] BY NAME`, `ROLLUP`, `CUBE`, `GROUPING SETS` and `TRY_CAST`
-natively, and its default null order matches Nova's. Engine errors map to the
+natively, and its default null order matches LakeSpace's. Engine errors map to the
 §5 catalog without engine text; a fault no code covers is
 `LAKESPACE_INTERNAL_ERROR`. Not yet lowered: the `RelationPlanner` forms
 (`AT/BEFORE`, `CHANGES`, `SAMPLE`, `FLATTEN`) and the `ExprPlanner` rows other
 than variant paths. The registry lists them as pending.
 
 Canonical functions (`plan/functions.rs`). The lowering pass checks every
-call against the §4 list, so only Nova names reach DataFusion. A function
+call against the §4 list, so only LakeSpace names reach DataFusion. A function
 DataFusion implements under the same name is left as written; one it
 implements under another name is renamed (`ARRAY_SIZE` to `cardinality`,
 `APPROX_COUNT_DISTINCT` to `approx_distinct`); one with another shape is
 lowered to the expression it means (`IFF` to `CASE`, `COUNT_IF` to a filtered
 `COUNT`, `LISTAGG` to `string_agg`, `GET_PATH` to a variant path, `SIGN` to an
-`INT`). Nova registers `TRY_PARSE_JSON`, `TO_JSON`, `VARIANT_TYPE`,
+`INT`). LakeSpace registers `TRY_PARSE_JSON`, `TO_JSON`, `VARIANT_TYPE`,
 `IS_ARRAY`, `IS_OBJECT`, the context functions and `UUID_RANDOM` itself.
-`VARIANT_TYPE` returns the Nova type name of the value; a JSON number with a
+`VARIANT_TYPE` returns the LakeSpace type name of the value; a JSON number with a
 fraction is a `DOUBLE`. `CURRENT_USER()` fails when the session has no
 signed-in user, as `CURRENT_ROLE()` does without an active role. `AVG` over
 an integer is `DECIMAL(38,4)`. A name outside the list is
@@ -824,7 +827,7 @@ called in an expression is
 its signature only by casting an argument from one type family to another
 (string, number, date and time, boolean, binary) is `LAKESPACE_TYPE_MISMATCH`, so
 `ROUND('1.5')` and `LPAD(n, 5, '0')` need an explicit cast. Widening inside a
-family stays implicit (`NovaStrictTypes`, NSQL-FN-007). `PERCENTILE_DISC(p)` returns the
+family stays implicit (`LakeSpaceStrictTypes`, NSQL-FN-007). `PERCENTILE_DISC(p)` returns the
 `ceil(p × n)`-th non-`NULL` value in the `WITHIN GROUP` order (at least the
 first). `p` must be a literal from 0 to 1, and the function is not yet
 available with `OVER`. `OBJECT_AGG(k, v)` builds one object per group from
@@ -886,9 +889,9 @@ any argument is `NULL`, and `EQUAL_NULL(a, b)` lowers to
 the columns in scope. Until LANG-002 freezes the decimal rule table, decimal
 result scales are DataFusion 56's.
 
-Policy enforcement (`plan/policy.rs`; owner decision 2026-11-30: a Nova
-policy engine replaces Ranger for the Rust engine). `NovaSession` takes a
-`PolicyProvider`, which the Nova policy engine implements against the Nova
+Policy enforcement (`plan/policy.rs`; owner decision 2026-11-30: a LakeSpace
+policy engine replaces Ranger for the Rust engine). `LakeSpaceSession` takes a
+`PolicyProvider`, which the LakeSpace policy engine implements against the LakeSpace
 policy store. For each table a query reads, the provider returns the active
 role's row filter and column masks. The planner wraps each table scan before
 optimization: a `Filter` for the row filter, and a `Projection` that
@@ -899,10 +902,10 @@ active role.
 
 Flatten (`plan/flatten.rs`). DataFusion 56 plans a lateral subquery but
 cannot execute one, so `, LATERAL FLATTEN(...)` and `TABLE(FLATTEN(...))` are
-lowered to a lateral marker subquery. In it, `nova$flatten_row(input, ...)`
+lowered to a lateral marker subquery. In it, `lakespace$flatten_row(input, ...)`
 binds the input against the relations to its left and gives the alias the
 six output columns. After planning, the join with the marker becomes a
-projection of the left columns and `nova$flatten(input, ...)`, an unnest of
+projection of the left columns and `lakespace$flatten(input, ...)`, an unnest of
 that list, and the six fields under the alias. A marker with a constant
 input becomes the same pipeline over one row. The input is a `VARIANT`,
 `ARRAY` or `MAP`; a scalar has no elements. `PATH` takes keys and `[n]`
@@ -924,7 +927,7 @@ of `s` and the row's values: Arrow row encoding, FNV-1a and a splitmix64
 finish, all portable. The same seed on the same snapshot therefore gives the
 same sample on any machine.
 
-Session statements (`NovaSession::execute`): `USE DATABASE d` resolves
+Session statements (`LakeSpaceSession::execute`): `USE DATABASE d` resolves
 unqualified names in `d.public`, and `USE SCHEMA s` or `USE SCHEMA d.s` in
 that schema. Both fail with `LAKESPACE_OBJECT_NOT_FOUND` and leave the session
 unchanged when the target does not exist. `CURRENT_DATABASE()` and
@@ -947,7 +950,7 @@ statement leaves the session unchanged. `ALTER SESSION UNSET` restores the
 value of the level below. A parameter resolves to the session's own value,
 else the user's default, else the account's (NSQL-SESS-005). The gateway
 reads both defaults from the control store at sign-in
-(`NovaSession::set_parameter_levels`, which checks them and fails without
+(`LakeSpaceSession::set_parameter_levels`, which checks them and fails without
 change). `DESCRIBE SESSION` shows the resolved value of each. `TIMEZONE` takes an IANA zone name. It sets the zone that
 `CURRENT_DATE` and `CURRENT_TIMESTAMP` read the clock in, and a final
 projection shows each `TIMESTAMPTZ` output column in that zone. Only the
@@ -963,7 +966,7 @@ keep their code points.
 
 **Parameters (W2, 2026-11-30).** `plan/params.rs` numbers `?` placeholders
 `$1`, `$2`, ... in order. A statement uses `?` or `$n`, not both. Values bind
-into the planned query as typed literals (`NovaSession::execute_with`), so
+into the planned query as typed literals (`LakeSpaceSession::execute_with`), so
 they are never parsed as SQL, and an error names the parameter, never its
 value. A value of another type that converts to the parameter's type is
 converted (bound text for a number). A value that does not convert is
@@ -973,35 +976,35 @@ expected is `LAKESPACE_TYPE_MISMATCH` with a hint to cast it. `IDENTIFIER(:name)
 takes a bound name before planning: `t`, `s.t` or `db.s.t`, with
 double-quoted parts kept as written. It resolves like a name written in the
 text, and a bound string that is not a name is `LAKESPACE_SYNTAX_ERROR` that does
-not echo it (NSQL-NAME-005). `NovaSession::describe` returns a query's
+not echo it (NSQL-NAME-005). `LakeSpaceSession::describe` returns a query's
 result schema and parameter types without running it, for prepared
 statements.
 
 **Distributed path (W2, 2026-11-30).** A session runs on Ballista through
-`NovaSession::with_state`, which keeps the session's catalogs and functions
+`LakeSpaceSession::with_state`, which keeps the session's catalogs and functions
 when the state is rebuilt for the cluster. The client plans and optimizes
-the statement with every Nova rule, so session values (`CURRENT_ROLE`,
+the statement with every LakeSpace rule, so session values (`CURRENT_ROLE`,
 `CURRENT_TIMESTAMP`, `CURRENT_QUERY_ID`) are literals before the plan leaves
 it: one `CURRENT_TIMESTAMP` per statement on every partition (NSQL-FN-005).
-`NovaLogicalCodec` and `NovaPhysicalCodec` (`plan/distributed.rs`) wrap the
-codecs of the deployment and write each Nova function's definition next to
-its name, so an executor rebuilds Nova functions without a Nova registry and
+`LakeSpaceLogicalCodec` and `LakeSpacePhysicalCodec` (`plan/distributed.rs`) wrap the
+codecs of the deployment and write each LakeSpace function's definition next to
+its name, so an executor rebuilds LakeSpace functions without a LakeSpace registry and
 never resolves `GREATEST` or `LEAST` to the DataFusion versions, and a cast
 from `VARIANT` keeps its target type. A function's result loses its field
 metadata on the way to an executor, so no function decides at run time from
 the variant tag of an argument: the plan converts object function values to
 `VARIANT`, and `FLATTEN` reads a struct input as a variant (planning admits
 no other struct). A failed task comes back as text; `engine_error` recovers
-the Nova code from it and drops the data values the text holds. The same
+the LakeSpace code from it and drops the data values the text holds. The same
 accepted and rejected statements, with the same rows and error codes, hold
 locally and on a two-executor cluster (NSQL-VAL-009). Open: `FLATTEN`'s
 `SEQ` restarts in each executor task, so it is unique within a task, not
 across a distributed statement.
 
 DataFusion's `enable_ident_normalization` stays on, which gives the lowercase
-folding of Q1 without Nova code. Platform statements (DDL, stream, task,
+folding of Q1 without LakeSpace code. Platform statements (DDL, stream, task,
 dynamic table, policy, grant, maintenance) never reach `SqlToRel`; they go to
-the Nova command services listed in the Master spec §3.3 dispatch table.
+the LakeSpace command services listed in the Master spec §3.3 dispatch table.
 
 ### 6.5 Feature registry
 
@@ -1052,7 +1055,7 @@ engine is ADR-001 Q7 and is not assumed here.
 
 ## Legal boundary
 
-- The dialect is described as Nova SQL. Nova does not call it compatible with,
+- The dialect is described as LakeSpace SQL. LakeSpace does not call it compatible with,
   or a version of, any vendor's SQL, and does not use another vendor's name,
   logo or marks in product metadata.
 - The grammar, this ADR and the future `/docs` pages are written
@@ -1071,16 +1074,16 @@ engine is ADR-001 Q7 and is not assumed here.
   names awkward.
 - **A near-compatible subset to ease migration from the reference dialect.**
   Rejected (Q2): it inherits the inconsistencies and invites a compatibility
-  claim Nova cannot make.
+  claim LakeSpace cannot make.
 - **Accepting popular synonyms.** Rejected (Q3): it multiplies documentation,
   autocomplete and test surface, and AI-generated SQL drifts between
   spellings.
 - **Implicit commit on DDL and partial commit after a failed statement.**
   Rejected (Q4): both hide outcomes from the user.
-- **Free-form policy bodies with a Nova evaluator.** Rejected (Q5): Ranger
+- **Free-form policy bodies with a LakeSpace evaluator.** Rejected (Q5): Ranger
   stays the only decision point; a second evaluator is ADR-001 Q7.
 - **Forking `sqlparser`.** Rejected: every measured gap can be handled by
-  `NovaParser` interception or an upstream contribution.
+  `LakeSpaceParser` interception or an upstream contribution.
 - **Relying on DataFusion to reject unsupported clauses.** Rejected: measured
   silent drops (§6.3).
 

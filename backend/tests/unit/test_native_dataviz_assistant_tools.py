@@ -13,7 +13,7 @@ from uuid import UUID, uuid4, uuid5
 import pytest
 from pydantic import ValidationError
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_db import MetadataConflict
 from app.modules.agents.tools import native_dataviz as native
 from app.modules.assistant import events
@@ -121,9 +121,9 @@ class FakeDocuments:
 
     async def read(self, user, identity, *, draft=False, revision=None):
         if identity not in self.docs:
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
         if draft and not self.editable:
-            raise NovaException("Metadata operation is not authorized", status_code=403)
+            raise LakeSpaceException("Metadata operation is not authorized", status_code=403)
         history = self.docs[identity]
         number = revision or len(history)
         return {"resource_id": identity, "revision": number, "metadata_revision": 1,
@@ -178,7 +178,7 @@ class FakeDocuments:
 
     async def receipt(self, user, identity, operation_id):
         if operation_id not in self.receipts:
-            raise NovaException("Operation receipt not found", status_code=404)
+            raise LakeSpaceException("Operation receipt not found", status_code=404)
         return self.receipts[operation_id]
 
     async def browse(self, user, workspace_id, *, kind, draft, limit):
@@ -336,7 +336,7 @@ def _build(**spec):
                               dataset=DATASET_DEF)
 
 
-def test_neva_builds_a_shaded_pivot_with_totals_and_reads_it_back():
+def test_astro_builds_a_shaded_pivot_with_totals_and_reads_it_back():
     chart = _build(visual="pivot", dimensions=["City"],
                    columns=[{"field": "Order date", "date_grain": "month"}],
                    measures=[{"field": "Revenue"}], totals=True, shade=["Revenue"])
@@ -446,7 +446,7 @@ async def test_a_concurrent_edit_of_the_same_widget_is_reported_not_overwritten(
 
 
 @pytest.mark.asyncio
-async def test_a_person_editing_another_widget_and_neva_moving_one_both_survive(docs):
+async def test_a_person_editing_another_widget_and_astro_moving_one_both_survive(docs):
     """NDV-AGENT-003: the person moves widget A while Neva moves widget B."""
     from app.modules.viz.contracts.commands import LayoutChange, Operation
     from app.modules.viz.operations import apply_operation
@@ -800,7 +800,7 @@ async def test_querying_uses_the_pinned_revision_and_typed_filters(docs, data):
 @pytest.mark.asyncio
 async def test_a_query_refusal_is_plain(docs, data, monkeypatch):
     async def refuse(user, identity, request):
-        raise NovaException("Dataset query is unavailable or unsupported", status_code=422)
+        raise LakeSpaceException("Dataset query is unavailable or unsupported", status_code=422)
 
     monkeypatch.setattr(data, "query", refuse)
     outcome = await _run("native_dataset_query", {
@@ -810,7 +810,7 @@ async def test_a_query_refusal_is_plain(docs, data, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_wrong_argument_is_handed_back_for_neva_to_correct(docs, data):
+async def test_a_wrong_argument_is_handed_back_for_astro_to_correct(docs, data):
     # Live run 2026-11-16: a date level on a text field ended the turn.
     outcome = await _run("native_dataset_query", {
         "dataset_id": str(DATASET),
@@ -862,7 +862,7 @@ def test_previews_and_descriptions_are_plain():
         # Descriptions go to the model; they may name sibling tools, nothing else.
         assert all(leak.kind == "tool_name" for leak in _leaks(tool.description))
     for status in (401, 403, 404, 409, 422, 500, 503, 504):
-        assert not _leaks(native._explain(NovaException("x", status_code=status)))
+        assert not _leaks(native._explain(LakeSpaceException("x", status_code=status)))
 
 
 def test_the_new_tool_names_are_kept_out_of_answers():
@@ -915,7 +915,7 @@ PARITY = json.loads((Path(__file__).parents[3] / "frontend/src/features/native-d
 
 
 @pytest.mark.parametrize("name", ["bar", "line", "kpi"])
-def test_neva_builds_the_chart_the_chart_builder_saves(name):
+def test_astro_builds_the_chart_the_chart_builder_saves(name):
     # The frontend test pins PARITY["manual"] to builder-model.toChart.
     manual = ChartDefinition.model_validate(PARITY["manual"][name])
     neva = native.build_chart(native.ChartSpec.model_validate(PARITY["neva_specs"][name]),

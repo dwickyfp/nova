@@ -1,11 +1,11 @@
 """Stream sources: registration, the capture journal, and capture health.
 
-A *source* is one internal Primary Key table that has at least one Stream. Nova
-captures every write to it that goes through Nova (``capture.py``): the source
+A *source* is one internal Primary Key table that has at least one Stream. LakeSpace
+captures every write to it that goes through LakeSpace (``capture.py``): the source
 change and its journal rows are committed in **one** engine transaction by the
 dedicated stream writer account. That requires the journal to live in the
 source's own database (the engine refuses cross-database transactions), so each
-source has two Nova-managed tables beside it:
+source has two LakeSpace-managed tables beside it:
 
 * ``__nova_stream_changes_<id>`` — one row per changed row of each commit, with
   typed before/after images, the row lineage and an integrity digest;
@@ -13,7 +13,7 @@ source has two Nova-managed tables beside it:
 
 Completeness is checked against the engine, not trusted: every committed write
 to a table moves its partition ``VisibleVersion`` by one (measured on the
-pinned 4.1.4 engine; see docs/reports/stream-capture-feasibility.md). Nova
+pinned 4.1.4 engine; see docs/reports/stream-capture-feasibility.md). LakeSpace
 records the version before and after each captured commit, so a write that
 reached the table any other way (a direct MySQL client, Stream Load, a job)
 shows up as an unexplained version and the source becomes ``BLOCKED``: its
@@ -93,13 +93,13 @@ REGISTERING, READY, BLOCKED, SOURCE_INVALID, DROPPED = (
     "SOURCE_INVALID",
     "DROPPED",
 )
-_LOCK_PREFIX = "nova:stream:source-lock:"
+_LOCK_PREFIX = "lakespace:stream:source-lock:"
 _LOCK_TTL_MS = 120_000
 #: Prefix of every journal and lineage table (see ``app.sql_frontend.internal_names``).
 JOURNAL_PREFIX = "__nova_stream_"
 _WRITER_POLICY_PREFIX = "nova-managed/stream-writer/"
 #: One Ranger policy denies every journal and lineage table to everyone but the
-#: writer role (and ACCOUNTADMIN, whose privileges Nova never takes away).
+#: writer role (and ACCOUNTADMIN, whose privileges LakeSpace never takes away).
 #: It denies every access type of the Ranger service definition: the FE lists
 #: a table in SHOW TABLES and information_schema when Ranger allows ``_any``
 #: access to it, and Ranger applies a deny to ``_any`` only when the deny
@@ -171,7 +171,7 @@ def schema_fingerprint(columns: tuple[Column, ...], keys: tuple[str, ...]) -> st
 
 
 def journal_digest(fields: list[Any]) -> str:
-    """Integrity of one journal row: only Nova's key can produce it."""
+    """Integrity of one journal row: only LakeSpace's key can produce it."""
     key = hashlib.sha256(("nova-stream-journal:" + (settings.SECRET_KEY or "")).encode()).digest()
     body = json.dumps(fields, separators=(",", ":"), default=str).encode()
     return hmac.new(key, body, hashlib.sha256).hexdigest()
@@ -186,7 +186,9 @@ async def writer_conn() -> AsyncIterator[Any]:
     """An engine session as the stream writer account, with its role active.
 
     The writer is the only account that commits captured writes; Ranger grants
-    it each registered source and its journal, nothing else.
+    it each registered source and its journal, nothing else. The engine
+    activates and confirms the role; on LakeSpace the service assertion names it,
+    and a writer without one is refused.
     """
     if not writer_configured():
         raise StreamError(
@@ -194,11 +196,18 @@ async def writer_conn() -> AsyncIterator[Any]:
             "Streams need the stream writer account (STREAM_WRITER_USER), which is not set "
             "up on this deployment",
         )
+    from app.common.identifiers import check_identifier
     from app.sql_frontend.engine import current_engine
 
+    role = (
+        check_identifier(settings.STREAM_WRITER_ROLE, field="stream writer role")
+        if settings.STREAM_WRITER_ROLE
+        else None
+    )
     try:
         connection = current_engine().connect_as_service_principal(
-            settings.STREAM_WRITER_USER, settings.STREAM_WRITER_PASSWORD, purpose="stream_writer"
+            settings.STREAM_WRITER_USER, settings.STREAM_WRITER_PASSWORD,
+            purpose="stream_writer", role=role,
         )
         conn = await connection.__aenter__()
     except Exception:
@@ -206,12 +215,6 @@ async def writer_conn() -> AsyncIterator[Any]:
             "STREAM_CHANGE_TRACKING_UNAVAILABLE", "The stream writer account could not connect"
         ) from None
     try:
-        if settings.STREAM_WRITER_ROLE:
-            from app.common.identifiers import check_identifier
-
-            role = check_identifier(settings.STREAM_WRITER_ROLE, field="stream writer role")
-            async with conn.cursor() as cur:
-                await cur.execute(f"SET ROLE {role}")
         yield conn
     finally:
         await connection.__aexit__(None, None, None)
@@ -226,7 +229,7 @@ async def writer_query(conn: Any, sql: str, params: tuple | list | None = None) 
 class SourceRegistry:
     """The Stream source registry and commit index (PostgreSQL control metadata).
 
-    Everything here is Nova's own control-plane metadata (table ids, versions,
+    Everything here is LakeSpace's own control-plane metadata (table ids, versions,
     sequence numbers). Engine observations (table identity, partition
     versions, columns) are read from the engine; row images are only ever
     read through ``writer_conn``.
@@ -239,7 +242,7 @@ class SourceRegistry:
         self._cache_lock = asyncio.Lock()
 
     async def _execute(self, sql: str, params: tuple | list | None = None) -> dict:
-        """Engine observations and journal DDL only; never Nova control metadata."""
+        """Engine observations and journal DDL only; never LakeSpace control metadata."""
         from app.sql_frontend.engine import current_engine
 
         return await current_engine().admin("object_lifecycle").execute(sql, params)
@@ -262,7 +265,7 @@ class SourceRegistry:
         return [_decode(row) for row in rows]
 
     async def captured_tables(self) -> dict[tuple[str, str], SourceRecord]:
-        """Tables Nova must route writes for, cached for a few seconds per process."""
+        """Tables LakeSpace must route writes for, cached for a few seconds per process."""
         now = time.monotonic()
         if now - self._cache_at < settings.STREAM_REGISTRY_CACHE_SECONDS:
             return self._cache
@@ -466,7 +469,7 @@ class SourceRegistry:
             if repaired is not None:
                 return repaired
         reason = (
-            "A write reached the source table without Nova (engine version "
+            "A write reached the source table without LakeSpace (engine version "
             f"{version}, captured {recorded}); recreate the stream"
             if version > recorded
             else f"The source table was truncated or rebuilt (engine version {version}); "
@@ -604,7 +607,7 @@ class SourceRegistry:
                 }
             )
         self.forget_cache()
-        # Every Nova process must route writes to this table through the
+        # Every LakeSpace process must route writes to this table through the
         # coordinator before the baseline is taken: wait out their caches.
         await asyncio.sleep(settings.STREAM_REGISTRY_CACHE_SECONDS + 1.0)
         async with source_lock(record.source_id):
@@ -694,7 +697,7 @@ async def require_governance_supported(database: str, table: str) -> None:
     read, and for any filter or mask whose resources could cover the source
     (wildcards, exclusions, case differences, recursive or unknown resources,
     see ``AccessControlService.resource_may_cover``) or that comes from a tag
-    service, whose tags Nova cannot resolve to tables.
+    service, whose tags LakeSpace cannot resolve to tables.
     """
     if not settings.RANGER_PASSWORD:
         raise StreamError(
@@ -856,7 +859,7 @@ def journal_guard_policy(access_types: tuple[str, ...]) -> Any:
     return RangerPolicy(
         service=settings.RANGER_SERVICE_NAME,
         name=JOURNAL_GUARD_POLICY,
-        description="Managed by Nova. Stream journals hold every historical row image of "
+        description="Managed by LakeSpace. Stream journals hold every historical row image of "
         "their source; only the stream writer reads, writes or lists them.",
         resources={
             "catalog": RangerPolicyResource(values=["default_catalog"]),
@@ -939,7 +942,7 @@ async def ensure_journal_guard(policies: list[dict[str, Any]] | None = None) -> 
 
 @asynccontextmanager
 async def source_lock(source_id: str) -> AsyncIterator[None]:
-    """Serialize captured writes of one source across Nova processes.
+    """Serialize captured writes of one source across LakeSpace processes.
 
     A lease, not the proof: the engine version check after each commit is
     what detects a write that happened outside this lock.

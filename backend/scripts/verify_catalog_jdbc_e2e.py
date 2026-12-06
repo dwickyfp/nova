@@ -1,10 +1,10 @@
-"""Governed acceptance for Nova Catalog phase 2: a Postgres foreign catalog.
+"""Governed acceptance for LakeSpace Catalog phase 2: a Postgres foreign catalog.
 
 Proves the phase 2 exit criterion on the patched FE and Ranger of the running
 ``docker`` stack:
 
 * ``CREATE CONNECTION`` / ``CREATE FOREIGN CATALOG`` / ``REFRESH CATALOG`` and a
-  catalog-qualified ``GRANT`` run through Nova's SQL path as ``nova_admin``
+  catalog-qualified ``GRANT`` run through LakeSpace's SQL path as ``nova_admin``
   (``ACCOUNTADMIN``), with the connection's credentials entered through the
   write-only credential flow;
 * a non-root user whose active role has the grant can ``SELECT`` from
@@ -19,10 +19,10 @@ customer_email) and ``public.customers``; ``docker/catalog-test/`` seeds them.
 
 Environment (nothing here is printed):
 
-* ``NOVA_ADMIN_TEST_PASSWORD``: ``nova_admin``'s password (``docker/.env``).
-* ``NOVA_CATALOG_E2E_PG_ENDPOINT``: the source as the FE and BE reach it,
+* ``LAKESPACE_ADMIN_TEST_PASSWORD``: ``nova_admin``'s password (``docker/.env``).
+* ``LAKESPACE_CATALOG_E2E_PG_ENDPOINT``: the source as the FE and BE reach it,
   ``host:port/database``.
-* ``NOVA_CATALOG_E2E_PG_USER`` / ``NOVA_CATALOG_E2E_PG_PASSWORD``: a read-only
+* ``LAKESPACE_CATALOG_E2E_PG_USER`` / ``LAKESPACE_CATALOG_E2E_PG_PASSWORD``: a read-only
   account on the source.
 
 Alice and Bob are the local acceptance principals from ``docker/ranger``; their
@@ -108,10 +108,10 @@ async def main() -> None:
     from app.modules.catalog.service import catalog_service
 
     await db.init_system_pool()
-    admin = ("nova_admin", _env("NOVA_ADMIN_TEST_PASSWORD"))
-    endpoint = _env("NOVA_CATALOG_E2E_PG_ENDPOINT")
-    source_user = _env("NOVA_CATALOG_E2E_PG_USER")
-    source_password = _env("NOVA_CATALOG_E2E_PG_PASSWORD")
+    admin = ("nova_admin", _env("LAKESPACE_ADMIN_TEST_PASSWORD"))
+    endpoint = _env("LAKESPACE_CATALOG_E2E_PG_ENDPOINT")
+    source_user = _env("LAKESPACE_CATALOG_E2E_PG_USER")
+    source_password = _env("LAKESPACE_CATALOG_E2E_PG_PASSWORD")
     started = time.strftime("%Y-%m-%d %H:%M:%S")
 
     from app.core.security import encrypt_password
@@ -151,7 +151,7 @@ async def main() -> None:
         await admin_sql(f"CREATE FOREIGN CATALOG {CATALOG} USING CONNECTION {CONNECTION}")
         refreshed = await admin_sql(f"REFRESH CATALOG {CATALOG}")
         assert refreshed.rows and refreshed.rows[0][1] == "ok", refreshed.rows
-        print("OK   connection, foreign catalog, and refresh through Nova SQL")
+        print("OK   connection, foreign catalog, and refresh through LakeSpace SQL")
 
         shown = await admin_sql("SHOW CONNECTIONS")
         assert any(row[0] == CONNECTION and CATALOG in (row[3] or "") for row in shown.rows)
@@ -235,7 +235,7 @@ async def main() -> None:
         except Exception as exc:  # noqa: BLE001 - cleanup reports and continues
             print(f"cleanup: catalog not dropped ({type(exc).__name__})")
         await connection_service.drop(CONNECTION, admin_user, if_exists=True)
-    print("Nova Catalog phase 2 acceptance passed")
+    print("LakeSpace Catalog phase 2 acceptance passed")
 
 
 if __name__ == "__main__":

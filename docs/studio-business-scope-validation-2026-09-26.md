@@ -41,7 +41,7 @@ Pembacaan konfigurasi lokal berhasil menemukan Sales Agent dengan satu binding S
 
 Pemeriksaan persetujuan otomatis menolak script uji inferensi karena payload prompt/katalog dan tujuan eksternal belum disetujui secara spesifik. Script tersebut tidak dijalankan. Pemeriksaan katalog melalui service lokal kemudian tidak menemukan sesi owner yang memenuhi prasyarat. Percobaan memperluas pencarian sesi ditolak otomatis sebagai probing sesi dan dihentikan.
 
-Langkah lanjutan yang disiapkan: login normal ke Nova, lalu uji pertanyaan katalog dan kontrol pertanyaan angka bisnis dengan provider terdaftar. Persetujuan perlu mencakup pengiriman pertanyaan, prompt agent, dan metadata bisnis terikat ke `kenari.id`. Kredensial tidak menjadi payload prompt. Settings global JEV dan konfigurasi agent tidak perlu diubah untuk uji berpasangan.
+Langkah lanjutan yang disiapkan: login normal ke LakeSpace, lalu uji pertanyaan katalog dan kontrol pertanyaan angka bisnis dengan provider terdaftar. Persetujuan perlu mencakup pengiriman pertanyaan, prompt agent, dan metadata bisnis terikat ke `kenari.id`. Kredensial tidak menjadi payload prompt. Settings global JEV dan konfigurasi agent tidak perlu diubah untuk uji berpasangan.
 
 ## Batas implementasi
 

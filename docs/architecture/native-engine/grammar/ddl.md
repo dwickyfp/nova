@@ -77,14 +77,15 @@ create_schema   ::= CREATE [ OR REPLACE ] SCHEMA [ IF NOT EXISTS ] schema_name
   read-only database. Writes to it are `LAKESPACE_FEATURE_UNSUPPORTED`.
 - Implemented now (ADR-002 "Schemas"): `CREATE SCHEMA [IF NOT EXISTS]
   [database.]schema` with `COMMENT` and `RETENTION`, which needs `CREATE`
-  on the database, and `DROP SCHEMA [IF EXISTS] ... [RESTRICT | CASCADE]`,
+  on the database (under a governance store: `USAGE` on the database and
+  `CREATE SCHEMA` or `OWNERSHIP` on it), and `DROP SCHEMA [IF EXISTS] ... [RESTRICT | CASCADE]`,
   which needs `DROP` or `OWNERSHIP` on the schema. `DROP SCHEMA` is
   `RESTRICT` by default and fails with `LAKESPACE_DEPENDENT_OBJECTS` while the
   schema holds a table or view; `CASCADE` drops them, and the views in
   other schemas that read them, in one metadata commit. A schema's
   `RETENTION` is the default for its tables that set none. `SHOW SCHEMAS`
-  reads the owner, comment and creation time of schemas Nova made.
-- Not served yet: `CREATE DATABASE` and `DROP DATABASE` are
+  reads the owner, comment and creation time of schemas LakeSpace made.
+- For locally provisioned catalogs, `CREATE DATABASE` and `DROP DATABASE` are
   `LAKESPACE_FEATURE_UNSUPPORTED`. A database is a catalog the deployment
   configures; creating one is control-plane provisioning, so NSQL-NAME-003
   (a new database contains `public`) stays pending until that exists.
@@ -165,8 +166,8 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
   and `PARTITION BY` forms of `CREATE TABLE` with the `COMMENT` and
   `RETENTION` properties, the column actions of `ALTER TABLE`,
   `ALTER TABLE ... SET | UNSET` of `COMMENT` and `RETENTION`, and
-  `DROP TABLE`, `UNDROP TABLE [RENAME TO]` in the table's own schema, and
-  `CREATE OR REPLACE TABLE`.
+  `DROP TABLE`, `UNDROP TABLE [RENAME TO]` in the table's own schema,
+  `CREATE OR REPLACE TABLE`, and `CREATE TABLE ... AS query`.
   `RETENTION` takes whole days; another duration is
   `LAKESPACE_INVALID_PROPERTY`. A table without `RETENTION` can be restored for
   1 day after `DROP`. Each table is created at a location of its own, so a
@@ -181,6 +182,27 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
   `DEFAULT` in `CREATE TABLE` remains unsupported. `DATE` to `TIMESTAMP` is `LAKESPACE_FEATURE_UNSUPPORTED` until the
   Iceberg library promotes it. The other forms above are
   `LAKESPACE_FEATURE_UNSUPPORTED`.
+- `CREATE TABLE [IF NOT EXISTS] t [(columns)] [PARTITION BY ...]
+  [properties] AS query` (NSQL-DDL-015) commits the table and its rows
+  together. It needs `CREATE` on the schema; the query reads under the
+  creating role's row filters and masks, and that role owns the table.
+  Without a column list the table takes the query's column names, LakeSpace
+  types and nullability; a column whose type a table cannot hold (an
+  untyped `NULL`, `VARIANT`) is `LAKESPACE_TYPE_MISMATCH`, and two columns of
+  one name are `LAKESPACE_AMBIGUOUS_NAME`. A column list names one column per
+  query column, cast by position (`LAKESPACE_TYPE_MISMATCH` otherwise). The
+  table is made and filled under a staged name in the same schema and
+  takes its name with one catalog rename, then is recorded like a
+  `CREATE TABLE`: under its name there is the whole table or none. A
+  failed write, a failed rename or a lost race for the name drops the
+  staged table; a taken name is `LAKESPACE_OBJECT_EXISTS`, and `IF NOT EXISTS`
+  on it runs nothing and leaves a notice. A query without rows makes a
+  table without a snapshot. `OR REPLACE` with `AS query`, and a query
+  that reads a stream, are `LAKESPACE_FEATURE_UNSUPPORTED`. Known limit: a
+  gateway that stops between the staged create and the rename leaves the
+  staged table (`<name>_nova_creating_<id>`) in the schema, as an
+  interrupted `CREATE OR REPLACE TABLE` leaves `<name>_nova_replacing_<id>`;
+  drop it with `DROP TABLE`.
 - `CREATE OR REPLACE TABLE` on an existing table makes a new, empty table
   from the definition, with a new object ID and a location of its own, and
   drops the old table in the same metadata commit; the old table can be
@@ -250,7 +272,7 @@ create_connection ::= CREATE [ OR REPLACE ] CONNECTION [ IF NOT EXISTS ] object_
 -- optional: COMMENT
 ```
 
-`SECRET` holds a reference to a secret stored by Nova's secret service, never
+`SECRET` holds a reference to a secret stored by LakeSpace's secret service, never
 the credential itself. `DESCRIBE CONNECTION` shows the reference name only.
 
 Implemented now (NSQL-DDL-021):
@@ -267,20 +289,23 @@ Implemented now (NSQL-DDL-021):
 - `SECRET` is a reference in the form the control plane resolves storage
   and catalog connections with: `aws://<name>` (or `aws-sm://`,
   `secretsmanager://`, `aws_secrets_manager://`), an AWS Secrets Manager
-  ARN, or `nova://<connection>` for a credential entered through Nova.
+  ARN, or `nova://<connection>` for a credential entered through LakeSpace.
   Anything else is `LAKESPACE_INVALID_PROPERTY`, and so is an `ENDPOINT` with user
   information or a query string; neither error repeats the value written.
-  The engine stores and returns only the reference and never resolves it.
+  Connection DDL stores and returns the reference. An authorized PostgreSQL scan resolves it through the private control-plane broker.
 - `DESCRIBE CONNECTION` returns one row per property (`name`, `type`,
-  `endpoint`, `secret`, `owner_role`, `created_at`, `comment`); `secret` is
+  `endpoint`, `secret`, `object_id`, `endpoint_revision`, `owner_role`, `created_at`, `comment`); `secret` is
   the reference.
 - The gateway keeps connections in its coordinator's engine database
   (`nova_engine.engine_connections`, migration `0025_connections.sql`),
   whose `CHECK` refuses a non-reference `secret_ref` even when written
   directly. A gateway without a coordinator database does not serve
   connections (`LAKESPACE_FEATURE_UNSUPPORTED`).
-- Not served yet: a linked database `FROM CONNECTION` (NSQL-DDL-020), and
-  ownership transfer of a connection with `GRANT OWNERSHIP`.
+- `CREATE DATABASE name FROM CONNECTION source` requires account-level
+  `CREATE DATABASE` and access to the PostgreSQL connection. Query
+  `name.schema.table` with database and connection usage and table read
+  privileges. A linked database is read-only. Drop the link before dropping
+  its connection. Ownership transfer with `GRANT OWNERSHIP` remains open.
 
 ## 6. Model `[v1.x]` and semantic view `[P2]`
 
@@ -313,7 +338,7 @@ show_stmt  ::= SHOW show_kind [ LIKE string_literal ] [ IN scope ] [ LIMIT integ
 show_kind  ::= DATABASES | SCHEMAS | TABLES | VIEWS | DYNAMIC TABLES | STREAMS | TASKS
              | STAGES | PIPES | CONNECTIONS | ROLES | USERS | MODELS | SEMANTIC VIEWS
              | ROW ACCESS POLICIES | MASKING POLICIES | TAGS | COLUMNS | FUNCTIONS
-             | PARAMETERS | QUERIES | TABLE HEALTH
+             | USER FUNCTIONS | PARAMETERS | QUERIES | TABLE HEALTH
 scope      ::= ACCOUNT | DATABASE database_name | SCHEMA schema_name
              | TABLE object_name | SESSION | ROLE role_name | USER user_name
 
@@ -341,7 +366,7 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   The properties are the columns of the object's `SHOW` row, in order;
   `value` is their text (NULL for NULL). `source` is `DEFAULT` for a
   property the creator gives that holds its default, `USER` for one that
-  does not, and `SYSTEM` for a value Nova keeps (state, offsets, owner,
+  does not, and `SYSTEM` for a value LakeSpace keeps (state, offsets, owner,
   times); `default` is set for the given properties only. Implemented now
   (NSQL-SHOW-005): `DATABASE`, `SCHEMA`, `STREAM`, `TASK` and
   `DYNAMIC TABLE`. A database or schema is described while the role reads
@@ -373,7 +398,22 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   `ACCOUNTADMIN`. `IN USER user_name` names one user (another user only
   for `ACCOUNTADMIN`), `IN ACCOUNT` every user (`ACCOUNTADMIN` only); other
   scopes and `LIKE` are `LAKESPACE_FEATURE_UNSUPPORTED`. `DESCRIBE QUERY` returns
-  the same columns for one statement. `CANCEL QUERY` stops a statement
+  the same columns for one statement and one more, `function_calls`: a JSON
+  object that maps each user function's qualified name to the rows the
+  statement evaluated it for, for example
+  `{"sales.public.net_price":120}`. User functions are SQL functions
+  ([section 10](#10-sql-function-v1)), counted as
+  `database.schema.function`, and the registered AI functions, counted as
+  `lakespace.ai_<name>` ([ai_functions.md](ai_functions.md)); built-in
+  functions are not counted. It is `{}`
+  for a query that ran no user function and `NULL` for a statement without
+  a query plan (DDL, DML without one) or a running statement of another
+  instance. Like the counts, it is so far while the statement runs on the
+  instance asked and final once it ended; a cancelled or failed statement
+  keeps the count it reached, and a result served from the result cache
+  evaluated nothing. It is kept with the record for the records' retention
+  (`retain_days`); it holds names and counts, never an argument or a
+  result. `CANCEL QUERY` stops a statement
   that has not ended, whether it waits for its pool, plans, runs without
   rows or has rows kept or being read, with `LAKESPACE_QUERY_CANCELLED`, frees
   its place and returns one row,
@@ -417,6 +457,91 @@ statements with side effects it is `LAKESPACE_FEATURE_UNSUPPORTED` in v1, so an
 `EXPLAIN` never writes.
 
 `EXPLAIN` returns `plan_type` and `plan` rows: the query's own logical plan
-(`logical_plan`), then a `nova_policy` row for each table whose row access or
+(`logical_plan`), then a `lakespace_policy` row for each table whose row access or
 masking policy applies to the active role. Policy expressions are left out,
 not shown in a redacted form.
+
+## 10. SQL function `[v1]`
+
+```ebnf
+create_function ::= CREATE [ OR REPLACE ] FUNCTION [ IF NOT EXISTS ] object_name
+                    '(' [ list(argument_name type) ] ')' RETURNS type
+                    [ LANGUAGE SQL ] property* AS ( string_literal | dollar_string )
+-- properties: COMMENT
+drop_function   ::= DROP FUNCTION [ IF EXISTS ] object_name
+show_functions  ::= SHOW USER FUNCTIONS [ LIKE string_literal ]
+                    [ IN ( ACCOUNT | DATABASE database_name | SCHEMA schema_name ) ]
+```
+
+**What it does.** A SQL function gives one scalar expression of its
+arguments a name. A query calls it like a built-in function and gets the
+expression's value, cast to the declared return type:
+
+```sql
+CREATE FUNCTION sales.public.net_price(price DECIMAL(12,2), tax DECIMAL(4,2))
+  RETURNS DECIMAL(12,2)
+  COMMENT = 'price with tax'
+  AS 'price * (1 + tax)';
+
+SELECT order_id, net_price(price, tax) AS net FROM sales.public.orders;
+```
+
+**Why.** A rule written once (a net price, a fiscal quarter, a cleaned-up
+code) is called everywhere by name instead of being copied into every
+query, and replacing the function changes every caller at once. Because a
+function is a governed schema object, who may call it is decided the same
+way as who may read a view.
+
+**How it behaves.**
+
+- **A schema object.** A function has a `database.schema.name` name in the
+  same name space as the schema's tables, views and stages, an owner (the
+  role that created it), a comment and a revision. A call names it with
+  one, two or three parts, resolved like a table name
+  ([section 1](#1-common-object-forms)); no other schema is searched.
+- **Privileges.** Creating needs `CREATE FUNCTION` on the schema; calling
+  or listing it needs `USAGE` on the function or its ownership, and `USAGE`
+  on its database and schema; `OR REPLACE` and `DROP` need its ownership. A
+  role without `USAGE` is told the function does not exist, so a call
+  reveals nothing about functions the role may not use
+  ([governance.md section 2](governance.md#2-grants-v1)).
+- **The body is one expression of the arguments.** It may use the
+  arguments, literals, built-in functions and other SQL functions. It may
+  not read a table, hold a subquery, or use an aggregate, a window function
+  or an AI function ([ai_functions.md](ai_functions.md)): reading tables is
+  what a view is for, a function called on each row must not hide a query,
+  and AI functions run in the statement's batches and limits. Such a body is
+  `LAKESPACE_FEATURE_UNSUPPORTED` at `CREATE`, and nothing is recorded. A
+  function may call others at most 8 deep and never itself, directly or
+  through another.
+- **Checked at `CREATE`, planned again at every call.** `CREATE` plans the
+  body once under the creating role, so a body that does not plan (an
+  unknown name, a type that does not fit) is refused before it is recorded.
+  The body is kept as written. Each statement that calls the function
+  plans it again under the caller's active role: a function never carries
+  its creator's rights, the functions it calls are resolved when it runs,
+  a replaced function is used from the next statement on, and a dropped one
+  makes the call fail as an unknown function.
+- **Arguments and result.** Each argument is converted to its declared type
+  as a function argument is; a value that cannot be is an error. The
+  result is cast to the return type with `CAST`. A `NULL` argument is
+  passed to the body, which decides the result.
+- **Built-in names come first.** An unqualified call of a built-in
+  function's name always calls the built-in; a function of the same name
+  is called with a qualified name (`public.abs(x)`).
+- **Counted, never cached.** `DESCRIBE QUERY` reports the rows each function
+  was evaluated for under `database.schema.function`
+  ([section 7](#7-discovery-show-and-describe-v1)). A query that calls a
+  SQL function is never served from the result cache.
+- `SHOW USER FUNCTIONS` returns `name`, `database_name`, `schema_name`,
+  `arguments` (for example `(price DECIMAL(12,2), tax DECIMAL(4,2))`),
+  `return_type`, `language` (`SQL`), `body`, `owner_role`, `created_at` and
+  `comment`, for the functions the role may call. Without `IN` it lists the
+  current schema. It has no `information_schema` view yet; `SHOW FUNCTIONS`
+  lists the built-in functions.
+- Not served (`LAKESPACE_FEATURE_UNSUPPORTED`): languages other than SQL
+  (Python, Java and JavaScript functions are deferred), `RETURNS TABLE`,
+  `SECURE` functions, two functions of one name with different arguments,
+  `ALTER FUNCTION`, `DESCRIBE FUNCTION`, and calls from a query that runs on
+  the distributed runtime. `DROP FUNCTION` takes the name without its
+  argument types.

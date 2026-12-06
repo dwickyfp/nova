@@ -1,6 +1,6 @@
-"""Sign-in, role switch and password change on the Nova engine (ADR-003 D3).
+"""Sign-in, role switch and password change on the LakeSpace engine (ADR-003 D3).
 
-With ``NOVA_ENGINE=nova`` the PostgreSQL user store checks passwords and holds
+With ``LAKESPACE_ENGINE=nova`` the PostgreSQL user store checks passwords and holds
 roles, and the gateway confirms each identity by assertion before the session
 is used. StarRocks is never asked. Every refusal fails closed and leaves no
 session behind.
@@ -30,7 +30,7 @@ PASSWORD = "correct horse battery"
 
 
 class Gateway:
-    """The Nova engine as sign-in sees it: one probe session per identity."""
+    """The LakeSpace engine as sign-in sees it: one probe session per identity."""
 
     name = "nova"
     signs_in_by_identity = True
@@ -40,7 +40,7 @@ class Gateway:
         self.failure: Exception | None = None
 
     def connect_as_caller(self, username, password, *, database=None, identity=None):
-        assert password == ""  # Nova never receives the login password
+        assert password == ""  # LakeSpace never receives the login password
         assert identity is not None and identity.principal == username
 
         @asynccontextmanager
@@ -59,7 +59,7 @@ class Gateway:
         return session()
 
     def admin(self, purpose):  # StarRocks administration must never run here
-        raise AssertionError(f"engine administration on the Nova sign-in path: {purpose}")
+        raise AssertionError(f"engine administration on the LakeSpace sign-in path: {purpose}")
 
 
 class Sessions:
@@ -148,11 +148,11 @@ def signs_in(monkeypatch):
                 raise outcome
             return outcome
 
-    monkeypatch.setattr(service_module, "NovaSignIn", FakeSignIn)
+    monkeypatch.setattr(service_module, "LakeSpaceSignIn", FakeSignIn)
     monkeypatch.setattr(service_module, "metadata_db", lambda: object())
 
     async def starrocks_checked(*_):
-        raise AssertionError("StarRocks checked a password on the Nova engine")
+        raise AssertionError("StarRocks checked a password on the LakeSpace engine")
 
     monkeypatch.setattr(AuthService, "verify_credentials", starrocks_checked)
     monkeypatch.setattr(AuthService, "_resolve_security_state", starrocks_checked)
@@ -286,10 +286,10 @@ def own_password(monkeypatch):
             return 2
 
     monkeypatch.setattr(service_module, "metadata_db", Database)
-    monkeypatch.setattr(service_module, "NovaUserRepository", Repository)
+    monkeypatch.setattr(service_module, "LakeSpaceUserRepository", Repository)
 
     async def flag_cleared(actor):
-        raise AssertionError("the StarRocks-era flag is not the Nova store's")
+        raise AssertionError("the StarRocks-era flag is not the LakeSpace store's")
 
     monkeypatch.setattr(service_module, "clear_must_change_password", flag_cleared)
     return changes, state
@@ -341,7 +341,7 @@ async def test_the_starrocks_engine_never_asks_the_user_store(monkeypatch, sessi
         def __init__(self, database) -> None:
             raise AssertionError("the user store was asked on StarRocks")
 
-    monkeypatch.setattr(service_module, "NovaSignIn", Untouched)
+    monkeypatch.setattr(service_module, "LakeSpaceSignIn", Untouched)
 
     async def refused(username, password):
         return False
@@ -387,7 +387,7 @@ def stored_roles(monkeypatch, gateway):
         raise AssertionError("StarRocks was asked for roles on the gateway engine")
 
     monkeypatch.setattr(service_module, "metadata_db", lambda: Database())
-    monkeypatch.setattr(service_module, "NovaUserRepository", Repository)
+    monkeypatch.setattr(service_module, "LakeSpaceUserRepository", Repository)
     monkeypatch.setattr(service_module.asyncmy, "connect", starrocks_read)
     return reads
 

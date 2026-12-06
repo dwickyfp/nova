@@ -36,7 +36,7 @@ ER_UNKNOWN_ERROR = 1105
 SQLSTATE_INVALID_AUTHORIZATION = "28000"
 
 #: Engine error code → MySQL errno (ADR-003, "Error mapping"). Every code in
-#: ``engine/crates/nova-sql/src/error.rs`` has a row; a unit test keeps the
+#: ``engine/crates/lakespace-sql/src/error.rs`` has a row; a unit test keeps the
 #: two in step. The SQLSTATE always comes from the error itself.
 LAKESPACE_ERRNO: dict[str, int] = {
     "LAKESPACE_SYNTAX_ERROR": 1064,  # ER_PARSE_ERROR

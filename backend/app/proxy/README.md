@@ -1,7 +1,7 @@
-# Nova MySQL Protocol Proxy
+# LakeSpace MySQL Protocol Proxy
 
 Any MySQL client — the `mysql` CLI, JDBC, a Python driver, dbt — can connect to
-Nova on port **4406** and use Nova's `@stage` dialect transparently.
+LakeSpace on port **4406** and use LakeSpace's `@stage` dialect transparently.
 
 ```
 mysql --host=127.0.0.1 --port=4406 --user=nova_admin --password=... --execute="SELECT * FROM @products.products_new.csv LIMIT 5"
@@ -31,7 +31,7 @@ cleanly on `SIGINT`/`SIGTERM`, draining in-flight queries before it exits.
 ## Configuration
 
 Environment variables (all optional; defaults match the `proxy:` block in
-`docker/nova.yaml`):
+`docker/lakespace.yaml`):
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -60,7 +60,7 @@ the backend — that is where it authenticates.
 | `BEGIN` / `START TRANSACTION` / `COMMIT` / `ROLLBACK` | Forwarded to the client's engine session; see [Transactions](#transactions) |
 | `SET autocommit = 0` | Forwarded. StarRocks accepts it and keeps committing each statement, as it does on a direct connection |
 | `SET NAMES utf8mb4 [COLLATE utf8mb4_*]` | Acknowledged; the proxy always speaks UTF-8. Other character sets are refused |
-| `SET sql_dialect = <not StarRocks>` | Refused with 1235: Nova parses StarRocks SQL only |
+| `SET sql_dialect = <not StarRocks>` | Refused with 1235: LakeSpace parses StarRocks SQL only |
 | `KILL [QUERY] <id>` | Forwarded. The handshake announces the engine's connection id, so `CONNECTION_ID()` and the id the mysql CLI kills on Ctrl+C name the session that runs this client's statements |
 | `SET @var = value` | Tracked in the proxy's session; later `@var` references are substituted before the statement reaches the engine. Never sent to the engine as a `SET` |
 | `SET ROLE <role>` | Tracked in the proxy's session and applied to each subsequent query. Refused inside a transaction, as StarRocks does |
@@ -110,13 +110,13 @@ with the engine's error. Clients that bind results at prepare time (DuckDB's
 
 ### Notebook connections
 
-A Nova Notebook's DuckDB logs in with a notebook data token
+A LakeSpace Notebook's DuckDB logs in with a notebook data token
 (`access_control/data_tokens.py`) from `NOTEBOOK_SANDBOX_NETWORKS` only: on
 StarRocks as a `mysql_native_password` response, on the gateway engine as the
 password of the TLS login (`engine_login.open_token_session`). Every
 statement on that connection must be read-only (MySQL error 1792 otherwise,
 audited), and `START TRANSACTION READ ONLY` is answered by the proxy. The
-scanner's catalog queries follow Nova's catalog rule rather than raw
+scanner's catalog queries follow LakeSpace's catalog rule rather than raw
 `information_schema` (`notebook_metadata.py`); see
 [the notebook architecture](../../../docs/arch-20-nova-notebook.md#proxy-compatibility).
 
@@ -179,11 +179,11 @@ classification happens, because the engine skips them too.
 
 ## Authentication
 
-Nova has one source of truth for credentials: StarRocks. The proxy does not add
+LakeSpace has one source of truth for credentials: StarRocks. The proxy does not add
 a second, and it never sees a password.
 
 The StarRocks `root` identity is internal-only and is never published through
-Nova's client-facing MySQL endpoint. Nova rejects `root` (case-insensitively)
+LakeSpace's client-facing MySQL endpoint. LakeSpace rejects `root` (case-insensitively)
 before relaying the authentication response upstream; regular users continue
 to be authenticated by StarRocks.
 
@@ -195,7 +195,7 @@ relayed response single-use.
 
 The alternatives do not work, and this is measured rather than assumed:
 
-* **Sending Nova's own `mysql_native_password` challenge and reading a cleartext
+* **Sending LakeSpace's own `mysql_native_password` challenge and reading a cleartext
   password** fails because modern clients never send one. Against `mysql` 8.0.46
   the handshake response carries a 20-byte scramble hash in every capability
   combination, including with `CLIENT_PLUGIN_AUTH` unset; the client sets that
@@ -223,7 +223,7 @@ error, not as a wrong-password failure.
   `FILES()` for the engine and redacted everywhere else: the audit row, the
   result set, and engine error messages are all run through
   `redact_sql_credentials` before they reach the client.
-* **No password is stored, logged or transmitted by Nova.** See the
+* **No password is stored, logged or transmitted by LakeSpace.** See the
   authentication section above.
 
 ## Layout
@@ -242,7 +242,7 @@ error, not as a wrong-password failure.
 
 * **Write stage globs after a dot (`@stage1.*.csv`).** `/*` opens a SQL block
   comment, so the `mysql` CLI strips `@stage1/*.csv` before sending it. When
-  `/*` reaches Nova glued to a stage path, the statement is refused instead of
+  `/*` reaches LakeSpace glued to a stage path, the statement is refused instead of
   reading the stage root.
 * **No server-side cursors.** `COM_STMT_FETCH` is refused with 1235; a
   prepared statement's result is sent in full.
@@ -265,7 +265,7 @@ error, not as a wrong-password failure.
   the statements after them.
 * **Errors keep the engine's number.** An engine failure reaches the client
   with StarRocks' own code (for example 5502 for an unknown table); proxy and
-  Nova refusals use 1064, or 1235 for unsupported features.
+  LakeSpace refusals use 1064, or 1235 for unsupported features.
 * **Result sets stream.** Rows are read from the engine and written to the
   client in batches of 1000, so memory stays bounded whatever the result size.
   An engine error after rows were sent ends the result with that error.

@@ -1,4 +1,4 @@
-# Gap: Native Engine spec vs the current Nova codebase
+# Gap: Native Engine spec vs the current LakeSpace codebase
 
 Analysis date: 2026-11-30, at commit `9a6c5749`, read-only. Paths are relative
 to the repository root. Counts and line references describe that commit;
@@ -18,10 +18,10 @@ executed · **Removed** = lost or replaced · **New** = built from scratch.
 | `information_schema` / `SHOW …` | 308 lines | grep |
 | Tests naming StarRocks | 192 of 898 test files | `grep -rl -i starrocks backend/tests` |
 | User `/docs` pages naming StarRocks | 12 files in `frontend/src/features/docs/content` | grep |
-| Nova StarRocks FE patches | 6 (`patches/starrocks/4.1.4-*.patch`) | ls |
-| Grammar | `backend/app/sql_dialect/grammar/StarRocks.g4` (3,926 lines, vendored, Nova extensions in `NOVA-BEGIN/END` blocks) and `StarRocksLex.g4` (737 lines) | wc |
+| LakeSpace StarRocks FE patches | 6 (`patches/starrocks/4.1.4-*.patch`) | ls |
+| Grammar | `backend/app/sql_dialect/grammar/StarRocks.g4` (3,926 lines, vendored, LakeSpace extensions in `NOVA-BEGIN/END` blocks) and `StarRocksLex.g4` (737 lines) | wc |
 
-The Nova SQL layer does **not** use sqlglot. The production parser is ANTLR
+The LakeSpace SQL layer does **not** use sqlglot. The production parser is ANTLR
 generated from the vendored StarRocks grammar (`antlr4-python3-runtime`).
 
 StarRocks is not just a driver behind one interface. It is at once the
@@ -32,11 +32,11 @@ protocol, data store, transaction manager and task scheduler**.
 
 ### 1.1 SQL language engine
 
-- **Exists:** Nova's SQL frontend (`backend/app/sql_frontend/`: parser, typed
+- **Exists:** LakeSpace's SQL frontend (`backend/app/sql_frontend/`: parser, typed
   AST, analysis/effects, authorized lazy binding, planner registry, rules,
-  executor, capability profile, source spans, warmup). Nova owns syntax,
+  executor, capability profile, source spans, warmup). LakeSpace owns syntax,
   meaning, policy and routing; StarRocks owns physical planning and execution
-  (`docs/arch-13-sql-frontend.md`). Nova statements on the StarRocks grammar:
+  (`docs/arch-13-sql-frontend.md`). LakeSpace statements on the StarRocks grammar:
   `CREATE ML_MODEL`, `@stage`, Streams, Pipes, Task `WHEN`, MERGE, unload,
   broker/routine load handling. Engine capability registry:
   `sql_frontend/capabilities/starrocks.py`.
@@ -46,7 +46,7 @@ protocol, data store, transaction manager and task scheduler**.
   StarRocks SQL, `SET ROLE` and engine transactions
   (`sql_frontend/execution/adapters.py`, `execution/transactions.py`).
 - **Removed (full spec):** the StarRocks grammar as the public dialect.
-- **New:** an explicit Nova type system (decimal, time zone, overflow), a
+- **New:** an explicit LakeSpace type system (decimal, time zone, overflow), a
   StarRocks `compatibility.json`, structured SQLSTATE errors, a feature
   registry with states such as `SUPPORTED_DISTRIBUTED`.
 
@@ -75,7 +75,7 @@ views, Autopilot) produces StarRocks backtick SQL.
   query (`modules/access_control/role_activation.py`). `ACCOUNTADMIN` guards
   in SQL, services, bootstrap and UI.
 - **New:** a user/password store or IdP (OIDC/LDAP), migration of users,
-  roles and password hashes, a Nova role model. **Conflicts with
+  roles and password hashes, a LakeSpace role model. **Conflicts with
   `AGENTS.md`** (CRITIQUE K1).
 
 ### 1.4 Governance: Ranger, row/column security, masking
@@ -83,7 +83,7 @@ views, Autopilot) produces StarRocks backtick SQL.
 - **Exists:** Ranger as policy decision point; the StarRocks FE is patched so
   every request carries exactly one active role; row filters and masks are
   evaluated in the FE (`patches/starrocks/4.1.4-ranger-*.patch`,
-  `4.1.4-task-active-role.patch`, `docker/ranger/`). Nova-to-Ranger policy
+  `4.1.4-task-active-role.patch`, `docker/ranger/`). LakeSpace-to-Ranger policy
   compiler (`integrations/ranger/compiler.py`). Ranger audit and
   `GovernedExecutionService` (`modules/access_control/governed_execution.py`).
 - **Removed:** the Ranger plugin in the FE (JVM).
@@ -96,7 +96,7 @@ views, Autopilot) produces StarRocks backtick SQL.
 
 - **Exists:** StarRocks shared-nothing with data on BE local storage; MinIO
   for stages and payloads; an Iceberg REST catalog and Kafka as development
-  compatibility fixtures, **not the product path** (Nova rejects
+  compatibility fixtures, **not the product path** (LakeSpace rejects
   `CREATE EXTERNAL CATALOG` for Iceberg in the product path,
   `docs/architecture/starrocks-compat/INFRA.md`); JDBC external catalogs for
   PostgreSQL/Snowflake (`modules/catalog/sources/base.py`,
@@ -105,16 +105,16 @@ views, Autopilot) produces StarRocks backtick SQL.
   `DISTRIBUTED BY HASH`/`PRIMARY KEY`/`PROPERTIES` across modules must be
   mapped.
 - **Removed:** JDBC external catalogs (no equivalent in the spec).
-- **New:** Polaris, `NovaDistributedIcebergScan`, writer, commit authority,
+- **New:** Polaris, `LakeSpaceDistributedIcebergScan`, writer, commit authority,
   table modes `NOVA_PROTECTED`/`SHARED_EXTERNAL`/`EXTERNAL_FILES`, snapshot
   pins.
 
 ### 1.6 Distributed SELECT and optimizer
 
 - **Exists:** execution, CBO, runtime filters, MV rewrite and indexes, all in
-  StarRocks; query profile, EXPLAIN and `EXPLAIN SCHEMA` (Nova patch);
+  StarRocks; query profile, EXPLAIN and `EXPLAIN SCHEMA` (LakeSpace patch);
   resource groups and Autopilot MV/resource-group recommendations.
-- **New:** a Ballista cluster, Nova admission and pools, a local/staged
+- **New:** a Ballista cluster, LakeSpace admission and pools, a local/staged
   router, snapshot- and policy-keyed result/metadata caches, per-snapshot
   statistics, a query inspector.
 
@@ -123,7 +123,7 @@ views, Autopilot) produces StarRocks backtick SQL.
 - **Exists:** composite plans with engine transactions (`BEGIN … COMMIT`) and
   handling of a lost COMMIT response
   (`sql_frontend/execution/transactions.py`: "Once COMMIT is sent, a lost
-  response cannot prove a rollback"); Nova-owned MERGE; native StarRocks
+  response cannot prove a rollback"); LakeSpace-owned MERGE; native StarRocks
   UPDATE/DELETE on PK tables; durable jobs, outbox, leases/fencing and
   receipts in PostgreSQL (`backend/metadata_migrations/`, `app/worker/`).
 - **Changes:** composite transactions become atomic per table only; every
@@ -135,20 +135,20 @@ views, Autopilot) produces StarRocks backtick SQL.
 ### 1.8 Maintenance
 
 - **Exists:** compaction managed by StarRocks; the Compaction Manager page and
-  alerts; Nova's `maintenance` worker for control jobs.
+  alerts; LakeSpace's `maintenance` worker for control jobs.
 - **New:** the whole Iceberg maintenance engine: health, policy resolver
   (Polaris), compaction rewrites, expiry, orphan GC with reservations,
   integrity scrub, legal hold.
 
 ### 1.9 Streams, Tasks, Dynamic Tables
 
-- **Exists:** **Nova Streams** capture INSERT/UPDATE/DELETE/TRUNCATE/MERGE with
+- **Exists:** **LakeSpace Streams** capture INSERT/UPDATE/DELETE/TRUNCATE/MERGE with
   journal, lineage and source changes in **one StarRocks transaction**, a
   commit index, engine version checks and a consumption journal
-  (`modules/streams/`); Nova task orchestration: DAG, PG scheduler with
+  (`modules/streams/`); LakeSpace task orchestration: DAG, PG scheduler with
   leadership/fencing, `WHEN` over streams (and/or/not), stream-triggered tasks,
   a reconciler (`modules/task_orchestration/`); native StarRocks tasks
-  (`SUBMIT TASK`, `information_schema.task_runs`) still read; Nova Pipes on
+  (`SUBMIT TASK`, `information_schema.task_runs`) still read; LakeSpace Pipes on
   stages (`docs/architecture/starrocks-compat/PIPES.md`).
 - **Changes:** Streams capture moves from one engine transaction to change
   artifacts, an Iceberg commit and a PG index (CDC §2). `WHEN` OR/NOT must be
@@ -157,10 +157,10 @@ views, Autopilot) produces StarRocks backtick SQL.
 
 ### 1.10 Ingestion
 
-- **Exists:** Nova Pipes, Broker/Routine Load handling (partly rejected in the
+- **Exists:** LakeSpace Pipes, Broker/Routine Load handling (partly rejected in the
   product path), `@stage`, `INSERT FROM FILES`, the ingestion worker
   (`docs/15-data-loading.md`).
-- **Changes:** every load path writes Iceberg through a Nova writer.
+- **Changes:** every load path writes Iceberg through a LakeSpace writer.
 - **New:** `COPY INTO` with a file ledger, CAS checkpoints, DLQ, CDC
   adapters, backpressure.
 
@@ -168,7 +168,7 @@ views, Autopilot) produces StarRocks backtick SQL.
 
 - **Exists:** view identity through `TABLE_ID`; dataset binding rejects a
   replacement object with the same name (`modules/viz/dataset_service.py`);
-  Nova control metadata already moved to PostgreSQL `nova_meta`
+  LakeSpace control metadata already moved to PostgreSQL `nova_meta`
   (`docs/architecture/production-refactor/METADATA_OWNERSHIP.csv`).
 - **New:** stable UUIDs for all data objects, a PG↔Polaris DDL saga,
   `object_dependencies`, RESTRICT/CASCADE, time travel, UNDROP.
@@ -180,7 +180,7 @@ views, Autopilot) produces StarRocks backtick SQL.
   (`backend/metadata_migrations/AGENTS.md`); legacy `NOVA_SYSTEM` for domains
   not yet cut over.
 - **Changes:** small. The spec's model (PG for jobs, leases, cursors, audit)
-  **matches** Nova's direction. New tables would go into `nova_meta` under the
+  **matches** LakeSpace's direction. New tables would go into `nova_meta` under the
   metadata migration guide. `tenant_id` is not relevant.
 
 ### 1.13 Recovery and backup
@@ -205,7 +205,7 @@ views, Autopilot) produces StarRocks backtick SQL.
 | Semantic views / agent semantic layer | `SemanticCompiler` emits StarRocks SQL (`DATE_TRUNC`, `DATE_ADD`, backticks); `create_semantic_view` validates with engine `EXPLAIN` | Multi-dialect compiler or port |
 | Ontology | Uses `StarRocksParser` directly for aggregation analysis (`modules/ontology/derived.py`) | Port to the new AST |
 | Dataviz (native and legacy) | Worksheet compiler emits one StarRocks SELECT; dataset binding through `StarRocksCatalogProvider`; per-user engine sessions (`modules/viz/`) | Port compiler and binding; migrate saved dashboards |
-| Notebook (`novaduck`) | DuckDB `ATTACH … (TYPE mysql)` to the LakeSpace MySQL proxy | Flight SQL/ADBC, or keep a MySQL gateway |
+| Notebook (`lakespace`) | DuckDB `ATTACH … (TYPE mysql)` to the LakeSpace MySQL proxy | Flight SQL/ADBC, or keep a MySQL gateway |
 | ML engine | MySQL fallback to the engine (`modules/ml_engine/data/mysql_fallback.py`) | Port to Arrow |
 | Explorer / catalog UI | `information_schema.TABLES_CONFIG`, `_statistics_`, `SHOW CATALOGS` (`modules/explorer/repository.py`) | Port to new catalog discovery |
 | Indexes, MVs, resource groups, backup, compaction, storage volumes | UI pages directly on StarRocks features | Removed or rebuilt |
@@ -213,7 +213,7 @@ views, Autopilot) produces StarRocks backtick SQL.
 
 ### 1.16 Deployment
 
-- **Exists:** one Compose project with per-role workers (`nova-backend`,
+- **Exists:** one Compose project with per-role workers (`lakespace-backend`,
   ingestion, ML, notebook, automation, autopilot, maintenance, outbox),
   Ranger, MinIO, Redis, OpenSandbox, patched StarRocks FE/BE and PostgreSQL
   (`docker/AGENTS.md`).

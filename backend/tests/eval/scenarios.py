@@ -30,7 +30,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from app.modules.assistant.app_context import NevaAppContext
+from app.modules.assistant.app_context import AstroAppContext
 from app.modules.assistant.attachments import attachment_prompt, validate_attachments
 from app.modules.assistant.context import ContextManager
 from app.modules.assistant.messages import say
@@ -70,7 +70,7 @@ def scenario_surface_filter_avoids_planner() -> Scenario:
             self.runs.append(invocation)
             return await super().run(invocation, context)
 
-    app = NevaAppContext.model_validate({
+    app = AstroAppContext.model_validate({
         "version": 1,
         "surface": {"id": "monitoring.query_history", "route": "/query-history"},
         "capabilities": ["surface.set_filter"],
@@ -1423,10 +1423,10 @@ def _two_calls_announced(result) -> bool | str:
 
 def all_scenarios() -> list[Scenario]:
     """Every golden scenario, in a stable order."""
-    from tests.eval.neva_scenarios import neva_scenarios
+    from tests.eval.astro_scenarios import astro_scenarios
 
     return [
-        *neva_scenarios(),
+        *astro_scenarios(),
         Scenario(
             name="qualitative_data_claim_requires_execution",
             content="Which revenue segment leads this month?",

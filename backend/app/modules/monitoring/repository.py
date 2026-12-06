@@ -39,7 +39,7 @@ def _audit_policy_ids(raw: str | None) -> str | None:
 logger = logging.getLogger(__name__)
 
 #: Databases whose loads are bookkeeping, not data people load: the engine's
-#: statistics collector and Nova's own control plane. They make up nearly all
+#: statistics collector and LakeSpace's own control plane. They make up nearly all
 #: of the engine's load history.
 def _admin():
     """Engine administration for this module (engine_monitoring)."""
@@ -49,16 +49,16 @@ def _admin():
 
 
 _INTERNAL_LOAD_DBS = ("_statistics_", "NOVA_SYSTEM")
-_LOADS_CACHE_KEY = "nova:monitoring:loads:recent"
-_LOADS_REFRESH_LOCK = "nova:monitoring:loads:refreshing"
+_LOADS_CACHE_KEY = "lakespace:monitoring:loads:recent"
+_LOADS_REFRESH_LOCK = "lakespace:monitoring:loads:refreshing"
 #: An answer this recent is served as is; an older one is served while refreshed.
 _LOADS_FRESH_SECONDS = 30
 #: How long a stale answer may still be served before a visit waits again.
 _LOADS_KEEP_SECONDS = 600
 _LOADS_LOCK_SECONDS = 60
 _BACKGROUND: set["asyncio.Task[Any]"] = set()
-_STATS_CACHE_KEY = "nova:monitoring:loads:stats"
-_STATS_REFRESH_LOCK = "nova:monitoring:loads:stats:refreshing"
+_STATS_CACHE_KEY = "lakespace:monitoring:loads:stats"
+_STATS_REFRESH_LOCK = "lakespace:monitoring:loads:stats:refreshing"
 #: The history page shows recent loads; older ones stay reachable by database.
 _LOADS_SCAN_LIMIT = 5000
 _LOAD_COLUMNS = (
@@ -553,7 +553,7 @@ class MonitoringRepository:
         """Paginated data load history from information_schema.loads.
 
         The engine keeps every load job, including the many small writes of
-        Nova's own control plane and of its statistics collector, and it only
+        LakeSpace's own control plane and of its statistics collector, and it only
         narrows its scan for a single ``DB_NAME = ...`` predicate. So:
 
         * a database filter goes straight to the engine (fast, narrowed scan);

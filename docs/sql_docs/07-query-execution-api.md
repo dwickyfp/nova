@@ -1,6 +1,6 @@
 # 07 — Query Execution API
 
-> How Nova SQL reaches the engine: `POST /api/v1/query/execute`, the multi-statement contract, `EXPLAIN`, history, and the two supported client surfaces.
+> How LakeSpace SQL reaches the engine: `POST /api/v1/query/execute`, the multi-statement contract, `EXPLAIN`, history, and the two supported client surfaces.
 
 Sources: `backend/app/modules/query/router.py`, `service.py`, `repository.py`, `backend/app/main.py`, `backend/app/common/responses.py`.
 
@@ -8,12 +8,12 @@ Sources: `backend/app/modules/query/router.py`, `service.py`, `repository.py`, `
 
 ## Surfaces
 
-Nova SQL is executed through exactly two user-facing paths:
+LakeSpace SQL is executed through exactly two user-facing paths:
 
 1. **SQL Workspace** in the UI → `POST /api/v1/query/execute`.
 2. **MySQL proxy** on port **4406** → the same `QueryService.execute` pipeline.
 
-The StarRocks FE native MySQL port (9030) is **not** a Nova surface. It bypasses the `@stage` dialect, credential injection, and the guard, so statements that rely on Nova features must reach the engine through one of the two paths above.
+The StarRocks FE native MySQL port (9030) is **not** a LakeSpace surface. It bypasses the `@stage` dialect, credential injection, and the guard, so statements that rely on LakeSpace features must reach the engine through one of the two paths above.
 
 Router mounting (`main.py:124`):
 
@@ -206,7 +206,7 @@ No `@stage` here, so the statement reaches the engine unchanged.
 - A statement is split on `;` before execution; `execute_statements` does not continue past the first failure.
 - `max_rows` is capped at 5000.
 - `success` requires the explicit `error` marker; a client cannot treat "empty result + warning" as failure.
-- The internal ML endpoints (`/api/v1/internal/ml/*`) require a loopback (or trusted-proxy) peer and the `X-Nova-Internal-Token` shared secret, and fail closed when `NOVA_INTERNAL_TOKEN` is unset (NOVA-90).
+- The internal ML endpoints (`/api/v1/internal/ml/*`) require a loopback (or trusted-proxy) peer and the `X-Nova-Internal-Token` shared secret, and fail closed when `LAKESPACE_INTERNAL_TOKEN` is unset (NOVA-90).
 
 ---
 

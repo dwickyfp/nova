@@ -1,6 +1,6 @@
-"""Run the Studio capability corpus against a live Nova, as the user under test.
+"""Run the Studio capability corpus against a live LakeSpace, as the user under test.
 
-    cd backend && NOVA_BENCH_PASSWORD=... NOVA_BENCH_OUT=/path/outside/repo \\
+    cd backend && LAKESPACE_BENCH_PASSWORD=... LAKESPACE_BENCH_OUT=/path/outside/repo \\
         uv run python -m tests.benchmark.studio_capability.run [--ids a,b] [--limit N]
 
 Each unit is one real Studio turn over HTTP: sign in, the named agent, a new
@@ -90,7 +90,7 @@ def hitl_policy(unit: dict[str, Any]):  # noqa: ANN201 - returns a client.HitlPo
 # ── one unit ───────────────────────────────────────────────────────────
 
 #: Back-off after the model gateway refuses a turn (usage limits reset in minutes).
-OUTAGE_WAIT_S = int(os.environ.get("NOVA_BENCH_OUTAGE_WAIT_S", "300"))
+OUTAGE_WAIT_S = int(os.environ.get("LAKESPACE_BENCH_OUTAGE_WAIT_S", "300"))
 
 
 def _resolved(unit: dict[str, Any], aliases: dict[str, str]) -> dict[str, Any]:
@@ -173,7 +173,7 @@ class Runner:
         if self.replay and result.run_id and not result.transport_error:
             record["replay"] = await self._replay_check(agent_id, thread_id, result.run_id, view)
         if result.run_id and not result.transport_error:
-            # Harness v2: bound dataset rows (previewed as this user) and Nova's trace steps.
+            # Harness v2: bound dataset rows (previewed as this user) and LakeSpace's trace steps.
             await adapters.attach(self.client, record, agent_id)
         return record
 

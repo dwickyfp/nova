@@ -2,7 +2,7 @@
 
 StarRocks' ``ai_query()`` sends an OpenAI-style chat request to the endpoint in
 the function body, with the body's ``api_key`` as a bearer token. Pointing that
-at Nova instead of the provider keeps the provider's key out of the engine: the
+at LakeSpace instead of the provider keeps the provider's key out of the engine: the
 function body carries only a token that names one alias, and this gateway adds
 the real key. It is also the only place the token usage of ``AI_*`` is visible.
 
@@ -239,6 +239,15 @@ class LLMGateway:
         resolved = await self.resolve(alias_id)
         payload = {"model": resolved.model_name, "messages": body["messages"]}
         payload.update({name: body[name] for name in FORWARDED_PARAMETERS if name in body})
+        return 200, await self.send(resolved, payload)
+
+    async def send(self, resolved: Resolution, payload: dict[str, Any]) -> dict:
+        """Send one chat completion to the alias's provider and return its answer.
+
+        Every call shares the gateway's concurrency slots and timeout and is
+        metered under the alias. A provider failure is a :class:`GatewayRefusal`
+        that names only the kind of failure.
+        """
         if self._slots is None:
             self._slots = asyncio.Semaphore(settings.LLM_GATEWAY_MAX_CONCURRENCY)
         started = time.monotonic()
@@ -264,7 +273,7 @@ class LLMGateway:
             if not isinstance(content, dict):
                 raise ValueError("unexpected provider response")
             status = "success"
-            return 200, content
+            return content
         except GatewayRefusal:
             raise
         except (BlockedEndpointError, httpx.HTTPError, ValueError) as exc:

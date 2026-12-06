@@ -58,7 +58,7 @@ async def _run() -> None:
 
 async def _run_admitted(metadata: MetadataDatabase, readiness_interval: float) -> None:
     await _engine_lifecycle().start()
-    # Notebook and task sandboxes log in with data tokens bound to Nova sessions in Redis.
+    # Notebook and task sandboxes log in with data tokens bound to LakeSpace sessions in Redis.
     await session_store.init()
     # Train the SQL parser's prediction caches before the first connection.
     from app.sql_frontend.warmup import warm_parser

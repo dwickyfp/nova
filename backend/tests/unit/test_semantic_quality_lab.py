@@ -31,13 +31,14 @@ def _fixture() -> tuple[dict, list[dict]]:
     return definition, queries
 
 
-def test_quality_lab_flags_a_metric_rule_change() -> None:
+@pytest.mark.asyncio
+async def test_quality_lab_flags_a_metric_rule_change() -> None:
     definition, queries = _fixture()
-    baseline = evaluate_verified_queries(definition, queries)
+    baseline = await evaluate_verified_queries(definition, queries)
     assert (baseline["total"], baseline["matched"], baseline["changed"]) == (1, 1, 0)
     changed = deepcopy(definition)
     changed["metrics"][0]["expression"] = "SUM(orders.total_amount) - 1"
-    result = evaluate_verified_queries(changed, queries)
+    result = await evaluate_verified_queries(changed, queries)
     assert (result["matched"], result["changed"]) == (0, 1)
     assert result["cases"][0]["status"] == "changed"
 

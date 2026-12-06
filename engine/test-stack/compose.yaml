@@ -1,8 +1,8 @@
 # Engine test stack: Polaris (Iceberg REST catalog) and MinIO (S3) for the
 # engine crates' integration tests (`cargo test -- --ignored`) and CI.
 #
-# Its own Compose project; it never touches the Nova `docker` project. Ports
-# bind to 127.0.0.1 and avoid the Nova stack. Secrets and connection settings
+# Its own Compose project; it never touches the LakeSpace `docker` project. Ports
+# bind to 127.0.0.1 and avoid the LakeSpace stack. Secrets and connection settings
 # come from ./.env (gitignored, mode 600), created by ./init-env.sh.
 #
 #   ./init-env.sh && docker compose up -d && ./bootstrap.sh
@@ -50,7 +50,7 @@ services:
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
-      NOVA_TEST_BUCKET: ${NOVA_TEST_BUCKET:?run ./init-env.sh}
+      LAKESPACE_TEST_BUCKET: ${LAKESPACE_TEST_BUCKET:?run ./init-env.sh}
       POLARIS_S3_ACCESS_KEY: ${POLARIS_S3_ACCESS_KEY}
       POLARIS_S3_SECRET_KEY: ${POLARIS_S3_SECRET_KEY}
       WRITER_S3_ACCESS_KEY: ${WRITER_S3_ACCESS_KEY}
@@ -93,6 +93,7 @@ services:
 
 volumes:
   minio-data:
+    name: "${COMPOSE_PROJECT_NAME}_minio-data"
 
 networks:
   engine-test:

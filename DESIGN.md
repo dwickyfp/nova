@@ -1,6 +1,6 @@
 # DESIGN.md, Design System LakeSpace
 
-> Sumber kebenaran tunggal untuk warna, permukaan, tipe dan ikon di frontend.
+> Sumber kebenaran tunggal untuk warna, permukaan, tipe dan ikon di frontend LakeSpace.
 > Setiap aturan di sini punya gate yang menjalankannya. Melanggar aturan yang
 > punya gate berarti `pnpm lint` atau test gagal, bukan sekadar catatan review.
 >
@@ -74,10 +74,12 @@ Cutover adalah **satu perubahan**, bukan tema paralel:
 **Nama produk (keputusan pemilik, 2026-12-01).** Di UI produk bernama
 **LakeSpace**, Studio menjadi **LakeStudio** dan asisten Neva menjadi
 **Astro**. Item navigasi ke LakeStudio tetap berlabel "Studio" seperti di
-frame; nama aplikasi di judul, wordmark dan docs adalah LakeStudio. Hanya teks
-yang terlihat pengguna yang berganti: API, SQL, `novaduck`, nama paket, env
-var, nama database dan skema, ID opaque, path internal, serta alur StarRocks,
-Ranger dan ACCOUNTADMIN tetap sama.
+frame; nama aplikasi di judul, wordmark dan docs adalah LakeStudio. Sejak
+keputusan owner 4 Desember 2026, rename juga mencakup kode, paket, env var,
+metrik, skema dan docs, bertahap per fase (AGENTS.md root, "Naming:
+LakeSpace"). Yang tetap: path API dan route yang netral, nama database dan
+skema StarRocks/PostgreSQL sampai cutover W5, ID opaque, serta alur StarRocks,
+Ranger dan ACCOUNTADMIN.
 
 ---
 
@@ -175,7 +177,7 @@ Radius Tailwind mengikuti peran (RULES.md §6, `SPEC.md`): `rounded-xs` 4
 
 Pemisah baris memakai `border/subtle` (`border-divider`), kartu `border/default`,
 input `border/strong`, tepi shell `border/shell`. Opacity pada token permukaan
-(`bg-card/60`, `border-border/70`) tetap dilarang. Glass shell Nova
+(`bg-card/60`, `border-border/70`) tetap dilarang. Glass shell lama
 (`--shell-backdrop`, `--sidebar-navigation-*`) sudah dihapus;
 `theme-contrast.test.ts` memastikan ia tidak kembali.
 
@@ -536,7 +538,8 @@ jelas berbeda dari Lake.
 | Glass, gradien, glow, `backdrop-blur` di shell atau kartu | Kanvas datar, permukaan putih, border 1px |
 | Bayangan pada kartu | Border 1px; bayangan hanya untuk popover dan dialog |
 | `FILES('s3://...')` di UI | `SELECT * FROM @stage_name.data.csv` |
-| Nama vendor storage di UI/state/log | Nama koneksi atau `@stage` |
+| Nama vendor storage di UI/state/log | Nama koneksi (`lakespace.yaml`) atau `@stage` |
+| `text-primary`/`bg-primary` untuk keadaan aktif atau seleksi | `text-brand`, `bg-brand/10`, `bg-brand text-brand-foreground` |
 | Ikon AI generik untuk segala arti | Satu ikon, satu arti (B1); agent memakai `brain-circuit` |
 | Tanda seru, emoji, sparkles di copy | Bahasa biasa dan label persis (RULES.md §11) |
 

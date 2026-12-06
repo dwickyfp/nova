@@ -1,7 +1,7 @@
 """Idempotent bootstrap of the workspace object-storage bucket.
 
 The workspace feature writes every SQL file to a bucket named by the storage
-connection config (``nova.yaml`` → ``workspace.storage_connection`` →
+connection config (``lakespace.yaml`` → ``workspace.storage_connection`` →
 ``bucket``). Previously nothing created that bucket: a fresh MinIO/S3 started
 empty, and the first ``POST /workspaces/files`` failed with ``NoSuchBucket``.
 The fix belongs at startup, not on the request path — creating a bucket per
@@ -23,7 +23,7 @@ import logging
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from app.core.config import get_storage_connection, load_nova_app_config
+from app.core.config import get_storage_connection, load_lakespace_app_config
 from app.modules.workspaces.service import workspace_service
 from app.modules.workspaces.storage_errors import classify_storage_error
 
@@ -39,10 +39,10 @@ def ensure_workspace_bucket() -> None:
     Raises:
         StorageError: classified failure if the bucket cannot be reached or
             created. The caller decides whether that is fatal; at startup it is
-            logged, never fatal, because the rest of Nova (query, explorer)
+            logged, never fatal, because the rest of LakeSpace (query, explorer)
             does not depend on object storage.
     """
-    config = load_nova_app_config()
+    config = load_lakespace_app_config()
     bucket = get_storage_connection(config.workspace.storage_connection).bucket
     client = workspace_service._client()
 

@@ -1,6 +1,11 @@
 apiVersion: 1
+# The datasource was named "LakeSpace Prometheus" before the rename; remove that
+# record so the renamed one can keep its uid. Dashboards refer to the uid.
+deleteDatasources:
+  - name: Nova Prometheus  # rebrand-r5e: keep
+    orgId: 1
 datasources:
-  - name: Nova Prometheus
+  - name: LakeSpace Prometheus
     type: prometheus
     uid: nova-prometheus
     access: proxy

@@ -53,10 +53,10 @@ class MigrationEnvironment:
 
 @pytest_asyncio.fixture
 async def migration_environment(tmp_path):
-    dsn = os.environ.get("NOVA_TEST_METADATA_ADMIN_DSN")
+    dsn = os.environ.get("LAKESPACE_TEST_METADATA_ADMIN_DSN")
     if not dsn:
-        pytest.skip("Dedicated PG17 TLS fixture requires NOVA_TEST_METADATA_ADMIN_DSN")
-    if os.environ.get("NOVA_TEST_METADATA_DISPOSABLE") != "acknowledged":
+        pytest.skip("Dedicated PG17 TLS fixture requires LAKESPACE_TEST_METADATA_ADMIN_DSN")
+    if os.environ.get("LAKESPACE_TEST_METADATA_DISPOSABLE") != "acknowledged":
         pytest.fail("PG migration fixture requires disposable database acknowledgement")
     if conninfo_to_dict(dsn).get("dbname") != "nova_control":
         pytest.fail("PG migration fixture must select nova_control")
@@ -392,7 +392,7 @@ async def test_one_shot_entrypoint_installs_without_publishing_epoch(migration_e
     env = migration_environment
     process = await asyncio.create_subprocess_exec(
         sys.executable, "-m", "app.core.metadata_migrations", "--app-version", APP_VERSION,
-        env={**os.environ, "NOVA_METADATA_MIGRATOR_DSN": env.migrator.dsn},
+        env={**os.environ, "LAKESPACE_METADATA_MIGRATOR_DSN": env.migrator.dsn},
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=15)

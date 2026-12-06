@@ -105,6 +105,9 @@ On a phone the conversation opens as its own page with three views: **Chat**,
 time; tap the turn at the top to pick another. Tap a step to open it in
 **Detail**, and tap back to return to the list.
 
+API clients can read a conversation's run ID from the streaming response
+header `X-LakeSpace-Run-ID`.
+
 ## Concurrent changes and scheduled reports
 
 If a saved configuration or workflow changed while you were editing it, reload

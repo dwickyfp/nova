@@ -51,7 +51,7 @@ def dataset_evidence(record: dict[str, Any], bound: list[str]) -> list[Evidence]
 
 
 def trace_facts(record: dict[str, Any]) -> dict[str, Any]:
-    """Facts of Nova's own checks (quality_observation, answer_verification)."""
+    """Facts of LakeSpace's own checks (quality_observation, answer_verification)."""
     steps = _v if isinstance(_v := record.get("trace"), list) else []
     out: dict[str, Any] = {}
     for step in steps:

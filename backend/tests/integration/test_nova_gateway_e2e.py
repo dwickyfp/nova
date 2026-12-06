@@ -1,8 +1,8 @@
 """W2 exit: the first SELECT from Studio and Dataviz runs end to end on Nova.
 
-Starts the ``nova-gateway`` binary (engine/crates/nova-gateway) on loopback
+Starts the ``lakespace-gateway`` binary (engine/crates/lakespace-gateway) on loopback
 with one Parquet table under a static policy, selects the Nova engine the
-way a deployment does (``NOVA_ENGINE=nova`` with the gateway location and the
+way a deployment does (``LAKESPACE_ENGINE=nova`` with the gateway location and the
 assertion key, read by ``current_engine()``), and drives:
 
 * Studio's query path: ``QueryService.execute`` (parse, bind through the
@@ -71,12 +71,14 @@ def _binary() -> Path:
             pytest.fail(f"LAKESPACE_GATEWAY_BIN is not an executable: {path}")
         return path
     for candidate in (
-        ROOT / "engine/target/release/nova-gateway",
-        ROOT / "engine/target/debug/nova-gateway",
+        ROOT / "engine/target/release/lakespace-gateway",
+        ROOT / "engine/target/debug/lakespace-gateway",
     ):
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate
-    pytest.skip("nova-gateway is not built (cargo build -p nova-gateway, or LAKESPACE_GATEWAY_BIN)")
+    pytest.skip(
+        "the gateway is not built (cargo build -p lakespace-gateway, or LAKESPACE_GATEWAY_BIN)"
+    )
 
 
 @pytest.fixture
@@ -112,7 +114,14 @@ def gateway(
         "assertion_keys": {KEY.kid: base64.b64encode(
             KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         ).decode()},
-        "users": [{"name": "alice", "roles": ["analyst"]}, {"name": "bob", "roles": ["reader"]}],
+        "users": [
+            {"name": "alice", "roles": ["analyst"]}, {"name": "bob", "roles": ["reader"]},
+            # Service principals (W5 R7). No role holds IMPERSONATE here.
+            {"name": "lakespace_stream_writer", "kind": "service",
+             "purposes": ["stream_writer"], "roles": ["reader"]},
+            {"name": "task_worker", "kind": "service",
+             "purposes": ["task_worker_impersonation"], "roles": ["reader"]},
+        ],
         "roles": [
             {"name": "analyst", "grants": [{"table": "nova.public.emp",
              "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}],
@@ -146,12 +155,12 @@ def running_gateway(settings: dict, tmp_path: Path, gateway_audit: Path) -> Iter
         while True:
             line = process.stdout.readline() if process.stdout else ""
             startup.append(line)
-            if line.startswith("nova-gateway listening on "):
+            if line.startswith("lakespace-gateway listening on "):
                 yield line.strip().rsplit(" ", 1)[-1]
                 break
             if not line:
                 details = "".join(startup).strip()
-                raise AssertionError(details or "nova-gateway exited before listening")
+                raise AssertionError(details or "lakespace-gateway exited before listening")
     finally:
         process.terminate()
         process.wait(timeout=10)
@@ -166,12 +175,12 @@ def nova(gateway: str, monkeypatch) -> Iterator[NovaEngine]:
     from app.core.config import settings
 
     raw = KEY.private_key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
-    monkeypatch.setattr(settings, "NOVA_ENGINE", "nova")
+    monkeypatch.setattr(settings, "LAKESPACE_ENGINE", "nova")
     monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_LOCATION", f"grpc://{gateway}")
     monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_TIMEOUT_SECONDS", 10.0)
-    monkeypatch.setattr(settings, "NOVA_ASSERTION_KEY_ID", KEY.kid)
+    monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_KEY_ID", KEY.kid)
     monkeypatch.setattr(
-        settings, "NOVA_ASSERTION_SIGNING_KEY", SecretStr(base64.b64encode(raw).decode())
+        settings, "LAKESPACE_ASSERTION_SIGNING_KEY", SecretStr(base64.b64encode(raw).decode())
     )
     monkeypatch.setattr(selection, "_ENGINE", None)  # built from the settings above
     engine = current_engine()
@@ -522,9 +531,9 @@ async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
     # Each answer is the caller's own session, never a service principal's.
     assert nova.opened == [("alice", "analyst", 3), ("alice", "analyst", 3), ("bob", "reader", 3)]
     records = [
-        json.loads(line.removeprefix("nova-gateway audit: "))
+        json.loads(line.removeprefix("lakespace-gateway audit: "))
         for line in gateway_audit.read_text().splitlines()
-        if line.startswith("nova-gateway audit: ")
+        if line.startswith("lakespace-gateway audit: ")
     ]
     decisions = [r for r in records if r.get("event") == "authorize_create_model"]
     assert [(d.get("principal"), d.get("role"), d.get("outcome")) for d in decisions] == [
@@ -553,3 +562,78 @@ async def test_a_refused_role_trains_nothing(nova, monkeypatch) -> None:
         )
     columns.assert_not_awaited()
     local.assert_not_awaited()
+
+
+async def test_the_stream_writer_signs_in_as_itself_under_its_role(nova, gateway_audit) -> None:
+    async with nova.connect_as_service_principal(
+        "lakespace_stream_writer", "never-sent", purpose="stream_writer", role="reader"
+    ) as session:
+        assert (session.principal, session._role) == ("lakespace_stream_writer", "reader")
+        assert (await session.execute("SELECT 1 AS one", role="reader")).row_count == 1
+    logged = gateway_audit.read_text()
+    assert "lakespace_stream_writer" in logged
+    assert "never-sent" not in logged and "eyJ" not in logged
+
+
+async def test_the_task_worker_without_impersonate_never_acts_as_the_owner(
+    nova, gateway_audit
+) -> None:
+    from app.sql_frontend.engine.port import ActingAs
+
+    with pytest.raises(StarRocksError, match="refused the caller's identity"):
+        async with nova.connect_as_service_principal(
+            "task_worker", "", purpose="task_worker_impersonation", role="reader",
+            acting_as=ActingAs("alice", "analyst", "task:7"),
+        ):
+            pass
+    logged = gateway_audit.read_text()
+    assert "impersonation_not_granted" in logged and "task:7" in logged
+    assert "eyJ" not in logged and "Bearer" not in logged
+
+
+async def test_owner_work_without_a_recorded_role_and_reference_is_refused_on_nova(nova) -> None:
+    from app.sql_frontend.engine.port import ActingAs, ServicePrincipalRefused
+
+    # Autopilot, automations and delegation record neither yet (W5 R7).
+    with pytest.raises(ServicePrincipalRefused, match="recorded role"):
+        async with nova.connect_as_service_principal(
+            "task_worker", "", purpose="task_worker_impersonation", role="reader",
+            acting_as=ActingAs("alice"),
+        ):
+            pass
+
+
+async def _validate(user: dict, sql: str):
+    from types import SimpleNamespace
+
+    from app.modules.assistant.tools import ToolInvocation
+    from app.modules.assistant.tools.validate_sql import validate_sql_tool
+
+    return await validate_sql_tool.run(
+        ToolInvocation("v1", "validate_sql", {"sql": sql}),
+        SimpleNamespace(user=user, database=None, schema_name=None),
+    )
+
+
+async def test_the_assistant_checks_sql_with_the_gateways_own_analysis(nova) -> None:
+    # W5 R11: the gateway parses and binds as the caller; the app parses nothing.
+    checked = await _validate(_studio_user(), "SELECT name, salary FROM nova.public.emp")
+    assert checked.ok and checked.data["valid"] and checked.data["objects_verified"]
+    assert checked.data["statements"][0]["dialect"] == "LakeSpace query"
+    assert nova.opened == [("alice", "analyst", 3)]
+
+    missing = await _validate(_studio_user(), "SELECT nope FROM nova.public.emp")
+    assert not missing.data["valid"] and missing.data["statements"][0]["errors"]
+
+    # bob's role may not read the table: the same wording as a missing one.
+    refused = await _validate(_studio_user("bob", "reader"), "SELECT name FROM nova.public.emp")
+    unknown = await _validate(_studio_user("bob", "reader"), "SELECT name FROM nova.public.ghost")
+    assert not refused.data["valid"]
+    assert refused.data["statements"][0]["errors"] == unknown.data["statements"][0]["errors"]
+
+    script = await _validate(
+        _studio_user(), "SELECT name FROM nova.public.emp; DELETE FROM nova.public.emp"
+    )
+    assert [s["dialect"] for s in script.data["statements"]] == [
+        "LakeSpace query", "LakeSpace delete"]
+    assert not script.data["objects_verified"]

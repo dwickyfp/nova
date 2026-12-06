@@ -1,4 +1,4 @@
-"""Durable operation intents and leases, consumed by the existing nova-worker."""
+"""Durable operation intents and leases, consumed by the existing lakespace-worker."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ async def exclusive(client, keys: tuple[str, ...], *, renew_interval: float = 10
     renewal = None
     try:
         for key in sorted(set(keys)):
-            lock = LeaderLock(client, key="nova:autopilot:" + digest(key), ttl_seconds=30)
+            lock = LeaderLock(client, key="lakespace:autopilot:" + digest(key), ttl_seconds=30)
             if not await lock.acquire():
                 raise ValueError("operation_in_progress")
             locks.append(lock)
@@ -99,7 +99,7 @@ AUTHORIZATION_REASONS = {
     "explicit_active_role_required", "session_expired",
     "security_context_changed", "delegated_credential_unavailable",
     "delegated_identity_unavailable", "engine_authorization_refused",
-    "explicit_execution_consent_required",
+    "explicit_execution_consent_required", "job_enrollment_changed", "job_enrollment_unavailable",
 }
 
 

@@ -1,4 +1,4 @@
-"""M0 spike: verify OpenSandbox + the Nova notebook runtime image end to end.
+"""M0 spike: verify OpenSandbox + the LakeSpace notebook runtime image end to end.
 
 Run from backend/ with the local OpenSandbox server up (docker compose service
 ``opensandbox-server``)::
@@ -28,7 +28,7 @@ from code_interpreter.adapters.converter.code_execution_converter import (
 from opensandbox import Sandbox
 from opensandbox.config import ConnectionConfig
 
-IMAGE = os.environ.get("NOTEBOOK_RUNTIME_IMAGE", "nova-notebook-runtime:dev")
+IMAGE = os.environ.get("NOTEBOOK_RUNTIME_IMAGE", "lakespace-notebook-runtime:dev")
 
 
 def connection() -> ConnectionConfig:
@@ -84,7 +84,7 @@ async def start_one(label: str) -> tuple[Sandbox, CodeInterpreter, Any, float]:
     sandbox = await Sandbox.create(
         IMAGE,
         connection_config=connection(),
-        entrypoint=["/opt/nova/entrypoint.sh"],
+        entrypoint=["/opt/lakespace/entrypoint.sh"],
         env={"JUPYTER_TOKEN": secrets.token_urlsafe(24)},
         metadata={"nova.spike": label},
         resource={"cpu": "1", "memory": "1Gi"},

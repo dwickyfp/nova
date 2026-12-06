@@ -1,4 +1,4 @@
-"""Durable, user and agent scoped facts for Nova Studio conversations."""
+"""Durable, user and agent scoped facts for LakeStudio conversations."""
 
 from __future__ import annotations
 
@@ -896,7 +896,7 @@ def select_memories(memories: list[dict], query: str, *, limit: int = 8) -> list
 
 
 #: Logical alias of the embedding model used to rank a large memory set.
-MEMORY_EMBEDDING_ALIAS = os.environ.get("NOVA_MEMORY_EMBEDDING_ALIAS", "memory")
+MEMORY_EMBEDDING_ALIAS = os.environ.get("LAKESPACE_MEMORY_EMBEDDING_ALIAS", "memory")
 
 
 async def select_relevant_memories(

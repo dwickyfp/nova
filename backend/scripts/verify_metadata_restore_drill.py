@@ -1,4 +1,4 @@
-"""Restore drill for Nova control metadata and Workspace objects (NDV-STORE-012, NDV-OPS-007).
+"""Restore drill for LakeSpace control metadata and Workspace objects (NDV-STORE-012, NDV-OPS-007).
 
 Recovers a verified ``pg_dump`` backup of ``nova_control`` onto a *disposable*
 PostgreSQL 17 server the way an operator would: provision the deployment's
@@ -26,7 +26,7 @@ usable together with the Workspace object storage it points at:
 
 The disposable server's ``nova_control`` must be empty (the PG17 test fixture's
 state); the schema and roles are removed afterwards. Run it with
-``NOVA_TEST_METADATA_ADMIN_DSN`` and ``NOVA_TEST_METADATA_DISPOSABLE=acknowledged``
+``LAKESPACE_TEST_METADATA_ADMIN_DSN`` and ``LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged``
 under the PG17 fixture lock. Nothing is written to the source database or to
 object storage. Credentials are read from the operator's
 private connection files and are never printed.

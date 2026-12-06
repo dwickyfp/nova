@@ -5,7 +5,17 @@ import { DndContext } from "@dnd-kit/core";
 import { SortableContext } from "@dnd-kit/sortable";
 import { NotebookCellView } from "./cell";
 import { readToken } from "@/lib/read-token";
-import { cellForFile, columnKind, controlOwnsKey, formatCell, formatDuration, INTERACTIVE_POLICY, needsScripts } from "./helpers";
+import {
+  cellForFile,
+  columnKind,
+  controlOwnsKey,
+  formatCell,
+  formatDuration,
+  framePage,
+  INTERACTIVE_POLICY,
+  needsScripts,
+  OUTPUT_FRAME,
+} from "./helpers";
 import { isEditableName, isNotebookName, nextNotebookName } from "./names";
 import { CellOutputs } from "./outputs";
 import { parseSseBlock } from "./stream";
@@ -138,13 +148,29 @@ describe("cell outputs", () => {
     const frame = screen.container.querySelector("iframe");
     expect(frame?.getAttribute("sandbox")).toBe("allow-scripts allow-downloads");
     expect(frame?.getAttribute("sandbox")).not.toContain("allow-same-origin");
-    expect(frame?.getAttribute("srcdoc")).toContain(INTERACTIVE_POLICY);
+    // Its own page, with its own policy: a srcdoc frame would inherit the app's.
+    expect(frame?.getAttribute("src")).toBe(OUTPUT_FRAME);
+    expect(frame?.hasAttribute("srcdoc")).toBe(false);
     expect(INTERACTIVE_POLICY).toContain("default-src 'none'");
     expect(INTERACTIVE_POLICY).not.toMatch(/https?:/);
+    const page = framePage("<div id=gw></div>", true, {
+      foreground: "#000",
+      background: "#fff",
+      border: "#ccc",
+    });
+    expect(page).toContain(INTERACTIVE_POLICY);
     // Storage stand-ins run before the output's own scripts.
-    const srcdoc = frame?.getAttribute("srcdoc") ?? "";
-    expect(srcdoc.indexOf("localStorage")).toBeGreaterThan(-1);
-    expect(srcdoc.indexOf("localStorage")).toBeLessThan(srcdoc.indexOf('<div id=gw>'));
+    expect(page.indexOf("localStorage")).toBeGreaterThan(-1);
+    expect(page.indexOf("localStorage")).toBeLessThan(page.indexOf("<div id=gw>"));
+  });
+
+  it("serves the output frame page that loads the posted output", async () => {
+    const response = await fetch(OUTPUT_FRAME);
+    expect(response.ok).toBe(true);
+    const html = await response.text();
+    expect(html).toContain("lakespaceFrameReady");
+    expect(html).toContain("lakespaceFramePage");
+    expect(html).toContain("document.write");
   });
 
   it("treats a nested frame (PyGWalker) as interactive and plain markup as static", () => {

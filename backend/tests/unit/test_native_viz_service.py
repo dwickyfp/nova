@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.core.exceptions import NovaException, SessionExpiredError
+from app.core.exceptions import LakeSpaceException, SessionExpiredError
 from app.core.metadata_db import MetadataPermissionDenied
 from app.modules.viz import document_service as module
 from app.modules.viz.contracts.commands import GrantsReplace
@@ -148,7 +148,7 @@ async def test_unknown_grant_subject_is_refused_without_echoing_the_identifier(l
     service = module.NativeDocumentService()
     monkeypatch.setattr(service, "grants", AsyncMock(return_value=[]))
     monkeypatch.setattr(module.user_service, "list_users", AsyncMock(return_value=[]))
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await service.replace_grants(user, uuid4(), grants("hidden-directory-subject"))
     assert error.value.status_code == 422
     assert "hidden-directory-subject" not in str(error.value)
@@ -193,7 +193,7 @@ async def test_admission_refusals_are_audited_before_document_transaction(
     login, monkeypatch, action, refusal,
 ):
     user, get = login
-    resolve = AsyncMock(side_effect=NovaException("Workspace unavailable", status_code=404))
+    resolve = AsyncMock(side_effect=LakeSpaceException("Workspace unavailable", status_code=404))
     monkeypatch.setattr(module.space_service, "resolve", resolve)
     transaction = AsyncMock(side_effect=AssertionError("No document transaction expected"))
     monkeypatch.setattr(module, "metadata_transaction", transaction)
@@ -202,7 +202,7 @@ async def test_admission_refusals_are_audited_before_document_transaction(
     document = DashboardDefinition(dashboard_id=uuid4(), title="private-title-canary",
                                    pages=(Page(page_id=uuid4(), title="Page 1"),))
     service = module.NativeDocumentService()
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         if action == "LIST":
             await service.browse(user, "private-workspace-canary")
         else:

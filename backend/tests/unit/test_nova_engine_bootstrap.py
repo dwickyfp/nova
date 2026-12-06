@@ -1,4 +1,4 @@
-"""The `nova-engine` Compose profile's bootstrap (docker/nova-engine/bootstrap.py):
+"""The `lakespace-engine` Compose profile's bootstrap (docker/lakespace-engine/bootstrap.py):
 runtime TLS, the gateway configuration and its fail-closed defaults. The
 database and Polaris steps run against the profile itself in CI."""
 
@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.serialization import (
     PublicFormat,
 )
 
-SCRIPT = Path(__file__).resolve().parents[3] / "docker/nova-engine/bootstrap.py"
+SCRIPT = Path(__file__).resolve().parents[3] / "docker/lakespace-engine/bootstrap.py"
 
 
 @pytest.fixture
@@ -43,10 +43,12 @@ def _signing_key() -> tuple[str, bytes]:
 
 
 def test_certificates_chain_to_a_ca_whose_key_is_never_kept(bootstrap, tmp_path) -> None:
-    bootstrap.certificates({"gateway": ["nova-gateway", "127.0.0.1"], "proxy": ["nova-proxy"]})
+    bootstrap.certificates(
+        {"gateway": ["lakespace-gateway", "127.0.0.1"], "proxy": ["lakespace-proxy"]}
+    )
     tls = tmp_path / "tls"
     ca = x509.load_pem_x509_certificate((tls / "ca.crt").read_bytes())
-    for service, host in (("gateway", "nova-gateway"), ("proxy", "nova-proxy")):
+    for service, host in (("gateway", "lakespace-gateway"), ("proxy", "lakespace-proxy")):
         certificate = x509.load_pem_x509_certificate((tls / f"{service}.crt").read_bytes())
         certificate.verify_directly_issued_by(ca)
         names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName)
@@ -63,7 +65,7 @@ def test_certificates_chain_to_a_ca_whose_key_is_never_kept(bootstrap, tmp_path)
 
 
 def test_certificates_are_issued_once_per_volume(bootstrap, tmp_path) -> None:
-    names = {"gateway": ["nova-gateway"]}
+    names = {"gateway": ["lakespace-gateway"]}
     bootstrap.certificates(names)
     first = (tmp_path / "tls/gateway.crt").read_bytes()
     bootstrap.certificates(names)
@@ -89,12 +91,12 @@ def test_the_gateway_configuration_carries_the_apps_public_key(
     bootstrap, monkeypatch, tmp_path
 ) -> None:
     private, public = _signing_key()
-    monkeypatch.setenv("NOVA_ASSERTION_SIGNING_KEY", private)
-    monkeypatch.setenv("NOVA_ASSERTION_KEY_ID", "compose-1")
+    monkeypatch.setenv("LAKESPACE_ASSERTION_SIGNING_KEY", private)
+    monkeypatch.setenv("LAKESPACE_ASSERTION_KEY_ID", "compose-1")
     monkeypatch.setenv("LAKE_BUCKET", "nova-lake")
     monkeypatch.delenv("LAKESPACE_ENGINE_POLICY", raising=False)
     principals = {name: f"{name}-id:{name}-secret" for name in bootstrap.PRINCIPALS}
-    config = bootstrap.gateway_config(principals, "host=nova-catalog-db dbname=nova_engine")
+    config = bootstrap.gateway_config(principals, "host=lakespace-catalog-db dbname=nova_engine")
     assert config["assertion_keys"] == {"compose-1": base64.b64encode(public).decode()}
     assert private not in json.dumps(config)  # only the public half
     assert config["tls"]["cert"].endswith("tls/gateway.crt")
@@ -107,10 +109,10 @@ def test_the_gateway_configuration_carries_the_apps_public_key(
 
 
 def test_a_missing_secret_stops_the_bootstrap(bootstrap, monkeypatch) -> None:
-    monkeypatch.delenv("NOVA_ASSERTION_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("LAKESPACE_ASSERTION_SIGNING_KEY", raising=False)
     with pytest.raises(SystemExit) as stopped:
         bootstrap.assertion_keys()
-    assert "NOVA_ASSERTION_SIGNING_KEY" in str(stopped.value)
+    assert "LAKESPACE_ASSERTION_SIGNING_KEY" in str(stopped.value)
 
 
 def test_an_old_engine_setting_stops_the_bootstrap(bootstrap, monkeypatch) -> None:
@@ -121,3 +123,35 @@ def test_an_old_engine_setting_stops_the_bootstrap(bootstrap, monkeypatch) -> No
     assert "secret-policy" not in str(refused.value)
     monkeypatch.delenv(old)
     bootstrap.refuse_renamed_settings()
+
+
+def test_default_catalog_endpoints_move_once(bootstrap, capsys):
+    old = bootstrap.OLD_LAKE_ENDPOINT
+    storage = {"endpoint": old, "stsEndpoint": old, "endpointInternal": "http://custom",
+               "allowedLocations": ["s3://warehouse/path"], "storageType": "S3"}
+    catalog = {"entityVersion": 7, "storageConfigInfo": storage}
+    updates = []
+    bootstrap.update_lake_endpoints(catalog, updates.append)
+    assert updates == [{"currentEntityVersion": 7, "storageConfigInfo": {
+        **storage, "endpoint": bootstrap.LAKE_ENDPOINT, "stsEndpoint": bootstrap.LAKE_ENDPOINT,
+    }}]
+    bootstrap.update_lake_endpoints({"entityVersion": 8, **updates[0]}, updates.append)
+    assert len(updates) == 1
+    output = capsys.readouterr().out
+    assert old in output and bootstrap.LAKE_ENDPOINT in output and "custom" not in output
+
+
+def test_custom_catalog_endpoints_stay(bootstrap):
+    updates = []
+    bootstrap.update_lake_endpoints({"entityVersion": 4, "storageConfigInfo": {
+        "endpoint": bootstrap.OLD_LAKE_ENDPOINT + "/custom", "stsEndpoint": "http://custom",
+    }}, updates.append)
+    assert updates == []
+
+
+def test_old_certificate_refuses_start_without_rotating(bootstrap, tmp_path):
+    bootstrap.certificates({"gateway": ["nova-gateway"]})  # rebrand-r5b: keep
+    original = {p.name: p.read_bytes() for p in (tmp_path / "tls").iterdir()}
+    with pytest.raises(SystemExit, match="Offline certificate rotation"):
+        bootstrap.main()
+    assert original == {p.name: p.read_bytes() for p in (tmp_path / "tls").iterdir()}

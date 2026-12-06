@@ -10,13 +10,13 @@ StarRocks and without a Ranger server:
 * Nova: the migration tool plans the snapshot into a governance script, and
   ``nova-policy`` decides under it (the ``policy_decisions`` example).
 
-Corpora: one written by hand and ``NOVA_POLICY_EQUIVALENCE_SEEDS`` (default
+Corpora: one written by hand and ``LAKESPACE_POLICY_EQUIVALENCE_SEEDS`` (default
 25) generated from seeds. Every user asks under every role about every
-table. The report is written to ``NOVA_EQUIVALENCE_REPORT`` when set. The
-test fails on any mismatch class; see ``compare.py`` for what is compared.
+table. The report is written to ``LAKESPACE_EQUIVALENCE_REPORT`` when set. The
+test fails on any mismatch class; see ``app.integrations.ranger.equivalence`` for what is compared.
 
 CI (the gateway job) names both programs and never skips:
-``NOVA_POLICY_DECISIONS_BIN`` and ``NOVA_RANGER_ORACLE``.
+``LAKESPACE_POLICY_DECISIONS_BIN`` and ``LAKESPACE_RANGER_ORACLE``.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from typing import Any
 import pytest
 
 from app.integrations.ranger import migrate
-from tests.policy_equivalence.compare import compare
+from app.integrations.ranger.equivalence import compare
 from tests.policy_equivalence.corpus import CATALOG, Corpus, corpora
 
 pytestmark = pytest.mark.policy_equivalence
@@ -80,12 +80,12 @@ def _run(command: list[str], output: Path | None = None) -> list[dict[str, Any]]
 
 def test_nova_policy_decides_as_ranger(tmp_path: Path) -> None:
     decisions = _program(
-        "NOVA_POLICY_DECISIONS_BIN", ROOT / "engine/target/debug/examples/policy_decisions"
+        "LAKESPACE_POLICY_DECISIONS_BIN", ROOT / "engine/target/debug/examples/policy_decisions"
     )
-    oracle = _program("NOVA_RANGER_ORACLE", ROOT / "engine/fixtures/ranger-oracle.sh")
-    if not os.environ.get("NOVA_RANGER_ORACLE") and not (ROOT / "engine/.tools/m2").is_dir():
+    oracle = _program("LAKESPACE_RANGER_ORACLE", ROOT / "engine/fixtures/ranger-oracle.sh")
+    if not os.environ.get("LAKESPACE_RANGER_ORACLE") and not (ROOT / "engine/.tools/m2").is_dir():
         pytest.skip("the Ranger jars are not downloaded (engine/fixtures/ranger-oracle.sh)")
-    seeds = int(os.environ.get("NOVA_POLICY_EQUIVALENCE_SEEDS", "25"))
+    seeds = int(os.environ.get("LAKESPACE_POLICY_EQUIVALENCE_SEEDS", "25"))
 
     nova_input: list[dict[str, Any]] = []
     ranger_input: list[dict[str, Any]] = []
@@ -142,7 +142,7 @@ def test_nova_policy_decides_as_ranger(tmp_path: Path) -> None:
     assert set(nova) == set(ranger) == set(activation), "both engines answer every case"
 
     report = {"corpora": len(nova_input), **compare(cases, ranger, nova, activation)}
-    destination = os.environ.get("NOVA_EQUIVALENCE_REPORT")
+    destination = os.environ.get("LAKESPACE_EQUIVALENCE_REPORT")
     if destination:
         Path(destination).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n",
                                      encoding="utf-8")

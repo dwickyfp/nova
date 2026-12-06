@@ -21,7 +21,7 @@ COMPOSE_FILE="docker-compose.test.yml"
 PROJECT_NAME="${COMPOSE_PROJECT_NAME:-$(basename "$BACKEND_DIR")}"
 
 SR_PORT="${STARROCKS_PORT:-29030}"
-S3_PORT="${S3_PORT:-${NOVA_TEST_MINIO_PORT:-29000}}"
+S3_PORT="${S3_PORT:-${LAKESPACE_TEST_MINIO_PORT:-29000}}"
 INIT_SQL="${INIT_SQL:-$REPO_ROOT/docker/init-nova.sql}"
 MC_IMAGE="ghcr.io/teableio/minio-mc:RELEASE.2025-04-16T18-13-26Z"
 
@@ -120,7 +120,7 @@ CREATE DATABASE IF NOT EXISTS NOVA_DEMO;
 "
 
 echo "== stage row =="
-# `storage_connection` names a connection in docker/nova.yaml (bucket 'stages'),
+# `storage_connection` names a connection in docker/lakespace.yaml (bucket 'stages'),
 # and base_prefix is what the translator joins the stage path onto.
 fe_sql -e "
 INSERT INTO NOVA_SYSTEM.CONFIG_STAGES

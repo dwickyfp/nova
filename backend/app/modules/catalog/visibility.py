@@ -29,8 +29,8 @@ log = logging.getLogger(__name__)
 #: Opens the caller's engine session (``explorer.repository.caller_metadata``).
 Opener = Callable[[dict], AbstractAsyncContextManager[Any]]
 
-_PREFIX = "nova:catalog:visible:"
-_EPOCH = "nova:catalog:visible:epoch"
+_PREFIX = "lakespace:catalog:visible:"
+_EPOCH = "lakespace:catalog:visible:epoch"
 
 
 def _client() -> Any:

@@ -83,8 +83,7 @@ describe("Task SQL", () => {
   });
 
   it("shows a Python task as Python, unformatted, with its packages", async () => {
-    const code =
-      "import novaduck\ncon = novaduck.connect()\nprint(con.sql('SELECT 1'))";
+    const code = "import lakespace\ncon = lakespace.connect()\nprint(con.sql('SELECT 1'))";
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(
         JSON.stringify({

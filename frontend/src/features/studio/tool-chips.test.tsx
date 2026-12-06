@@ -96,10 +96,10 @@ describe("tool chip model", () => {
 
   it("keeps a short, redacted reason on a failed call only", () => {
     const { chips } = toolChips([
-      tool("f1", "semantic_query", { status: "failed", reason: "Nova could not compare those periods as asked." }),
+      tool("f1", "semantic_query", { status: "failed", reason: "LakeSpace could not compare those periods as asked." }),
       tool("f2", "semantic_query", { status: "done", reason: "ignored" }),
     ]);
-    expect(chips[0].calls.map((call) => call.reason)).toEqual(["Nova could not compare those periods as asked.", undefined]);
+    expect(chips[0].calls.map((call) => call.reason)).toEqual(["LakeSpace could not compare those periods as asked.", undefined]);
   });
 
   it("formats durations", () => {

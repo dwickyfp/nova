@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_scope import actor_for
 from app.modules.stages.access import StageAccessDenied
 from app.modules.stages.service import StagePathError, stage_service
@@ -30,9 +30,9 @@ async def _stage(user: Mapping[str, Any], stage_id: str) -> dict[str, Any]:
     try:
         stage = await stage_service.get_stage(stage_id, actor_for(dict(user)), action="read")
     except StageAccessDenied:
-        raise NovaException("Stage access denied", status_code=403) from None
+        raise LakeSpaceException("Stage access denied", status_code=403) from None
     if stage is None:
-        raise NovaException("Stage not found", status_code=404)
+        raise LakeSpaceException("Stage not found", status_code=404)
     return stage
 
 
@@ -46,7 +46,7 @@ async def stage_pictures(user: Mapping[str, Any], stage_id: str, prefix: str = "
     try:
         files = await stage_service.list_files(stage, prefix=prefix.strip("/"))
     except StagePathError as error:
-        raise NovaException(str(error), status_code=400) from None
+        raise LakeSpaceException(str(error), status_code=400) from None
     base = f"{prefix.strip('/')}/" if prefix.strip("/") else ""
     folders = sorted(item["name"] for item in files if item.get("is_dir"))[:LISTED]
     pictures = sorted(
@@ -77,9 +77,11 @@ async def _read(stage: dict[str, Any], path: str) -> bytes:
     try:
         body = await stage_service.open_file(stage, path)
     except StagePathError as error:
-        raise NovaException(str(error), status_code=400) from None
+        raise LakeSpaceException(str(error), status_code=400) from None
     except Exception:
-        raise NovaException("The picture was not found on the stage", status_code=404) from None
+        raise LakeSpaceException(
+            "The picture was not found on the stage", status_code=404
+        ) from None
     try:
         data = await asyncio.to_thread(body.read, MAX_BYTES + 1)
     finally:

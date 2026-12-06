@@ -1,39 +1,39 @@
-# ADR-003: Access, protocol and platform for the Nova engine
+# ADR-003: Access, protocol and platform for the LakeSpace engine
 
 - Status: **accepted.** The owner decided all five questions on 2026-11-30.
-  This ADR records target decisions for the Nova (Rust) engine. Nothing in it
+  This ADR records target decisions for the LakeSpace (Rust) engine. Nothing in it
   is active product behavior yet. StarRocks, its authentication and the
   patched FE with Ranger stay the product path until the cutover (roadmap wave
   W5). Until then, the root engineering contract (`AGENTS.md`) still governs
   the running product.
 - Date: 2026-11-30.
 - Scope: how users authenticate, how authorization is decided and enforced,
-  which client protocols Nova serves, what happens to existing StarRocks data,
+  which client protocols LakeSpace serves, what happens to existing StarRocks data,
   and the production topology, once the Rust engine replaces StarRocks.
 - Related:
   - [ADR-001](ADR-001-engine-strategy.md): engine strategy. This ADR decides ADR-001 Q5, Q6, Q7 and Q9.
-  - [ADR-002](ADR-002-nova-sql-dialect.md): Nova SQL dialect. This ADR changes where ADR-002's policies are enforced.
+  - [ADR-002](ADR-002-nova-sql-dialect.md): LakeSpace SQL dialect. This ADR changes where ADR-002's policies are enforced.
 
 ## Decisions
 
 | # | Question | Decision |
 |---|---|---|
-| D1 | Authorization (ADR-001 Q7) | **A Nova policy engine in Rust plus Polaris RBAC replaces Ranger.** Snowflake-style `GRANT`/`ROLE` metadata lives in Nova PostgreSQL. Row access and masking policies (ADR-002) are enforced by the Nova planner. Decisions and refusals are written to Nova's `audit_log`. Polaris RBAC with credential vending is the second layer on storage. **Existing Ranger policies are migrated.** Ranger stays until the StarRocks cutover (W5). |
+| D1 | Authorization (ADR-001 Q7) | **A LakeSpace policy engine in Rust plus Polaris RBAC replaces Ranger.** Snowflake-style `GRANT`/`ROLE` metadata lives in LakeSpace PostgreSQL. Row access and masking policies (ADR-002) are enforced by the LakeSpace planner. Decisions and refusals are written to LakeSpace's `audit_log`. Polaris RBAC with credential vending is the second layer on storage. **Existing Ranger policies are migrated.** Ranger stays until the StarRocks cutover (W5). |
 | D2 | Client protocol (ADR-001 Q5) | **The MySQL wire protocol stays** (the proxy on port 4406), and **Flight SQL is added.** After cutover the proxy talks to the Rust gateway instead of StarRocks. |
-| D3 | Authentication after StarRocks (ADR-001 Q6) | **Nova's own user store in PostgreSQL.** OIDC is optional later. |
+| D3 | Authentication after StarRocks (ADR-001 Q6) | **LakeSpace's own user store in PostgreSQL.** OIDC is optional later. |
 | D4 | Existing data | **All existing StarRocks tables are migrated to Iceberg v3** in W5. |
 | D5 | Production topology (ADR-001 Q9) | **Single-host Compose, as today.** |
 
 ## Consequences
 
-### D1: Nova policy engine
+### D1: LakeSpace policy engine
 
-1. **Privilege model.** Roles, role hierarchy, users' role grants and object privileges are Nova control metadata in PostgreSQL (`nova_control.nova_meta`). They change through the `GRANT`/`REVOKE` and role statements of the Nova dialect (ADR-002 v1). Each session keeps exactly one named active role, as in today's contract. Role activation fails closed on stale or ambiguous identity.
-2. **Enforcement point.** The Nova planner resolves every object reference and checks privileges for the active role before execution. It applies row access policies as filters and masking policies as projections inside the plan, so no path through the engine reads unfiltered or unmasked data. Unauthorized or unbindable access fails closed.
-3. **Policy form.** The ADR-002 Q5 form stays: a `CASE` on `CURRENT_ROLE()`. Its target changes from "compiled to Ranger" to "evaluated by the Nova policy engine". ADR-002 is amended to point here.
+1. **Privilege model.** Roles, role hierarchy, users' role grants and object privileges are LakeSpace control metadata in PostgreSQL (`nova_control.nova_meta`). They change through the `GRANT`/`REVOKE` and role statements of the LakeSpace dialect (ADR-002 v1). Each session keeps exactly one named active role, as in today's contract. Role activation fails closed on stale or ambiguous identity.
+2. **Enforcement point.** The LakeSpace planner resolves every object reference and checks privileges for the active role before execution. It applies row access policies as filters and masking policies as projections inside the plan, so no path through the engine reads unfiltered or unmasked data. Unauthorized or unbindable access fails closed.
+3. **Policy form.** The ADR-002 Q5 form stays: a `CASE` on `CURRENT_ROLE()`. Its target changes from "compiled to Ranger" to "evaluated by the LakeSpace policy engine". ADR-002 is amended to point here.
 4. **Second layer.** Polaris RBAC and short-lived, scope-limited storage credentials (credential vending) limit what the engine can touch on object storage. Engine processes never hold broad storage keys.
-5. **Audit.** Every governed decision writes to Nova's `audit_log` with the same redaction rules as today: allow, refusal, the policy applied and the active role. Decisions are not written to Ranger audit.
-6. **Policy migration tool.** A tool reads the Ranger policies for Nova's service and writes Nova grants and policies. It covers:
+5. **Audit.** Every governed decision writes to LakeSpace's `audit_log` with the same redaction rules as today: allow, refusal, the policy applied and the active role. Decisions are not written to Ranger audit.
+6. **Policy migration tool.** A tool reads the Ranger policies for LakeSpace's service and writes LakeSpace grants and policies. It covers:
    - resource matching: catalog, database, table and column, including wildcards and excludes;
    - allow and deny items with their exceptions;
    - row filters;
@@ -43,22 +43,22 @@
 7. **Equivalence.** Before cutover, the policy engine has to produce the same decisions as Ranger with the patched FE on the governed test corpus (permissions, row filters, masks, roles and attributes). Any difference blocks cutover or needs a recorded decision.
 8. **Transition.** Ranger and the patched FE keep governing the StarRocks path until W5. No production path uses both decision points for the same object (ADR-001 Q8 still applies), and no Ranger-disabled bypass is added.
 
-Status: object ownership in the policy store (part of D1.1) is prepared in [POLICY_STORE.md](POLICY_STORE.md) (migration 0066). Roles, the role hierarchy and other privileges are still to come; nothing governs the product through this store before W5.
+Status: object ownership (migration 0066), roles and the role hierarchy (migration 0068), and privileges (migration 0069) are prepared in the policy store (part of D1.1); see [POLICY_STORE.md](POLICY_STORE.md). Object privileges are keyed by engine object ID, and the account, database, `ALL` and `FUTURE` scopes by name (decided 2026-12-05). The Ranger plan's apply and the engine reading the store are still to come; nothing governs the product through this store before W5.
 
 ### D2: Protocols
 
-1. **MySQL wire.** BI tools, JDBC and the notebook `novaduck` path keep working against port 4406. After cutover the proxy authenticates the client against the Nova user store (D3), opens a gateway session as that user with one active role, and runs statements through the same Nova pipeline (guard, frontend, policy, audit). The relayed-StarRocks-challenge login (`StarRocksLogin`) is retired at cutover.
+1. **MySQL wire.** BI tools, JDBC and the notebook `lakespace` path keep working against port 4406. After cutover the proxy authenticates the client against the LakeSpace user store (D3), opens a gateway session as that user with one active role, and runs statements through the same LakeSpace pipeline (guard, frontend, policy, audit). The relayed-StarRocks-challenge login (`StarRocksLogin`) is retired at cutover.
 2. **Flight SQL.** A Flight SQL endpoint serves Arrow-native clients (ADBC, Python, BI connectors). It authenticates against the same user store, exchanges credentials for a short-lived bearer token, and runs every statement through the same pipeline and policy engine as the other entry points. It is not a privileged side door.
 3. Both protocols are entry points to the same Engine Port session model: caller identity, exactly one active role, and the security context version.
 
 ### D3: Authentication
 
-1. **User store.** Users, credential hashes, password state (including forced change on first login) and lock state live in Nova PostgreSQL, owned by the metadata migration rules (actor-bound transactions, grants and RLS). Application processes never use the owner/migrator login.
+1. **User store.** Users, credential hashes, password state (including forced change on first login) and lock state live in LakeSpace PostgreSQL, owned by the metadata migration rules (actor-bound transactions, grants and RLS). Application processes never use the owner/migrator login.
 2. **Password hashing.** Passwords are stored only as salted hashes from a memory-hard password hash: Argon2id, with parameters recorded in the row so they can be raised later. Plaintext and reversible encryption are never stored. The parameter values and library are fixed in the implementation pull request, with a test that measures their cost.
 3. **Sessions.** Sign-in keeps the existing session contract:
    - a short-lived signed access token (today HS256 with the deployment's signing key);
    - a Redis session that holds identity, assigned roles, the active role and the security context version.
-   Once the engine trusts Nova sessions instead of engine passwords, a session no longer needs the encrypted engine password that it holds today. Removing it is a cutover task and must not leave any path that still needs it.
+   Once the engine trusts LakeSpace sessions instead of engine passwords, a session no longer needs the encrypted engine password that it holds today. Removing it is a cutover task and must not leave any path that still needs it.
 4. **App → engine identity.** The Python app calls the Rust gateway through the Engine Port with an identity assertion it creates and the gateway verifies: principal, active role, security context version and session. It never sends the user's password, and the gateway rejects stale or unsigned assertions. Service principals keep their own named identities.
 5. **OIDC.** Optional later, mapped onto the same user and role model. Not part of this delivery.
 6. **Migration of users.** StarRocks password hashes cannot be carried over. Migrated users get a forced password reset or a one-time setup flow. Role assignments and default roles are carried over. `ACCOUNTADMIN` protections are kept.
@@ -67,7 +67,7 @@ Status: the user store (D3.1, D3.2) and sign-in into an asserted identity are pr
 
 ### D4: Data migration
 
-All StarRocks tables are copied to Iceberg v3 tables managed by Nova (Polaris catalog, object storage) in W5. The migration verifies row counts and content checksums per table, keeps the source until verification passes, and reports tables it cannot convert. That includes types without an exact Iceberg v3 mapping and table models whose semantics need a decision, such as aggregate keys. It never converts them silently. ADR-001 consequence 7 (no SQL migration path) is unchanged: this decision moves data, not saved SQL.
+All StarRocks tables are copied to Iceberg v3 tables managed by LakeSpace (Polaris catalog, object storage) in W5. The migration verifies row counts and content checksums per table, keeps the source until verification passes, and reports tables it cannot convert. That includes types without an exact Iceberg v3 mapping and table models whose semantics need a decision, such as aggregate keys. It never converts them silently. ADR-001 consequence 7 (no SQL migration path) is unchanged: this decision moves data, not saved SQL.
 
 ### D5: Topology
 
@@ -84,7 +84,7 @@ the Polaris side.
    and maintenance each authenticate as their own principal, with a catalog
    role granted per catalog or namespace. Polaris bounds what each engine
    process can touch on storage. Per-user and per-role decisions stay in the
-   Nova policy engine; Nova roles are not synchronized into Polaris.
+   LakeSpace policy engine; LakeSpace roles are not synchronized into Polaris.
 2. **Executors load their own vended credentials.** Each executor
    authenticates as the executor principal and loads short-lived,
    table-scoped storage credentials from Polaris, cached until they expire.
@@ -92,7 +92,7 @@ the Polaris side.
    static storage keys. A test asserts that no credential appears in a
    serialized plan or task.
 
-   Implemented by vended storage profiles in `nova-iceberg`
+   Implemented by vended storage profiles in `lakespace-iceberg`
    (`StorageProfile::vended`). A process names a profile and holds only the
    catalog credential of its principal; the scan executor, the write task, the
    planner and the write coordinator each load a table's credential when they
@@ -101,7 +101,7 @@ the Polaris side.
    (`file_io_for`, `list_prefix`) fail closed on it. Write tasks run as the
    writer principal through the profile their write binding names; the binding
    carries the table name, never a credential. The gate is
-   `nova-iceberg-write/tests/it/vended.rs` against the catalog stack: a
+   `lakespace-iceberg-write/tests/it/vended.rs` against the catalog stack: a
    distributed `INSERT ... SELECT` and scan on three executors, a scan of every
    plan and task payload for principal secrets, stack secrets, vended keys and
    credential property names, a cross-table read and a write with an
@@ -111,8 +111,8 @@ the Polaris side.
 
 These root-contract statements change when the cutover lands (W5), and the root `AGENTS.md` and scoped guides are updated in that same change:
 
-- "StarRocks authenticates Nova users": becomes the Nova PostgreSQL user store (D3).
-- "Ranger and the patched StarRocks FE govern user data": becomes the Nova policy engine plus Polaris RBAC (D1).
+- "StarRocks authenticates LakeSpace users": becomes the LakeSpace PostgreSQL user store (D3).
+- "Ranger and the patched StarRocks FE govern user data": becomes the LakeSpace policy engine plus Polaris RBAC (D1).
 - The state-owner table: user authentication moves to PostgreSQL, and governed analytical data to Iceberg v3 with Polaris.
 
 Until then they stand as written.
@@ -121,8 +121,8 @@ Until then they stand as written.
 
 | Wave | Delivery |
 |---|---|
-| W2 | Nova implementation of the Engine Port (the app calls the Rust gateway) with the identity assertion (D3.4); the first `SELECT` from Studio and Dataviz end to end |
-| W3 | Nova policy engine: grants and roles in PostgreSQL, row access and masking in the planner, audit, and the Ranger→Nova migration tool with its report (D1); the PostgreSQL user store and Flight SQL authentication (D2, D3) |
+| W2 | LakeSpace implementation of the Engine Port (the app calls the Rust gateway) with the identity assertion (D3.4); the first `SELECT` from Studio and Dataviz end to end |
+| W3 | LakeSpace policy engine: grants and roles in PostgreSQL, row access and masking in the planner, audit, and the Ranger→LakeSpace migration tool with its report (D1); the PostgreSQL user store and Flight SQL authentication (D2, D3) |
 | W4 | Workload pools, monitoring and HA on the single host (D5) |
 | W5 | Cutover: user migration, policy migration with an empty or decided report, table migration (D4), proxy on the gateway, StarRocks and Ranger removed |
 
@@ -132,7 +132,7 @@ Decision (coordinator, 2026-11-30, option A): the Rust gateway does **not**
 serve MySQL wire. The proxy on port 4406 keeps the MySQL protocol and reaches
 the gateway over Flight SQL, as D2.1 and D2.2 already allow: one wire
 implementation and no new dependency. Lane C owns the proxy side; Lane A
-owns the gateway side (`engine/crates/nova-gateway`). Nothing here is active
+owns the gateway side (`engine/crates/lakespace-gateway`). Nothing here is active
 product behavior before the W5 cutover.
 
 ### Proxy Flight SQL client contract
@@ -141,11 +141,11 @@ product behavior before the W5 cutover.
    Compose-internal network, with TLS. The endpoint is never published on a
    host port.
 2. **Identity.** Each MySQL client connection opens **one** gateway session.
-   The proxy signs the client in against the Nova user store (D3). It then
+   The proxy signs the client in against the LakeSpace user store (D3). It then
    opens the gateway session with Lane C's identity assertion (D3.4):
    principal, active role, security context version and session. It never
    relays the client's password. The handshake carries it as
-   `authorization: Nova-Assertion <jws>`; Basic sign-in through the
+   `authorization: LakeSpace-Assertion <jws>`; Basic sign-in through the
    gateway's `Authenticator` is test-only.
 3. **Statements.** A query goes through `GetFlightInfo` (statement) and then
    `DoGet` with the returned ticket. A statement without rows (`USE`,
@@ -192,11 +192,11 @@ engine message, and `lakespace-code`, `lakespace-sqlstate`, `lakespace-line`,
 `lakespace-hint` are in the status metadata. A value that is not printable
 ASCII, such as a hint quoting the name `café`, is sent as gRPC binary metadata
 under the same key with `-bin` (`lakespace-hint-bin`), in UTF-8; the code and
-SQLSTATE are always ASCII. The codes and keys were renamed from their Nova
+SQLSTATE are always ASCII. The codes and keys were renamed from their Nova <!-- rebrand-r6e: keep -->
 prefixes before the gateway reached the product path, so there are no aliases
 (rebrand R1, 4 December 2026). The
 gateway sends every code in ADR-002 §5 with its own SQLSTATE and retry class
-(`nova-gateway` `status` tests). The proxy builds the MySQL `ERR` packet as
+(`lakespace-gateway` `status` tests). The proxy builds the MySQL `ERR` packet as
 follows:
 
 - The **SQLSTATE** is the engine SQLSTATE, unchanged, so clients see the same
@@ -211,7 +211,7 @@ follows:
 - A failed sign-in is errno 1045 (`ER_ACCESS_DENIED_ERROR`) with SQLSTATE
   `28000`. It never says whether the user exists.
 
-| Nova code | SQLSTATE | MySQL errno | Retry |
+| LakeSpace code | SQLSTATE | MySQL errno | Retry |
 |---|---|---|---|
 | `LAKESPACE_SYNTAX_ERROR` | `42601` | 1064 (`ER_PARSE_ERROR`) | no |
 | `LAKESPACE_FEATURE_UNSUPPORTED` | `0A000` | 1235 (`ER_NOT_SUPPORTED_YET`) | no |
@@ -244,7 +244,7 @@ follows:
 | `LAKESPACE_VALUE_TOO_LONG` | `22001` | 1406 (`ER_DATA_TOO_LONG`) | no |
 | `LAKESPACE_INTERNAL_ERROR` | `XX000` | 1105 (`ER_UNKNOWN_ERROR`) | no |
 
-The table is generated from the error catalog (`engine/crates/nova-sql/src/error.rs`).
+The table is generated from the error catalog (`engine/crates/lakespace-sql/src/error.rs`).
 A new code needs a row here before the proxy can map it; until then it maps
 to 1105.
 
@@ -261,15 +261,17 @@ to 1105.
   with Lane C.
 - **Session close**: the `CloseSession` action is served. Transaction
   rollback on close follows with gateway transactions.
-- **Gateway process**: `nova-gateway --config <file>` runs the Flight SQL
+- **Gateway process**: `lakespace-gateway --config <file>` runs the Flight SQL
   endpoint with Parquet and Iceberg tables, a static fail-closed policy
   (grants, row filters, masks) and TLS off loopback (`engine/README.md`,
   "Run the gateway"), for Lane C's integration tests. Iceberg tables are
   read through Polaris as one read-only principal with vended, table-scoped
-  credentials and no storage key; each query binds the current snapshot,
+  credentials and no storage key for tables (stage files use a separate
+  storage user limited to `_stages/`, whose keys the gateway issues per
+  stage and access); each query binds the current snapshot,
   and a snapshot whose columns differ from those at start fails the query.
   Tested against the catalog stack (Polaris on PostgreSQL, MinIO with STS)
-  in the engine's stack gates. The Nova policy and user stores (W3) replace
+  in the engine's stack gates. The LakeSpace policy and user stores (W3) replace
   the static ones; no Compose service runs it yet.
 - **Fixed roles**: a gateway session opened for an identity assertion
   ([IDENTITY_ASSERTION.md](IDENTITY_ASSERTION.md)) fixes its role. `USE ROLE`
@@ -278,7 +280,7 @@ to 1105.
   roles by opening a new session. Done in the gateway
   (`Sessions::open_fixed_role`).
 - **Assertion verifier**: the gateway verifies identity assertions in the
-  contract's order (`nova_gateway::assertion::AssertionVerifier`): Ed25519
+  contract's order (`lakespace_gateway::assertion::AssertionVerifier`): Ed25519
   key by `kid`, exact claims, lifetime, `iat` not before the gateway
   started, `jti` spent until `exp`, enabled principal of the asserted kind
   and purpose, then the role grant. Every refusal is the same
@@ -302,4 +304,4 @@ to 1105.
   `SELECT *` returns under the role's policy (a masked column can become
   nullable). A provider failure or a session without an active role fails
   the listing instead of returning a partial one
-  (`NovaSession::readable_tables`).
+  (`LakeSpaceSession::readable_tables`).

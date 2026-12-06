@@ -1,14 +1,14 @@
 # Architecture 02: Storage Provider Layer
 
 > Storage-agnostic abstraction: one interface, multiple backends.
-> Credentials live in `nova.yaml`, never in database.
+> Credentials live in `lakespace.yaml`, never in database.
 
 ---
 
 ## Architecture
 
 ```
-nova.yaml                         Stage (in NOVA_SYSTEM.CONFIG)
+lakespace.yaml                         Stage (in NOVA_SYSTEM.CONFIG)
 ├── storage:                      ├── name: "stage1"
 │   connections:                  ├── storage_connection: "production" ← ref
 │     production:                 └── base_prefix: "datalake/bronze/stage1"
@@ -39,8 +39,8 @@ class FileEntry:
 
 @dataclass
 class StorageConnectionConfig:
-    """Loaded from nova.yaml — NOT from database."""
-    name: str              # "production" (key in nova.yaml)
+    """Loaded from lakespace.yaml — NOT from database."""
+    name: str              # "production" (key in lakespace.yaml)
     type: str              # minio, s3, azure_blob, gcs
     endpoint: str
     bucket: str
@@ -235,7 +235,7 @@ An optional layer above the storage providers: a storage connection may carry a
 external secret store at the moment a `FILES()` call or S3 client is built.
 
 ```
-nova.yaml connection                app/storage/secrets.py
+lakespace.yaml connection                app/storage/secrets.py
 ├── type: s3                        SecretProvider (Protocol)
 ├── bucket: my-bucket              ├── AwsSecretsManagerProvider  ← first adapter
 └── secret_ref: arn:aws:…          └── (azure/gcp: future)
@@ -309,8 +309,8 @@ class StorageFactory:
 
 
 # core/config.py
-def load_storage_connections(path: str = "nova.yaml") -> dict[str, StorageConnectionConfig]:
-    """Load storage connections from nova.yaml."""
+def load_storage_connections(path: str = "lakespace.yaml") -> dict[str, StorageConnectionConfig]:
+    """Load storage connections from lakespace.yaml."""
     with open(path) as f:
         raw = yaml.safe_load(f)
     raw = _substitute_env(raw)
@@ -327,16 +327,16 @@ storage_connections = load_storage_connections()
 
 
 def resolve_stage_storage(stage_name: str, db: str, schema: str) -> StorageProvider:
-    """Resolve stage → storage provider via nova.yaml."""
+    """Resolve stage → storage provider via lakespace.yaml."""
     # Get stage from NOVA_SYSTEM.CONFIG
     stage = stage_repo.find(db, schema, stage_name)
     if not stage:
         raise ValueError(f"Stage '{stage_name}' not found in {db}.{schema}")
     
-    # Get connection config from nova.yaml
+    # Get connection config from lakespace.yaml
     conn_config = storage_connections.get(stage.storage_connection)
     if not conn_config:
-        raise ValueError(f"Storage connection '{stage.storage_connection}' not in nova.yaml")
+        raise ValueError(f"Storage connection '{stage.storage_connection}' not in lakespace.yaml")
     
     return StorageFactory.create(conn_config)
 ```
@@ -356,7 +356,7 @@ class MinIOIAMProvider(S3Provider):
 # 2. Register
 StorageFactory.register("minio_iam", MinIOIAMProvider)
 
-# 3. Add to nova.yaml
+# 3. Add to lakespace.yaml
 # storage.connections.minio_iam_prod:
 #   type: minio_iam
 #   ...

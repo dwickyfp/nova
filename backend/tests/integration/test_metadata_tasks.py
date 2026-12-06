@@ -9,6 +9,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 import pytest_asyncio
+from psycopg.rows import dict_row
 
 from app.core.metadata_bootstrap import WORKLOAD_ROLES
 from app.core.metadata_db import (
@@ -22,7 +23,11 @@ from app.core.metadata_db import (
 from app.core.metadata_migrations import migrate
 from app.core.metadata_schema import load_migrations
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.task_orchestration.metadata_repository import TaskMetadataRepository, node_run_id
+from app.modules.task_orchestration.metadata_repository import (
+    TaskMetadataRepository,
+    TaskOwnedByGateway,
+    node_run_id,
+)
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_workspaces import session
 
@@ -472,3 +477,97 @@ async def test_run_tallies_carry_average_time_and_day_and_month_windows(tasks):
     assert (tally["failed_day"], tally["failed_prev_day"]) == (1, 1)
     assert (tally["success_30d"], tally["finished_30d"]) == (3, 5)
     assert (tally["success_prev_30d"], tally["finished_prev_30d"]) == (1, 1)
+
+
+# ── W5 task transfers (R7) ───────────────────────────────────────────
+
+
+async def _as_migrator(tasks, *statements):
+    """Run statements as the cutover operator: the migrator through the owner role."""
+    async with await psycopg.AsyncConnection.connect(
+        tasks.environment.role_config("nova_meta_migrator").dsn, autocommit=True,
+        row_factory=dict_row,
+    ) as conn, conn.transaction():
+        await conn.execute("SET LOCAL ROLE nova_meta_owner")
+        rows = None
+        for sql, params in statements:
+            cursor = await conn.execute(sql, params)
+            rows = await cursor.fetchall() if cursor.description else rows
+        return rows
+
+
+_TRANSFER = (
+    "INSERT INTO nova_meta.config_task_transfers (task_id,graph_id,root_task_id,gateway_task,"
+    "owner_scheduler,state,execution_user,execution_role,creator,cadence_change,pg_watermark,"
+    "changed_by) VALUES (%s,%s,%s,'sales.public.load_orders','gateway','fenced','runner',"
+    "'ANALYST','task-owner','catch_up_to_coalesce','2026-12-01T00:00:00Z','operator')"
+)
+
+
+async def test_a_transfer_fences_every_run_and_keeps_its_watermark(tasks):
+    row = await create_task(tasks)
+    graph = "sales.load_orders"
+    with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
+        # Maintenance is off: even the migrator cannot write a transfer.
+        await _as_migrator(tasks, (_TRANSFER, (row["id"], graph, row["id"])))
+    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await _as_migrator(tasks, (_TRANSFER, (row["id"], graph, row["id"])))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        await _as_migrator(tasks, (
+            "UPDATE nova_meta.config_task_transfers SET pg_watermark=now(),revision=revision+1",
+            ()))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        await _as_migrator(tasks, (
+            "UPDATE nova_meta.config_task_transfers SET state='applied'", ()))
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        await _as_migrator(tasks, ("DELETE FROM nova_meta.config_task_transfers", ()))
+    shown = await _as_migrator(
+        tasks,
+        ("UPDATE nova_meta.config_task_transfers SET state='applied',revision=revision+1", ()),
+        ("SELECT state, revision, pg_watermark FROM nova_meta.config_task_transfers", ()),
+    )
+    assert (shown[0]["state"], shown[0]["revision"]) == ("applied", 2)
+    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+
+    for workload, trigger in (("scheduler", "schedule"), ("query", "manual")):
+        with pytest.raises(TaskOwnedByGateway):
+            async with tasks.transaction(workload) as (repo, _):
+                await repo.create_graph_run_once({"graph_id": graph, "trigger_type": trigger})
+    async with tasks.transaction("scheduler", read_only=True) as (repo, _):
+        assert [t["task_id"] for t in await repo.list_task_transfers()] == [row["id"]]
+        assert await repo.gateway_owns_graph(graph)
+    with pytest.raises(MetadataPermissionDenied):
+        async with tasks.transaction("web") as (_, conn):
+            await conn.execute("UPDATE nova_meta.config_task_transfers SET changed_by='me'")
+
+
+async def test_a_rolled_back_transfer_needs_its_floor_and_returns_the_graph(tasks):
+    row = await create_task(tasks)
+    graph = "sales.load_orders"
+    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await _as_migrator(tasks, (_TRANSFER, (row["id"], graph, row["id"])))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        await _as_migrator(tasks, (
+            "UPDATE nova_meta.config_task_transfers SET owner_scheduler='pg',"
+            "state='rolled_back',revision=revision+1", ()))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        # The coalesced time is after the native watermark and at most the floor.
+        await _as_migrator(tasks, (
+            "UPDATE nova_meta.config_task_transfers SET owner_scheduler='pg',"
+            "state='rolled_back',native_watermark='2026-12-02T00:00:00Z',"
+            "coalesced_due='2026-12-01T00:00:00Z',resume_floor='2026-12-03T00:00:00Z',"
+            "revision=revision+1", ()))
+    await _as_migrator(tasks, (
+        "UPDATE nova_meta.config_task_transfers SET owner_scheduler='pg',state='rolled_back',"
+        "native_watermark='2026-12-02T00:00:00Z',coalesced_due='2026-12-02T00:05:00Z',"
+        "resume_floor='2026-12-03T00:00:00Z',revision=revision+1", ()))
+    marks = await _as_migrator(tasks, (
+        "SELECT root_task_id, max(scheduled_at) FROM nova_meta.scheduled_occurrences "
+        "GROUP BY root_task_id", ()))
+    assert marks == []
+    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+    async with tasks.transaction("scheduler") as (repo, _):
+        assert not await repo.gateway_owns_graph(graph)
+        _, created = await repo.create_graph_run_once({"graph_id": graph,
+                                                       "trigger_type": "schedule"})
+    assert created

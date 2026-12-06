@@ -29,11 +29,11 @@ from app.modules.notebooks.runtime.provider import (
 
 logger = logging.getLogger(__name__)
 
-#: Metadata keys Nova sets on each sandbox; the reconciler finds them by these.
+#: Metadata keys LakeSpace sets on each sandbox; the reconciler finds them by these.
 META_RUNTIME = "nova.runtime_id"
 META_NOTEBOOK = "nova.notebook_id"
 META_OWNER = "nova.owner"
-ENTRYPOINT = ["/opt/nova/entrypoint.sh"]
+ENTRYPOINT = ["/opt/lakespace/entrypoint.sh"]
 
 
 #: Ordinary control calls (list, kill, files) answer quickly.
@@ -44,7 +44,7 @@ def _connection_config(request_seconds: int = REQUEST_SECONDS):
     from opensandbox.config import ConnectionConfig
 
     if not settings.OPENSANDBOX_API_KEY:
-        raise ProviderError("Notebook runtimes are not configured on this Nova deployment")
+        raise ProviderError("Notebook runtimes are not configured on this LakeSpace deployment")
     return ConnectionConfig(
         domain=settings.OPENSANDBOX_DOMAIN,
         api_key=settings.OPENSANDBOX_API_KEY,
@@ -65,14 +65,14 @@ def _sdk_error(exc: BaseException) -> ProviderError:
     if "Timeout" in name or isinstance(exc, TimeoutError):
         return ProviderError("The notebook runtime service did not answer in time")
     if status in {401, 403}:
-        return ProviderError("Nova could not authenticate to the notebook runtime service")
+        return ProviderError("LakeSpace could not authenticate to the notebook runtime service")
     if status == 400 or "INVALID_PARAMETER" in str(exc):
         return ProviderError("The notebook runtime service refused the runtime settings")
     return ProviderError("The notebook runtime service failed")
 
 
 _STREAM_ENDED = (
-    "The connection ended before Nova received the cell result. The cell may have run; "
+    "The connection ended before LakeSpace received the cell result. The cell may have run; "
     "check its effects before running it again"
 )
 

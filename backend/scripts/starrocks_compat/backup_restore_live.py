@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from unload_live import Nova, _leak_check, _rows  # noqa: E402
+from unload_live import LakeSpace, _leak_check, _rows  # noqa: E402
 
 
 def main() -> None:
@@ -34,10 +34,10 @@ def main() -> None:
     stage, db = args.stage, args.database
     run = time.strftime("%H%M%S")
     repo, snap = f"compat_w5_repo_{run}", f"snap_{run}"
-    nova = Nova("nova_admin", db)
+    nova = LakeSpace("nova_admin", db)
     results: list[dict[str, Any]] = []
 
-    def step(case: str, sql: str, *, client: Nova = nova, expect_ok: bool = True,
+    def step(case: str, sql: str, *, client: LakeSpace = nova, expect_ok: bool = True,
              contains: str | None = None, **kwargs: Any) -> dict[str, Any]:
         item = client.run(sql, **kwargs)
         ok = bool(item.get("success")) == expect_ok
@@ -81,7 +81,7 @@ def main() -> None:
          f'"@{stage}/backups/" PROPERTIES ("aws.s3.access_key" = "AKIAREFUSED0000000", '
          '"aws.s3.secret_key" = "refused-secret")', expect_ok=False,
          contains="no broker name or properties")
-    alice = Nova("alice", db)
+    alice = LakeSpace("alice", db)
     for sql in (
         f'CREATE REPOSITORY a_{run} WITH BROKER ON LOCATION "@{stage}/alice/"',
         "SHOW REPOSITORIES",

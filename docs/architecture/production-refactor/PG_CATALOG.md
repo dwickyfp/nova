@@ -8,10 +8,10 @@ Revision 0019 prepares the thirteen Catalog tables in `nova_meta`:
 `CATALOG_SECURABLE_LINKS` and the retained legacy `CONFIG_EXTERNAL_CATALOGS`.
 `CatalogMetadataRepository` (`backend/app/modules/catalog/metadata_repository.py`)
 owns the ported catalog, connection, securable, business-metadata, lineage and
-link callers. Development activation still awaits verified cutover; the old
-source metadata is retained. See the [current delivery evidence](../../reports/production-refactor/importer-agent-cutover/README.md).
+link callers. The November cutover activated PG. The old external-catalog table is retired
+from application use and its imported rows remain under maintenance controls. See the [current delivery evidence](../../reports/production-refactor/importer-agent-cutover/README.md).
 
-Only Nova's own rows move. What the engine lists for a caller, `SHOW CREATE`,
+Only LakeSpace's own rows move. What the engine lists for a caller, `SHOW CREATE`,
 information-schema harvests and source reads stay engine observations behind
 their adapters, and a stored row never makes anything visible.
 
@@ -102,7 +102,7 @@ audited, as in the source.
 ## Findings not fixed in the storage layer
 
 - Catalog and connection services run the engine DDL (`CREATE/ALTER/DROP
-  CATALOG`) before writing the Nova row, so a failed metadata write leaves an
+  CATALOG`) before writing the LakeSpace row, so a failed metadata write leaves an
   engine catalog without its row. The port needs persisted intent before the
   engine effect and reconciliation after an unknown outcome.
 - Manual `REFRESH` runs the whole sync and the lineage/link pass inline in the

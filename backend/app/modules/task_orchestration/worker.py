@@ -445,7 +445,7 @@ class GraphRunWorker:
             return True
         owner = task.get("created_by") or ""
         if task.get("when_ast"):
-            # A WHEN over streams is Nova's to evaluate, as the run's identity.
+            # A WHEN over streams is LakeSpace's to evaluate, as the run's identity.
             try:
                 allowed = await _stream_when_allows(task, owner)
             except Exception as exc:  # noqa: BLE001 - an error is a failure, not a skip
@@ -464,6 +464,7 @@ class GraphRunWorker:
             active_role=task.get("owner_role"),
             execution_session_id=job.execution_session_id if job.trigger_type == "manual" else None,
             schema=task.get("schema_name"),
+            work=f"task:{task['id']}",
         )
         try:
             allowed = await self._executor.evaluate_when(expression, spec=spec, owner=owner)
@@ -527,6 +528,7 @@ class GraphRunWorker:
             active_role=task.get("owner_role"),
             execution_session_id=job.execution_session_id if job.trigger_type == "manual" else None,
             schema=task.get("schema_name"),
+            work=f"task:{task['id']}",
             native_name=native_attempt_name(run_id),
         )
 
@@ -595,7 +597,7 @@ class GraphRunWorker:
         owner: str,
         handler: str,
     ) -> None:
-        """Run a SQL script or Python node; Nova executes it, not a native task."""
+        """Run a SQL script or Python node; LakeSpace executes it, not a native task."""
         spec = TaskSpec(
             name=task["name"],
             body="",
@@ -603,6 +605,7 @@ class GraphRunWorker:
             active_role=task.get("owner_role"),
             execution_session_id=job.execution_session_id if job.trigger_type == "manual" else None,
             schema=task.get("schema_name"),
+            work=f"task:{task['id']}",
         )
 
         async def heartbeat() -> None:
@@ -639,7 +642,17 @@ class GraphRunWorker:
         self, job: GraphRunJob, task: dict[str, Any], run_id: str, lease: int, owner: str,
     ) -> None:
         """Load a pipe's new files as the owner role's scheduled-task account."""
+        from app.modules.pipes.gateway import on_gateway
         from app.modules.pipes.runner import run_pipe_task
+
+        if on_gateway():
+            # On LakeSpace a pipe is the gateway's: the gateway loads its files.
+            await self._finalize(
+                job, task, run_id, lease, owner, NodeState.FAILED,
+                error="This pipe was made for StarRocks; on LakeSpace the gateway runs "
+                      "pipes. Create it again with CREATE PIPE ... AS COPY INTO",
+            )
+            return
 
         async def heartbeat() -> None:
             await self._heartbeat(job, run_id, lease)

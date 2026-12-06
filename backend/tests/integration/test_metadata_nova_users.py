@@ -35,8 +35,8 @@ from app.core.metadata_schema import (
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.auth.user_store import (
     SIGN_IN_ACTOR,
-    NovaSignIn,
-    NovaUserRepository,
+    LakeSpaceSignIn,
+    LakeSpaceUserRepository,
     PasswordChangeRequired,
     RoleNotAssigned,
     SignInRefused,
@@ -51,6 +51,8 @@ PASSWORD = "correct horse battery 4"
 ADMIN = SecurityContext("nova_admin", "ACCOUNTADMIN", session_id="login-admin")
 SECURITY = SecurityContext("sec_officer", "SECURITYADMIN", session_id="login-sec")
 VERSION = len(load_migrations())
+#: The roles the shared fixture creates in the policy store before any user.
+ROLES = ("analyst", "public", "reader")
 
 
 def person(name, role="analyst"):
@@ -66,7 +68,7 @@ class Store:
     @asynccontextmanager
     async def transaction(self, actor):
         async with self.web.transaction(actor) as connection:
-            yield NovaUserRepository(connection, actor), connection
+            yield LakeSpaceUserRepository(connection, actor), connection
 
     @asynccontextmanager
     async def workload(self, name, actor):
@@ -99,6 +101,10 @@ async def store(environment):  # noqa: F811
     )
     fixture = Store(environment, epoch)
     await fixture.web.open(schema_version=VERSION, metadata_epoch=epoch)
+    # A user is granted only roles the policy store has (0069).
+    async with fixture.web.transaction(ADMIN) as connection:
+        for role in ROLES:
+            await connection.execute("SELECT nova_meta.create_role(%s,NULL)", (role,))
     try:
         yield fixture
     finally:
@@ -125,7 +131,7 @@ async def test_sign_in_returns_the_stored_roles_and_asserts_one_folded_role(stor
     assert created["has_password"] and created["must_change_password"]
     assert "password_hash" not in created
 
-    user = await NovaSignIn(store.web).authenticate("alice", PASSWORD)
+    user = await LakeSpaceSignIn(store.web).authenticate("alice", PASSWORD)
     assert user.roles == {"analyst", "public"} and user.default_role == "analyst"
     assert user.identity(session_id="s1").active_role == "analyst"
     identity = user.identity(session_id="s1", role="PUBLIC", security_context_version=3)
@@ -139,8 +145,8 @@ async def test_sign_in_returns_the_stored_roles_and_asserts_one_folded_role(stor
     async with store.transaction(person("alice")) as (users, _):
         await users.change_own_password(PASSWORD, "a new long password 4")
     with pytest.raises(SignInRefused):
-        await NovaSignIn(store.web).authenticate("alice", PASSWORD)
-    user = await NovaSignIn(store.web).authenticate("alice", "a new long password 4")
+        await LakeSpaceSignIn(store.web).authenticate("alice", PASSWORD)
+    user = await LakeSpaceSignIn(store.web).authenticate("alice", "a new long password 4")
     assert not user.must_change_password
     open_user_session(gateway, key, user, user.identity(
         session_id="s2", role="Analyst", security_context_version=3))
@@ -211,7 +217,7 @@ async def test_a_user_cannot_administer_or_change_more_than_their_password(store
 
 async def test_ten_failures_lock_a_user_and_every_attempt_is_audited(store):
     await store.create("alice", ["analyst"], "analyst")
-    sign_in = NovaSignIn(store.web)
+    sign_in = LakeSpaceSignIn(store.web)
     for _ in range(10):
         with pytest.raises(SignInRefused):
             await sign_in.authenticate("alice", "wrong password")
@@ -240,14 +246,15 @@ async def test_ten_failures_lock_a_user_and_every_attempt_is_audited(store):
 async def test_a_user_without_a_password_cannot_sign_in(store):
     await store.create("migrated", ["analyst"], "analyst", password=None)
     with pytest.raises(SignInRefused):
-        await NovaSignIn(store.web).authenticate("migrated", "")
+        await LakeSpaceSignIn(store.web).authenticate("migrated", "")
     with pytest.raises(SignInRefused):
-        await NovaSignIn(store.web).authenticate("migrated", PASSWORD)
+        await LakeSpaceSignIn(store.web).authenticate("migrated", PASSWORD)
     async with store.transaction(ADMIN) as (users, _):
         state = await users.user("migrated")
         assert not state["has_password"]
         await users.set_password("migrated", PASSWORD, expected_revision=state["revision"])
-    assert (await NovaSignIn(store.web).authenticate("migrated", PASSWORD)).must_change_password
+    signed_in = await LakeSpaceSignIn(store.web).authenticate("migrated", PASSWORD)
+    assert signed_in.must_change_password
 
 
 async def test_a_weaker_hash_is_replaced_at_the_next_sign_in(store):
@@ -256,7 +263,7 @@ async def test_a_weaker_hash_is_replaced_at_the_next_sign_in(store):
     async with store.transaction(ADMIN) as (_, conn):
         await conn.execute("UPDATE nova_meta.nova_users SET password_hash=%s WHERE user_name=%s",
                            (weak, "alice"))
-    await NovaSignIn(store.web).authenticate("alice", PASSWORD)
+    await LakeSpaceSignIn(store.web).authenticate("alice", PASSWORD)
     rows = await store.inspect(
         "SELECT password_hash, revision FROM nova_meta.nova_users WHERE user_name='alice'")
     assert rows[0]["password_hash"].startswith("$argon2id$v=19$m=65536,t=3,p=4$")
@@ -374,7 +381,7 @@ async def test_the_last_usable_accountadmin_cannot_be_removed_locked_or_demoted(
             async with store.transaction(ADMIN) as (users, _):
                 await change(users)
     # Failed sign-ins count but never lock the last usable holder out.
-    sign_in = NovaSignIn(store.web)
+    sign_in = LakeSpaceSignIn(store.web)
     for _ in range(10):
         with pytest.raises(SignInRefused):
             await sign_in.authenticate("ada", "wrong password")
@@ -465,7 +472,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     await environment.admin.execute(
         "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,))
     async with environment.actor_transaction("nova_meta_web", ADMIN) as connection:
-        await NovaUserRepository(connection, ADMIN).create_user(
+        await LakeSpaceUserRepository(connection, ADMIN).create_user(
             "alice", roles=["analyst"], default_role="analyst", password=PASSWORD)
 
     async def inspect(sql):
@@ -510,7 +517,7 @@ async def _proxy_login(store):
 async def test_the_proxy_login_signs_in_with_the_same_lockout_and_audit(store):
     await store.create("alice", ["analyst"], "analyst", must_change_password=False)
     async with _proxy_login(store) as proxy:
-        sign_in = NovaSignIn(proxy)
+        sign_in = LakeSpaceSignIn(proxy)
         assert (await sign_in.authenticate("alice", PASSWORD)).roles == frozenset({"analyst"})
         for _ in range(10):
             with pytest.raises(SignInRefused):
@@ -550,13 +557,13 @@ async def test_the_proxy_login_cannot_read_users_or_act_for_one(store):
                 await conn.execute(statement)
 
 
-async def test_0067_reverts_to_sign_in_on_the_web_login_only(store):
+async def test_0067_reverts_to_sign_in_on_the_web_login_only(store, tmp_path):
     deployment = store.environment
     migrator = deployment.role_config("nova_meta_migrator")
     credential = "SELECT * FROM nova_meta.user_sign_in_credential('alice')"
     await store.create("alice", ["analyst"], "analyst")
     await deployment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
-    # Later migrations come off first; 0067 is then the newest and reverts.
+    # Later migrations revert first, so 0067 becomes the latest applied.
     for version in range(VERSION, 67, -1):
         assert (await revert(migrator, version=version)).schema_version == version - 1
     assert (await revert(migrator, version=67)).schema_version == 66
@@ -565,8 +572,19 @@ async def test_0067_reverts_to_sign_in_on_the_web_login_only(store):
             await conn.execute(credential)
     async with deployment.actor_transaction("nova_meta_web", SIGN_IN_ACTOR) as conn:
         assert len(await (await conn.execute(credential)).fetchall()) == 1
+    # Up to 0068, which starts the role table again; alice's role is created
+    # (audited) before 0069 requires it.
+    (tmp_path / "rollback").mkdir()
+    migrations = sorted(MIGRATION_DIRECTORY.glob("*.sql"))
+    for path in migrations[:68]:
+        (tmp_path / path.name).write_bytes(path.read_bytes())
+    assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)
+            ).applied_versions == (67, 68)
+    await deployment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+    async with deployment.actor_transaction("nova_meta_web", ADMIN) as conn:
+        await conn.execute("SELECT nova_meta.create_role('analyst',NULL)")
+    await deployment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
     assert (await migrate(migrator, app_version="d" * 40)).applied_versions == tuple(
-        range(67, VERSION + 1)
-    )
+        range(69, VERSION + 1))
     async with deployment.actor_transaction("nova_meta_proxy", SIGN_IN_ACTOR) as conn:
         assert len(await (await conn.execute(credential)).fetchall()) == 1

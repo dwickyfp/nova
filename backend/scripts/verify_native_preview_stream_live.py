@@ -1,7 +1,7 @@
 """Exercise preview refusal/cancellation against the existing caller's engine session.
 
 Only synthetic SELECT statements run. No tables, grants or metadata are changed.
-The password is supplied through NOVA_QA_OWNER_PASSWORD, never a command argument.
+The password is supplied through LAKESPACE_QA_OWNER_PASSWORD, never a command argument.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import json
 import os
 from pathlib import Path
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.query.repository import QueryRepository
 from app.modules.viz.contracts.datasets import DatasetField
 from app.modules.viz.preview import PreviewRows
@@ -20,7 +20,7 @@ from app.modules.viz.preview import PreviewRows
 
 async def run(principal: str, role: str) -> dict:
     repository = QueryRepository()
-    password = os.environ["NOVA_QA_OWNER_PASSWORD"]
+    password = os.environ["LAKESPACE_QA_OWNER_PASSWORD"]
     report: dict = {
         "result": "PASS",
         "scope": "Synthetic caller SELECT; no persistent writes",
@@ -73,7 +73,9 @@ async def run(principal: str, role: str) -> dict:
             result.update(
                 error_type=type(error).__name__, status_code=getattr(error, "status_code", None)
             )
-            result["passed"] = isinstance(error, NovaException) and error.status_code == expected
+            result["passed"] = (
+                isinstance(error, LakeSpaceException) and error.status_code == expected
+            )
         report["checks"].append(result)
 
     entered = asyncio.Event()

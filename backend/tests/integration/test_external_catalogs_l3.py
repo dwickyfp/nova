@@ -1,17 +1,17 @@
 """L3 integration tests for external catalogs (NOVA-62) on StarRocks 4.1.4.
 
-These run against a **real** engine through the Nova API — not a mock — because
+These run against a **real** engine through the LakeSpace API — not a mock — because
 the acceptance criterion is that the engine lists the external table and
 returns its rows, and that no credential leaks anywhere in the process.
 
-Nova creates catalogs only from a connection now; the Iceberg catalog here is
+LakeSpace creates catalogs only from a connection now; the Iceberg catalog here is
 made in raw SQL (``tests/integration/_lakehouse.py``), as a DBA would, and the
 ``/external-catalogs`` API lists, describes, alters, and drops it.
 
 The suite brings the engine up via ``docker-compose.test.yml`` by default; to
 point at an already-running stack::
 
-    NOVA_ORCH_SR_PORT=29030 uv run pytest tests/integration/test_external_catalogs_l3.py
+    LAKESPACE_ORCH_SR_PORT=29030 uv run pytest tests/integration/test_external_catalogs_l3.py
 
 It uses ``docker-compose.test.yml``'s MinIO and the Iceberg **hadoop** catalog
 type (no Hive Metastore service exists in the test stack). A ``hadoop`` Iceberg
@@ -40,15 +40,16 @@ from tests.integration._stack import (
     shared_stack_host_port,
 )
 
-_EXPLICIT_PORT = os.getenv("NOVA_ORCH_SR_PORT")
-SR_HOST = os.getenv("NOVA_ORCH_SR_HOST", "127.0.0.1")
-SR_PORT = _EXPLICIT_PORT or shared_stack_host_port("NOVA_TEST_FE_MYSQL_PORT", 29030)
-SR_USER = os.getenv("NOVA_ORCH_SR_USER", "root")
-SR_PASSWORD = os.getenv("NOVA_ORCH_SR_PASSWORD") or root_password()
+_EXPLICIT_PORT = os.getenv("LAKESPACE_ORCH_SR_PORT")
+SR_HOST = os.getenv("LAKESPACE_ORCH_SR_HOST", "127.0.0.1")
+SR_PORT = _EXPLICIT_PORT or shared_stack_host_port("LAKESPACE_TEST_FE_MYSQL_PORT", 29030)
+SR_USER = os.getenv("LAKESPACE_ORCH_SR_USER", "root")
+SR_PASSWORD = os.getenv("LAKESPACE_ORCH_SR_PASSWORD") or root_password()
 
-MINIO_HOST = os.getenv("NOVA_ORCH_S3_HOST", "127.0.0.1")
+MINIO_HOST = os.getenv("LAKESPACE_ORCH_S3_HOST", "127.0.0.1")
 MINIO_PORT = int(
-    os.getenv("NOVA_ORCH_S3_PORT") or shared_stack_host_port("NOVA_TEST_MINIO_PORT", 29000)
+    os.getenv("LAKESPACE_ORCH_S3_PORT")
+    or shared_stack_host_port("LAKESPACE_TEST_MINIO_PORT", 29000)
 )
 MINIO_ACCESS = s3_credentials()[0]
 MINIO_SECRET = s3_credentials()[1]
@@ -243,7 +244,7 @@ async def namespace(engine):
 async def _create_catalog(namespace: dict) -> None:
     """The suite's Iceberg catalog, made in raw SQL as root.
 
-    Raw SQL bypasses Nova's catalog service, so nothing invalidates the briefly
+    Raw SQL bypasses LakeSpace's catalog service, so nothing invalidates the briefly
     cached visibility answers; bump the epoch as a managed create would.
     """
     from app.modules.catalog import visibility
@@ -354,8 +355,8 @@ class TestExternalTableQuery:
             f"GRANT ALL ON DATABASE `{database}` TO '{L3_ADMIN_USER}'",
             f"GRANT ALL ON ALL TABLES IN DATABASE `{database}` TO '{L3_ADMIN_USER}'",
         )
-        # A grant made outside Nova reaches cached visibility within its short
-        # TTL; Nova's own access changes retire the cache at once, as here.
+        # A grant made outside LakeSpace reaches cached visibility within its short
+        # TTL; LakeSpace's own access changes retire the cache at once, as here.
         from app.modules.catalog import visibility
 
         await visibility.bump()

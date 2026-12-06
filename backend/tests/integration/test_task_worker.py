@@ -1,4 +1,4 @@
-"""End-to-end tests for ``nova-worker`` against real StarRocks + Redis (NOVA-36).
+"""End-to-end tests for ``lakespace-worker`` against real StarRocks + Redis (NOVA-36).
 
 The unit suite proves the DAG semantics and idempotency with fakes. This suite
 proves the acceptance criteria that only a real engine can:
@@ -6,7 +6,7 @@ proves the acceptance criteria that only a real engine can:
 * **Delegate-first RBAC** (criterion 2): a restricted user's task whose body
   touches a forbidden table fails with the engine's privilege error; the same
   body succeeds for a user holding the grant. The engine already enforces this;
-  the test proves Nova does not bypass it.
+  the test proves LakeSpace does not bypass it.
 * **A DAG ``A -> B -> [C, D]`` runs to completion** (criterion 3) with the join
   waiting for all parents.
 * **Failure / ``WHEN`` semantics** (criterion 4) and **suspend** (criterion 5).
@@ -18,7 +18,7 @@ proves the acceptance criteria that only a real engine can:
 Both services are optional: when the engine or Redis is unreachable the module
 skips rather than fails. Point at an already-running engine via::
 
-    NOVA_ORCH_SR_PORT=9030 NOVA_ORCH_REDIS_URL=redis://localhost:6379/0 \\
+    LAKESPACE_ORCH_SR_PORT=9030 LAKESPACE_ORCH_REDIS_URL=redis://localhost:6379/0 \\
         uv run pytest tests/integration/test_task_worker.py -v
 """
 
@@ -56,16 +56,16 @@ from tests.integration._stack import (
 )
 from tests.integration._task_runs import create_graph_run, create_task_run, latest_node
 
-_EXPLICIT_PORT = os.getenv("NOVA_ORCH_SR_PORT")
-SR_HOST = os.getenv("NOVA_ORCH_SR_HOST", "127.0.0.1")
-SR_PORT = engine_port(_EXPLICIT_PORT, "NOVA_TEST_FE_MYSQL_PORT", 29030)
-SR_USER = os.getenv("NOVA_ORCH_SR_USER", "root")
-SR_PASSWORD = os.getenv("NOVA_ORCH_SR_PASSWORD") or root_password()
+_EXPLICIT_PORT = os.getenv("LAKESPACE_ORCH_SR_PORT")
+SR_HOST = os.getenv("LAKESPACE_ORCH_SR_HOST", "127.0.0.1")
+SR_PORT = engine_port(_EXPLICIT_PORT, "LAKESPACE_TEST_FE_MYSQL_PORT", 29030)
+SR_USER = os.getenv("LAKESPACE_ORCH_SR_USER", "root")
+SR_PASSWORD = os.getenv("LAKESPACE_ORCH_SR_PASSWORD") or root_password()
 _USE_SHARED_STACK = _EXPLICIT_PORT is None
 
 REDIS_URL = os.getenv(
-    "NOVA_ORCH_REDIS_URL",
-    redis_url(shared_stack_host_port("NOVA_TEST_REDIS_PORT", 26379)),
+    "LAKESPACE_ORCH_REDIS_URL",
+    redis_url(shared_stack_host_port("LAKESPACE_TEST_REDIS_PORT", 26379)),
 )
 
 pytestmark = pytest.mark.engine
@@ -290,7 +290,7 @@ async def _drive(run_id: str, graph_id: str) -> GraphState | None:
 
 
 class TestDelegateFirstRbac:
-    """Criterion 2: the engine's RBAC is the enforcement, and Nova does not skip it."""
+    """Criterion 2: the engine's RBAC is the enforcement, and LakeSpace does not skip it."""
 
     async def test_restricted_owner_fails_on_a_forbidden_table(
         self, worker_infra, cleanup_runs, task_definitions
@@ -316,7 +316,7 @@ class TestDelegateFirstRbac:
         # The proof is that the engine itself refused the body at submit time,
         # on the owner's connection: the recorded error is StarRocks' own
         # privilege-denial surface (error 5203 / "Access denied ... INSERT
-        # privilege(s) on TABLE secret"), not a Nova-side error and not the
+        # privilege(s) on TABLE secret"), not a LakeSpace-side error and not the
         # engine executor's internal failure. Nothing else counts as
         # delegate-first RBAC enforcement.
         message = node["error_message"] or ""
@@ -735,7 +735,7 @@ class TestStreamRoundTrip:
         cleanup_runs["graph"].append(run_id)
         cleanup_runs["task"].append(ids[name])
 
-        stream_key = f"nova:test:stream:{suffix}"
+        stream_key = f"lakespace:test:stream:{suffix}"
         group = f"nova-test-group-{suffix}"
         consumer = GraphRunConsumer(
             client, group=group, consumer=f"c-{suffix}", stream_key=stream_key
@@ -795,7 +795,7 @@ class TestCredentialInvisible:
 
     async def test_stream_payload_has_no_credential(self, worker_infra):
         client: aioredis.Redis = worker_infra
-        stream_key = f"nova:test:worker:{uuid4().hex}"
+        stream_key = f"lakespace:test:worker:{uuid4().hex}"
         transport_payload = {
             "graph_run_id": str(uuid4()),
             "graph_id": "g1",

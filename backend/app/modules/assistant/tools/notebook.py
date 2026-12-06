@@ -150,7 +150,7 @@ class NotebookContextTool:
             },
             "variables": (latest.get("variables") or [])[:60],
             "how_it_works": (
-                "SQL cells run in the notebook's DuckDB 2.0. con = novaduck.connect() (also "
+                "SQL cells run in the notebook's DuckDB 2.0. con = lakespace.connect() (also "
                 "`db`) is that connection with every catalog the role sees attached: "
                 "nova.<database>.<table> for Nova, then each external catalog by its name "
                 "(pg_shop.public.orders). After connect() everything is plain DuckDB: "
@@ -233,7 +233,7 @@ class NotebookRunCellTool:
                 cell_id=cell_id,
                 base_revision=None,
                 on_error="stop",
-                idempotency_key=f"neva-{invocation.tool_call_id}" if invocation.tool_call_id
+                idempotency_key=f"astro-{invocation.tool_call_id}" if invocation.tool_call_id
                 else None,
             )
         except NotebookRuntimeError as exc:

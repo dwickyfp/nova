@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Ranger's decisions for the policy equivalence check (ADR-003 D1.7): runs
 # Ranger's policy engine (ranger-plugins-common, the pinned StarRocks FE's
-# version) in a JVM on a Nova Ranger snapshot. No Ranger admin, no StarRocks,
+# version) in a JVM on a LakeSpace Ranger snapshot. No Ranger admin, no StarRocks,
 # no containers. Needs a JDK 17+; downloads Maven, the Ranger jars and the
 # pinned StarRocks service definition into engine/.tools on first use.
 #
 # Usage: engine/fixtures/ranger-oracle.sh INPUT OUTPUT
-#        (formats: fixtures/ranger-java/src/main/java/nova/fixtures/RangerOracle.java)
+#        (formats: fixtures/ranger-java/src/main/java/lakespace/fixtures/RangerOracle.java)
 set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: $0 INPUT OUTPUT" >&2; exit 2; }
 engine="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,5 +25,5 @@ proj="$engine/fixtures/ranger-java"
 classpath "$proj"
 classes="$engine/target/ranger-oracle-classes"
 mkdir -p "$classes"
-javac -d "$classes" -cp "$(cat "$proj/cp.txt")" "$proj"/src/main/java/nova/fixtures/*.java
-java -cp "$classes:$(cat "$proj/cp.txt")" nova.fixtures.RangerOracle "$servicedef" "$1" "$2"
+javac -d "$classes" -cp "$(cat "$proj/cp.txt")" "$proj"/src/main/java/lakespace/fixtures/*.java
+java -cp "$classes:$(cat "$proj/cp.txt")" lakespace.fixtures.RangerOracle "$servicedef" "$1" "$2"

@@ -1,8 +1,8 @@
-"""Run a two-database migration through a separate nova-worker process.
+"""Run a two-database migration through a separate lakespace-worker process.
 
 This test is opt-in because it needs two live StarRocks clusters. Point the
 normal integration fixtures at the *target* stack and set
-``NOVA_MIGRATION_SOURCE_PORT`` to the other cluster's MySQL port. The source
+``LAKESPACE_MIGRATION_SOURCE_PORT`` to the other cluster's MySQL port. The source
 cluster must allow passwordless root access from the test host.
 """
 
@@ -19,15 +19,15 @@ import asyncmy
 import pytest
 import yaml
 
-from app.core.config import load_nova_app_config, settings
+from app.core.config import load_lakespace_app_config, settings
 from app.modules.migration.jobs import migration_job_repo
 from tests.conftest import BACKEND_DIR, engine_host_ports, redis_url, root_password, s3_credentials
 
 pytestmark = [
     pytest.mark.engine,
     pytest.mark.skipif(
-        not os.getenv("NOVA_MIGRATION_SOURCE_PORT"),
-        reason="set NOVA_MIGRATION_SOURCE_PORT to opt in to cross-cluster migration",
+        not os.getenv("LAKESPACE_MIGRATION_SOURCE_PORT"),
+        reason="set LAKESPACE_MIGRATION_SOURCE_PORT to opt in to cross-cluster migration",
     ),
 ]
 
@@ -103,22 +103,22 @@ def cross_cluster_storage(tmp_path, monkeypatch):
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(settings, "NOVA_CONFIG_PATH", str(config_path))
-    load_nova_app_config.cache_clear()
+    monkeypatch.setattr(settings, "LAKESPACE_CONFIG_PATH", str(config_path))
+    load_lakespace_app_config.cache_clear()
     yield config_path, bucket
-    load_nova_app_config.cache_clear()
+    load_lakespace_app_config.cache_clear()
 
 
 @pytest.mark.asyncio
 async def test_batch_executes_in_standalone_worker_across_two_clusters(
     cross_cluster_storage, client, minio_client, monkeypatch
 ):
-    source_port = int(os.environ["NOVA_MIGRATION_SOURCE_PORT"])
+    source_port = int(os.environ["LAKESPACE_MIGRATION_SOURCE_PORT"])
     target_ports = engine_host_ports()
     assert source_port != target_ports["starrocks-fe"], "source and target must differ"
 
     config_path, bucket = cross_cluster_storage
-    source_host = os.getenv("NOVA_MIGRATION_SOURCE_HOST", "127.0.0.1")
+    source_host = os.getenv("LAKESPACE_MIGRATION_SOURCE_HOST", "127.0.0.1")
     source_conn = await asyncmy.connect(
         host=source_host, port=source_port, user="root", password="", autocommit=True
     )
@@ -203,7 +203,7 @@ async def test_batch_executes_in_standalone_worker_across_two_clusters(
                 "STARROCKS_ROOT_USER": "root",
                 "STARROCKS_ROOT_PASSWORD": root_password(),
                 "REDIS_URL": redis_url(target_ports['redis']),
-                "NOVA_CONFIG_PATH": str(config_path),
+                "LAKESPACE_CONFIG_PATH": str(config_path),
                 "MINIO_ACCESS_KEY": s3_credentials()[0],
                 "MINIO_SECRET_KEY": s3_credentials()[1],
                 "S3_ENDPOINT": f"http://127.0.0.1:{target_ports['minio']}",
@@ -213,8 +213,8 @@ async def test_batch_executes_in_standalone_worker_across_two_clusters(
                 "WORKER_IMPERSONATION_USER": worker_user,
                 "WORKER_IMPERSONATION_PASSWORD": worker_password,
                 "RANGER_ENABLED": "false",
-                "NOVA_METRICS_HOST": "127.0.0.1",
-                "NOVA_METRICS_INGESTION_WORKER_PORT": str(_free_port()),
+                "LAKESPACE_METRICS_HOST": "127.0.0.1",
+                "LAKESPACE_METRICS_INGESTION_WORKER_PORT": str(_free_port()),
             }
         )
         worker_log_path = config_path.parent / "worker.log"

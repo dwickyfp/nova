@@ -1,7 +1,7 @@
 """Token renewal: a live session keeps its user signed in, an ended one does not.
 
 Studio and Dataviz renew the access token before it lapses, so a user working
-in them is not sent to sign in while their Nova session is alive.
+in them is not sent to sign in while their LakeSpace session is alive.
 Renewal is not activity, and only the server-side session decides.
 """
 

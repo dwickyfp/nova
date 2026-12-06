@@ -11,7 +11,7 @@ detail a drill from region to order would show). Through the normal gateway:
   observed, since the dataset reads every one of its fields.
 
 Everything created is removed afterwards. Credentials come from
-NOVA_QA_OWNER_PASSWORD and the administrator's test password used by the
+LAKESPACE_QA_OWNER_PASSWORD and the administrator's test password used by the
 StarRocks compatibility scripts; none is printed.
 """
 
@@ -32,7 +32,7 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "starrocks_compat"))
 
-from unload_live import Nova  # noqa: E402
+from unload_live import LakeSpace  # noqa: E402
 
 from app.core.config import settings  # noqa: E402
 from app.integrations.ranger.client import ranger_client  # noqa: E402
@@ -68,7 +68,7 @@ def deny_policy() -> RangerPolicy:
     return RangerPolicy(
         service=settings.RANGER_SERVICE_NAME,
         name=managed_name("qa-deny", ROLE, "default_catalog", DB, "orders", "id"),
-        description="Nova QA drill: detail column denied.",
+        description="LakeSpace QA drill: detail column denied.",
         resources=table_resources("default_catalog", DB, "orders", "id"),
         denyPolicyItems=[RangerPolicyItem(
             roles=[ROLE], accesses=[RangerPolicyItemAccess(type="select")])],
@@ -82,7 +82,7 @@ class Client:
 
     def sign_in(self) -> None:
         response = self.http.post("/api/v1/auth/login", json={
-            "username": "alice", "password": os.environ["NOVA_QA_OWNER_PASSWORD"]})
+            "username": "alice", "password": os.environ["LAKESPACE_QA_OWNER_PASSWORD"]})
         response.raise_for_status()
         self.token = response.json()["access_token"]
         self.call("POST", "/api/v1/auth/switch-role", {"role": ROLE})
@@ -105,7 +105,7 @@ def main() -> None:
     probe = Probe()
     report: dict[str, Any] = {"started_at": datetime.now(UTC).isoformat(), "run": RUN,
                               "result": "FAIL", "cleanup": "NOT_RUN"}
-    admin = Nova("nova_admin", "information_schema")
+    admin = LakeSpace("nova_admin", "information_schema")
     allow = compile_access_policy(role=ROLE, catalog="default_catalog", database=DB,
                                   table="*", accesses=["select"])
     deny = deny_policy()

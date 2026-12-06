@@ -1,6 +1,6 @@
 # City RBAC acceptance fixture
 
-This fixture tests one shared Nova Studio agent with two users who have the same
+This fixture tests one shared LakeStudio agent with two users who have the same
 role and different row scopes. It uses only synthetic data.
 
 | Object | Name | Purpose |
@@ -15,7 +15,7 @@ role and different row scopes. It uses only synthetic data.
 Passwords are generated into the gitignored `workspace/rbac_city_demo/.env` with
 mode `0600`. Do not add that file to version control or copy its values into
 documentation. The stable backend encryption keys live in the gitignored
-`docker/.env` through `NOVA_SECRET_KEY` and `NOVA_FERNET_KEY`; both are required
+`docker/.env` through `LAKESPACE_SECRET_KEY` and `LAKESPACE_FERNET_KEY`; both are required
 to preserve saved provider credentials across backend restarts.
 
 ## Reproduce locally
@@ -24,17 +24,17 @@ Start the StarRocks, Ranger, proxy, and backend stack. With the backend containe
 running, copy the fixture and credentials into it, then seed the data and policy:
 
 ```sh
-docker exec nova-backend mkdir -p /opt/nova/workspace/rbac_city_demo
-docker cp workspace/rbac_city_demo/city_sales.ossie.yaml nova-backend:/opt/nova/workspace/rbac_city_demo/city_sales.ossie.yaml
-docker cp workspace/rbac_city_demo/.env nova-backend:/tmp/nova-rbac-city-demo.env
-docker exec -w /opt/nova/backend nova-backend python scripts/seed_city_rbac_demo.py
+docker exec lakespace-backend mkdir -p /opt/lakespace/workspace/rbac_city_demo
+docker cp workspace/rbac_city_demo/city_sales.ossie.yaml lakespace-backend:/opt/lakespace/workspace/rbac_city_demo/city_sales.ossie.yaml
+docker cp workspace/rbac_city_demo/.env lakespace-backend:/tmp/nova-rbac-city-demo.env
+docker exec -w /opt/lakespace/backend lakespace-backend python scripts/seed_city_rbac_demo.py
 ```
 
 For a new fixture, run the seed once before copying credentials into the
 container. Then save the generated credentials locally with mode `0600`:
 
 ```sh
-docker cp nova-backend:/tmp/nova-rbac-city-demo.env workspace/rbac_city_demo/.env
+docker cp lakespace-backend:/tmp/nova-rbac-city-demo.env workspace/rbac_city_demo/.env
 chmod 600 workspace/rbac_city_demo/.env
 ```
 
@@ -56,7 +56,7 @@ npm run dev
 node scripts/verify-city-rbac-ui.mjs
 ```
 
-Set `NOVA_UI_URL` if Vite chooses a port other than 5173. The verifier tests
+Set `LAKESPACE_UI_URL` if Vite chooses a port other than 5173. The verifier tests
 both users in Workspace and Studio, then asks the Jakarta agent for Bandung and
 requires an empty result. The Python verifier also attempts to switch the
 MySQL proxy session to `ACCOUNTADMIN` and requires a denial.

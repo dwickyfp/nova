@@ -470,7 +470,7 @@ async function consumeAgentRun(
   { signal, onEvent, onRunId }: Pick<StreamAgentTurnOptions, "signal" | "onEvent" | "onRunId">,
   runId?: string,
 ) {
-  let activeRun = runId || response.headers.get("X-Nova-Run-ID") || undefined;
+  let activeRun = runId || response.headers.get("X-LakeSpace-Run-ID") || undefined;
   if (activeRun) onRunId?.(activeRun);
   let lastSequence = -1;
   let finished = false;
@@ -654,7 +654,7 @@ export type StudioCapabilities = {
   }[];
 };
 
-/** An admin's approval policy for one tool (0078). */
+/** An admin's approval policy for one tool (0086). */
 export type ToolPolicy = {
   tool_key: string;
   allowed: boolean;

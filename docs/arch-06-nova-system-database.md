@@ -2,21 +2,21 @@
 
 > Status: HISTORICAL DESIGN, NON-NORMATIVE. Do not use the schema examples or
 > absolute state/secret claims below as implementation guidance. `NOVA_SYSTEM`
-> owns durable relational Nova metadata with flat table names; Redis owns runtime
+> owns durable relational LakeSpace metadata with flat table names; Redis owns runtime
 > state, storage owns object payloads, and Ranger owns its separate policy store.
 > See [bootstrap SQL](../docker/init-nova.sql), owning schema initialization,
 > and [root contracts](../AGENTS.md) for current boundaries.
 
-> Single database for ALL Nova state: config + analytics.
+> Single database for ALL LakeSpace state: config + analytics.
 > Similar to Snowflake's SNOWFLAKE database — exists in StarRocks, queryable via SQL.
-> No SQLite, no PostgreSQL. Nova is a pure StarRocks application.
+> No SQLite, no PostgreSQL. LakeSpace is a pure StarRocks application.
 
 ---
 
 ## Architecture
 
 ```
-┌─ nova.yaml + .env ────────────────────────────────────┐
+┌─ lakespace.yaml + .env ────────────────────────────────────┐
 │  Storage credentials (static, git-versioned)           │
 │  StarRocks connection                                  │
 │  ⚠️ NEVER in database                                  │
@@ -31,7 +31,7 @@
 │  QUALITY     ← table health snapshots (scheduled)     │
 │  USAGE       ← query analytics (daily aggregation)    │
 │                                                        │
-│  All schemas auto-created on Nova startup.             │
+│  All schemas auto-created on LakeSpace startup.        │
 │  CONFIG tables: Primary Key (supports UPDATE/DELETE)   │
 │  Analytics tables: Duplicate Key (append-only)         │
 │                                                        │
@@ -45,7 +45,7 @@
 | Schema | Purpose | Write Pattern | Volume |
 |--------|---------|---------------|--------|
 | **CONFIG** | Stages, pinned queries, user preferences | CRUD (infrequent) | ~500 rows total |
-| **AUDIT** | Every action through Nova | Append-only | ~10K rows/day |
+| **AUDIT** | Every action through LakeSpace | Append-only | ~10K rows/day |
 | **STAGE** | File manifest per stage | On upload/delete | ~1K rows/stage |
 | **LINEAGE** | Load provenance | Per load job | ~500 rows/day |
 | **QUALITY** | Table health snapshots | Scheduled (6h) | ~100 rows/snapshot |
@@ -146,7 +146,7 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 
 ### OBJECT_TAGS
 
-Keyed by Nova Catalog securable id (`CATALOG_SECURABLES.id`); see
+Keyed by LakeSpace Catalog securable id (`CATALOG_SECURABLES.id`); see
 `docker/init-nova.sql` and `backend/app/modules/catalog/metadata.py`.
 
 ```sql
@@ -454,4 +454,4 @@ async def init_nova_system():
 | Catalog Explorer | `NOVA_SYSTEM` hidden |
 | SQL Worksheet | Can query `NOVA_SYSTEM` directly |
 | Admin Analytics | Queries via backend API |
-| Storage credentials | **NEVER** in `NOVA_SYSTEM` — in `nova.yaml` only |
+| Storage credentials | **NEVER** in `NOVA_SYSTEM` — in `lakespace.yaml` only |

@@ -484,7 +484,7 @@ def main() -> None:
     )
     parser.add_argument("--live-port", type=int, default=9030)
     parser.add_argument(
-        "--live-api", help="Existing Nova API base URL, for read-only OpenAPI inventory"
+        "--live-api", help="Existing LakeSpace API base URL, for read-only OpenAPI inventory"
     )
     args = parser.parse_args()
     result = scan(ROOT)

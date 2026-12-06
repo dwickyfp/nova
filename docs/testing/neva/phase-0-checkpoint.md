@@ -2,7 +2,7 @@
 
 Date: 2026-11-09. Code: `feat/dataviz` at e855029 (before any Neva backend
 change). Provider: the AI provider configured on the local stack (the panel's
-default model). Runner: `backend/scripts/neva_golden_run.py`, 40 golden tasks
+default model). Runner: `backend/scripts/astro_golden_run.py`, 40 golden tasks
 × 3 runs = 120 turns, asked as a cautious lay maintainer (read-only checks
 allowed once, every change declined). Judge: an LLM judge with the rubric in
 `golden-set.json`, facts checked against the live engine with read-only SQL.

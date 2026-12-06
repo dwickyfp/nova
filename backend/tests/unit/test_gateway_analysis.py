@@ -1,0 +1,177 @@
+"""The gateway's statement analysis (R11, ``lakespace-analysis/1``) as the
+Python client reads it: the golden file the gateway's own tests check, the
+read-only and target helpers, byte spans, and refused payloads."""
+
+from __future__ import annotations
+
+import copy
+import json
+from dataclasses import fields
+from pathlib import Path
+
+import pytest
+
+from app.sql_frontend.analysis.effects import PlanEffects
+from app.sql_frontend.analysis.semantics import confirmation_policy
+from app.sql_frontend.engine.analysis import (
+    FORMAT,
+    REQUEST_FORMAT,
+    AnalysisFormatError,
+    StatementAnalysis,
+    analysis_request,
+    parse_analysis,
+)
+
+GOLDEN = (
+    Path(__file__).resolve().parents[3]
+    / "engine/crates/lakespace-gateway/tests/fixtures/lakespace-analysis-1.json"
+)
+
+
+def golden() -> tuple[str, dict]:
+    data = json.loads(GOLDEN.read_text())
+    text = json.dumps(data["analysis"]).replace("<database>", "lake").replace("<schema>", "public")
+    return data["sql"], json.loads(text)
+
+
+def test_the_golden_analysis_reads_as_typed_statements() -> None:
+    sql, payload = golden()
+    analysis = parse_analysis(payload)
+    assert (analysis.database, analysis.schema, analysis.error) == ("lake", "public", None)
+    select, delete = analysis.statements
+    assert StatementAnalysis.text(sql, select) == "select v from t where v > ?"
+    assert StatementAnalysis.text(sql, delete) == "delete from t"
+    assert select.kind == "query" and select.read_only
+    assert select.effects == PlanEffects(reads_data=True)
+    assert select.positional_parameters == 1 and select.target is None
+    assert [(o.kind, o.name, o.access) for o in select.objects] == [
+        ("relation", ("lake", "public", "t"), "read")
+    ]
+    assert delete.kind == "delete" and not delete.read_only
+    assert delete.effects == PlanEffects(reads_data=True, writes_data=True, deletes_rows=True)
+    assert delete.effects.mutates
+    assert delete.target is not None and delete.target.access == "write"
+    assert delete.objects_with("write") == (delete.target,)
+    assert (delete.line, delete.column) == (2, 1)
+    assert not analysis.read_only()
+    assert StatementAnalysis(analysis.database, analysis.schema, (select,), None).read_only()
+
+
+def test_the_effects_are_exactly_plan_effects() -> None:
+    _, payload = golden()
+    names = list(payload["statements"][0]["effects"])
+    assert names == [f.name for f in fields(PlanEffects)]
+
+
+def test_remove_from_a_stage_needs_confirmation() -> None:
+    """NSQL-STG-003: the gateway analyses ``REMOVE`` as dropping objects and
+    doing external I/O, so the confirmation rule asks before it runs;
+    ``LIST`` and a query over a stage only read."""
+    _, payload = golden()
+    effect_names = [f.name for f in fields(PlanEffects)]
+
+    def statement(kind: str, access: str, effects: set[str]) -> dict:
+        s = copy.deepcopy(payload["statements"][1])
+        s.update(kind=kind, read_only=access == "read", target=None if access == "read" else 0)
+        s["effects"] = {name: name in effects for name in effect_names}
+        s["objects"] = [
+            {
+                "kind": "stage",
+                "written": "landing",
+                "name": ["lake", "public", "landing"],
+                "access": access,
+            }
+        ]
+        s["parameters"] = {"positional": 0, "named": []}
+        return s
+
+    payload["statements"] = [
+        statement("remove", "write", {"drops_objects", "external_io"}),
+        statement("list", "read", {"reads_data", "external_io"}),
+        statement("query", "read", {"reads_data"}),
+    ]
+    remove, listing, select = parse_analysis(payload).statements
+    assert remove.target is not None and remove.target.kind == "stage"
+    assert confirmation_policy(remove.effects)
+    assert not confirmation_policy(listing.effects) and listing.read_only
+    assert not confirmation_policy(select.effects) and select.read_only
+
+
+def test_spans_are_utf8_byte_offsets() -> None:
+    sql = "select 'é' as x;\nselect 1"
+    _, payload = golden()
+    first = payload["statements"][0]
+    second = copy.deepcopy(first)
+    first["span"] = {"start": 0, "end": len("select 'é' as x".encode()), "line": 1, "column": 1}
+    start = len("select 'é' as x;\n".encode())
+    second["span"] = {"start": start, "end": start + len("select 1"), "line": 2, "column": 1}
+    second["index"] = 1
+    payload["statements"] = [first, second]
+    a = parse_analysis(payload)
+    assert [StatementAnalysis.text(sql, s) for s in a.statements] == ["select 'é' as x", "select 1"]
+
+
+def test_errors_are_read_per_statement_and_for_the_script() -> None:
+    _, payload = golden()
+    payload["statements"][1]["error"] = {
+        "code": "LAKESPACE_OBJECT_NOT_FOUND",
+        "sqlstate": "42P01",
+        "message": "an object the statement names does not exist or the active role may not use it",
+        "position": {"line": 2, "column": 1},
+        "statement_index": 1,
+    }
+    a = parse_analysis(payload)
+    assert a.statements[1].error is not None
+    assert (a.statements[1].error.code, a.statements[1].error.line) == (
+        "LAKESPACE_OBJECT_NOT_FOUND",
+        2,
+    )
+    parsed = parse_analysis(
+        {
+            "format": FORMAT,
+            "database": "lake",
+            "schema": "public",
+            "statements": [],
+            "error": {
+                "code": "LAKESPACE_SYNTAX_ERROR",
+                "sqlstate": "42601",
+                "message": "expected a statement",
+                "statement_index": 1,
+            },
+        }
+    )
+    assert parsed.error is not None and parsed.error.statement_index == 1
+    assert not parsed.read_only()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda p: p.update(format="lakespace-analysis/2"),
+        lambda p: p["statements"][0]["effects"].pop("exports_data"),
+        lambda p: p["statements"][0]["effects"].update(streams=True),
+        lambda p: p["statements"][1].update(target=5),
+        lambda p: p["statements"][0].update(read_only="yes"),
+        lambda p: p["statements"][0]["span"].update(start=True),
+        lambda p: p["statements"][0]["objects"][0].update(name="lake.public.t"),
+    ],
+)
+def test_a_payload_outside_the_format_is_refused(change) -> None:
+    _, payload = golden()
+    change(payload)
+    with pytest.raises(AnalysisFormatError):
+        parse_analysis(payload)
+
+
+def test_the_request_names_its_format_and_bindings() -> None:
+    assert analysis_request("select 1") == {
+        "format": REQUEST_FORMAT,
+        "sql": "select 1",
+        "bind": False,
+    }
+    assert analysis_request("select * from identifier(:t)", bind=True, names={"t": "s.t"}) == {
+        "format": REQUEST_FORMAT,
+        "sql": "select * from identifier(:t)",
+        "bind": True,
+        "parameters": {"names": {"t": "s.t"}},
+    }

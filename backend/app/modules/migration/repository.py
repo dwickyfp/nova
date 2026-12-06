@@ -187,7 +187,7 @@ class MigrationRepository:
         # ``SHOW GLOBAL FUNCTIONS`` lists only names; the full definition — needed
         # to reconstruct the body — is read with ``SHOW FULL GLOBAL FUNCTIONS``.
         # If that surface is absent on a build, the name-only listing is the
-        # fallback. Nova never invents a body it did not read.
+        # fallback. LakeSpace never invents a body it did not read.
         statement = (
             "SHOW FULL GLOBAL FUNCTIONS"
             if global_scope
@@ -348,7 +348,7 @@ class MigrationRepository:
 
         This is the canonical async-MV surface (Ruling 3): it carries REFRESH,
         PARTITION BY and PROPERTIES, which ``SHOW CREATE VIEW`` drops. The raw
-        string is returned unredacted here; the service applies the Nova-side
+        string is returned unredacted here; the service applies the LakeSpace-side
         sensitive-property filter before it reaches a response.
         """
         return await self._show_create(conn, f"SHOW CREATE MATERIALIZED VIEW `{database}`.`{mv}`")

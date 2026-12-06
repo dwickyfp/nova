@@ -38,7 +38,7 @@ your LakeSpace databases appear under the catalog name `nova`, so write
 `nova.<database>.<table>`. You see only data your active role can read.
 
 After you create the example table from
-[Query and change LakeSpace data with novaduck](/docs/notebooks/novaduck) and insert
+[Query and change LakeSpace data with lakespace](/docs/notebooks/lakespace) and insert
 its first two rows, this SQL cell returns `id` 1 with `amount` 100 and `id` 2
 with `amount` 200:
 

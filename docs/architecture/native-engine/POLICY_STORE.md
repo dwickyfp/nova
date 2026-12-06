@@ -1,14 +1,19 @@
-# Nova policy store: object ownership
+# LakeSpace policy store: ownership, roles, the role hierarchy, privileges and impersonation
 
 Status: **prepared, not active.** Ranger and the patched StarRocks FE keep
 governing the product until the W5 cutover (ADR-003 D1.8). Nothing in the
 product path reads this store yet.
 
-ADR-003 D1.1 puts roles, the role hierarchy and object privileges in Nova
-PostgreSQL (`nova_control.nova_meta`). Migration **0066** adds the first part:
-which role owns each engine object. Roles, the hierarchy and the other
-privileges come in a later migration. Until then, `nova-policy` answers them
-from a loaded governance script.
+ADR-003 D1.1 puts roles, the role hierarchy and object privileges in LakeSpace
+PostgreSQL (`nova_control.nova_meta`). Migration **0066** adds which role owns
+each engine object, migration **0068** adds the roles and the role
+hierarchy, and migration **0069** adds privileges: on one object keyed by the
+engine object ID as ownership is (decided 2026-12-05), and on the account, a
+database and the `ALL` and `FUTURE` scopes keyed by name. Migration **0070**
+adds who may act as which user (`IMPERSONATE`), which the gateway reads for
+the task worker's assertions. Until the engine
+reads this store, `lakespace-policy` answers roles and privileges from a loaded
+governance script.
 
 ## Tables and functions (0066)
 
@@ -25,6 +30,123 @@ transaction: `OWNERSHIP_GRANTED`, `OWNERSHIP_TRANSFERRED` (with the previous
 owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
 `reconcile`. Reverse with `rollback/0066_nova_policy_grants.sql`
 (`--revert 66`, see [PG_MIGRATIONS.md](../production-refactor/PG_MIGRATIONS.md)).
+
+## Roles and the role hierarchy (0068)
+
+| Object | Purpose |
+| --- | --- |
+| `nova_roles` | One row per role: the name (folded to lowercase, with the user store's rules), an optional comment, `built_in`, a row revision, who created and changed it and when. `accountadmin` is created by the migration as built in |
+| `nova_role_grants` | The hierarchy: `grantee_role` inherits the privileges of `granted_role` |
+| `create_role(role, comment)` | `created`, or `exists` when a role of that name (in any case) exists; `IF NOT EXISTS` is the caller's choice of whether that is an error |
+| `set_role_comment(role, comment, revision)` | Compare-and-swap on the row revision (`40001` when it changed); returns the new revision |
+| `drop_role(role, revision)` | Compare-and-swap on the row revision. Refused while a user holds the role (`nova_user_roles`) or it owns an engine object (`nova_object_ownership`), with `23503`. Its hierarchy edges are removed with it, each audited |
+| `grant_role_to_role(granted, grantee)` | `granted` or `already_granted`. A grant that makes a cycle is refused (`23514`) |
+| `revoke_role_from_role(granted, grantee)` | `revoked` or `not_granted` |
+| `policy_store_roles()` | Every role with what it inherits directly, its revision and the store revision the graph was read at |
+
+- **ACCOUNTADMIN.** It cannot be dropped or commented, and no role can be
+  revoked from it (`42501`, "protected role", as governance.md section 1
+  requires). Roles may be granted to it. Only an `ACCOUNTADMIN` actor grants
+  `accountadmin` to a role or revokes it from one.
+- **Serialised changes.** Every change takes one advisory lock first, so a
+  cycle check or a dependency check never races another change: two
+  opposite grants at once leave one edge and refuse the other.
+- **Revision and audit.** Every change bumps `nova_policy_revision` (0066) and
+  writes an `audit_log` event in the same transaction: `CREATE_ROLE`,
+  `ALTER_ROLE`, `DROP_ROLE`, `GRANT_ROLE` and `REVOKE_ROLE` (object type
+  `nova_role`; a hierarchy edge is recorded under its grantee).
+- **Callers.** Administrators (active role `accountadmin`, `securityadmin`,
+  `user_admin` or `security_admin`) on the web login change roles, through
+  the functions only: no login has a grant on the tables. The engine's policy
+  reader, the SERVICE actor `lakespace-policy` on the maintenance login, may call
+  `policy_store_roles()` and read the store revision, and nothing else, until
+  the engine gets its own login.
+- Reverse with `rollback/0068_nova_policy_roles.sql` (`--revert 68`). The
+  audit history and the store revision stay.
+- Tests: `backend/tests/integration/test_metadata_policy_roles.py` on PG17 in
+  CI's metadata job.
+
+## Privileges (0069)
+
+| Object | Purpose |
+| --- | --- |
+| `nova_object_privileges` | A privilege on one engine object: its object ID (`nova_engine.engine_objects`), its kind, the privilege, the grantee role, `grant_option`, who granted it and when |
+| `nova_scope_privileges` | A privilege by name: on the account, on a database, or on `ALL` or `FUTURE` objects of one kind in a database or schema |
+| `grant_object_privilege(object, kind, privilege, role, grant_option)` | `granted`, or `already_granted` when nothing changes; granting with grant option a privilege held without it adds the option |
+| `revoke_object_privilege(object, privilege, role, grant_option_only)` | `revoked` or `not_granted`; `REVOKE GRANT OPTION FOR` keeps the privilege |
+| `grant_scope_privilege(scope, database, schema, kind, privilege, role, grant_option)` and `revoke_scope_privilege(...)` | The same for grants by name; `scope` is `account`, `database`, `all` or `future` |
+| `retire_object_privileges(objects)` | Removes the grants of objects the catalog no longer has; returns the objects that had grants |
+| `policy_store_privileges()` | Every grant, with the store revision it was read at (`scope` `object` for a grant on one object) |
+
+- **Kinds and privileges.** A privilege is stored only for a kind the parser
+  allows it on (`privileges_for` and `create_privileges_for` in lakespace-sql,
+  governance.md section 2), or as `ALL`. Anything else is `23514`. Privilege
+  names are stored in upper case with single spaces. One object keeps one
+  kind (`22023` otherwise). `OWNERSHIP` is never a privilege row: it is
+  `nova_object_ownership` (0066).
+- **Who grants.** Administrators on the web login grant anything. On one
+  object, a USER actor on the web login also grants or revokes when its
+  active role owns the object (0066) or holds that privilege with grant
+  option. Grants by name are for administrators only. Everyone else gets
+  `42501`.
+- **Roles.** A grant names a role of `nova_roles` (`23503` otherwise).
+  Dropping a role drops its grants, each audited. Nothing is revoked from
+  `accountadmin` (`42501`, "protected role").
+- **Revision and audit.** Every change bumps `nova_policy_revision` and
+  writes an `audit_log` event in the same transaction: `GRANT_PRIVILEGE`,
+  `ALTER_GRANT` (grant option added or removed) and `REVOKE_PRIVILEGE`
+  (object type `nova_privilege`, object name the object ID, `database.schema`
+  or `account`). Two identical grants at once store one row.
+- **Callers.** No login has a grant on the tables. The policy reader
+  (`lakespace-policy` on the maintenance login) and administrators call
+  `policy_store_privileges()`. The ownership actor (`nova-object-ownership`)
+  calls `retire_object_privileges`.
+- **Resolving the Ranger plan.** The plan names objects. At apply time each
+  object grant is resolved to the live object's ID in the object catalog;
+  the [D1.7 gate](RANGER_POLICY_MIGRATION.md#apply-and-verify-committed-grants) reads
+  committed grants after apply and compares offline decisions to the Ranger snapshot.
+- **User role grants.** `nova_user_roles.role_name` references `nova_roles`,
+  so a user is granted only a role the store has. The migration creates no
+  role: once the epoch is published the migrator cannot write the audit log.
+  While a user holds a role the store lacks, the migration fails (`23503`)
+  and changes nothing; an administrator creates that role with
+  `create_role` (audited) and runs the migration again. The user import
+  (D3.6) holds a user whose role is not in the store (`role_not_in_store`)
+  and never creates roles.
+- Reverse with `rollback/0069_nova_policy_privileges.sql` (`--revert 69`). It
+  drops the key and the privilege tables. Roles, the audit history and the
+  store revision stay.
+- Tests: `backend/tests/integration/test_metadata_policy_privileges.py` on
+  PG17 in CI's metadata job.
+
+## Impersonation (0070)
+
+`GRANT IMPERSONATE ON USER <user> TO ROLE <role>` lets the role act as that
+user. The task worker's role needs it on a task's owner before the gateway
+opens a session as the owner (IDENTITY_ASSERTION.md, step 8). This store is
+the only place the grant lives: a governance script that grants anything on
+a user is refused, and the static configuration has no user privileges.
+
+- `nova_impersonation_grants(grantee_role, user_name, granted_by,
+  granted_at)`: one row per grant. The role references `nova_roles` and the
+  user references `nova_users`; dropping either drops its grants, each one
+  audited. Row security is forced; only the functions below touch the rows.
+- `grant_impersonation(user, role)` returns `granted` or `already_granted`;
+  `revoke_impersonation(user, role)` returns `revoked` or `not_granted`.
+  Administrators call them on the web login, as for roles (0068). Acting as
+  a user who holds `accountadmin` is granted and revoked by an
+  `accountadmin` actor only. A change takes the role-change lock, bumps the
+  store revision and writes a `GRANT_IMPERSONATION` or
+  `REVOKE_IMPERSONATION` audit record in the same transaction.
+- `policy_store_impersonations()` lists every grant with the store revision,
+  for administrators and the policy reader (`lakespace-policy` on the
+  `nova_meta_maintenance` login).
+- The grant names one role exactly: it is not inherited through the role
+  hierarchy, and `ALL` on a user does not exist.
+- Reverse with `rollback/0070_nova_policy_impersonation.sql` (`--revert 70`).
+  The audit history and the store revision stay.
+- Tests: `backend/tests/integration/test_metadata_policy_impersonation.py`
+  on PG17 in CI's metadata job.
 
 ## Why object IDs, and why no shared transaction
 
@@ -54,18 +176,21 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
     `retire_ownership`.
   - That actor alone reads the two tables (forced row security).
   - Any other actor on that login, and every other login, is refused.
-- **Transfers:** `transfer_ownership` is granted to no login yet.
+- **Transfers:** 0071 grants `transfer_ownership` to the
+  `nova_meta_maintenance` login. The gateway calls it for `GRANT OWNERSHIP
+  ON <object>` as the signed-in USER and its active role, which the function
+  checks again (an administrator role or the current owner).
 
 ## Engine side
 
-- `nova_policy::ownership` holds the store interface, `grant_on_create`
+- `lakespace_policy::ownership` holds the store interface, `grant_on_create`
   (a failed grant leaves the `CREATE` with the pending warning) and the
   `Reconciler`. One pass grants every catalog object with a recorded
   owner that the store lacks (source `reconcile`; live and dropped objects,
   so `UNDROP` keeps its owner) and retires the owners of objects the
   catalog no longer has (the `DROP ... CASCADE` purge). A failed pass is
   reported and retried at the next one.
-- `nova_gateway::policy_store::PgOwnership` is the PostgreSQL client. Each
+- `lakespace_gateway::policy_store::PgOwnership` is the PostgreSQL client. Each
   call is one transaction under the metadata transaction protocol: the
   server's logging must keep statements private, the actor is the SERVICE
   `nova-object-ownership`, the shared deployment lock is held, and the
@@ -73,7 +198,7 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   or later; writes wait while the store is in maintenance. It connects with
   verified TLS (`sslmode=verify-full`). A commit with an unknown outcome is
   not replayed: the next reconciler pass reads the store again.
-  Its PostgreSQL 17 tests (`nova-gateway` `tests/it/policy_store.rs`) run
+  Its PostgreSQL 17 tests (`lakespace-gateway` `tests/it/policy_store.rs`) run
   through `engine/scripts/policy-store-pg17.py` on a disposable deployment.
 - **Privilege checks.** With `policy_store`, the owner recorded here holds
   `OWNERSHIP` on the object, and with it `ALTER`, `DROP` and `OPERATE`, in
@@ -87,6 +212,38 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   store that cannot be answered fails the statement
   (`LAKESPACE_STORAGE_UNAVAILABLE`); it never grants. Owners are matched to the
   active role only: the role hierarchy arrives with the rest of D1.1.
+- **Reading as the owner.** The owner holds every privilege on its object
+  (grammar/governance.md section 2), so a role reads a table it owns here
+  without a `SELECT` grant (W5 rehearsal finding 5). Before a statement's
+  policies apply, the planner asks this store for the owner of each table
+  the statement scans that the role is refused. The owner then reads under
+  the table's row access and masking policies, with `USAGE` on its database
+  and schema still required. A granted table is not looked up, and a store
+  that cannot be answered fails the statement. In a governance script,
+  `GRANT OWNERSHIP` gives the same.
+- **Ownership transfer.** The gateway resolves the live table, view, schema,
+  stream, task, dynamic table, stage, pipe or function to its catalog ID.
+  Migration 0071 checks the signed-in actor, active role and ownership row
+  revision when transferring that ID. Existing grants remain in force.
+  Tasks, pipes and dynamic tables keep the named execution user and take
+  the new role. A changed catalog revision fences publication of an older
+  owner. The reconciler repairs a stale display or run role from the store.
+  The [W5 plan](W5_CUTOVER_PLAN.md) tracks removal of current grants and
+  transfer of database and account-connection ownership.
+- **`ALTER PIPE ... SET RUN_AS_USER`.** The session needs `OWNERSHIP` of
+  the pipe and `IMPERSONATE` on the user (the snapshot below, through
+  `PolicyProvider::may_impersonate`), or `accountadmin`. The user must be
+  able to activate the pipe's role. Grants too old to answer fail the
+  statement (`LAKESPACE_STORAGE_UNAVAILABLE`).
+- **Impersonation.** `lakespace_gateway::policy_store::PgImpersonations`
+  reads `policy_store_impersonations()` as the policy reader `lakespace-policy`,
+  under the same transaction protocol, and needs schema version 70 or later.
+  A sign-in cannot wait on PostgreSQL, so `lakespace_gateway::impersonation`
+  keeps a snapshot that a background task reads at start and every 5
+  seconds. The snapshot answers for 30 seconds after its last successful
+  read; before the first read, after that, and without `policy_store`,
+  every task worker assertion is refused (`impersonation_not_granted`). A
+  revoked grant therefore stops being honoured within 30 seconds.
 - The gateway runs the reconciler when `policy_store` is configured
   (engine README), at start and on an interval. Each repair is an
   `ownership_repair` audit record and a
@@ -99,7 +256,7 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   will apply it`; the record keeps the owner, and the next reconciler pass
   grants it. `UNDROP` keeps the object ID, so it needs no grant. Without
   `policy_store` (the static configuration) nothing is granted. The
-  `nova-gateway` test `tests/it/create_ownership.rs` covers this against
+  `lakespace-gateway` test `tests/it/create_ownership.rs` covers this against
   the catalog stack with in-memory stores.
 
 ## Open until W5
@@ -112,5 +269,14 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
     under the same deployment marker) and a new password in every
     deployment's bootstrap credentials.
   - The login then takes the reconciler grants from `nova_meta_maintenance`,
-    and `EXECUTE` on `transfer_ownership` for `GRANT OWNERSHIP`.
-- **The rest of D1.1:** roles, the role hierarchy and object privileges.
+    and `EXECUTE` on `transfer_ownership` from `nova_meta_maintenance`
+    (0071).
+- **The rest of D1.1:**
+  - The engine reads roles, the hierarchy and privileges from this store
+    instead of a governance script.
+  - The ownership reconciler also calls `retire_object_privileges`.
+  - Granting the task worker's role `IMPERSONATE` on each task owner: no
+    caller writes these grants yet; an administrator calls
+    `grant_impersonation`. The task worker's Engine Port (W5 R7) adds it.
+  - Row access and masking policies are not in this store yet, so they still
+    come from the governance script.

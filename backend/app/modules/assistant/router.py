@@ -42,8 +42,8 @@ from fastapi.responses import StreamingResponse
 from app.common.audit import write_audit_log
 from app.core.database import configured_timezone
 from app.core.deps import get_current_user
-from app.modules.assistant import events, neva_memory, ui_access
-from app.modules.assistant.app_context import NevaApplicationEvent
+from app.modules.assistant import astro_memory, events, ui_access
+from app.modules.assistant.app_context import AstroApplicationEvent
 from app.modules.assistant.application_events import application_event_broker
 from app.modules.assistant.attachments import attachment_prompt
 from app.modules.assistant.consent import ConsentApproval, Decision, consent_broker
@@ -77,7 +77,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 #: How Neva grounds business words; Neva only, after the shared SQL primer.
-NEVA_GROUNDING = (
+ASTRO_GROUNDING = (
     "Business terms: when a question uses a business word (revenue, active customer, "
     "churn), first check its official meaning in the business glossary "
     "(ontology_resolve). Then answer from a Semantic View the active role can open, then "
@@ -102,24 +102,24 @@ NEVA_GROUNDING = (
 )
 
 
-def _neva_loop(memory: str = "") -> AssistantLoop:
+def _astro_loop(memory: str = "") -> AssistantLoop:
     """The shared engine with Studio's analyst limits for Neva.
 
     The limits are ceilings, not targets: a simple question still ends after
-    one or two steps, and :func:`_neva_budget` lowers them once the plan shows
+    one or two steps, and :func:`_astro_budget` lowers them once the plan shows
     a quick turn. Iterative mode lets Neva look further after a first result,
     and long conversations are summarized instead of cut. ``memory`` is what
     the person told Neva before, framed as untrusted data.
     """
     from app.modules.agents.service import BUDGET_PROFILES
-    from app.modules.assistant.registry import build_neva_registry
+    from app.modules.assistant.registry import build_astro_registry
     from app.modules.assistant.service import _default_skill_prompt
 
     limits = BUDGET_PROFILES["analyst"]
     return AssistantLoop(
         provider=assistant_provider,
-        registry=build_neva_registry(),
-        system_prompt=_default_skill_prompt() + "\n\n" + NEVA_GROUNDING
+        registry=build_astro_registry(),
+        system_prompt=_default_skill_prompt() + "\n\n" + ASTRO_GROUNDING
         + ("\n\n" + memory if memory else ""),
         max_iterations=limits.max_iterations,
         time_budget_seconds=float(limits.time_budget_seconds),
@@ -258,7 +258,7 @@ _QUICK_INTENTS = frozenset({"direct_answer", "capability_help", "agent_catalog",
 _learning: set[asyncio.Task] = set()
 
 
-def _neva_budget(route) -> tuple[int, float] | None:
+def _astro_budget(route) -> tuple[int, float] | None:
     """Fast limits for a quick turn; analyst limits (the loop's own) otherwise."""
     from app.modules.agents.service import BUDGET_PROFILES
 
@@ -464,7 +464,7 @@ async def get_thread(
 @router.post("/threads/{thread_id}/application-events")
 async def publish_application_event(
     thread_id: str,
-    body: NevaApplicationEvent,
+    body: AstroApplicationEvent,
     user: dict = Depends(get_current_user),
 ):
     """Acknowledge an application action and retain bounded outcome evidence."""
@@ -547,7 +547,7 @@ async def list_memories(user: dict = Depends(get_current_user)):
     from app.modules.agents.memory import governed_memories, memory_repository
 
     memories = await memory_repository.list(
-        user_name=user["username"], agent_id=neva_memory.NEVA_MEMORY_ID,
+        user_name=user["username"], agent_id=astro_memory.ASTRO_MEMORY_ID,
         role_name=session_security(user).active_role, limit=100,
     )
     visible = await governed_memories(memories, user)
@@ -567,7 +567,7 @@ async def forget_memory(memory_id: str, user: dict = Depends(get_current_user)):
 
     security = session_security(user)
     deleted = await memory_repository.delete(
-        memory_id, user_name=user["username"], agent_id=neva_memory.NEVA_MEMORY_ID,
+        memory_id, user_name=user["username"], agent_id=astro_memory.ASTRO_MEMORY_ID,
         role_name=security.active_role,
     )
     if not deleted:
@@ -707,10 +707,10 @@ async def send_message(
         app_context=app_context,
         # After an approved role switch the turn continues under the new role.
         readable_views=_readable_views,
-        scale_budget=_neva_budget,
+        scale_budget=_astro_budget,
     )
     context.semantic_view_ids = await _readable_views(context)
-    memory = await neva_memory.memory_note(user, body.content)
+    memory = await astro_memory.memory_note(user, body.content)
 
     def resolve_consent(
         invocation: ToolInvocation, classification: str
@@ -778,7 +778,7 @@ async def send_message(
             if body.content.strip() and reply_parts:
                 # Durable facts the person stated are kept for later turns,
                 # after the answer, so the reply is never slower for it.
-                task = asyncio.create_task(neva_memory.learn(
+                task = asyncio.create_task(astro_memory.learn(
                     context.user or user, thread_id=thread_id, message=body.content,
                     provider_id=body.provider_id, model=body.model,
                 ))
@@ -813,7 +813,7 @@ async def send_message(
         # Neva speaks to people who look after Nova: internal names never reach
         # the screen or the stored transcript.
         plain = plain_frames()
-        frames = _with_retries(_within_turn_budget(_neva_loop(memory).run(
+        frames = _with_retries(_within_turn_budget(_astro_loop(memory).run(
             thread=runtime,
             user_content=prompt,
             context=context,

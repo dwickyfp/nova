@@ -8,7 +8,7 @@ and still matched against those digests.
 
 An entry is addressed by the reader's principal, active role, session and
 security-context version, by the edition and its revision, and by an access
-epoch that every access change made through Nova advances. A role switch, a new
+epoch that every access change made through LakeSpace advances. A role switch, a new
 session, a re-pressed edition or a policy change therefore cannot find an old
 entry. A change made directly in the policy store is bounded by the entry's
 lifetime.
@@ -26,10 +26,10 @@ from app.modules.intelligence.contracts import fingerprint
 
 logger = logging.getLogger(__name__)
 
-_PREFIX = "nova:news:proof:"
-_EPOCH = "nova:news:access-epoch"
-_READERS = "nova:news:readers"
-_SETTLING = "nova:news:access-settling"
+_PREFIX = "lakespace:news:proof:"
+_EPOCH = "lakespace:news:access-epoch"
+_READERS = "lakespace:news:readers"
+_SETTLING = "lakespace:news:access-settling"
 
 Digests = dict[tuple[str, str, str | None], tuple[str, int]]
 
@@ -55,7 +55,7 @@ class ProofCache:
         return str(await self.client.get(_EPOCH) or "0")
 
     async def bump(self) -> None:
-        """Retire every cached proof after an access change made through Nova."""
+        """Retire every cached proof after an access change made through LakeSpace."""
         try:
             if self.client is not None:
                 await self.client.incr(_EPOCH)

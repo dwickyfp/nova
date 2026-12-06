@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from redis.exceptions import ResponseError
 
 from app.common.responses import SanitizingJSONResponse
 from app.modules.access_control.security_context import SecurityContext
@@ -34,8 +35,17 @@ class FakeRedis:
     async def get(self, key: str) -> str | None:
         return self.values.get(key)
 
-    async def delete(self, key: str) -> None:
-        self.values.pop(key, None)
+    async def delete(self, *keys: str) -> None:
+        for key in keys:
+            self.values.pop(key, None)
+
+    async def renamenx(self, old, new):
+        if old not in self.values:
+            raise ResponseError("no such key")
+        if new in self.values:
+            return False
+        self.values[new] = self.values.pop(old)
+        return True
 
     async def aclose(self) -> None:
         pass
@@ -238,7 +248,7 @@ def test_api_only_queues_and_worker_reports_partial_per_database(environment, mo
     assert calls == []
     assert store.rows[job_id]["status"] == "queued"
     assert "ENCRYPTED_ONLY_IN_REDIS_SESSION" not in store.rows[job_id]["request_json"]
-    assert redis.values[f"nova:migration:job-session:{job_id}"] == "session-1"
+    assert redis.values[f"lakespace:migration:job-session:{job_id}"] == "session-1"
 
     async def process():
         worker = job_worker.MigrationJobWorker(redis)
@@ -496,7 +506,7 @@ async def test_worker_refuses_a_replaced_login_even_for_the_same_owner_and_role(
         "assigned_roles": ["ACCOUNTADMIN"],
     }
     accepted = await jobs.submit_job("databases", DatabasesRequest(source="source_one"), user)
-    redis.values[f"nova:migration:job-session:{accepted.job_id}"] = "replacement-login"
+    redis.values[f"lakespace:migration:job-session:{accepted.job_id}"] = "replacement-login"
     get_session = AsyncMock(return_value={**user, "encrypted_password": "synthetic"})
     monkeypatch.setattr(sessions, "get", get_session)
     with pytest.raises(job_worker.MigrationSessionExpired):

@@ -366,7 +366,7 @@ def _mission(
 ) -> tuple[str, str]:
     job = {"INV": _INV, "DOM": _DOM, "COMPOSE": _COMPOSE}[dimension]
     system = "\n\n".join([
-        "You refine the harness of a Nova data agent in an offline experiment.",
+        "You refine the harness of a LakeSpace data agent in an offline experiment.",
         job,
         _SURFACE,
         _OUTPUT,
@@ -580,7 +580,7 @@ async def retire_lesson(agent_id: str, identifier: str, user: dict) -> dict:
 def _lock(identifier: str, request: ExperimentRequest) -> LeaderLock:
     return LeaderLock(
         session_store._redis,
-        key=f"nova:harness-experiment:{identifier}",
+        key=f"lakespace:harness-experiment:{identifier}",
         ttl_seconds=request.max_seconds + 30,
     )
 
@@ -952,7 +952,7 @@ async def list_experiments(agent_id: str, user: dict) -> list[dict]:
         active = False
         if item.get("status") == "running" and redis is not None:
             try:
-                active = bool(await redis.exists(f"nova:harness-experiment:{item['id']}"))
+                active = bool(await redis.exists(f"lakespace:harness-experiment:{item['id']}"))
             except Exception:  # noqa: BLE001 - lease visibility is advisory
                 active = False
         item["active"] = active

@@ -1,1 +1,1 @@
-"""Nova Pipe Manager module — continuous data ingestion pipe management."""
+"""LakeSpace Pipe Manager module — continuous data ingestion pipe management."""

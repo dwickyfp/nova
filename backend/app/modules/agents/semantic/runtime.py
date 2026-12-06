@@ -136,7 +136,7 @@ def scope_semantic_model(
 
 
 def semantic_ir_to_definition(model: SemanticModelIR) -> dict[str, Any]:
-    """Serialize IR back to the normalized definition shape consumed by Nova."""
+    """Serialize IR back to the normalized definition shape consumed by LakeSpace."""
     return {
         "name": model.name,
         "description": model.description,

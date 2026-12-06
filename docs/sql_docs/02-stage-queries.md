@@ -1,6 +1,6 @@
 # 02 — Stage Queries (`@stage` dialect)
 
-> `@stage_name[.path][/][.file.ext]` is Nova's file-access abstraction. The user writes a stage reference; Nova rewrites it to a StarRocks `FILES()` call with the real path, the detected format, and injected credentials.
+> `@stage_name[.path][/][.file.ext]` is LakeSpace's file-access abstraction. The user writes a stage reference; LakeSpace rewrites it to a StarRocks `FILES()` call with the real path, the detected format, and injected credentials.
 
 Sources: `backend/app/modules/query/dialect/parser.py`, `translator.py`, `detector.py`, `injector.py`.
 
@@ -36,7 +36,7 @@ FILES('path'='s3://bucket/db/schema/stage1/data.csv', 'format'='csv', creds…)
   globs, either as a whole segment (`@name.*.csv`) or inside one (`@name.sales_*.csv`, `@name/2024/q*.parquet`).
   The parts of a partial segment must touch: `@name.sales_ *.csv` is not one path.
 - Write a glob that starts a segment after a `.` (`@name.*.csv`, `@name/folder.*.csv`), not after a `/`. In SQL
-  `/*` opens a block comment: the `mysql` CLI strips `@name/*.csv …` before sending it. When `/*` reaches Nova
+  `/*` opens a block comment: the `mysql` CLI strips `@name/*.csv …` before sending it. When `/*` reaches LakeSpace
   directly after a stage path, the statement is refused rather than reading the whole stage.
 - A trailing `/` marks a directory.
 
@@ -75,7 +75,7 @@ A reference inside a string literal or a comment is not a stage: the lexer emits
 | `STAGE_EXPORT` | `COPY INTO @stage FROM <table>` |
 | `REGULAR` | Anything else, **or** any statement with no stage reference |
 
-`LIST` and `COPY INTO` are Nova surfaces the StarRocks 4.1 grammar does not model, so their references are scanned from the token stream (`_nova_surface_stage_refs`). `LIST` is a special case: StarRocks has no `LIST` statement, so Nova parses `LIST [FILES] @stage1` as `STAGE_BROWSE` and translates the whole statement to `SELECT * FROM FILES(... 'list_files_only'='true', 'list_recursively'='true')`. Physical paths in the listing are shown as `@stage1/...`. A bare `LIST` with no stage falls back to `REGULAR` and travels untouched, failing visibly with the engine's own syntax error.
+`LIST` and `COPY INTO` are LakeSpace surfaces the StarRocks 4.1 grammar does not model, so their references are scanned from the token stream (`_nova_surface_stage_refs`). `LIST` is a special case: StarRocks has no `LIST` statement, so LakeSpace parses `LIST [FILES] @stage1` as `STAGE_BROWSE` and translates the whole statement to `SELECT * FROM FILES(... 'list_files_only'='true', 'list_recursively'='true')`. Physical paths in the listing are shown as `@stage1/...`. A bare `LIST` with no stage falls back to `REGULAR` and travels untouched, failing visibly with the engine's own syntax error.
 
 A syntax error does not raise from `parse_sql`: it is recorded in `ParsedSQL.errors` with the exact `line:col`, and the registry stays empty so a malformed statement is never partially rewritten.
 
@@ -143,7 +143,7 @@ Failure to pre-read (unreachable endpoint, missing credential, <2 lines) falls b
 
 ## Credential injection
 
-`get_credential_params("s3")` (`injector.py:26`) reads the storage connection from `nova.yaml`/env via `app.core.config`. There is **no hardcoded fallback** — when nothing is configured the parameter set is empty and the `FILES()` call fails loudly instead of authenticating with a well-known default.
+`get_credential_params("s3")` (`injector.py:26`) reads the storage connection from `lakespace.yaml`/env via `app.core.config`. There is **no hardcoded fallback** — when nothing is configured the parameter set is empty and the `FILES()` call fails loudly instead of authenticating with a well-known default.
 
 For S3/MinIO the injected params are:
 

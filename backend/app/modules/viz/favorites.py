@@ -17,7 +17,7 @@ from uuid import UUID
 import psycopg
 
 from app.common.preference_store import read_value, write_values
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_scope import actor_for
 
 from .contracts.http import MAX_FAVORITES, FavoriteDashboards
@@ -64,7 +64,7 @@ async def set_favorite(
         if dashboard_id in current:
             return FavoriteDashboards(dashboard_ids=tuple(current))
         if len(current) >= MAX_FAVORITES:
-            raise NovaException(
+            raise LakeSpaceException(
                 f"You can keep up to {MAX_FAVORITES} favorites. Remove one first.",
                 status_code=422,
             )
@@ -78,7 +78,7 @@ async def set_favorite(
         await write_values(actor, actor.principal, {FAVORITES_KEY: value})
     except psycopg.errors.InsufficientPrivilege:
         # The metadata revision that lets a person write this key is not applied yet.
-        raise NovaException(
+        raise LakeSpaceException(
             "Favorites cannot be saved yet. "
             "Ask an administrator to apply the latest metadata update.",
             status_code=503,

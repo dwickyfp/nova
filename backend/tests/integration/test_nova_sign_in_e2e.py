@@ -1,8 +1,8 @@
-"""HTTP sign-in on the Nova engine, end to end (ADR-003 D3, Lane C).
+"""HTTP sign-in on the LakeSpace engine, end to end (ADR-003 D3, Lane C).
 
-Nova's user store on a disposable PostgreSQL 17 deployment (migration 0065)
-checks the password; the ``nova-gateway`` binary on loopback, selected through
-``NOVA_ENGINE=nova``, confirms the identity by assertion and then serves the
+LakeSpace's user store on a disposable PostgreSQL 17 deployment (migration 0065)
+checks the password; the ``lakespace-gateway`` binary on loopback, selected through
+``LAKESPACE_ENGINE=nova``, confirms the identity by assertion and then serves the
 caller's queries under its policy. ``AuthService`` drives the same calls the
 sign-in, role switch and password change endpoints make.
 

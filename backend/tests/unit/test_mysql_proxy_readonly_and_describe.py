@@ -1,6 +1,6 @@
 """Proxy compatibility for clients that bind results at prepare time.
 
-DuckDB's ``mysql`` scanner (the Nova Notebook's native path to Nova data) and
+DuckDB's ``mysql`` scanner (the LakeSpace Notebook's native path to LakeSpace data) and
 server-side-prepare JDBC read a query's columns from ``COM_STMT_PREPARE`` and
 open ``START TRANSACTION READ ONLY`` around reads. These tests pin both:
 
@@ -195,3 +195,32 @@ async def test_a_cte_delete_is_not_described_by_running_it(service, sql):
     )
     assert described == []
     assert service.calls == []
+
+
+@pytest.mark.parametrize("answer,allowed", [("read", True), ("write", False), ("down", False)])
+async def test_read_only_transaction_checks_the_held_gateway_session(answer, allowed):
+    from unittest.mock import AsyncMock
+
+    from app.proxy.executor import ProxyQueryExecutor
+    from app.proxy.session import SessionState
+    from app.sql_frontend.engine.analysis import parse_analysis
+    from tests.unit.test_gateway_analysis import golden
+
+    sql, payload = golden()
+    index = 1 if answer == "write" else 0
+    statement = payload["statements"][index]
+    statement["index"] = 0
+    sql = sql.encode()[statement["span"]["start"]:statement["span"]["end"]].decode()
+    statement["span"].update(start=0, end=len(sql.encode()))
+    payload["statements"] = [statement]
+    session = AsyncMock()
+    session.is_engine_session = True
+    session.analyze.side_effect = [RuntimeError("down") if answer == "down"
+                                   else parse_analysis(payload)]
+    state = SessionState()
+    state.read_only_transaction = True
+    result = await ProxyQueryExecutor(state)._read_only_transaction(sql, session)
+    assert (result is None) is allowed
+    if not allowed:
+        assert result.error_code == 1792
+    session.analyze.assert_awaited_once_with(sql)

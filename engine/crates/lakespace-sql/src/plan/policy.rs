@@ -1,0 +1,554 @@
+//! The policy-injection hook: row filters and column masks keyed by the
+//! active role, applied to every table scan before optimization.
+//!
+//! The LakeSpace policy engine implements [`PolicyProvider`] against the LakeSpace
+//! policy store (row access and masking policies of ADR-002, compiled from
+//! their `CASE` on `CURRENT_ROLE()`). The planner applies what it returns:
+//!
+//! - a row filter becomes a `Filter` directly over the scan;
+//! - a column mask replaces the column in a `Projection` over the scan, cast
+//!   to the column's type so the plan above keeps its schema.
+//!
+//! The hook fails closed: a provider error, a missing active role or a
+//! policy that cannot be applied fails the query.
+//!
+//! A policy reads columns by name, so it names each column it was compiled
+//! against ([`TablePolicy::bound`]), with the column's Iceberg field ID when
+//! the table has one. A scan whose table no longer has that column under
+//! that name and ID is refused: a policy never moves onto another column,
+//! as it would after `RENAME COLUMN email TO x` and `ADD COLUMN email`,
+//! whoever changed the table. A table without field IDs is matched by name
+//! only; `ALTER TABLE` refuses to move a bound column there
+//! ([`PolicyProvider::bound_columns`]).
+
+use std::collections::BTreeSet;
+use std::fmt::Debug;
+use std::sync::Arc;
+
+use datafusion::arrow::datatypes::Field;
+use datafusion::common::tree_node::{Transformed, TreeNodeRecursion};
+use datafusion::common::{Column, Result as DfResult, TableReference, exec_err};
+use datafusion::logical_expr::{Cast, Expr, Filter, LogicalPlan, Projection};
+
+use crate::error::{ErrorCode, LakeSpaceError, Result};
+
+use super::semantics::nova;
+
+/// What a role may see of one table.
+#[derive(Debug, Clone, Default)]
+pub struct TablePolicy {
+    /// Rows the role may read; rows where it is not `TRUE` are removed.
+    pub row_filter: Option<Expr>,
+    /// `(column, expression)`: the value the role reads in place of the
+    /// column. The expression may read any column of the table.
+    pub column_masks: Vec<(String, Expr)>,
+    /// Every column the row filter and the masks read or replace, as they
+    /// were compiled. A scan where one of them is missing, or has another
+    /// field ID, is refused.
+    pub bound: Vec<BoundColumn>,
+}
+
+/// A column a policy was compiled against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundColumn {
+    pub name: String,
+    /// The column's Iceberg field ID (Parquet `PARQUET:field_id`), when the
+    /// table has field IDs. Without one, the column is matched by name.
+    pub field_id: Option<i32>,
+}
+
+impl BoundColumn {
+    /// `field`, with the field ID its metadata carries.
+    pub fn of(field: &Field) -> BoundColumn {
+        BoundColumn {
+            name: field.name().clone(),
+            field_id: field_id(field),
+        }
+    }
+}
+
+/// The Iceberg field ID a field's metadata carries.
+pub fn field_id(field: &Field) -> Option<i32> {
+    field
+        .metadata()
+        .get(datafusion::parquet::arrow::PARQUET_FIELD_ID_META_KEY)
+        .and_then(|id| id.parse().ok())
+}
+
+impl TablePolicy {
+    pub fn is_empty(&self) -> bool {
+        self.row_filter.is_none() && self.column_masks.is_empty()
+    }
+}
+
+/// The LakeSpace privilege and policy store as the planner sees it.
+/// Implemented by the LakeSpace policy engine; errors fail the statement.
+pub trait PolicyProvider: Send + Sync + Debug {
+    /// The policies for a table under the active role.
+    fn table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy>;
+
+    fn dynamic_table_policy(&self, table: &TableReference, _role: &str) -> Result<TablePolicy> {
+        Err(refused(table))
+    }
+
+    /// Whether `user` may activate `role`: granted directly or through the
+    /// role hierarchy. `false` for a role that does not exist.
+    fn may_activate(&self, user: &str, role: &str) -> Result<bool>;
+
+    /// Roles whose privileges the active role inherits, when every grant
+    /// is confined to this database. An incomplete inventory refuses.
+    fn sandbox_roles(&self, _role: &str, _database: &str) -> Result<Option<Vec<String>>> {
+        Ok(None)
+    }
+
+    /// The revision of the store the answers come from; it changes with
+    /// every grant, revoke and policy change.
+    fn revision(&self) -> Result<String>;
+
+    /// Whether `role` holds `privilege` on `object`, for DDL
+    /// (grammar/governance.md). `CREATE` is asked on a schema; `ALTER`,
+    /// `DROP` and `OWNERSHIP` on the object itself, and `OWNERSHIP` also
+    /// allows `ALTER` and `DROP`. Unlike reads, it has no answer for every
+    /// table: a provider that does not implement it denies all DDL.
+    fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
+        let _ = (role, privilege, object);
+        Ok(false)
+    }
+
+    /// The policies for a table read by its owner in the policy store
+    /// ([`owners`](Self::owners)), which holds every privilege on it
+    /// (grammar/governance.md section 2): the planner asks only after
+    /// [`table_policy`](Self::table_policy) refused the role and the store
+    /// named it the owner. The role still needs what reading needs besides
+    /// the table's own grant, and the table's row access and masking
+    /// policies apply to it. A provider that does not implement it refuses.
+    fn owner_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        let _ = role;
+        Err(refused(table))
+    }
+
+    /// Whether `role` holds `IMPERSONATE` on `user` (`GRANT IMPERSONATE ON
+    /// USER`, the policy store). A provider that does not know refuses.
+    fn may_impersonate(&self, role: &str, user: &str) -> Result<bool> {
+        let _ = (role, user);
+        Ok(false)
+    }
+
+    /// Who owns each object, when ownership lives outside this provider
+    /// (the LakeSpace policy store, POLICY_STORE.md). The planner asks it only
+    /// when [`may`](Self::may) refuses a privilege other than `CREATE`: the
+    /// object's owner holds `OWNERSHIP`, and with it `ALTER`, `DROP` and
+    /// `OPERATE`. `None`: ownership is only what `may` answers.
+    fn owners(&self) -> Option<Arc<dyn OwnerLookup>> {
+        None
+    }
+
+    /// The columns of `table` any row access or masking policy reads, under
+    /// every role. `ALTER TABLE` refuses to rename, drop or retype them
+    /// until the policy is unset.
+    fn bound_columns(&self, table: &TableReference) -> Result<Vec<String>> {
+        let _ = table;
+        Ok(vec![])
+    }
+}
+
+/// The owner of each object, by name; the store keys owners by the object
+/// catalog's object ID, so a dropped object's owner never passes to a new
+/// object of the same name.
+#[async_trait::async_trait]
+pub trait OwnerLookup: Send + Sync + Debug {
+    /// The role that owns the live `object`, `None` when it has no owner
+    /// (or no record). An error fails the statement: an unreachable store
+    /// grants nothing.
+    async fn owner(&self, object: &Securable) -> Result<Option<String>>;
+
+    async fn only_owns_in(&self, _roles: &[String], _database: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// `GRANT OWNERSHIP`: makes `role` the owner of the live `object` in
+    /// the store, which stays the authority, as `actor` (the signed-in user
+    /// and active role, which the store checks again). A lookup that only
+    /// reads refuses.
+    async fn transfer(&self, object: &Securable, role: &str, actor: &Actor) -> Result<()> {
+        let _ = (object, role, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "GRANT OWNERSHIP needs the policy store",
+        ))
+    }
+
+    async fn transfer_catalog_object(
+        &self,
+        kind: crate::ast::ObjectKind,
+        object: &Securable,
+        role: &str,
+        actor: &Actor,
+    ) -> Result<()> {
+        let _ = (kind, object, role, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "GRANT OWNERSHIP needs a writable engine object catalog and policy store",
+        ))
+    }
+}
+
+/// Who changes ownership: the signed-in user and its active role.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Actor {
+    pub user: String,
+    pub role: String,
+}
+
+/// A privilege DDL needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Privilege {
+    Create,
+    CreateTask,
+    CreateDynamicTable,
+    /// Create an ML model in a schema; models are trained by the LakeSpace app.
+    CreateModel,
+    Select,
+    Monitor,
+    Alter,
+    Drop,
+    /// Run maintenance on a table (grammar/maintenance.md).
+    Operate,
+    Ownership,
+    /// Add rows to a table (`INSERT`).
+    Insert,
+    /// Change matched rows of a table.
+    Update,
+    /// Remove rows from a table (`INSERT OVERWRITE` removes every row).
+    Delete,
+    /// Create a connection, on the account (grammar/governance.md §2).
+    CreateConnection,
+    CreateDatabase,
+    /// Use a connection, or see a stage (grammar/governance.md §2).
+    Usage,
+    /// Read a stage's files (grammar/pipelines.md §1).
+    Read,
+    /// Write or remove a stage's files.
+    Write,
+    /// Create a stage, on a schema.
+    CreateStage,
+    /// Create a SQL function, on a schema (ddl.md §10).
+    CreateFunction,
+    /// Create a pipe, on a schema (grammar/pipelines.md §3).
+    CreatePipe,
+}
+
+impl Privilege {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Privilege::Create => "CREATE",
+            Privilege::CreateDynamicTable => "CREATE DYNAMIC TABLE",
+            Privilege::CreateModel => "CREATE MODEL",
+            Privilege::Select => "SELECT",
+            Privilege::CreateTask => "CREATE TASK",
+            Privilege::Monitor => "MONITOR",
+            Privilege::Alter => "ALTER",
+            Privilege::Drop => "DROP",
+            Privilege::Operate => "OPERATE",
+            Privilege::Ownership => "OWNERSHIP",
+            Privilege::Insert => "INSERT",
+            Privilege::Delete => "DELETE",
+            Privilege::Update => "UPDATE",
+            Privilege::CreateDatabase => "CREATE DATABASE",
+            Privilege::CreateConnection => "CREATE CONNECTION",
+            Privilege::Usage => "USAGE",
+            Privilege::Read => "READ",
+            Privilege::Write => "WRITE",
+            Privilege::CreateStage => "CREATE STAGE",
+            Privilege::CreateFunction => "CREATE FUNCTION",
+            Privilege::CreatePipe => "CREATE PIPE",
+        }
+    }
+}
+
+/// What a privilege is held on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Securable {
+    /// A database.
+    Database(String),
+    /// `database.schema`.
+    Schema {
+        database: String,
+        schema: String,
+    },
+    /// A table by its full name.
+    Table(TableReference),
+    Task(TableReference),
+    /// A pipe by its full name.
+    Pipe(TableReference),
+    DynamicTable(TableReference),
+    /// The account, for account-level privileges (`CREATE CONNECTION`).
+    Account,
+    /// An account-level connection, by its one-part name.
+    Connection(String),
+    /// A stage by its full name.
+    Stage(TableReference),
+    /// A SQL function by its full name: `USAGE` calls it (ddl.md §10).
+    Function(TableReference),
+}
+
+impl std::fmt::Display for Securable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Securable::Database(database) => write!(f, "database {database}"),
+            Securable::Schema { database, schema } => write!(f, "schema {database}.{schema}"),
+            Securable::Table(t) => write!(f, "table {t}"),
+            Securable::DynamicTable(t) => write!(f, "dynamic table {t}"),
+            Securable::Task(t) => write!(f, "task {t}"),
+            Securable::Pipe(p) => write!(f, "pipe {p}"),
+            Securable::Account => write!(f, "the account"),
+            Securable::Connection(c) => write!(f, "connection {c}"),
+            Securable::Stage(s) => write!(f, "stage {s}"),
+            Securable::Function(s) => write!(f, "function {s}"),
+        }
+    }
+}
+
+fn refused(table: &TableReference) -> LakeSpaceError {
+    LakeSpaceError::new(
+        ErrorCode::PermissionDenied,
+        format!("the access policy for table {table} cannot be applied"),
+    )
+}
+
+/// `provider` for one statement, with the tables the active role owns in
+/// the policy store ([`owned_reads`]): a table it is refused but owns is
+/// read through [`PolicyProvider::owner_table_policy`].
+#[derive(Debug)]
+pub(crate) struct OwnedReads<'a> {
+    inner: &'a dyn PolicyProvider,
+    owned: BTreeSet<TableReference>,
+}
+
+impl PolicyProvider for OwnedReads<'_> {
+    fn table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        match self.inner.table_policy(table, role) {
+            Err(e) if e.code == ErrorCode::PermissionDenied && self.owned.contains(table) => {
+                self.inner.owner_table_policy(table, role)
+            }
+            answer => answer,
+        }
+    }
+
+    fn dynamic_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        self.inner.dynamic_table_policy(table, role)
+    }
+
+    fn may_activate(&self, user: &str, role: &str) -> Result<bool> {
+        self.inner.may_activate(user, role)
+    }
+
+    fn revision(&self) -> Result<String> {
+        self.inner.revision()
+    }
+
+    fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
+        self.inner.may(role, privilege, object)
+    }
+
+    fn owner_table_policy(&self, table: &TableReference, role: &str) -> Result<TablePolicy> {
+        self.inner.owner_table_policy(table, role)
+    }
+
+    fn owners(&self) -> Option<Arc<dyn OwnerLookup>> {
+        self.inner.owners()
+    }
+
+    fn bound_columns(&self, table: &TableReference) -> Result<Vec<String>> {
+        self.inner.bound_columns(table)
+    }
+}
+
+/// The tables `plan` scans that `role` is refused by `provider` but owns in
+/// its [`owners`](PolicyProvider::owners), as `provider` for this statement.
+/// The store is asked only for refused tables; an unreachable store fails
+/// the statement.
+pub(crate) async fn owned_reads<'a>(
+    plan: &LogicalPlan,
+    provider: &'a dyn PolicyProvider,
+    role: &str,
+    current: (&str, &str),
+) -> Result<OwnedReads<'a>> {
+    let mut owned = BTreeSet::new();
+    if let Some(owners) = provider.owners() {
+        let mut scanned = BTreeSet::new();
+        plan.apply_with_subqueries(|node| {
+            if let LogicalPlan::TableScan(scan) = node {
+                let plain = datafusion::datasource::source_as_provider(&scan.source)
+                    .ok()
+                    .is_some_and(|p| {
+                        !super::discovery::Information::is(p.as_ref())
+                            && !super::stage_reads::StagedFiles::is(p.as_ref())
+                            && p.downcast_ref::<super::materialized::PublishedTable>()
+                                .is_none()
+                    });
+                if plain {
+                    let resolved = scan.table_name.clone().resolve(current.0, current.1);
+                    scanned.insert(TableReference::full(
+                        resolved.catalog,
+                        resolved.schema,
+                        resolved.table,
+                    ));
+                }
+            }
+            Ok(TreeNodeRecursion::Continue)
+        })
+        .map_err(super::engine_error)?;
+        for table in scanned {
+            let refused = matches!(
+                provider.table_policy(&table, role),
+                Err(e) if e.code == ErrorCode::PermissionDenied
+            );
+            if refused
+                && owners
+                    .owner(&Securable::Table(table.clone()))
+                    .await?
+                    .as_deref()
+                    == Some(role)
+            {
+                owned.insert(table);
+            }
+        }
+    }
+    Ok(OwnedReads {
+        inner: provider,
+        owned,
+    })
+}
+
+/// Wraps each table scan in the plan with its policy. The provider is asked
+/// with the table's full `database.schema.table` name, resolved against the
+/// session's current database and schema, so a name written `t` or `s.t`
+/// cannot stand for another table.
+pub(crate) fn apply(
+    plan: LogicalPlan,
+    provider: &dyn PolicyProvider,
+    role: &str,
+    current: (&str, &str),
+    zone: &str,
+) -> Result<LogicalPlan> {
+    apply_noting(plan, provider, role, current, zone, &mut vec![])
+}
+
+/// [`apply`], also noting each table whose policy is not empty, by its
+/// full name, once.
+pub(crate) fn apply_noting(
+    plan: LogicalPlan,
+    provider: &dyn PolicyProvider,
+    role: &str,
+    current: (&str, &str),
+    zone: &str,
+    governed: &mut Vec<String>,
+) -> Result<LogicalPlan> {
+    let mut error: Option<LakeSpaceError> = None;
+    let out = plan.transform_up_with_subqueries(|node| {
+        let LogicalPlan::TableScan(scan) = &node else {
+            // A parent sees the masked columns' nullability.
+            return Ok(Transformed::yes(node.recompute_schema()?));
+        };
+        // An information_schema view holds only the role's own rows, and
+        // a stage's files were authorized by the stage's READ.
+        let source = datafusion::datasource::source_as_provider(&scan.source).ok();
+        if source.as_ref().is_some_and(|p| {
+            super::discovery::Information::is(p.as_ref())
+                || super::stage_reads::StagedFiles::is(p.as_ref())
+        }) {
+            return Ok(Transformed::no(node));
+        }
+        let resolved = scan.table_name.clone().resolve(current.0, current.1);
+        let table = TableReference::full(resolved.catalog, resolved.schema, resolved.table);
+        let authorized: Result<_> = if let Some(published) = source
+            .as_ref()
+            .and_then(|p| p.downcast_ref::<super::materialized::PublishedTable>())
+        {
+            provider
+                .dynamic_table_policy(&table, role)
+                .and_then(|policy| {
+                    let inner = published.authorize(provider, role, zone)?;
+                    let mut scan = scan.clone();
+                    scan.source = datafusion::datasource::provider_as_source(inner);
+                    Ok((LogicalPlan::TableScan(scan), policy, true))
+                })
+        } else {
+            provider
+                .table_policy(&table, role)
+                .map(|policy| (node, policy, false))
+        };
+        let (node, policy, changed) = match authorized {
+            Ok(p) => p,
+            Err(e) => {
+                error = Some(e.clone());
+                return Err(nova(e));
+            }
+        };
+        if policy.is_empty() {
+            return Ok(if changed {
+                Transformed::yes(node)
+            } else {
+                Transformed::no(node)
+            });
+        }
+        let name = table.to_string();
+        if !governed.contains(&name) {
+            governed.push(name);
+        }
+        match wrap(node, policy) {
+            Ok(p) => Ok(Transformed::yes(p)),
+            Err(_) => {
+                let e = refused(&table);
+                error = Some(e.clone());
+                Err(nova(e))
+            }
+        }
+    });
+    match (out, error) {
+        (Ok(t), _) => Ok(t.data),
+        (Err(_), Some(e)) => Err(e),
+        (Err(e), None) => Err(super::engine_error(e)),
+    }
+}
+
+fn wrap(scan: LogicalPlan, policy: TablePolicy) -> DfResult<LogicalPlan> {
+    let schema = scan.schema().clone();
+    for bound in &policy.bound {
+        let same = schema
+            .fields()
+            .iter()
+            .find(|f| f.name() == &bound.name)
+            .is_some_and(|f| bound.field_id.is_none() || field_id(f) == bound.field_id);
+        if !same {
+            return exec_err!("a column the policy was compiled against changed");
+        }
+    }
+    for (name, _) in &policy.column_masks {
+        if schema.fields().iter().all(|f| f.name() != name) {
+            return exec_err!("mask for a missing column");
+        }
+    }
+    let mut plan = scan;
+    if let Some(filter) = policy.row_filter {
+        plan = LogicalPlan::Filter(Filter::try_new(filter, Arc::new(plan))?);
+    }
+    if !policy.column_masks.is_empty() {
+        let exprs = schema
+            .iter()
+            .map(|(qualifier, field)| {
+                let name = field.name();
+                match policy.column_masks.iter().find(|(c, _)| c == name) {
+                    Some((_, mask)) => {
+                        Expr::Cast(Cast::new(Box::new(mask.clone()), field.data_type().clone()))
+                            .alias_qualified(qualifier.cloned(), name)
+                    }
+                    None => Expr::Column(Column::new(qualifier.cloned(), name)),
+                }
+            })
+            .collect();
+        plan = LogicalPlan::Projection(Projection::try_new(exprs, Arc::new(plan))?);
+    }
+    Ok(plan)
+}

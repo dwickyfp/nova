@@ -6,14 +6,14 @@ M3 items of the [implementation handoff](source/IMPLEMENTATION_HANDOFF.md)
 [transaction protocol](source/NOVA_TRANSACTION_PROTOCOL.md) (NOVA-TXN-002)
 to their tests.
 
-Every test below is in `engine/crates/nova-iceberg-write/tests/`. It is
+Every test below is in `engine/crates/lakespace-iceberg-write/tests/`. It is
 *ignored* by default and runs in CI's engine stack jobs, against the
 production-shaped [catalog stack](../../../engine/catalog-stack/README.md):
 Polaris on PostgreSQL, vended credentials and the PostgreSQL engine store.
 `write_gate.rs` and `write_partitioned.rs` also re-read every snapshot with
 Iceberg Java 1.12 as an oracle.
 
-The writer is a library. It is not wired into the Nova product path yet;
+The writer is a library. It is not wired into the LakeSpace product path yet;
 SQL entry comes with the gateway (Lane A).
 
 ## Handoff items
@@ -21,11 +21,11 @@ SQL entry comes with the gateway (Lane A).
 | Item | State | Evidence |
 |---|---|---|
 | M3-001 UPDATE/DELETE copy-on-write with affected-file tracking | Done | `actions::{delete_cow, update_cow}` rewrite only files with a matching row and remove exactly those; merge-on-read paths (`delete_mor`, `update_mor`: v2 position deletes, v3 deletion vectors merged per data file). `write_gate.rs` (v2 and v3, Java oracle rows and v3 lineage), `write_partitioned.rs` (partitioned tables, pruning, Java partition check) |
-| M3-002 MERGE with defined duplicate-match and NULL semantics | Done (coordinator process) | `merge::merge` (#350): a target row matched by two source rows fails with `NOVA_MERGE_CARDINALITY_VIOLATION` and commits nothing; NULL key parts never match. `merge.rs` (v2/v3 × CoW/MoR, rows equal a model after every statement, partition-moving updates). Distributed MERGE is deferred, see below |
-| M3-003 ALTER TABLE schema and partition changes, compatible time travel | Done | `alter` (#354): add, rename, widen, make optional, drop columns; add and remove partition fields. `alter.rs`: time travel reads every snapshot with its own schema, files of both specs read and rewrite, concurrent ALTERs serialize, a lost response applies once, invalid changes fail with `NOVA_INVALID_ALTER`. A current read uses the table's current schema from the ALTER on, before any new commit, and a table without a snapshot reads empty (`current_reads_use_the_current_schema`); a rewrite of the current snapshot asks for the current schema with `ReadSchema::Current` |
-| M3-004 Per-table optimistic conflicts and error codes | Done | `producer` validation (#351): file-scoped deletes need a live target with no newer deletes, and every commit asserts the schema id. `conflicts.rs` (v2/v3 × CoW/MoR): `NOVA_WRITE_CONFLICT` and abort, never a lost update. Commit gate: `commit_gate.rs` |
+| M3-002 MERGE with defined duplicate-match and NULL semantics | Done (coordinator process) | `merge::merge` (#350): a target row matched by two source rows fails with `LAKESPACE_MERGE_CARDINALITY_VIOLATION` and commits nothing; NULL key parts never match. `merge.rs` (v2/v3 × CoW/MoR, rows equal a model after every statement, partition-moving updates). Distributed MERGE is deferred, see below |
+| M3-003 ALTER TABLE schema and partition changes, compatible time travel | Done | `alter` (#354): add, rename, widen, make optional, drop columns; add and remove partition fields. `alter.rs`: time travel reads every snapshot with its own schema, files of both specs read and rewrite, concurrent ALTERs serialize, a lost response applies once, invalid changes fail with `LAKESPACE_INVALID_ALTER`. A current read uses the table's current schema from the ALTER on, before any new commit, and a table without a snapshot reads empty (`current_reads_use_the_current_schema`); a rewrite of the current snapshot asks for the current schema with `ReadSchema::Current` |
+| M3-004 Per-table optimistic conflicts and error codes | Done | `producer` validation (#351): file-scoped deletes need a live target with no newer deletes, and every commit asserts the schema id. `conflicts.rs` (v2/v3 × CoW/MoR): `LAKESPACE_WRITE_CONFLICT` and abort, never a lost update. Commit gate: `commit_gate.rs` |
 | M3-005 Update write amplification against StarRocks primary-key tables | Done, engine side only | [Write amplification record](M3_WRITE_AMPLIFICATION.md) and `write_amplification.rs` (#358). No StarRocks baseline is run (owner, 2026-11-30), so the comparison itself stays open |
-| M3-006 Unsupported v3/v4 row-level deletes | Done | `row_level` (#356): a fixed capability matrix, with no runtime switch (root `AGENTS.md` forbids enable flags). It refuses v1, v3 merge-on-read over live position-delete files and unknown `write.*.mode` values with `NOVA_UNSUPPORTED_ROW_LEVEL`. v4 tables fail at load (iceberg-rust reads up to v3). `row_level.rs` |
+| M3-006 Unsupported v3/v4 row-level deletes | Done | `row_level` (#356): a fixed capability matrix, with no runtime switch (root `AGENTS.md` forbids enable flags). It refuses v1, v3 merge-on-read over live position-delete files and unknown `write.*.mode` values with `LAKESPACE_UNSUPPORTED_ROW_LEVEL`. v4 tables fail at load (iceberg-rust reads up to v3). `row_level.rs` |
 
 ## Acceptance
 
@@ -54,7 +54,7 @@ SQL entry comes with the gateway (Lane A).
 
 ## Recommended default write mode (later; nothing changes now)
 
-Based on the [write amplification record](M3_WRITE_AMPLIFICATION.md), Nova
+Based on the [write amplification record](M3_WRITE_AMPLIFICATION.md), LakeSpace
 should later default its tables to **v3 with merge-on-read** for UPDATE,
 DELETE and MERGE. The numbers behind that:
 

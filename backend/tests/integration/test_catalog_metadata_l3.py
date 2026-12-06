@@ -1,4 +1,4 @@
-"""L3: Nova Catalog business metadata, search, and lineage on a real engine.
+"""L3: LakeSpace Catalog business metadata, search, and lineage on a real engine.
 
 Proves the phase 3 exit criteria against StarRocks 4.1.4:
 
@@ -9,7 +9,7 @@ Proves the phase 3 exit criteria against StarRocks 4.1.4:
 * the same holds for a column of an Iceberg table in a catalog created in raw
   SQL, and a caller without a security-admin role or Ranger ``ALTER`` is
   refused a tag change, with the refusal audited;
-* lineage comes from the audit row of an ``INSERT ... SELECT`` run through Nova.
+* lineage comes from the audit row of an ``INSERT ... SELECT`` run through LakeSpace.
 
 Fixtures and the raw Iceberg catalog come from the phase 1 and external-catalog
 suites, so every name is unique per test and torn down afterwards.
@@ -54,7 +54,7 @@ async def _login(client, username: str, password: str) -> dict:
 
 async def _nova_admin_headers(client) -> dict[str, str]:
     body = await _login(
-        client, "nova_admin", os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+        client, "nova_admin", os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     )
     # A fresh stack answers SETUP_REQUIRED with a usable session token, as the
     # shared ``admin_token`` fixture relies on; no token is a failure, not a skip.

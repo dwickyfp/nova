@@ -93,7 +93,7 @@ frames area by area.
   routes, API fields, package names and SQL keep their existing names.
 
 For route/page-shell/scroll changes, read the
-[Nova page-layout skill](../skills/nova-page-layout/SKILL.md). Console pages
+[Nova page-layout skill](../skills/lakespace-page-layout/SKILL.md). Console pages
 retain a visible header and viewport-bounded content. Use the established
 `Main` modes and flex/minimum-size chain; long content scrolls inside its owning
 region while headers/toolbars remain outside. Use `overflow-x-auto` for tables

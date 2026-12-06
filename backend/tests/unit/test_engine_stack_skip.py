@@ -282,8 +282,8 @@ class TestPortOverrides:
         assert stack_conftest.engine_host_ports() == stack_conftest.PORT_DEFAULTS
 
     def test_env_overrides_move_the_ports(self, monkeypatch):
-        monkeypatch.setenv("NOVA_TEST_FE_MYSQL_PORT", "39030")
-        monkeypatch.setenv("NOVA_TEST_MINIO_PORT", "39000")
+        monkeypatch.setenv("LAKESPACE_TEST_FE_MYSQL_PORT", "39030")
+        monkeypatch.setenv("LAKESPACE_TEST_MINIO_PORT", "39000")
         ports = stack_conftest.engine_host_ports()
         assert ports["starrocks-fe"] == 39030
         assert ports["minio"] == 39000
@@ -296,7 +296,7 @@ class TestPortOverrides:
         """
         monkeypatch.setattr(stack_conftest, "_preflight_failure", lambda: None)
         monkeypatch.setattr(stack_conftest, "_port_in_use", _port_busy())
-        monkeypatch.setattr(stack_conftest, "_running_engine", lambda: "nova-starrocks-fe")
+        monkeypatch.setattr(stack_conftest, "_running_engine", lambda: "lakespace-starrocks-fe")
         calls: list[tuple[str, ...]] = []
         monkeypatch.setattr(
             stack_conftest,
@@ -307,15 +307,15 @@ class TestPortOverrides:
         generator = stack_conftest.docker_services.__wrapped__()
         status = next(generator)
         assert status.unavailable
-        assert "nova-starrocks-fe" in status.reason
-        assert "NOVA_TEST_ROOT_PASSWORD" in status.reason
+        assert "lakespace-starrocks-fe" in status.reason
+        assert "LAKESPACE_TEST_ROOT_PASSWORD" in status.reason
         generator.close()
         assert calls == []
 
     def test_running_engine_reads_docker_ps(self, monkeypatch):
-        listed = subprocess.CompletedProcess([], 0, stdout="nova-starrocks-fe\n")
+        listed = subprocess.CompletedProcess([], 0, stdout="lakespace-starrocks-fe\n")
         monkeypatch.setattr(stack_conftest.subprocess, "run", lambda *a, **k: listed)
-        assert stack_conftest._running_engine() == "nova-starrocks-fe"
+        assert stack_conftest._running_engine() == "lakespace-starrocks-fe"
         failed = subprocess.CompletedProcess([], 1, stdout=None)
         monkeypatch.setattr(stack_conftest.subprocess, "run", lambda *a, **k: failed)
         assert stack_conftest._running_engine() is None
@@ -326,11 +326,11 @@ class TestStackCredentials:
 
     def test_defaults_match_the_compose_test_stack(self, monkeypatch):
         for name in (
-            "NOVA_TEST_ROOT_PASSWORD",
-            "NOVA_TEST_S3_ACCESS_KEY",
-            "NOVA_TEST_S3_SECRET_KEY",
-            "NOVA_TEST_REDIS_PASSWORD",
-            "NOVA_TEST_REDIS_PORT",
+            "LAKESPACE_TEST_ROOT_PASSWORD",
+            "LAKESPACE_TEST_S3_ACCESS_KEY",
+            "LAKESPACE_TEST_S3_SECRET_KEY",
+            "LAKESPACE_TEST_REDIS_PASSWORD",
+            "LAKESPACE_TEST_REDIS_PORT",
         ):
             monkeypatch.delenv(name, raising=False)
         assert stack_conftest.root_password() == ""
@@ -338,11 +338,11 @@ class TestStackCredentials:
         assert stack_conftest.redis_url() == "redis://127.0.0.1:26379/0"
 
     def test_a_reused_stack_supplies_its_own(self, monkeypatch):
-        monkeypatch.setenv("NOVA_TEST_ROOT_PASSWORD", "root-secret")
-        monkeypatch.setenv("NOVA_TEST_S3_ACCESS_KEY", "access")
-        monkeypatch.setenv("NOVA_TEST_S3_SECRET_KEY", "secret")
-        monkeypatch.setenv("NOVA_TEST_REDIS_PASSWORD", "redis-secret")
-        monkeypatch.setenv("NOVA_TEST_REDIS_PORT", "6379")
+        monkeypatch.setenv("LAKESPACE_TEST_ROOT_PASSWORD", "root-secret")
+        monkeypatch.setenv("LAKESPACE_TEST_S3_ACCESS_KEY", "access")
+        monkeypatch.setenv("LAKESPACE_TEST_S3_SECRET_KEY", "secret")
+        monkeypatch.setenv("LAKESPACE_TEST_REDIS_PASSWORD", "redis-secret")
+        monkeypatch.setenv("LAKESPACE_TEST_REDIS_PORT", "6379")
         assert stack_conftest.root_password() == "root-secret"
         assert stack_conftest.s3_credentials() == ("access", "secret")
         assert stack_conftest.redis_url() == "redis://:redis-secret@127.0.0.1:6379/0"

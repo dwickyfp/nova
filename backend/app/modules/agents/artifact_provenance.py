@@ -42,7 +42,7 @@ def _redis():
 
 
 def _key(user: dict, identity: str) -> str:
-    return f"nova:artifacts:result-proof:{_scope(user)}:{identity}"
+    return f"lakespace:artifacts:result-proof:{_scope(user)}:{identity}"
 
 
 async def issue_provenance(result: dict, user: dict) -> str | None:
@@ -51,7 +51,7 @@ async def issue_provenance(result: dict, user: dict) -> str | None:
     if not isinstance(sql, str) or not sql.strip():
         return None
     try:
-        statement = validate_artifact_sql(sql)
+        statement = await validate_artifact_sql(sql, user, user.get("database"))
     except ValueError:
         return None
     identity = str(uuid4())

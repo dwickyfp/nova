@@ -29,7 +29,7 @@ from app.modules.auth.schemas import (
     SwitchRoleRequest,
 )
 from app.modules.auth.service import auth_service
-from app.modules.auth.user_store import NovaUserRepository
+from app.modules.auth.user_store import LakeSpaceUserRepository
 from app.sql_frontend.engine import current_engine
 
 router = APIRouter()
@@ -142,7 +142,7 @@ async def renew(
 
 @router.post("/logout")
 async def logout(user: CurrentUser):
-    """Delete the current session and the person's MCP sign-ins (0080)."""
+    """Delete the current session and the person's MCP sign-ins (0088)."""
     from app.modules.agents.repository import agent_repository
 
     try:
@@ -166,7 +166,7 @@ async def get_me(user: CurrentUser):
         actor = None  # no valid active role: no flag can be read for this session
     if actor is not None and current_engine().name == "nova":
         async with metadata_transaction(actor, read_only=True) as scope:
-            row = await NovaUserRepository(scope.connection, actor).user(actor.principal)
+            row = await LakeSpaceUserRepository(scope.connection, actor).user(actor.principal)
         if row is None:
             raise HTTPException(401, "Sign in again")
         require_change = row["must_change_password"]

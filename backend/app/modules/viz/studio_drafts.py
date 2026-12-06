@@ -3,7 +3,7 @@
 A Studio data answer shows its charts as native Dataviz ``ChartDefinition``\\ s
 (the ``DatavizChart`` registry component) before anything is saved. Each one
 carries a ``draft_ref``: an HMAC-signed, caller-bound pointer
-``{thread, content}`` to the component Nova recorded in the caller's own
+``{thread, content}`` to the component LakeSpace recorded in the caller's own
 assistant message. The reference holds no SQL, rows or credentials.
 
 Reading a draft's data (``POST /agents/studio/dataviz/drafts/{ref}/query``):
@@ -13,7 +13,7 @@ Reading a draft's data (``POST /agents/studio/dataviz/drafts/{ref}/query``):
    messages on it must hold that component;
 3. the message must have been produced under the caller's current principal
    and active role (and, within one sign-in, security-context version);
-4. the statement is read back from Nova's own record, never from the client:
+4. the statement is read back from LakeSpace's own record, never from the client:
    the producing tool step named by the component (``tool_call_id``), or the
    statement the component recorded when its producer was in an earlier turn,
    and its fingerprint must match the one recorded with the chart;
@@ -39,7 +39,7 @@ from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.core.config import settings
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_scope import actor_for, metadata_transaction
 from app.modules.assistant.metadata_repository import AssistantMetadataRepository
 
@@ -59,7 +59,7 @@ DRAFT_NAMESPACE = uuid5(NAMESPACE_URL, "https://nova/studio/draft-dataset")
 DRAFT_REVISION = 1
 
 
-class DraftError(NovaException):
+class DraftError(LakeSpaceException):
     """A refusal with a plain message; never names SQL or another user's data."""
 
     def __init__(self, message: str, *, status_code: int = 404) -> None:
@@ -281,7 +281,7 @@ async def query(
             user, identity=draft.chart.dataset_id, database=draft.database,
             sql=draft.sql, request=request,
         )
-    except NovaException as error:
+    except LakeSpaceException as error:
         await _audit(user, locator, "DENIED" if error.status_code in (401, 403, 404, 409)
                      else "FAILED")
         raise

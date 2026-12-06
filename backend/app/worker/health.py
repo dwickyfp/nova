@@ -14,7 +14,7 @@ from prometheus_client.parser import text_string_to_metric_families
 
 from app.core.config import settings
 from app.observability.metrics import metrics_port
-from app.worker.__main__ import METRICS_SERVICES
+from app.worker.supervisor import METRICS_SERVICES
 
 
 def healthy(
@@ -26,11 +26,11 @@ def healthy(
         for sample in family.samples
         if sample.labels == {"service": service}
     }
-    stamp = values.get("nova_service_last_heartbeat_timestamp_seconds", 0)
-    if ready and values.get("nova_metadata_ready") != 1:
+    stamp = values.get("lakespace_service_last_heartbeat_timestamp_seconds", 0)
+    if ready and values.get("lakespace_metadata_ready") != 1:
         return False
     return (
-        values.get("nova_service_up") == 1
+        values.get("lakespace_service_up") == 1
         and stamp > 0
         and 0 <= now - stamp <= stale_seconds
     )

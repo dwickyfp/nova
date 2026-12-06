@@ -45,7 +45,7 @@ async def main() -> None:
     OUTPUT.mkdir(parents=True, exist_ok=True)
     env = json.loads(
         subprocess.check_output(
-            ["docker", "inspect", "nova-ranger-admin", "--format", "{{json .Config.Env}}"]
+            ["docker", "inspect", "lakespace-ranger-admin", "--format", "{{json .Config.Env}}"]
         )
     )
     settings.RANGER_PASSWORD = next(

@@ -5,7 +5,7 @@ explicitly privileged: it runs as the engine's administrative account, for
 engine administration and Nova system metadata, never for a caller's data
 access. Every use names a purpose from ``ADMIN_PURPOSES``; an unknown purpose
 is refused before any connection is opened. Every use is counted per purpose
-and operation (``nova_engine_admin_uses_total``) and logged at debug level
+and operation (``lakespace_engine_admin_uses_total``) and logged at debug level
 without SQL text, which can carry credentials. State-changing access
 administration and migration-target statements also write a persistent
 ``audit_log`` row through ``change``; reads do not.
@@ -52,7 +52,7 @@ AUDITED_PURPOSES = {
 }
 
 ENGINE_ADMIN_USES = Counter(
-    "nova_engine_admin_uses_total",
+    "lakespace_engine_admin_uses_total",
     "Uses of the Engine Port administration interface.",
     ("purpose", "operation"),
 )
@@ -177,6 +177,11 @@ class StarRocksAdmin:
 
         self._record("start")
         await db.init_system_pool()
+
+    async def session_time_zone(self) -> str | None:
+        result = await self.execute("SELECT @@time_zone AS time_zone")
+        value = result["rows"][0][0] if result["rows"] else None
+        return str(value) if value else None
 
     async def apply_global_time_zone(self) -> None:
         from app.core.database import db

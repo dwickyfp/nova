@@ -171,7 +171,7 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
 """
 
 #: One row per tool exposed by a registry source. ``source`` is ``builtin`` for
-#: Nova's own tools, or ``mcp:<server_id>`` for a tool discovered from an MCP
+#: LakeSpace's own tools, or ``mcp:<server_id>`` for a tool discovered from an MCP
 #: server. ``input_schema`` is the JSON Schema the model is given.
 TOOLS_DDL = """
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_TOOLS (
@@ -208,9 +208,9 @@ DISTRIBUTED BY HASH(agent_id) BUCKETS 1
 PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
 """
 
-#: Custom tools defined in Nova. Two kinds:
+#: Custom tools defined in LakeSpace. Two kinds:
 #:   * ``function`` — a StarRocks FUNCTION/UDF, called as ``SELECT fn(args)``.
-#:   * ``procedure`` — a Nova-side SQL procedure: an ordered list of statements
+#:   * ``procedure`` — a LakeSpace-side SQL procedure: an ordered list of statements
 #:     with named parameters, since StarRocks has no callable stored procedure.
 #: ``definition`` holds the kind-specific body (SQL text, parameter list).
 CUSTOM_TOOLS_DDL = """
@@ -574,12 +574,12 @@ class AgentRepository:
             return await store.question_counts(agent_ids)
 
     async def usage_figures(self, agent_ids: list[str]) -> dict[str, dict]:
-        """Counts per agent the caller may open (agent_usage_figures, 0076)."""
+        """Counts per agent the caller may open (agent_usage_figures, 0084)."""
         async with agent_metadata(read_only=True) as store:
             return await store.usage_figures(agent_ids)
 
     async def tool_policies(self) -> list[dict]:
-        """Every tool's approval policy (0078)."""
+        """Every tool's approval policy (0086)."""
         async with agent_metadata(read_only=True) as store:
             return await store.tool_policies()
 
@@ -590,12 +590,12 @@ class AgentRepository:
                 tool_key, allowed=allowed, ask_mode=ask_mode, approver_roles=approver_roles)
 
     async def tool_usage_stats(self) -> dict:
-        """Calls, errors and selecting agents per tool, last 7 days (0078)."""
+        """Calls, errors and selecting agents per tool, last 7 days (0086)."""
         async with agent_metadata(read_only=True) as store:
             return await store.tool_usage_stats()
 
     async def usage_detail(self, agent_id: str, days: int) -> dict:
-        """One agent's usage over ``days`` (agent_usage_detail, 0078)."""
+        """One agent's usage over ``days`` (agent_usage_detail, 0086)."""
         async with agent_metadata(read_only=True) as store:
             return await store.usage_detail(agent_id, days)
 
@@ -758,7 +758,7 @@ class AgentRepository:
         ]
 
     async def list_shared_skills(self) -> list[dict]:
-        """Other people's skills shared with the caller's active role (0077)."""
+        """Other people's skills shared with the caller's active role (0085)."""
         async with agent_metadata(read_only=True) as store:
             rows = await store.shared_skills()
             listed: list[dict] = []
@@ -777,7 +777,7 @@ class AgentRepository:
     async def set_skill_roles(
         self, skill_id: str, *, owner_name: str, roles: list[str],
     ) -> list[str]:
-        """Runs as the caller, so the owner or a security admin only (0077 policies)."""
+        """Runs as the caller, so the owner or a security admin only (0085 policies)."""
         async with agent_metadata() as store:
             return await store.set_skill_roles(skill_id, owner_name, roles)
 
@@ -869,7 +869,7 @@ class AgentRepository:
         async with agent_metadata(owner_name) as store:
             return await store.delete_mcp_server(server_id, owner_name=owner_name)
 
-    # ── Per-person MCP sign-in (0080): always as the current person ──
+    # ── Per-person MCP sign-in (0088): always as the current person ──
 
     async def mcp_oauth_begin(self, **fields: str) -> None:
         async with agent_metadata() as store:

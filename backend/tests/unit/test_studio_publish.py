@@ -12,7 +12,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.agents.tools import native_dataviz as native
 from app.modules.viz import studio_publish, studio_results
 from app.modules.viz.canvas import current as current_dashboard
@@ -321,9 +321,9 @@ class FakeDocuments:
 
     async def read(self, user, identity, *, draft=False, revision=None):
         if identity not in self.docs:
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
         if draft and not self.editable:
-            raise NovaException("Metadata operation is not authorized", status_code=403)
+            raise LakeSpaceException("Metadata operation is not authorized", status_code=403)
         history = self.docs[identity]
         number = revision or len(history)
         return {"revision": number, "publication_id": None, "definition": history[number - 1]}
@@ -345,9 +345,9 @@ class FakeDocuments:
         if self.conflicts:
             self.conflicts -= 1
             self.docs[identity].append(self.docs[identity][-1])
-            raise NovaException("Revision conflict", status_code=409)
+            raise LakeSpaceException("Revision conflict", status_code=409)
         if len(self.docs[identity]) != operation.expected_revision:
-            raise NovaException("Revision conflict", status_code=409)
+            raise LakeSpaceException("Revision conflict", status_code=409)
         self.docs[identity].append(apply_operation(self.docs[identity][-1], operation))
         new = len(self.docs[identity])
         self.receipts[operation.operation_id] = _receipt_for(
@@ -356,7 +356,7 @@ class FakeDocuments:
 
     async def receipt(self, user, identity, operation_id):
         if operation_id not in self.receipts:
-            raise NovaException("Operation receipt not found", status_code=404)
+            raise LakeSpaceException("Operation receipt not found", status_code=404)
         return self.receipts[operation_id]
 
     async def browse(self, user, workspace_id, *, kind, draft, limit):
@@ -410,7 +410,7 @@ class FakeDatasets:
                                   expected_revision):
         self.docs.calls.append("dataset")
         if len(self.docs.docs[identity]) != expected_revision:
-            raise NovaException("Revision conflict", status_code=409)
+            raise LakeSpaceException("Revision conflict", status_code=409)
         dataset = DatasetDefinition(
             dataset_id=request.dataset.dataset_id, title=request.dataset.title,
             source=(await self.inspect(user, request.dataset)).source, fields=_fields(),
@@ -724,3 +724,27 @@ async def test_a_different_chart_of_the_same_query_shares_its_dataset(docs):
 ])
 def test_chart_titles_are_short_labels_not_questions(asked, answer, chart, title):
     assert studio_publish.short_title(asked, answer, chart) == title
+
+
+@pytest.mark.parametrize("available", [True, False])
+async def test_result_database_uses_gateway_sources(monkeypatch, available):
+    from unittest.mock import AsyncMock
+
+    from app.modules.assistant.tools import policy
+    from app.sql_frontend import engine
+    from app.sql_frontend.engine.analysis import parse_analysis
+    from tests.unit.test_gateway_analysis import golden
+
+    sql, payload = golden()
+    payload["statements"] = payload["statements"][:1]
+    sql = sql.split(";")[0]
+    gateway = type("Engine", (), {"analyzes_statements": True})()
+    monkeypatch.setattr(engine, "current_engine", lambda: gateway)
+    answer = AsyncMock(return_value=parse_analysis(payload) if available else None)
+    monkeypatch.setattr(policy, "analyze_as_caller", answer)
+    if available:
+        assert await studio_publish.source_database(sql, ALICE) == "lake"
+    else:
+        with pytest.raises(PublishError, match="database"):
+            await studio_publish.source_database(sql, ALICE)
+    answer.assert_awaited_once_with(sql, user=ALICE, database=None, engine=gateway)

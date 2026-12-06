@@ -24,7 +24,7 @@ from app.modules.intelligence.semantic_views import (
 )
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("NOVA_LIVE_STARROCKS_TEST") != "1", reason="Live StarRocks test is opt-in"
+    os.environ.get("LAKESPACE_LIVE_STARROCKS_TEST") != "1", reason="Live StarRocks test is opt-in"
 )
 
 

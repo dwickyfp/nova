@@ -26,7 +26,7 @@ client through the normal gateway (the browser's own path):
 
 This is development hardware (one host, Docker StarRocks, dev servers with
 reload), recorded in the report; it is not a production capacity claim.
-Credentials come from NOVA_QA_OWNER_PASSWORD (alice) and the administrator's
+Credentials come from LAKESPACE_QA_OWNER_PASSWORD (alice) and the administrator's
 test password used by the StarRocks compatibility scripts; none is printed.
 Everything created is removed afterwards.
 """
@@ -55,7 +55,7 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "starrocks_compat"))
 
-from unload_live import Nova  # noqa: E402
+from unload_live import LakeSpace  # noqa: E402
 
 from app.integrations.ranger.client import ranger_client  # noqa: E402
 from app.integrations.ranger.compiler import compile_access_policy  # noqa: E402
@@ -155,7 +155,7 @@ class Session:
 
 async def sign_in(client: httpx.AsyncClient) -> Session:
     response = await client.post("/api/v1/auth/login", json={
-        "username": "alice", "password": os.environ["NOVA_QA_OWNER_PASSWORD"]})
+        "username": "alice", "password": os.environ["LAKESPACE_QA_OWNER_PASSWORD"]})
     response.raise_for_status()
     session = Session(client, str(response.json()["access_token"]))
     await session.call("POST", "/api/v1/auth/switch-role", body={"role": ROLE})
@@ -213,7 +213,7 @@ async def admission_peak(client: httpx.AsyncClient, port: int, stop: asyncio.Eve
     while not stop.is_set():
         try:
             text = (await client.get(url)).text
-            found = re.search(r"^nova_query_admission_active (\S+)$", text, re.M)
+            found = re.search(r"^lakespace_query_admission_active (\S+)$", text, re.M)
             if found:
                 seen.append(float(found.group(1)))
         except httpx.HTTPError:
@@ -422,7 +422,7 @@ async def measure(args: argparse.Namespace, probe: Probe, report: dict[str, Any]
                         rss_after - rss_before < 200_000, growth_kib=rss_after - rss_before)
         # The operator metrics (NDV-OPS-006) saw these reads with bounded labels only.
         text = (await client.get(f"http://127.0.0.1:{args.query_port}/metrics")).text
-        labels = re.findall(r'^nova_dataviz_reads_total\{([^}]*)\}', text, re.M)
+        labels = re.findall(r'^lakespace_dataviz_reads_total\{([^}]*)\}', text, re.M)
         report["operator_metrics"] = sorted(set(labels))
         probe.check("operator metrics count these reads with bounded labels",
                     bool(labels) and all(
@@ -470,7 +470,7 @@ def main() -> None:
     report: dict[str, Any] = {"started_at": datetime.now(UTC).isoformat(), "run": RUN,
                               "dashboard_rows": args.rows, "hardware": hardware(),
                               "result": "FAIL", "cleanup": "NOT_RUN"}
-    admin = Nova("nova_admin", "information_schema")
+    admin = LakeSpace("nova_admin", "information_schema")
     policy = compile_access_policy(role=ROLE, catalog="default_catalog", database=DB,
                                    table="*", accesses=["select"])
     created: dict[str, list[str]] = {"dashboards": [], "charts": [], "datasets": []}

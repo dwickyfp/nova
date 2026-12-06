@@ -1,17 +1,17 @@
-"""Nova's own user store and sign-in (ADR-003 D3), prepared for the Nova engine.
+"""LakeSpace's own user store and sign-in (ADR-003 D3), prepared for the LakeSpace engine.
 
 Users, their Argon2id password hashes, password and lock state, and their
 roles live in PostgreSQL (``nova_meta.nova_users`` and
 ``nova_meta.nova_user_roles``, migration 0065). Role names are stored folded
-to lowercase, as Nova names roles (``fold_role``).
+to lowercase, as LakeSpace names roles (``fold_role``).
 
 Sign-in verifies a password against the store, then opens the caller's
 identity with exactly one active role, chosen from the user's stored roles
 (the default role unless another assigned one is asked for). That identity is
-what the app asserts to the Nova gateway (``open_user_session``): the
+what the app asserts to the LakeSpace gateway (``open_user_session``): the
 gateway never sees a password.
 
-On the Nova engine (``NOVA_ENGINE=nova``) product sign-in, role switch and
+On the LakeSpace engine (``LAKESPACE_ENGINE=nova``) product sign-in, role switch and
 password change use this store (``auth/service.py``). On StarRocks, the
 default until the W5 cutover, StarRocks still authenticates users.
 """
@@ -81,7 +81,7 @@ class StoredUser:
     ) -> SecurityContext:
         """The session identity with exactly one active role from the stored roles.
 
-        The role is folded as Nova stores it; without one, the default role.
+        The role is folded as LakeSpace stores it; without one, the default role.
         Fails closed (``RoleNotAssigned``) on a role the user does not hold.
         """
         active = fold_role(role.strip()) if role is not None else self.default_role
@@ -102,7 +102,7 @@ def open_user_session(
 
     Fails closed unless the identity is this user, its active role (folded)
     is one of their stored roles and they have no forced password change.
-    The assertion is signed where every Nova session's is,
+    The assertion is signed where every LakeSpace session's is,
     ``open_nova_session``. Blocking (a Flight handshake); async callers use
     ``asyncio.to_thread``.
     """
@@ -114,7 +114,7 @@ def open_user_session(
     if user.must_change_password:
         raise PasswordChangeRequired()
     if identity.session_id is None:
-        raise ValueError("An identity assertion names the Nova session")
+        raise ValueError("An identity assertion names the LakeSpace session")
     return open_nova_session(
         client,
         key,
@@ -132,7 +132,7 @@ def _folded_roles(roles: Iterable[str]) -> list[str]:
     return folded
 
 
-class NovaUserRepository:
+class LakeSpaceUserRepository:
     """The user store inside the caller's actor-bound metadata transaction.
 
     Administration needs an administrator role (``ACCOUNTADMIN``,
@@ -177,6 +177,15 @@ class NovaUserRepository:
         )
         return await cursor.fetchall()
 
+    async def known_roles(self) -> set[str]:
+        """The roles the policy store has (0068), by their stored names; a
+        user is granted only these (0069). Administrators only."""
+        await self._bound()
+        cursor = await self.connection.execute(
+            "SELECT role_name FROM nova_meta.policy_store_roles()"
+        )
+        return {row["role_name"] for row in await cursor.fetchall()}
+
     async def user(self, name: str) -> dict[str, Any] | None:
         """One user's state and roles, without any password material."""
         await self._bound()
@@ -191,6 +200,16 @@ class NovaUserRepository:
         )
         row["roles"] = [role["role_name"] for role in await cursor.fetchall()]
         return row
+
+    async def accountadmin_holders(self) -> list[str]:
+        """The unlocked users who hold ``accountadmin``, by name."""
+        await self._bound()
+        cursor = await self.connection.execute(
+            "SELECT u.user_name FROM nova_meta.nova_users u "
+            "JOIN nova_meta.nova_user_roles r ON r.user_name=u.user_name "
+            "WHERE r.role_name='accountadmin' AND NOT u.locked ORDER BY u.user_name",
+        )
+        return [row["user_name"] for row in await cursor.fetchall()]
 
     # ── administration ───────────────────────────────────────────────
 
@@ -331,7 +350,7 @@ class NovaUserRepository:
         )
 
 
-class NovaSignIn:
+class LakeSpaceSignIn:
     """Password sign-in against the user store, as the sign-in service actor.
 
     The credential is read in one short transaction, the password verified
@@ -348,13 +367,13 @@ class NovaSignIn:
         async with self._database.transaction(
             SIGN_IN_ACTOR, read_only=True, request_id=request_id,
         ) as connection:
-            credential = await NovaUserRepository(connection, SIGN_IN_ACTOR).credential(name)
+            credential = await LakeSpaceUserRepository(connection, SIGN_IN_ACTOR).credential(name)
         stored = credential["password_hash"] if credential else None
         matched, rehash = await asyncio.to_thread(verify_password, stored, password)
         async with self._database.transaction(
             SIGN_IN_ACTOR, request_id=request_id,
         ) as connection:
-            repository = NovaUserRepository(connection, SIGN_IN_ACTOR)
+            repository = LakeSpaceUserRepository(connection, SIGN_IN_ACTOR)
             outcome: Outcome = "unknown"
             if credential is not None:
                 outcome = await repository.record_sign_in(

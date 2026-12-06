@@ -1,0 +1,407 @@
+//! The `AnalyzeStatements` Flight action (R11, ADR-002): a script parsed,
+//! validated and classified by the engine's own SQL frontend, so the LakeSpace
+//! app's guards, MySQL proxy, Dataviz and lineage read one grammar.
+//!
+//! Request body (JSON, `lakespace-analyze-request/1`):
+//!
+//! ```json
+//! {"format": "lakespace-analyze-request/1", "sql": "...", "bind": false,
+//!  "parameters": {"names": {"t": "sales.orders"}}}
+//! ```
+//!
+//! One result holds the analysis (JSON, `lakespace-analysis/1`): per
+//! statement its byte span in `sql`, kind, effects (the backend's
+//! `PlanEffects` fields), the objects it names as written and as resolved
+//! in the session's current database and schema, its parameters and, with
+//! `bind`, a query's output columns from the session's catalog and policies.
+//! Nothing runs and nothing is read. Names resolve against the session as it
+//! is: a `USE` earlier in the script is reported, not applied.
+//!
+//! A statement that does not pass validation or binding carries its error;
+//! the others are still analysed. A parse error ends the script (the parser
+//! cannot find the next statement) and is the analysis's `error`. A binding
+//! refusal reads the same whether the object is missing or the role may not
+//! use it (NSQL-VAL-008). The statement text is never echoed: the caller
+//! slices its own text by span. The audit records the text's SHA-256 and the
+//! statement count, never the text.
+
+use std::collections::BTreeMap;
+
+use lakespace_sql::analyze::{StatementAnalysis, analyze_parsed};
+use lakespace_sql::ast::Statement;
+use lakespace_sql::error::{ErrorCode, LakeSpaceError};
+use lakespace_sql::features::Phase;
+use lakespace_sql::parser::{LakeSpaceParser, SpannedStatement};
+use lakespace_sql::plan::types::type_name;
+use lakespace_sql::plan::{LakeSpaceSession, Parameters};
+use lakespace_sql::validate::{ValidationContext, validate};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use tonic::Status;
+
+/// The action's type.
+pub const ANALYZE_STATEMENTS: &str = "AnalyzeStatements";
+/// The request body's format.
+pub const REQUEST_FORMAT: &str = "lakespace-analyze-request/1";
+/// The result's format.
+pub const FORMAT: &str = "lakespace-analysis/1";
+
+/// The largest script analysed, in bytes.
+const MAX_SQL_BYTES: usize = 1 << 20;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    format: String,
+    sql: String,
+    #[serde(default)]
+    bind: bool,
+    #[serde(default)]
+    parameters: RequestParameters,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequestParameters {
+    /// Names for `IDENTIFIER(:name)`, used when binding.
+    #[serde(default)]
+    names: BTreeMap<String, String>,
+}
+
+/// What the audit records of one analysis.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnalysisDigest {
+    /// SHA-256 of the script, hex.
+    pub sha256: String,
+    pub statements: usize,
+}
+
+/// Analyses the request `body` in `nova`; the JSON result and what the audit
+/// records. A malformed request is `INVALID_ARGUMENT`; SQL errors are part
+/// of the result.
+pub async fn analyze_request(
+    nova: &LakeSpaceSession,
+    body: &[u8],
+) -> Result<(Value, AnalysisDigest), Status> {
+    let request: Request = serde_json::from_slice(body).map_err(|_| {
+        Status::invalid_argument(format!("the body is not a {REQUEST_FORMAT} request"))
+    })?;
+    if request.format != REQUEST_FORMAT {
+        return Err(Status::invalid_argument(format!(
+            "the request format is not {REQUEST_FORMAT}"
+        )));
+    }
+    if request.sql.len() > MAX_SQL_BYTES {
+        return Err(Status::invalid_argument(format!(
+            "the script is longer than {MAX_SQL_BYTES} bytes"
+        )));
+    }
+    let sha256 = hex(&Sha256::digest(request.sql.as_bytes()));
+    let (database, schema) = nova.current();
+    let mut out = Map::new();
+    out.insert("format".into(), FORMAT.into());
+    out.insert("database".into(), database.clone().into());
+    out.insert("schema".into(), schema.clone().into());
+    let spanned = match LakeSpaceParser::new().parse_with_spans(&request.sql) {
+        Ok(s) => s,
+        Err(e) => {
+            out.insert("statements".into(), json!([]));
+            out.insert("error".into(), error_json(&e));
+            return Ok((
+                Value::Object(out),
+                AnalysisDigest {
+                    sha256,
+                    statements: 0,
+                },
+            ));
+        }
+    };
+    let mut params = Parameters::default();
+    for (name, value) in &request.parameters.names {
+        params = params.with_name(name, value);
+    }
+    let mut statements = Vec::with_capacity(spanned.len());
+    for s in &spanned {
+        statements.push(statement_json(nova, s, &database, &schema, request.bind, &params).await);
+    }
+    out.insert("statements".into(), Value::Array(statements));
+    Ok((
+        Value::Object(out),
+        AnalysisDigest {
+            sha256,
+            statements: spanned.len(),
+        },
+    ))
+}
+
+pub const AUTOPILOT_STRUCTURE: &str = "AnalyzeAutopilotQuery";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AutopilotRequest {
+    format: String,
+    sql: String,
+    #[serde(default)]
+    mapping: BTreeMap<String, String>,
+    sandbox: Option<String>,
+}
+
+pub async fn autopilot_request(
+    session: &LakeSpaceSession,
+    body: &[u8],
+) -> Result<(Value, AnalysisDigest), Status> {
+    if body.len() > MAX_SQL_BYTES {
+        return Err(Status::invalid_argument(
+            "Autopilot analysis request too large",
+        ));
+    }
+    let r: AutopilotRequest = serde_json::from_slice(body)
+        .map_err(|_| Status::invalid_argument("invalid Autopilot request"))?;
+    if r.format != "lakespace-autopilot-request/1"
+        || r.mapping.len() > 1024
+        || r.sandbox.is_some() == r.mapping.is_empty()
+    {
+        return Err(Status::invalid_argument(
+            "invalid Autopilot mapping or format",
+        ));
+    }
+    let parsed = LakeSpaceParser::new()
+        .parse(&r.sql)
+        .map_err(|_| Status::invalid_argument("one query required"))?;
+    let [stmt] = parsed.as_slice() else {
+        return Err(Status::invalid_argument("one query required"));
+    };
+    let Statement::Query(query) = &stmt.statement else {
+        return Err(Status::invalid_argument("one query required"));
+    };
+    let (db, schema) = session.current();
+    let a = analyze_parsed(stmt, &db, &schema);
+    if !a.read_only()
+        || a.carries_secret
+        || !stmt.stage_reads.is_empty()
+        || !stmt.type_refs.is_empty()
+        || a.parameters.positional != 0
+        || !a.parameters.named.is_empty()
+    {
+        return Err(Status::invalid_argument("unsupported Autopilot query"));
+    }
+    session
+        .check_sandbox_statement(stmt)
+        .map_err(|_| Status::permission_denied("Autopilot scope refused"))?;
+    validate(
+        stmt,
+        &ValidationContext {
+            release: Phase::V1,
+            in_transaction: session.in_transaction(),
+        },
+    )
+    .map_err(|_| Status::invalid_argument("unsupported Autopilot query"))?;
+    let (output, _) = session
+        .describe(stmt, &Parameters::default())
+        .await
+        .map_err(|_| {
+            Status::permission_denied("Autopilot query cannot be bound as the active role")
+        })?;
+    let columns: Vec<_> = output.fields().iter().map(|f| f.name().clone()).collect();
+    let result = lakespace_sql::autopilot::structure(
+        query,
+        &db,
+        &schema,
+        &columns,
+        &r.mapping,
+        r.sandbox.as_deref(),
+    )
+    .map_err(Status::invalid_argument)?;
+    Ok((
+        json!({"format":"lakespace-autopilot/1","family":result.family,"tables":result.tables,"enrolled":result.enrolled,
+       "order":result.order,"columns":columns,"aggregate":result.grouped_aggregate,"replay":result.replay}),
+        AnalysisDigest {
+            sha256: hex(&Sha256::digest(r.sql.as_bytes())),
+            statements: 1,
+        },
+    ))
+}
+
+pub const VERIFY_SEMANTIC: &str = "VerifySemanticQuery";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerificationRequest {
+    format: String,
+    expected: String,
+    supplied: String,
+}
+
+pub async fn verify_request(
+    session: &LakeSpaceSession,
+    body: &[u8],
+) -> Result<(Value, AnalysisDigest), Status> {
+    if body.len() > MAX_SQL_BYTES {
+        return Err(Status::invalid_argument(
+            "semantic verification request too large",
+        ));
+    }
+    let request: VerificationRequest = serde_json::from_slice(body)
+        .map_err(|_| Status::invalid_argument("invalid semantic verification request"))?;
+    if request.format != "lakespace-verify-semantic/1" {
+        return Err(Status::invalid_argument(
+            "unknown semantic verification format",
+        ));
+    }
+    let equivalent = session
+        .verify_semantic_query(&request.expected, &request.supplied)
+        .await
+        .map_err(|_| {
+            Status::failed_precondition("semantic queries cannot be verified under the active role")
+        })?;
+    Ok((
+        json!({"format":"lakespace-semantic-verification/1","equivalent":equivalent}),
+        AnalysisDigest {
+            sha256: hex(&Sha256::digest(body)),
+            statements: 2,
+        },
+    ))
+}
+
+async fn statement_json(
+    nova: &LakeSpaceSession,
+    s: &SpannedStatement,
+    database: &str,
+    schema: &str,
+    bind: bool,
+    params: &Parameters,
+) -> Value {
+    let stmt = &s.statement;
+    let a = analyze_parsed(stmt, database, schema);
+    let mut v = analysis_json(&a);
+    if let Some(o) = v.as_object_mut() {
+        o.insert("index".into(), stmt.index.into());
+        o.insert(
+            "span".into(),
+            json!({
+                "start": s.bytes.start,
+                "end": s.bytes.end,
+                "line": stmt.position.line,
+                "column": stmt.position.column,
+            }),
+        );
+        let checked = nova.check_sandbox_statement(stmt).and_then(|()| {
+            validate(
+                stmt,
+                &ValidationContext {
+                    release: Phase::V1,
+                    in_transaction: nova.in_transaction(),
+                },
+            )
+        });
+        let error = match checked {
+            Err(e) => Some(e.with_statement_index(stmt.index)),
+            Ok(()) if bind && matches!(stmt.statement, Statement::Query(_)) => {
+                match nova.describe(stmt, params).await {
+                    Ok((output, _)) => {
+                        let columns: Vec<Value> = output
+                            .fields()
+                            .iter()
+                            .map(|f| {
+                                json!({
+                                    "name": f.name(),
+                                    "type": type_name(f),
+                                    "nullable": f.is_nullable(),
+                                })
+                            })
+                            .collect();
+                        o.insert("columns".into(), Value::Array(columns));
+                        None
+                    }
+                    Err(e) => Some(bind_error(e, stmt.position).with_statement_index(stmt.index)),
+                }
+            }
+            Ok(()) => None,
+        };
+        if let Some(e) = error {
+            o.insert("error".into(), error_json(&e));
+        }
+    }
+    v
+}
+
+/// The statement's analysis as JSON, without its index and span.
+pub fn analysis_json(a: &StatementAnalysis) -> Value {
+    let effects: Map<String, Value> = a
+        .effects
+        .fields()
+        .iter()
+        .map(|(name, on)| ((*name).to_owned(), Value::Bool(*on)))
+        .collect();
+    let objects: Vec<Value> = a
+        .objects
+        .iter()
+        .map(|o| {
+            json!({
+                "kind": o.kind_name(),
+                "written": o.written,
+                "name": o.name,
+                "access": o.access.as_str(),
+            })
+        })
+        .collect();
+    json!({
+        "kind": a.kind,
+        "effects": effects,
+        "read_only": a.read_only(),
+        "transaction_control": a.transaction_control,
+        "session_state": a.session_state,
+        "allowed_in_transaction": a.allowed_in_transaction,
+        "carries_secret": a.carries_secret,
+        "objects": objects,
+        "target": a.target,
+        "parameters": {
+            "positional": a.parameters.positional,
+            "named": a.parameters.named,
+        },
+    })
+}
+
+/// A binding refusal that does not tell a missing object from one the role
+/// may not use (NSQL-VAL-008): both read as not found, at the statement.
+fn bind_error(e: LakeSpaceError, at: lakespace_sql::Position) -> LakeSpaceError {
+    if matches!(
+        e.code,
+        ErrorCode::PermissionDenied | ErrorCode::ObjectNotFound
+    ) {
+        return LakeSpaceError::new(
+            ErrorCode::ObjectNotFound,
+            "an object the statement names does not exist or the active role may not use it",
+        )
+        .at(at);
+    }
+    e.at_if_unset(Some(at))
+}
+
+fn error_json(e: &LakeSpaceError) -> Value {
+    let mut v = json!({
+        "code": e.code.as_str(),
+        "sqlstate": e.sqlstate(),
+        "message": e.message,
+    });
+    if let Some(o) = v.as_object_mut() {
+        if let Some(p) = e.position {
+            o.insert(
+                "position".into(),
+                json!({"line": p.line, "column": p.column}),
+            );
+        }
+        if let Some(i) = e.statement_index {
+            o.insert("statement_index".into(), i.into());
+        }
+        if let Some(h) = &e.hint {
+            o.insert("hint".into(), h.clone().into());
+        }
+    }
+    v
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}

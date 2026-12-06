@@ -324,7 +324,7 @@ async def test_controlled_native_turn_scoring_and_projection_performance(monkeyp
     assert len(encoded) < 12_000
     path = Path(
         os.environ.get(
-            "NOVA_GOVERNED_PERFORMANCE_REPORT",
+            "LAKESPACE_GOVERNED_PERFORMANCE_REPORT",
             "/tmp/nova-governed-studio-performance.json",
         )
     )

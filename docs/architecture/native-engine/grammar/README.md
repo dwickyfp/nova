@@ -1,6 +1,6 @@
-# Nova SQL grammar
+# LakeSpace SQL grammar
 
-This folder holds the normative grammar for the Nova SQL dialect decided in
+This folder holds the normative grammar for the LakeSpace SQL dialect decided in
 [ADR-002](../ADR-002-nova-sql-dialect.md). It is a **target**: no parser in the
 product path implements it yet, and today's StarRocks dialect stays the only
 product dialect until the cutover in [ADR-001](../ADR-001-engine-strategy.md)
@@ -13,10 +13,11 @@ is approved.
 | [dml.md](dml.md) | `INSERT [OVERWRITE]`, `UPDATE`, `DELETE`, `MERGE`, transactions |
 | [pipelines.md](pipelines.md) | Stage, `COPY INTO`, pipe, stream, task, dynamic table |
 | [governance.md](governance.md) | Roles, users, grants, row access and masking policies, tags |
+| [ai_functions.md](ai_functions.md) | The registered AI functions (`AI_COMPLETE` and the others): what they do, the gateway's calls to the app and the limits per statement |
 | [maintenance.md](maintenance.md) | `ALTER TABLE ... OPTIMIZE`, `EXPIRE SNAPSHOTS`, table health |
 | [conformance.md](conformance.md) | Conformance test IDs per family |
 
-The grammar was written for Nova from the owner decisions and Nova's own
+The grammar was written for LakeSpace from the owner decisions and LakeSpace's own
 contracts. It does not reproduce or translate any vendor's documentation.
 
 ## Notation
@@ -87,7 +88,7 @@ Rules:
   distinct object. These rules also apply to CTE declarations and references.
 - Identifiers are Unicode NFC-normalized before comparison. Two names that
   differ only after normalization are rejected as duplicates.
-- A `$` may not start an identifier. Names that start with `nova$` are reserved
+- A `$` may not start an identifier. Names that start with `lakespace$` are reserved
   for system metadata columns (stream and row lineage columns).
 - Values are always bound through parameters. The engine never interpolates
   parameter values into SQL text.
@@ -159,6 +160,6 @@ ILIKE IN INNER INSERT INTERSECT INTO IS JOIN LATERAL LEFT LIKE LIMIT MERGE
 NATURAL NOT NULL OFFSET ON OR ORDER OUTER QUALIFY RECURSIVE RIGHT SAMPLE SELECT
 SET TABLE THEN TRUE TRY_CAST UNION UPDATE USING VALUES WHEN WHERE WINDOW WITH`.
 
-Every Nova keyword outside this list (`STREAM`, `TASK`, `TARGET_LAG`,
+Every LakeSpace keyword outside this list (`STREAM`, `TASK`, `TARGET_LAG`,
 `SNAPSHOT`, `OPTIMIZE`, ...) is non-reserved and can be used as a column or
 object name without quotes.

@@ -7,7 +7,7 @@ belongs to the current owner alone (their custom tools, MCP servers and
 skills not shared with one of the recipient's roles) or that cannot be
 checked for another person refuses the transfer by name. The recipient is
 looked up in the user service that is active now. The move itself is one
-PostgreSQL function (0076) that runs from the configuration revision this
+PostgreSQL function (0084) that runs from the configuration revision this
 check read, so a concurrent edit refuses.
 """
 
@@ -45,7 +45,7 @@ async def _owner_only(agent: dict, caller: str, roles: list[str]) -> list[Gap]:
     """Tools and skills the recipient could not use after the transfer.
 
     Custom tools and MCP servers belong to their owner. A personal skill moves
-    only when it is shared with one of the recipient's roles (0077); built-in
+    only when it is shared with one of the recipient's roles (0085); built-in
     skills are everyone's.
     """
     from app.modules.agents.registry import KNOWN_TOOLS

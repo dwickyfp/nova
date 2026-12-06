@@ -1,5 +1,6 @@
 """Real StarRocks/Redis acceptance for lifecycle journals and immutable memory."""
 
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -37,14 +38,14 @@ async def intelligence_db(request, monkeypatch, docker_services, engine_metadata
     monkeypatch.setattr(
         settings,
         "STARROCKS_FE_MYSQL_PORT",
-        shared_stack_host_port("NOVA_TEST_FE_MYSQL_PORT", 29030),
+        shared_stack_host_port("LAKESPACE_TEST_FE_MYSQL_PORT", 29030),
     )
     monkeypatch.setattr(settings, "STARROCKS_ROOT_USER", "root")
     monkeypatch.setattr(settings, "STARROCKS_ROOT_PASSWORD", root_password())
     monkeypatch.setattr(
         settings,
         "REDIS_URL",
-        redis_url(shared_stack_host_port("NOVA_TEST_REDIS_PORT", 26379)),
+        redis_url(shared_stack_host_port("LAKESPACE_TEST_REDIS_PORT", 26379)),
     )
     await db.init_system_pool()
     await session_store.init()
@@ -70,13 +71,14 @@ async def test_runtime_bootstrap_and_migration_are_idempotent(intelligence_db):
     await ensure_engine_schema()
     migration = Path("migrations/20261001_intelligence_engine.sql").read_text()
     await memory_repository.ensure_schema()
-    bootstrap = (
-        Path("../docker/init-nova.sql")
-        .read_text()
-        .split("-- Nova Intelligence Engine: immutable revisions and governed lifecycle", 1)[1]
-        .split("-- End Nova Intelligence Engine schema", 1)[0]
-        .strip()
-    )
+    # The section markers carry the product name, which the Docker files
+    # rename separately (R5e), so they are matched without it.
+    bootstrap = re.search(
+        r"^-- \w+ Intelligence Engine: immutable revisions and governed lifecycle\n"
+        r"(.*?)^-- End \w+ Intelligence Engine schema",
+        Path("../docker/init-nova.sql").read_text(),
+        re.DOTALL | re.MULTILINE,
+    ).group(1).strip()
     assert bootstrap == migration.split("\n", 1)[1].strip()
 
 

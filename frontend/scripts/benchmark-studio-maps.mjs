@@ -3,7 +3,7 @@ import { chromium } from "playwright";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
-const output = resolve(process.env.NOVA_MAP_BENCHMARK_OUTPUT ?? "/tmp/nova-mapcn-benchmark");
+const output = resolve(process.env.LAKESPACE_MAP_BENCHMARK_OUTPUT ?? "/tmp/nova-mapcn-benchmark");
 mkdirSync(output, { recursive: true });
 const fixture = resolve(".nova-map-benchmark.html");
 const report = {};

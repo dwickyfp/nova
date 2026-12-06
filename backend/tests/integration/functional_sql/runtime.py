@@ -62,7 +62,7 @@ class Target:
         return connection
 
 
-class NovaAPI:
+class ApiClient:
     def __init__(self, target: Target):
         self.target = target
         self.client = httpx.AsyncClient(base_url=target.api_url, timeout=120)
@@ -134,7 +134,7 @@ async def mysql_cli(
             f'password="{option_value(target.password)}"\n'
         )
         path.chmod(0o600)
-        host = os.getenv("NOVA_SQL_MYSQL_CLI_HOST", "host.docker.internal")
+        host = os.getenv("LAKESPACE_SQL_MYSQL_CLI_HOST", "host.docker.internal")
         args = [
             "docker",
             "run",

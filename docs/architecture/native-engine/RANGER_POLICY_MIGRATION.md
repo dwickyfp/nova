@@ -1,4 +1,4 @@
-# Ranger → Nova policy migration
+# Ranger → LakeSpace policy migration
 
 - Decision: [ADR-003](ADR-003-access-protocol-platform.md) D1.6.
 - Target syntax: [governance grammar](grammar/governance.md) sections 1 to 4.
@@ -13,10 +13,10 @@ applies nothing: it writes a SQL plan and a report.
 
 ## What it does
 
-It reads the roles and policies of Nova's Ranger service and writes them in
-the Nova dialect:
+It reads the roles and policies of LakeSpace's Ranger service and writes them in
+the LakeSpace dialect:
 
-| Ranger | Nova |
+| Ranger | LakeSpace |
 |---|---|
 | Role with users | `CREATE ROLE IF NOT EXISTS`, `GRANT ROLE … TO USER`. `ACCOUNTADMIN` is built in and is never created. A member role is reported, not granted (`member_role`, below). |
 | Access policy on a table or view | `GRANT SELECT/INSERT/UPDATE/DELETE ON TABLE …`, `GRANT SELECT ON VIEW …` |
@@ -30,10 +30,10 @@ Mask types map as in the grammar: `MASK_NONE` to the value, `MASK_NULL` to
 `MASK_DATE_SHOW_YEAR` to `MASK_YEAR`. A `CUSTOM` mask becomes its expression,
 with `{col}` replaced by the argument.
 
-`MASK_HASH` on a column whose Nova type is not text (`VARCHAR`, `CHAR`,
+`MASK_HASH` on a column whose LakeSpace type is not text (`VARCHAR`, `CHAR`,
 `STRING`, `TEXT`) becomes `NULL` (decided 2026-12-01). StarRocks casts the
 128-digit hash text back to the column's type, which overflows, so users
-read `NULL` there today. `NULL` also keeps the column's type, which Nova's
+read `NULL` there today. `NULL` also keeps the column's type, which LakeSpace's
 text hash would change. Each such branch is listed in the report's `info`
 entries (`mask_hash_as_null`). Info entries need no decision and do not
 change the exit status.
@@ -65,7 +65,7 @@ where a role gets `CREATE TABLE` (decided 2026-12-05):
 - `migration.py` holds the mapping in `IMPLIED_PRIVILEGES`.
   `test_model_creation_follows_create_table` checks the plan, and
   `migrated_create_table_carries_create_model_and_reading_does_not` in
-  `engine/crates/nova-policy/tests/policy.rs` loads the same plan
+  `engine/crates/lakespace-policy/tests/policy.rs` loads the same plan
   (`tests/fixtures/migrated_model_grants.sql`) into the policy store and
   checks that the table creator may create a model and the reader may not.
 
@@ -90,7 +90,7 @@ column names, string and number literals, comparisons, `AND`/`OR`/`NOT`,
 `IN` lists, `IS NULL`, `BETWEEN` and `LIKE`. The policy function allowlist
 does not exist yet, so every function call is reported.
 
-Nova's own role-scope row filters read Ranger user attributes
+LakeSpace's own role-scope row filters read Ranger user attributes
 (`GET_USER_ATTR_Q`). They are reported as `user_attribute`, because the
 ADR-002 policy form has no user attributes. Moving them needs an owner
 decision: extend the policy form, or express scopes another way.
@@ -104,7 +104,7 @@ an owner decision at the W5 cutover (decided 2026-12-01). The role itself and
 its user members are still translated. Decided 2026-12-05 (W5 plan, R3): member
 roles are not translated, and each `member_role` entry is recorded as decided.
 
-The reason is that the grant would widen access. In Nova, `senior` would
+The reason is that the grant would widen access. In LakeSpace, `senior` would
 inherit the grants, row filters and masks of `analyst` (the policy engine
 picks branches over the role and the roles it inherits). Today neither
 Ranger nor StarRocks gives `senior` any of them:
@@ -120,12 +120,12 @@ Ranger nor StarRocks gives `senior` any of them:
 
 The equivalence check measured the difference before this rule existed.
 Over 200 generated corpora (8,965 cases), every mismatch involved a member
-role, and every case without one matched. With member roles granted, Nova
+role, and every case without one matched. With member roles granted, LakeSpace
 allowed table access that Ranger denies in 250 cases and column access in
-1,107 cases. Nova also let users activate a role they hold only through
+1,107 cases. LakeSpace also let users activate a role they hold only through
 another role in 904 cases, which StarRocks refuses. Row filters and masks
-differed in the same cases, with Nova the stricter. Nova's own role
-inheritance (`GRANT ROLE … TO ROLE` written in Nova) is unchanged.
+differed in the same cases, with LakeSpace the stricter. LakeSpace's own role
+inheritance (`GRANT ROLE … TO ROLE` written in LakeSpace) is unchanged.
 
 ## Semantics it relies on
 
@@ -133,7 +133,7 @@ inheritance (`GRANT ROLE … TO ROLE` written in Nova) is unchanged.
   the principal's role. A role named again later is unreachable, and the plan
   notes it. A principal that no item names is neither filtered nor masked,
   hence `ELSE TRUE` and `ELSE val`.
-- Nova sessions have exactly one active role. `CURRENT_ROLE()` is that role,
+- LakeSpace sessions have exactly one active role. `CURRENT_ROLE()` is that role,
   the same role the patched FE evaluates in Ranger.
 - Allow items in access policies add up, so each becomes its own grant.
 
@@ -143,11 +143,12 @@ by this tool.
 ## Inputs that need decisions
 
 - **Namespace.** The default maps `default_catalog.<database>.<table>` to
-  `<database>.PUBLIC.<table>`. `--schema` changes the schema name. The table
-  migration (ADR-003 D4) must use the same layout.
-- **Column types.** Row access and masking policies need Nova argument types.
+  `<database>.public.<table>`. `--schema` changes the schema name. The table
+  migration (ADR-003 D4) must use the same layout, with the database and
+  schema created under the names the plan writes (below).
+- **Column types.** Row access and masking policies need LakeSpace argument types.
   `--column-types` takes a JSON object from `database.table.column` to the
-  Nova type that the table migration assigns. Without it, those policies are
+  LakeSpace type that the table migration assigns. Without it, those policies are
   reported as `column_type_unknown`.
 
 ## Running it
@@ -172,7 +173,7 @@ of the read, in a JSON file with `"format": "nova-ranger-snapshot"` and
 `"version": 1`. `--from-snapshot FILE` makes the plan from such a file
 instead of reading Ranger, so the plan can be made again offline, reviewed
 against the same input, and the equivalence check (ADR-003 D1.7) can compare
-Nova with Ranger on the roles and policies the plan came from. Either way
+LakeSpace with Ranger on the roles and policies the plan came from. Either way
 `report.json` names the snapshot's SHA-256 under `source`.
 
 ```bash
@@ -190,16 +191,16 @@ not lists of objects, is refused before anything is written.
 
 The exit status is 0 for an empty report and 3 otherwise. A non-empty report
 needs an owner decision before cutover. Exit status 4 means Ranger role names
-fold to the same Nova name; no plan is written (see "Loading the plan into the
+fold to the same LakeSpace name; no plan is written (see "Loading the plan into the
 policy engine"). Nothing is applied: the plan is
-applied through the Nova gateway when the policy engine exists (W3).
+applied through the LakeSpace gateway when the policy engine exists (W3).
 
 ## Loading the plan into the policy engine
 
-The `nova-policy` crate (`engine/crates/nova-policy`) loads the plan as it is
+The `lakespace-policy` crate (`engine/crates/lakespace-policy`) loads the plan as it is
 written. `Governance::load` reads the statements in order, and
-`NovaPolicy::compile` compiles each row access and masking policy through the
-Nova planner. The result is the planner's `PolicyProvider`. The crate's tests
+`LakeSpacePolicy::compile` compiles each row access and masking policy through the
+LakeSpace planner. The result is the planner's `PolicyProvider`. The crate's tests
 load a plan in this tool's output form and run queries under each role.
 
 Loading fails closed and refuses the whole script when:
@@ -241,6 +242,18 @@ How the engine applies the plan:
   Ranger grants no ownership, so migrated roles run no DDL until an owner is
   granted.
 
+Database, schema, table, view and column names are written as the gateway
+reads them (W5 rehearsal finding 6, 5 December 2026): a plain name (letters,
+digits and `_`) is folded to lowercase, so StarRocks' `NOVA_DEMO` is the
+database `nova_demo`, and any other name is quoted with its case kept. Plain
+names that differ only in case, with the same parents (`Sales` and `SALES`,
+or tables `Orders` and `orders` in one database), would name one LakeSpace
+object: the tool refuses them before it writes a plan, with exit status 4
+and an error that lists each set. Grants on `information_schema` are not
+translated and not reported as gaps. The plan's notes list each policy that
+named it, because the gateway serves `information_schema` by its own rules:
+each role sees there only what it may read.
+
 Role names are folded to lowercase (decided 2026-12-01; ADR-002 Q1 stores
 unquoted names in lowercase, and there is no case-preserving form):
 
@@ -250,7 +263,7 @@ unquoted names in lowercase, and there is no case-preserving form):
 - The app folds the active role the same way where it signs the identity
   assertion (`open_nova_session`), so a session asserts `analyst`. The policy
   engine still compares names exactly.
-- Two Ranger roles that differ only in case would become one Nova role. The
+- Two Ranger roles that differ only in case would become one LakeSpace role. The
   tool refuses them before it writes a plan, with exit status 4 and an error
   that lists each set, for example `analyst: ANALYST, Analyst`. Rename them
   in Ranger and run the tool again. The check covers roles, member roles and
@@ -269,9 +282,9 @@ and no Docker, and it runs in the CI gateway job:
    a user with two roles and a member role. The others are generated from
    seeds: random tables and column types, roles, user membership, member
    roles, grants, row filters and masks (200 in CI, 25 by default).
-2. **Nova.** This tool plans each corpus snapshot. Its report must hold
+2. **LakeSpace.** This tool plans each corpus snapshot. Its report must hold
    exactly one `member_role` entry per member role and nothing else. The
-   `nova-policy` example `policy_decisions` loads the plan and answers.
+   `lakespace-policy` example `policy_decisions` loads the plan and answers.
 3. **Ranger.** Ranger's own policy engine (`ranger-plugins-common` 2.8.0,
    the version and exclusions of the pinned FE) runs in a JVM
    (`engine/fixtures/ranger-oracle.sh`). It loads the snapshot's roles and
@@ -293,7 +306,7 @@ The check fails while any class exists. On 2026-12-01, with member roles
 reported: 201 corpora, 8,965 cases, 3,078 activations, 1,850 table reads,
 784 row filters and 1,518 masked columns, and no mismatch class.
 
-Mask output is not compared here. The `nova-sql` planner tests check each
+Mask output is not compared here. The `lakespace-sql` planner tests check each
 mask function against the service definition's transforms: `MASK_SHAPE`
 maps letters and digits and casts back to the column's type (a number masks
 to zero), and `MASK_YEAR` keeps a date a date. One output difference is
@@ -301,13 +314,64 @@ kept on purpose:
 
 | Mask | Difference |
 |---|---|
-| `MASK_HASH` on text | Nova's `MASK_HASH` is the canonical lower-case hex SHA-256 (64 characters). StarRocks' Ranger `MASK_HASH` is the upper-case hex of that hex text (128 characters). Both hide the value and keep equal values equal. On other types both read `NULL` (see the mask mapping above), and the check expects `NULL` there. |
+| `MASK_HASH` on text | LakeSpace's `MASK_HASH` is the canonical lower-case hex SHA-256 (64 characters). StarRocks' Ranger `MASK_HASH` is the upper-case hex of that hex text (128 characters). Both hide the value and keep equal values equal. On other types both read `NULL` (see the mask mapping above), and the check expects `NULL` there. |
 
 Locally (a JDK 17 on the path; the first run downloads Maven and the Ranger
 jars into `engine/.tools`):
 
 ```bash
-cargo build -p nova-policy --example policy_decisions   # in engine/
-NOVA_RANGER_ORACLE=../engine/fixtures/ranger-oracle.sh \
+cargo build -p lakespace-policy --example policy_decisions   # in engine/
+LAKESPACE_RANGER_ORACLE=../engine/fixtures/ranger-oracle.sh \
     uv run pytest tests/policy_equivalence -m policy_equivalence   # in backend/
 ```
+
+## Apply and verify committed grants
+
+Run the migration on the isolated cutover copy after creating its schemas,
+tables and views. Freeze catalog DDL, role assignments and other grant
+writers for the run. Use the operator's metadata web configuration and a
+TLS-verified libpq service with read access to the engine catalog columns
+`object_id`, `kind`, `database_name`, `schema_name`, `object_name` and
+`dropped_at`. The signed-in migration administrator supplies the actor name.
+
+Use the reviewed Ranger snapshot and the table migration's column inventory.
+The inventory is a JSON array with every live table and view in the copy,
+including those with no grant. Each entry has the source `database`, `name`,
+`kind` (`table` or `view`) and all its `columns`. Each column has its source
+name and three type spellings. For example, an integer column has
+`{"name":"quantity","starrocks":"INT","lakespace":"INT","arrow":"Int32"}`.
+The source and target schemas must agree with the table migration. The
+gate checks relation coverage against the live engine catalog.
+
+Build the `policy_decisions` example as above. From the repository's
+`backend` directory, run:
+
+```sh
+uv run python -m app.integrations.ranger.apply apply \
+  --actor "$MIGRATION_ADMIN" --catalog-service "$CATALOG_SERVICE" \
+  --snapshot snapshot.json --tables tables.json --report policy-equivalence.json \
+  --decisions "$POLICY_DECISIONS_BIN"
+```
+
+The command holds untranslated entries except for the decided member-role
+disposition. It creates missing roles and writes the privileges in one
+actor-bound metadata transaction. Resolve each table, view and schema to its
+live engine ID. Database and ALL grants retain their names. User-role
+assignments come from the user import. If role creation must precede
+that import, run the apply, import the users, then run `verify` with the
+same arguments.
+
+After commit, a new transaction reads the role graph, user memberships and
+privileges together. The offline policy engine evaluates those rows with the
+plan's translated mask and filter statements. The pinned Ranger oracle
+evaluates the original snapshot for each user, role, relation and column.
+The report includes every decision mismatch, the engine object ID, and the
+deciding Ranger policy ID when one exists. Membership and implicit denial
+can have no deciding policy. It also compares stored grants, including
+write privileges and grant options, against the plan.
+
+A zero exit status and a fresh `VERIFIED` report for the snapshot and
+inventory digests pass this gate. A mismatch or missing prerequisite leaves
+the gate closed. After interruption or a lost commit acknowledgement run
+`verify` first. That command only reads the committed state. Serving
+authority changes at the cutover documented in [POLICY_STORE.md](POLICY_STORE.md).

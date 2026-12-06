@@ -24,7 +24,7 @@ export const DOCS_SECTIONS: readonly DocsSectionMeta[] = [
   {
     id: 'notebooks',
     title: 'Notebooks',
-    summary: 'Mix SQL and Python in one document, and reach every catalog with novaduck.',
+    summary: 'Mix SQL and Python in one document, and reach every catalog with lakespace.',
   },
   {
     id: 'tasks',

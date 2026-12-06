@@ -11,14 +11,14 @@ Paths below are repository-relative; commands run from the repository root.
   commit, patch set, build inputs, and image assumptions live in this directory
   and `docker/ranger/starrocks-fe.Dockerfile`, not a copied dependency inventory.
 - Preserve active-role propagation for access, row-filter, masking, RPC, and
-  task execution paths. Nova's opted-in governed mode rejects zero/multiple
+  task execution paths. LakeSpace's opted-in governed mode rejects zero/multiple
   active roles. Root is an upstream bootstrap exception, not a public user-data
   identity. Do not weaken these checks to make a new FE path work.
-- Retain upstream-compatible behavior outside Nova's explicit mode and existing
+- Retain upstream-compatible behavior outside LakeSpace's explicit mode and existing
   task/caller restrictions. Scheduled role snapshots must not resurrect revoked
   assignments or activate every assigned role.
 - Java is permitted for upstream engine patches and their compiled FE classes,
-  and for build-time parser generation. Nova's backend/request orchestration
+  and for build-time parser generation. LakeSpace's backend/request orchestration
   remains Python; do not introduce a Java application service or another engine.
 - Keep source/runtime pins, patch order, required runtime libraries, checksums,
   and relevant regressions consistent. Newer upstream docs or another database

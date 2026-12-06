@@ -16,7 +16,7 @@ Every widget ends on its own (an answer or an error, never a hang), the
 replacement process answers all twelve, and the author's engine sessions return
 to the baseline count.
 
-Credentials come from NOVA_QA_OWNER_PASSWORD, the Ranger settings in the
+Credentials come from LAKESPACE_QA_OWNER_PASSWORD, the Ranger settings in the
 environment and the administrator's test password used by the StarRocks
 compatibility scripts. None is printed.
 """
@@ -40,7 +40,7 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "starrocks_compat"))
 
-from unload_live import Nova  # noqa: E402
+from unload_live import LakeSpace  # noqa: E402
 
 from app.integrations.ranger.client import ranger_client  # noqa: E402
 from app.integrations.ranger.compiler import compile_access_policy  # noqa: E402
@@ -65,8 +65,8 @@ class Probe:
 
 
 def start(role: str, port: int, log: Path) -> subprocess.Popen[bytes]:
-    env = {**os.environ, "NOVA_PROCESS_ROLE": role, "PROXY_ENABLED": "false",
-           "ML_TRAINING_EXECUTOR": "worker", "NOVA_METRICS_HOST": "127.0.0.1"}
+    env = {**os.environ, "LAKESPACE_PROCESS_ROLE": role, "PROXY_ENABLED": "false",
+           "ML_TRAINING_EXECUTOR": "worker", "LAKESPACE_METRICS_HOST": "127.0.0.1"}
     return subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1",
          "--port", str(port)],
@@ -106,7 +106,7 @@ class Session:
 
 def sign_in(base: str) -> Session:
     response = httpx.post(f"{base}/api/v1/auth/login", timeout=60, json={
-        "username": "alice", "password": os.environ["NOVA_QA_OWNER_PASSWORD"]})
+        "username": "alice", "password": os.environ["LAKESPACE_QA_OWNER_PASSWORD"]})
     response.raise_for_status()
     session = Session(response.json()["access_token"])
     switch(base, session, ROLE)
@@ -118,7 +118,7 @@ def switch(base: str, session: Session, role: str) -> None:
                json={"role": role}, timeout=60).raise_for_status()
 
 
-def engine_sessions(admin: Nova) -> int:
+def engine_sessions(admin: LakeSpace) -> int:
     result = admin.run("SHOW FULL PROCESSLIST")
     user = result["columns"].index("User")
     return sum(1 for row in result.get("rows") or [] if row[user] == "alice")
@@ -135,7 +135,7 @@ def main() -> None:
     probe = Probe()
     report: dict[str, Any] = {"started_at": datetime.now(UTC).isoformat(), "run": RUN,
                               "result": "FAIL", "cleanup": "NOT_RUN"}
-    admin = Nova("nova_admin", "information_schema")
+    admin = LakeSpace("nova_admin", "information_schema")
     allow = compile_access_policy(role=ROLE, catalog="default_catalog", database=DB,
                                   table="*", accesses=["select"])
     web_b = query_b = None

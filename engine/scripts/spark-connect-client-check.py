@@ -1,5 +1,5 @@
 """Spark Connect client check (M7-S0): the official PySpark client,
-unmodified, against a `nova-gateway` binary it starts on loopback.
+unmodified, against a `lakespace-gateway` binary it starts on loopback.
 
 Needs a Python virtual environment with `pyspark-client==4.3.0` and
 `cryptography` (no Spark distribution or JVM):
@@ -7,7 +7,7 @@ Needs a Python virtual environment with `pyspark-client==4.3.0` and
     python -m venv .spark-venv
     .spark-venv/bin/pip install pyspark-client==4.3.0 cryptography
     .spark-venv/bin/python -I engine/scripts/spark-connect-client-check.py \
-        target/debug/nova-gateway <scratch dir>
+        target/debug/lakespace-gateway <scratch dir>
 
 It writes a Parquet table, a gateway configuration with a fresh assertion
 key, signs assertions, and checks sign-in, the analyst's row filter and
@@ -94,7 +94,7 @@ gw = subprocess.Popen([binary, "--config", path], stdout=subprocess.PIPE,
                       stderr=audit_log, text=True)
 port = None
 for line in gw.stdout:
-    if line.startswith("nova-gateway listening on "):
+    if line.startswith("lakespace-gateway listening on "):
         port = line.rsplit(":", 1)[1].strip()
         break
 assert port, "the gateway did not listen"
@@ -181,7 +181,7 @@ finally:
     audit_log.close()
 
 audit = open(os.path.join(workdir, "audit.log")).read()
-records = [json.loads(line.split("nova-gateway audit: ", 1)[1]) for line in audit.splitlines() if "nova-gateway audit: " in line]
+records = [json.loads(line.split("lakespace-gateway audit: ", 1)[1]) for line in audit.splitlines() if "lakespace-gateway audit: " in line]
 spark_ops = [r for r in records if r.get("protocol") == "spark_connect"]
 check("audit: spark_connect records", len(spark_ops) > 0, f"{len(spark_ops)} records, events={sorted({r['event'] for r in spark_ops})}")
 check("audit: no JWS", "eyJ" not in audit)

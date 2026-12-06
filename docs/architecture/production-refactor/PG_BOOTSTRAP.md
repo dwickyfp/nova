@@ -16,11 +16,11 @@ The separate settings class reads these environment values without `.env`:
 
 | Variable | Value |
 | --- | --- |
-| `NOVA_METADATA_BOOTSTRAP_DSN` | Direct administrative DSN with `dbname=nova_control`, explicit TCP hostname and `sslmode=verify-full` |
-| `NOVA_METADATA_BOOTSTRAP_DEPLOYMENT_ID` | Stable, nonzero deployment UUID; keep the same value across restarts |
-| `NOVA_METADATA_BOOTSTRAP_ROLE_PASSWORDS` | JSON object from every login name below to its distinct password |
-| `NOVA_METADATA_BOOTSTRAP_STATEMENT_TIMEOUT_MS` | Optional statement budget, 60,000 ms by default |
-| `NOVA_METADATA_BOOTSTRAP_LOCK_TIMEOUT_MS` | Optional deployment-lock budget, 5,000 ms by default |
+| `LAKESPACE_METADATA_BOOTSTRAP_DSN` | Direct administrative DSN with `dbname=nova_control`, explicit TCP hostname and `sslmode=verify-full` |
+| `LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID` | Stable, nonzero deployment UUID; keep the same value across restarts |
+| `LAKESPACE_METADATA_BOOTSTRAP_ROLE_PASSWORDS` | JSON object from every login name below to its distinct password |
+| `LAKESPACE_METADATA_BOOTSTRAP_STATEMENT_TIMEOUT_MS` | Optional statement budget, 60,000 ms by default |
+| `LAKESPACE_METADATA_BOOTSTRAP_LOCK_TIMEOUT_MS` | Optional deployment-lock budget, 5,000 ms by default |
 
 Every password must have 24–256 characters, contain no NUL and be distinct from
 the other login passwords and an explicitly supplied administrative password.
@@ -49,7 +49,7 @@ The deployment's actual Compose remains outside Git with restricted file access.
 All logins receive CONNECT explicitly. PUBLIC database CONNECT/CREATE/TEMP and
 public-schema privileges are revoked. No managed role has superuser, CREATEDB,
 CREATEROLE or BYPASSRLS. There are 15 logins and two NOLOGIN roles; these are
-infrastructure identities, not a replacement store for Nova user authentication.
+infrastructure identities, not a replacement store for LakeSpace user authentication.
 
 ## Atomic setup and reapplication
 
@@ -63,7 +63,7 @@ Passwords are converted to SCRAM verifiers through
 Plaintext is not placed in DDL. The privileged setup transaction and every
 provisioned login use the fixed [metadata logging policy](PG_LOGGING.md) so
 statement diagnostics cannot disclose verifier or domain values. Database
-background logging retains the operator's server defaults; Nova reports
+background logging retains the operator's server defaults; LakeSpace reports
 sanitized transaction categories and SQLSTATE separately from governed audit.
 
 Reapplication verifies the deployment markers, exact role attributes,

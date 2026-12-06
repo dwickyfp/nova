@@ -23,3 +23,208 @@ names = [
   '\bNOVA_(?:ENGINE_[A-Z]|GATEWAY_[A-Z]|CATALOG_(?:NAME|POLARIS_URI|S3_ENDPOINT)\b|DR_[A-Z]|PROXY_E2E_[A-Z])',
   '\bNOVA_STREAM_HAS_DATA\b',
 ]
+
+[[phases]]
+id = "R2"
+done = true
+scope = "The Rust engine workspace: crates and binaries, types, functions, internal error codes, test settings, the sign-in scheme, the Java fixtures and the reserved nova$ prefix (NSQL-LEX-006) (scripts/rebrand/r2-engine-workspace.sh). Persisted names (nova_engine, Polaris principals, catalog nova) wait for W5; Compose services and runtime env for R5."
+paths = ["engine/**"]  # CI and Docker fail to build on an old crate name
+names = [
+  '(?<![-\w.])nova-(?:sql|iceberg-write|iceberg|testkit|policy|dr|spark-connect|migrate)(?![-\w])',
+  '(?:-p |--bin |crates/|target/(?:debug|release)/|bin/|CARGO_BIN_EXE_)nova-gateway\b',
+  '\bnova_(?:sql|iceberg_write|iceberg|testkit|policy|dr|spark_connect|migrate|gateway)\b',
+  '\bNova[A-Z][a-z]',
+  '(?<![-\w])nova_(?!(?:engine|engine_app|engine_owner|meta\w*|control|planner|writer|executor|maintenance|policy_admin|object_ownership|policy_revision|admin|test|lake|system|demo|analytics|sales|retail_field|starrocks)\b)[a-z0-9]',
+  '\bNova\b(?!-Assertion|_)',
+  '\bNOVA_(?:WRITE_CONFLICT|UNSUPPORTED_ENCRYPTION|INVALID_DELETE_FILE|UNSUPPORTED_DELETE_FORMAT|UNKNOWN_COLUMN|ORPHAN_ABORTED|INVALID_VALUE|INVALID_POLICY|UNSUPPORTED_ROW_LEVEL|UNSUPPORTED_FILE_FORMAT|UNKNOWN_POOL|STREAM_BROKEN_SOURCE|MERGE_CARDINALITY_VIOLATION|JOB_FENCED|INVALID_ALTER|EXPIRY_UNRESOLVED|CHANGES_REQUIRED|RETRYABLE|SCAN_TASK|SCAN_CODEC)\b',
+  '\bNOVA_(?:TEST_(?:S3_ENDPOINT|POLARIS_URI|CATALOG|BUCKET)|POLICY_STORE_TEST_\w+|UPDATE_GOLDEN|MAVEN_MIRROR|CHAOS_(?:SEED|SECS)|WA_ROWS)\b',
+  '\bNova-Assertion\b|\bnova\.fixtures\b|(?<![\w$])nova\$',
+]
+
+[[phases]]
+id = "R5b"
+done = true
+scope = "Compose service, explicit container and image names, the installation directory and the application YAML. Docker volume and project identities stay stable."
+paths = ["docker/**", "backend/**", "deploy/production/**", ".github/workflows/**", "HOW_TO_RUN.md"]
+names = [
+  '^  nova-(?:backend|query|proxy|scheduler|gateway|lake(?:-init)?|catalog-db|polaris(?:-bootstrap)?|engine-bootstrap|(?:[a-z]+-)?worker):\s*(?:#.*)?$',
+  '^\s*(?:container_name|image):\s*nova-[\w-]+',
+  '/opt/nova\b|(?<![\w.-])nova\.yaml\b',
+  '--profile nova-engine\b',
+]
+
+[[phases]]
+id = "R3b"
+done = true
+scope = "The backend's core types (NovaException, NovaSignIn, NovaUserRepository, NovaAppConfig, NovaSqlSkill, the test client NovaAPI) and its distribution name lakespace-server (scripts/rebrand/r3b-backend-types.sh). SQL frontend types wait for R3a."
+names = [
+  '\bNova(?:Exception|SignIn|UserRepository|AppConfig|SqlSkill|API)\b',
+  '\b(?:re)?load_nova_app_config\b',
+  '^name = "nova"$',
+]
+
+[[phases]]
+id = "R3c"
+done = true
+scope = "The notebook runtime and its package (scripts/rebrand/r3c-notebook-runtime.sh): nova_runtime becomes lakespace_runtime, novaduck becomes lakespace (lakespace.connect()), NovaConnection and NovaError become LakeSpaceConnection and LakeSpaceError. The one-release novaduck shim stays until R3e."
+names = [
+  '\bnova_runtime\b',
+  '(?<![A-Za-z0-9])novaduck(?![A-Za-z0-9])',
+  '\bNova(?:Connection|Error)\b',
+]
+
+[[phases]]
+id = "R3e"
+done = false
+scope = "Remove the one-release novaduck shim (docker/notebook-runtime/compat/novaduck.py) and the lines marked rebrand-r3c: keep that serve it."
+names = [
+  '(?<![A-Za-z0-9])novaduck(?![A-Za-z0-9])',
+]
+
+[[phases]]
+id = "R3d"
+done = true
+scope = "Settings that only tests, benchmarks, live checks and helper scripts read (scripts/rebrand/r3d-test-env.sh); the backend test session refuses the old names. The R2 engine test settings (NOVA_TEST_S3_ENDPOINT and the like) keep their R2 refusal lines. Runtime settings wait for R5, StarRocks database and user names for W5."
+names = [
+  '\bNOVA_(?!TEST_(?:S3_ENDPOINT|POLARIS_URI|CATALOG|BUCKET)\b)(?:TEST|BENCH|ORCH|SMOKE|SQL_TEST|LIVE|RUN_LIVE|INTELLIGENCE|BROWSER|KILL_PROBE|CUSTOM_SQL|QA|STUDIO|STREAM_GATE|MIGRATION_SOURCE|SHARED_DATA|CATALOG_E2E|FRONTEND_RANGER|GOVERNED|ONTOLOGY_EVIDENCE|AUTOPILOT_FIXTURE|RETAIL_LAB|ADMIN_TEST|NEVA_SQL_PLANNING)_[A-Z0-9*]',
+  '\bNOVA_(?:BENCH|AI_CASES|GRAMMAR_CASES|RECONCILE_PROBE|POLICY_DECISIONS_BIN|POLICY_EQUIVALENCE_SEEDS|RANGER_ORACLE|EQUIVALENCE_REPORT|INSPECT_TEST_CATALOG|API|API_URL|USER|PASSWORD|ROLE|ACCESS_TOKEN|ADMIN_USER|ADMIN_PASSWORD)\b',
+]
+
+[[phases]]
+id = "R5c"
+done = true
+scope = "Metrics, dashboards, the run header and Redis keys (scripts/rebrand/r5c-observability.sh): nova_* metrics become lakespace_*, dashboard and alert labels say LakeSpace, X-Nova-Run-ID becomes X-LakeSpace-Run-ID, the in-app drag types become application/x-lakespace-*, and Redis keys move from nova:<area>: to lakespace:<area>:. Sessions, worksheets, data tokens, delegated and job sessions written before the upgrade move on first read and notebook runtime keys by a startup sweep, until R5d. UUID5 seeds, hashed resource keys, nova:// URIs, dashboard UIDs and slugs, the StarRocks UDF's X-Nova-Internal-Token (W5) and Prometheus job names (R5b) stay."
+names = [
+  '\bnova_(?=(?:http_request|sql_quer|dataviz_(?:read|scheduled_export)|engine_admin_uses|llm_function_(?:request|token)|metadata_(?:ready|writes_paused)|migration_worker_|proxy_(?:connections|expected|listener|queries)|query_admission_|report_widget_results|scheduler_|search_|service_(?:up|last_heartbeat)|stream_(?:backlog|capture|consumptions|read_|reads|reducer|retention|source_blocks|sources|stale|tasks_not|trigger)|streams\b|studio_(?:first_useful|workflow_)|worker_(?:active|job|queue|reconciliation)))',
+  '(?<![\w/.-])nova:(?=(?:jobs:wakeup|scheduler:leader|tasks:graph_runs|workers:heartbeats|session:|worksheet_session:|control-plane:|bi:|nb:|task:|artifacts:|harness-experiment:|auto:event:|intelligence:|agent-run:|catalog:(?:refresher|visible)|news:|migration:job-session:|ml:job-session:|monitoring:|routine-load:|stream:source-lock:|viz:presence|workspace-objects:|autopilot:|test:|smoke:|acceptance:))',
+  'X-Nova-Run-ID',
+  '\bx-nova-(?:table|dashboard-widget)\b',
+]
+
+[[phases]]
+id = "R5d"
+done = false
+scope = "Remove the one-release read of Redis keys written under nova: (backend/app/core/legacy_redis_keys.py and its callers) and the notebook key sweep (backend/app/modules/notebooks/runtime/key_sweep.py)."
+names = [
+  '\blegacy_redis_keys\b',
+  '\bsweep_legacy_keys\b',
+]
+
+[[phases]]
+id = "R6e"
+done = true
+scope = "The product name in the prose of the Markdown under docs/architecture (scripts/rebrand/r6e-docs-prose.py): Nova Studio becomes LakeStudio and Nova becomes LakeSpace. Code names such as NovaEngine, NOVA_SYSTEM or nova_meta rename with their own phase."
+paths = ["docs/architecture/**.md"]
+names = [
+  '(?<![\w$./`-])Nova(?![\w$`]|[-.][A-Za-z0-9_]*[A-Z_])(?!\.(?:md|py|rs)\b)',
+]
+
+[[phases]]
+id = "R6f"
+done = true
+scope = "The product name in the prose of the remaining docs: Markdown directly under docs/ and under docs/sql_docs and docs/roadmap, and the READMEs of the benchmark runs (scripts/rebrand/r6f-docs-prose.py, with the R6e rules). The benchmark run instructions use the test settings renamed in R3d. Dated reviews are history."
+paths = ["docs/*.md", "docs/sql_docs/**.md", "docs/roadmap/*.md"]
+names = [
+  '(?<![\w$./`-])Nova(?![\w$`]|[-.][A-Za-z0-9_]*[A-Z_])(?!\.(?:md|py|rs)\b)',
+]
+
+[[phases]]
+id = "R5a"
+done = true
+scope = "Runtime settings (scripts/rebrand/r5a-runtime-env.sh): NOVA_* settings that the API, workers, proxy, notebook runtime, deployment and dev tooling read become LAKESPACE_*. Processes refuse to start on an old name and name its replacement (app/core/renamed_settings.py)."
+names = [
+  '\bNOVA_(?=(?:METADATA|METRICS|POLARIS|LAKE|ASSERTION)_|(?:SECRET_KEY|FERNET_KEY|CONFIG_PATH|PROCESS_ROLE|ENGINE|TIMEZONE|INTERNAL_TOKEN|INTERNAL_TRUSTED_PROXY|OPENSANDBOX_API_KEY|API_PORT|API_TLS_PORT|WEB_PORT|MYSQL_PORT|TLS_CERT_DIR|CATALOG_DB_ADMIN_PASSWORD|DUCKDB_EXTENSION_DIR|SEMANTIC_EMBEDDING_ALIAS|MEMORY_EMBEDDING_ALIAS|SEMANTIC_CATALOG_TOKENS|WORKER_PARENT_PID|WEB_API_URL|QUERY_API_URL|UI_URL|SQL_MYSQL_CLI_HOST|MAP_BENCHMARK_OUTPUT)\b)',
+]
+
+[[phases]]
+id = "R1a"
+done = false
+scope = "Remaining client-facing proxy and gateway contract wording."
+paths = ["backend/app/proxy/**"]
+names = ['Nova MySQL']
+
+[[phases]]
+id = "R2a"
+done = false
+scope = "Remaining engine source, fixtures and test vocabulary outside the physical W5 identifiers."
+paths = ["engine/**"]
+names = ['\bNova\b']
+
+[[phases]]
+id = "R3a"
+done = false
+scope = "SQL backend, proxy types, grammar rules, generated contexts and drift markers. Coordinate with Lane B."
+names = ['\b(?:Nova(?:Engine|Session|ActionPlan|Proxy)|NOVA-(?:BEGIN|END)|Nova\w+Context)\b']
+
+[[phases]]
+id = "R3f"
+done = false
+scope = "Remaining Python domains, their test suites and scripts. Review persisted values before renaming."
+paths = ["backend/**"]
+names = ['\bNova\b']
+
+[[phases]]
+id = "R4"
+done = false
+scope = "Astro persona, model-facing libraries, backend agent identifiers and memory migration. Coordinate activation with the redesigned UI."
+paths = ["backend/**"]
+names = ['(?i)neva']
+
+[[phases]]
+id = "R5e"
+done = true
+scope = "Remaining deployment and CI configuration, project identities and network names (scripts/rebrand/r5e-deployment.py). The Compose network becomes lakespace, CI projects become lakespace-*, docker/nova-engine moves to docker/lakespace-engine. Physical volume bindings, the engine catalog stack project and the /nova-engine state mount stay."
+paths = ["docker/**", "deploy/**", ".github/workflows/**", "engine/*-stack/**"]
+names = ['nova-(?:engine-catalog|metadata-ci|metadata-pg)']
+
+[[phases]]
+id = "R6a"
+done = false
+scope = "Redesign branch owns product labels, assets, and user documentation."
+paths = ["frontend/**"]
+names = ['\b(?:Nova|Neva)\b']
+
+[[phases]]
+id = "R6b"
+done = false
+scope = "Redesign branch owns the page restyles including Dataviz."
+paths = ["frontend/**"]
+names = ['nova-(?:rail|layout)-']
+
+[[phases]]
+id = "R6c"
+done = false
+scope = "Redesign branch owns responsive layouts and their browser acceptance."
+paths = ["frontend/**"]
+names = ['nova-layout-']
+
+[[phases]]
+id = "R6d"
+done = false
+scope = "Redesign branch owns component identifiers, CSS, package, and browser storage migration."
+paths = ["frontend/**"]
+names = ['(?i)nova[.-]|neva[-_]']
+
+[[phases]]
+id = "R6g"
+done = true
+scope = "Remaining engineering prose, repository guides and design skill references outside the frontend (scripts/rebrand/r6g-docs.py). The page-layout skill moves to skills/lakespace-page-layout. Owner-provided source specifications, generated inventories, code spans and lines that describe the rename keep their wording."
+names = ['\bnova-page-layout\b']
+
+[[phases]]
+id = "R7"
+done = false
+scope = "W5 data cutover for physical PostgreSQL identifiers, Polaris, buckets, stored object names and StarRocks retirement."
+names = ['\bnova_(?:meta|control|engine|planner)\b']
+
+[[phases]]
+id = "R8"
+done = false
+scope = "Final blocking guard after R1 through R6, retaining documented W5 and permanent exceptions."
+names = ['(?i)nova|neva']
+
+[[phases]]
+id = "R9"
+done = false
+scope = "Owner-controlled repository rename and new workspace paths, after the blocking guard."
+names = ['dwickyfp/nova\b']

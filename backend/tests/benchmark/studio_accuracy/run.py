@@ -2,15 +2,15 @@
 
     cd backend && uv run python -m tests.benchmark.studio_accuracy.run            # L0, offline
     cd backend && uv run python -m tests.benchmark.studio_accuracy.run --engine   # L2, StarRocks
-    cd backend && NOVA_LIVE_ASSISTANT_TEST=1 \\
+    cd backend && LAKESPACE_LIVE_ASSISTANT_TEST=1 \\
         uv run python -m tests.benchmark.studio_accuracy.run --live [--subset N]  # L3, model
 
 Levels
 ------
 * **L0 offline** (CI gate). Every answerable case's expected plan is valid for
   the catalog and compiles, in every language of the corpus.
-* **L2 engine**. Each answerable case's expected plan is compiled by Nova and
-  executed on ``NOVA_BENCH``; the rows must equal an independent gold query
+* **L2 engine**. Each answerable case's expected plan is compiled by LakeSpace and
+  executed on ``LAKESPACE_BENCH``; the rows must equal an independent gold query
   (``gold.py``). This checks the compiler and the time grammar, not a planner.
 * **L3 live**. The real agent loop with the configured provider answers each
   question. The semantic result table must equal gold, out-of-scope questions
@@ -50,7 +50,7 @@ from tests.benchmark.studio_accuracy.cases import Case, all_cases
 from tests.benchmark.studio_accuracy.gold import gold_sql, normalize_rows
 from tests.benchmark.studio_accuracy.model import bench_model
 
-CURRENT_PHASE = int(os.environ.get("NOVA_BENCH_PHASE", "2"))
+CURRENT_PHASE = int(os.environ.get("LAKESPACE_BENCH_PHASE", "2"))
 REPORT_DIR = Path(__file__).resolve().parents[4] / "docs" / "benchmarks" / "studio-accuracy"
 
 
@@ -264,7 +264,7 @@ async def _live_turn(loop, thread, question, context_factory, stamp):
                         if frame.startswith("event: error"))
     ]
     context.bench_errors = errors  # type: ignore[attr-defined]
-    if os.environ.get("NOVA_BENCH_DUMP") == "1":
+    if os.environ.get("LAKESPACE_BENCH_DUMP") == "1":
         for frame in frames:
             if frame.startswith(("event: tool_call", "event: error", "event: tool_status")):
                 payload = _frame_payload(frame)
@@ -319,7 +319,7 @@ async def evaluate_live(
     registry.register(semantic)
     registry.register(compute_metrics_tool)
     agent = {
-        "name": "Nova Bench Analyst",
+        "name": "LakeSpace Bench Analyst",
         "description": "Answers commerce questions from the nova_bench Semantic View.",
         "default_tools": ["semantic_query", "compute_metrics"],
     }
@@ -459,14 +459,14 @@ async def evaluate_live(
 
 
 async def bench_identity(execute) -> tuple[str, str, str]:
-    """The account live runs use: ``NOVA_BENCH_USER``/``NOVA_BENCH_PASSWORD`` when set.
+    """The account live runs use: ``LAKESPACE_BENCH_USER``/``LAKESPACE_BENCH_PASSWORD`` when set.
 
     A provided account is used as-is (its default role becomes the active role);
     otherwise a least-privilege benchmark account is prepared. The password is
     read from the environment and never printed or stored.
     """
-    username = os.environ.get("NOVA_BENCH_USER")
-    password = os.environ.get("NOVA_BENCH_PASSWORD")
+    username = os.environ.get("LAKESPACE_BENCH_USER")
+    password = os.environ.get("LAKESPACE_BENCH_PASSWORD")
     if not username or not password:
         created_user, created_password = await ensure_bench_user(execute)
         return created_user, created_password, BENCH_ROLE
@@ -476,7 +476,7 @@ async def bench_identity(execute) -> tuple[str, str, str]:
         await cursor.execute("SELECT CURRENT_ROLE()")
         row = await cursor.fetchone()
     raw = str(row[0] if row else "")
-    role = os.environ.get("NOVA_BENCH_ROLE") or raw.strip("[]` '").split(",")[0].strip("` '")
+    role = os.environ.get("LAKESPACE_BENCH_ROLE") or raw.strip("[]` '").split(",")[0].strip("` '")
     if not role:
         raise RuntimeError("The benchmark account has no active role.")
     return username, password, role
@@ -487,9 +487,9 @@ BENCH_ROLE = "nova_bench_reader"
 
 
 async def ensure_bench_user(execute) -> tuple[str, str]:
-    """A least-privilege StarRocks account for live runs: SELECT on NOVA_BENCH only.
+    """A least-privilege StarRocks account for live runs: SELECT on LAKESPACE_BENCH only.
 
-    Nova refuses ``root`` as a data identity, so the agent runs as this user.
+    LakeSpace refuses ``root`` as a data identity, so the agent runs as this user.
     The password is random per run and lives only in memory.
     """
     import secrets
@@ -499,7 +499,7 @@ async def ensure_bench_user(execute) -> tuple[str, str]:
         f"CREATE ROLE IF NOT EXISTS {BENCH_ROLE}",
         f"CREATE USER IF NOT EXISTS '{BENCH_USER}'@'%' IDENTIFIED BY '{password}'",
         f"ALTER USER '{BENCH_USER}'@'%' IDENTIFIED BY '{password}'",
-        f"GRANT SELECT ON ALL TABLES IN DATABASE NOVA_BENCH TO ROLE {BENCH_ROLE}",
+        f"GRANT SELECT ON ALL TABLES IN DATABASE LAKESPACE_BENCH TO ROLE {BENCH_ROLE}",
         f"GRANT {BENCH_ROLE} TO USER '{BENCH_USER}'@'%'",
         f"SET DEFAULT ROLE {BENCH_ROLE} TO '{BENCH_USER}'@'%'",
     ):
@@ -516,7 +516,7 @@ async def _grant_ranger_read() -> None:
     admin = SecurityContext(principal="nova_admin", active_role="ACCOUNTADMIN")
     try:
         await access_control_service.grant_access(
-            admin, role=BENCH_ROLE, catalog="default_catalog", database="NOVA_BENCH",
+            admin, role=BENCH_ROLE, catalog="default_catalog", database="LAKESPACE_BENCH",
             table="*", accesses=["select"],
         )
     except Exception as exc:  # noqa: BLE001 - a stack without Ranger needs only the GRANT
@@ -789,8 +789,8 @@ async def main_async(args: argparse.Namespace) -> int:
             if args.engine:
                 results += await evaluate_engine(cases, model, today, execute)
             if args.live:
-                if os.environ.get("NOVA_LIVE_ASSISTANT_TEST") != "1":
-                    print("--live needs NOVA_LIVE_ASSISTANT_TEST=1", file=sys.stderr)
+                if os.environ.get("LAKESPACE_LIVE_ASSISTANT_TEST") != "1":
+                    print("--live needs LAKESPACE_LIVE_ASSISTANT_TEST=1", file=sys.stderr)
                     return 2
                 results += await evaluate_live(cases, model, today, execute,
                                                subset=args.subset, repeat=args.repeat)
@@ -834,7 +834,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Studio accuracy benchmark")
     parser.add_argument("--engine", action="store_true", help="L2: execute on StarRocks")
     parser.add_argument("--live", action="store_true", help="L3: run the agent with a model")
-    parser.add_argument("--load", action="store_true", help="(re)build NOVA_BENCH first")
+    parser.add_argument("--load", action="store_true", help="(re)build LAKESPACE_BENCH first")
     parser.add_argument("--subset", type=int, default=None)
     parser.add_argument("--per-category", type=int, default=None)
     parser.add_argument("--repeat", type=int, default=1, help="L3: runs per case")

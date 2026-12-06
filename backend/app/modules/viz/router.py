@@ -17,8 +17,9 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 
+from . import rebind_review
 from .calc import catalog as calculation_catalog
 from .calculated import FUNCTION_RETURNS
 from .calculation_drafts import draft_calculation
@@ -103,7 +104,7 @@ class DocumentRoute(APIRoute):
             if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
                 media_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
                 if media_type != "application/json":
-                    raise NovaException("Expected a JSON document request", status_code=415)
+                    raise LakeSpaceException("Expected a JSON document request", status_code=415)
             try:
                 response = await handler(DocumentRequest(request.scope, request.receive))
             except (RequestValidationError, RecursionError):
@@ -131,23 +132,23 @@ KINDS: dict[Collection, Kind] = {
 
 def operation_key(value: Annotated[str | None, Header(alias="Idempotency-Key")] = None) -> UUID:
     if value is None:
-        raise NovaException("Idempotency-Key is required", status_code=428)
+        raise LakeSpaceException("Idempotency-Key is required", status_code=428)
     try:
         if len(value) != 36:
             raise ValueError
         return UUID(value)
     except ValueError:
-        raise NovaException("Invalid Idempotency-Key", status_code=422) from None
+        raise LakeSpaceException("Invalid Idempotency-Key", status_code=422) from None
 
 
 def expected_revision(value: Annotated[str | None, Header(alias="If-Match")] = None) -> int:
     if value is None:
-        raise NovaException("If-Match is required", status_code=428)
+        raise LakeSpaceException("If-Match is required", status_code=428)
     if not re.fullmatch(r'"[1-9][0-9]{0,15}"', value):
-        raise NovaException("Expected a quoted document revision in If-Match", status_code=422)
+        raise LakeSpaceException("Expected a quoted document revision in If-Match", status_code=422)
     revision = int(value[1:-1])
     if revision > MAX_REVISION:
-        raise NovaException("Invalid document revision", status_code=422)
+        raise LakeSpaceException("Invalid document revision", status_code=422)
     return revision
 
 
@@ -169,7 +170,18 @@ def command_matches(
     revision: int,
 ) -> None:
     if body.operation_id != key or body.expected_revision != revision:
-        raise NovaException("Command headers and body must agree", status_code=422)
+        raise LakeSpaceException("Command headers and body must agree", status_code=422)
+
+
+@router.get("/datasets/{identity}/rebind/{window}/{revision}")
+async def rebind_proposal(identity: UUID, window: UUID, revision: int, user: User) -> dict:
+    return await rebind_review.review(user, window, identity, revision)
+
+
+@router.post("/datasets/{identity}/rebind/{window}/{revision}")
+async def approve_rebind(identity: UUID, window: UUID, revision: int,
+                         body: rebind_review.Approval, user: User) -> dict:
+    return await rebind_review.review(user, window, identity, revision, body)
 
 
 # Registered before the collection routes so "favorites" is never read as a collection.
@@ -198,7 +210,7 @@ async def browse_documents(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> Any:
     if (before_time is None) != (before_id is None):
-        raise NovaException("Both document cursor fields are required", status_code=422)
+        raise LakeSpaceException("Both document cursor fields are required", status_code=422)
     before = (before_time, before_id) if before_time is not None and before_id is not None else None
     return await service.browse(
         user,
@@ -289,7 +301,7 @@ async def update_dataset(
     user: User, key: Key, revision: Expected,
 ) -> Any:
     if body.dataset_id != identity:
-        raise NovaException("Document identity cannot be changed", status_code=422)
+        raise LakeSpaceException("Document identity cannot be changed", status_code=422)
     return await datasets.update(user, body, operation_id=key, expected_revision=revision)
 
 
@@ -325,7 +337,7 @@ async def replace_chart(
     identity: UUID, body: ChartDefinition, user: User, key: Key, revision: Expected
 ) -> Any:
     if body.chart_id != identity:
-        raise NovaException("Document identity cannot be changed", status_code=422)
+        raise LakeSpaceException("Document identity cannot be changed", status_code=422)
     await service.require_kind(user, identity, "chart")
     return await service.replace_visual(user, body, operation_id=key, expected_revision=revision)
 
@@ -336,7 +348,7 @@ async def replace_dashboard(
     revision: Expected,
 ) -> Any:
     if body.dashboard_id != identity:
-        raise NovaException("Document identity cannot be changed", status_code=422)
+        raise LakeSpaceException("Document identity cannot be changed", status_code=422)
     await service.require_kind(user, identity, "dashboard")
     return await service.replace_visual(user, body, operation_id=key, expected_revision=revision)
 
@@ -469,9 +481,9 @@ async def dashboard_comments(identity: UUID, user: User) -> Any:
 @router.post("/dashboards/{identity}/comments", status_code=201)
 async def add_dashboard_comment(identity: UUID, body: CommentCreate, user: User) -> Any:
     if not body.body.strip():
-        raise NovaException("Write something before posting", status_code=422)
+        raise LakeSpaceException("Write something before posting", status_code=422)
     if body.widget_id is not None and body.page_id is None:
-        raise NovaException("A widget comment needs its page", status_code=422)
+        raise LakeSpaceException("A widget comment needs its page", status_code=422)
     await service.require_kind(user, identity, KINDS["dashboards"])
     return await service.add_comment(user, identity, body.comment_id, body.body.strip(),
                                      page_id=body.page_id, widget_id=body.widget_id)

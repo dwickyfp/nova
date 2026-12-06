@@ -2,7 +2,7 @@
 
 Keywords: stage, storage connection, files, upload, download, load, loading, load data into a table from storage, import, export, pipe, migration, backup, restore, sharing, data sharing.
 
-A Stage is Nova's named, schema-bound file location. Users browse, upload, download, and remove files through Database Explorer, then refer to files in SQL as `@stage_name.path.file.csv`. Nova rewrites stage references to StarRocks FILES() with credentials injected server-side. The user-facing abstraction is the stage name; do not expose provider URLs or credentials. Storage Connections are administrator-defined in `nova.yaml` and viewed read-only in Admin Settings; they supply the underlying storage configuration for stages.
+A Stage is Nova's named, schema-bound file location. Users browse, upload, download, and remove files through Database Explorer, then refer to files in SQL as `@stage_name.path.file.csv`. Nova rewrites stage references to StarRocks FILES() with credentials injected server-side. The user-facing abstraction is the stage name; do not expose provider URLs or credentials. Storage Connections are administrator-defined in `lakespace.yaml` and viewed read-only in Admin Settings; they supply the underlying storage configuration for stages.
 
 Data Loading moves files or streams into StarRocks tables. Nova supports stage-backed FILES() reads and loading workflows, plus StarRocks Stream Load, Broker Load, and Routine Load where configured. Data Export writes query results to a stage using Nova's stage syntax. A Pipe is a managed loading workflow; Tasks schedule or orchestrate SQL work. These are distinct: stages locate files, loading imports data, export writes data, and Tasks/Pipes automate execution.
 

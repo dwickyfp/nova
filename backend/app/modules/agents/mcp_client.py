@@ -1,10 +1,10 @@
 """MCP client: connect to a Model Context Protocol server, list and call its tools.
 
-Implements the minimal client Nova needs for its MCP connectors: the MCP
+Implements the minimal client LakeSpace needs for its MCP connectors: the MCP
 ``initialize`` handshake, ``tools/list`` and ``tools/call``.
 
 * **http**: Streamable HTTP, a single POST endpoint that returns JSON (or an SSE
-  stream). This is the modern transport, and the only one Nova invokes.
+  stream). This is the modern transport, and the only one LakeSpace invokes.
 * **sse**: legacy HTTP+SSE. Discovery is attempted with the same POST exchange;
   tools are not invoked.
 * **stdio**: a local subprocess. **Not executed by the server**: running an
@@ -15,11 +15,11 @@ Implements the minimal client Nova needs for its MCP connectors: the MCP
 Connectors are registered by an active ACCOUNTADMIN, like AI provider endpoints,
 so they may point at loopback or private (intranet) addresses. Link-local
 addresses (including the cloud metadata service), multicast, reserved and
-unspecified addresses stay blocked by the shared SSRF guard. When Nova runs in a
+unspecified addresses stay blocked by the shared SSRF guard. When LakeSpace runs in a
 container, loopback goes to ``AI_PROVIDER_LOOPBACK_HOST``.
 
 Shared auth headers are stored encrypted and decrypted only here, for the
-request to the registered endpoint. A server set to OAuth (0080) instead gets
+request to the registered endpoint. A server set to OAuth (0088) instead gets
 the calling person's own token, resolved by ``mcp_oauth``. Redirects are never
 followed, so a header is never sent to another address. No header name or
 value is logged or put in an error.
@@ -39,7 +39,7 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-#: The protocol revision Nova speaks. Servers negotiate; this is our proposal.
+#: The protocol revision LakeSpace speaks. Servers negotiate; this is our proposal.
 MCP_PROTOCOL_VERSION = "2025-06-18"
 
 #: One discovery call must not hang a request.
@@ -64,7 +64,7 @@ def _rpc(method: str, params: dict[str, Any] | None = None, *, request_id: int =
     return payload
 
 
-#: MCP tool annotation hints Nova records. Anything else a server sends is dropped.
+#: MCP tool annotation hints LakeSpace records. Anything else a server sends is dropped.
 _ANNOTATION_HINTS = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
 
 
@@ -80,7 +80,7 @@ def _annotations(raw: Any) -> dict[str, Any]:
 
 
 def _tool_from_mcp(raw: dict[str, Any]) -> dict[str, Any]:
-    """Normalize one MCP tool descriptor into Nova's tool shape."""
+    """Normalize one MCP tool descriptor into LakeSpace's tool shape."""
     return {
         "name": str(raw.get("name") or "").strip(),
         "description": str(raw.get("description") or "").strip(),
@@ -151,7 +151,7 @@ async def list_tools(
     transport = (server.get("transport") or "http").lower()
     if transport == "stdio":
         raise McpError(
-            "Nova does not run stdio servers. Run the server so it answers over "
+            "LakeSpace does not run stdio servers. Run the server so it answers over "
             "HTTP, then add that address as an HTTP (Streamable) server."
         )
     if transport in {"http", "sse"}:
@@ -210,7 +210,7 @@ async def _handshake(
         {
             "protocolVersion": MCP_PROTOCOL_VERSION,
             "capabilities": {},
-            "clientInfo": {"name": "nova-studio", "version": "1.0"},
+            "clientInfo": {"name": "lakestudio", "version": "1.0"},
         },
         request_id=1,
     )
@@ -236,7 +236,7 @@ async def call_tool(
     """Call one HTTP MCP tool with the same network and response bounds as discovery."""
     transport = str(server.get("transport") or "http").lower()
     if transport != "http":
-        raise McpError("Only Streamable HTTP MCP tools can be invoked by Nova.")
+        raise McpError("Only Streamable HTTP MCP tools can be invoked by LakeSpace.")
     endpoint = str(server.get("endpoint") or "").strip()
     if not endpoint:
         raise McpError("This server has no endpoint URL.")
@@ -266,7 +266,7 @@ def _check(response: httpx.Response) -> None:
     if 300 <= response.status_code < 400:
         raise McpError(
             "The server answered with a redirect. Register the final endpoint URL; "
-            "Nova does not follow redirects for connectors."
+            "LakeSpace does not follow redirects for connectors."
         )
     if response.status_code in {401, 403}:
         raise McpError(

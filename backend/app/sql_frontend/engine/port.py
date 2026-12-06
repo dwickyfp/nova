@@ -18,14 +18,16 @@ Identity rules from the root contract hold at this boundary:
 
 StarRocks (``app.sql_frontend.engine.starrocks``) is the default
 implementation and Nova (``app.sql_frontend.engine.nova``) the other;
-``NOVA_ENGINE`` selects one per deployment (``selection.py``).
+``LAKESPACE_ENGINE`` selects one per deployment (``selection.py``).
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -35,8 +37,73 @@ if TYPE_CHECKING:
     from app.sql_frontend.binding.models import BoundColumn, BoundTable
     from app.sql_frontend.capabilities.starrocks import EngineCapabilities
     from app.sql_frontend.context import ExecutionContext
+    from app.sql_frontend.engine.analysis import StatementAnalysis
+    from app.sql_frontend.engine.autopilot import AutopilotStructure
+    from app.sql_frontend.engine.dataset import DatasetQuery
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
-    from app.sql_frontend.parameters import BoundParameters
+    from app.sql_frontend.parameters import BoundParameters, ParameterSpec
+
+
+#: The kinds of work a service principal may act as an owner for. Only task
+#: work signs in on Nova today; the others are named so later callers keep
+#: this shape (W5 R7).
+WORK_KINDS = ("task", "autopilot", "autopilot-sandbox", "automation", "pipe", "delegation")
+_WORK = re.compile(rf"(?:{'|'.join(WORK_KINDS)}):\S+")
+
+
+class ServicePrincipalRefused(PermissionError):
+    """A service-principal session could not be opened as asked.
+
+    The message is safe to show: it never carries a credential or an engine
+    error's text.
+    """
+
+
+@dataclass(frozen=True)
+class ActingAs:
+    """The owner a service principal acts as, and for which work.
+
+    ``role`` is the role the owner's work runs under, as the work records it;
+    there is no fallback to the owner's default role. ``work`` is a typed
+    reference, ``<kind>:<id>`` with a kind from ``WORK_KINDS``. An engine that
+    signs in by identity needs both and refuses without them; StarRocks
+    impersonates the owner and leaves the role to the session.
+    """
+
+    owner: str
+    role: str | None = None
+    work: str | None = None
+
+    enrollment_id: str | None = None
+    enrollment_revision: int | None = None
+    security_context_version: int | None = None
+
+    sandbox_database: str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.work_kind == "autopilot-sandbox") != bool(self.sandbox_database):
+            raise ServicePrincipalRefused("Sandbox work requires its enrolled database")
+        if self.work_kind in {"autopilot", "autopilot-sandbox"}:
+            if not self.role or not self.enrollment_id or (
+                type(self.enrollment_revision) is not int or self.enrollment_revision < 1
+                or type(self.security_context_version) is not int
+                or self.security_context_version < 1
+            ):
+                raise ServicePrincipalRefused("Autopilot work requires a role and enrollment")
+        elif any(v is not None for v in (self.enrollment_id, self.enrollment_revision,
+                                         self.security_context_version)):
+            raise ServicePrincipalRefused("Only Autopilot work carries an enrollment")
+        if not self.owner or self.role == "":
+            raise ServicePrincipalRefused("acting as an owner names the owner and its role")
+        if self.work is not None and not _WORK.fullmatch(self.work):
+            raise ServicePrincipalRefused("acting as an owner needs a typed work reference")
+
+    @property
+    def work_kind(self) -> str | None:
+        return self.work.split(":", 1)[0] if self.work else None
+
+class AnalysisUnavailable(RuntimeError):
+    """This engine's sessions do not analyse statements (``analyze``)."""
 
 
 class EngineCursor(Protocol):
@@ -110,6 +177,31 @@ class EngineSession(Protocol):
         """Close the session so it is never reused, for example after an unknown commit."""
         ...
 
+    async def prepare_dataset(self, sql: str, specs: tuple[ParameterSpec, ...],
+                              bound: BoundParameters | None = None) -> DatasetQuery:
+        """Describe a governed composable SELECT with private typed value slots."""
+        ...
+
+    async def autopilot_structure(self, sql: str, *, mapping: Mapping[str, str] | None = None,
+                                  sandbox: str | None = None) -> AutopilotStructure:
+        ...
+
+    async def verify_semantic_query(self, expected: str, supplied: str) -> bool:
+        ...
+
+    async def analyze(
+        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
+    ) -> StatementAnalysis:
+        """Parse, validate and classify ``sql`` as this session, without running it.
+
+        The engine's own frontend answers (STATEMENT_ANALYSIS.md): names
+        resolve in the session's database and schema, and ``bind`` reads a
+        query's output columns under its active role. On an engine whose
+        ``analyzes_statements`` is false it raises ``AnalysisUnavailable``;
+        nothing falls back to the app's grammar.
+        """
+        ...
+
     def wire_values(self, enabled: bool) -> AbstractContextManager[bool]:
         """While active, results keep the engine's wire encoding for a MySQL-wire client.
 
@@ -152,6 +244,8 @@ class EngineAdmin(Protocol):
 
     async def start(self) -> None: ...
 
+    async def session_time_zone(self) -> str | None: ...
+
     async def apply_global_time_zone(self) -> None: ...
 
     async def stop(self) -> None: ...
@@ -166,6 +260,22 @@ class Engine(Protocol):
     @property
     def signs_in_by_identity(self) -> bool:
         """Whether a caller's session opens by identity assertion, without a password."""
+        ...
+
+    @property
+    def binds_dataset_queries(self) -> bool: ...
+
+    @property
+    def analyzes_autopilot(self) -> bool: ...
+
+    @property
+    def verifies_semantic_queries(self) -> bool: ...
+
+    @property
+    def analyzes_statements(self) -> bool:
+        """Whether its sessions answer ``analyze`` (W5 R11). A consumer of the
+        app's grammar moves to ``analyze`` where this holds, and keeps its
+        current path elsewhere until the grammar is deleted at W5."""
         ...
 
     def connect_as_caller(
@@ -186,8 +296,22 @@ class Engine(Protocol):
         ...
 
     def connect_as_service_principal(
-        self, principal: str, password: str, *, purpose: str
-    ) -> AbstractAsyncContextManager[EngineSession]: ...
+        self,
+        principal: str,
+        password: str,
+        *,
+        purpose: str,
+        role: str | None = None,
+        acting_as: ActingAs | None = None,
+    ) -> AbstractAsyncContextManager[EngineSession]:
+        """A session as one of Nova's own service principals, for ``purpose``.
+
+        ``role`` is the service's own role. With ``acting_as`` (the task
+        worker only) the session runs as that owner for that work. An engine
+        that signs in by identity needs ``role``, and refuses work it cannot
+        act for, raising ``ServicePrincipalRefused``.
+        """
+        ...
 
     def adopt_authenticated(
         self, principal: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter

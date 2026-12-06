@@ -9,7 +9,7 @@ from app.common.audit import write_audit_log
 from app.common.identifiers import check_identifier
 from app.core.redis import session_store
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.query_autopilot.actions import action_sql
+from app.modules.query_autopilot.actions import action_sql, native_structure, require_native_action
 from app.modules.query_autopilot.aggregation import aggregate
 from app.modules.query_autopilot.correctness import prove_result
 from app.modules.query_autopilot.engine_state import (
@@ -184,6 +184,12 @@ class AutopilotService:
                 policy_revision=revision,
             )
             async with self.sql.connection(scope, session_id=user["session_id"]) as connection:
+                from app.sql_frontend.engine import current_engine
+
+                if value.enabled and current_engine().signs_in_by_identity:
+                    await connection.check_autopilot_sandbox(
+                        value.execution_principal, value.execution_role, value.sandbox_database,
+                    )
                 for source, target in value.table_mapping.items():
                     path, mapped = quote_path(source), quote_path(target)
                     if not mapped.startswith(
@@ -209,11 +215,28 @@ class AutopilotService:
             await self.audit(user, "ENROLL", value.id)
             return updated
 
+    async def validated_actions(
+        self, candidate: Candidate, *, sample_sql: str | None = None,
+        targets: tuple[str, ...] | None = None, session_id: str | None = None,
+        caller_scope: Scope | None = None,
+    ) -> tuple[str, ...]:
+        statements = action_sql(candidate, targets=targets, sample_sql=sample_sql)
+        if native_structure():
+            async with self.sql.connection(caller_scope or candidate.scope,
+                                           session_id=session_id) as caller:
+                for statement in statements:
+                    result = await caller.analyze(statement)
+                    if (result.error or len(result.statements) != 1
+                            or result.statements[0].error):
+                        raise ValueError("action_unsupported_by_native_engine")
+        return statements
+
     async def save_candidate(self, candidate: Candidate, user: dict) -> Candidate:
         with acting(request_actor(user)):
             return await self._save_candidate(candidate, user)
 
     async def _save_candidate(self, candidate: Candidate, user: dict) -> Candidate:
+        require_native_action(candidate.kind)
         enrollment_data = await self.repo.get("enrollments", candidate.enrollment_id)
         if not enrollment_data:
             raise ValueError("enrollment_not_found")
@@ -252,7 +275,16 @@ class AutopilotService:
             "DESTRUCTIVE",
             "SECURITY_POLICY",
         }:
-            action_sql(candidate)
+            if native_structure():
+                caller = SecurityContext.from_session(user, database=candidate.scope.database)
+                scope = candidate.scope.model_copy(update={
+                    "principal": caller.principal, "active_role": caller.active_role,
+                    "security_context_version": caller.security_context_version,
+                })
+                await self.validated_actions(candidate, session_id=user["session_id"],
+                                             caller_scope=scope)
+            else:
+                action_sql(candidate)
         elif candidate.kind in {"PLAN_BASELINE", "NATIVE_FEEDBACK"} and candidate.parameters:
             raise ValueError("unexpected_candidate_parameters")
         elif candidate.kind == "MATERIALIZED_VIEW":
@@ -372,6 +404,10 @@ class AutopilotService:
                 "id": identifier,
                 "request_hash": request_hash,
                 "candidate_id": candidate_id,
+                "enrollment_id": candidate.enrollment_id,
+                "enrollment_revision": candidate.enrollment_version,
+                "policy_version": candidate.policy_version,
+                "cohort_id": candidate.scope.cohort_id,
                 "candidate_version": version,
                 "candidate_binding": candidate.binding,
                 "kind": operation,
@@ -510,6 +546,18 @@ class AutopilotService:
     async def run_operation(self, job: dict) -> dict:
         kind = job["kind"]
         if kind == "aggregate":
+            if "enrollment_id" in job:
+                raw = await self.repo.get("enrollments", job["enrollment_id"])
+                family = await self.repo.get("families", job["family_id"])
+                if not raw or not family:
+                    return {"state": "BLOCKED", "reason": "job_enrollment_unavailable"}
+                enrollment = Enrollment.model_validate(raw)
+                if (not enrollment.enabled or not enrollment.replay_opt_in
+                        or enrollment.version != job["enrollment_revision"]
+                        or family.get("cohort_id") != enrollment.scope.cohort_id):
+                    return {"state": "BLOCKED", "reason": "job_enrollment_changed"}
+                await self.enrich([(enrollment, family)])
+                return {"state": "COMPLETED"}
             await self.enrich()
             result = await aggregate(self.repo)
             await self.propose_detected()
@@ -603,15 +651,31 @@ class AutopilotService:
         )
         return result
 
-    async def enrich(self) -> None:
+    async def enrich(self, bound: list[tuple[Enrollment, dict]] | None = None) -> None:
         # A bounded sweep lets the next scheduler tick make progress without
         # turning every user statement into a diagnostic replay.
-        for enrollment, family in await self.discovery_batch("enrich", limit=4):
+        from app.sql_frontend.engine import current_engine
+
+        families = bound if bound is not None else await self.discovery_batch("enrich", limit=4)
+        for enrollment, family in families:
             checkpoint_id = "enrichment:" + family["id"]
             checkpoint = await self.repo.get("jobs", checkpoint_id)
             if checkpoint and datetime.fromisoformat(checkpoint["through"]) > utcnow() - timedelta(
                 minutes=5
             ):
+                continue
+            if bound is None and current_engine().signs_in_by_identity:
+                policy = await self.policy()
+                if policy.collection_enabled:
+                    job_id = "enrich:" + digest([enrollment.id, enrollment.version,
+                                                 family["id"], int(utcnow().timestamp()) // 300])
+                    job = {
+                        "id": job_id, "version": 1, "state": "QUEUED", "kind": "aggregate",
+                        "family_id": family["id"], "enrollment_id": enrollment.id,
+                        "enrollment_revision": enrollment.version, "policy_version": policy.version,
+                        "cohort_id": enrollment.scope.cohort_id,
+                    }
+                    await self.repo.put("jobs", job_id, job, state="QUEUED", insert_only=True)
                 continue
             placeholder = Candidate(
                 id="enrichment",
@@ -675,7 +739,14 @@ class AutopilotService:
                         )
                     from app.sql_frontend.autopilot import materialized_view_shape
 
-                    mv = materialized_view_shape(sample)
+                    if native_structure():
+                        structure = await connection.autopilot_structure(sample)
+                        from app.sql_frontend.autopilot import MVShape
+
+                        mv = MVShape(structure.aggregate, None if structure.aggregate
+                                     else "grouped_aggregate_required")
+                    else:
+                        mv = materialized_view_shape(sample)
                     # Exact canonical shapes have compatible grouping and
                     # predicates. Different shapes require separate proof.
                     replay_records = await self.repo.page(
@@ -788,6 +859,10 @@ class AutopilotService:
                             "state": "QUEUED",
                             "version": 1,
                             "candidate_id": candidate.id,
+                            "enrollment_id": candidate.enrollment_id,
+                            "enrollment_revision": candidate.enrollment_version,
+                            "policy_version": candidate.policy_version,
+                            "cohort_id": candidate.scope.cohort_id,
                             "candidate_version": candidate.version,
                             "candidate_binding": candidate.binding,
                             "automatic": True,
@@ -803,6 +878,10 @@ class AutopilotService:
     async def run_experiment(
         self, candidate: Candidate, enrollment: Enrollment, policy: Policy, job: dict
     ) -> dict:
+        try:
+            require_native_action(candidate.kind)
+        except ValueError as exc:
+            return {"state": "BLOCKED", "reason": str(exc)}
         if (
             policy.mode == Mode.OBSERVE
             or candidate.policy_version != policy.version
@@ -836,24 +915,32 @@ class AutopilotService:
         try:
             sample_evidence = await self.sample_evidence(candidate)
             original = await self.read_sample(candidate, sample_evidence)
-            application_definition_digest = digest(action_sql(candidate, sample_sql=original))
-            replay = map_snapshot(
-                original,
-                enrollment.table_mapping,
-                candidate.scope.database,
-                enrollment.sandbox_database,
+            application_definition_digest = digest(
+                await self.validated_actions(candidate, sample_sql=original)
             )
             if not enrollment.control_families:
                 raise ValueError("untargeted_control_workload_required")
             control_candidate = candidate.model_copy(
                 update={"family_id": enrollment.control_families[0]}
             )
-            control = map_snapshot(
-                await self.sample(control_candidate),
-                enrollment.table_mapping,
-                candidate.scope.database,
-                enrollment.sandbox_database,
-            )
+            control_sql = await self.sample(control_candidate)
+            structures = {}
+            if native_structure():
+                async with self.sql.connection(candidate.scope) as source:
+                    for is_control, statement in [(False, original), (True, control_sql)]:
+                        structures[is_control] = await source.autopilot_structure(
+                            statement, mapping=enrollment.table_mapping,
+                            sandbox=enrollment.sandbox_database,
+                        )
+                replay, control = structures[False].replay, structures[True].replay
+                if not replay or not control:
+                    raise ValueError("gateway_snapshot_mapping_unavailable")
+            else:
+                replay, control = (
+                    map_snapshot(statement, enrollment.table_mapping, candidate.scope.database,
+                                 enrollment.sandbox_database)
+                    for statement in (original, control_sql)
+                )
             sandbox = Scope(
                 principal=enrollment.execution_principal,
                 active_role=enrollment.execution_role,
@@ -886,10 +973,11 @@ class AutopilotService:
                         },
                     }
                 )
-            statements = action_sql(trial_candidate, targets=targets, sample_sql=replay)
+            statements = await self.validated_actions(trial_candidate, targets=targets,
+                                                     sample_sql=replay)
             async with (
                 self.sql.connection(candidate.scope) as source_conn,
-                self.sql.connection(sandbox) as connection,
+                self.sql.connection(sandbox, sandbox=True) as connection,
             ):
                 group = check_identifier(enrollment.budget.resource_group, field="resource group")
                 if candidate.kind == "RESOURCE_GROUP":
@@ -1075,7 +1163,9 @@ class AutopilotService:
                     proof = prove_result(
                         result.rows,
                         result.column_types,
-                        ordered=deterministic_order(statement, result.columns, result.rows),
+                        ordered=(structures[is_control].ordered(result.columns, result.rows)
+                                 if structures else deterministic_order(
+                                     statement, result.columns, result.rows)),
                         max_rows=enrollment.budget.max_result_rows,
                         max_bytes=enrollment.budget.max_result_bytes,
                         truncated=result.truncated,
@@ -1394,6 +1484,7 @@ class AutopilotService:
             }
 
     async def owned_refresh_object(self, candidate, scope, connection) -> ObjectState:
+        require_native_action(candidate.kind)
         current = await inspect_object(self.sql, candidate, scope, connection)
         if not current.exists or not current.ready:
             raise ValueError("refresh_object_unavailable_or_not_fresh")
@@ -1481,7 +1572,7 @@ class AutopilotService:
         async with (
             exclusive(self.client, tuple("object:" + t for t in candidate.targets)),
             self.sql.connection(candidate.scope) as source,
-            self.sql.connection(sandbox) as connection,
+            self.sql.connection(sandbox, sandbox=True) as connection,
         ):
             await self.sql.execute(
                 "EXPLAIN " + await self.sample(candidate),
@@ -1506,6 +1597,10 @@ class AutopilotService:
     async def apply(
         self, candidate: Candidate, enrollment: Enrollment, policy: Policy, job: dict
     ) -> dict:
+        try:
+            require_native_action(candidate.kind)
+        except ValueError as exc:
+            return {"state": "BLOCKED", "reason": str(exc)}
         session = await session_store.get(job.get("actor_session_id", ""))
         authorized = bool(
             session
@@ -1555,7 +1650,7 @@ class AutopilotService:
             security_context_version=enrollment.version, database=enrollment.sandbox_database,
             policy_revision=candidate.scope.policy_revision,
         )
-        async with self.sql.connection(sandbox) as snapshot_connection:
+        async with self.sql.connection(sandbox, sandbox=True) as snapshot_connection:
             current_snapshot = await registered_snapshot_state(
                 self.sql, enrollment, sandbox, snapshot_connection,
             )
@@ -1568,7 +1663,7 @@ class AutopilotService:
             return {"state": "BLOCKED", "reason": "bound_replay_sample_unavailable"}
         sample = await self.read_sample(candidate, Evidence.model_validate(sample_record))
         try:
-            statements = action_sql(candidate, sample_sql=sample)
+            statements = await self.validated_actions(candidate, sample_sql=sample)
             reason = (
                 "application_definition_changed_since_experiment"
                 if experiment.get("application_definition_digest") != digest(statements)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.timezones import resolve_timezone
 
 from .contracts.common import (
@@ -70,19 +70,19 @@ class PreviewRows:
         self.count = 0
         self.bytes = sum(len(field.model_dump_json().encode()) for field in fields) + 1024
         if self.bytes > self.max_bytes:
-            raise NovaException("Preview schema exceeds its size limit", status_code=413)
+            raise LakeSpaceException("Preview schema exceeds its size limit", status_code=413)
         self.begun = False
 
     async def begin(self, columns: list[str], column_types: tuple[str, ...]) -> None:
         if self.begun or columns != [field.source_column for field in self.fields]:
-            raise NovaException("SCHEMA_STALE: inspect the source again", status_code=409)
+            raise LakeSpaceException("SCHEMA_STALE: inspect the source again", status_code=409)
         self.begun = True
 
     async def rows(self, rows: list[list]) -> None:
         for row in rows:
             self.count += 1
             if not self.begun or len(row) != len(self.fields) or self.count > self.limit + 1:
-                raise NovaException("Invalid preview result", status_code=502)
+                raise LakeSpaceException("Invalid preview result", status_code=502)
             if self.count > self.limit:
                 self.has_more = True
                 continue
@@ -96,11 +96,11 @@ class PreviewRows:
                     for value in values
                 )
             except (ValueError, KeyError, OverflowError):
-                raise NovaException(
+                raise LakeSpaceException(
                     "Preview contains an unsupported value", status_code=422
                 ) from None
             if self.bytes > self.max_bytes:
-                raise NovaException(
+                raise LakeSpaceException(
                     "Result exceeds its size limit; reduce the row limit", status_code=413
                 )
             self.values.append(values)

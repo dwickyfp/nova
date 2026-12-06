@@ -1,7 +1,7 @@
-"""Nova Catalog phase 2: connections, JDBC foreign catalogs, DDL, catalog grants.
+"""LakeSpace Catalog phase 2: connections, JDBC foreign catalogs, DDL, catalog grants.
 
 The engine, ``NOVA_SYSTEM``, and audit are faked. What is checked here is what
-Nova itself decides: which statements it builds, what it refuses before any
+LakeSpace itself decides: which statements it builds, what it refuses before any
 credential is resolved, and that no response, row, or audit entry carries an
 endpoint, a reference, or a credential it should not.
 """
@@ -177,7 +177,7 @@ def audits(monkeypatch):
 
 @pytest.fixture
 def engine(monkeypatch):
-    """The caller-side engine call; records the statements Nova sends."""
+    """The caller-side engine call; records the statements LakeSpace sends."""
     run = AsyncMock()
     monkeypatch.setattr(service.catalog_service, "_run_as_caller", run)
     monkeypatch.setattr(service.catalog_service, "_after_change", AsyncMock())
@@ -633,7 +633,7 @@ async def test_catalog_ddl_runs_through_query_service_and_proxy(monkeypatch, pro
         result = await svc.execute(sql, "nova_admin", "enc", role="ACCOUNTADMIN")
     assert result.error is None, result.error
     called.assert_awaited_once()
-    # Nova statements never reach the engine as typed.
+    # LakeSpace statements never reach the engine as typed.
     repository.execute_as_user.assert_not_awaited()
 
 

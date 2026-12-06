@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import asdict
 from functools import wraps
 from inspect import signature
-from typing import Any, ParamSpec
+from typing import TYPE_CHECKING, Any, ParamSpec
 
 import asyncmy
 
@@ -77,6 +77,10 @@ from app.storage.secrets import (
     drain_secret_resolution_facts,
 )
 
+if TYPE_CHECKING:
+    from app.sql_frontend.engine.port import EngineSession
+
+
 logger = logging.getLogger(__name__)
 _P = ParamSpec("_P")
 
@@ -102,10 +106,20 @@ def _observe_sql_execution(
         result = None
         try:
             with parsing_scope():
+                from app.sql_frontend.engine import current_engine
+
+                gateway_shape = current_engine().analyzes_autopilot
                 if parent is None:
                     identity.policy_revision = collector.policy_revision
+                    if (gateway_shape and provenance is None and not has_parameters
+                            and collector.observes(str(bound.get("sql", "")))):
+                        from hashlib import sha256
+
+                        identity.workload_digest = sha256(
+                            str(bound.get("sql", "")).encode()
+                        ).hexdigest()
                     identity.capture_profile = (
-                        provenance is None and not has_parameters
+                        not gateway_shape and provenance is None and not has_parameters
                         and collector.request_profile(identity, str(bound.get("sql", "")), bound)
                     )
                 try:
@@ -135,9 +149,13 @@ def _observe_sql_execution(
                                 result.fetch_ms = identity.fetch_ms
                             result.nova_ms = max(0, elapsed - (result.engine_roundtrip_ms or 0))
                         observed_sql = str(bound.get("sql", ""))
-                        if provenance is None and collector.observes(observed_sql):
+                        if (provenance is None and collector.observes(observed_sql)
+                                and (not gateway_shape or identity.gateway_shape is not None)):
                             from app.sql_frontend.fingerprint import fingerprint
 
+                            shape = identity.gateway_shape if gateway_shape else await run_sql_cpu(
+                                len(observed_sql), fingerprint, observed_sql
+                            )
                             collector.observe(
                                 identity=identity,
                                 sql=observed_sql,
@@ -146,9 +164,7 @@ def _observe_sql_execution(
                                 elapsed_ms=elapsed,
                                 kwargs=bound,
                                 result=result,
-                                shape=await run_sql_cpu(
-                                    len(observed_sql), fingerprint, observed_sql
-                                ),
+                                shape=shape,
                             )
         finally:
             EXECUTION.reset(token)
@@ -470,9 +486,13 @@ class QueryService:
             if delegated is not None:
                 connection, encrypted_password = delegated, ""
                 worker_session = True
+        from app.sql_frontend.engine import current_engine
+
+        provenance = current_dataset_query()
+        native_dataset = provenance is not None and current_engine().binds_dataset_queries is True
         # Normalize Nova's editor-friendly db.default.table notation to the
         # StarRocks-compatible db.table form before validation/execution.
-        normalized_sql = await run_sql_cpu(
+        normalized_sql = sql if native_dataset else await run_sql_cpu(
             len(sql), self._normalize_default_schema_qualification, sql
         )
 
@@ -522,6 +542,29 @@ class QueryService:
         from app.core.metadata_scope import acting_as_sync
 
         with acting_as_sync(security):
+            if native_dataset:
+                assert provenance is not None
+                status = "ERROR"
+                try:
+                    if (not worker_session or client_transaction or connection is None
+                            or not role or type(max_rows) is not int
+                            or not 1 <= max_rows <= 100_000):
+                        raise SemanticError("Dataset execution requires a bounded caller session")
+                    result = await self._repo.execute_as_user(
+                        sql, username, "", database=database, role=role, max_rows=max_rows,
+                        connected=connection, parameters=parameters, row_sink=row_sink,
+                    )
+                    if not result.error:
+                        status = "SUCCESS"
+                    return result
+                finally:
+                    await write_audit_log(
+                        event_type="query", action="execute", status=status, object_type="dataset",
+                        object_name=str(provenance.dataset_id), user_name=username,
+                        active_role=role,
+                        session_id=session_id, security_context_version=security_context_version,
+                        database_name=database, schema_name=schema, sql_text=provenance.label,
+                    )
             context = ExecutionContext(
                 username=username,
                 encrypted_password=encrypted_password,
@@ -688,7 +731,7 @@ class QueryService:
         Best-effort, like the pre-engine refusal audit: an audit outage must not
         turn a resolvable stage query into an error.
 
-        No-op when no reference was configured, so the ``nova.yaml``-only path
+        No-op when no reference was configured, so the ``lakespace.yaml``-only path
         writes exactly the rows it wrote before.
         """
         facts = drain_secret_resolution_facts()
@@ -797,6 +840,7 @@ class QueryService:
         role: str | None = None,
         session_id: str | None = None,
         allow_stage_export: bool = False,
+        gateway_session: EngineSession | None = None,
     ) -> QueryResult | None:
         """Refuse a script before any of its statements runs.
 
@@ -815,6 +859,27 @@ class QueryService:
             try:
                 for stmt_sql in statements:
                     analysis = None
+                    if gateway_session is not None:
+                        from app.common.sql_guard import guard_sql
+                        from app.sql_frontend.analysis.semantics import confirmation_policy
+
+                        await run_sql_cpu(
+                            len(stmt_sql), guard_sql, stmt_sql,
+                            allow_stage_export=allow_stage_export,
+                        )
+                        try:
+                            checked = await gateway_session.analyze(stmt_sql)
+                        except Exception:
+                            raise SemanticError("Engine preflight is unavailable") from None
+                        if checked.error or len(checked.statements) != 1:
+                            raise SemanticError("The engine refused the SQL statement")
+                        item = checked.statements[0]
+                        analysis = Analysis(
+                            item.effects, confirmation_policy(item.effects), item.kind
+                        )
+                        if item.error:
+                            raise SemanticError("The engine refused the SQL statement")
+                        continue
                     normalized = await run_sql_cpu(
                         len(stmt_sql),
                         self._guarded,

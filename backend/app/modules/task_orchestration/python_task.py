@@ -1,16 +1,16 @@
-"""Run a ``LANGUAGE PYTHON`` task in a one-run sandbox with novaduck.
+"""Run a ``LANGUAGE PYTHON`` task in a one-run sandbox with lakespace.
 
 A Python task is a script, not a procedure: ``CREATE TASK ... LANGUAGE PYTHON
 PACKAGES = ('name==1.2.3') AS $$ ... $$``. Each run gets its own sandbox from
 the notebook runtime image (OpenSandbox), so it has what a notebook kernel
-has: ``novaduck.connect()`` attached to every catalog the run's role sees,
-``con.write`` / ``con.merge_into`` / ``con.put`` handled by Nova as the run's
+has: ``lakespace.connect()`` attached to every catalog the run's role sees,
+``con.write`` / ``con.merge_into`` / ``con.put`` handled by LakeSpace as the run's
 user, and pandas, pyarrow, polars and DuckDB preinstalled.
 
 Identity follows the SQL task rules:
 
 * a **manual** run (Run button, ``EXECUTE TASK``) reads and writes as the
-  person who started it, under the task's owner role. Their Nova session must
+  person who started it, under the task's owner role. Their LakeSpace session must
   still have that role active, or the run fails rather than switch roles;
 * a **scheduled** run acts as the service account bound to the owner role.
   The worker first proves it may impersonate that account with that role
@@ -167,7 +167,7 @@ async def run_python_task(
         )
     if not settings.NOTEBOOK_PROXY_ADDRESS:
         raise NodeExecutionError(
-            "Python tasks read Nova data through the MySQL proxy, which runtimes "
+            "Python tasks read LakeSpace data through the MySQL proxy, which runtimes "
             "cannot reach on this deployment (NOTEBOOK_PROXY_ADDRESS)"
         )
     if not spec.active_role:
@@ -194,7 +194,7 @@ async def run_python_task(
 @dataclass
 class _Identity:
     session: data_tokens.TokenSession
-    #: Scheduled runs: the verified impersonated connection Nova uses for the
+    #: Scheduled runs: the verified impersonated connection LakeSpace uses for the
     #: kernel's write requests (con.write, con.merge_into, con.put).
     connection: Any = None
 
@@ -379,7 +379,7 @@ async def _call(
     heartbeat,
     on_stream: Callable[[KernelEvent], None] | None = None,
 ) -> dict[str, Any]:
-    """A trusted ``nova_runtime`` call; its payload, or ProviderError."""
+    """A trusted ``lakespace_runtime`` call; its payload, or ProviderError."""
     payload: dict[str, Any] = {}
     error: dict[str, Any] = {}
 
@@ -459,11 +459,11 @@ async def _bootstrap(
     if not result.get("ready"):
         raise NodeExecutionError("The Python runtime's DuckDB did not start")
     if not (result.get("nova") or {}).get("attached"):
-        raise NodeExecutionError("The Python runtime could not reach Nova data")
+        raise NodeExecutionError("The Python runtime could not reach LakeSpace data")
 
 
 async def _catalogs(identity: _Identity) -> list[dict[str, str]]:
-    """Catalogs novaduck attaches: the ones the run's role sees and that answer."""
+    """Catalogs lakespace attaches: the ones the run's role sees and that answer."""
     if identity.connection is None:
         from app.modules.notebooks.runtime.worker import visible_catalogs
 
@@ -491,7 +491,7 @@ async def _catalogs(identity: _Identity) -> list[dict[str, str]]:
                 except Exception as exc:  # noqa: BLE001 - listed with its error
                     item["error"] = type(exc).__name__
                 catalogs.append(item)
-    except Exception:  # noqa: BLE001 - Nova data still works without extra catalogs
+    except Exception:  # noqa: BLE001 - LakeSpace data still works without extra catalogs
         logger.warning("Could not list catalogs for a Python task run", exc_info=True)
     return catalogs[:MAX_ATTACHED_CATALOGS]
 
@@ -612,7 +612,7 @@ async def _rpc(
         return
     from app.modules.query.service import delegated_connection
 
-    # A delegated session has no password: Nova's own writes for it run on the
+    # A delegated session has no password: LakeSpace's own writes for it run on the
     # verified impersonated connection.
     with delegated_connection(identity.session.username, identity.connection):
         await rpc.handle(sandboxes, handle, identity.session.session_id, request_id)

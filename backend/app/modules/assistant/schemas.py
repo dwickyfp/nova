@@ -17,7 +17,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
-from app.modules.assistant.app_context import NevaAppContext
+from app.modules.assistant.app_context import AstroAppContext
 from app.modules.assistant.attachments import validate_attachments
 
 
@@ -169,7 +169,7 @@ class MessageRequest(BaseModel):
     )
     model: str | None = Field(default=None, max_length=256)
     provider_id: str | None = Field(default=None, max_length=64)
-    app_context: NevaAppContext | None = None
+    app_context: AstroAppContext | None = None
     #: Files the person attached: text is read as data, images by name only.
     attachments: list[AttachmentInput] = Field(default_factory=list, max_length=3)
     #: Files uploaded ahead of the message (A7), by the ids the upload returned.

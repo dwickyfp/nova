@@ -1,4 +1,4 @@
-# Nova Notebook
+# LakeSpace Notebook
 
 Status: implemented on `feat/nova-notebook` (2026-11-10). Design source:
 [spec](proposals/nova-notebook-spec.md). Evidence and pinned versions:
@@ -6,9 +6,9 @@ Status: implemented on `feat/nova-notebook` (2026-11-10). Design source:
 
 A notebook is a Jupyter document in the user's Workspace whose Python and SQL
 cells run in a governed, isolated runtime: one OpenSandbox container per active
-notebook, a persistent Python kernel, and DuckDB connected natively to Nova.
-`con = novaduck.connect()` is that DuckDB with every catalog the user's role
-sees attached (Nova, Postgres, Snowflake), and it writes back to Nova tables,
+notebook, a persistent Python kernel, and DuckDB connected natively to LakeSpace.
+`con = lakespace.connect()` is that DuckDB with every catalog the user's role
+sees attached (LakeSpace, Postgres, Snowflake), and it writes back to LakeSpace tables,
 stages and, through governed write-back, Postgres and Snowflake tables.
 
 ## Shape
@@ -16,38 +16,38 @@ stages and, through governed write-back, Postgres and Snowflake tables.
 ```
 Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis queue + per-runtime lease
         ▲ SSE (Last-Event-ID)              │                         │
-        └── Redis stream nova:nb:ev:<nb>@<person> ◄─┴── notebook runtime worker (nova-worker)
+        └── Redis stream lakespace:nb:ev:<nb>@<person> ◄─┴── notebook runtime worker (lakespace-worker)
                                                     │ OpenSandbox SDK 1.2.0
                                                     ▼
                                   opensandbox-server (compose, only holder of docker.sock)
                                                     │ one container per active runtime
                                                     ▼
-          nova-notebook-runtime: Jupyter kernel + execd + nova_runtime (+ egress sidecar)
-      con = novaduck ── ATTACH nova, pg_shop, sf_… (TYPE mysql) ──► MySQL proxy :4406
+          lakespace-notebook-runtime: Jupyter kernel + execd + lakespace_runtime (+ egress sidecar)
+      con = lakespace ── ATTACH nova, pg_shop, sf_… (TYPE mysql) ──► MySQL proxy :4406
                          one attach per catalog, notebook data token, as the user's role
       con.write / merge_into / put ── request file + stderr marker ──► worker (as the user)
-                         Nova: QueryService · stage: stage service · Postgres/Snowflake: write-back
+                         LakeSpace: QueryService · stage: stage service · Postgres/Snowflake: write-back
 ```
 
 | Piece | Owner | Notes |
 |---|---|---|
 | Document (`.ipynb`) | `backend/app/modules/notebooks/document.py`, `documents.py` | nbformat 4.5; stable cell ids; `metadata.nova` holds kind, result name, SQL engine, revision. Outputs are never saved in the file. Stored through `WorkspaceService` (single writer) with revision checks under a Redis lock. |
 | Runtime state | `notebooks/runtime/state.py` | Redis only: live runtime hash, notebook → runtime, queues, leases, in-flight executions, cancel flags, events. |
-| Worker | `notebooks/runtime/worker.py` | Runs inside `nova-worker`. Drains one FIFO queue per runtime under a lease; the only writer of runtime status and execution rows. Idle stop, lifetime cap, reconciliation of orphans and lost sandboxes. |
+| Worker | `notebooks/runtime/worker.py` | Runs inside `lakespace-worker`. Drains one FIFO queue per runtime under a lease; the only writer of runtime status and execution rows. Idle stop, lifetime cap, reconciliation of orphans and lost sandboxes. |
 | Sandbox seam | `notebooks/runtime/provider.py`, `opensandbox_provider.py` | Only the adapter imports the SDK. It reads execd's raw event stream to keep MIME bundles (the pinned SDK keeps only text). |
-| Kernel side | `docker/notebook-runtime/nova_runtime/` | Bootstrap (DuckDB, `nova` attach, display capture), SQL bridge, `{{name}}` references, bounded table previews, variables, package installs. Tested inside the image. |
+| Kernel side | `docker/notebook-runtime/lakespace_runtime/` | Bootstrap (DuckDB, `nova` attach, display capture), SQL bridge, `{{name}}` references, bounded table previews, variables, package installs. Tested inside the image. |
 | Durable rows | `notebooks/repository.py` | `CONFIG_NOTEBOOK_RUNTIMES`, `CONFIG_NOTEBOOK_EXECUTIONS` (written once per execution), `CONFIG_NOTEBOOK_PACKAGES`. Output payloads are objects beside the Workspace (`.notebook-outputs/`). |
 | Data tokens | `access_control/data_tokens.py` | Session-bound proxy passwords by purpose (`bi`, `notebook`, `task`). |
-| Python tasks | `task_orchestration/python_task.py` | `CREATE TASK … LANGUAGE PYTHON` runs once per task run in its own sandbox from this image, with novaduck and the same write requests ([task manager](08-task-manager.md#script-and-python-tasks)). Its sandboxes (`task-…` runtime ids) are left alone by the notebook reconciler. |
+| Python tasks | `task_orchestration/python_task.py` | `CREATE TASK … LANGUAGE PYTHON` runs once per task run in its own sandbox from this image, with lakespace and the same write requests ([task manager](08-task-manager.md#script-and-python-tasks)). Its sandboxes (`task-…` runtime ids) are left alone by the notebook reconciler. |
 | UI | `frontend/src/features/workspaces/notebook/` | Notebook tab in Workspaces. |
 | Neva | `assistant/tools/notebook.py`, `client_capability.py`, `skill_library/notebook.md` | Reads the open notebook, proposes cells (with a title), runs cells and installs packages only with approval. |
-| Kernel requests | `notebooks/runtime/rpc.py`, `nova_runtime/novaduck.py` | `con.write`, `con.merge_into`, `con.put`: the kernel asks, the worker does it as the user. |
+| Kernel requests | `notebooks/runtime/rpc.py`, `lakespace_runtime/lakespace.py` | `con.write`, `con.merge_into`, `con.put`: the kernel asks, the worker does it as the user. |
 | Write-back | `catalog/writeback.py`, `catalog/sources/writes.py`, `sources/postgres.py`, `sources/snowflake.py` | Governed writes to Postgres and Snowflake catalogs with a separate write credential. |
 
 ## Governance
 
-- **Identity.** A runtime reads Nova data as the signed-in user under their
-  active role. The worker mints a *notebook data token* bound to the Nova
+- **Identity.** A runtime reads LakeSpace data as the signed-in user under their
+  active role. The worker mints a *notebook data token* bound to the LakeSpace
   session (principal, role, security-context version) **and** to the runtime:
   it stops working when the runtime stops, the role changes, or the session
   ends. The proxy re-checks the binding before every command. On the gateway
@@ -80,7 +80,7 @@ Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis 
   and trusted users, not hostile tenants (see Limits).
 - **Audit.** Runtime start/stop, every execution (source revision, not source),
   package installs, notebook proxy logins refused and statements refused.
-- **Kernel names.** `db`, `duckdb` and `novaduck` are in every kernel; the
+- **Kernel names.** `db`, `duckdb` and `lakespace` are in every kernel; the
   image pins `pytz`, which DuckDB needs for TIMESTAMP WITH TIME ZONE values.
 - **Shared notebooks.** A notebook in a shared workspace (see below) is one
   file, but each person who runs it gets their own runtime, queue, events and
@@ -119,20 +119,20 @@ the shared workspaces they own or that are shared with one of their roles.
   view-only workspace open read-only; notebooks there can be run but not
   edited.
 
-## Catalogs and writes (novaduck)
+## Catalogs and writes (lakespace)
 
 - **Attaches.** At runtime start the worker lists the catalogs the role sees
   (`SHOW CATALOGS` as the user) and checks each external one
   (`SHOW DATABASES FROM <catalog>`, 20 s). The kernel attaches every catalog
-  that answers, under its Nova name (`nova` for `default_catalog`), each with
+  that answers, under its LakeSpace name (`nova` for `default_catalog`), each with
   the handshake database `<catalog>.`. A catalog that does not answer is
   listed in `con.catalogs()` with its error and not attached: DuckDB reads
   every attached catalog's schemas when it lists any, so one broken catalog
   would otherwise break them all.
-- **Nova tables.** Plain DuckDB SQL writes through the attach
+- **LakeSpace tables.** Plain DuckDB SQL writes through the attach
   (`INSERT INTO nova.db.t …`, `CREATE TABLE nova.db.t AS …`). `con.write` and
   `con.merge_into` hand larger data to the worker, which writes it as the user
-  through QueryService: batched `INSERT` / `INSERT OVERWRITE`, and Nova's
+  through QueryService: batched `INSERT` / `INSERT OVERWRITE`, and LakeSpace's
   `MERGE INTO` (primary-key tables) with a literal source, values rendered by
   the proxy's escaping `sql_literal`.
 - **Stages.** `con.put(data, "@stage/path/file.parquet|csv|json")` (or a local
@@ -186,10 +186,10 @@ the shared workspaces they own or that are shared with one of their roles.
 SQL cells run in the kernel's DuckDB, with local files, every attached
 catalog (filter pushdown through each attach) and `{{name}}` references to
 earlier results or Python values (scalars bind as parameters, frames register
-under generated names; nothing is spliced as text). Nova-only SQL (stage
-reads, Nova functions) runs through `con.nova(sql)`. Notebooks saved with the
+under generated names; nothing is spliced as text). LakeSpace-only SQL (stage
+reads, LakeSpace functions) runs through `con.nova(sql)`. Notebooks saved with the
 earlier per-cell engine choice keep running: an `engine: nova` cell still
-sends its statement to Nova, and the cell offers to move to DuckDB.
+sends its statement to LakeSpace, and the cell offers to move to DuckDB.
 
 A named SQL result is a lazy DuckDB relation in Python. Previews are bounded
 (`NOTEBOOK_PREVIEW_ROWS`), never counted with an extra query.
@@ -205,7 +205,7 @@ DuckDB's `mysql` scanner needed these proxy changes:
 - `START TRANSACTION READ ONLY` is answered by the proxy (writes refused until
   `COMMIT`/`ROLLBACK`).
 - On a notebook connection, the scanner's four catalog queries
-  (`app/proxy/notebook_metadata.py`) follow Nova's catalog rule instead of raw
+  (`app/proxy/notebook_metadata.py`) follow LakeSpace's catalog rule instead of raw
   `information_schema`, which Ranger can refuse to a role that may still read
   its own tables: schemas come from `SHOW DATABASES` (hidden databases
   removed); columns from the scanner's own query, or `SHOW FULL COLUMNS` per
@@ -213,7 +213,7 @@ DuckDB's `mysql` scanner needed these proxy changes:
 - Binary columns (`VARBINARY`, BLOB) carry `BINARY_FLAG` (and `BLOB_FLAG`) as a
   MySQL server sends them; without it the scanner reads them as VARCHAR and
   refuses bytes that are not UTF-8.
-- The scanner pushes timestamps down as `TIMESTAMP '...'`. Nova's grammar
+- The scanner pushes timestamps down as `TIMESTAMP '...'`. LakeSpace's grammar
   accepts that literal and the native planner lowers it to `DATETIME '...'`,
   the engine's spelling (`app/sql_frontend/literals.py`).
 
@@ -228,9 +228,9 @@ DuckDB's `mysql` scanner needed these proxy changes:
   `/workspace` at start and on upload. Files the code writes to
   `/workspace/outputs` are copied back when the runtime stops.
 
-A worked example, `docs/examples/novaduck-tour.ipynb`, reads Nova, Postgres
+A worked example, `docs/examples/lakespace-tour.ipynb`, reads LakeSpace, Postgres
 and Snowflake in one notebook, unions and aggregates them, upserts the result
-into a Nova primary-key table (created with `CALL mysql_execute('nova', ...)`)
+into a LakeSpace primary-key table (created with `CALL mysql_execute('nova', ...)`)
 and a Postgres table, and checks both match. Upserting again updates the same
 rows.
 
@@ -241,11 +241,11 @@ rows.
   `notebook_context`, proposes cells through `notebook.propose_cell` (the
   person accepts, accepts and runs, or dismisses a diff), and runs a cell or
   adds a package only after approval each time.
-- **Add to Dataviz** is offered for a SQL cell that reads only attached Nova
+- **Add to Dataviz** is offered for a SQL cell that reads only attached LakeSpace
   catalogs (no local files, Python values or `{{refs}}`). The kernel lists the
   tables the query reads (`duckdb.get_table_names`), rewrites the `nova`
   qualifier to `default_catalog` with DuckDB's tokenizer, and the worker checks
-  the statement in Nova as the user (`SELECT * FROM (…) LIMIT 0`); only then
+  the statement in LakeSpace as the user (`SELECT * FROM (…) LIMIT 0`); only then
   does the table carry `nova_sql`. The Dataviz resolver (`thread_id`
   `notebook:<id>`) uses it when the cell is unchanged since the run and the
   role is the same. Other results report `NO_PROVENANCE`.
@@ -270,9 +270,9 @@ rows.
 
 ## Configuration
 
-`backend/app/core/config.py`, section "Nova Notebook runtimes". The required
+`backend/app/core/config.py`, section "LakeSpace Notebook runtimes". The required
 deployment values are `OPENSANDBOX_API_KEY` (same as the server's
-`NOVA_OPENSANDBOX_API_KEY`) and `NOTEBOOK_PROXY_ADDRESS` (how a sandbox reaches
+`LAKESPACE_OPENSANDBOX_API_KEY`) and `NOTEBOOK_PROXY_ADDRESS` (how a sandbox reaches
 the proxy, as an IP). The rest are limits with bounded defaults: 3 runtimes,
 2 per user, 1 CPU / 1 GiB each, 20 min idle stop, 4 h lifetime, 5 min per
 cell. Without `OPENSANDBOX_API_KEY` notebooks open and edit, and starting a
@@ -285,7 +285,7 @@ runtime says runtimes are not set up.
 - Notebooks are per user, like Workspace files: no sharing, viewer or runner
   roles yet.
 - Notebook writes autocommit per statement; a write-back call is one
-  transaction on the source, a Nova `con.write` of many batches is not.
+  transaction on the source, a LakeSpace `con.write` of many batches is not.
 - Write-back needs the backend to reach the source's host. A host-run dev
   backend cannot reach compose-only hosts (the `catalog-test-postgres`
   fixture); the containerised backend can.
@@ -295,5 +295,5 @@ runtime says runtimes are not set up.
   matplotlib), server-side filter/sort over a live result, real-time
   co-editing, an approval workflow for packages outside the allowlist,
   standalone `python main.py` bootstrap.
-- External catalogs are reached through Nova-engine SQL; the DuckDB `nova`
+- External catalogs are reached through LakeSpace-engine SQL; the DuckDB `nova`
   attach lists the default catalog.

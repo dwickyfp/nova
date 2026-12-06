@@ -1,6 +1,6 @@
 """Bring the benchmark's ``demo_sales`` Semantic View to its second version.
 
-    cd backend && NOVA_BENCH_PASSWORD=... \\
+    cd backend && LAKESPACE_BENCH_PASSWORD=... \\
         uv run python -m tests.benchmark.studio_capability.semantic_view_v2 [--apply]
 
 The view is created by the benchmark setup in the shared metadata store, owned

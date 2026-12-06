@@ -40,7 +40,7 @@ def stop(*_):
     raise SystemExit(0)
 signal.signal(signal.SIGTERM, stop)
 signal.signal(signal.SIGINT, stop)
-if os.environ.get('FAKE_CRASH') == '1' and os.environ.get('NOVA_PROCESS_ROLE') == 'query':
+if os.environ.get('FAKE_CRASH') == '1' and os.environ.get('LAKESPACE_PROCESS_ROLE') == 'query':
     time.sleep(0.4)
     raise SystemExit(7)
 while True:
@@ -56,7 +56,7 @@ while True:
         "CHILD_RECORD": str(tmp_path / "children"), "DEV_STARTUP_SECONDS": "1",
     }
     names = ["BACKEND_PORT", "QUERY_PORT", "PROXY_PORT"] + [
-        f"NOVA_METRICS_{name}_PORT" for name in (
+        f"LAKESPACE_METRICS_{name}_PORT" for name in (
             "SCHEDULER", "WORKER", "PROXY", "INGESTION_WORKER", "ML_WORKER",
             "NOTEBOOK_WORKER", "AUTOMATION_WORKER", "AUTOPILOT_WORKER", "MAINTENANCE_WORKER",
             "OUTBOX_WORKER",

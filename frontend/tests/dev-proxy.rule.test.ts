@@ -19,8 +19,8 @@ async function upstream(owner: string) {
 }
 
 beforeAll(async () => {
-  vi.stubEnv('NOVA_WEB_API_URL', await upstream('web'))
-  vi.stubEnv('NOVA_QUERY_API_URL', await upstream('query'))
+  vi.stubEnv('LAKESPACE_WEB_API_URL', await upstream('web'))
+  vi.stubEnv('LAKESPACE_QUERY_API_URL', await upstream('query'))
   const config = typeof novaConfig === 'function'
     ? await novaConfig({ command: 'serve', mode: 'test' })
     : await novaConfig

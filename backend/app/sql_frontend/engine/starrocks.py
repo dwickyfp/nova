@@ -13,13 +13,18 @@ timing behavior.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
+from app.common.identifiers import check_identifier
+from app.sql_frontend.engine.autopilot import AutopilotStructure
+from app.sql_frontend.engine.dataset import DatasetQuery
+from app.sql_frontend.engine.port import ActingAs, AnalysisUnavailable, ServicePrincipalRefused
 
 if TYPE_CHECKING:
     from app.modules.access_control.role_activation import RoleAssignments
@@ -30,13 +35,46 @@ if TYPE_CHECKING:
     from app.sql_frontend.capabilities.starrocks import EngineCapabilities
     from app.sql_frontend.context import ExecutionContext
     from app.sql_frontend.engine.admin import StarRocksAdmin
+    from app.sql_frontend.engine.analysis import StatementAnalysis
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
-    from app.sql_frontend.parameters import BoundParameters
+    from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
 
 #: SERVER_STATUS_AUTOCOMMIT. An adopted session must report the server's
 #: autocommit status or ``Cursor`` sends spurious COMMITs.
 SERVER_STATUS_AUTOCOMMIT = 1 << 1
+
+
+#: A StarRocks account a task may run as: never quoted unchecked.
+_ACCOUNT = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,127}")
+
+
+async def _set_service_role(cur: Any, role: str) -> None:
+    try:
+        await cur.execute(f"SET ROLE {role}")
+        await cur.execute("SELECT CURRENT_ROLE() AS nova_active_role")
+        row = await cur.fetchone()
+    except Exception as exc:
+        raise ServicePrincipalRefused(
+            f"the service role is unavailable ({type(exc).__name__})"
+        ) from None
+    actual = str(row.get("nova_active_role", "") if isinstance(row, dict) else "")
+    if actual.strip("[]`' ") != role:
+        raise ServicePrincipalRefused("StarRocks did not confirm the service role")
+
+
+async def _execute_as(cur: Any, owner: str) -> None:
+    try:
+        await cur.execute(f"EXECUTE AS '{owner}'@'%' WITH NO REVERT")
+        await cur.execute("SELECT CURRENT_USER() AS nova_effective_user")
+        row = await cur.fetchone()
+    except Exception:
+        raise ServicePrincipalRefused(
+            f"Task worker is not authorized to execute as user {owner!r}"
+        ) from None
+    actual = str(row.get("nova_effective_user", "") if isinstance(row, dict) else "")
+    if actual.replace("'", "") != f"{owner}@%":
+        raise ServicePrincipalRefused(f"StarRocks did not confirm execution user {owner!r}")
 
 
 #: The service principals Nova runs engine work as, by purpose.
@@ -107,6 +145,22 @@ class StarRocksSession:
     async def select_database(self, name: str) -> None:
         await self._handle.select_db(name)
 
+    async def prepare_dataset(self, sql: str, specs: tuple[ParameterSpec, ...],
+                              bound: BoundParameters | None = None) -> DatasetQuery:
+        raise AnalysisUnavailable("Dataset query binding requires the LakeSpace gateway")
+
+    async def autopilot_structure(self, sql: str, *, mapping: Mapping[str, str] | None = None,
+                                  sandbox: str | None = None) -> AutopilotStructure:
+        raise AnalysisUnavailable("Autopilot structural analysis requires the LakeSpace engine")
+
+    async def verify_semantic_query(self, expected: str, supplied: str) -> bool:
+        raise AnalysisUnavailable("Semantic verification requires the LakeSpace engine")
+
+    async def analyze(
+        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
+    ) -> StatementAnalysis:
+        raise AnalysisUnavailable("Statement analysis runs on the LakeSpace engine only")
+
     @contextmanager
     def wire_values(self, enabled: bool) -> Iterator[bool]:
         """Keep text values as the engine sent them, for a MySQL-wire client.
@@ -163,6 +217,12 @@ class StarRocksEngine:
 
     name = "starrocks"
     signs_in_by_identity = False
+    #: Statement analysis is the gateway's (W5 R11); StarRocks has none.
+    binds_dataset_queries = False
+    analyzes_autopilot = False
+
+    verifies_semantic_queries = False
+    analyzes_statements = False
 
     @asynccontextmanager
     async def _connect(
@@ -207,27 +267,52 @@ class StarRocksEngine:
 
     @asynccontextmanager
     async def _connect_service(
-        self, principal: str, password: str, purpose: str
+        self, principal: str, password: str, purpose: str, role: str | None,
+        acting_as: ActingAs | None,
     ) -> AsyncIterator[StarRocksSession]:
         from app.core.database import db
 
         if purpose not in SERVICE_PURPOSES:
             raise ValueError(f"Unknown service-principal purpose: {purpose!r}")
+        if acting_as is not None:
+            if purpose != "task_worker_impersonation":
+                raise ValueError("Only the task worker acts as an owner")
+            # A stored owner is never interpolated into EXECUTE AS unchecked.
+            if not _ACCOUNT.fullmatch(acting_as.owner):
+                raise ServicePrincipalRefused("invalid task execution account")
+        role = check_identifier(role, field="service role") if role else None
         async with db.user_conn(principal, password) as conn:
-            yield StarRocksSession(principal, conn)
+            session = StarRocksSession(principal, conn)
+            if role or acting_as is not None:
+                async with session.cursor(dicts=True) as cur:
+                    if role:
+                        await _set_service_role(cur, role)
+                    if acting_as is not None:
+                        await _execute_as(cur, acting_as.owner)
+            yield session
 
     def connect_as_service_principal(
-        self, principal: str, password: str, *, purpose: str
+        self,
+        principal: str,
+        password: str,
+        *,
+        purpose: str,
+        role: str | None = None,
+        acting_as: ActingAs | None = None,
     ) -> AbstractAsyncContextManager[StarRocksSession]:
         """Open a session as one of Nova's own engine accounts, never for a caller's data.
 
         Only the purposes in ``SERVICE_PURPOSES`` exist. Each keeps its own
-        identity and authorization checks: the task worker validates the owner
-        and impersonates it with ``EXECUTE AS``; the stream writer journals
-        stream changes in the same engine transaction as the data. A caller's
-        data access uses ``connect_as_caller``.
+        identity and authorization checks. ``role`` is activated and confirmed
+        first. With ``acting_as`` the task worker impersonates the owner with
+        ``EXECUTE AS`` and the engine confirms the effective user; StarRocks
+        checks its ``IMPERSONATE`` grant. The owner's role and the work
+        reference are the caller's to apply: StarRocks sets the role on the
+        session afterwards. The stream writer journals stream changes in the
+        same engine transaction as the data. A caller's data access uses
+        ``connect_as_caller``.
         """
-        return self._connect_service(principal, password, purpose)
+        return self._connect_service(principal, password, purpose, role, acting_as)
 
     def adopt_authenticated(
         self, principal: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter

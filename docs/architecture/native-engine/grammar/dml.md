@@ -27,7 +27,7 @@ expr_or_default ::= expr | DEFAULT
 - Multi-table insert (`INSERT ALL`, `INSERT FIRST`) is `[P2]`: it needs a
   multi-table commit.
 
-What the engine serves today (`nova-sql` with `nova-gateway`):
+What the engine serves today (`lakespace-sql` with `lakespace-gateway`):
 
 - `INSERT [OVERWRITE] INTO t [(columns) | BY NAME] VALUES ... | query` into
   an Iceberg table, as one snapshot (`OVERWRITE` as one `overwrite`
@@ -59,8 +59,11 @@ What the engine serves today (`nova-sql` with `nova-gateway`):
   database the deployment configures without write credentials: `INSERT`,
   `INSERT OVERWRITE`, `UPDATE`, `DELETE` and `MERGE` fail with
   `LAKESPACE_FEATURE_UNSUPPORTED` and commit nothing, whatever the role's
-  privileges. Linked databases (NSQL-DDL-020) are not served yet; their
-  refusal is added with them, so NSQL-DML-013 stays pending.
+  privileges. The same holds for a table of a linked database (`CREATE
+  DATABASE ... FROM CONNECTION`, NSQL-DDL-020), inside a transaction too:
+  the refusal comes before the source table is opened, and a role without
+  `USAGE` on the linked database or its connection is refused with
+  `LAKESPACE_PERMISSION_DENIED` first (NSQL-DML-013).
 - The result is one row, `rows_inserted`; a Flight SQL update returns the
   same count. An `INSERT` into a change-tracked table is a change that its
   streams return.
@@ -86,7 +89,7 @@ If one target row matches more than one source row through `FROM`, the
 statement fails with `LAKESPACE_DML_NONDETERMINISTIC` and writes nothing. No
 parameter turns this check off.
 
-What the engine serves today (`nova-sql` with `nova-gateway`), for `UPDATE`
+What the engine serves today (`lakespace-sql` with `lakespace-gateway`), for `UPDATE`
 and `DELETE` alike:
 
 - One target table. Without `FROM` or `USING`, the `WHERE` condition and
@@ -219,7 +222,7 @@ Rules (decision Q4):
    `LAKESPACE_SERIALIZATION_CONFLICT` (SQLSTATE `40001`); the client may retry the
    whole transaction.
 6. **Unknown outcome.** When the commit outcome cannot be confirmed, the
-   statement fails with `LAKESPACE_COMMIT_OUTCOME_UNKNOWN` (SQLSTATE `08007`). Nova
+   statement fails with `LAKESPACE_COMMIT_OUTCOME_UNKNOWN` (SQLSTATE `08007`). LakeSpace
    never retries it automatically; the outcome is checked by query ID.
 7. **One spelling.** `START TRANSACTION`, `BEGIN TRANSACTION`, `BEGIN WORK`,
    `COMMIT WORK`, `END` and named transactions are rejected with

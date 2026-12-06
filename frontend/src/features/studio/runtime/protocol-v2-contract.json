@@ -2566,7 +2566,7 @@
           "data": {
             "tool_call_id": "c1",
             "status": "failed",
-            "reason": "Nova could not compare those periods as asked."
+            "reason": "LakeSpace could not compare those periods as asked."
           }
         },
         {
@@ -2622,7 +2622,7 @@
           "data": {
             "part_id": "run-f#0",
             "status": "failed",
-            "reason": "Nova could not compare those periods as asked.",
+            "reason": "LakeSpace could not compare those periods as asked.",
             "duration_ms": 1500,
             "run_id": "run-f",
             "seq": 3

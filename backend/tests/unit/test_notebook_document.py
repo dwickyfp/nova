@@ -1,4 +1,4 @@
-"""Nova Notebook documents: the .ipynb codec, validation and revisioned edits."""
+"""LakeSpace Notebook documents: the .ipynb codec, validation and revisioned edits."""
 
 from __future__ import annotations
 

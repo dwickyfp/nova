@@ -3,7 +3,7 @@
 Run against the development stack with QA users only (no administrator):
 
 - Aggregates (NDV-METRIC-001/004/005): native chart queries over a SQL dataset
-  with NULLs match the same SQL run by the same person through Nova's SQL
+  with NULLs match the same SQL run by the same person through LakeSpace's SQL
   endpoint, group by group and in total.
 - Masks (NDV-ACL-005, NDV-FILTER-017): the seed masks analytics.customers.phone
   for the marketing role. A viewer in marketing gets masked values in chart
@@ -13,8 +13,8 @@ Run against the development stack with QA users only (no administrator):
 - ISO weeks (NDV-METRIC-015): a week grain over dates around three new years
   groups by the ISO Monday, the same as the engine's own date_trunc('week').
 
-Credentials come from NOVA_QA_OWNER_PASSWORD (alice) and
-NOVA_QA_OUTSIDER_PASSWORD (bob). Everything created is removed afterwards.
+Credentials come from LAKESPACE_QA_OWNER_PASSWORD (alice) and
+LAKESPACE_QA_OUTSIDER_PASSWORD (bob). Everything created is removed afterwards.
 """
 
 from __future__ import annotations
@@ -127,9 +127,9 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     async with httpx.AsyncClient(base_url=args.base_url, timeout=90) as client:
         probe = Probe(client)
         try:
-            tokens["author"] = await login(probe, "alice", "NOVA_QA_OWNER_PASSWORD")
-            tokens["viewer"] = await login(probe, "bob", "NOVA_QA_OUTSIDER_PASSWORD")
-            tokens["other"] = await login(probe, "alice", "NOVA_QA_OWNER_PASSWORD")
+            tokens["author"] = await login(probe, "alice", "LAKESPACE_QA_OWNER_PASSWORD")
+            tokens["viewer"] = await login(probe, "bob", "LAKESPACE_QA_OUTSIDER_PASSWORD")
+            tokens["other"] = await login(probe, "alice", "LAKESPACE_QA_OWNER_PASSWORD")
             await use_role(probe, tokens["author"], "regional_manager", "author")
             await use_role(probe, tokens["viewer"], "marketing", "bob")
             created_space = await probe.call("workspace", "POST", "/api/v1/workspaces/spaces",

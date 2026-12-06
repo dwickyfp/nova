@@ -202,16 +202,8 @@ class TaskOrchestrationRepository:
         return task
 
     async def get_engine_timezone(self) -> str | None:
-        """The StarRocks session timezone, e.g. ``Asia/Jakarta``.
-
-        Native task traces report engine-local naive times; reconciliation
-        reads this to compare them with PG's timezone-aware run stamps.
-        """
-        result = await _admin().execute("SELECT @@time_zone AS time_zone")
-        if not result["rows"]:
-            return None
-        value = result["rows"][0][0]
-        return str(value) if value else None
+        """Engine session timezone for interpreting native task timestamps."""
+        return await _admin("engine_lifecycle").session_time_zone()
 
     # ── Role bindings ──────────────────────────────────────────
 
@@ -258,6 +250,11 @@ class TaskOrchestrationRepository:
     async def list_tasks(self, graph_id: str | None = None) -> list[dict[str, Any]]:
         async with self._store(read_only=True) as store:
             return [self._task(row) or {} for row in await store.list_tasks(graph_id)]
+
+    async def list_task_transfers(self) -> list[dict[str, Any]]:
+        """The W5 task transfers (R7): which scheduler owns each task."""
+        async with self._store(read_only=True) as store:
+            return await store.list_task_transfers()
 
     async def update_task(self, task_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
         """Apply a definition change at the version read in the same transaction."""

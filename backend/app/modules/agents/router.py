@@ -1,4 +1,4 @@
-"""Agent Studio API router — agent CRUD, skills, and Nova Studio runs.
+"""Agent Studio API router — agent CRUD, skills, and LakeStudio runs.
 
 Endpoints under ``/api/v1/agents``:
   GET    /agents                                  → list the caller's agents
@@ -288,7 +288,7 @@ def _skill_view(row: dict) -> SkillView:
 async def _require_agent(agent_id: str, user: dict | str, *, platform: bool = False) -> dict:
     """The agent the caller may use, or 404.
 
-    ``platform`` admits Nova's Dataviz assistant on conversation routes only:
+    ``platform`` admits LakeSpace's Dataviz assistant on conversation routes only:
     it is not a user agent, so it has no versions, memory, access grants or
     settings to manage (docs/arch-19-studio-dataviz.md, D6).
     """
@@ -835,6 +835,32 @@ async def _pending_rule_proposal(model_id: str, proposal_id: str, user: dict) ->
     return proposal, model
 
 
+async def _single_read(sql: str, user: dict, database: str | None) -> bool:
+    """Whether ``sql`` is exactly one read-only statement.
+
+    Where the engine analyses statements, its analysis on the caller's own
+    session decides, and an unanswered or refused check is not a read (W5
+    R11). Elsewhere the app's grammar decides.
+    """
+    from app.modules.assistant.tools import policy
+    from app.sql_frontend.engine import current_engine
+
+    engine = current_engine()
+    if engine.analyzes_statements:
+        analysis = await policy.analyze_as_caller(
+            sql, user=user, database=database, engine=engine
+        )
+        if analysis is None or analysis.error is not None or len(analysis.statements) != 1:
+            return False
+        classification, _ = policy.classify_analysis(sql, analysis)
+        return classification == "read_only"
+    from app.common.sql_guard import split_sql_statements
+
+    statements = split_sql_statements(sql)
+    classification, _ = policy.classify_statements(statements)
+    return len(statements) == 1 and classification == "read_only"
+
+
 @router.post(
     "/semantic-models/{model_id}/rule-proposals/{proposal_id}/preview",
     response_model=RuleProposalPreviewResponse,
@@ -843,8 +869,7 @@ async def _pending_rule_proposal(model_id: str, proposal_id: str, user: dict) ->
 async def preview_rule_proposal(
     model_id: str, proposal_id: str, user: dict = Depends(get_current_user)
 ):
-    from app.common.sql_guard import redact_sql_credentials, split_sql_statements
-    from app.modules.assistant.tools import policy
+    from app.common.sql_guard import redact_sql_credentials
     from app.modules.query.service import query_service
 
     proposal, model = await _pending_rule_proposal(model_id, proposal_id, user)
@@ -864,9 +889,7 @@ async def preview_rule_proposal(
         )
     values: list[str | None] = []
     for sql in (old_sql, new_sql):
-        statements = split_sql_statements(sql)
-        classification, _ = policy.classify_statements(statements)
-        if len(statements) != 1 or classification != "read_only":
+        if not await _single_read(sql, user, model.get("database_name")):
             raise HTTPException(status_code=422, detail="Preview SQL must be read-only")
         try:
             results = await query_service.execute_statements(
@@ -1509,7 +1532,7 @@ async def delete_agent(agent_id: str, user: dict = Depends(get_current_user)):
     return None
 
 
-# ── Nova Studio runs (agent-scoped threads + the SSE turn) ─────
+# ── LakeStudio runs (agent-scoped threads + the SSE turn) ─────
 
 
 @router.get("/{agent_id}/memories")
@@ -2069,7 +2092,7 @@ async def cancel_agent_run(
     if state["status"] == "running":
         if session_store._redis is None:
             raise HTTPException(503, "Run coordination is unavailable")
-        await session_store._redis.set(f"nova:agent-run:cancel:{run_id}", "1", ex=3600)
+        await session_store._redis.set(f"lakespace:agent-run:cancel:{run_id}", "1", ex=3600)
         await write_audit_log(
             event_type="AGENT_RUN", user_name=user["username"], action="CANCEL",
             object_type="AGENT_RUN", object_name=run_id, status="SUCCESS",
@@ -2323,7 +2346,7 @@ async def send_agent_message(
         from app.modules.agents.prompt import build_system_prompt
 
         registry = ToolRegistry()
-        system_prompt = build_system_prompt({"name": "Nova Studio"}, actual_tools=[])
+        system_prompt = build_system_prompt({"name": "LakeStudio"}, actual_tools=[])
         system_prompt += "\n\n" + SKILL_AUTHORING_PROMPT
     elif agent_id != SKILL_AUTHOR_ID:
         native = body.dataviz.native_dashboard if body.dataviz is not None else None
@@ -2782,7 +2805,7 @@ async def send_agent_message(
                 await asyncio.sleep(0.5)
                 try:
                     if session_store._redis is not None and await session_store._redis.get(
-                        f"nova:agent-run:cancel:{run_id}"
+                        f"lakespace:agent-run:cancel:{run_id}"
                     ):
                         task.cancel()
                         return
@@ -2941,7 +2964,7 @@ async def send_agent_message(
         headers={
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
-            "X-Nova-Run-ID": run_id,
+            "X-LakeSpace-Run-ID": run_id,
         },
     )
 

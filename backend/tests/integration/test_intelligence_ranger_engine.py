@@ -25,14 +25,14 @@ from tests.benchmark.business_intelligence.model import expression, metric
 pytestmark = [
     pytest.mark.engine,
     pytest.mark.skipif(
-        os.getenv("NOVA_INTELLIGENCE_RANGER_ACCEPTANCE") != "1",
+        os.getenv("LAKESPACE_INTELLIGENCE_RANGER_ACCEPTANCE") != "1",
         reason="Requires an isolated patched-FE Ranger acceptance installation",
     ),
 ]
 
 
 async def browser_checkpoint(stage, **resources):
-    if os.getenv("NOVA_INTELLIGENCE_BROWSER_ACCEPTANCE") != "1":
+    if os.getenv("LAKESPACE_INTELLIGENCE_BROWSER_ACCEPTANCE") != "1":
         return
     checkpoint = Path("/tmp/intelligence-browser-checkpoint.json")
     completed = Path("/tmp/intelligence-browser-checkpoint.done")

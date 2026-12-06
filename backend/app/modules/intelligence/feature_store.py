@@ -1,4 +1,4 @@
-"""Versioned features governed by shared Nova entities.
+"""Versioned features governed by shared LakeSpace entities.
 
 Feature View, Group, training-set and model-link control rows live in the PG
 metadata store (``IntelligenceMetadataRepository``); materialized feature tables
@@ -332,7 +332,7 @@ class FeatureStoreService:
 
     async def create_view(self, body: FeatureViewDefinition, user: dict) -> dict:
         entity = await entity_registry.get(body.entity_id, user)
-        # A sourceless entity (0086) takes any source that has its keys.
+        # A sourceless entity (0094) takes any source that has its keys.
         if not entity or (entity.relation is not None and entity.relation != body.source_relation):
             raise HTTPException(status_code=422, detail="Feature entity does not match source")
         keys = entity.key_columns
@@ -704,7 +704,7 @@ class FeatureStoreService:
             row = rows[0]
             observed = row[0]
             if isinstance(observed, datetime) and observed.tzinfo is None:
-                observed = observed.replace(tzinfo=ZoneInfo(settings.NOVA_TIMEZONE))
+                observed = observed.replace(tzinfo=ZoneInfo(settings.LAKESPACE_TIMEZONE))
             times.append(observed)
             values.update({
                 column: _feature_value(value)

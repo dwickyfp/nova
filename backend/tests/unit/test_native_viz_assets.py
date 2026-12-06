@@ -17,7 +17,7 @@ from fastapi import FastAPI
 from PIL import Image
 
 from app.core.deps import get_current_user
-from app.core.exceptions import NovaException, StorageError, register_exception_handlers
+from app.core.exceptions import LakeSpaceException, StorageError, register_exception_handlers
 from app.core.metadata_db import MetadataOutcomeUnknown, MetadataPermissionDenied
 from app.modules.viz import assets, assets_router
 from app.modules.viz.assets import MAX_BYTES, ImageRefused, NativeAssetService, inspect_image
@@ -142,7 +142,7 @@ def world(monkeypatch):
 
     async def asset(identity, asset_id):
         if asset_id not in rows:
-            raise NovaException("Image not found", status_code=404)
+            raise LakeSpaceException("Image not found", status_code=404)
         return rows[asset_id]
 
     repository.register_asset = register
@@ -255,14 +255,14 @@ async def test_a_missing_or_damaged_copy_is_never_served(world):
     saved = await NativeAssetService().upload(USER, board, picture("PNG"))
     (key,) = world.storage.objects
     world.storage.objects[key] = picture("PNG", (41, 30))  # same type, other bytes
-    with pytest.raises(NovaException) as damaged:
+    with pytest.raises(LakeSpaceException) as damaged:
         await NativeAssetService().read(USER, board, saved["asset_id"])
     assert damaged.value.status_code == 502
     del world.storage.objects[key]
-    with pytest.raises(NovaException) as missing:
+    with pytest.raises(LakeSpaceException) as missing:
         await NativeAssetService().read(USER, board, saved["asset_id"])
     assert missing.value.status_code == 404
-    with pytest.raises(NovaException) as unknown:
+    with pytest.raises(LakeSpaceException) as unknown:
         await NativeAssetService().read(USER, board, uuid4())
     assert unknown.value.status_code == 404
 
@@ -348,6 +348,6 @@ async def test_a_picture_is_served_with_its_type_and_a_closed_policy(api):
 
 async def test_a_refusal_reaches_the_caller(api):
     client, service = api
-    service.read.side_effect = NovaException("Document not found", status_code=404)
+    service.read.side_effect = LakeSpaceException("Document not found", status_code=404)
     assert (await client.get(f"/viz/dashboards/{uuid4()}/images/{uuid4()}")).status_code == 404
     assert (await client.get(f"/viz/dashboards/{uuid4()}/images/not-an-id")).status_code == 422

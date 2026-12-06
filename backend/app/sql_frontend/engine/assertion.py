@@ -5,7 +5,7 @@ The contract is docs/architecture/native-engine/IDENTITY_ASSERTION.md
 one principal, its one active role, the Nova session's security context
 version and the session; the Nova gateway verifies it before it opens a
 session. The Nova implementation of the Engine Port, selected with
-``NOVA_ENGINE=nova`` (``selection.py``), is the one caller that signs;
+``LAKESPACE_ENGINE=nova`` (``selection.py``), is the one caller that signs;
 StarRocks stays the default engine until the W5 cutover.
 
 An assertion never carries a password or any other credential, and the
@@ -33,6 +33,12 @@ AUDIENCE = "lakespace-gateway"
 TYPE = "lakespace-assertion+jwt"
 #: The gateway refuses a longer lifetime.
 MAX_LIFETIME_SECONDS = 60
+#: The purpose under which a service acts as a task's owner.
+TASK_WORKER_IMPERSONATION = "task_worker_impersonation"
+#: The only service principal the gateway lets act as a task's owner.
+TASK_WORKER = "task_worker"
+#: The prefix of the only work reference the gateway accepts in ``act``.
+TASK_WORK = "task:"
 
 Kind = Literal["user", "service"]
 
@@ -76,7 +82,7 @@ def load_assertion_key(encoded: str, kid: str) -> AssertionKey:
     """
     if not kid or not _KID.fullmatch(kid):
         raise MissingSecretError(
-            "NOVA_ASSERTION_KEY_ID is not set or is not a short label "
+            "LAKESPACE_ASSERTION_KEY_ID is not set or is not a short label "
             "(letters, digits, '.', '_' or '-')."
         )
     try:
@@ -85,7 +91,7 @@ def load_assertion_key(encoded: str, kid: str) -> AssertionKey:
         raw = b""
     if len(raw) != 32:
         raise MissingSecretError(
-            "NOVA_ASSERTION_SIGNING_KEY is not set or is not the base64 of a "
+            "LAKESPACE_ASSERTION_SIGNING_KEY is not set or is not the base64 of a "
             "32-byte Ed25519 private key."
         )
     return AssertionKey(kid, Ed25519PrivateKey.from_private_bytes(raw))
@@ -101,7 +107,8 @@ def configured_assertion_key() -> AssertionKey:
     from app.core.config import settings
 
     return load_assertion_key(
-        settings.NOVA_ASSERTION_SIGNING_KEY.get_secret_value(), settings.NOVA_ASSERTION_KEY_ID
+        settings.LAKESPACE_ASSERTION_SIGNING_KEY.get_secret_value(),
+        settings.LAKESPACE_ASSERTION_KEY_ID,
     )
 
 
@@ -132,6 +139,7 @@ def sign_assertion(
     session: str,
     kind: Kind = "user",
     purpose: str | None = None,
+    act: dict[str, str] | None = None,
     lifetime_seconds: int = MAX_LIFETIME_SECONDS,
     now: int | None = None,
     jti: str | None = None,
@@ -142,6 +150,11 @@ def sign_assertion(
     so a bad identity is never put on the wire: an empty principal, role or
     session, a security context version below 1, a service principal without
     a known purpose, a user with one, or a lifetime over 60 seconds.
+
+    ``act`` names the owner and role, together with the task or the
+    Autopilot job and its enrollment revision. It is signed only by the
+    ``task_worker`` service for ``task_worker_impersonation``, and that
+    purpose always carries it.
     """
     if not key.kid:
         raise AssertionRefused("the signing key has no kid")
@@ -157,6 +170,28 @@ def sign_assertion(
             raise AssertionRefused("only a service assertion names a purpose")
     else:
         raise AssertionRefused("kind is user or service")
+    if (purpose == TASK_WORKER_IMPERSONATION) != (act is not None):
+        raise AssertionRefused("task_worker_impersonation and act go together")
+    if act is not None:
+        if principal != TASK_WORKER:
+            raise AssertionRefused("only the task worker acts as a task's owner")
+        if not all(isinstance(value, str) and value for value in act.values()):
+            raise AssertionRefused("act requires nonempty strings")
+        if set(act) == {"sub", "role", "task"}:
+            if not act["task"].startswith(TASK_WORK) or act["task"] == TASK_WORK:
+                raise AssertionRefused("act names task work as task:<id>")
+        elif set(act) - {"sandbox_database"} == {
+            "sub", "role", "work_ref", "enrollment", "revision",
+        }:
+            prefix = "autopilot-sandbox:" if "sandbox_database" in act else "autopilot:"
+            work = act["work_ref"].removeprefix(prefix)
+            revision = act["revision"]
+            if (work == act["work_ref"] or not work or any(c.isspace() for c in work)
+                    or not revision.isascii() or not revision.isdecimal()
+                    or revision.startswith("0") or len(revision) > 18):
+                raise AssertionRefused("act requires a bound Autopilot job")
+        else:
+            raise AssertionRefused("act requires a task or an enrolled Autopilot job")
     if type(lifetime_seconds) is not int or not 1 <= lifetime_seconds <= MAX_LIFETIME_SECONDS:
         raise AssertionRefused("an assertion lives at most 60 seconds")
 
@@ -175,9 +210,11 @@ def sign_assertion(
     }
     if purpose is not None:
         claims["purpose"] = purpose
+    if act is not None:
+        claims["act"] = dict(act)
     return sign_jws(key, {"alg": "EdDSA", "typ": TYPE, "kid": key.kid}, claims)
 
 
 def authorization_header(assertion: str) -> tuple[str, str]:
     """The Flight SQL handshake header that carries an assertion."""
-    return ("authorization", f"Nova-Assertion {assertion}")
+    return ("authorization", f"LakeSpace-Assertion {assertion}")

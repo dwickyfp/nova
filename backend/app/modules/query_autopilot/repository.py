@@ -459,6 +459,14 @@ class AutopilotRepository:
 
     # ── Worker leases ─────────────────────────────────────────────────────
 
+    async def delegated_job(self) -> dict | None:
+        job_id, generation = self._lease()
+        async with self._store(read_only=True) as store:
+            row = await store.get("jobs", job_id)
+        if not row or row["state"] != "RUNNING" or row["lease_generation"] != generation:
+            return None
+        return dict(row["payload"])
+
     async def claim_job(self, identifier: str, *, expected_version: int) -> int | None:
         async with self._store() as store:
             return await store.claim_job(identifier, expected_version=expected_version)

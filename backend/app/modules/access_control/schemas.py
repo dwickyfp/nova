@@ -1,4 +1,4 @@
-"""API contracts for Nova Access Control."""
+"""API contracts for LakeSpace Access Control."""
 
 from __future__ import annotations
 

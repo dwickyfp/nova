@@ -1,8 +1,8 @@
-"""``semantic_query``: a model-planned, Nova-compiled governed query.
+"""``semantic_query``: a model-planned, LakeSpace-compiled governed query.
 
 The agent gives a business question. The model writes a structured
 ``SemanticPlan`` against the view's catalog, in whatever language the question
-is in (the turn planner's plan is used when it has one). Nova validates the
+is in (the turn planner's plan is used when it has one). LakeSpace validates the
 plan, applies the user's intent frame to the turn's first query, resolves the
 relationship graph, checks grain, additivity, and fanout, and compiles
 StarRocks SQL. The model never supplies the SQL or the join path.
@@ -13,7 +13,7 @@ Non-negotiables, identical to ``query_execute``:
   StarRocks RBAC decides. There is no service identity.
 * **Grounded on metadata, never rows.** The planner sees the catalog (datasets,
   fields, metrics, relationships, sample values), not table data.
-* **Guarded.** Nova's compiled SQL is run through the *same* pipeline as any user SQL:
+* **Guarded.** LakeSpace's compiled SQL is run through the *same* pipeline as any user SQL:
   ``QueryService`` applies the SQL guard, ``@stage`` translation, credential
   redaction, and audit. This tool does not execute the model's statement any
   other way.
@@ -113,7 +113,7 @@ _PARAMETERS = {
                 "Keep the user's limits, thresholds, and periods, and add none they did "
                 "not state (no 'today' or 'this month' of your own). Ask for every metric "
                 "in one question ('marketing spend and revenue by channel this month'): "
-                "Nova joins metrics from different facts on their shared dimensions."
+                "LakeSpace joins metrics from different facts on their shared dimensions."
             ),
         },
         "semantic_view": {
@@ -144,7 +144,7 @@ class SemanticQueryTool:
     #: settles a separately required ``ontology_resolve``.
     may_settle = frozenset({"ontology_resolve"})
     description = (
-        "Answer a governed business metric question. Nova selects a published "
+        "Answer a governed business metric question. LakeSpace selects a published "
         "Semantic View, validates a SemanticPlan, resolves joins and grain, compiles "
         "StarRocks SQL, and runs it read-only. Do not use for explicit SQL or "
         "schema inspection. Returns verified rows and semantic evidence."
@@ -1226,11 +1226,11 @@ def _plan_error_message(detail: str) -> str:
                 "July 2025), or ask for the trend by week or by month.")
     if any(word in text for word in ("comparison", "compare", "incompatible", "overlap",
                                      "previous period")):
-        return ("Nova could not compare those periods as asked. Name both periods "
+        return ("LakeSpace could not compare those periods as asked. Name both periods "
                 "(for example June 2025 and July 2025), or ask for the trend by week "
                 "or by month.")
     if "time range" in text or "time grain" in text or "time dimension" in text:
-        return ("Nova could not read that period. Name it as a month, a quarter, a year "
+        return ("LakeSpace could not read that period. Name it as a month, a quarter, a year "
                 "or two dates.")
     if "must use metric" in text:
         return ("The question uses a business term with an official definition this data "
@@ -1239,8 +1239,8 @@ def _plan_error_message(detail: str) -> str:
         return ("Part of the question is not in this data: it has no matching measure or "
                 "field. Ask about the measures and fields this data provides.")
     if "order field" in text or "not selected" in text:
-        return "Nova could not sort the result that way. Ask without the ordering."
-    return ("Nova could not turn this question into a safe query. Ask for one measure, "
+        return "LakeSpace could not sort the result that way. Ask without the ordering."
+    return ("LakeSpace could not turn this question into a safe query. Ask for one measure, "
             "grouping and period at a time.")
 
 

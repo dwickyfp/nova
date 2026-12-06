@@ -1,13 +1,13 @@
 # Engine catalog stack
 
-The production-shaped Iceberg catalog for the Nova engine (roadmap M1):
+The production-shaped Iceberg catalog for the LakeSpace engine (roadmap M1):
 Polaris 1.9.1 with PostgreSQL 17 persistence, MinIO as the lake, and
 credential vending, so engine processes never hold a long-lived storage key.
 Lane C wires these services into the product Compose file in W2; until then
 this directory is their tested template. The engine's test stack
 (`engine/test-stack/`) stays the fast, in-memory stack for crate tests.
 
-Its own Compose project (`nova-engine-catalog`). It never touches the Nova
+Its own Compose project (`nova-engine-catalog`). It never touches the LakeSpace
 `docker` project or the test stack.
 
 ## Services
@@ -17,7 +17,7 @@ Its own Compose project (`nova-engine-catalog`). It never touches the Nova
 | `catalog-db` | PostgreSQL 17. `db-init.sh` creates the `polaris_schema` schema, the `polaris_owner` login that owns it and the `polaris_app` login with data privileges only. `bootstrap.sh` adds the engine's database (below) |
 | `polaris-bootstrap` | One-shot `polaris-admin-tool bootstrap` as `polaris_owner`: creates the Polaris tables and the `nova` realm with its root principal. Idempotent |
 | `polaris` | The REST catalog, running as the image's non-root `polaris` user and logging in as `polaris_app`. Signs and verifies its own access tokens (one-hour lifetime) |
-| `minio`, `minio-init` | The lake bucket and Polaris's storage user, the only long-lived storage key in the stack |
+| `minio`, `minio-init` | The lake bucket, Polaris's storage user (the only long-lived key for tables) and the gateway's stage vendor `lakespace_stage_vendor`, whose policy covers only `warehouse/_stages/` |
 
 Ports bind to 127.0.0.1: Polaris 28201 (API) and 28202 (health),
 MinIO 29120 (S3) and 29121 (console), PostgreSQL 28203 (for the engine's
@@ -26,8 +26,13 @@ service has memory and CPU limits, rotated logs and a health check.
 
 ## Engine principals
 
-`bootstrap.sh` creates the `nova` catalog and one Polaris principal per
-engine function, each with its own principal role and catalog role:
+`bootstrap.sh` creates the catalog named by `LAKESPACE_CATALOG_NAME`
+(`nova` by default) and one Polaris principal per engine function, each
+with its own principal role and catalog role. Each catalog gets its own
+location in the lake bucket, `warehouse/` for `nova` and `<catalog>/` for
+any other, because Polaris refuses catalogs whose locations overlap; run
+`bootstrap.sh` once per catalog, for example once per migrated database
+(W5).
 
 | Principal | Catalog role | Privileges (catalog-wide) |
 |---|---|---|
@@ -37,7 +42,7 @@ engine function, each with its own principal role and catalog role:
 | `nova_maintenance` | `engine_maintain` | write data; remove snapshots and refs; set snapshot refs and statistics; list and read |
 
 Polaris bounds what each engine process can touch. Who may read or change
-which object stays in the Nova policy engine (ADR-003 D1); Nova roles are not
+which object stays in the LakeSpace policy engine (ADR-003 D1); LakeSpace roles are not
 copied into Polaris.
 
 `nova_policy_admin` (catalog role `policy_admin`) is not an engine
@@ -48,8 +53,8 @@ attaches Polaris maintenance policies (`system.data-compaction`,
 namespace or table only per object (`NAMESPACE_ATTACH_POLICY`,
 `TABLE_ATTACH_POLICY`, `POLICY_ATTACH`) or through `CATALOG_MANAGE_CONTENT`,
 which this role holds. No engine principal can create or attach a policy;
-`nova_maintenance` reads the policies that apply to a table, and Nova resolves
-them within its own safety floors (`nova-iceberg-write` `policy`, M4-002).
+`nova_maintenance` reads the policies that apply to a table, and LakeSpace resolves
+them within its own safety floors (`lakespace-iceberg-write` `policy`, M4-002).
 
 ## Engine database
 
@@ -90,12 +95,12 @@ whose heartbeat lapsed still protects its snapshot until an operator reclaims
 it after fencing its owner.
 
 `table_health` keeps the history of table health collections
-(`nova-iceberg-write` `health`, M4-001): one row per collection with its
+(`lakespace-iceberg-write` `health`, M4-001): one row per collection with its
 snapshot, the recommended action and every measure as JSON. `nova_engine_app`
 may insert and delete rows, not update them.
 
 `maintenance_jobs` and `maintenance_pools` hold the durable maintenance
-scheduler (`nova-iceberg-write` `scheduler`, M4-003). A job is pending, leased
+scheduler (`lakespace-iceberg-write` `scheduler`, M4-003). A job is pending, leased
 to one worker, or finished; one open job exists per deduplication key, and a
 table has at most one leased job. A pool caps how many of its jobs are leased
 at once, and claims of a pool serialize on its row. Each lease advances the
@@ -104,7 +109,7 @@ and the old worker can no longer heartbeat or finish it. `nova_engine_app` may
 not delete jobs or pools.
 
 `maintenance_runs` audits table maintenance: one row per snapshot expiry
-(`nova-iceberg-write` `expire`), orphan sweep (`orphan`), compaction
+(`lakespace-iceberg-write` `expire`), orphan sweep (`orphan`), compaction
 (`compaction`), manifest rewrite (`manifests`), delete-file rewrite
 (`deletes`), row TTL (`ttl`) or statistics refresh (`stats`), including dry runs and refusals. It is append-only for `nova_engine_app`. The orphan sweep
 deletes only objects under the table's `data/` and `metadata/` that nothing
@@ -114,7 +119,7 @@ and every candidate is re-checked against the table just before deletion. A
 failed metadata read or an unexpected delete volume aborts the sweep before it
 deletes anything.
 
-`engine_objects` is the engine's object catalog (`nova-gateway` `objects`):
+`engine_objects` is the engine's object catalog (`lakespace-gateway` `objects`):
 one row per table or view, by database, schema and name, with its owner role,
 comment, retention, creation and change times. A table points at its Iceberg
 table by UUID; a view holds its definition and output columns, and
@@ -130,12 +135,12 @@ and never sees the counter ahead of the rows. The application login may read
 and bump it only. `ObjectCatalog::scan` pages through every object, live or
 dropped, by object ID, and `missing` names the IDs that no longer have a row.
 A schema made with `CREATE SCHEMA` has a row of kind `schema` named after
-itself (owner, comment, retention); schemas made outside Nova have none.
+itself (owner, comment, retention); schemas made outside LakeSpace have none.
 Schema rows have their own name space, so a schema and a table of the same
 name do not collide. `drop_schema` drops a schema's tables and views, the
 views elsewhere that read them, and its row in one transaction, keeping
 each table's metadata location for `UNDROP TABLE`.
-Its tests (`nova-gateway/tests/it/objects.rs`) run on a scratch schema,
+Its tests (`lakespace-gateway/tests/it/objects.rs`) run on a scratch schema,
 including a view created concurrently with the drop of its source.
 
 A migration that can be reversed ships its reverse script as
@@ -153,10 +158,26 @@ key. Each process, executors included, authenticates as its own principal
 and loads its own credentials. Plans and tasks carry no credentials.
 
 On the engine side this is a vended storage profile
-(`StorageProfile::vended` in `nova-iceberg`): the process holds only its
+(`StorageProfile::vended` in `lakespace-iceberg`): the process holds only its
 principal's catalog credential, loads a table's storage credential the first
 time it touches the table, and reuses it until five minutes before it
-expires. `nova-iceberg-write/tests/it/vended.rs` is the gate against this stack.
+expires. `lakespace-iceberg-write/tests/it/vended.rs` is the gate against this stack.
+
+Stage files are vended the same way by the gateway, not by Polaris
+(Polaris vends per table). `minio-init` creates `lakespace_stage_vendor` with
+a secret from `.env` (`LAKESPACE_STAGE_VENDOR_SECRET_KEY`, generated by
+`init-env.sh`). Its own policy allows objects and listing under the lake
+root's `_stages/` folder only. For each statement that passed its `READ` or
+`WRITE` check on a stage, the gateway calls STS `AssumeRole` as this user
+with a session policy limited to that stage's folder and that access (READ:
+get and list; WRITE: put, delete and list), so an issued key never reaches
+another stage or reads with a `WRITE` check. The gateway reads the secret
+from an environment variable or a file named in its configuration
+(`stage_vendor.secret_key`), never from the configuration itself.
+`lakespace-gateway/tests/it/binary.rs`
+(`stage_files_use_credentials_issued_for_one_stage`) is the gate against
+this stack. An `.env` written before stages gets the key on the next
+`./init-env.sh`, then `docker compose up -d minio-init`.
 
 MinIO's STS rejects the AWS KMS statements Polaris adds to session policies,
 so the catalog sets `kmsUnavailable`. Lake objects are not KMS-encrypted.

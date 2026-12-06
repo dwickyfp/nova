@@ -1,15 +1,15 @@
 """Auth-specific exceptions."""
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.auth.passwords import PASSWORD_RULE
 
 
-class InvalidCredentialsError(NovaException):
+class InvalidCredentialsError(LakeSpaceException):
     def __init__(self, message: str = "Invalid username or password"):
         super().__init__(message, status_code=401)
 
 
-class SignInUnavailableError(NovaException):
+class SignInUnavailableError(LakeSpaceException):
     """The data engine that checks passwords did not answer: not a wrong password."""
 
     def __init__(self, message: str = (
@@ -19,21 +19,21 @@ class SignInUnavailableError(NovaException):
         super().__init__(message, status_code=503)
 
 
-class SetupAlreadyCompleteError(NovaException):
+class SetupAlreadyCompleteError(LakeSpaceException):
     def __init__(self, message: str = "Setup already completed"):
         super().__init__(message, status_code=400)
 
 
-class PasswordMismatchError(NovaException):
+class PasswordMismatchError(LakeSpaceException):
     def __init__(self, message: str = "Passwords do not match"):
         super().__init__(message, status_code=400)
 
 
-class WeakPasswordError(NovaException):
+class WeakPasswordError(LakeSpaceException):
     def __init__(self, message: str = PASSWORD_RULE):
         super().__init__(message, status_code=400)
 
 
-class DefaultPasswordError(NovaException):
+class DefaultPasswordError(LakeSpaceException):
     def __init__(self, message: str = "Default password must be changed"):
         super().__init__(message, status_code=403)

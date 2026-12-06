@@ -16,9 +16,9 @@ def endpoints(monkeypatch):
     }
     for service in ("scheduler", "proxy", *readiness.METRICS_SERVICES.values()):
         bodies[readiness.metrics_port(service), "/metrics"] = (
-            f'nova_service_up{{service="{service}"}} 1\n'
-            f'nova_metadata_ready{{service="{service}"}} 1\n'
-            f'nova_service_last_heartbeat_timestamp_seconds{{service="{service}"}} 1000\n'
+            f'lakespace_service_up{{service="{service}"}} 1\n'
+            f'lakespace_metadata_ready{{service="{service}"}} 1\n'
+            f'lakespace_service_last_heartbeat_timestamp_seconds{{service="{service}"}} 1000\n'
         )
     monkeypatch.setattr(readiness, "response", lambda port, path: bodies[port, path])
     monkeypatch.setattr(readiness.time, "time", lambda: 1001)
@@ -47,9 +47,9 @@ def test_worker_needs_live_heartbeat_and_metadata(endpoints, fault):
     role, service = next(iter(readiness.METRICS_SERVICES.items()))
     key = readiness.metrics_port(service), "/metrics"
     metric = {
-        "epoch": "nova_metadata_ready",
-        "stale": "nova_service_last_heartbeat_timestamp_seconds",
-        "down": "nova_service_up",
+        "epoch": "lakespace_metadata_ready",
+        "stale": "lakespace_service_last_heartbeat_timestamp_seconds",
+        "down": "lakespace_service_up",
     }[fault]
     endpoints[key] = "\n".join(
         line.rsplit(" ", 1)[0] + " 0" if line.startswith(metric + "{") else line

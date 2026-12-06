@@ -64,7 +64,7 @@ def test_next_run_for_intervals():
 
 
 def test_next_run_daily_in_the_display_timezone(monkeypatch):
-    monkeypatch.setattr(runs_module.settings, "NOVA_TIMEZONE", "UTC")
+    monkeypatch.setattr(runs_module.settings, "LAKESPACE_TIMEZONE", "UTC")
     daily = {"daily_at": "02:00"}
     # Already ran today at 02:00: tomorrow.
     assert next_run(daily, NOW.replace(hour=2), NOW) == datetime(2026, 12, 1, 2, 0, tzinfo=UTC)
@@ -149,7 +149,7 @@ async def test_tick_skips_runs_not_due_and_manual_views(monkeypatch):
 
 
 async def test_daily_run_refuses_a_day_without_rows(monkeypatch):
-    monkeypatch.setattr(runs_module.settings, "NOVA_TIMEZONE", "UTC")
+    monkeypatch.setattr(runs_module.settings, "LAKESPACE_TIMEZONE", "UTC")
     view = {**VIEW, "schedule": {"daily_at": "03:00"}}
     repo = FakeRepo(
         [view],

@@ -108,7 +108,7 @@ expectation, rubric version and model. The judge refuses to run with the
 model under test.
 
 ```bash
-export NOVA_BENCH_JUDGE_BASE_URL=... NOVA_BENCH_JUDGE_API_KEY=... NOVA_BENCH_JUDGE_MODEL=...
+export LAKESPACE_BENCH_JUDGE_BASE_URL=... LAKESPACE_BENCH_JUDGE_API_KEY=... LAKESPACE_BENCH_JUDGE_MODEL=...
 uv run python -m tests.benchmark.studio_capability.v2.judge absolute --run /path/run
 uv run python -m tests.benchmark.studio_capability.v2.judge pairwise --before /path/before --after /path/after
 ```

@@ -1,4 +1,4 @@
-"""Release gate for the engine primitives required by Nova Streams.
+"""Release gate for the engine primitives required by LakeSpace Streams.
 
 These tests own a disposable database on the isolated L3 engine. They do not
 enable Streams or change FE retention settings. An unavailable engine is a
@@ -25,10 +25,12 @@ pytestmark = pytest.mark.engine
 
 async def connect():
     return await asyncmy.connect(
-        host=os.getenv("NOVA_ORCH_SR_HOST", "127.0.0.1"),
-        port=engine_port(os.getenv("NOVA_ORCH_SR_PORT"), "NOVA_TEST_FE_MYSQL_PORT", 29030),
-        user=os.getenv("NOVA_ORCH_SR_USER", "root"),
-        password=os.getenv("NOVA_ORCH_SR_PASSWORD") or root_password(),
+        host=os.getenv("LAKESPACE_ORCH_SR_HOST", "127.0.0.1"),
+        port=engine_port(
+            os.getenv("LAKESPACE_ORCH_SR_PORT"), "LAKESPACE_TEST_FE_MYSQL_PORT", 29030
+        ),
+        user=os.getenv("LAKESPACE_ORCH_SR_USER", "root"),
+        password=os.getenv("LAKESPACE_ORCH_SR_PASSWORD") or root_password(),
         autocommit=True,
         connect_timeout=10,
     )
@@ -46,7 +48,7 @@ async def execute(sql, params=None):
 
 @pytest_asyncio.fixture
 async def source(request):
-    if not os.getenv("NOVA_ORCH_SR_PORT"):
+    if not os.getenv("LAKESPACE_ORCH_SR_PORT"):
         request.getfixturevalue("docker_services")
         require_shared_stack(request)
     try:
@@ -112,9 +114,9 @@ async def test_receipt_binds_restricted_writer_principal_and_target(source):
             await execute(f"GRANT INSERT ON TABLE `{source}`.target TO ROLE `{role}`")
             await execute(f"GRANT `{role}` TO USER '{principal}'")
             connection = await asyncmy.connect(
-                host=os.getenv("NOVA_ORCH_SR_HOST", "127.0.0.1"),
+                host=os.getenv("LAKESPACE_ORCH_SR_HOST", "127.0.0.1"),
                 port=engine_port(
-                    os.getenv("NOVA_ORCH_SR_PORT"), "NOVA_TEST_FE_MYSQL_PORT", 29030
+                    os.getenv("LAKESPACE_ORCH_SR_PORT"), "LAKESPACE_TEST_FE_MYSQL_PORT", 29030
                 ),
                 user=principal, password=password, autocommit=True, connect_timeout=10,
             )
@@ -150,7 +152,7 @@ async def test_committed_label_recovers_without_target_replay(source):
     assert receipt["STATE"] == "FINISHED", receipt
     assert receipt["TABLE_NAME"] == "target", receipt
     verified = await TargetCommitVerifier(metadata).verify(
-        TargetIdentity(source, "target", label, os.getenv("NOVA_ORCH_SR_USER", "root"))
+        TargetIdentity(source, "target", label, os.getenv("LAKESPACE_ORCH_SR_USER", "root"))
     )
     assert verified.outcome == TargetOutcome.VISIBLE
     assert verified.transaction_id is not None
@@ -195,7 +197,8 @@ async def test_running_insert_and_cancellation_require_transaction_evidence(sour
                 )
 
         task = asyncio.create_task(submit())
-        target = TargetIdentity(source, "target", label, os.getenv("NOVA_ORCH_SR_USER", "root"))
+        user = os.getenv("LAKESPACE_ORCH_SR_USER", "root")
+        target = TargetIdentity(source, "target", label, user)
         verifier = TargetCommitVerifier(metadata)
         async with asyncio.timeout(10):
             while True:
@@ -222,12 +225,12 @@ async def test_running_insert_and_cancellation_require_transaction_evidence(sour
 
 
 async def test_committed_transaction_is_distinct_from_visible_data(source):
-    if os.getenv("NOVA_STREAM_GATE_DELAYED_PUBLICATION") != "1":
+    if os.getenv("LAKESPACE_STREAM_GATE_DELAYED_PUBLICATION") != "1":
         pytest.skip("Requires an isolated FE with delayed publication")
     config = await execute("ADMIN SHOW FRONTEND CONFIG LIKE 'publish_version_interval_ms'")
     assert int(config[0]["Value"]) >= 10000, "Publication delay is not configured"
     label = "nova_visibility_" + uuid4().hex
-    target = TargetIdentity(source, "target", label, os.getenv("NOVA_ORCH_SR_USER", "root"))
+    target = TargetIdentity(source, "target", label, os.getenv("LAKESPACE_ORCH_SR_USER", "root"))
     verifier = TargetCommitVerifier(metadata)
     task = asyncio.create_task(execute(
         f"INSERT INTO `{source}`.target WITH LABEL {label} VALUES (1, 'pending')"
@@ -428,7 +431,7 @@ async def test_strict_failure_does_not_write_target(source):
 
 
 async def test_expired_label_cannot_overwrite_durable_claim(source):
-    if os.getenv("NOVA_STREAM_GATE_ALLOW_RETENTION_CHANGE") != "1":
+    if os.getenv("LAKESPACE_STREAM_GATE_ALLOW_RETENTION_CHANGE") != "1":
         pytest.skip("Requires disposable FE with label_clean_interval_second=1")
     config = await execute("ADMIN SHOW FRONTEND CONFIG LIKE 'label_keep_max_second'")
     original = str(config[0]["Value"])

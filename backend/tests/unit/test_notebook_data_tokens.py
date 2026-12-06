@@ -1,10 +1,10 @@
 """Notebook data tokens: the runtime's governed proxy password.
 
 A notebook runtime's DuckDB logs in to the MySQL proxy with a token minted for
-the signed-in user's Nova session and the runtime. These tests pin that the
+the signed-in user's LakeSpace session and the runtime. These tests pin that the
 token lives in its own namespace, dies with the runtime and with the session's
 role, is accepted only from sandbox networks, and how the proxy answers a notebook
-connection: writes reach Nova as the user, the scanner's transaction control is
+connection: writes reach LakeSpace as the user, the scanner's transaction control is
 answered by the proxy, and a write through a Postgres/Snowflake attach is sent
 to write-back.
 """
@@ -50,14 +50,14 @@ async def _mint(session, runtime_id="rt-1") -> data_tokens.DataToken:
 
 
 async def _runtime_live(redis, runtime_id="rt-1"):
-    await redis.hset(f"nova:nb:rt:{runtime_id}", mapping={"status": "READY"})
+    await redis.hset(f"lakespace:nb:rt:{runtime_id}", mapping={"status": "READY"})
 
 
 async def test_notebook_tokens_live_in_their_own_namespace(redis):
     session = await _session()
     issued = await _mint(session)
-    assert await redis.keys("nova:nb:token:*")
-    assert not await redis.keys("nova:bi:token:*")
+    assert await redis.keys("lakespace:nb:token:*")
+    assert not await redis.keys("lakespace:bi:token:*")
     scramble = b"x" * 20
     response = scramble_native_password(issued.token, scramble)
     # Not a task token…

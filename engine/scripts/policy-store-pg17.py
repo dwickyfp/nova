@@ -1,15 +1,15 @@
-"""Runs the gateway's policy store tests (nova-gateway tests/it/policy_store.rs)
-against PostgreSQL 17 with the Nova metadata schema.
+"""Runs the gateway's policy store tests (lakespace-gateway tests/it/policy_store.rs)
+against PostgreSQL 17 with the LakeSpace metadata schema.
 
 Creates a disposable metadata deployment on the dedicated PG17 TLS fixture
-(the one the metadata boundary tests use: NOVA_TEST_METADATA_ADMIN_DSN and
-NOVA_TEST_METADATA_DISPOSABLE=acknowledged), bootstraps the logins, applies
+(the one the metadata boundary tests use: LAKESPACE_TEST_METADATA_ADMIN_DSN and
+LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged), bootstraps the logins, applies
 every migration, activates a new epoch, runs the tests as the
 nova_meta_maintenance login and removes the deployment again. No setting is
 printed.
 
     cd backend
-    uv run python ../engine/scripts/policy-store-pg17.py <nova-gateway it test binary>
+    uv run python ../engine/scripts/policy-store-pg17.py <lakespace-gateway it test binary>
 """
 
 import asyncio
@@ -48,9 +48,9 @@ async def main(binary: str) -> int:
         )
         child = dict(
             os.environ,
-            NOVA_POLICY_STORE_TEST_DSN=env.role_config("nova_meta_maintenance").dsn,
-            NOVA_POLICY_STORE_TEST_ADMIN_DSN=os.environ["NOVA_TEST_METADATA_ADMIN_DSN"],
-            NOVA_POLICY_STORE_TEST_EPOCH=epoch,
+            LAKESPACE_POLICY_STORE_TEST_DSN=env.role_config("nova_meta_maintenance").dsn,
+            LAKESPACE_POLICY_STORE_TEST_ADMIN_DSN=os.environ["LAKESPACE_TEST_METADATA_ADMIN_DSN"],
+            LAKESPACE_POLICY_STORE_TEST_EPOCH=epoch,
         )
         proc = await asyncio.create_subprocess_exec(
             binary, "--ignored", "--test-threads=1", FILTER, env=child

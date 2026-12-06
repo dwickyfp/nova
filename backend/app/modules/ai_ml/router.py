@@ -28,7 +28,7 @@ from app.common.audit import write_audit_log
 from app.common.metadata_actors import session_actor
 from app.common.ssrf_guard import BlockedEndpointError, resolve_and_validate_url
 from app.core.deps import get_current_user
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_scope import actor_for, metadata_transaction
 from app.core.role_gates import require_active_role
 from app.modules.ai_ml import stage_embedding
@@ -188,7 +188,7 @@ async def create_provider(
         )
         if result is None:
             raise RuntimeError("Created AI provider is unavailable")
-    except NovaException:
+    except LakeSpaceException:
         raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -238,7 +238,7 @@ async def update_provider(
         raise HTTPException(status_code=409, detail=DEFAULT_PROVIDER_OFF_REFUSAL)
     try:
         result = await ai_service.update_provider(provider_id, data, actor=session_actor(user))
-    except NovaException:
+    except LakeSpaceException:
         raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -444,7 +444,7 @@ async def update_api_key(
         updated = await ai_service.set_provider_api_key(
             provider_id, req.api_key, actor=session_actor(user)
         )
-    except NovaException:
+    except LakeSpaceException:
         raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e

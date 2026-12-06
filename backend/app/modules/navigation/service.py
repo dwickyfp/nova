@@ -16,7 +16,7 @@ import logging
 from pydantic import ValidationError
 
 from app.common.preference_store import read_value, write_values
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_db import MetadataPermissionDenied
 from app.core.metadata_scope import actor_for
 
@@ -34,7 +34,7 @@ ADMINISTRATION_ROLES = frozenset(
 ADMINISTRATION_SECTIONS = frozenset({"governance", "admin"})
 
 
-class SidebarPreferencesUnavailable(NovaException):
+class SidebarPreferencesUnavailable(LakeSpaceException):
     """The preference store refused the sidebar key (its access rule is not installed)."""
 
     def __init__(self) -> None:

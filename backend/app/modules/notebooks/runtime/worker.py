@@ -1,6 +1,6 @@
 """The notebook runtime worker.
 
-Runs in ``nova-worker``. For each live runtime it drains one FIFO queue of jobs
+Runs in ``lakespace-worker``. For each live runtime it drains one FIFO queue of jobs
 (start, execute, restart, install, stop) under a Redis lease, so a kernel runs
 one thing at a time while different runtimes run in parallel, and a second
 worker never drives the same kernel. It is the only writer of a runtime's live
@@ -32,6 +32,7 @@ from app.core.config import settings
 from app.modules.access_control import data_tokens
 from app.modules.notebooks.repository import job_actor, notebook_repository, runtime_actor
 from app.modules.notebooks.runtime import events, kernel_calls, rpc, state
+from app.modules.notebooks.runtime.key_sweep import sweep_legacy_keys
 from app.modules.notebooks.runtime.outputs import OutputCollector, payload_of, summary
 from app.modules.notebooks.runtime.provider import (
     TASK_RUNTIME_PREFIX,
@@ -51,7 +52,7 @@ LEASE_MS = 30_000
 KERNEL_DIED = "KernelDied"
 KERNEL_DIED_MESSAGE = (
     "The kernel stopped, most often because the cell used more memory than the runtime "
-    "has. Nova restarted it and variables were cleared; run the cells above again"
+    "has. LakeSpace restarted it and variables were cleared; run the cells above again"
 )
 _SWEEP_SECONDS = 30
 _RECONCILE_SECONDS = 60
@@ -116,7 +117,7 @@ async def visible_catalogs(session: data_tokens.TokenSession) -> list[dict[str, 
             session_id=session.session_id,
             source="notebook",
         )
-    except Exception:  # noqa: BLE001 - Nova data still works without extra catalogs
+    except Exception:  # noqa: BLE001 - LakeSpace data still works without extra catalogs
         logger.warning("Could not list catalogs for a notebook runtime", exc_info=True)
         return [{"name": "default_catalog", "type": "Internal"}]
     last = results[-1] if results else None
@@ -174,6 +175,8 @@ class NotebookRuntimeWorker:
 
     async def run_forever(self, stop_event: asyncio.Event) -> None:
         await notebook_repository.ensure_schema()
+        # Runtime keys written before the LakeSpace rename (R5c; R5d removes it).
+        await sweep_legacy_keys()
         await self._reconcile(startup=True)
         last_sweep = last_reconcile = time.monotonic()
         while not stop_event.is_set():
@@ -308,7 +311,7 @@ class NotebookRuntimeWorker:
         *,
         timeout: float | None = None,
     ) -> dict[str, Any]:
-        """Run a trusted ``nova_runtime`` call and return its payload.
+        """Run a trusted ``lakespace_runtime`` call and return its payload.
 
         ``on_stream`` receives stdout/stderr that arrives during the call: the
         kernel can flush a cell's last output after the cell reports done.
@@ -344,7 +347,7 @@ class NotebookRuntimeWorker:
     async def credential(self, runtime: state.RuntimeState) -> str | None:
         """Mint the runtime's data token and hand it to the kernel as a file.
 
-        Returns the file path, or ``None`` when Nova data cannot be reached
+        Returns the file path, or ``None`` when LakeSpace data cannot be reached
         (no proxy address configured, or the user's session has ended).
         """
         if not settings.NOTEBOOK_PROXY_ADDRESS or not runtime.session_id:
@@ -352,7 +355,7 @@ class NotebookRuntimeWorker:
         try:
             session = await data_tokens.resolve_session(runtime.session_id)
         except data_tokens.DataTokenError as exc:
-            runtime.nova_error = "Sign in again to read Nova data in this notebook"
+            runtime.nova_error = "Sign in again to read LakeSpace data in this notebook"
             logger.info("Notebook runtime %s has no usable session: %s", runtime.id, exc)
             return None
         try:
@@ -415,9 +418,9 @@ class NotebookRuntimeWorker:
         runtime.nova_attached = bool(nova.get("attached"))
         if not runtime.nova_attached and not runtime.nova_error:
             runtime.nova_error = (
-                "Nova data is not set up for notebooks on this deployment"
+                "LakeSpace data is not set up for notebooks on this deployment"
                 if not settings.NOTEBOOK_PROXY_ADDRESS
-                else "Nova data is not reachable from this runtime"
+                else "LakeSpace data is not reachable from this runtime"
             )
         if runtime.nova_attached:
             runtime.nova_error = ""
@@ -432,7 +435,7 @@ class NotebookRuntimeWorker:
         return result
 
     async def _rotate_if_needed(self, runtime: state.RuntimeState, job: dict[str, Any]) -> None:
-        """Bind Nova reads to the session and role that asked for this run.
+        """Bind LakeSpace reads to the session and role that asked for this run.
 
         A role switch or a new sign-in changes what the user may read; the
         runtime follows the role the user is working under, and renews its
@@ -783,8 +786,8 @@ class NotebookRuntimeWorker:
             status = "failed"
             message = collector.error.get("message") or ""
         # Jupyter restarts a kernel that died (most often out of memory) on its
-        # own, without Nova's bootstrap: novaduck and SQL cells would not work
-        # until the person restarted the runtime. Restart it the Nova way.
+        # own, without LakeSpace's bootstrap: lakespace and SQL cells would not work
+        # until the person restarted the runtime. Restart it the LakeSpace way.
         kernel_died = (collector.error or {}).get("name") == KERNEL_DIED
         if kernel_died:
             collector.nova_error("KernelRestarted", KERNEL_DIED_MESSAGE)
@@ -1012,10 +1015,10 @@ class NotebookRuntimeWorker:
     async def _nova_sql(
         self, job: dict[str, Any], sql_result: dict[str, Any], table: dict[str, Any]
     ) -> str | None:
-        """The Nova statement that reproduces this table, checked in Nova, or ``None``.
+        """The LakeSpace statement that reproduces this table, checked in LakeSpace, or ``None``.
 
-        Dataviz keeps a result up to date by running it again in Nova, so only
-        a statement Nova accepts as this user, under this role, qualifies.
+        Dataviz keeps a result up to date by running it again in LakeSpace, so only
+        a statement LakeSpace accepts as this user, under this role, qualifies.
         """
         if job.get("engine") == "nova" and table.get("origin") == "nova":
             return str(job["source"]).strip().rstrip(";").strip()
@@ -1086,7 +1089,7 @@ class NotebookRuntimeWorker:
                 if job:
                     await self._finish_without_running(
                         job, status="cancelled",
-                        message="Nova restarted while this cell ran; run it again",
+                        message="LakeSpace restarted while this cell ran; run it again",
                     )
                 await state.update(runtime.id, status="READY", current_execution="")
         try:

@@ -97,10 +97,12 @@ class Environment:
 
 @asynccontextmanager
 async def disposable_environment():
-    dsn = os.environ.get("NOVA_TEST_METADATA_ADMIN_DSN")
+    dsn = os.environ.get("LAKESPACE_TEST_METADATA_ADMIN_DSN")
     if not dsn:
-        pytest.skip("Existing dedicated PG17 TLS fixture requires NOVA_TEST_METADATA_ADMIN_DSN")
-    if os.environ.get("NOVA_TEST_METADATA_DISPOSABLE") != "acknowledged":
+        pytest.skip(
+            "Existing dedicated PG17 TLS fixture requires LAKESPACE_TEST_METADATA_ADMIN_DSN"
+        )
+    if os.environ.get("LAKESPACE_TEST_METADATA_DISPOSABLE") != "acknowledged":
         pytest.fail("Disposable database acknowledgement is required")
     assert conninfo_to_dict(dsn).get("dbname") == "nova_control"
     deployment_id = uuid4()
@@ -303,9 +305,9 @@ async def test_ordinary_cli_verifies_without_secret_output(environment):
         sys.executable, "-m", "app.core.metadata_bootstrap",
         env={
             **os.environ,
-            "NOVA_METADATA_BOOTSTRAP_DSN": env.config.dsn,
-            "NOVA_METADATA_BOOTSTRAP_DEPLOYMENT_ID": str(env.deployment_id),
-            "NOVA_METADATA_BOOTSTRAP_ROLE_PASSWORDS": json.dumps({
+            "LAKESPACE_METADATA_BOOTSTRAP_DSN": env.config.dsn,
+            "LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID": str(env.deployment_id),
+            "LAKESPACE_METADATA_BOOTSTRAP_ROLE_PASSWORDS": json.dumps({
                 role: password.get_secret_value()
                 for role, password in env.credentials.passwords.items()
             }),

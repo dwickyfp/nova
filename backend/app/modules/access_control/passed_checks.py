@@ -7,7 +7,7 @@ source check. Concurrent callers with the same key wait for one run of the
 check and all get its answer.
 
 Nothing is kept once the run finishes: the next request checks again, so a
-grant revoked anywhere (in Nova or directly in the policy store) denies at
+grant revoked anywhere (in LakeSpace or directly in the policy store) denies at
 once. A key covers the namespace and what was checked, plus the caller's
 principal, active role, session and security-context version, so callers in
 different security contexts never share a run.

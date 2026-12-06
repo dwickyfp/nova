@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.viz import documents
 from app.modules.viz.contracts.dashboards import DashboardDefinition
 from app.modules.viz.documents import VizDocumentRepository, canonical
@@ -144,7 +144,7 @@ async def test_digest_verifies_stored_document_before_applying_new_optional_defa
     restored = await VizDocumentRepository._definition(repository, saved.chart_id, 1, "chart")
     assert restored.encoding.dimensions[0].discrete is True
     payload["title"] = "Tampered title"
-    with pytest.raises(NovaException, match="integrity"):
+    with pytest.raises(LakeSpaceException, match="integrity"):
         await VizDocumentRepository._definition(repository, saved.chart_id, 1, "chart")
 
 

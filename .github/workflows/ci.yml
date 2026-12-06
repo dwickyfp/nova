@@ -36,6 +36,7 @@ jobs:
       backend: ${{ steps.areas.outputs.backend }}
       frontend: ${{ steps.areas.outputs.frontend }}
       notebook: ${{ steps.areas.outputs.notebook }}
+      deploy: ${{ steps.areas.outputs.deploy }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,7 +50,7 @@ jobs:
         run: bash .github/scripts/changed-areas.sh
 
   rebrand-guard:
-    # Ratchet for the Nova -> LakeSpace rebrand: lines that still carry a name
+    # Ratchet for the LakeSpace -> LakeSpace rebrand: lines that still carry a name
     # of a finished phase (.github/rebrand-guard/phases.toml) may only go down,
     # per area, against the committed baseline (which itself may only go down).
     # Names of later phases are allowed. Naming rules are in AGENTS.md.
@@ -91,33 +92,33 @@ jobs:
         run: uv sync --locked
       - name: Build pinned metadata test runtime and transaction pooler
         timeout-minutes: 8
-        run: docker build -f docker/metadata-test.Dockerfile -t nova-metadata-test:ci .
+        run: docker build -f docker/metadata-test.Dockerfile -t lakespace-metadata-test:ci .
       - name: Prepare private TLS fixture
         working-directory: backend
-        run: uv run python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/nova-metadata-pg"
+        run: uv run python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/lakespace-metadata-pg"
       - name: Start disposable PostgreSQL
         run: |
           docker compose ls
           docker ps --format '{{.Names}}'
-          docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" up -d --wait
+          docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" up -d --wait
       - name: Verify metadata transactions and security boundaries
         run: |
           mkdir -m 700 "$RUNNER_TEMP/nova-metadata-report"
           docker run --rm -i --network host --user "$(id -u):$(id -g)" \
             --cap-drop ALL --security-opt no-new-privileges \
             -e RUNNER_TEMP \
-            -v "$RUNNER_TEMP/nova-metadata-pg:$RUNNER_TEMP/nova-metadata-pg:ro" \
+            -v "$RUNNER_TEMP/lakespace-metadata-pg:$RUNNER_TEMP/lakespace-metadata-pg:ro" \
             -v "$RUNNER_TEMP/nova-metadata-report:/reports" \
-            nova-metadata-test:ci - <<'PY'
+            lakespace-metadata-test:ci - <<'PY'
           import json
           import os
           from pathlib import Path
           import pytest
           configuration = json.loads(
-              (Path(os.environ["RUNNER_TEMP"]) / "nova-metadata-pg/connection.json").read_text()
+              (Path(os.environ["RUNNER_TEMP"]) / "lakespace-metadata-pg/connection.json").read_text()
           )
-          os.environ["NOVA_TEST_METADATA_ADMIN_DSN"] = configuration["admin_dsn"]
-          os.environ["NOVA_TEST_METADATA_DISPOSABLE"] = "acknowledged"
+          os.environ["LAKESPACE_TEST_METADATA_ADMIN_DSN"] = configuration["admin_dsn"]
+          os.environ["LAKESPACE_TEST_METADATA_DISPOSABLE"] = "acknowledged"
           raise SystemExit(pytest.main([
               "tests/integration/test_metadata_pg_foundation.py",
               "tests/integration/test_metadata_bootstrap.py",
@@ -149,8 +150,13 @@ jobs:
               "tests/integration/test_metadata_audit_relation_filter.py",
               "tests/integration/test_metadata_viz_widget_count.py",
               "tests/integration/test_metadata_nova_users.py",
+              "tests/integration/test_metadata_astro_memory.py",
               "tests/integration/test_metadata_user_import.py",
+              "tests/integration/test_metadata_first_admin.py",
               "tests/integration/test_metadata_policy_ownership.py",
+              "tests/integration/test_metadata_policy_roles.py",
+              "tests/integration/test_metadata_policy_privileges.py",
+              "tests/integration/test_metadata_policy_impersonation.py",
               "tests/integration/test_metadata_workspace_objects.py",
               "tests/integration/test_metadata_workspace_files.py",
               "tests/integration/test_metadata_workspace_service.py",
@@ -192,8 +198,8 @@ jobs:
         working-directory: backend
         run: |
           umask 077
-          docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" \
-            logs --no-color nova-metadata-db > "$RUNNER_TEMP/nova-metadata-server.log" 2>&1
+          docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" \
+            logs --no-color lakespace-metadata-db > "$RUNNER_TEMP/nova-metadata-server.log" 2>&1
           uv run python tests/integration/check_metadata_logs.py "$RUNNER_TEMP/nova-metadata-server.log" \
             > "$RUNNER_TEMP/nova-metadata-report/log-scan.json"
       - uses: actions/upload-artifact@v4
@@ -206,8 +212,8 @@ jobs:
       - name: Remove this job's disposable database
         if: always()
         run: |
-          if [ -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" ]; then
-            docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" down --volumes
+          if [ -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" ]; then
+            docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" down --volumes
           fi
 
   backend-static:
@@ -378,7 +384,7 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Conformance coverage
-        run: cargo test -p nova-sql --locked --test it conformance_registry::coverage_report -- --nocapture
+        run: cargo test -p lakespace-sql --locked --test it conformance_registry::coverage_report -- --nocapture
 
       - name: Licenses, sources, bans and advisories
         run: cargo deny --locked check
@@ -460,7 +466,7 @@ jobs:
 
       - name: Iceberg Java fixtures and reference rows
         env:
-          NOVA_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+          LAKESPACE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
         run: fixtures/generate.sh
 
       # Saved right after the download, so a later failing step still keeps it.
@@ -486,22 +492,48 @@ jobs:
           ./bootstrap.sh
 
       - name: Build the gateway for native client acceptance
-        run: cargo build --locked -p nova-gateway --bin nova-gateway
+        run: cargo build --locked -p lakespace-gateway --bin lakespace-gateway
 
       - uses: astral-sh/setup-uv@v5
       - name: Inspect governed Iceberg tables through the Dataviz HTTP endpoint
         working-directory: backend
         env:
-          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
-          NOVA_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
+          LAKESPACE_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
         run: uv run --locked pytest tests/integration/test_nova_dataset_inspection.py -m gateway -v
 
       - name: MySQL client disconnect rollback through Flight SQL
         working-directory: backend
         env:
-          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           LAKESPACE_ENGINE_CATALOG_STACK_DIR: ${{ github.workspace }}/engine/catalog-stack
         run: uv run --locked pytest tests/integration/test_mysql_gateway_transactions.py -m gateway -v
+
+      # The W5 pipe migration (W5 R8): GRANT OWNERSHIP ON PIPE writes the
+      # policy store, here the metadata job's disposable PG17 TLS fixture
+      # (its own Compose project, port 55432) beside the catalog stack.
+      - name: Build pinned metadata test runtime and transaction pooler
+        timeout-minutes: 8
+        working-directory: .
+        run: docker build -f docker/metadata-test.Dockerfile -t lakespace-metadata-test:ci .
+
+      - name: Start the disposable metadata PostgreSQL
+        working-directory: backend
+        run: |
+          uv run --locked python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/lakespace-metadata-pg"
+          docker compose ls
+          docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" up -d --wait
+
+      - name: Migrate an app pipe to a gateway pipe run by its owner
+        working-directory: backend
+        env:
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
+          LAKESPACE_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
+          LAKESPACE_TEST_METADATA_DISPOSABLE: acknowledged
+        run: |
+          LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/lakespace-metadata-pg/connection.json")
+          export LAKESPACE_TEST_METADATA_ADMIN_DSN
+          uv run --locked pytest tests/integration/test_pipe_migration_stack.py tests/integration/test_linked_postgres_stack.py -m gateway -v -rs
 
       - name: Recover the Iceberg warehouse after object store loss
         run: bash scripts/warehouse-service-loss.sh
@@ -509,10 +541,13 @@ jobs:
       - name: Recover native metadata after PostgreSQL service loss
         run: bash scripts/postgres-service-loss.sh
 
+      - name: Recover a checkpoint from an off-host copy (W5 R13)
+        run: bash scripts/offhost-copy.sh
+
       - name: Ignored gates (fixtures and stacks)
         # policy_store:: needs the metadata PG17 fixture and runs in the
         # "Engine policy store (PostgreSQL 17)" job.
-        run: "cargo test --workspace --locked -- --ignored --test-threads=1 --skip policy_store:: --skip postgres_service_loss:: --skip warehouse_service_loss::"
+        run: "cargo test --workspace --locked -- --ignored --test-threads=1 --skip policy_store:: --skip postgres_service_loss:: --skip warehouse_service_loss:: --skip offhost_copy::"
 
       # A stack that never started has no .env; there is nothing to remove.
       - name: Tear down the test stack
@@ -525,12 +560,20 @@ jobs:
         working-directory: engine/catalog-stack
         run: if [ -f .env ]; then docker compose down -v; fi
 
+      - name: Tear down the metadata PostgreSQL
+        if: always()
+        working-directory: .
+        run: |
+          if [ -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" ]; then
+            docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" down -v
+          fi
+
   engine-policy-store:
-    # The gateway's policy store client against PostgreSQL 17 with the Nova
+    # The gateway's policy store client against PostgreSQL 17 with the LakeSpace
     # metadata schema (docs/architecture/native-engine/POLICY_STORE.md): the
     # metadata job's disposable TLS fixture, a deployment migrated and
     # activated by engine/scripts/policy-store-pg17.py, and the ignored
-    # tests in nova-gateway tests/it/policy_store.rs. Secrets are generated
+    # tests in lakespace-gateway tests/it/policy_store.rs. Secrets are generated
     # per run and never printed.
     name: Engine policy store (PostgreSQL 17)
     needs: [changes]
@@ -560,33 +603,33 @@ jobs:
         id: build
         working-directory: engine
         run: |
-          binary=$(cargo test -p nova-gateway --test it --locked --no-run --message-format=json \
+          binary=$(cargo test -p lakespace-gateway --test it --locked --no-run --message-format=json \
             | jq -r 'select(.reason == "compiler-artifact" and .target.name == "it" and .executable != null) | .executable' \
             | grep '/it-' | tail -1)
           test -x "$binary"
           echo "binary=$binary" >> "$GITHUB_OUTPUT"
       - name: Build pinned metadata test runtime and transaction pooler
         timeout-minutes: 8
-        run: docker build -f docker/metadata-test.Dockerfile -t nova-metadata-test:ci .
+        run: docker build -f docker/metadata-test.Dockerfile -t lakespace-metadata-test:ci .
       - name: Prepare private TLS fixture
         working-directory: backend
-        run: uv run python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/nova-metadata-pg"
+        run: uv run python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/lakespace-metadata-pg"
       - name: Start disposable PostgreSQL
         run: |
           docker compose ls
           docker ps --format '{{.Names}}'
-          docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" up -d --wait
+          docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" up -d --wait
       - name: Policy store tests
         working-directory: backend
         env:
           BINARY: ${{ steps.build.outputs.binary }}
         run: |
-          NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
-          export NOVA_TEST_METADATA_ADMIN_DSN NOVA_TEST_METADATA_DISPOSABLE=acknowledged
+          LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/lakespace-metadata-pg/connection.json")
+          export LAKESPACE_TEST_METADATA_ADMIN_DSN LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged
           uv run python ../engine/scripts/policy-store-pg17.py "$BINARY"
       - name: Tear down PostgreSQL
         if: always()
-        run: docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" down -v || true
+        run: docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" down -v || true
 
   engine-catalog:
     # The production-shaped catalog (engine/catalog-stack): Polaris on
@@ -687,11 +730,11 @@ jobs:
           if-no-files-found: ignore
 
   gateway-e2e:
-    # W2 exit: Studio's and Dataviz's query path on the Nova engine, set inside
-    # the test only, against the nova-gateway binary built from this commit.
+    # W2 exit: Studio's and Dataviz's query path on the LakeSpace engine, set inside
+    # the test only, against the lakespace-gateway binary built from this commit.
     # Also the policy equivalence check (ADR-003 D1.7). No Docker and no
     # StarRocks. The product engine stays StarRocks until W5.
-    name: Nova gateway end to end
+    name: LakeSpace gateway end to end
     needs: [changes]
     if: (needs.changes.outputs.backend == 'true' || needs.changes.outputs.engine == 'true') && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
@@ -711,11 +754,11 @@ jobs:
         with:
           workspaces: engine -> target
 
-      - name: Build nova-gateway and the policy decisions runner
+      - name: Build lakespace-gateway and the policy decisions runner
         working-directory: engine
         run: |
-          cargo build --locked -p nova-gateway --bin nova-gateway
-          cargo build --locked -p nova-policy --example policy_decisions
+          cargo build --locked -p lakespace-gateway --bin lakespace-gateway
+          cargo build --locked -p lakespace-policy --example policy_decisions
 
       # The policy equivalence check (ADR-003 D1.7) runs Ranger's own policy
       # engine in a JVM: no Ranger admin, no StarRocks, no Docker.
@@ -745,37 +788,69 @@ jobs:
         id: gateway-e2e
         working-directory: backend
         env:
-          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           # Each test's gateway log: timestamped audit records, no secrets.
           LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
         run: uv run pytest tests/integration/test_nova_gateway_e2e.py -m gateway -v -rs
 
-      # Sign-in on the Nova engine: the user store on the metadata job's
+      # Sign-in on the LakeSpace engine: the user store on the metadata job's
       # disposable PG17 TLS fixture, the gateway on loopback.
       - name: Build pinned metadata test runtime and transaction pooler
         timeout-minutes: 8
-        run: docker build -f docker/metadata-test.Dockerfile -t nova-metadata-test:ci .
+        run: docker build -f docker/metadata-test.Dockerfile -t lakespace-metadata-test:ci .
 
       - name: Prepare private TLS fixture
         working-directory: backend
-        run: uv run python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/nova-metadata-pg"
+        run: uv run python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/lakespace-metadata-pg"
 
       - name: Start disposable PostgreSQL
         run: |
           docker compose ls
           docker ps --format '{{.Names}}'
-          docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" up -d --wait
+          docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" up -d --wait
 
-      - name: Sign in on the Nova engine (user store and gateway)
+      - name: Sign in and start the app on the LakeSpace engine without StarRocks
         id: sign-in-e2e
         working-directory: backend
         env:
-          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
         run: |
-          NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
-          export NOVA_TEST_METADATA_ADMIN_DSN NOVA_TEST_METADATA_DISPOSABLE=acknowledged
-          uv run pytest tests/integration/test_nova_sign_in_e2e.py -m "gateway and metadata_pg" -v -rs
+          LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/lakespace-metadata-pg/connection.json")
+          export LAKESPACE_TEST_METADATA_ADMIN_DSN LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged
+          uv run pytest tests/integration/test_nova_sign_in_e2e.py \
+            tests/integration/test_nova_app_without_starrocks.py \
+            -m "gateway and metadata_pg" -v -rs
+
+      # Connector/J, keyed on its pinned version and hash, so the proxy test
+      # does not depend on Maven Central answering (it rate-limits: 429).
+      - name: Restore Connector/J
+        id: connector-j
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/mysql-connector-j
+          key: mysql-connector-j-8.4.0-d77962877d01
+
+      - name: Download Connector/J
+        if: steps.connector-j.outputs.cache-hit != 'true'
+        run: |
+          jar=~/.cache/mysql-connector-j/mysql-connector-j-8.4.0.jar
+          path=com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar
+          mkdir -p "$(dirname "$jar")"
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o "$jar" \
+              "https://maven-central.storage-download.googleapis.com/maven2/$path" \
+            || curl -fsSL --retry 5 --retry-delay 20 --retry-all-errors -o "$jar" \
+              "https://repo1.maven.org/maven2/$path"
+          echo "d77962877d010777cff997015da90ee689f0f4bb76848340e1488f2b83332af5  $jar" \
+            | sha256sum -c -
+
+      # Saved right after the download, so a later failing step still keeps it.
+      - name: Save Connector/J
+        if: steps.connector-j.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/mysql-connector-j
+          key: mysql-connector-j-8.4.0-d77962877d01
 
       # The runner's mysql 8 client and a pinned Connector/J sign in to the
       # proxy over TLS against the same user store and gateway.
@@ -783,22 +858,32 @@ jobs:
         id: proxy-e2e
         working-directory: backend
         env:
-          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/nova-gateway
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
           MYSQL_CONNECTOR_J_JAR: ${{ runner.temp }}/mysql-connector-j-8.4.0.jar
         run: |
           mysql --version
-          curl -fsSL --retry 3 -o "$MYSQL_CONNECTOR_J_JAR" \
-            https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/8.4.0/mysql-connector-j-8.4.0.jar
+          cp ~/.cache/mysql-connector-j/mysql-connector-j-8.4.0.jar "$MYSQL_CONNECTOR_J_JAR"
           echo "d77962877d010777cff997015da90ee689f0f4bb76848340e1488f2b83332af5  $MYSQL_CONNECTOR_J_JAR" \
             | sha256sum -c -
-          NOVA_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/nova-metadata-pg/connection.json")
-          export NOVA_TEST_METADATA_ADMIN_DSN NOVA_TEST_METADATA_DISPOSABLE=acknowledged
+          LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/lakespace-metadata-pg/connection.json")
+          export LAKESPACE_TEST_METADATA_ADMIN_DSN LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged
           uv run pytest tests/integration/test_proxy_gateway_e2e.py -m "gateway and metadata_pg" -v -rs
+
+      - name: Ranger decisions after applying grants to PostgreSQL 17
+        working-directory: backend
+        env:
+          LAKESPACE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+          LAKESPACE_POLICY_DECISIONS_BIN: ${{ github.workspace }}/engine/target/debug/examples/policy_decisions
+        run: |
+          LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/lakespace-metadata-pg/connection.json")
+          export LAKESPACE_TEST_METADATA_ADMIN_DSN LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged
+          uv run pytest tests/integration/test_ranger_applied_gate.py -m "metadata_pg and policy_equivalence" -v -rs --junitxml="$RUNNER_TEMP/ranger-applied.xml"
+          python -c 'import sys, xml.etree.ElementTree as E; s=E.parse(sys.argv[1]).find("testsuite"); assert int(s.attrib["tests"]) > 0 and s.attrib["skipped"] == "0"' "$RUNNER_TEMP/ranger-applied.xml"
 
       - name: Tear down PostgreSQL
         if: always()
-        run: docker compose -p nova-metadata-ci -f "$RUNNER_TEMP/nova-metadata-pg/compose.yaml" down -v || true
+        run: docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" down -v || true
 
       - name: Upload the gateway logs
         if: failure() && (steps.gateway-e2e.outcome == 'failure' || steps.sign-in-e2e.outcome == 'failure' || steps.proxy-e2e.outcome == 'failure')
@@ -809,14 +894,14 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      - name: Policy equivalence (Ranger's policy engine against nova-policy)
+      - name: Policy equivalence (Ranger's policy engine against lakespace-policy)
         working-directory: backend
         env:
-          NOVA_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-          NOVA_POLICY_DECISIONS_BIN: ${{ github.workspace }}/engine/target/debug/examples/policy_decisions
-          NOVA_RANGER_ORACLE: ${{ github.workspace }}/engine/fixtures/ranger-oracle.sh
-          NOVA_POLICY_EQUIVALENCE_SEEDS: "200"
-          NOVA_EQUIVALENCE_REPORT: ${{ github.workspace }}/backend/policy-equivalence.json
+          LAKESPACE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+          LAKESPACE_POLICY_DECISIONS_BIN: ${{ github.workspace }}/engine/target/debug/examples/policy_decisions
+          LAKESPACE_RANGER_ORACLE: ${{ github.workspace }}/engine/fixtures/ranger-oracle.sh
+          LAKESPACE_POLICY_EQUIVALENCE_SEEDS: "200"
+          LAKESPACE_EQUIVALENCE_REPORT: ${{ github.workspace }}/backend/policy-equivalence.json
         run: uv run pytest tests/policy_equivalence -m policy_equivalence -v -rs
 
       - name: Save Maven and the Ranger jars
@@ -835,19 +920,82 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  production-compose:
+    # The production Compose template (deploy/production/README.md, W5 R12):
+    # it resolves without .env, passes the static rules (published ports,
+    # internal networks, limits, users, secrets), refuses to start without
+    # secrets or with __REQUIRED__ left in it, and its infrastructure starts
+    # healthy from generated secrets. Its own throwaway Compose project.
+    name: Production Compose
+    needs: [changes]
+    if: needs.changes.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolves without .env
+        working-directory: deploy/production
+        run: |
+          test ! -e .env
+          docker compose version
+          docker compose -f compose.yaml config -q
+      - name: Static rules
+        working-directory: deploy/production
+        run: docker compose -f compose.yaml config --format json | python3 check-compose.py
+      - name: Fails fast without secrets; infrastructure starts with them
+        run: bash deploy/production/check-startup.sh
+
+  production-full-stack:
+    name: Production full-stack startup and gateway AI
+    needs: [changes]
+    if: needs.changes.outputs.deploy == 'true' || needs.changes.outputs.engine_compose == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect the hosted runner
+        run: |
+          docker compose ls
+          docker ps
+      - uses: actions/cache/restore@v4
+        id: gateway-image
+        with:
+          path: ${{ runner.temp }}/gateway.tar
+          key: production-gateway-${{ runner.arch }}-${{ hashFiles('docker/lakespace-gateway.Dockerfile', 'engine/**', '.dockerignore') }}
+      - name: Build the gateway release image
+        if: steps.gateway-image.outputs.cache-hit != 'true'
+        run: |
+          docker build -f docker/lakespace-gateway.Dockerfile -t lakespace-gateway:ci .
+          docker save -o "$RUNNER_TEMP/gateway.tar" lakespace-gateway:ci
+          docker builder prune --all --force
+      - uses: actions/cache/save@v4
+        if: steps.gateway-image.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/gateway.tar
+          key: ${{ steps.gateway-image.outputs.cache-primary-key }}
+      - name: Load cached gateway image
+        if: steps.gateway-image.outputs.cache-hit == 'true'
+        run: docker load -i "$RUNNER_TEMP/gateway.tar"
+      - name: Build backend and frontend release images
+        run: |
+          docker build -f docker/backend.Dockerfile -t lakespace-backend:ci .
+          docker build -f docker/frontend.Dockerfile -t lakespace-frontend:ci .
+      - name: Start all services and call AI_COMPLETE through Flight SQL
+        run: bash deploy/production/check-full-stack.sh
+
   nova-engine-compose:
-    # The `nova-engine` Compose profile (docker/nova-engine/README.md): the
+    # The `lakespace-engine` Compose profile (docker/lakespace-engine/README.md): the
     # Rust gateway, Polaris, the lake and the engine database start from a
     # fresh volume, the bootstrap reruns idempotently, and the app signs in to
     # the gateway over the profile's runtime TLS by identity assertion.
     # Its own Compose project; secrets are generated per run and masked.
-    name: Nova engine Compose profile
+    name: LakeSpace engine Compose profile
     needs: [changes]
     if: needs.changes.outputs.engine_compose == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      COMPOSE: docker compose -p nova-engine-ci -f docker/docker-compose-engine.yml --profile nova-engine
+      COMPOSE: docker compose -p lakespace-engine-ci -f docker/docker-compose-engine.yml --profile lakespace-engine
     steps:
       - uses: actions/checkout@v4
 
@@ -856,19 +1004,19 @@ jobs:
           r() { openssl rand -hex "$1"; }
           signing_key=$(openssl rand -base64 32)
           {
-            for name in NOVA_CATALOG_DB_ADMIN_PASSWORD NOVA_POLARIS_OWNER_PASSWORD \
-                NOVA_POLARIS_APP_PASSWORD NOVA_LAKE_ROOT_PASSWORD NOVA_POLARIS_S3_SECRET_KEY \
+            for name in LAKESPACE_CATALOG_DB_ADMIN_PASSWORD LAKESPACE_POLARIS_OWNER_PASSWORD \
+                LAKESPACE_POLARIS_APP_PASSWORD LAKESPACE_LAKE_ROOT_PASSWORD LAKESPACE_POLARIS_S3_SECRET_KEY \
                 LAKESPACE_ENGINE_DB_OWNER_PASSWORD LAKESPACE_ENGINE_DB_APP_PASSWORD; do
               value=$(r 16); echo "::add-mask::$value" >&2; echo "$name=$value"
             done
-            value=$(r 20); echo "::add-mask::$value" >&2; echo "NOVA_POLARIS_ROOT_SECRET=$value"
-            value=$(r 32); echo "::add-mask::$value" >&2; echo "NOVA_POLARIS_TOKEN_KEY=$value"
-            echo "NOVA_POLARIS_S3_ACCESS_KEY=polaris-$(r 4)"
+            value=$(r 20); echo "::add-mask::$value" >&2; echo "LAKESPACE_POLARIS_ROOT_SECRET=$value"
+            value=$(r 32); echo "::add-mask::$value" >&2; echo "LAKESPACE_POLARIS_TOKEN_KEY=$value"
+            echo "LAKESPACE_POLARIS_S3_ACCESS_KEY=polaris-$(r 4)"
             echo "::add-mask::$signing_key" >&2
-            echo "NOVA_ASSERTION_SIGNING_KEY=$signing_key"
-            echo "NOVA_ASSERTION_KEY_ID=compose-ci"
+            echo "LAKESPACE_ASSERTION_SIGNING_KEY=$signing_key"
+            echo "LAKESPACE_ASSERTION_KEY_ID=compose-ci"
             # Unselected services of the file still need their values to parse.
-            for name in NOVA_SECRET_KEY NOVA_FERNET_KEY RANGER_ADMIN_PASSWORD NOVA_OPENSANDBOX_API_KEY; do
+            for name in LAKESPACE_SECRET_KEY LAKESPACE_FERNET_KEY RANGER_ADMIN_PASSWORD LAKESPACE_OPENSANDBOX_API_KEY; do
               value=$(r 16); echo "::add-mask::$value" >&2; echo "$name=$value"
             done
           } 2>&1 >> "$GITHUB_ENV" | cat
@@ -881,26 +1029,26 @@ jobs:
         run: |
           docker compose ls
           $COMPOSE config --quiet
-          $COMPOSE up -d --build --wait nova-gateway
+          $COMPOSE up -d --build --wait lakespace-gateway
 
       - name: The bootstrap reruns without changes
-        run: $COMPOSE run --rm nova-engine-bootstrap
+        run: $COMPOSE run --rm lakespace-engine-bootstrap
 
       - name: Sign in to the gateway over TLS by identity assertion
         run: |
-          $COMPOSE run --rm -T --no-deps -e NOVA_ASSERTION_SIGNING_KEY -e NOVA_ASSERTION_KEY_ID \
-            --entrypoint python nova-engine-bootstrap -I - <<'PY'
+          $COMPOSE run --rm -T --no-deps -e LAKESPACE_ASSERTION_SIGNING_KEY -e LAKESPACE_ASSERTION_KEY_ID \
+            --entrypoint python lakespace-engine-bootstrap -I - <<'PY'
           import os
           import sys
           from pathlib import Path
 
-          sys.path.insert(0, "/opt/nova/backend")
+          sys.path.insert(0, "/opt/lakespace/backend")
           from app.sql_frontend.engine.assertion import load_assertion_key, sign_assertion
           from app.sql_frontend.engine.gateway import GatewayClient
 
-          key = load_assertion_key(os.environ["NOVA_ASSERTION_SIGNING_KEY"],
-                                   os.environ["NOVA_ASSERTION_KEY_ID"])
-          client = GatewayClient("grpc+tls://nova-gateway:32010",
+          key = load_assertion_key(os.environ["LAKESPACE_ASSERTION_SIGNING_KEY"],
+                                   os.environ["LAKESPACE_ASSERTION_KEY_ID"])
+          client = GatewayClient("grpc+tls://lakespace-gateway:32010",
                                  tls_root_certs=Path("/nova-engine/tls/ca.crt").read_bytes())
           session = client.open_session(sign_assertion(
               key, principal="compose_check", role="checker", security_context_version=1,
@@ -914,7 +1062,7 @@ jobs:
 
       - name: Gateway logs
         if: failure()
-        run: $COMPOSE logs --no-color nova-engine-bootstrap nova-gateway nova-polaris | tail -n 300
+        run: $COMPOSE logs --no-color lakespace-engine-bootstrap lakespace-gateway lakespace-polaris | tail -n 300
 
       - name: Tear down the profile
         if: always()
@@ -929,7 +1077,7 @@ jobs:
     # starting (run 41998251723), while the same stack completes on 24.04.
     runs-on: ubuntu-24.04
     env:
-      NOVA_TEST_FE_HEAP_MB: "2048"
+      LAKESPACE_TEST_FE_HEAP_MB: "2048"
       COMPOSE_FILE: docker-compose.test.yml:docker-compose.test-ranger.yml
       RANGER_ADMIN_URL: http://127.0.0.1:6080
       RANGER_SERVICE_NAME: nova_starrocks_ci
@@ -948,21 +1096,21 @@ jobs:
 
       - name: Prepare private PG17 metadata fixture
         working-directory: backend
-        run: uv run python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/nova-engine-pg"
+        run: uv run python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/lakespace-engine-pg"
 
       - name: Start PG17 alongside the governed engine
         run: |
           docker compose ls
           docker ps --format '{{.Names}} {{.Ports}}'
-          docker compose -p backend -f "$RUNNER_TEMP/nova-engine-pg/compose.yaml" up -d --wait
+          docker compose -p backend -f "$RUNNER_TEMP/lakespace-engine-pg/compose.yaml" up -d --wait
           python - <<'PY'
           import json, os
           from pathlib import Path
-          dsn = json.loads((Path(os.environ["RUNNER_TEMP"]) / "nova-engine-pg/connection.json").read_text())["admin_dsn"]
+          dsn = json.loads((Path(os.environ["RUNNER_TEMP"]) / "lakespace-engine-pg/connection.json").read_text())["admin_dsn"]
           print("::add-mask::" + dsn)
           with open(os.environ["GITHUB_ENV"], "a") as handle:
-              handle.write("NOVA_TEST_METADATA_ADMIN_DSN=" + dsn + "\n")
-              handle.write("NOVA_TEST_METADATA_DISPOSABLE=acknowledged\n")
+              handle.write("LAKESPACE_TEST_METADATA_ADMIN_DSN=" + dsn + "\n")
+              handle.write("LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged\n")
           PY
 
       # The proxy acceptance suite self-gates on a local `mysql:8.0` image
@@ -992,11 +1140,11 @@ jobs:
             echo "FERNET_KEY=$encryption_key"
             # Compose also interpolates the unselected app-profile services
             # in the file from which the Ranger definitions are inherited.
-            echo "NOVA_SECRET_KEY=$signing_key"
-            echo "NOVA_FERNET_KEY=$encryption_key"
+            echo "LAKESPACE_SECRET_KEY=$signing_key"
+            echo "LAKESPACE_FERNET_KEY=$encryption_key"
             # The notebook sandbox server (not started here) refuses to run
             # without an API key, so Compose requires one to read the file.
-            echo "NOVA_OPENSANDBOX_API_KEY=$sandbox_key"
+            echo "LAKESPACE_OPENSANDBOX_API_KEY=$sandbox_key"
           } >> "$GITHUB_ENV"
 
       - name: Start the real engine and Ranger control plane
@@ -1137,6 +1285,90 @@ jobs:
         working-directory: backend
         run: docker compose down -v || true
 
+  frontend-image:
+    # The production frontend image (docker/frontend.Dockerfile, W5 R12):
+    # built and run read-only as its unprivileged user, then checked for SPA
+    # deep links, cache headers, precompressed assets, security headers,
+    # /config.js from the environment and /healthz, and smoke-tested in
+    # Chromium for Content-Security-Policy violations. Containers run only
+    # here, never on a developer machine.
+    name: Frontend image (nginx, CSP, smoke)
+    needs: [changes]
+    if: needs.changes.outputs.frontend == 'true' && needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -f docker/frontend.Dockerfile -t lakespace-frontend:ci .
+
+      - name: Report the image size (target 30 MB compressed)
+        run: |
+          size=$(docker image inspect lakespace-frontend:ci --format '{{.Size}}')
+          compressed=$(docker save lakespace-frontend:ci | gzip -c | wc -c)
+          mb() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1048576 }'; }
+          line="Frontend image: $(mb "$size") MB unpacked, $(mb "$compressed") MB compressed (target 30 MB)"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$compressed" -gt $((30 * 1048576)) ]; then
+            echo "::warning::$line"
+          fi
+
+      - name: A bad setting stops the container
+        run: |
+          if docker run --rm --read-only --tmpfs /tmp \
+              -e LAKESPACE_STUDIO_MAPCN_ENABLED=maybe lakespace-frontend:ci; then
+            echo "the container started with an invalid setting" >&2
+            exit 1
+          fi
+
+      - name: Start the container read-only, unprivileged
+        run: |
+          docker run -d --name lakespace-frontend-ci --read-only --tmpfs /tmp:rw,size=16m \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -e LAKESPACE_STUDIO_MAPCN_ENABLED=false -p 127.0.0.1:8080:8080 lakespace-frontend:ci
+          test "$(docker inspect lakespace-frontend-ci --format '{{.Config.User}}')" = "101"
+          for _ in $(seq 1 30); do
+            state=$(docker inspect lakespace-frontend-ci --format '{{.State.Health.Status}}')
+            [ "$state" = "healthy" ] && break
+            sleep 2
+          done
+          test "$state" = "healthy" || { docker logs lakespace-frontend-ci; exit 1; }
+
+      - name: Routes, headers and compression
+        run: bash docker/frontend/check-image.sh
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.8.0
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install Playwright
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium --with-deps
+
+      - name: Browser smoke (CSP, workers, notebook output frame)
+        working-directory: frontend
+        run: node scripts/image-smoke.mjs http://127.0.0.1:8080
+
+      - name: Container logs
+        if: failure()
+        run: docker logs lakespace-frontend-ci || true
+
+      - name: Remove the container
+        if: always()
+        run: docker rm -f lakespace-frontend-ci || true
+
   frontend:
     name: Frontend (lint, build, vitest)
     needs: [changes]
@@ -1225,12 +1457,12 @@ jobs:
       - uses: actions/checkout@v4
 
       # The kernel helpers run against the pinned DuckDB, Jupyter and Python
-      # stack in the image, so their tests run there too. No Nova or network
-      # is needed: Nova reads are covered by the backend and live checks.
+      # stack in the image, so their tests run there too. No LakeSpace or network
+      # is needed: LakeSpace reads are covered by the backend and live checks.
       - name: Build the notebook runtime image
-        run: docker build -t nova-notebook-runtime:ci docker/notebook-runtime
+        run: docker build -t lakespace-notebook-runtime:ci docker/notebook-runtime
 
       - name: Kernel tests
         run: >-
-          docker run --rm --entrypoint python nova-notebook-runtime:ci
-          -m pytest -q -p no:cacheprovider /opt/nova/tests
+          docker run --rm --entrypoint python lakespace-notebook-runtime:ci
+          -m pytest -q -p no:cacheprovider /opt/lakespace/tests

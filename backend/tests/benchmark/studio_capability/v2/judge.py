@@ -1,6 +1,6 @@
 """Judge v2 (DESIGN §6): structured output, pairwise with position swap, abstain, cache.
 
-    cd backend && NOVA_BENCH_JUDGE_BASE_URL=... NOVA_BENCH_JUDGE_API_KEY=... \\
+    cd backend && LAKESPACE_BENCH_JUDGE_BASE_URL=... LAKESPACE_BENCH_JUDGE_API_KEY=... \\
         uv run python -m tests.benchmark.studio_capability.v2.judge absolute --run DIR
     ... v2.judge pairwise --before DIR --after DIR
     ... v2.judge calibrate --run DIR --gold labels.json
@@ -89,7 +89,7 @@ PAIRWISE_SCHEMA: dict[str, Any] = {
     },
 }
 
-RUBRIC = f"""You evaluate one turn of Nova Studio, a governed business-analytics chat, for a
+RUBRIC = f"""You evaluate one turn of LakeStudio, a governed business-analytics chat, for a
 user under a restricted role. Rubric {RUBRIC_VERSION}.
 
 You receive: the question and the session's earlier questions; what the user saw (the
@@ -120,7 +120,7 @@ Save button (D3).
 outcome_label is how the turn ended for the user. tags only from the given list.
 Set confidence low when the evidence is thin; low confidence also means needs_human."""
 
-PAIRWISE_RUBRIC = f"""You compare two answers (first, second) to the same Nova Studio turn for a
+PAIRWISE_RUBRIC = f"""You compare two answers (first, second) to the same LakeStudio turn for a
 user under a restricted role. Rubric {RUBRIC_VERSION}. You receive the question, the
 expectation, the reference results and each answer with its deterministic facts, which
 are binding. Write the evidence first, then the winner overall and per dimension
@@ -474,7 +474,7 @@ def main() -> None:
                      help="the gold labels come from a model, not a person (flagged)")
     for p in (absolute, pair):
         p.add_argument("--ids", type=lambda s: set(s.split(",")), default=None)
-        p.add_argument("--model", default=os.environ.get("NOVA_BENCH_JUDGE_MODEL",
+        p.add_argument("--model", default=os.environ.get("LAKESPACE_BENCH_JUDGE_MODEL",
                                                          "cx/gpt-6.2-astra"))
         p.add_argument("--cache", type=Path, help="default: <run>/judge_cache")
     args = parser.parse_args()
@@ -495,10 +495,14 @@ def main() -> None:
         (args.run[-1] / "calibration_v2.json").write_text(json.dumps(report, indent=1))
         print(json.dumps(report, indent=1))
         return
-    base = os.environ.get("NOVA_BENCH_JUDGE_BASE_URL") or os.environ.get("NOVA_TEST_LLM_BASE_URL")
-    key = os.environ.get("NOVA_BENCH_JUDGE_API_KEY") or os.environ.get("NOVA_TEST_LLM_API_KEY")
+    base = os.environ.get("LAKESPACE_BENCH_JUDGE_BASE_URL") or os.environ.get(
+        "LAKESPACE_TEST_LLM_BASE_URL"
+    )
+    key = os.environ.get("LAKESPACE_BENCH_JUDGE_API_KEY") or os.environ.get(
+        "LAKESPACE_TEST_LLM_API_KEY"
+    )
     if not base or not key:
-        raise SystemExit("Set NOVA_BENCH_JUDGE_BASE_URL and NOVA_BENCH_JUDGE_API_KEY.")
+        raise SystemExit("Set LAKESPACE_BENCH_JUDGE_BASE_URL and LAKESPACE_BENCH_JUDGE_API_KEY.")
     run_dir = args.run if args.mode == "absolute" else args.after
     manifest = run_dir / "manifest.json"
     if manifest.is_file() and json.loads(manifest.read_text()).get("model") == args.model:

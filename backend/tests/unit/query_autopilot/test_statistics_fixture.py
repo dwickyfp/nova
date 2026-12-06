@@ -12,7 +12,7 @@ from tests.benchmark.query_autopilot import statistics_live
 async def test_planted_cardinality_positive_requires_the_real_support_floor(
     monkeypatch, items,
 ):
-    monkeypatch.setenv("NOVA_AUTOPILOT_FIXTURE_STACK", "1")
+    monkeypatch.setenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK", "1")
 
     @asynccontextmanager
     async def connection(*args, **kwargs):

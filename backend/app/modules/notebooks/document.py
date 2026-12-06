@@ -1,12 +1,12 @@
 """Notebook documents: the ``.ipynb`` codec, validation and structural edits.
 
 A notebook is a Workspace file whose content is a Jupyter nbformat 4.5
-document. Nova keeps three things in it beyond plain Jupyter:
+document. LakeSpace keeps three things in it beyond plain Jupyter:
 
 * every cell's stable ``id`` (nbformat 4.5 has one), which never changes on
   reorder, rename or retype, so outputs and history attach to the cell, not to
   its position;
-* ``cell.metadata.nova``: the Nova kind (``python``, ``sql``, ``markdown``),
+* ``cell.metadata.nova``: the LakeSpace kind (``python``, ``sql``, ``markdown``),
   the result name of a SQL cell and the SQL engine (``duckdb`` or ``nova``).
   SQL cells are stored as Jupyter code cells, so other Jupyter tools still open
   the file and see the SQL text;
@@ -17,7 +17,7 @@ document. Nova keeps three things in it beyond plain Jupyter:
   cells and Python's ``db`` find a table name without a database there, after
   the runtime's own tables. Optional; absent means names are written in full.
 
-Outputs are never stored in the file: they belong to executions, which Nova
+Outputs are never stored in the file: they belong to executions, which LakeSpace
 keeps separately with their own retention.
 """
 
@@ -57,13 +57,14 @@ _CELL_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _DATABASE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: Names a cell may not take: the runtime's own globals and Python builtins.
 RESERVED_NAMES = frozenset(
-    {"db", "duckdb", "nova", "novaduck", "display", "get_ipython", "In", "Out", "exit", "quit"}
+    {"db", "duckdb", "nova", "lakespace", "display", "get_ipython", "In", "Out", "exit", "quit"}
+    | {"novaduck"}  # rebrand-r3c: keep (the one-release shim in every kernel)
     | {name for name in dir(builtins) if not name.startswith("_")}
 )
 
 
 class NotebookFormatError(ValueError):
-    """The content is not a notebook Nova can open, or an edit is invalid."""
+    """The content is not a notebook LakeSpace can open, or an edit is invalid."""
 
 
 class NotebookConflictError(Exception):
@@ -83,7 +84,7 @@ class Cell:
     engine: SqlEngine = "duckdb"
     #: A short heading the person gives the cell; not part of what runs.
     title: str | None = None
-    #: Jupyter metadata Nova does not interpret, kept as it was read.
+    #: Jupyter metadata LakeSpace does not interpret, kept as it was read.
     extra_metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -110,9 +111,9 @@ class Cell:
 class NotebookDocument:
     cells: list[Cell] = field(default_factory=list)
     revision: int = 0
-    #: The Nova database unqualified table names resolve in, if any.
+    #: The LakeSpace database unqualified table names resolve in, if any.
     database: str | None = None
-    #: Notebook-level Jupyter metadata Nova does not interpret.
+    #: Notebook-level Jupyter metadata LakeSpace does not interpret.
     extra_metadata: dict[str, Any] = field(default_factory=dict)
 
     def cell(self, cell_id: str) -> Cell:
@@ -202,7 +203,7 @@ def make_cell(
     if kind not in CELL_KINDS:
         raise NotebookFormatError("A cell is Python, SQL or Markdown")
     if engine is not None and engine not in SQL_ENGINES:
-        raise NotebookFormatError("A SQL cell runs on DuckDB or Nova")
+        raise NotebookFormatError("A SQL cell runs on DuckDB or LakeSpace")
     if cell_id is not None and not _CELL_ID.match(cell_id):
         raise NotebookFormatError("Invalid cell id")
     return Cell(
@@ -361,7 +362,12 @@ def to_ipynb(document: NotebookDocument) -> str:
             cells.append(code_cell)
     metadata = dict(document.extra_metadata)
     metadata.setdefault(
-        "kernelspec", {"name": "nova-python", "display_name": "Python (Nova)", "language": "python"}
+        "kernelspec",
+        {
+            "name": "nova-python",
+            "display_name": "Python (Nova)",  # rebrand-r3f: keep (the image kernel, R5e)
+            "language": "python",
+        },
     )
     metadata.setdefault("language_info", {"name": "python"})
     nova_meta: dict[str, Any] = {"revision": document.revision, "format": 1}
@@ -449,7 +455,7 @@ def apply_edits(document: NotebookDocument, edits: list[EditOp]) -> list[str]:
                     cell.name = None
             if "engine" in edit:
                 if edit["engine"] not in SQL_ENGINES:
-                    raise NotebookFormatError("A SQL cell runs on DuckDB or Nova")
+                    raise NotebookFormatError("A SQL cell runs on DuckDB or LakeSpace")
                 cell.engine = edit["engine"]
             if "source" in edit:
                 cell.source = _validate_source(edit["source"])

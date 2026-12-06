@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.viz import studio_drafts
 from app.modules.viz.contracts.queries import DatasetQueryRequest
 from app.modules.viz.studio_drafts import DraftError, DraftLocator
@@ -230,10 +230,10 @@ async def test_every_query_is_audited_allowed_or_refused(store, monkeypatch):
     assert refused.value.status_code == 409 and audits[-1]["status"] == "DENIED"
 
     async def denied(*_args, **_kwargs):
-        raise NovaException("Access denied", status_code=403)
+        raise LakeSpaceException("Access denied", status_code=403)
 
     monkeypatch.setattr(dataset_service.native_dataset_service, "query_statement", denied)
-    with pytest.raises(NovaException):
+    with pytest.raises(LakeSpaceException):
         await studio_drafts.query(ref, ALICE, request)
     assert audits[-1]["status"] == "DENIED" and len(runs) == 1
     assert all("SELECT" not in json.dumps(item) for item in audits)

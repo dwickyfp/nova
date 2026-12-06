@@ -4,13 +4,13 @@ Run against the development stack as a QA user (no administrator):
 
 - Pages (NDV-CHART-016): a SQL dataset with about 262,000 distinct keys is read
   page by page. Pages are disjoint, in order, equal to the same SQL run through
-  Nova's SQL endpoint with LIMIT/OFFSET, and stop at the 10,000-row offset cap.
+  LakeSpace's SQL endpoint with LIMIT/OFFSET, and stop at the 10,000-row offset cap.
   The API process's resident memory is sampled before and after.
 - Bursts (NDV-CACHE-011): many chart queries at once from one person. Each one
   either answers or is refused with 429; none fails with a server error, the
   engine stays up, and a query afterwards answers normally.
 
-Credentials come from NOVA_QA_OWNER_PASSWORD (alice). Everything created is
+Credentials come from LAKESPACE_QA_OWNER_PASSWORD (alice). Everything created is
 removed afterwards. Server-side process figures are read with ``ps`` on this host.
 """
 
@@ -59,8 +59,10 @@ def api_rss_kib(port: int) -> int | None:
 
 
 def engine_running() -> bool:
-    state = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", "nova-starrocks-fe"],
-                           capture_output=True, text=True, timeout=20).stdout.strip()
+    state = subprocess.run(
+        ["docker", "inspect", "-f", "{{.State.Running}}", "lakespace-starrocks-fe"],
+        capture_output=True, text=True, timeout=20,
+    ).stdout.strip()
     return state == "true"
 
 
@@ -73,7 +75,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     async with httpx.AsyncClient(base_url=args.base_url, timeout=180) as client:
         probe = Probe(client)
         try:
-            token = await login(probe, "alice", "NOVA_QA_OWNER_PASSWORD")
+            token = await login(probe, "alice", "LAKESPACE_QA_OWNER_PASSWORD")
             await use_role(probe, token, "regional_manager", "author")
             space = (await probe.call("workspace", "POST", "/api/v1/workspaces/spaces", token,
                                       status=201, body={"name": f"QA load {uuid4().hex[:8]}"}
@@ -113,7 +115,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                                        json={**base, "offset": 10_001})
             probe.steps.append({"request": "page past the cap", "status": beyond.status_code})
             probe.check("a page past the cap is refused", beyond.status_code == 422)
-            # Nova's SQL endpoint returns at most 500 rows, so the oracle reads twice.
+            # LakeSpace's SQL endpoint returns at most 500 rows, so the oracle reads twice.
             want = []
             for start in (2 * PAGE, 2 * PAGE + PAGE // 2):
                 oracle = (await probe.call(f"oracle rows at {start}", "POST",

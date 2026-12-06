@@ -1,4 +1,4 @@
-# Nova SQL conformance test IDs
+# LakeSpace SQL conformance test IDs
 
 Each ID names one conformance case for the dialect in
 [ADR-002](../ADR-002-nova-sql-dialect.md). IDs are stable: a case can be
@@ -22,7 +22,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-LEX-003 | v1 | `''` inside a string is one quote; a backslash is a literal character |
 | NSQL-LEX-004 | v1 | Two names equal after NFC normalization are rejected as duplicates |
 | NSQL-LEX-005 | v1 | Unterminated string, quoted identifier and block comment report the start position |
-| NSQL-LEX-006 | v1 | A user column named `nova$x` is rejected |
+| NSQL-LEX-006 | v1 | A user column named `lakespace$x` is rejected |
 | NSQL-LEX-007 | v1 | Non-reserved keywords (`stream`, `task`, `snapshot`) work as column names |
 | NSQL-LEX-008 | v1 | Parameters `?` and `$1` bind values; values never appear in the SQL text or plan |
 | NSQL-LEX-009 | v1 | Fuzzed input never panics and always returns a position |
@@ -58,6 +58,10 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-DDL-019 | v1 | A view whose source changes type is marked invalid, not silently retyped |
 | NSQL-DDL-020 | v1.x | `CREATE DATABASE ... FROM CONNECTION` is read-only; writes fail |
 | NSQL-DDL-021 | v1.x | `CREATE CONNECTION` stores a secret reference; `DESCRIBE` never shows a credential |
+| NSQL-DDL-022 | v1 | `CREATE FUNCTION` records a SQL function; a query calls it by a one-, two- or three-part name and gets the body's value cast to the return type; a built-in keeps its unqualified name |
+| NSQL-DDL-023 | v1 | A function body that reads a table, holds a subquery, aggregates, adds a clause or calls itself is `LAKESPACE_FEATURE_UNSUPPORTED` at `CREATE`; nothing is recorded |
+| NSQL-DDL-024 | v1 | `CREATE FUNCTION` needs `CREATE FUNCTION` on the schema; calling and `SHOW USER FUNCTIONS` need `USAGE` or ownership, and a role without it is told the function does not exist; `DROP` and `OR REPLACE` need ownership |
+| NSQL-DDL-025 | v1 | `CREATE OR REPLACE FUNCTION` is used from the next statement; a dropped function fails the call; `IF NOT EXISTS` and `IF EXISTS` leave a notice |
 
 ## SHOW, DESCRIBE, USE and session (LANG-006)
 
@@ -70,6 +74,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-SHOW-005 | v1 | `DESCRIBE TABLE` returns one row per column; `DESCRIBE <kind>` one row per property |
 | NSQL-SHOW-006 | v1 | `DESC TABLE t` is `LAKESPACE_SYNONYM_NOT_ALLOWED` with hint `DESCRIBE` |
 | NSQL-SHOW-007 | v1 | `DESCRIBE SESSION` shows exactly one active role and the policy revision |
+| NSQL-SHOW-008 | v1 | `DESCRIBE QUERY` `function_calls` maps each user function (SQL function `database.schema.function`, AI function `database.function`) to the rows it evaluated; built-ins are not counted; `{}` when none ran |
 | NSQL-SESS-001 | v1 | `USE ROLE` switches the active role; a role not granted fails closed |
 | NSQL-SESS-002 | v1 | `USE SECONDARY ROLES` is rejected |
 | NSQL-SESS-003 | v1 | `ALTER SESSION SET TIMEZONE` changes display and `CURRENT_DATE`, not stored instants |
@@ -128,7 +133,7 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-EXPR-008 | v1 | `!=` is rejected with hint `<>`; chained comparisons are a syntax error |
 | NSQL-EXPR-009 | v1 | Integer division returns DECIMAL; division by zero is `LAKESPACE_DIVISION_BY_ZERO` |
 | NSQL-EXPR-010 | v1 | `IS [NOT] DISTINCT FROM` and `EQUAL_NULL` agree on NULL inputs |
-| NSQL-TYPE-001 | v1 | Each Nova type round-trips through an Iceberg v3 table and Arrow without loss |
+| NSQL-TYPE-001 | v1 | Each LakeSpace type round-trips through an Iceberg v3 table and Arrow without loss |
 | NSQL-TYPE-002 | v1 | `INT`, `BIGINT`, `SMALLINT` overflow is `LAKESPACE_NUMERIC_OUT_OF_RANGE`, never wraps |
 | NSQL-TYPE-003 | v1 | `SMALLINT` stored as Iceberg `int` rejects out-of-range writes |
 | NSQL-TYPE-004 | v1 | `DECIMAL` without precision and scale is a syntax error with a hint |
@@ -143,12 +148,10 @@ SQL language spec (NOVA-SQL-002 §6) that the family contributes to.
 | NSQL-TYPE-013 | v1 | `UUID` round-trips as Iceberg `uuid` and Arrow `arrow.uuid` |
 | NSQL-TYPE-014 | v1 | Nested struct fields evolve by field ID after rename |
 
-NSQL-TYPE-009, and with it NSQL-TYPE-001, stay pending because iceberg-rust
-(the pinned revision and upstream main) cannot write variant columns to
-Parquet. Nova will write them through its own variant data-file path in
-`nova-iceberg-write`, checked against the Java oracle. StarRocks `JSON`
-migrates to `VARIANT` (owner decision), so NSQL-TYPE-009 blocks the W5
-cutover: migrated `JSON` columns need this write path.
+The gateway type suite writes the v1 column types to Iceberg v3 and reads them
+through Flight SQL. The scan reconstructs declared types by Iceberg field ID.
+The VARIANT writer also has an independent Iceberg Java readback test.
+
 
 ## FN: functions (LANG-002, LANG-005)
 
@@ -181,9 +184,10 @@ cutover: migrated `JSON` columns need this write path.
 | NSQL-DML-013 | v1 | DML on a dynamic table or a linked database is rejected |
 | NSQL-DML-014 | v1 | Iceberg v3 row lineage (`_row_id`, `_last_updated_sequence_number`) is correct after update and merge |
 
-NSQL-DML-013 stays pending until linked databases (NSQL-DDL-020) exist. The
-refusal for dynamic tables and for databases configured without write
-credentials is tested already; the linked-database half lands with DDL-020.
+NSQL-DML-013 is tested in the session for linked databases
+(`tests/it/linked.rs`: every DML form, inside a transaction, and a role
+without `USAGE`) and through the gateway for dynamic tables and databases
+configured without write credentials.
 
 ## TXN: transactions (LANG-005)
 
@@ -210,7 +214,7 @@ credentials is tested already; the linked-database half lands with DDL-020.
 | NSQL-STG-001 | v1 | `SELECT` from `@stage/path` with each format |
 | NSQL-STG-002 | v1 | `LIST @stage` shows only paths the role may read |
 | NSQL-STG-003 | v1 | `REMOVE` requires confirmation |
-| NSQL-STG-004 | v1.x | `COPY INTO` table loads each file once; `FORCE = TRUE` reloads |
+| NSQL-STG-004 | v1 | `COPY INTO` table loads each file once; `FORCE = TRUE` reloads |
 | NSQL-STG-005 | v1.x | `ON_ERROR = CONTINUE` reports skipped rows |
 | NSQL-STG-006 | v1.x | `COPY INTO @stage` unloads a query result |
 | NSQL-STG-007 | v1.x | A pipe loads new files as its owner role |
@@ -222,7 +226,7 @@ credentials is tested already; the linked-database half lands with DDL-020.
 |---|---|---|
 | NSQL-STRM-001 | v1 | `SELECT` from a stream does not move its offset |
 | NSQL-STRM-002 | v1.x | Committed DML that reads a stream moves its offset; a rolled-back one does not |
-| NSQL-STRM-003 | v1 | `MODE = ALL` reports an update as a delete and an insert with `nova$is_update` |
+| NSQL-STRM-003 | v1 | `MODE = ALL` reports an update as a delete and an insert with `lakespace$is_update` |
 | NSQL-STRM-004 | v1 | `MODE = APPEND_ONLY` ignores deletes |
 | NSQL-STRM-005 | v1 | `INITIAL_ROWS = TRUE` returns the existing rows first |
 | NSQL-STRM-006 | v1 | A stream past source retention is `LAKESPACE_STREAM_STALE` |
@@ -314,8 +318,8 @@ These cases protect against the silent drops measured in
 | ID | Phase | Case |
 |---|---|---|
 | NSQL-PARSE-001 | v1 | The parser corpus parses to the same AST and display on the pinned sqlparser |
-| NSQL-PARSE-002 | v1 | Lossy upstream cases (`CREATE OR ALTER`, `EXECUTE TASK`, generic `SHOW`) are intercepted by `NovaParser` |
-| NSQL-PARSE-003 | v1 | Round trip: display of a parsed Nova statement parses back to the same AST |
+| NSQL-PARSE-002 | v1 | Lossy upstream cases (`CREATE OR ALTER`, `EXECUTE TASK`, generic `SHOW`) are intercepted by `LakeSpaceParser` |
+| NSQL-PARSE-003 | v1 | Round trip: display of a parsed LakeSpace statement parses back to the same AST |
 | NSQL-PARSE-004 | v1 | Upgrading sqlparser re-runs the corpus and the validator inventory as a blocking gate |
 
 ## ERR: error format (LANG-006)

@@ -28,7 +28,7 @@ from app.modules.assistant.skills import (
     DEFAULT_SKILL_PROMPT,
     EXCERPT_CLOSE,
     EXCERPT_OPEN,
-    NovaSqlSkill,
+    LakeSpaceSqlSkill,
     SkillError,
     _estimate_tokens,
     contains_credential_shape,
@@ -74,20 +74,20 @@ def test_user_message_with_a_credential_is_not_the_skill_s_doing():
 
 
 def test_same_inputs_produce_byte_identical_prompt():
-    first = NovaSqlSkill()
-    second = NovaSqlSkill()
+    first = LakeSpaceSqlSkill()
+    second = LakeSpaceSqlSkill()
     assert first.build_system_prompt() == second.build_system_prompt()
     assert first.metadata.revision == second.metadata.revision
 
 
 def test_prompt_is_cached_and_stable_across_calls():
-    skill = NovaSqlSkill()
+    skill = LakeSpaceSqlSkill()
     assert skill.build_system_prompt() is skill.build_system_prompt()
 
 
 def test_revision_changes_when_a_source_doc_changes(monkeypatch, tmp_path):
     """The provenance hash is a real content hash, not a constant."""
-    original = NovaSqlSkill().metadata.revision
+    original = LakeSpaceSqlSkill().metadata.revision
     import app.modules.assistant.skills as skills_module
 
     docs = tmp_path / "docs" / "sql_docs"
@@ -123,7 +123,7 @@ def test_budget_counts_the_seed_prompt():
 
 def test_budget_violation_names_the_seed_and_a_section():
     with __import__("pytest").raises(SkillError) as excinfo:
-        NovaSqlSkill(token_budget=10)
+        LakeSpaceSqlSkill(token_budget=10)
     message = str(excinfo.value)
     assert "exceeds" in message
     assert "seed" in message
@@ -164,7 +164,7 @@ def test_seed_prompt_is_preserved_verbatim_and_first():
     assert not prompt.startswith(EXCERPT_OPEN)
 
 
-def test_seed_prompt_names_the_assistant_neva():
+def test_seed_prompt_names_the_assistant_astro():
     assert "Neva" in _DEFAULT_SYSTEM_PROMPT
 
 
@@ -274,7 +274,7 @@ def test_native_ml_skill_is_packaged_and_covers_the_runtime_contract():
         assert contract_term in skill.body
 
 
-def test_neva_selects_native_ml_without_a_global_skill_catalog():
+def test_astro_selects_native_ml_without_a_global_skill_catalog():
     registry = build_registry()
     assert set(registry.discoverable_skills) == set(skill_library.names())
     assert registry.skill_definitions["native-ml"].trust_level == "platform_skill"

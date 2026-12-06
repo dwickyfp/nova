@@ -1,4 +1,4 @@
-"""Transactional PostgreSQL access for Nova's control plane.
+"""Transactional PostgreSQL access for LakeSpace's control plane.
 
 Repositories receive a connection only inside an actor-bound transaction. This
 module does not initialize schemas or retry transactions with uncertain outcomes.
@@ -20,7 +20,7 @@ from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool, PoolClosed, PoolTimeout, TooManyRequests
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_logging import logging_is_private
 from app.core.metadata_schema import (
     SchemaManifestError,
@@ -66,47 +66,49 @@ def _log_database_failure(category: str, error: BaseException) -> None:
     logger.warning("Metadata transaction failed: category=%s sqlstate=%s", category, state)
 
 
-class MetadataConflict(NovaException):
+class MetadataConflict(LakeSpaceException):
     def __init__(self) -> None:
         super().__init__("Metadata changed concurrently; reload and try again", status_code=409)
 
 
-class MetadataUnavailable(NovaException):
+class MetadataUnavailable(LakeSpaceException):
     def __init__(self) -> None:
         super().__init__("Metadata service is unavailable", status_code=503)
 
 
-class MetadataOutcomeUnknown(NovaException):
+class MetadataOutcomeUnknown(LakeSpaceException):
     def __init__(self) -> None:
         super().__init__("Metadata outcome requires reconciliation before retry", status_code=503)
 
 
-class MetadataSchemaMismatch(NovaException):
+class MetadataSchemaMismatch(LakeSpaceException):
     def __init__(self) -> None:
         super().__init__("Metadata schema or epoch does not match this deployment", status_code=503)
 
 
-class MetadataPermissionDenied(NovaException):
+class MetadataPermissionDenied(LakeSpaceException):
     def __init__(self) -> None:
         super().__init__("Metadata operation is not authorized", status_code=403)
 
 
 class MetadataTimeout(MetadataUnavailable):
     def __init__(self) -> None:
-        NovaException.__init__(self, "Metadata operation exceeded its deadline", status_code=503)
+        LakeSpaceException.__init__(
+            self, "Metadata operation exceeded its deadline", status_code=503
+        )
 
 
-class MetadataIntegrityViolation(NovaException):
+class MetadataIntegrityViolation(LakeSpaceException):
     def __init__(self) -> None:
         super().__init__("Metadata operation violates a record constraint", status_code=409)
 
 
-class MetadataReadOnlyMaintenance(NovaException):
+class MetadataReadOnlyMaintenance(LakeSpaceException):
     def __init__(self) -> None:
         super().__init__("Metadata writes are paused for maintenance", status_code=503)
 
 
-class MetadataOperationFailed(NovaException):
+class MetadataOperationFailed(LakeSpaceException):
     def __init__(self) -> None:
         super().__init__("Metadata operation failed", status_code=500)
 

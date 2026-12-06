@@ -1,6 +1,6 @@
 # Query Autopilot operations
 
-Use [HOW_TO_RUN](../HOW_TO_RUN.md) for Nova's authenticated engine, Redis,
+Use [HOW_TO_RUN](../HOW_TO_RUN.md) for LakeSpace's authenticated engine, Redis,
 managed storage, scheduler and worker setup. The feature requires the normal
 QueryService path and named active roles. It does not need another database or
 inference loop. Review [the architecture](arch-14-query-autopilot.md) and current
@@ -10,7 +10,7 @@ production applications.
 ## Configure DeepSeek
 
 Kenari must already contain the active registered LLM `deepseek-v4-1-flash` and
-its encrypted credential. Use an existing Nova session with active ACCOUNTADMIN.
+its encrypted credential. Use an existing LakeSpace session with active ACCOUNTADMIN.
 Keep its token in the shell environment, never in a command argument or report:
 
 ```bash
@@ -18,7 +18,7 @@ cd backend
 uv run python scripts/configure_autopilot_model.py --url http://127.0.0.1:8000
 ```
 
-The command reads `NOVA_ACCESS_TOKEN`, validates the registry, saves the global
+The command reads `LAKESPACE_ACCESS_TOKEN`, validates the registry, saves the global
 selection through `/api/v1/ai/default-model`, and reads it back. Embeddings and
 explicit agent/user model choices remain under their existing owners.
 
@@ -71,21 +71,21 @@ metadata unauthorized and cannot produce a SUCCESS outcome.
 ## Isolated retail acceptance
 
 Use the separate native test stack from HOW_TO_RUN and CI. Override all
-`NOVA_TEST_*` published ports and `COMPOSE_PROJECT_NAME` consistently for pytest;
+`LAKESPACE_TEST_*` published ports and `COMPOSE_PROJECT_NAME` consistently for pytest;
 setting only application `STARROCKS_FE_MYSQL_PORT` does not redirect its fixture.
 The native stack cannot establish patched-FE Ranger acceptance.
 
 After seeding the isolated stack, explicitly create a fresh fixture:
 
 ```bash
-NOVA_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.load_retail \
+LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.load_retail \
   --database autopilot_retail_trial --sandbox autopilot_snapshot_trial \
   --scale local --directory /tmp/nova-autopilot-retail
-NOVA_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.protocol \
+LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.protocol \
   --database autopilot_retail_trial --output artifacts/query-autopilot
-NOVA_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.experiment_live \
+LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.experiment_live \
   --manifest /tmp/nova-autopilot-retail/manifest.json --output artifacts/query-autopilot
-NOVA_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.scenarios_live \
+LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.scenarios_live \
   --database autopilot_retail_trial --contention-database autopilot_snapshot_trial \
   --wall-clock-history --output artifacts/query-autopilot
 ```
@@ -129,7 +129,7 @@ the disk is full. The durable collection command also checks observations and en
 `NOVA_SYSTEM` before inspecting persisted baseline and incident records:
 
 ```bash
-NOVA_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.pipeline_live \
+LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.pipeline_live \
   --database autopilot_snapshot_trial --output artifacts/query-autopilot-pipeline
 ```
 
@@ -165,7 +165,7 @@ patched-FE backend with its documented fixture credentials already in the
 environment:
 
 ```bash
-NOVA_AUTOPILOT_FIXTURE_STACK=1 python scripts/verify_autopilot_governed_cycle.py \
+LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 python scripts/verify_autopilot_governed_cycle.py \
   --sales 50000 --customers 200 --output /tmp/autopilot-governed-cycle
 ```
 
@@ -182,8 +182,8 @@ other acceptance workloads off this fixture cluster and retain its durable
 progress record if interrupted.
 
 For the separate isolated patched-FE fixture, set
-`NOVA_AUTOPILOT_FIXTURE_STACK=1` and supply its administrator password through
-`NOVA_ADMIN_TEST_PASSWORD`, then run `scripts/verify_autopilot_ranger.py --output
+`LAKESPACE_AUTOPILOT_FIXTURE_STACK=1` and supply its administrator password through
+`LAKESPACE_ADMIN_TEST_PASSWORD`, then run `scripts/verify_autopilot_ranger.py --output
 artifacts/query-autopilot`. Its cases exercise two principals, row filters,
 masking, safe join rewrite, denied rewrite and typed-result rejection. The
 script removes its own objects and never issues proof for an unrelated
@@ -213,7 +213,7 @@ approval cannot authorize the new scope. The revision check does not replace FE
 propagation checks.
 
 A measured review uses the existing registry and shared provider interface. Run
-it explicitly against retained reports and the configured Nova control plane:
+it explicitly against retained reports and the configured LakeSpace control plane:
 
 ```bash
 cd backend
@@ -235,7 +235,7 @@ historical clocks are excluded. Provider/schema errors fail the run. Its report
 states case counts, average score and critical hallucinations; it cannot apply
 an action.
 
-The projection distinguishes selectively sampled engine profiles from Nova
+The projection distinguishes selectively sampled engine profiles from LakeSpace
 elapsed wall-clock summaries. It retains at most 100 finite query-correlated
 queue/execution pairs, explains mean differences against their uncertainty,
 and discloses unassessed stages. A governed review checks candidate and durable

@@ -7,6 +7,7 @@ Every filter operand is a typed engine parameter; values never enter SQL text.
 from __future__ import annotations
 
 import calendar
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -59,11 +60,13 @@ def _decimal_type(field_: DatasetField) -> tuple[int, int]:
     return 38, 9
 
 
-def _measure_sql(field_: DatasetField | None, aggregation: str) -> tuple[str, str]:
+def _measure_sql(
+    field_: DatasetField | None, aggregation: str, quote: Callable[[str], str] = _identifier,
+) -> tuple[str, str]:
     """Return the expression and its exact output logical type."""
     if field_ is None:
         return "COUNT(*)", "integer"
-    column = _identifier(field_.source_column)
+    column = quote(field_.source_column)
     kind = field_.logical_type
     if aggregation == "count":
         return f"COUNT({column})", "integer"
@@ -85,8 +88,10 @@ def _measure_sql(field_: DatasetField | None, aggregation: str) -> tuple[str, st
     return f"CAST({average} AS DECIMAL(38,{max(scale, 6)}))", "decimal"
 
 
-def _dimension_sql(field_: DatasetField, grain: str | None) -> str:
-    column = _identifier(field_.source_column)
+def _dimension_sql(
+    field_: DatasetField, grain: str | None, quote: Callable[[str], str] = _identifier,
+) -> str:
+    column = quote(field_.source_column)
     if grain is None:
         return column
     if field_.logical_type not in TEMPORAL:
@@ -210,7 +215,9 @@ def split_stages(expression: Expression) -> tuple[Expression | None, Expression 
 class _Filters:
     def __init__(self, plan: AggregatePlan, fields: dict[str, DatasetField], dataset_id: str,
                  revision: int, reserved: set[str], now: datetime,
-                 measures: dict[str, list[tuple[str, DatasetField]]] | None = None) -> None:
+                 measures: dict[str, list[tuple[str, DatasetField]]] | None = None,
+                 quote: Callable[[str], str] = _identifier) -> None:
+        self.quote = quote
         self.plan, self.fields, self.now = plan, fields, now
         self.dataset_id, self.revision = dataset_id, revision
         self.reserved = reserved
@@ -257,7 +264,7 @@ class _Filters:
         target = self.fields.get(node.field.field_id)
         if target is None:
             raise SemanticError("Filter references an unknown field")
-        column = _identifier(target.source_column)
+        column = self.quote(target.source_column)
         op = node.op
         if node.stage == "aggregate":
             # A filter on a total compares the measure as the chart computes it.
@@ -329,6 +336,7 @@ def plan_aggregate(
     reserved_parameters: set[str],
     now: datetime | None = None,
     calculations: Calculations | None = None,
+    quote: Callable[[str], str] = _identifier,
 ) -> AggregatePlan:
     by_id = {item.field_id: item for item in fields}
     select: list[str] = []
@@ -340,8 +348,8 @@ def plan_aggregate(
         if source is None:
             raise SemanticError("Query references an unknown field")
         key = f"d{index}"
-        dimension_sql.append(_dimension_sql(source, dimension.date_grain))
-        select.append(f"{dimension_sql[-1]} AS `{key}`")
+        dimension_sql.append(_dimension_sql(source, dimension.date_grain, quote))
+        select.append(f"{dimension_sql[-1]} AS {quote(key)}")
         columns.append(QueryColumn(
             key=key, name=source.name, logical_type=source.logical_type, role="dimension",
             field_id=source.field_id, date_grain=dimension.date_grain, timezone=source.timezone,
@@ -361,7 +369,7 @@ def plan_aggregate(
             name = measure.field_id[len("calc:"):]
             calc_sql, calc_type = calculations.measure(name, measure.aggregation)
             key = f"m{index}"
-            select.append(f"{calc_sql} AS `{key}`")
+            select.append(f"{calc_sql} AS {quote(key)}")
             columns.append(QueryColumn(
                 key=key, name=name, logical_type=calc_type, role="measure",
                 field_id=measure.field_id, aggregation=measure.aggregation,
@@ -379,14 +387,14 @@ def plan_aggregate(
             source = by_id.get(measure.field_id)
             if source is None:
                 raise SemanticError("Query references an unknown field")
-        expression, logical = _measure_sql(source, measure.aggregation)
+        expression, logical = _measure_sql(source, measure.aggregation, quote)
         if source is not None:
             measures.setdefault(source.field_id, []).append((expression, DatasetField(
                 field_id=source.field_id, name=source.name, source_column=f"m{index}",
                 logical_type=logical, physical_type="DECIMAL(38,9)",  # type: ignore[arg-type]
                 semantic_role="measure", nullable=True)))
         key = f"m{index}"
-        select.append(f"{expression} AS `{key}`")
+        select.append(f"{expression} AS {quote(key)}")
         label = "Rows" if source is None else source.name
         columns.append(QueryColumn(
             key=key, name=label, logical_type=logical, role="measure",  # type: ignore[arg-type]
@@ -403,7 +411,7 @@ def plan_aggregate(
     where = having = ""
     if request.filters is not None:
         compiler = _Filters(plan, by_id, dataset_id, request.revision, set(reserved_parameters),
-                            now or datetime.now(UTC), measures)
+                            now or datetime.now(UTC), measures, quote)
         rows, totals = split_stages(request.filters.expression)
         if rows is not None:
             where = f"\nWHERE {compiler.compile(rows)}"
@@ -412,12 +420,13 @@ def plan_aggregate(
     group = ""
     if request.dimensions:
         group = "\nGROUP BY " + ",".join(dimension_sql)
-    order_keys = [f"`{item.column}` {item.direction.upper()}" for item in request.sort]
+    order_keys = [f"{quote(item.column)} {item.direction.upper()}" for item in request.sort]
     explicit = {item.column for item in request.sort}
-    order_keys += [f"`d{i}` ASC" for i in range(len(request.dimensions)) if f"d{i}" not in explicit]
+    order_keys += [f"{quote(key)} ASC" for key in (f"d{i}" for i in range(len(request.dimensions)))
+                   if key not in explicit]
     order = "\nORDER BY " + ",".join(order_keys) if order_keys else ""
     plan.sql = (
-        f"SELECT {','.join(select)}\nFROM ({inner_sql}\n) AS `nova_dataset`"
+        f"SELECT {','.join(select)}\nFROM ({inner_sql}\n) AS {quote('nova_dataset')}"
         f"{where}{group}{having}{order}\nLIMIT {request.limit + 1}"
         + (f" OFFSET {request.offset}" if request.offset else "")
     )

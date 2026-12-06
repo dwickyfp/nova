@@ -20,10 +20,12 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from app.core.renamed_settings import refuse_renamed_settings
+
 
 class MetadataMigratorSettings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="NOVA_METADATA_MIGRATOR_", hide_input_in_errors=True,
+        env_prefix="LAKESPACE_METADATA_MIGRATOR_", hide_input_in_errors=True,
     )
 
     dsn: SecretStr
@@ -33,7 +35,7 @@ class MetadataMigratorSettings(BaseSettings):
 
 class MetadataBootstrapSettings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="NOVA_METADATA_BOOTSTRAP_", hide_input_in_errors=True,
+        env_prefix="LAKESPACE_METADATA_BOOTSTRAP_", hide_input_in_errors=True,
     )
 
     dsn: SecretStr
@@ -47,14 +49,14 @@ class MetadataRuntimeSettings(BaseSettings):
     """Where application processes reach `nova_control` and which epoch they serve.
 
     Every process connects with its own workload login (`app.core.metadata_process`).
-    Passwords come from exactly one of `NOVA_METADATA_PASSWORDS` (a JSON object
-    from login name to password) or `NOVA_METADATA_PASSWORDS_FILE` (the same
+    Passwords come from exactly one of `LAKESPACE_METADATA_PASSWORDS` (a JSON object
+    from login name to password) or `LAKESPACE_METADATA_PASSWORDS_FILE` (the same
     JSON in a private file). Owner, migrator, backup and readonly logins are
     never accepted here.
     """
 
     model_config = SettingsConfigDict(
-        env_prefix="NOVA_METADATA_", env_file=".env", env_file_encoding="utf-8",
+        env_prefix="LAKESPACE_METADATA_", env_file=".env", env_file_encoding="utf-8",
         extra="ignore", hide_input_in_errors=True,
     )
 
@@ -94,7 +96,7 @@ class Settings(BaseSettings):
     #: and naive DATETIME round-trips agree regardless of the engine's global.
     #: ``init-nova.sql`` sets the matching global. Empty or whitespace falls back
     #: to ``Asia/Jakarta`` (``database.DEFAULT_TIMEZONE``).
-    NOVA_TIMEZONE: str = "Asia/Jakarta"
+    LAKESPACE_TIMEZONE: str = "Asia/Jakarta"
 
     # --- Process role ---
     #: Which share of the API service this process runs. ``all`` is the single
@@ -104,10 +106,10 @@ class Settings(BaseSettings):
     #: and any number of ``query`` processes (SQL and ML execution) behind a
     #: gateway that routes by path, with ``python -m app.proxy`` serving MySQL.
     #: Every role mounts every route; the gateway decides where a request lands.
-    NOVA_PROCESS_ROLE: Literal["all", "web", "query"] = "all"
+    LAKESPACE_PROCESS_ROLE: Literal["all", "web", "query"] = "all"
 
     # --- MySQL protocol proxy ---
-    # Values mirror the ``proxy:`` block in docker/nova.yaml; the defaults here
+    # Values mirror the ``proxy:`` block in docker/lakespace.yaml; the defaults here
     # are what the embedded lifespan uses when nothing overrides them.
     PROXY_ENABLED: bool = True
     PROXY_HOST: str = "0.0.0.0"
@@ -127,7 +129,7 @@ class Settings(BaseSettings):
     #: hostname/load balancer than the web UI.
     PROXY_PUBLIC_HOST: str = ""
     #: The proxy's TLS certificate chain and private key (PEM files). Required
-    #: when ``NOVA_ENGINE`` is ``nova``: clients then sign in with
+    #: when ``LAKESPACE_ENGINE`` is ``nova``: clients then sign in with
     #: ``caching_sha2_password`` over TLS only, and the proxy does not start
     #: without them. Unused on StarRocks.
     PROXY_TLS_CERT_FILE: str = ""
@@ -177,12 +179,12 @@ class Settings(BaseSettings):
 
     QUERY_AUTOPILOT_LOCAL_LOG_FIXTURES: dict[str, list[Path]] = {}
 
-    # --- Task orchestration: scheduler process (nova-scheduler) ---
+    # --- Task orchestration: scheduler process (lakespace-scheduler) ---
     # The scheduler is a standalone process (`python -m app.scheduler`); the
     # web process never runs it. All values live here so both processes read
     # the same source of truth.
     SCHEDULER_POLL_INTERVAL_SECONDS: float = 15.0
-    SCHEDULER_LEADER_LOCK_KEY: str = "nova:scheduler:leader"
+    SCHEDULER_LEADER_LOCK_KEY: str = "lakespace:scheduler:leader"
     SCHEDULER_LEADER_LOCK_TTL_SECONDS: int = 60
     # The StarRocks session timezone of the scheduler's system connection. Nova
     # writes ``NOW()`` values (e.g. ``created_at``) in this zone and reads them
@@ -191,18 +193,18 @@ class Settings(BaseSettings):
     # override (tests, unusual setups); never hardcode UTC.
     SCHEDULER_ENGINE_TIMEZONE: str = ""
 
-    # --- Task orchestration: Redis Streams transport (nova-scheduler → workers) ---
+    # --- Task orchestration: Redis Streams transport (lakespace-scheduler → workers) ---
     # Redis is ephemeral transport only; NOVA_SYSTEM is the source of truth.
-    TASK_STREAM_KEY: str = "nova:tasks:graph_runs"
+    TASK_STREAM_KEY: str = "lakespace:tasks:graph_runs"
     TASK_STREAM_GROUP: str = "nova-workers"
     TASK_STREAM_MAXLEN: int = 10000
 
-    # --- Task orchestration: worker process (nova-worker) ---
+    # --- Task orchestration: worker process (lakespace-worker) ---
     # The worker consumes graph runs and executes nodes as their owner. The
     # reconciler re-derives work the stream lost (Redis flush, worker death);
     # a RUNNING row whose heartbeat is older than the abandon window is treated
     # as abandoned and re-evaluated, never trusted (design §2, rule 3).
-    WORKER_NAME: str = "nova-worker"
+    WORKER_NAME: str = "lakespace-worker"
     WORKER_TASK_POLL_INTERVAL_SECONDS: float = 1.0
     #: A node waits this long for its native TaskRun before being failed. The
     #: engine's own `task_runs_timeout_second` (4 h) is the hard ceiling.
@@ -213,7 +215,7 @@ class Settings(BaseSettings):
     WORKER_RECONCILE_INTERVAL_SECONDS: float = 30.0
     #: Process-level heartbeat used by the Cluster Monitor. This is separate
     #: from task-run heartbeats: an idle worker must still be observable.
-    WORKER_REGISTRY_KEY: str = "nova:workers:heartbeats"
+    WORKER_REGISTRY_KEY: str = "lakespace:workers:heartbeats"
     WORKER_PROCESS_HEARTBEAT_INTERVAL_SECONDS: float = 10.0
     WORKER_PROCESS_STALE_SECONDS: int = 30
     #: How many graph runs a worker reads from the stream per drain.
@@ -272,7 +274,7 @@ class Settings(BaseSettings):
     #: (metadata reads, notebook write-back) and that differs from the engine's
     #: address. Deployment topology, as JSON: a backend run on the host reaches a
     #: compose-network source by another name, e.g.
-    #: ``{"catalog-test-postgres": "nova-catalog-test-postgres.orb.local"}``.
+    #: ``{"catalog-test-postgres": "lakespace-catalog-test-postgres.orb.local"}``.
     #: Empty when the backend shares the engine's network.
     CATALOG_DIRECT_HOSTS: dict[str, str] = Field(default_factory=dict)
     #: The Ed25519 key Nova signs identity assertions to the Nova gateway with
@@ -280,15 +282,18 @@ class Settings(BaseSettings):
     #: base64 of the 32-byte private key, and the ``kid`` the gateway holds its
     #: public key under. Read only where the Nova engine opens gateway
     #: sessions; StarRocks is the engine until the W5 cutover.
-    NOVA_ASSERTION_SIGNING_KEY: SecretStr = SecretStr("")
-    NOVA_ASSERTION_KEY_ID: str = ""
+    LAKESPACE_ASSERTION_SIGNING_KEY: SecretStr = SecretStr("")
+    LAKESPACE_ASSERTION_KEY_ID: str = ""
+    # Public Ed25519 callback keys scoped to this deployment and gateway workload.
+    LAKESPACE_GATEWAY_CALLBACK_KEYS: dict[str, str] = Field(default_factory=dict)
+    LAKESPACE_TENANT: str = ""
     #: The engine this deployment runs governed SQL on (``current_engine()``).
     #: ``starrocks`` until the W5 cutover. ``nova`` runs caller sessions on the
     #: Rust gateway (docs/architecture/production-refactor/
     #: ENGINE_PORT_CUTOVER_AUDIT.md lists which paths serve it) and needs the
     #: gateway location and the assertion key above; a process refuses to
     #: start without them.
-    NOVA_ENGINE: Literal["starrocks", "nova"] = "starrocks"
+    LAKESPACE_ENGINE: Literal["starrocks", "nova"] = "starrocks"
     #: The gateway's Flight SQL endpoint on the internal network:
     #: ``grpc+tls://host:port``. Plain ``grpc://`` is accepted for a loopback
     #: host only.
@@ -318,16 +323,16 @@ class Settings(BaseSettings):
     # Pre-shared secret for callers with no Nova session (e.g. the Java UDF
     # bridge). No default on purpose: unset means the internal endpoints fail
     # closed (503). Configure via env/secret manager, never commit a value.
-    NOVA_INTERNAL_TOKEN: str = ""
+    LAKESPACE_INTERNAL_TOKEN: str = ""
     #: Comma-separated peer addresses allowed to reach internal endpoints in
     #: addition to loopback. Empty means loopback only.
-    NOVA_INTERNAL_TRUSTED_PROXY: str = ""
+    LAKESPACE_INTERNAL_TRUSTED_PROXY: str = ""
 
     # ── Nova Notebook runtimes (docs/arch-20-nova-notebook.md) ─────────────
     #: The OpenSandbox lifecycle server that creates one sandbox per active
     #: notebook runtime (``host:port``). Only the backend talks to it.
     OPENSANDBOX_DOMAIN: str = "127.0.0.1:8090"
-    #: API key of that server (``NOVA_OPENSANDBOX_API_KEY`` in docker/.env).
+    #: API key of that server (``LAKESPACE_OPENSANDBOX_API_KEY`` in docker/.env).
     #: No default: unset means notebook runtimes cannot start (fail closed).
     OPENSANDBOX_API_KEY: str = ""
     #: Reach sandboxes through the server's proxy (topology: the backend does
@@ -336,7 +341,7 @@ class Settings(BaseSettings):
     OPENSANDBOX_USE_SERVER_PROXY: bool = True
     #: The runtime image every notebook sandbox starts from; pin a digest in
     #: deployment (docker/notebook-runtime).
-    NOTEBOOK_RUNTIME_IMAGE: str = "nova-notebook-runtime:dev"
+    NOTEBOOK_RUNTIME_IMAGE: str = "lakespace-notebook-runtime:dev"
     #: The address a sandbox uses to reach Nova's MySQL proxy: an IP, because a
     #: sandbox's network policy refuses every other name and address. Docker's
     #: host gateway as seen from a container: 0.250.250.254 on OrbStack,
@@ -440,7 +445,7 @@ class Settings(BaseSettings):
     ML_MAX_BEST_BYTES: int = 8 * 1024 * 1024 * 1024
     ML_MAX_CONCURRENCY: int = 2
     #: Where model training runs. ``local`` trains in the process that received
-    #: the request. ``worker`` queues it for ``nova-worker``, which trains as
+    #: the request. ``worker`` queues it for ``lakespace-worker``, which trains as
     #: the caller while the caller's session is live; requests without a
     #: session still train locally.
     ML_TRAINING_EXECUTOR: Literal["local", "worker"] = "local"
@@ -483,7 +488,9 @@ class Settings(BaseSettings):
     S3_ACCESS_KEY: str = "minioadmin"
     S3_SECRET_KEY: str = "minioadmin"
     S3_BUCKET: str = "nova-stages"
-    NOVA_CONFIG_PATH: str = str(Path(__file__).resolve().parents[3] / "docker" / "nova.yaml")
+    LAKESPACE_CONFIG_PATH: str = str(
+        Path(__file__).resolve().parents[3] / "docker" / "lakespace.yaml"
+    )
 
     # --- CORS ---
     CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://localhost:5173"]
@@ -509,7 +516,7 @@ class Settings(BaseSettings):
             # The shared dev file has two owners. Keep unknown keys forbidden,
             # including operator credentials and misspelled metadata settings.
             metadata_keys = {
-                f"nova_metadata_{name}" for name in MetadataRuntimeSettings.model_fields
+                f"lakespace_metadata_{name}" for name in MetadataRuntimeSettings.model_fields
             }
             dotenv_settings.env_vars = {
                 key: value for key, value in dotenv_settings.env_vars.items()
@@ -518,6 +525,7 @@ class Settings(BaseSettings):
         return init_settings, env_settings, dotenv_settings, file_secret_settings
 
 
+refuse_renamed_settings()
 settings = Settings()
 
 
@@ -565,7 +573,7 @@ class EngineConfig:
 
 
 @dataclass(frozen=True)
-class NovaAppConfig:
+class LakeSpaceAppConfig:
     storage_connections: dict[str, StorageConnectionConfig]
     workspace: WorkspaceStorageConfig
     engine: EngineConfig = field(default_factory=EngineConfig)
@@ -616,10 +624,10 @@ def to_docker_endpoint(endpoint: str) -> str:
 
 
 @lru_cache(maxsize=1)
-def load_nova_app_config() -> NovaAppConfig:
-    path = Path(settings.NOVA_CONFIG_PATH)
+def load_lakespace_app_config() -> LakeSpaceAppConfig:
+    path = Path(settings.LAKESPACE_CONFIG_PATH)
     if not path.exists():
-        return NovaAppConfig(
+        return LakeSpaceAppConfig(
             storage_connections={
                 "production": StorageConnectionConfig(
                     name="production",
@@ -667,19 +675,19 @@ def load_nova_app_config() -> NovaAppConfig:
         storage_connection=workspace_cfg.get("storage_connection", "production"),
         base_prefix=workspace_cfg.get("base_prefix", "workspaces"),
     )
-    return NovaAppConfig(
+    return LakeSpaceAppConfig(
         storage_connections=storage_connections,
         workspace=workspace,
         engine=EngineConfig.from_mapping(parsed.get("sql_frontend", {}).get("engine", {})),
     )
 
 
-def reload_nova_app_config() -> NovaAppConfig:
+def reload_lakespace_app_config() -> LakeSpaceAppConfig:
     from app.sql_frontend.capabilities.starrocks import capability_provider
 
-    load_nova_app_config.cache_clear()
+    load_lakespace_app_config.cache_clear()
     capability_provider.invalidate()
-    return load_nova_app_config()
+    return load_lakespace_app_config()
 
 
 def get_storage_connection(name: str | None) -> StorageConnectionConfig:
@@ -688,7 +696,7 @@ def get_storage_connection(name: str | None) -> StorageConnectionConfig:
     ``None`` (or an unknown name) resolves to the default connection, which is
     what callers that have no stage context want.
     """
-    config = load_nova_app_config()
+    config = load_lakespace_app_config()
     if name is not None and name in config.storage_connections:
         return config.storage_connections[name]
     return next(iter(config.storage_connections.values()))
@@ -696,7 +704,7 @@ def get_storage_connection(name: str | None) -> StorageConnectionConfig:
 
 def require_storage_connection(name: str) -> StorageConnectionConfig:
     """Resolve an explicit registration without borrowing the default credentials."""
-    connection = load_nova_app_config().storage_connections.get(name)
+    connection = load_lakespace_app_config().storage_connections.get(name)
     if connection is None:
         raise ValueError("Storage connection is not configured")
     return connection

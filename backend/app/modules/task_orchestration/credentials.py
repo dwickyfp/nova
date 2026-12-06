@@ -13,7 +13,7 @@ connection with it — nothing caches it.
 
 ``SessionCredentialProvider`` reads the password from the existing session path:
 an authenticated user's Fernet-encrypted password in the Redis session store.
-Nova has no reverse index from username to session id, so the provider scans the
+LakeSpace has no reverse index from username to session id, so the provider scans the
 live session keys and matches on the ``username`` field. It is not used by the
 standalone worker. Manual runs resolve their exact persisted session reference
 in DelegateExecutor; schedules use a role-bound service account.
@@ -22,10 +22,12 @@ in DelegateExecutor; schedules use a role-bound service account.
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
 from typing import Protocol
 
 import redis.asyncio as aioredis
 
+from app.core import legacy_redis_keys
 from app.core.redis import SESSION_PREFIX
 from app.core.security import decrypt_password
 
@@ -63,7 +65,7 @@ class SessionCredentialProvider:
         if not username:
             raise CredentialUnavailable("task owner is unknown")
 
-        async for key in self._client.scan_iter(match=f"{SESSION_PREFIX}*"):
+        async for key in _session_keys(self._client):
             session = await self._client.hgetall(key)
             if not session:
                 continue
@@ -84,6 +86,17 @@ class SessionCredentialProvider:
             f"no active session for task owner {username!r}; "
             "delegate-first execution requires the owner to be signed in"
         )
+
+
+async def _session_keys(client: aioredis.Redis) -> AsyncIterator[str]:
+    """Every sign-in session, including those written before the R5c rename."""
+    for prefix in (SESSION_PREFIX, legacy_redis_keys.legacy_key(SESSION_PREFIX)):
+        if prefix:
+            async for key in client.scan_iter(match=f"{prefix}*"):
+                if prefix != SESSION_PREFIX:
+                    key = SESSION_PREFIX + _as_str(key)[len(prefix):]
+                    await legacy_redis_keys.adopt(client, key)
+                yield key
 
 
 def _as_str(value: object) -> str:

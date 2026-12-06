@@ -1,6 +1,6 @@
 # Module 29: Ranger Access Control
 
-> Nova manages authorization centrally in Apache Ranger while StarRocks roles remain session markers.
+> LakeSpace manages authorization centrally in Apache Ranger while StarRocks roles remain session markers.
 
 ---
 
@@ -12,13 +12,13 @@ that the marker role is assigned. The patched FE sends that same role to Ranger
 for object access, row filtering, and masking.
 
 ```text
-client -> Nova session -> SecurityContext(principal, active_role)
+client -> LakeSpace session -> SecurityContext(principal, active_role)
        -> SET ROLE active_role -> patched StarRocks FE
        -> Ranger request userRoles={active_role}
        -> permission + row filter + mask -> result
 ```
 
-Ranger is the policy store and runtime authority. Nova is the management plane.
+Ranger is the policy store and runtime authority. LakeSpace is the management plane.
 Native StarRocks object grants are not a fallback in full Ranger mode.
 
 The invariant is:
@@ -47,22 +47,22 @@ suite from the backend container:
 
 ```bash
 docker compose --env-file docker/.env \
-  -f docker/docker-compose-engine.yml exec nova-backend \
+  -f docker/docker-compose-engine.yml exec lakespace-backend \
   python scripts/verify_ranger_e2e.py
 ```
 
 It verifies connection-time `nova_role`, role switching, row filtering,
 masking, a client transaction that keeps its role and refuses a role switch,
-invalid-role rejection, the public `root` guard, and Nova Studio's
+invalid-role rejection, the public `root` guard, and LakeStudio's
 `query_execute` tool against the live Ranger and patched FE.
 
 The stack contains Ranger Admin 2.9.0, its PostgreSQL database, a health-checked
 Solr service, the idempotent Ranger bootstrap, patched StarRocks 4.1.4 FE,
-StarRocks BE, Redis, object storage, Nova API, and the LakeSpace MySQL proxy. Ranger
+StarRocks BE, Redis, object storage, LakeSpace API, and the LakeSpace MySQL proxy. Ranger
 Admin is bound to loopback on port 6080. Raw StarRocks SQL port 9030 is not
 published.
 
-For host-side application development, leave the `nova-backend` profile off and
+For host-side application development, leave the `lakespace-backend` profile off and
 use the development override before running `./dev.sh`:
 
 ```bash
@@ -78,7 +78,7 @@ container's development configuration to the local backend, scheduler, and
 worker. The standard Compose stack continues to keep native SQL internal.
 
 The stock StarRocks Ranger client does not send Basic authentication to the
-plugin download endpoints. Nova therefore uses an internal-only, read-only
+plugin download endpoints. LakeSpace therefore uses an internal-only, read-only
 policy bridge. It allowlists only policy, role, tag, and user-store downloads,
 maps them to Ranger's authenticated `secure` endpoints, caps responses, emits
 no credential-bearing logs, and has no host port. Only Ranger Admin, the bridge,
@@ -87,7 +87,7 @@ and FE join the internal `ranger-policy` network.
 Use `http://localhost:6080` for emergency operator access. Local development
 credentials are in `docker/.env`; production must inject secrets and TLS.
 
-The public SQL endpoint is the Nova proxy:
+The public SQL endpoint is the LakeSpace proxy:
 
 ```bash
 mysql -h 127.0.0.1 -P 4406 -u alice -p analytics
@@ -104,7 +104,7 @@ nova_role=finance
 For MySQL Connector/J, add a driver property named `connectionAttributes` with
 the value `nova_role:finance`. In DBeaver, add the same property under Driver
 Properties. An invalid or unassigned role rejects the connection before login
-completes; Nova does not fall back to the default.
+completes; LakeSpace does not fall back to the default.
 
 Role changes after login use one activation path:
 
@@ -116,7 +116,7 @@ SET ROLE DEFAULT;
 
 `SET ROLE ALL`, `SET ROLE NONE`, and comma-separated roles are rejected.
 
-Security management from any Nova SQL surface uses the same services as the UI:
+Security management from any LakeSpace SQL surface uses the same services as the UI:
 
 ```sql
 CREATE ROLE marketing;
@@ -144,16 +144,16 @@ AND FIND_IN_SET(business_unit, 'Consumer') > 0
 
 Missing attributes use a non-matching sentinel, so a scope-governed resource
 returns no rows. A scope policy never grants `SELECT`; an access policy is still
-required. Nova persists these attributes through Ranger's supported usersync
+required. LakeSpace persists these attributes through Ranger's supported usersync
 endpoint and uses `GET_USER_ATTR_Q` in the row-filter expression.
 
-## Nova UI
+## LakeSpace UI
 
 The sidebar groups Users, Roles, Data Access, and Audit under Access Control.
 The Access Control page can provision synchronized roles, object permissions,
 role-scoped data assignments, and masks. It also shows provider health,
-pending propagation, drift, Nova-managed policies, and an effective-access
-explorer. The UI displays "Managed by Nova. Enforced by Ranger." and does not
+pending propagation, drift, LakeSpace-managed policies, and an effective-access
+explorer. The UI displays "Managed by LakeSpace. Enforced by Ranger." and does not
 expose credentials or raw provider payloads as editable state.
 
 ## Implementation Notes
@@ -183,7 +183,7 @@ The pinned definition writes the `MASK_HASH` transformer with an uppercase
 `{COL}` placeholder that Ranger does not substitute, so every query on a
 hash-masked column failed to parse. `docker/ranger/bootstrap.py` rewrites the
 placeholder to `{col}` before it registers the definition; rerun the bootstrap
-to correct an existing Ranger. A Ranger that Nova's bootstrap does not manage
+to correct an existing Ranger. A Ranger that LakeSpace's bootstrap does not manage
 needs the same edit to its `starrocks` service definition. `MASK_HASH` returns
 the hex-encoded SHA-256 of the value cast back to the column type, so on a
 non-string column the masked value is `NULL`.
@@ -204,7 +204,7 @@ commands and textual `PREPARE`/`EXECUTE`, until the pinned FE path is proven not
 to bypass row filtering or masking.
 
 StarRocks 4.1.4 can activate a configured default role while reporting every
-`applicable_roles.IS_DEFAULT` value as `NO` in full Ranger mode. Nova never
+`applicable_roles.IS_DEFAULT` value as `NO` in full Ranger mode. LakeSpace never
 chooses the first role. It reads marker assignments from `SHOW GRANTS` and, on
 a fresh authenticated connection, treats the single role already active in
 `CURRENT_ROLE()` as StarRocks' explicit default marker. Subsequent role switches
@@ -242,7 +242,7 @@ authorization period.
 
 ## Limitations
 
-Ranger policy distribution is eventually consistent. Nova exposes this state
+Ranger policy distribution is eventually consistent. LakeSpace exposes this state
 instead of claiming immediate activation. The local stack uses HTTP and known
 development credentials; production requires TLS, secret management, backups,
 and a separately protected Ranger operator plane.
@@ -250,8 +250,8 @@ and a separately protected Ranger operator plane.
 The official StarRocks 4.1.4 FE image contains Ranger audit core but not the
 Solr or Log4j destination providers. Enabling either destination makes FE fail
 at startup, so the local image keeps the embedded Ranger audit dispatcher
-disabled. Nova's own query, role-switch, and security-administration audit rows
+disabled. LakeSpace's own query, role-switch, and security-administration audit rows
 remain enabled in `NOVA_SYSTEM.AUDIT_LOG`; the Solr container is reproducible
 and health checked, but it does not receive FE authorization decisions until
-StarRocks ships the matching audit destination modules (or Nova pins and
+StarRocks ships the matching audit destination modules (or LakeSpace pins and
 verifies that additional runtime set).

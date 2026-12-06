@@ -100,7 +100,7 @@ async def test_live_fixture_verification_rejects_changed_rows_not_just_counts(
     observed = [[1, Decimal("12.500000"), datetime(2026, 1, 1), "Jakarta"]]
 
     async def execute(sql, params):
-        assert "NOVA_INTELLIGENCE_BENCH.observations" in sql
+        assert "LAKESPACE_INTELLIGENCE_BENCH.observations" in sql
         assert params == [0]
         return {"rows": observed}
 

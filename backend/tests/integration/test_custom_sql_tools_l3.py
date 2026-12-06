@@ -21,8 +21,8 @@ from tests.conftest import engine_host_ports, root_password, s3_credentials
 pytestmark = [
     pytest.mark.engine,
     pytest.mark.skipif(
-        os.getenv("NOVA_CUSTOM_SQL_LIVE") != "1",
-        reason="Set NOVA_CUSTOM_SQL_LIVE=1 for the isolated custom-tool engine test",
+        os.getenv("LAKESPACE_CUSTOM_SQL_LIVE") != "1",
+        reason="Set LAKESPACE_CUSTOM_SQL_LIVE=1 for the isolated custom-tool engine test",
     ),
 ]
 
@@ -69,7 +69,7 @@ async def test_custom_sql_tools_insert_select_update_delete_on_scoped_engine_use
     monkeypatch.setattr(cfg.settings, "RANGER_ENABLED", False)
     monkeypatch.setenv("MINIO_ACCESS_KEY", s3_credentials()[0])
     monkeypatch.setenv("MINIO_SECRET_KEY", s3_credentials()[1])
-    cfg.load_nova_app_config.cache_clear()
+    cfg.load_lakespace_app_config.cache_clear()
     await db.init_system_pool()
     await init_nova_system()
     await agent_repository.ensure_schema()
@@ -271,8 +271,8 @@ async def test_custom_sql_tools_insert_select_update_delete_on_scoped_engine_use
         assert selected.table is not None
         assert selected.table["rows"] == [["persisted"]]
 
-        stage_sql = os.getenv("NOVA_CUSTOM_SQL_LIVE_STAGE_SQL", "").strip()
-        stage_database = os.getenv("NOVA_CUSTOM_SQL_LIVE_STAGE_DATABASE", "").strip()
+        stage_sql = os.getenv("LAKESPACE_CUSTOM_SQL_LIVE_STAGE_SQL", "").strip()
+        stage_database = os.getenv("LAKESPACE_CUSTOM_SQL_LIVE_STAGE_DATABASE", "").strip()
         if stage_sql and stage_database:
             assert stage_sql.upper().startswith(("SELECT ", "LIST "))
             async with root.cursor() as cursor:
@@ -317,4 +317,4 @@ async def test_custom_sql_tools_insert_select_update_delete_on_scoped_engine_use
                     await cursor.execute(f"DROP DATABASE IF EXISTS `{database}` FORCE")
         root.close()
         await db.close_system_pool()
-        cfg.load_nova_app_config.cache_clear()
+        cfg.load_lakespace_app_config.cache_clear()

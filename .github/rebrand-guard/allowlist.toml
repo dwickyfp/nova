@@ -40,6 +40,21 @@ reason = "Historical specs (context only, per AGENTS.md)."
 removed_in = "never"
 
 [[paths]]
+glob = "docs/*-20??-??-??*.md"
+reason = "Dated reviews and audits are history."
+removed_in = "never"
+
+[[paths]]
+glob = "docs/design/lakespace/audit/**"
+reason = "The LakeSpace redesign's per-group measurement records: history, written with the names the screens had then."
+removed_in = "never"
+
+[[paths]]
+glob = "docs/design/lakespace/IMPLEMENTATION_PLAN.md"
+reason = "The redesign plan inventories the old Nova UI labels it replaced; section 3b holds the current naming rule."
+removed_in = "never"
+
+[[paths]]
 glob = "docs/architecture/*/source/**"
 reason = "Imported source specs kept verbatim."
 removed_in = "never"
@@ -55,7 +70,7 @@ reason = "Rollbacks of applied PostgreSQL migrations."
 removed_in = "never"
 
 [[paths]]
-glob = "engine/crates/*/migrations/*.sql"
+glob = "engine/crates/*/migrations/**"
 reason = "Applied engine migrations are history; the W5 stack is bootstrapped with new names."
 removed_in = "never"
 
@@ -83,6 +98,11 @@ removed_in = "W5"
 glob = "backend/coverage.xml"
 reason = "Generated coverage report; follows the module renames of R3."
 removed_in = "R3"
+
+[[paths]]
+glob = "docker/notebook-runtime/compat/**"
+reason = "The one-release novaduck shim, so saved notebooks with import novaduck keep running."
+removed_in = "R3e"
 
 [[paths]]
 glob = ".github/rebrand-guard/**"
@@ -127,6 +147,21 @@ reason = "Hidden StarRocks stream journal objects; retire with StarRocks."
 removed_in = "W5"
 
 [[tokens]]
+pattern = '\bX-Nova-Internal-Token\b'
+reason = "The StarRocks ML UDF sends this header to the ML endpoint; it retires with the UDF."
+removed_in = "W5"
+
+[[tokens]]
+pattern = '\bNova (scheduled run|content SHA-256)\b'
+reason = "Custom properties stored in exported Dataviz files and read back to verify them."
+removed_in = "never"
+
+[[tokens]]
+pattern = '\bnova-engine-catalog\b'
+reason = "The engine catalog stack's Compose project; its volume names derive from it, so renaming it would leave existing stacks on empty volumes."
+removed_in = "W5"
+
+[[tokens]]
 pattern = 'github\.com/dwickyfp/nova\b'
 reason = "Repository URL; GitHub redirects after the rename (K1)."
 removed_in = "R9"
@@ -139,4 +174,24 @@ removed_in = "never"
 [[tokens]]
 pattern = '(?i)\b(in|re)novat\w*|\binovasi\w*|\bunevaluat\w*|\bgeneva\b'
 reason = "Ordinary words that contain the letters nova/neva."
+removed_in = "never"
+
+[[paths]]
+glob = "backend/app/core/legacy_redis_keys.py"
+reason = "One-release read of Redis keys written under nova: before R5c, so nobody signs in again."
+removed_in = "R5d"
+
+[[paths]]
+glob = "backend/app/modules/notebooks/runtime/key_sweep.py"
+reason = "One-release startup sweep of the notebook runtime keys written under nova:nb: before R5c."
+removed_in = "R5d"
+
+[[paths]]
+glob = "backend/tests/unit/test_legacy_redis_keys.py"
+reason = "Tests of the one-release R5c key fallback and notebook sweep."
+removed_in = "R5d"
+
+[[paths]]
+glob = "docs/architecture/native-engine/C1_EXIT_REPORT.md"
+reason = "The C1 exit report records the metric at the time of acceptance."
 removed_in = "never"

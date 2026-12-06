@@ -1,6 +1,6 @@
 ---
 title: Multi-statement and Python tasks
-description: Run several SQL statements in order, or a Python script with novaduck, as one task.
+description: Run several SQL statements in order, or a Python script with lakespace, as one task.
 ---
 
 ## Several statements in one task
@@ -62,18 +62,18 @@ transactions. For example:
 
 A Python task runs a Python script each time. Each run gets its own fresh
 Python runtime, the same kind a notebook in **Workspaces** uses, with
-**novaduck** ready to read your data.
+**lakespace** ready to read your data.
 
 ```sql
 CREATE TASK py_summary LANGUAGE PYTHON AS $$
-import novaduck
-con = novaduck.connect()
+import lakespace
+con = lakespace.connect()
 df = con.sql("SELECT status, COUNT(*) AS n, SUM(amount) AS total FROM nova.DOCS_QA_TASK.orders GROUP BY status ORDER BY status").df()
 print(df.to_string(index=False))
 $$;
 ```
 
-- `novaduck.connect()` connects to every catalog your role can see. LakeSpace
+- `lakespace.connect()` connects to every catalog your role can see. LakeSpace
   tables are named `nova.<database>.<table>`. The examples on this page use a
   database called `DOCS_QA_TASK`; use your own database name.
 - What the script prints is kept with the run. Open the task, open the step's
@@ -90,7 +90,7 @@ $$;
 
 ### Write results back
 
-After `con = novaduck.connect()` the script writes with ordinary SQL:
+After `con = lakespace.connect()` the script writes with ordinary SQL:
 `con.sql("INSERT INTO nova.<database>.<table> SELECT * FROM df")` inserts the
 rows of a pandas DataFrame named `df`. On a table with a primary key, a row
 whose key already exists is replaced, so running the task again updates the
@@ -117,9 +117,9 @@ CREATE TASK py_write
   RUNTIME_VERSION = '3.12'
   PACKAGES = ('tabulate')
 AS $$
-import novaduck
+import lakespace
 from tabulate import tabulate
-con = novaduck.connect()
+con = lakespace.connect()
 df = con.sql("SELECT step, COUNT(*) AS runs FROM nova.DOCS_QA_TASK.step_log GROUP BY step ORDER BY step").df()
 con.sql("INSERT INTO nova.DOCS_QA_TASK.step_counts SELECT * FROM df")
 print(tabulate(df, headers='keys', showindex=False))

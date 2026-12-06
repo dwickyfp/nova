@@ -33,7 +33,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome
 from app.modules.viz.canvas import legacy_widgets
@@ -402,7 +402,7 @@ def _parse(model: type[ArgsT], arguments: dict[str, Any]) -> ArgsT:
 _UNCERTAIN = frozenset({500, 502, 503, 504})
 
 
-def _explain(exc: NovaException) -> str:
+def _explain(exc: LakeSpaceException) -> str:
     status = exc.status_code
     if status == 401:
         return "Your sign-in has expired. Sign in again, then ask once more."
@@ -424,7 +424,7 @@ def _explain(exc: NovaException) -> str:
     return "The dashboard service is not available right now. Try again in a moment."
 
 
-def _query_refusal(exc: NovaException) -> str:
+def _query_refusal(exc: LakeSpaceException) -> str:
     if exc.status_code == 403:
         return "The dataset's data is not available to your active role."
     if exc.status_code == 422:
@@ -495,7 +495,7 @@ async def _readable(
     try:
         snapshot = await _documents().read(user, dashboard_id, draft=True)
         editable = True
-    except NovaException as exc:
+    except LakeSpaceException as exc:
         if exc.status_code not in (403, 404):
             raise
         snapshot = await _documents().read(user, dashboard_id)
@@ -517,7 +517,7 @@ async def _dataset(
     async def load(pinned: int | None) -> dict[str, Any]:
         try:
             return await _documents().read(user, dataset_id, draft=True, revision=pinned)
-        except NovaException as exc:
+        except LakeSpaceException as exc:
             if exc.status_code not in (403, 404, 422):
                 raise
             # A viewer reads the exact version a publication pins (or the latest).
@@ -525,7 +525,7 @@ async def _dataset(
 
     try:
         snapshot = await load(revision)
-    except NovaException as exc:
+    except LakeSpaceException as exc:
         if revision is None or exc.status_code not in (404, 422):
             raise
         # An unknown revision number is not a reason to fail; use the readable version.
@@ -654,7 +654,7 @@ async def dashboard_summary(
     for reference in dashboard.datasets[:10]:
         try:
             _, dataset = await _dataset(user, reference.dataset_id, reference.revision)
-        except (NovaException, Refusal):
+        except (LakeSpaceException, Refusal):
             datasets[reference.dataset_id] = (reference.revision, None, "Unavailable dataset")
             dataset_out.append({"dataset_id": str(reference.dataset_id), "available": False})
             continue
@@ -690,7 +690,7 @@ async def dashboard_summary(
                         entry.update(_chart_summary(chart, known[1] if known else None))
                         if known:
                             entry["dataset"] = known[2]
-                except NovaException:
+                except LakeSpaceException:
                     entry["chart_title"] = "Chart details unavailable"
             widgets.append(entry)
         pages.append({"page_id": str(page.page_id), "title": page.title, "widgets": widgets})
@@ -919,7 +919,7 @@ def spec_from_chart(chart: ChartDefinition) -> dict[str, Any]:
 async def _receipt(user: dict[str, Any], operation_id: UUID) -> dict[str, Any] | None:
     try:
         return dict(await _documents().receipt(user, None, operation_id))
-    except NovaException as exc:
+    except LakeSpaceException as exc:
         if exc.status_code == 404:
             return None
         raise
@@ -931,7 +931,7 @@ async def _settle(
     """Run one command; an unconfirmed outcome is resolved by its receipt."""
     try:
         return dict(await command())
-    except NovaException as exc:
+    except LakeSpaceException as exc:
         if exc.status_code not in _UNCERTAIN:
             raise
     except Exception as exc:  # noqa: BLE001 - outcome unknown: ask the receipt
@@ -984,7 +984,7 @@ async def apply_changes(
             return await _settle(
                 user, operation_id, partial(_documents().apply, user, dashboard_id, operation),
             )
-        except NovaException as exc:
+        except LakeSpaceException as exc:
             if exc.status_code == 409 and attempt == 1:
                 continue
             raise
@@ -1084,7 +1084,7 @@ async def _charts(user: dict[str, Any], widgets: list[Any]) -> dict[UUID, ChartD
         try:
             snapshot = await _documents().read(user, widget.chart_ref.chart_id, draft=True,
                                                revision=widget.chart_ref.revision)
-        except NovaException:
+        except LakeSpaceException:
             continue
         if isinstance(snapshot["definition"], ChartDefinition):
             charts[widget.widget_id] = snapshot["definition"]
@@ -1175,7 +1175,7 @@ class _Tool:
             return f"{plain}. Some details of this change are missing, so it cannot be saved yet."
         except Refusal as exc:
             return f"{plain}. This cannot be saved as proposed: {exc}"
-        except (NovaException, ValidationError):
+        except (LakeSpaceException, ValidationError):
             return plain
 
     async def describe(
@@ -1223,7 +1223,7 @@ class _Tool:
         except Refusal as exc:
             # A refusal names what to change; access and engine failures below do not.
             return _fail(str(exc), recoverable=True)
-        except NovaException as exc:
+        except LakeSpaceException as exc:
             return _fail(_explain(exc))
         except ValidationError:
             # Never echo the definition: its values may be private.
@@ -1340,7 +1340,7 @@ class ListDashboardsTool(_Tool):
                 try:
                     rows = await _documents().browse(user, space.id, kind="dashboard",
                                                      draft=draft, limit=MAX_DASHBOARDS)
-                except NovaException:
+                except LakeSpaceException:
                     continue
                 for row in rows:
                     title = str(row.get("title") or "Untitled dashboard")
@@ -1428,7 +1428,7 @@ async def _pinned(user: dict[str, Any], context: Any, dataset_id: UUID) -> int |
         return None
     try:
         _, dashboard, _, _ = await _readable(user, identity)
-    except (NovaException, Refusal):
+    except (LakeSpaceException, Refusal):
         return None
     return next((item.revision for item in dashboard.datasets
                  if item.dataset_id == dataset_id), None)
@@ -1551,7 +1551,7 @@ class QueryDatasetTool(_Tool):
         )
         try:
             result = await _datasets().query(user, args.dataset_id, request)
-        except NovaException as exc:
+        except LakeSpaceException as exc:
             raise Refusal(_query_refusal(exc)) from None
         columns = [column.name for column in result.columns]
         rows = [[plain(value) for value in row] for row in result.rows]
@@ -2162,7 +2162,7 @@ class FiltersTool(_Change):
         targets: list[list[str]] = [[] for _ in args.filters]
         if saved:
             # Already saved: naming the widgets is a courtesy that cannot undo it.
-            with contextlib.suppress(NovaException):
+            with contextlib.suppress(LakeSpaceException):
                 targets = await _filter_targets(user, saved["dashboard"], saved["created"])
         reach = [f"'{item.title}' filters " + (", ".join(names[:MAX_LISTED]) or "no widget yet")
                  for item, names in zip(args.filters, targets, strict=True)]
@@ -2241,7 +2241,7 @@ async def _attach_table(
             return await _settle(user, operation_id, partial(
                 _datasets().create_in_dashboard, user, dashboard_id, request,
                 operation_id=operation_id, expected_revision=revision))
-        except NovaException as exc:
+        except LakeSpaceException as exc:
             if exc.status_code == 409 and attempt == 1 and "SCHEMA_STALE" not in exc.message:
                 continue
             raise
@@ -2494,8 +2494,8 @@ async def brief_settling(
         summary = await dashboard_summary(
             user, identity, selected=_uuid(opened.get("selected_widget_id")),
         )
-    except (NovaException, Refusal) as exc:
-        reason = _explain(exc) if isinstance(exc, NovaException) else str(exc)
+    except (LakeSpaceException, Refusal) as exc:
+        reason = _explain(exc) if isinstance(exc, LakeSpaceException) else str(exc)
         return f"The dashboard on screen could not be read right now. {reason}", ()
     notes = [f"dashboard_id: {identity}"]
     settles: tuple[str, ...] = ("native_dashboard_read",)

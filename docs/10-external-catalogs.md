@@ -2,16 +2,16 @@
 
 > Manage external data source connections: Hive, Iceberg, Paimon, JDBC, Hudi, Delta Lake, Elasticsearch.
 
-> **Implementation status.** Nova creates catalogs from a registered
+> **Implementation status.** LakeSpace creates catalogs from a registered
 > *connection* to one of three sources: **StarRocks** (another cluster),
 > **PostgreSQL**, and **Snowflake** (see [Connections and foreign catalogs](#connections-and-foreign-catalogs)).
 > The built-in engine is `default_catalog` and is registered at bootstrap.
 > Catalogs are added from Database Explorer (**Add catalog**) and connections
 > are managed on the **Connections** page (`/connections`). Iceberg, Hive, and
 > MySQL catalogs made earlier (or in raw SQL) are still synced, listed,
-> queried, altered, and dropped, but Nova no longer creates them. Delta Lake,
+> queried, altered, and dropped, but LakeSpace no longer creates them. Delta Lake,
 > Paimon, Hudi, Elasticsearch, Unified, and the other JDBC sources are **not
-> exposed**; the tables below describe the engine's capabilities, not Nova's
+> exposed**; the tables below describe the engine's capabilities, not LakeSpace's
 > surface.
 
 ---
@@ -71,10 +71,10 @@ All external catalogs that access object storage need `StorageCredentialParams`:
 | Drop catalog | `DROP CATALOG <name>` |
 | Refresh metadata | `REFRESH EXTERNAL TABLE <name>` (4.1.4 has no `REFRESH CATALOG` statement) |
 
-Nova adds its own statements for catalogs built from connections. They are Nova
+LakeSpace adds its own statements for catalogs built from connections. They are LakeSpace
 grammar (`backend/app/sql_frontend/catalog_ddl.py`); the engine never sees them.
 
-| Action | Nova SQL |
+| Action | LakeSpace SQL |
 |--------|----------|
 | Register a source | `CREATE CONNECTION [IF NOT EXISTS] <name> TYPE = starrocks\|postgres\|snowflake ENDPOINT = '<endpoint>' SECRET = '<reference>' [COMMENT = '...']` |
 | Remove a source | `DROP CONNECTION [IF EXISTS] <name>` (refused while a catalog uses it) |
@@ -129,21 +129,21 @@ and credentials (entered once, never shown again). The old
 
 A source catalog is a data provider: its databases show only **Tables**,
 **Views**, and **Materialized Views**. Stages, pipes, tasks, functions,
-entities, semantic views, and feature views are Nova's own objects and appear
-under Nova's catalog only. Each relation is placed by the kind its source
+entities, semantic views, and feature views are LakeSpace's own objects and appear
+under LakeSpace's catalog only. Each relation is placed by the kind its source
 reports (for Snowflake: table, transient, dynamic, Iceberg, external, hybrid,
 and event tables; views, secure views, materialized views), and its detail page
 shows its columns and a preview read through `catalog.schema.relation`.
 
 The **Connections** page lists each connection by name, type, credential status
-(stored in Nova, secret store, or missing), the catalogs built from it, and its
+(stored in LakeSpace, secret store, or missing), the catalogs built from it, and its
 owner.
 
 ```
 ┌─ Connections ──────────────────────────────────── [⟳] [+ Add connection] ┐
-│  Name         Type        Credentials      Catalogs   Owner          ⋯  │
-│  shop_pg      PostgreSQL  Stored in Nova   pg_shop    nova_admin     ⋯  │
-│  sales_sf     Snowflake   Stored in Nova   sf_sales   nova_admin     ⋯  │
+│  Name         Type        Credentials          Catalogs   Owner      ⋯  │
+│  shop_pg      PostgreSQL  Stored in LakeSpace  pg_shop    nova_admin ⋯  │
+│  sales_sf     Snowflake   Stored in LakeSpace  sf_sales   nova_admin ⋯  │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -154,7 +154,7 @@ statement with all credential values redacted to `***`.
 
 ## Implementation Notes
 
-- **Modules:** catalogs are owned by Nova Catalog, `backend/app/modules/catalog/`
+- **Modules:** catalogs are owned by LakeSpace Catalog, `backend/app/modules/catalog/`
   (`/api/v1/catalog`, see `docs/03-catalog-explorer.md`). Each source type is one
   `CatalogSource` subclass in `sources/` (endpoint, JDBC catalog, metadata
   reader); `connectors.py` builds `ALTER`/`DROP` for every catalog type.
@@ -168,11 +168,11 @@ statement with all credential values redacted to `***`.
   manage catalogs. Ranger policies on `catalog/database/table/column` also govern
   reads of external tables, including row filters and masks (verified for JDBC
   and Iceberg tables; see `docs/proposals/nova-catalog-standalone.md` §6.1).
-  Nova does not implement catalog permissions.
+  LakeSpace does not implement catalog permissions.
 - **Engine values (4.1.4):** the Iceberg metastore selector is
   `iceberg.catalog.type`; the accepted values are `hive` (Hive Metastore),
   `hadoop` (filesystem warehouse) and `rest`. The docs' `hms` alias is **not**
-  accepted by the engine — Nova maps the UI's "Hive Metastore" to `hive`.
+  accepted by the engine — LakeSpace maps the UI's "Hive Metastore" to `hive`.
 - **Catalog store:** `NOVA_SYSTEM.CATALOG_CATALOGS` stores the catalog name,
   type, metastore URI, **storage connection name**, comment, non-secret
   properties, origin (`nova` or `engine`), and last sync. No credential-bearing
@@ -196,7 +196,7 @@ A **connection** (`NOVA_SYSTEM.CATALOG_CONNECTIONS`) records a source's type,
 host, port, database, non-secret driver options, owner, comment, and a
 **secret reference**. A **foreign catalog** is a StarRocks JDBC catalog built
 from a connection, so every query against `catalog.schema.table` goes through
-the normal Nova SQL path and Ranger authorizes it, including row filters and
+the normal LakeSpace SQL path and Ranger authorizes it, including row filters and
 masks.
 
 - **Who can manage them.** Every connection operation (create, list, describe,
@@ -224,13 +224,13 @@ masks.
   | `postgres` | `host[:port]/database[?sslmode=...]` | user + password | PostgreSQL 42.7.12 |
   | `snowflake` | `account/DATABASE?warehouse=WH[&role=ROLE]` | user + programmatic access token | Snowflake JDBC 3.28.0 |
 
-  The FE and BE images carry the drivers in `/opt/starrocks/drivers`; Nova sets
+  The FE and BE images carry the drivers in `/opt/starrocks/drivers`; LakeSpace sets
   `driver_url` to that `file://` path, so nothing is downloaded at create time.
-  A Snowflake catalog's URI adds `JDBC_QUERY_RESULT_FORMAT=JSON` and Nova's
+  A Snowflake catalog's URI adds `JDBC_QUERY_RESULT_FORMAT=JSON` and LakeSpace's
   `TIMEZONE`; its token travels as the JDBC `password`, which `SHOW CREATE
   CATALOG` never prints. A caller can only add `jdbc_*` tuning properties:
   `driver_url`, `driver_class`, `jdbc_uri`, `user`, and `password` always come
-  from Nova. To add a source, subclass `CatalogSource` and list it in `SOURCES`.
+  from LakeSpace. To add a source, subclass `CatalogSource` and list it in `SOURCES`.
 - **Object kinds.** StarRocks reports every JDBC relation as a table, so each
   catalog sync asks the source which relations are views and materialized
   views: Postgres `pg_class.relkind`, Snowflake `SHOW TABLES/VIEWS/...` (no
@@ -241,7 +241,7 @@ masks.
   policy for that catalog; a two-part name keeps `default_catalog`. A new
   catalog is open to nobody but `ACCOUNTADMIN` until a policy grants it: the
   Ranger bootstrap's role policies name `default_catalog` only.
-- **Refresh.** `REFRESH CATALOG` syncs the catalog into the Nova Catalog store
+- **Refresh.** `REFRESH CATALOG` syncs the catalog into the LakeSpace Catalog store
   (security admin only). With `SCHEMA ... TABLE ...` it first runs
   `REFRESH EXTERNAL TABLE` on the engine as the caller.
 - **REST.** `GET/POST /api/v1/catalog/connections`,
@@ -256,17 +256,17 @@ masks.
   StarRocks, so the connection's account should be read-only and as narrow as
   possible.
 
-- **Writing into Nova.** A foreign catalog is a read-only source. Copy or
-  synchronise its data into Nova Primary Key tables with `INSERT ... SELECT`,
+- **Writing into LakeSpace.** A foreign catalog is a read-only source. Copy or
+  synchronise its data into LakeSpace Primary Key tables with `INSERT ... SELECT`,
   `CREATE TABLE ... AS SELECT`, or `MERGE INTO nova_table USING catalog.schema.table
   ON ... WHEN [NOT] MATCHED ...` ([MERGE INTO](02-sql-worksheet.md#merge-into)).
   A MERGE reads the source through the caller's Ranger policies like any query;
-  lineage records the external table as the source of the Nova table.
+  lineage records the external table as the source of the LakeSpace table.
 - **Writing to Postgres and Snowflake from a notebook (write-back).** The
   engine cannot write through a JDBC catalog (StarRocks 4.1.4 refuses INSERT,
-  UPDATE and DELETE), and SQL keeps the catalog read-only. A Nova Notebook can
-  write with `con.write(...)` and `con.merge_into(...)`, which Nova carries out
-  itself ([notebook architecture](arch-20-nova-notebook.md#catalogs-and-writes-novaduck)):
+  UPDATE and DELETE), and SQL keeps the catalog read-only. A LakeSpace Notebook can
+  write with `con.write(...)` and `con.merge_into(...)`, which LakeSpace carries out
+  itself ([notebook architecture](arch-20-nova-notebook.md#catalogs-and-writes-lakespace)):
   - a security admin gives the connection a **write credential** (Catalog →
     Connections → ⋯ → Notebook writes, or
     `PUT /api/v1/catalog/connections/{name}/write-credentials`). It is stored
@@ -278,14 +278,14 @@ masks.
     append, INSERT and UPDATE to merge, DELETE to overwrite or delete matches;
   - the write is one transaction on the source and is audited
     (`catalog_writeback`) with its row counts;
-  - Nova opens this connection itself, not the engine. When the backend
+  - LakeSpace opens this connection itself, not the engine. When the backend
     reaches the source by another name than the engine does (a backend run on
     the host against a compose-network source), `CATALOG_DIRECT_HOSTS` maps the
-    host for Nova's own connections (write-back and metadata reads) and leaves
+    host for LakeSpace's own connections (write-back and metadata reads) and leaves
     the engine's JDBC URL unchanged.
 - **Catalog metadata.** Foreign-catalog tables, views, and materialized views
-  are Nova catalog objects: they can be described, owned, tagged, classified,
-  searched, and appear in lineage, the same as Nova tables.
+  are LakeSpace catalog objects: they can be described, owned, tagged, classified,
+  searched, and appear in lineage, the same as LakeSpace tables.
 
 ## Credential security
 
@@ -294,7 +294,7 @@ response, log, `NOVA_SYSTEM` row, audit row, or frontend state. Catalog
 credentials flow like `@stage` credentials:
 
 1. **One resolver.** `resolve_storage_credentials()` (the same function `@stage`
-   uses) resolves the access/secret keys from the named storage connection. Nova
+   uses) resolves the access/secret keys from the named storage connection. LakeSpace
    never invents a second credential mechanism, and a request can never supply a
    secret — `ExternalCatalogAlter` and the foreign-catalog request reject any
    property whose name looks like a credential.

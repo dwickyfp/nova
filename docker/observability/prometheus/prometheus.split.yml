@@ -58,45 +58,45 @@ scrape_configs:
       - target_label: __address__
         replacement: blackbox-exporter:9115
 
-  - job_name: nova-backend
+  - job_name: lakespace-backend
     metrics_path: /metrics
     honor_labels: true
     dns_sd_configs:
-      - names: ["nova-backend"]
+      - names: ["lakespace-backend"]
         type: A
         port: 8000
         refresh_interval: 15s
 
-  - job_name: nova-scheduler
+  - job_name: lakespace-scheduler
     metrics_path: /metrics
     honor_labels: true
     file_sd_configs:
       - files: [/etc/prometheus/targets/scheduler.yml]
 
-  - job_name: nova-worker
+  - job_name: lakespace-worker
     metrics_path: /metrics
     honor_labels: true
     file_sd_configs:
       - files: [/etc/prometheus/targets/worker.yml]
 
   # Empty by default because the backend runs SQL and ML itself. Populate
-  # query.yml only when running a separate query tier (NOVA_PROCESS_ROLE=query).
-  - job_name: nova-query
+  # query.yml only when running a separate query tier (LAKESPACE_PROCESS_ROLE=query).
+  - job_name: lakespace-query
     metrics_path: /metrics
     honor_labels: true
     dns_sd_configs:
-      - names: ["nova-query"]
+      - names: ["lakespace-query"]
         type: A
         port: 8000
         refresh_interval: 15s
 
   # Empty by default because the backend embeds the MySQL proxy. Populate
   # proxy.yml only when running app.proxy as a separate process.
-  - job_name: nova-proxy
+  - job_name: lakespace-proxy
     metrics_path: /metrics
     honor_labels: true
     dns_sd_configs:
-      - names: ["nova-proxy"]
+      - names: ["lakespace-proxy"]
         type: A
         port: 9104
         refresh_interval: 15s

@@ -1,0 +1,69 @@
+[package]
+name = "lakespace-gateway"
+description = "The LakeSpace engine gateway: client protocols (Flight SQL) over LakeSpace SQL sessions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+# One integration-test binary (tests/it): each extra binary links the
+# whole stack again.
+autotests = false
+
+[dependencies]
+chrono = { workspace = true }
+# The Ready action checks a session time zone name as sessions do.
+chrono-tz = { workspace = true }
+iceberg = { workspace = true }
+iceberg-catalog-rest = { workspace = true }
+lakespace-iceberg = { path = "../lakespace-iceberg" }
+lakespace-iceberg-write = { path = "../lakespace-iceberg-write" }
+lakespace-policy = { path = "../lakespace-policy" }
+lakespace-spark-connect = { path = "../lakespace-spark-connect" }
+lakespace-sql = { path = "../lakespace-sql" }
+arrow = { workspace = true }
+datafusion = { workspace = true }
+arrow-flight = { workspace = true }
+async-trait = { workspace = true }
+aws-lc-rs = { workspace = true }
+base64 = { workspace = true }
+form_urlencoded = { workspace = true }
+futures = { workspace = true }
+# Stage credential vending: the STS AssumeRole request and its signing.
+http = { workspace = true }
+log = { workspace = true }
+# S3 stores for stage files, holding a credential issued for one stage.
+object_store = { workspace = true, features = ["aws"] }
+prost = { workspace = true }
+# The AI functions' calls to the app's internal API.
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+# signal: SIGINT/SIGTERM shutdown of the lakespace-gateway process.
+tokio = { workspace = true, features = ["signal"] }
+tokio-stream = { workspace = true }
+# The engine object catalog (nova_engine.engine_objects).
+tokio-postgres = { workspace = true }
+# Verified TLS to the policy store (nova_control).
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+# TLS on the same rustls/aws-lc stack iceberg-rust already brings in.
+tonic = { workspace = true, features = ["tls-aws-lc"] }
+uuid = { workspace = true }
+zeroize = "1.9"
+
+[[bin]]
+name = "lakespace-gateway"
+path = "src/main.rs"
+
+[dev-dependencies]
+lakespace-testkit = { path = "../lakespace-testkit" }
+tonic-types = { workspace = true }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

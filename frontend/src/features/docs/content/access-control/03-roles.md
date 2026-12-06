@@ -127,6 +127,17 @@ REVOKE ACCOUNTADMIN FROM USER docs_qa_acl_user;
 
 Each refusal is recorded in the [audit trail](/docs/access-control/audit).
 
+## Transfer object ownership
+
+On the LakeSpace engine, the current owner or an administrator can transfer a
+schema, table, view, stream, task, dynamic table, stage, pipe or function to a
+role. The new role takes ownership, and existing grants stay in effect. Tasks,
+pipes and dynamic tables keep their execution user. That user must be able to
+activate the new role for scheduled work to run.
+
+Database and account-connection transfers and dropping existing grants during
+a transfer are unavailable.
+
 ## Limits
 
 - **Renaming a role is not supported.** `ALTER ROLE ... RENAME TO ...` is a

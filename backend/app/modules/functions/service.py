@@ -1087,11 +1087,11 @@ class FunctionService:
     async def drop_udf(self, database: str, name: str, conn: Any | None = None) -> str:
         """Drop a UDF. Returns the SQL executed.
 
-        Guards against dropping Nova built-in UDFs (AI_COMPLETE, AI_SENTIMENT, etc).
+        Guards against dropping LakeSpace built-in UDFs (AI_COMPLETE, AI_SENTIMENT, etc).
         Identifiers are allow-listed and the statement runs on the caller's
         connection when one is supplied (NOVA-89).
         """
-        # Guard: prevent dropping Nova built-in UDFs
+        # Guard: prevent dropping LakeSpace built-in UDFs
         BUILTIN_UDFS = {
             "AI_COMPLETE", "AI_SENTIMENT", "AI_CLASSIFY", "AI_SUMMARIZE",
             "AI_EXTRACT", "AI_TRANSLATE", "AI_FILTER", "ML_PREDICT",
@@ -1099,12 +1099,12 @@ class FunctionService:
         safe_name = check_identifier(name, field="function name")
         if safe_name.upper() in BUILTIN_UDFS:
             raise ValueError(
-                f"Cannot drop Nova built-in function '{name}'. "
+                f"Cannot drop LakeSpace built-in function '{name}'. "
                 "These are managed by the system and auto-registered on startup."
             )
 
         if not database:
-            raise ValueError("Global functions are managed by Nova and cannot be dropped here")
+            raise ValueError("Global functions are managed by LakeSpace and cannot be dropped here")
         safe_database = check_identifier(database, field="database")
 
         async def drop(cur: Any) -> str:

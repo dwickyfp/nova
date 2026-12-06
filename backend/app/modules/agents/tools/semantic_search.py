@@ -231,7 +231,7 @@ def _resolve_target(definition: dict[str, Any], column: str) -> tuple[str, str] 
 
     A field's logical name may differ from its expression; for a plain column
     reference they match. The source is the dataset's physical source, which is
-    a ``db.schema.table`` reference Nova trusts (it comes from the stored model,
+    a ``db.schema.table`` reference LakeSpace trusts (it comes from the stored model,
     not the model's output).
     """
     wanted = column.strip().lower()

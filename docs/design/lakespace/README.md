@@ -11,7 +11,7 @@ Every file here is a generated copy. Do not edit any of them here. Change the de
 | [AGENTS.md](AGENTS.md) | The guide for implementing agents |
 | [tokens.json](tokens.json) | Colour for light and dark, type styles, sizes, radii, shadows and breakpoints. When a hex in prose disagrees with a token, the token wins. |
 | [SPEC.md](SPEC.md), [spec.json](spec.json) | Measured from the design file: every component variant, the shell and the patterns, with padding, gap, alignment, radius, border sides, shadow, icon size and text style, plus every value used across all screens. Use it for the small details. |
-| [tokens.css](tokens.css) | The same tokens as CSS variables. Dark mode uses `.dark`, as Nova does. It also has one `.type-*` class per type style. |
+| [tokens.css](tokens.css) | The same tokens as CSS variables. Dark mode uses `.dark`, as the LakeSpace frontend does. It also has one `.type-*` class per type style. |
 | [RULES.md](RULES.md) | The full design rules. Section numbers (§5a, §10b) are cited across the design. |
 | [INVENTORY.md](INVENTORY.md) | Every page, component and screen ID |
 | [STATES.md](STATES.md) | Every menu, dialog, drawer and popover, and the screen that draws its open state |

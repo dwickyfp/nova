@@ -1,7 +1,7 @@
 """Who else has a dashboard open, and where their pointer is.
 
 Presence is ephemeral collaboration state, so it lives in Redis with a short
-expiry and never in the document store. An entry names the person (their Nova
+expiry and never in the document store. An entry names the person (their LakeSpace
 user name) and their position on the canvas; it never holds a session id,
 role or data. Losing every entry only hides other people until their next
 heartbeat; committed edits are unaffected.
@@ -29,8 +29,8 @@ STALE_SECONDS = 15
 ACCESS_SECONDS = 5
 #: Most people listed per dashboard; the rest are counted.
 MAX_LISTED = 20
-KEY = "nova:viz:presence:{dashboard}"
-ACCESS = "nova:viz:presence-access:{dashboard}:{viewer}:{version}"
+KEY = "lakespace:viz:presence:{dashboard}"
+ACCESS = "lakespace:viz:presence-access:{dashboard}:{viewer}:{version}"
 
 _client: aioredis.Redis | None = None
 

@@ -6,13 +6,13 @@ protect them instead:
 
 1. **Caller address** — the peer must be loopback (``127.0.0.0/8`` or
    ``::1``) or the application explicitly trusts a proxy fronting the backend
-   via ``NOVA_INTERNAL_TRUSTED_PROXY``. The check is on the TCP peer, so it
+   via ``LAKESPACE_INTERNAL_TRUSTED_PROXY``. The check is on the TCP peer, so it
    holds even when the process binds ``0.0.0.0``; it does not rely on
    deployment documentation.
 2. **Shared secret** — the caller must present the secret in
    ``X-Nova-Internal-Token``, compared in constant time.
 
-The secret is read from ``NOVA_INTERNAL_TOKEN``. No credential is committed:
+The secret is read from ``LAKESPACE_INTERNAL_TOKEN``. No credential is committed:
 the deployment supplies the value. If the variable is unset the dependency
 fails closed — every internal request is rejected rather than allowed through.
 """
@@ -48,7 +48,7 @@ def _is_loopback(host: str) -> bool:
 
 
 def _trusted_proxies() -> set[str]:
-    raw = settings.NOVA_INTERNAL_TRUSTED_PROXY
+    raw = settings.LAKESPACE_INTERNAL_TRUSTED_PROXY
     return {entry.strip() for entry in raw.split(",") if entry.strip()}
 
 
@@ -58,16 +58,24 @@ def require_internal_caller(request: Request) -> None:
     Raises ``401`` when the secret is missing or wrong, and ``403`` when the
     caller is neither loopback nor a configured trusted proxy.
     """
+    check_internal_caller(request, request.headers.get(INTERNAL_TOKEN_HEADER, ""))
+
+
+def check_internal_caller(request: Request, presented: str) -> None:
+    """The internal-channel gates for a secret ``presented`` in any header.
+
+    The LakeSpace gateway presents it in ``X-LakeSpace-Internal-Token``
+    (``app.modules.llm_functions.engine_api``); the gates are the same.
+    """
     peer = request.client.host if request.client else ""
     trusted = _trusted_proxies()
     if not _is_loopback(peer) and peer not in trusted:
         logger.warning("Rejected internal call from non-loopback peer %s", peer)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
 
-    expected = settings.NOVA_INTERNAL_TOKEN
-    presented = request.headers.get(INTERNAL_TOKEN_HEADER, "")
+    expected = settings.LAKESPACE_INTERNAL_TOKEN
     if not expected:
-        logger.error("Rejected internal call: NOVA_INTERNAL_TOKEN is not configured")
+        logger.error("Rejected internal call: LAKESPACE_INTERNAL_TOKEN is not configured")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Internal endpoint is not configured",

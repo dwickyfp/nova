@@ -15,18 +15,18 @@ from app.core.config import MetadataRuntimeSettings, Settings
 @pytest.fixture
 def shared_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for key in os.environ:
-        if key.upper().startswith("NOVA_METADATA_") or key == "LOG_LEVEL":
+        if key.upper().startswith("LAKESPACE_METADATA_") or key == "LOG_LEVEL":
             monkeypatch.delenv(key)
     path = tmp_path / ".env"
     path.write_text(
         "LOG_LEVEL=DEBUG\n"
-        "NOVA_METADATA_HOST=localhost\n"
-        "NOVA_METADATA_PORT=55432\n"
-        "NOVA_METADATA_SSLROOTCERT=/private/fixture.crt\n"
-        "NOVA_METADATA_SCHEMA_VERSION=44\n"
-        "NOVA_METADATA_EPOCH=11111111-1111-4111-8111-111111111111\n"
-        "NOVA_METADATA_PASSWORDS_FILE=/private/workloads.json\n"
-        "NOVA_METADATA_POOL_MAX_SIZE=3\n"
+        "LAKESPACE_METADATA_HOST=localhost\n"
+        "LAKESPACE_METADATA_PORT=55432\n"
+        "LAKESPACE_METADATA_SSLROOTCERT=/private/fixture.crt\n"
+        "LAKESPACE_METADATA_SCHEMA_VERSION=44\n"
+        "LAKESPACE_METADATA_EPOCH=11111111-1111-4111-8111-111111111111\n"
+        "LAKESPACE_METADATA_PASSWORDS_FILE=/private/workloads.json\n"
+        "LAKESPACE_METADATA_POOL_MAX_SIZE=3\n"
     )
     return path
 
@@ -48,7 +48,7 @@ def test_fresh_import_loads_both_settings_owners(shared_env: Path) -> None:
 
 def test_metadata_credentials_do_not_enter_application_settings(shared_env: Path) -> None:
     with shared_env.open("a") as handle:
-        handle.write('NOVA_METADATA_PASSWORDS=\'{"nova_meta_web":"fixture-secret-canary"}\'\n')
+        handle.write('LAKESPACE_METADATA_PASSWORDS=\'{"nova_meta_web":"fixture-secret-canary"}\'\n')
     app = Settings(_env_file=shared_env)
     pg = MetadataRuntimeSettings(_env_file=shared_env)
     assert "fixture-secret-canary" not in app.model_dump_json()
@@ -56,7 +56,7 @@ def test_metadata_credentials_do_not_enter_application_settings(shared_env: Path
 
 
 @pytest.mark.parametrize("key", [
-    "NOVA_METADATA_HOST_TYPO", "NOVA_METADATA_MIGRATOR_DSN", "UNRECOGNIZED_SETTING",
+    "LAKESPACE_METADATA_HOST_TYPO", "LAKESPACE_METADATA_MIGRATOR_DSN", "UNRECOGNIZED_SETTING",
 ])
 def test_unowned_file_fields_are_still_rejected_without_echoing_values(
     shared_env: Path, key: str,
@@ -81,6 +81,6 @@ def test_process_environment_keeps_precedence(
     shared_env: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("LOG_LEVEL", "WARNING")
-    monkeypatch.setenv("NOVA_METADATA_PORT", "55433")
+    monkeypatch.setenv("LAKESPACE_METADATA_PORT", "55433")
     assert Settings(_env_file=shared_env).LOG_LEVEL == "WARNING"
     assert MetadataRuntimeSettings(_env_file=shared_env).port == 55433

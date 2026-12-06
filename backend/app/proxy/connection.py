@@ -107,7 +107,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: Commands that touch the engine. On a data-token connection each one first
-#: re-checks the Nova session the connection is bound to.
+#: re-checks the LakeSpace session the connection is bound to.
 _TOKEN_CHECKED_COMMANDS = frozenset(
     {
         COM_QUERY,
@@ -143,7 +143,7 @@ class ConnectionContext:
     session_id: str | None = None
     connection: EngineSession | None = None
     upstream: StarRocksLogin | None = None
-    #: Set when a sandbox client logged in with a data token: the Nova
+    #: Set when a sandbox client logged in with a data token: the LakeSpace
     #: session, role and context version the connection is bound to.
     token_binding: data_tokens.TokenBinding | None = None
 
@@ -245,7 +245,7 @@ class ProxyConnection:
         2 instead — the server handshake was 0 and the client's response was 1
         — so those call sites pass it explicitly. A sequence the client does not
         expect makes it discard the packet and report a lost connection instead
-        of the error Nova actually sent.
+        of the error LakeSpace actually sent.
         """
         payload = build_error_packet(code, message, capabilities=self._ctx.capabilities)
         await self._write_payloads([payload], start_sequence=sequence)
@@ -296,7 +296,7 @@ class ProxyConnection:
     async def _handshake(self) -> bool:
         """Negotiate, authenticate, and answer ``OK`` or ``ERR``.
 
-        The negotiated capability set is the intersection of what Nova offers
+        The negotiated capability set is the intersection of what LakeSpace offers
         and what the client asks for. The intersection is what every later
         packet shape is computed from — in particular whether result sets are
         ``EOF``-delimited or ``OK``-delimited — so it is stored on the context
@@ -375,7 +375,7 @@ class ProxyConnection:
                 delegated = token_session
             else:
                 # The token proved the client is a sandbox acting for this
-                # Nova session. The engine login is then completed with the
+                # LakeSpace session. The engine login is then completed with the
                 # session's own credential against StarRocks' scramble, so
                 # the engine authenticates the principal as for a relay.
                 auth_response = scramble_native_password(
@@ -439,7 +439,9 @@ class ProxyConnection:
         binding = self._ctx.token_binding
         if binding is not None and active_role != binding.active_role:
             await self._write_error(
-                ER_ACCESS_DENIED_ERROR, "The Nova session's active role is unavailable", sequence=2
+                ER_ACCESS_DENIED_ERROR,
+                "The LakeSpace session's active role is unavailable",
+                sequence=2,
             )
             return False
 
@@ -713,7 +715,7 @@ class ProxyConnection:
             )
 
     async def _token_binding_holds(self) -> bool:
-        """For a data-token connection, re-check its Nova session before a command.
+        """For a data-token connection, re-check its LakeSpace session before a command.
 
         A role switch, logout, expired session or stopped runtime ends the
         connection: the sandbox reconnects with a fresh token if it may.
@@ -843,18 +845,32 @@ class ProxyConnection:
         text through the same pipeline as ``COM_QUERY``.
         """
         sql = body.decode("utf-8", errors="surrogateescape").strip().rstrip(";").strip()
-        statements = split_statements(sql)
-        if len(statements) != 1 or parse_prepared_statement(sql) is not None:
-            await self._write_error(1064, "A prepared statement holds exactly one statement")
-            return
-        try:
-            from app.sql_frontend.parser import parse_statement_async
+        from app.modules.query.repository import _runs_its_own_statements
 
-            await parse_statement_async(sql)
-        except ValueError as exc:
-            await self._write_error(1064, str(exc))
-            return
         num_params = len(placeholder_spans(sql))
+        if _runs_its_own_statements(self._ctx.connection):
+            try:
+                assert self._ctx.connection is not None
+                analysis = await self._ctx.connection.analyze(sql)
+            except Exception:
+                await self._write_error(1064, "The engine could not check the prepared statement")
+                return
+            if (analysis.error or len(analysis.statements) != 1 or analysis.statements[0].error
+                    or analysis.statements[0].positional_parameters != num_params
+                    or analysis.statements[0].named_parameters):
+                await self._write_error(1064, "A prepared statement requires one valid statement")
+                return
+        else:
+            if len(split_statements(sql)) != 1 or parse_prepared_statement(sql) is not None:
+                await self._write_error(1064, "A prepared statement holds exactly one statement")
+                return
+            try:
+                from app.sql_frontend.parser import parse_statement_async
+
+                await parse_statement_async(sql)
+            except ValueError as exc:
+                await self._write_error(1064, str(exc))
+                return
         try:
             columns = await self._describe_prepared(sql, num_params)
         except PrepareRefused as refused:
@@ -960,7 +976,7 @@ class ProxyConnection:
         await self._write_payloads(payloads)
 
     async def _on_unsupported(self, command: int) -> None:
-        """Refuse a command Nova does not implement, in MySQL's own idiom.
+        """Refuse a command LakeSpace does not implement, in MySQL's own idiom.
 
         ``COM_STMT_PREPARE`` and friends get ``ER_NOT_SUPPORTED_YET`` rather
         than a generic unknown-command error, because that is the code clients

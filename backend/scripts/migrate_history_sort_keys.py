@@ -9,7 +9,7 @@ from app.core.database import db
 
 
 async def main() -> None:
-    parser = argparse.ArgumentParser(description="Inspect or apply Nova history sort keys")
+    parser = argparse.ArgumentParser(description="Inspect or apply LakeSpace history sort keys")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--actor", default="nova-history-migration")
     args = parser.parse_args()

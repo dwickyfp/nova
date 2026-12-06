@@ -1,4 +1,4 @@
-"""Nova's user store without PostgreSQL: the Argon2id policy and its cost,
+"""LakeSpace's user store without PostgreSQL: the Argon2id policy and its cost,
 the folded active role a sign-in opens, the identity assertion it signs, and
 the sign-in flow's transactions, outcomes and audit. The store itself runs on
 PG17 in tests/integration/test_metadata_nova_users.py."""
@@ -24,8 +24,8 @@ from app.modules.auth.passwords import (
 )
 from app.modules.auth.user_store import (
     SIGN_IN_ACTOR,
-    NovaSignIn,
-    NovaUserRepository,
+    LakeSpaceSignIn,
+    LakeSpaceUserRepository,
     PasswordChangeRequired,
     RoleNotAssigned,
     SignInRefused,
@@ -234,13 +234,13 @@ def repository(monkeypatch):
     }
     FakeRepository.outcome = "signed_in"
     FakeRepository.recorded, FakeRepository.audited = [], []
-    monkeypatch.setattr(user_store, "NovaUserRepository", FakeRepository)
+    monkeypatch.setattr(user_store, "LakeSpaceUserRepository", FakeRepository)
     return FakeRepository
 
 
 async def test_sign_in_reads_verifies_outside_a_transaction_then_records(repository):
     database = FakeDatabase()
-    user = await NovaSignIn(database).authenticate("alice", PASSWORD, request_id="r1")
+    user = await LakeSpaceSignIn(database).authenticate("alice", PASSWORD, request_id="r1")
     assert user == StoredUser("alice", frozenset({"analyst", "public"}), "analyst", True)
     assert database.transactions == [(SIGN_IN_ACTOR, True, "r1"), (SIGN_IN_ACTOR, False, "r1")]
     assert repository.recorded == [("alice", 7, True, None)]
@@ -251,21 +251,21 @@ async def test_sign_in_reads_verifies_outside_a_transaction_then_records(reposit
 async def test_any_outcome_but_signed_in_is_refused_and_audited(repository, outcome):
     repository.outcome = outcome
     with pytest.raises(SignInRefused):
-        await NovaSignIn(FakeDatabase()).authenticate("alice", PASSWORD)
+        await LakeSpaceSignIn(FakeDatabase()).authenticate("alice", PASSWORD)
     assert repository.audited == [("alice", False, outcome)]
 
 
 async def test_a_wrong_password_is_recorded_as_a_failure(repository):
     repository.outcome = "refused"
     with pytest.raises(SignInRefused):
-        await NovaSignIn(FakeDatabase()).authenticate("alice", "wrong password")
+        await LakeSpaceSignIn(FakeDatabase()).authenticate("alice", "wrong password")
     assert repository.recorded == [("alice", 7, False, None)]
 
 
 async def test_an_unknown_user_is_audited_without_recording_state(repository):
     repository.credential_row = None
     with pytest.raises(SignInRefused):
-        await NovaSignIn(FakeDatabase()).authenticate("nobody", PASSWORD)
+        await LakeSpaceSignIn(FakeDatabase()).authenticate("nobody", PASSWORD)
     assert repository.recorded == []
     assert repository.audited == [("nobody", False, "unknown")]
 
@@ -286,7 +286,7 @@ class Connection:
 async def test_the_repository_requires_an_active_metadata_transaction():
     from psycopg.pq import TransactionStatus
 
-    repository = NovaUserRepository(Connection(TransactionStatus.IDLE), SIGN_IN_ACTOR)
+    repository = LakeSpaceUserRepository(Connection(TransactionStatus.IDLE), SIGN_IN_ACTOR)
     with pytest.raises(ValueError, match="active metadata transaction"):
         await repository.user("alice")
 

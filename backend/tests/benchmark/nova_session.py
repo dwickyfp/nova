@@ -1,6 +1,6 @@
-"""Sign a benchmark client in to Nova, exactly as a browser does.
+"""Sign a benchmark client in to LakeSpace, exactly as a browser does.
 
-Credentials come from ``docker/.env`` (``NOVA_ADMIN_TEST_PASSWORD`` and the
+Credentials come from ``docker/.env`` (``LAKESPACE_ADMIN_TEST_PASSWORD`` and the
 optional ``RETAIL_STEWARD_TEST_*`` pair) and are never printed. Every request
 the benchmark makes runs under the signed-in session's active role.
 """
@@ -41,12 +41,12 @@ def principal(name: str = "admin") -> Principal:
             env.get("RETAIL_STEWARD_TEST_USER", "retail_steward_test"),
             env["RETAIL_STEWARD_TEST_PASSWORD"],
         )
-    return Principal("nova_admin", env["NOVA_ADMIN_TEST_PASSWORD"], "ACCOUNTADMIN")
+    return Principal("nova_admin", env["LAKESPACE_ADMIN_TEST_PASSWORD"], "ACCOUNTADMIN")
 
 
 @dataclass
 class NovaSession:
-    """A signed-in Nova session."""
+    """A signed-in LakeSpace session."""
 
     api: str
     token: str
@@ -60,7 +60,7 @@ class NovaSession:
 async def sign_in(
     who: Principal,
     *,
-    api: str = os.environ.get("NOVA_API", "http://127.0.0.1:8000/api/v1"),
+    api: str = os.environ.get("LAKESPACE_API", "http://127.0.0.1:8000/api/v1"),
 ) -> NovaSession:
     async with httpx.AsyncClient(base_url=api, timeout=60) as client:
         login = await client.post(

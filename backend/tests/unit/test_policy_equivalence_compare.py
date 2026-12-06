@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.policy_equivalence.compare import classify, normalize, nova_mask, ranger_mask
+from app.integrations.ranger.equivalence import classify, normalize, nova_mask, ranger_mask
 from tests.policy_equivalence.corpus import corpora, fixed, generated
 
 
@@ -38,13 +38,14 @@ def test_different_expressions_stay_different(left, right):
 
 def test_mask_descriptors_meet_on_both_sides():
     shape = {"type": "MASK", "expr": "cast(regexp_replace(c, '([0-9])', '0') as INT)"}
-    assert ranger_mask(shape, "c") == nova_mask("nova$mask_shape(CAST(c AS INTEGER))") == "shape"
+    engine = nova_mask("lakespace$mask_shape(CAST(c AS INTEGER))")
+    assert ranger_mask(shape, "c") == engine == "shape"
     assert ranger_mask({"type": "MASK_HASH", "expr": "x"}, "c") == "hash"
     # On a column that is not text StarRocks reads NULL (the cast overflows).
     assert ranger_mask({"type": "MASK_HASH", "expr": "x"}, "c", text=False) == "null"
     assert nova_mask("encode(sha256(CAST(CAST(c AS VARCHAR) AS VARCHAR)), 'hex')") == "hash"
     assert ranger_mask({"type": "MASK_DATE_SHOW_YEAR", "expr": "x"}, "c") == "year"
-    assert nova_mask("nova$mask_year(CAST(c AS DATE))") == "year"
+    assert nova_mask("lakespace$mask_year(CAST(c AS DATE))") == "year"
     assert ranger_mask({"type": "CUSTOM", "expr": "NULL"}, "c") == nova_mask("NULL") == "null"
     assert ranger_mask({"type": "CUSTOM", "expr": "'***'"}, "c") == nova_mask(
         "CAST('***' AS VARCHAR)") == "custom:'***'"
@@ -67,7 +68,7 @@ def test_classes_name_what_differs():
         case,
         _decision(masks={"c": {"type": "MASK_NULL", "expr": "NULL"}}),
         {"activate": True, "table": True, "row_filter": "a > 1",
-         "masks": {"c": "nova$mask_shape(c)"}},
+         "masks": {"c": "lakespace$mask_shape(c)"}},
         True,
     )
     assert [name for name, _ in found] == ["row_filter", "mask:null->shape"]

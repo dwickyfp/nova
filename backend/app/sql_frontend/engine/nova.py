@@ -13,17 +13,19 @@ The differences are Nova's rules, not gaps:
   security context version and opens a new session with a new assertion;
 * ``wire_values`` never applies; Arrow results carry typed values;
 * bound parameters are refused until the gateway serves prepared statements;
-* each session takes Nova's configured time zone (``NOVA_TIMEZONE``) with
+* each session takes Nova's configured time zone (``LAKESPACE_TIMEZONE``) with
   ``ALTER SESSION SET TIMEZONE`` when it opens, as StarRocks connections pin
   ``time_zone``; a session that cannot take it is closed, not used.
 
-Under ``NOVA_ENGINE=nova`` the ``engine_lifecycle`` administration also asks
-the gateway whether it serves (``NovaLifecycleAdmin``): a process does not
-start, and readiness fails, while the gateway is not ready or refuses the
-configured time zone. The StarRocks system pool still starts, as
-``NOVA_SYSTEM`` stays on StarRocks until its cutover.
+Under ``LAKESPACE_ENGINE=nova`` the ``engine_lifecycle`` administration asks the
+gateway whether it serves (``NovaLifecycleAdmin``): a process does not start,
+and readiness fails, while the gateway is not ready or refuses the configured
+time zone. Neither needs StarRocks: a process starts and serves user data
+with no StarRocks at all, as it must once W5 removes it. The StarRocks
+administrative pool opens only when a StarRocks administration surface is
+first used, and fails that use while StarRocks cannot be reached.
 
-A deployment selects this engine with ``NOVA_ENGINE=nova``
+A deployment selects this engine with ``LAKESPACE_ENGINE=nova``
 (``selection.py``); StarRocks stays the default until the W5 cutover
 (ADR-001, ADR-003). Which product paths serve it is tracked in
 docs/architecture/production-refactor/ENGINE_PORT_CUTOVER_AUDIT.md.
@@ -34,9 +36,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -46,7 +49,17 @@ import pyarrow as pa
 from app.common.identifiers import check_identifier
 from app.common.sql_guard import strip_sql_comments
 from app.core.exceptions import StarRocksError
-from app.sql_frontend.engine.assertion import AssertionKey, Kind, fold_role, sign_assertion
+from app.sql_frontend.engine.analysis import AnalysisFormatError
+from app.sql_frontend.engine.assertion import (
+    TASK_WORKER_IMPERSONATION,
+    AssertionKey,
+    AssertionRefused,
+    Kind,
+    fold_role,
+    sign_assertion,
+)
+from app.sql_frontend.engine.autopilot import AutopilotStructure
+from app.sql_frontend.engine.dataset import DatasetQuery, arrow_arguments, declarations
 from app.sql_frontend.engine.gateway import (
     GatewayClient,
     GatewayFailure,
@@ -56,6 +69,7 @@ from app.sql_frontend.engine.gateway import (
     GatewaySignInRefused,
     GatewayTable,
 )
+from app.sql_frontend.engine.port import ActingAs, ServicePrincipalRefused
 
 if TYPE_CHECKING:
     import asyncio as _asyncio
@@ -66,15 +80,17 @@ if TYPE_CHECKING:
     from app.sql_frontend.binding.models import BoundColumn, BoundTable, TableName
     from app.sql_frontend.capabilities.starrocks import EngineCapabilities
     from app.sql_frontend.context import ExecutionContext
+    from app.sql_frontend.engine.analysis import StatementAnalysis
     from app.sql_frontend.engine.port import Engine, EngineAdmin
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
-    from app.sql_frontend.parameters import BoundParameters
+    from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
 _T = TypeVar("_T")
 
 #: Statements that answer with rows; everything else is an update.
+#: ``LIST @stage`` answers with the stage's files (grammar/pipelines.md §1).
 _ROW_STATEMENTS = frozenset(
-    {"SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "VALUES", "TABLE", "FROM"}
+    {"SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "VALUES", "TABLE", "FROM", "LIST"}
 )
 #: Rows handed to a row sink per call, as the StarRocks executor does.
 _SINK_BATCH_ROWS = 1000
@@ -225,7 +241,9 @@ class NovaSession:
     not replayed, because its outcome is unknown.
     """
 
-    __slots__ = ("_caller", "_database", "_gateway", "_principal", "_reopen", "_role")
+    __slots__ = (
+        "_caller", "_database", "_gateway", "_principal", "_reopen", "_role", "sandbox_database",
+    )
 
     #: Tells a port session from a raw driver connection (see ``starrocks.py``).
     is_engine_session = True
@@ -242,12 +260,21 @@ class NovaSession:
         self._role = fold_role(role)
         self._gateway = gateway
         self._reopen = reopen
+        self.sandbox_database: str | None = None
         self._caller: SecurityContext | None = None
         self._database: str | None = None
 
     @property
     def principal(self) -> str:
         return self._principal
+
+    @property
+    def workload_caller(self) -> SecurityContext | None:
+        return self._caller
+
+    @property
+    def workload_database(self) -> str | None:
+        return self._database
 
     @property
     def handle(self) -> GatewaySession:
@@ -292,6 +319,35 @@ class NovaSession:
     async def _update(self, sql: str) -> int:
         return await self._run(partial(GatewaySession.update, sql=sql))
 
+    async def prepare_dataset(self, sql: str, specs: tuple[ParameterSpec, ...],
+                              bound: BoundParameters | None = None) -> DatasetQuery:
+        return await self._run(partial(GatewaySession.dataset_query, sql=sql,
+                                       parameters=declarations(specs, bound)))
+
+    async def autopilot_structure(self, sql: str, *, mapping: Mapping[str, str] | None = None,
+                                  sandbox: str | None = None) -> AutopilotStructure:
+        return await self._run(partial(GatewaySession.autopilot_structure, sql=sql, mapping=mapping,
+                                       sandbox=sandbox))
+
+    async def verify_semantic_query(self, expected: str, supplied: str) -> bool:
+        return await self._run(partial(GatewaySession.verify_semantic_query,
+                                       expected=expected, supplied=supplied))
+
+    async def analyze(
+        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
+    ) -> StatementAnalysis:
+        """The gateway's analysis of ``sql`` on this session (STATEMENT_ANALYSIS.md)."""
+        try:
+            return await self._run(
+                partial(GatewaySession.analyze, sql=sql, bind=bind, names=names)
+            )
+        except AnalysisFormatError:
+            raise StarRocksError("The engine's statement analysis could not be read") from None
+
+    async def check_autopilot_sandbox(self, principal: str, role: str, database: str) -> None:
+        await self._run(partial(GatewaySession.check_autopilot_sandbox, principal=principal,
+                                role=fold_role(role), database=database))
+
     async def gateway_metrics(self) -> str:
         """The gateway's Prometheus exposition, for a session under ``accountadmin``."""
         return await self._run(GatewaySession.metrics)
@@ -315,17 +371,37 @@ class NovaSession:
         from app.modules.query.repository import QueryResult
 
         self._require_role(role)
-        if parameters is not None:
-            raise StarRocksError("Bound parameters need gateway prepared statements")
         start = time.monotonic()
         if database:
             await self.select_database(database)
         result = QueryResult(executed_sql=sql)
-        if not _returns_rows(sql):
+        from app.modules.query.provenance import current_dataset_query
+        from app.sql_frontend.parameters import BoundParameters
+
+        if parameters is not None and not isinstance(parameters, BoundParameters):
+            raise StarRocksError("Gateway prepared statements require typed parameters")
+        if current_dataset_query() is not None or parameters is not None:
+            from app.core.database import configured_timezone
+
+            specs = parameters.specs if parameters else ()
+            query = await self.prepare_dataset(sql, specs, parameters)
+            if parameters is None:
+                answer = await self._query(query.prepared)
+            else:
+                batch = arrow_arguments(query, parameters, configured_timezone())
+                answer = await self._run(partial(GatewaySession.bound_query, sql=query.prepared,
+                                                 batch=batch))
+        elif not _returns_rows(sql):
             result.affected_rows = await self._update(sql)
             result.elapsed_ms = round((time.monotonic() - start) * 1000, 2)
             return result
-        answer = await self._query(sql)
+        else:
+            from app.modules.query_autopilot.telemetry import EXECUTION, collector
+
+            observation = EXECUTION.get()
+            if observation is not None and observation.workload_digest:
+                await collector.analyze_workload(observation, self, sql)
+            answer = await self._query(sql)
         result.columns = list(answer.schema.names)
         result.column_types = tuple(column_type(field) for field in answer.schema)
         if answer.query_id:
@@ -439,6 +515,7 @@ def open_nova_session(
     session: str,
     kind: Kind = "user",
     purpose: str | None = None,
+    act: dict[str, str] | None = None,
     time_zone: str | None = None,
 ) -> NovaSession:
     """Sign an assertion for this identity and open its gateway session.
@@ -450,6 +527,9 @@ def open_nova_session(
 
     The session renews itself the same way when the gateway expires it: each
     renewal signs a new assertion (a new ``jti``) for the same identity.
+    With ``act`` (the task worker's) the session is the owner's, under
+    ``act["role"]``, which the caller folds.
+
     Blocking (a Flight handshake); async callers use ``asyncio.to_thread``.
     """
 
@@ -464,6 +544,7 @@ def open_nova_session(
             session=session,
             kind=kind,
             purpose=purpose,
+            act=act,
         )
         opened = client.open_session(assertion)
         if time_zone is not None:
@@ -474,6 +555,13 @@ def open_nova_session(
                 raise
         return opened
 
+    if act is not None:
+        # The gateway runs the session as the owner, under the owner's role.
+        # A new Autopilot session must recheck its enrollment first.
+        reopen = None if "work_ref" in act else sign_in
+        opened = NovaSession(act["sub"], act["role"], sign_in(), reopen=reopen)
+        opened.sandbox_database = act.get("sandbox_database")
+        return opened
     return NovaSession(principal, role, sign_in(), reopen=sign_in)
 
 
@@ -553,16 +641,26 @@ class NovaCatalogProvider:
             raise SemanticError("Source identity is unavailable")
         async with self._engine.catalog_session(self._context) as session:
             listed = await self._exact_table(session, name.database, name.schema, name.table)
-        if listed is None or listed.table_type != "TABLE":
+        if listed is None or listed.table_type not in {"TABLE", "VIEW"}:
             raise SemanticError("Source is unavailable")
         metadata = listed.columns.metadata or {}
         try:
-            physical_id = str(uuid.UUID(metadata[b"nova.table_uuid"].decode("ascii")))
-            revision = int(metadata[b"nova.schema_id"])
+            revision: str | int
+            if listed.table_type == "VIEW":
+                physical_id = str(uuid.UUID(metadata[b"lakespace.view_id"].decode("ascii")))
+                view_revision: str = metadata[b"lakespace.view_revision"].decode("ascii")
+                if not re.fullmatch(r"[0-9a-f]{64}", view_revision):
+                    raise ValueError
+                revision = view_revision
+            else:
+                physical_id = str(uuid.UUID(metadata[b"nova.table_uuid"].decode("ascii")))
+                revision = int(metadata[b"nova.schema_id"])
+                if revision < 0:
+                    raise ValueError
         except (ValueError, KeyError):
             raise SemanticError("Source identity is unavailable") from None
         columns = _bound_columns(listed.columns)
-        if revision < 0 or not columns or len({c.name.casefold() for c in columns}) != len(columns):
+        if not columns or len({c.name.casefold() for c in columns}) != len(columns):
             raise SemanticError("Source schema is unavailable")
         # Include the policy-visible schema: a mask can change its nullability
         # without advancing Iceberg's physical schema revision.
@@ -570,7 +668,7 @@ class NovaCatalogProvider:
             [physical_id, revision, [(c.name, c.data_type, c.nullable) for c in columns]],
             separators=(",", ":"),
         ).encode()).hexdigest()
-        return BoundTable(name, "TABLE", columns=columns, physical_id=physical_id,
+        return BoundTable(name, listed.table_type, columns=columns, physical_id=physical_id,
                           schema_version=version)
 
     async def resolve_table(self, name: TableName) -> BoundTable | None:
@@ -603,26 +701,31 @@ class GatewayNotReady(RuntimeError):
         self.waiting = waiting
 
 
+#: The readiness probe the lifecycle answers from the gateway.
+READINESS_PROBE = "SELECT 1"
+
 #: How long a starting process waits for the gateway, and how often it asks.
 GATEWAY_READY_WAIT_SECONDS = 60.0
 GATEWAY_READY_INTERVAL_SECONDS = 1.0
 
 
 class NovaLifecycleAdmin:
-    """``engine_lifecycle`` on Nova: StarRocks administration plus the gateway.
+    """``engine_lifecycle`` on Nova: the gateway, and no StarRocks.
 
-    ``NOVA_SYSTEM`` stays on StarRocks until its cutover, so the system pool
-    still opens and closes here. What used to align the StarRocks frontend
-    for user data is asked of the gateway instead, failing closed:
+    What aligned the StarRocks frontend is asked of the gateway, failing
+    closed. StarRocks is not needed to start or to be ready:
 
     * ``start`` waits a bounded time for the gateway to serve and to accept
       the configured time zone, else raises ``GatewayNotReady`` and the
-      process does not start;
+      process does not start. It opens no StarRocks pool; that pool opens on
+      first use (``StarRocksConnectionFactory.system_conn``);
     * ``apply_global_time_zone`` checks the configured zone with the gateway
       (each session takes it when it opens) instead of setting the
       frontend's global ``time_zone``;
-    * ``execute`` (the readiness probe's ``SELECT 1``) first asks the
-      gateway, so readiness fails while it does not serve.
+    * ``execute`` answers only the readiness probe's ``SELECT 1``, from the
+      gateway, so readiness fails while it does not serve. Any other
+      statement is refused: lifecycle administration runs nothing else.
+    * ``stop`` closes the StarRocks pool if a surface opened it.
     """
 
     __slots__ = ("_client", "_system")
@@ -662,8 +765,10 @@ class NovaLifecycleAdmin:
         return self._system.connection()
 
     async def execute(self, sql: str, params: list | tuple | None = None) -> dict:
+        if " ".join(sql.split()).upper() != READINESS_PROBE or params:
+            raise StarRocksError("Nova lifecycle administration answers only the readiness probe")
         await self._ready()
-        return await self._system.execute(sql, params)
+        return {"columns": ["1"], "rows": [[1]], "row_count": 1}
 
     async def change(
         self, sql: str, *, action: str, object_type: str, object_name: str,
@@ -677,12 +782,10 @@ class NovaLifecycleAdmin:
         return await self._system.open_root_connection(**options)
 
     async def start(self) -> None:
-        await self._system.start()
-        try:
-            await self._wait_ready()
-        except BaseException:
-            await self._system.stop()
-            raise
+        await self._wait_ready()
+
+    async def session_time_zone(self) -> str:
+        return await self._ready()
 
     async def apply_global_time_zone(self) -> None:
         await self._ready()
@@ -703,11 +806,16 @@ class NovaEngine:
     own control metadata stays with ``system`` (the engine that owns
     ``NOVA_SYSTEM``) until its verified cutover.
 
-    ``NOVA_ENGINE=nova`` selects it; StarRocks is the default before W5.
+    ``LAKESPACE_ENGINE=nova`` selects it; StarRocks is the default before W5.
     """
 
     name = "nova"
     signs_in_by_identity = True
+    binds_dataset_queries = True
+    analyzes_autopilot = True
+
+    verifies_semantic_queries = True
+    analyzes_statements = True
 
     def __init__(self, client: GatewayClient, key: AssertionKey, *, system: Engine) -> None:
         self._client = client
@@ -773,10 +881,93 @@ class NovaEngine:
         del password  # Nova signs in by identity assertion, never with the login
         return self._caller(username, identity, database)
 
+    def _open_service(
+        self, principal: str, role: str, purpose: str, act: dict[str, str] | None,
+        security_context_version: int = 1,
+    ) -> NovaSession:
+        from app.core.database import configured_timezone
+
+        return open_nova_session(
+            self._client,
+            self._key,
+            principal=principal,
+            role=role,
+            security_context_version=security_context_version,
+            session=uuid.uuid4().hex,
+            kind="service",
+            purpose=purpose,
+            act=act,
+            time_zone=configured_timezone(),
+        )
+
+    @asynccontextmanager
+    async def _service(
+        self, principal: str, purpose: str, role: str | None, acting_as: ActingAs | None
+    ) -> AsyncIterator[NovaSession]:
+        if not role:
+            # Fail closed: a service signs in under its own named role only.
+            raise ServicePrincipalRefused("A service principal names its own role on Nova")
+        act = None
+        if acting_as is not None:
+            if acting_as.role is None or acting_as.work is None:
+                raise ServicePrincipalRefused(
+                    "On Nova, acting as an owner needs the work's recorded role and a typed "
+                    "work reference"
+                )
+            if acting_as.work_kind in {"autopilot", "autopilot-sandbox"}:
+                act = {"sub": acting_as.owner, "role": fold_role(acting_as.role),
+                       "work_ref": acting_as.work, "enrollment": str(acting_as.enrollment_id),
+                       "revision": str(acting_as.enrollment_revision)}
+                if acting_as.sandbox_database:
+                    act["sandbox_database"] = acting_as.sandbox_database
+            elif acting_as.work_kind == "task":
+                act = {"sub": acting_as.owner, "role": fold_role(acting_as.role),
+                       "task": acting_as.work}
+            else:
+                raise ServicePrincipalRefused(
+                    f"{acting_as.work_kind} work cannot act as its owner on Nova yet"
+                )
+        elif purpose == TASK_WORKER_IMPERSONATION:
+            raise ServicePrincipalRefused("The task worker acts only as a task's owner")
+        try:
+            if acting_as is not None and acting_as.security_context_version is not None:
+                session = await asyncio.to_thread(
+                    self._open_service, principal, role, purpose, act,
+                    security_context_version=acting_as.security_context_version,
+                )
+            else:
+                session = await asyncio.to_thread(self._open_service, principal, role, purpose, act)
+        except AssertionRefused:
+            refused = "This service principal cannot sign in as asked"
+            raise ServicePrincipalRefused(refused) from None
+        except GatewaySignInRefused:
+            raise EngineIdentityRefused() from None
+        except GatewayFailure as failure:
+            raise _engine_error(failure) from None
+        try:
+            yield session
+        finally:
+            await asyncio.to_thread(session.discard)
+
     def connect_as_service_principal(
-        self, principal: str, password: str, *, purpose: str
+        self,
+        principal: str,
+        password: str,
+        *,
+        purpose: str,
+        role: str | None = None,
+        acting_as: ActingAs | None = None,
     ) -> AbstractAsyncContextManager[NovaSession]:
-        raise StarRocksError("Service principals run on Nova from the W5 cutover")
+        """A gateway session for one of Nova's service principals.
+
+        Signed in by a service assertion for ``purpose`` under the service's
+        own role. For a task or an enrolled Autopilot job the assertion's
+        ``act`` names the owner, the owner's role and
+        the work, and the gateway opens the session as that owner after
+        checking its ``IMPERSONATE`` grant (IDENTITY_ASSERTION.md).
+        """
+        del password  # Nova signs in by identity assertion, never with the login
+        return self._service(principal, purpose, role, acting_as)
 
     def adopt_authenticated(
         self, principal: str, reader: _asyncio.StreamReader, writer: _asyncio.StreamWriter

@@ -4,9 +4,9 @@
 set -eu
 cd "$(dirname "$0")"
 set -a; . ./.env; set +a
-API=${NOVA_TEST_POLARIS_URI%/api/catalog}
-CAT=$NOVA_TEST_CATALOG
-BUCKET=$NOVA_TEST_BUCKET
+API=${LAKESPACE_TEST_POLARIS_URI%/api/catalog}
+CAT=$LAKESPACE_TEST_CATALOG
+BUCKET=$LAKESPACE_TEST_BUCKET
 i=0
 until curl -fs -o /dev/null "http://127.0.0.1:28192/q/health/ready" 2>/dev/null; do
   i=$((i + 1)); [ "$i" -ge 120 ] && { echo "polaris did not become ready" >&2; exit 1; }
@@ -28,7 +28,7 @@ if [ "$code" != 200 ]; then
       "storageConfigInfo": {
         "storageType": "S3",
         "allowedLocations": ["s3://'"$BUCKET"'/warehouse"],
-        "endpoint": "'"$NOVA_TEST_S3_ENDPOINT"'",
+        "endpoint": "'"$LAKESPACE_TEST_S3_ENDPOINT"'",
         "endpointInternal": "http://minio:9000",
         "pathStyleAccess": true,
         "stsUnavailable": true,

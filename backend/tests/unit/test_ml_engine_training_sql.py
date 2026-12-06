@@ -172,7 +172,7 @@ class TestTrainingSqlStageTranslation:
 
 
 class TestNoCredentialMaterialEscapes:
-    """The Nova hard invariant: credentials never reach logs, storage, or errors.
+    """The LakeSpace hard invariant: credentials never reach logs, storage, or errors.
 
     Asserted on structure (a populated credential assignment is absent) rather
     than on the secret value, per STANDARD SS10 rule 4.
@@ -276,7 +276,7 @@ class TestNoCredentialMaterialEscapes:
         # of them may reach the row that is persisted.
         assert STAGE_ACCESS_KEY not in stored
         assert STAGE_SECRET_KEY not in stored
-        # Registry metadata keeps Nova's credential-free logical syntax; the
+        # Registry metadata keeps LakeSpace's credential-free logical syntax; the
         # translated FILES() statement is execution-only.
         assert "@stage1.data.csv" in stored
         assert _no_populated_credential(stored)

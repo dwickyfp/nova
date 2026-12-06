@@ -1,6 +1,6 @@
 """Create and remove the disposable fixture agent for MCP and skill turns.
 
-    uv run --script tests/fixtures/mcp/nova_test_tools.py --port 8299   # beside Nova
+    uv run --script tests/fixtures/mcp/nova_test_tools.py --port 8299   # beside LakeSpace
     uv run python -m tests.benchmark.studio_capability.fixtures setup
     uv run python -m tests.benchmark.studio_capability.fixtures teardown
 
@@ -59,7 +59,7 @@ async def _client(identity: settings.Identity) -> StudioClient:
 async def setup(out: Path) -> dict[str, Any]:
     if load(out):
         raise SystemExit(f"{state_path(out)} exists: run teardown first")
-    endpoint = os.environ.get("NOVA_BENCH_MCP_URL", "http://127.0.0.1:8299/mcp")
+    endpoint = os.environ.get("LAKESPACE_BENCH_MCP_URL", "http://127.0.0.1:8299/mcp")
     stamp = time.strftime("%Y%m%d%H%M%S")
     state: dict[str, Any] = {"stamp": stamp}
     admin = await _client(settings.admin())

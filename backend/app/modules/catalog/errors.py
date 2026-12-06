@@ -11,7 +11,7 @@ _CATALOG_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class CatalogError(ValueError):
-    """A catalog operation Nova refused before or after the engine."""
+    """A catalog operation LakeSpace refused before or after the engine."""
 
 
 def safe_catalog_name(name: str) -> str:

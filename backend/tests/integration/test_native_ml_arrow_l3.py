@@ -120,10 +120,10 @@ async def test_real_worker_fetches_arrow_without_api_table(
     monkeypatch.setenv("FERNET_KEY", key)
     monkeypatch.setenv("STARROCKS_HOST", "127.0.0.1")
     monkeypatch.setenv("STARROCKS_FE_MYSQL_PORT", str(ports["starrocks-fe"]))
-    from app.core.config import load_nova_app_config
+    from app.core.config import load_lakespace_app_config
 
     storage_settings = {
-        "NOVA_CONFIG_PATH": str(tmp_path / "missing-config.yaml"),
+        "LAKESPACE_CONFIG_PATH": str(tmp_path / "missing-config.yaml"),
         "S3_ENDPOINT": f"http://127.0.0.1:{ports['minio']}",
         "S3_BUCKET": "test-stage",
         "S3_ACCESS_KEY": s3_credentials()[0],
@@ -132,7 +132,7 @@ async def test_real_worker_fetches_arrow_without_api_table(
     for name, value in storage_settings.items():
         monkeypatch.setenv(name, value)
         monkeypatch.setattr(settings, name, value)
-    load_nova_app_config.cache_clear()
+    load_lakespace_app_config.cache_clear()
     monkeypatch.setattr(settings, "FERNET_KEY", key)
     monkeypatch.setattr(settings, "STARROCKS_HOST", "127.0.0.1")
     monkeypatch.setattr(settings, "STARROCKS_FE_MYSQL_PORT", ports["starrocks-fe"])
@@ -204,7 +204,7 @@ async def test_real_worker_fetches_arrow_without_api_table(
             await service.ephemeral_repository.remove(
                 result.run_id, security.scope_key, actor=security_actor(security)
             )
-        load_nova_app_config.cache_clear()
+        load_lakespace_app_config.cache_clear()
         async with root.cursor() as cursor:
             await cursor.execute(f"DROP USER IF EXISTS '{username}'")
             await cursor.execute(f"DROP ROLE IF EXISTS `{role}`")

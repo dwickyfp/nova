@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.common.preference_store import read_value, write_values
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_scope import actor_for, metadata_transaction
 
 from .schemas import (
@@ -44,7 +44,7 @@ ACTIVITY_EVENTS = ("security_admin", "ml", "task_graph_run")
 _ADMIN_ROLES = frozenset({"ACCOUNTADMIN", "SECURITYADMIN", "user_admin", "security_admin"})
 
 
-class HomePreferencesUnavailable(NovaException):
+class HomePreferencesUnavailable(LakeSpaceException):
     """The preference store refused a Home key (its access rule is not installed)."""
 
     def __init__(self) -> None:
@@ -59,7 +59,7 @@ def _zone(name: str | None) -> ZoneInfo:
     try:
         return ZoneInfo(name or "UTC")
     except (ZoneInfoNotFoundError, ValueError):
-        raise NovaException("Unknown time zone", status_code=422) from None
+        raise LakeSpaceException("Unknown time zone", status_code=422) from None
 
 
 def windows(

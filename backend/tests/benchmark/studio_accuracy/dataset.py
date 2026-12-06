@@ -1,9 +1,9 @@
-"""Deterministic ``NOVA_BENCH`` data, anchored to the day it is loaded.
+"""Deterministic ``LAKESPACE_BENCH`` data, anchored to the day it is loaded.
 
 Relative questions ("kuartal lalu", "last 7 days") need data in those windows
 whenever the benchmark runs, so dates are generated backwards from ``today``.
 A fixed seed keeps the rows identical for a given day. Nothing here reads or
-writes any database other than ``NOVA_BENCH``.
+writes any database other than ``LAKESPACE_BENCH``.
 """
 
 from __future__ import annotations
@@ -102,8 +102,8 @@ def _literal(value: object) -> str:
 
 def statements(today: date, *, database: str = DATABASE, batch: int = 1000) -> list[str]:
     """DDL and INSERT statements that rebuild ``database`` for ``today``."""
-    if not database.startswith("NOVA_BENCH"):
-        raise ValueError("The benchmark only rebuilds a NOVA_BENCH database.")
+    if not database.startswith("LAKESPACE_BENCH"):
+        raise ValueError("The benchmark only rebuilds a LAKESPACE_BENCH database.")
     data = generate(today)
     output = [f"DROP DATABASE IF EXISTS {database}", f"CREATE DATABASE {database}"]
     for table, columns in _DDL.items():

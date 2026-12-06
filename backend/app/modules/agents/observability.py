@@ -58,7 +58,7 @@ async def usage_summary(
     }
 
 
-# Security administrators read other people's conversations (decision B, 0081).
+# Security administrators read other people's conversations (decision B, 0089).
 AUDITOR_ROLES = frozenset({"ACCOUNTADMIN", "SECURITYADMIN", "security_admin"})
 
 

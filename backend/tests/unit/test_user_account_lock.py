@@ -35,7 +35,7 @@ async def test_serving_store_lock_preserves_revision_and_protected_accounts(monk
         yield SimpleNamespace(connection=object())
 
     monkeypatch.setattr(router, "metadata_transaction", transaction)
-    monkeypatch.setattr(router, "NovaUserRepository", lambda conn, actor: repo)
+    monkeypatch.setattr(router, "LakeSpaceUserRepository", lambda conn, actor: repo)
     change = UserLockChange(locked=True, expected_revision=6)
     user = {"username": "jon", "roles": ["SECURITYADMIN"], "active_role": "SECURITYADMIN"}
     if protected:

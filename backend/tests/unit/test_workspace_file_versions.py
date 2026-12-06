@@ -48,7 +48,7 @@ class _FakeRepo:
         next(row for row in self.versions if row["id"] == version_id).update(fields)
 
     async def replace_semantic_references(self, entry_id, references):
-        # A save re-indexes the metrics a SQL file names (0083).
+        # A save re-indexes the metrics a SQL file names (0091).
         self.references = (entry_id, references)
 
     async def list_versions(self, _namespace, _entry_id, limit=100):
@@ -125,7 +125,7 @@ def _service(
     monkeypatch.setattr(WorkspaceService, "_files", property(lambda self: files))
     service._client = lambda: storage  # type: ignore[method-assign]
     monkeypatch.setattr(
-        "app.modules.workspaces.service.load_nova_app_config",
+        "app.modules.workspaces.service.load_lakespace_app_config",
         lambda: type(
             "C",
             (),

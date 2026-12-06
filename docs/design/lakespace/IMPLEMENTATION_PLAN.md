@@ -20,9 +20,8 @@ Binding owner decisions:
 - "Exactly the same": every page with a frame matches it at frame size, light and
   dark. At Compact it matches the `Responsive ·` frames. Every remaining
   difference is written down with its reason.
-- Only the UI is rebranded. API, SQL, `novaduck`, package names, env vars,
-  database/schema names, opaque IDs, internal paths, and StarRocks, Ranger and
-  ACCOUNTADMIN flows stay the same.
+- The rebrand now covers code and contracts as well as the UI (owner decision,
+  4 December 2026). §3b lists what keeps its old name and why.
 
 Sources, in order of authority: `tokens.json` for values, `SPEC.md` /
 `spec.json` for the geometry of each component part, the shell and the
@@ -331,29 +330,29 @@ Counted on main (non-test source, excluding `/docs` content unless stated):
 | `connection-info-dialog` | "Your Nova account…", "Nova · Account information", "…your Nova username and password" | LakeSpace |
 | Monitoring AI | "Nova Studio / Assistant" source label (`monitoring/ai/api.ts`) | Display label only; the source key stays |
 
-### 3b. Must stay (identifiers and contracts)
+### 3b. Naming after the full rebrand (owner decision, 4 December 2026)
 
-- HTTP header `X-Nova-Run-ID` (`agents/api.ts`), API paths, query keys, route
-  paths (`/studio` stays `/studio`), storage/cookie keys, `data-*` hooks.
-- Output kind keys such as `nova:` in `notebook/outputs.tsx`. Only the label text changes.
-- `novaduck`, `nova_runtime`, Python/JS package names, `NOVA_*` env vars,
-  `NOVA_SYSTEM`, `nova_control.nova_meta`, `default_catalog`, `__nova_stream_…`,
-  and every SQL keyword or function name. In docs these stay inside code.
-- File, folder, component and type names (`neva-mark.tsx`,
-  `neva-surface-hook.ts`, `NevaFeedback`, `features/studio/`). Renaming code is
-  not needed for a UI rebrand and would only churn imports. The exception is a
-  component that renders the name: it keeps its file name and changes its text.
-- `frontend/package.json` name and the `skills/nova-page-layout` skill name.
+The owner widened the rename from the UI to code, crates, packages, services,
+environment variables, error codes, metrics, schemas and docs (root
+`AGENTS.md`, "Naming: LakeSpace"). That decision replaces the earlier list of
+identifiers that had to stay. Renames land per area in phases, each with a
+repeatable script in `scripts/rebrand/`. `.github/rebrand-guard/phases.toml`
+records which phases are done, and this branch applies the finished phases'
+scripts whenever it merges `main`.
+
+What still keeps its old name, and until when:
+
+- History: applied migrations, reports, ticket IDs (`NOVA-<n>`), protocol
+  document IDs and `NSQL-*` registry IDs. Never renamed.
+- StarRocks names (`NOVA_SYSTEM`, `NOVA_DEMO`, `nova_admin`) and the physical
+  PostgreSQL names (`nova_control.nova_meta`), until the W5 cutover window.
+- Names that belong to a phase that is not done yet, such as the Astro
+  persona identifiers (R4) and the SQL frontend types (R3a).
+- Brand-neutral contracts: API paths, route paths (`/studio` stays
+  `/studio`), query keys, storage and cookie keys and `data-*` hooks.
 - StarRocks, Ranger and ACCOUNTADMIN wording and flows.
-- Backend SQL error text such as "SET GLOBAL is not supported through the Nova
-  MySQL proxy". This is user-visible, but it belongs to the SQL/proxy contract,
-  and tests and docs quote it. Owner decision D3.
-- Assistant persona prompts in `backend/app/modules/assistant/service.py`
-  and `skills.py` ("You are Neva, the built-in assistant for the Nova data and
-  AI platform"). If they stay, Astro introduces itself as Neva. Changing them is
-  backend + agent-behaviour work (eval trajectories). Owner decision D3.
-- Model-facing prompt text in `studio/runtime/components/*.ts` (descriptions
-  the model reads). Same treatment as the persona: decision D3.
+- The notebook client is `lakespace` (R3c). Saved notebooks keep working
+  through a one-release `novaduck` shim.
 
 No outbound email or system-notification text exists. A search for SMTP and
 email sending in `backend/app` found nothing.

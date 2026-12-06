@@ -57,7 +57,7 @@ Each of these is in the rules file. They are repeated here because they are the 
    - Check that every open state from step 4 is built.
    - At Compact width, compare against the matching `Responsive ·` frames.
 
-## Implementing in the Nova frontend
+## Implementing in the LakeSpace frontend
 
 The Nova repository has its own `DESIGN.md` and `frontend/src/styles/theme.css`, with a brick-red primary and its own type weights. LakeSpace replaces that system; it does not sit beside it.
 

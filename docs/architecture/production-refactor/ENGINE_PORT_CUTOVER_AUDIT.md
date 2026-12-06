@@ -3,9 +3,9 @@
 Status: **inventory, 2026-12-04, at `main` 51d55624.** The product still
 runs every engine call on StarRocks. This page lists each place the Python
 app reaches an engine, whether that place already goes through the Engine
-Port in a way the Nova gateway serves, and what blocks it. It is the work
+Port in a way the LakeSpace gateway serves, and what blocks it. It is the work
 list for moving the app onto the Rust gateway path by path. It does not
-change the W5 decision: removing StarRocks and Ranger, and making Nova the
+change the W5 decision: removing StarRocks and Ranger, and making LakeSpace the
 production default, stays with the owner after every path is green.
 
 Sources: `backend/app/sql_frontend/engine/` (the port, `StarRocksEngine`,
@@ -26,20 +26,20 @@ proxy addendum, [IDENTITY_ASSERTION.md](../native-engine/IDENTITY_ASSERTION.md),
   (`assertion.py`). Only tests construct it: `test_nova_gateway_e2e.py` and,
   with PR #465, `test_nova_dataset_inspection.py` replace the engine inside
   the test.
-- Compose (`docker/docker-compose-engine.yml`) has no `nova-gateway`
+- Compose (`docker/docker-compose-engine.yml`) has no `lakespace-gateway`
   service, no Polaris and no engine PG database. The engine catalog stack
   (`engine/catalog-stack/compose.yaml`) runs Polaris, PostgreSQL and MinIO
-  for engine CI only. (The `nova-gateway` service in
-  `docker-compose.split.yml` is the nginx edge, not the Rust gateway.)
+  for engine CI only. (The nginx edge of
+  `docker-compose.split.yml` is `lakespace-edge`, not the Rust gateway.)
 
 ## Status key
 
 | Status | Meaning |
 |---|---|
-| **Port, Nova-tested** | Goes through the port; a gateway test runs this path on `NovaEngine` |
-| **Port, untested** | Goes through the port and `NovaEngine` implements the call, but no gateway test covers this path; behavior on Nova is unproven |
+| **Port, LakeSpace-tested** | Goes through the port; a gateway test runs this path on `NovaEngine` |
+| **Port, untested** | Goes through the port and `NovaEngine` implements the call, but no gateway test covers this path; behavior on LakeSpace is unproven |
 | **Port, refused** | Goes through the port; `NovaEngine` refuses it explicitly until a dependency lands |
-| **Port, StarRocks SQL** | Goes through the port, but the owner sends StarRocks-only session SQL (`SET ROLE`, `SET`, user variables, `SHOW GRANTS`) that Nova refuses or does not have |
+| **Port, StarRocks SQL** | Goes through the port, but the owner sends StarRocks-only session SQL (`SET ROLE`, `SET`, user variables, `SHOW GRANTS`) that LakeSpace refuses or does not have |
 | **Bypass** | Opens its own MySQL connection to StarRocks outside the port |
 | **System** | `admin(purpose)` work on StarRocks itself or on `NOVA_SYSTEM`; `NovaEngine.admin` delegates to the StarRocks system engine |
 
@@ -47,47 +47,48 @@ proxy addendum, [IDENTITY_ASSERTION.md](../native-engine/IDENTITY_ASSERTION.md),
 
 | Path | Entry points | Engine calls | Status | What blocks it |
 |---|---|---|---|---|
-| HTTP sign-in | `modules/auth/service.py` `login`, `change_password`, `setup` | `verify_credentials` and `get_user_roles` open `asyncmy` connections to the FE; `_resolve_security_state` runs `connect_as_caller(...).activate_role(None)` | **Bypass** + Port | Sign-in must call the PG user store (`auth/user_store.py`, `NovaSignIn`) when the engine is Nova; the Redis session must stop needing the engine password (ADR-003 D3.3); `get_user_roles` is also used by `query/service.py` for role lists |
-| Role switch | `auth/service.py` `switch_role` | `connect_as_caller(...).activate_role(role)` | **Port, refused** for a different role | Nova fixes a session's role: a switch must raise the security context version and open new sessions, not ask the open one |
+| HTTP sign-in | `modules/auth/service.py` `login`, `change_password`, `setup` | `verify_credentials` and `get_user_roles` open `asyncmy` connections to the FE; `_resolve_security_state` runs `connect_as_caller(...).activate_role(None)` | **Bypass** + Port | Sign-in must call the PG user store (`auth/user_store.py`, `LakeSpaceSignIn`) when the engine is LakeSpace; the Redis session must stop needing the engine password (ADR-003 D3.3); `get_user_roles` is also used by `query/service.py` for role lists |
+| Role switch | `auth/service.py` `switch_role` | `connect_as_caller(...).activate_role(role)` | **Port, refused** for a different role | LakeSpace fixes a session's role: a switch must raise the security context version and open new sessions, not ask the open one |
 | Request sessions | `core/deps.py` `get_user_connection` (tables, views, indexes, functions, explorer and tasks routers) | `connect_as_caller(username, decrypted password)` | Port, untested | `NovaEngine` ignores the password and needs the request's bound actor, which `bind_request_actor` sets; these routers send StarRocks DDL and `SHOW` forms on the session and each needs its own review |
-| Worksheet SQL (one statement) | `modules/query/repository.py` `execute`, `query/service.py` | `connect_as_caller`, then `session.execute` for an engine session | **Port, Nova-tested** (`test_studio_runs_the_first_select_on_nova`) | Bound parameters are refused until the gateway serves prepared statements from Python |
-| Worksheet scripts | `modules/query/worksheet_session.py` `run`, `_apply_state`, `_read_variables` | `connect_as_caller`, then `SET ROLE`, `SET <setting>`, `SET @var` and variable reads on the held cursor | **Port, StarRocks SQL** | `SET ROLE` on a fixed-role gateway session is `LAKESPACE_PERMISSION_DENIED`; remembered settings and user variables have no Nova equivalent yet; errors are caught as `asyncmy` types |
+| Worksheet SQL (one statement) | `modules/query/repository.py` `execute`, `query/service.py` | `connect_as_caller`, then `session.execute` for an engine session | **Port, LakeSpace-tested** (`test_studio_runs_the_first_select_on_nova`) | Bound parameters are refused until the gateway serves prepared statements from Python |
+| Worksheet scripts | `modules/query/worksheet_session.py` `run`, `_apply_state`, `_read_variables` | `connect_as_caller`, then `SET ROLE`, `SET <setting>`, `SET @var` and variable reads on the held cursor | **Port, StarRocks SQL** | `SET ROLE` on a fixed-role gateway session is `LAKESPACE_PERMISSION_DENIED`; remembered settings and user variables have no LakeSpace equivalent yet; errors are caught as `asyncmy` types |
 | Composite transactions | `sql_frontend/execution/adapters.py` `_transaction_connection`, `transaction_runner` | `connect_as_caller`, `TransactionRunner` | Port, untested | `NovaEngine.capabilities()` reports `sql_transactions` off, so the planner refuses a transaction before it runs; gateway transactions are not exposed to Python |
 | MySQL clients and BI (proxy 4406) | `proxy/auth.py` (`StarRocksLogin`, `adopt_authenticated`), `proxy/__main__.py`, `proxy/executor.py` | Relays StarRocks' `mysql_native_password` challenge, then adopts the authenticated socket | **Bypass** + **Port, refused** | The proxy must sign the client in against the PG user store and open a gateway session per connection (ADR-003 addendum). `mysql_native_password` never gives the proxy the password an Argon2id store needs, and the proxy has no TLS (`CLIENT_SSL` is not advertised). Needs a decided client auth method (for example `caching_sha2_password` full authentication over TLS) before the proxy can move. The error mapping (`proxy/engine_errors.py`) is ready |
-| Studio queries | `modules/assistant/tools/query_execute.py` → `query_service.execute_statements` → adapters | `connect_as_caller` per statement | **Port, Nova-tested** for a `SELECT` | Other Studio tools read the catalog through the Explorer (below) |
-| Studio and Explorer catalog | `modules/explorer/service.py`, `explorer/repository.py`, `modules/catalog/service.py`, `catalog/sync.py` | `admin("catalog_metadata")` reads `information_schema` as an administrator; `connect_as_caller` for per-user listings | **Port, Nova-tested** for listing and table detail (`test_the_explorer_lists_what_the_role_may_read_from_the_gateway`) | On Nova, `caller_metadata` opens the caller's gateway session by identity and answers catalogs, databases and relations from one `GetTables` listing (`GatewayCallerMetadata`): gateway databases are the tree's catalogs, their schemas its databases. Explorer table detail takes its columns from that listing. `SHOW CREATE CATALOG` is not asked. The StarRocks-only descriptive reads (`explorer_repo` and `catalog/sync.py` on the system pool) are not reached for gateway databases, which are never `default_catalog`; views, functions, pipes and stages of `default_catalog` remain StarRocks objects |
-| Dataviz dataset reads | `modules/viz/dataset_service.py` `held_engine_session`, query path | `connect_as_caller`, `output_schema` | **Port, Nova-tested** (`test_dataviz_reads_through_one_held_session_on_nova`) | `held_engine_session` holds nothing without an encrypted password and catches `asyncmy` errors for an expired login |
-| Dataviz source inspection | `dataset_service.py` `catalog(...).get_source_schema`, `describe_table_projection` | Port | **Port, Nova-tested** with PR #465 (`test_nova_dataset_inspection.py`) | Merge #465 |
-| Binder catalog | `sql_frontend/binding/starrocks.py`, `NovaCatalogProvider` | `catalog(context, password)` | **Port, Nova-tested** (`test_the_binder_sees_only_what_the_role_may_read`) | The gateway lists views as `VIEW`, but `NovaCatalogProvider.resolve_table` binds every entry as a table |
+| Studio queries | `modules/assistant/tools/query_execute.py` → `query_service.execute_statements` → adapters | `connect_as_caller` per statement | **Port, LakeSpace-tested** for a `SELECT` | Other Studio tools read the catalog through the Explorer (below) |
+| Studio and Explorer catalog | `modules/explorer/service.py`, `explorer/repository.py`, `modules/catalog/service.py`, `catalog/sync.py` | `admin("catalog_metadata")` reads `information_schema` as an administrator; `connect_as_caller` for per-user listings | **Port, LakeSpace-tested** for listing and table detail (`test_the_explorer_lists_what_the_role_may_read_from_the_gateway`) | On LakeSpace, `caller_metadata` opens the caller's gateway session by identity and answers catalogs, databases and relations from one `GetTables` listing (`GatewayCallerMetadata`): gateway databases are the tree's catalogs, their schemas its databases. Explorer table detail takes its columns from that listing. `SHOW CREATE CATALOG` is not asked. The StarRocks-only descriptive reads (`explorer_repo` and `catalog/sync.py` on the system pool) are not reached for gateway databases, which are never `default_catalog`; views, functions, pipes and stages of `default_catalog` remain StarRocks objects |
+| Dataviz dataset reads | `modules/viz/dataset_service.py` `held_engine_session`, query path | `connect_as_caller`, `output_schema` | **Port, LakeSpace-tested** (`test_dataviz_reads_through_one_held_session_on_nova`) | `held_engine_session` holds nothing without an encrypted password and catches `asyncmy` errors for an expired login |
+| Dataviz source inspection | `dataset_service.py` `catalog(...).get_source_schema`, `describe_table_projection` | Port | **Port, LakeSpace-tested** with PR #465 (`test_nova_dataset_inspection.py`) | Merge #465 |
+| Binder catalog | `sql_frontend/binding/starrocks.py`, `NovaCatalogProvider` | `catalog(context, password)` | **Port, LakeSpace-tested** (`test_the_binder_sees_only_what_the_role_may_read`) | The gateway lists views as `VIEW`, but `NovaCatalogProvider.resolve_table` binds every entry as a table |
 | Engine capabilities | `query/service.py` | `capabilities()` | Port | `NovaEngine` reports a conservative fixed set; it should read what the gateway proves |
 
 ## Other callers
 
 | Area | Entry points | Engine calls | Status | What blocks it |
 |---|---|---|---|---|
-| Query Autopilot | `modules/query_autopilot/runtime.py` | `connect_as_caller` | Port, StarRocks SQL | Reads StarRocks profiles and `EXPLAIN` output |
+| Query Autopilot | `modules/query_autopilot/runtime.py` | `connect_as_caller` | Port, StarRocks SQL | Reads StarRocks profiles and `EXPLAIN` output. Capabilities come from the selected engine (`current_engine().capabilities()`); on LakeSpace every optional feature is off, so evidence that needs a StarRocks feature is not collected and nothing reaches StarRocks for them (`test_autopilot_asks_the_selected_engine_and_never_starrocks`) |
 | Objects and DDL | `modules/objects/repository.py` | `connect_as_caller` ×2 | Port, StarRocks SQL | StarRocks `SHOW CREATE` and DDL forms |
-| ML data reads | `modules/ml_engine/data/mysql_fallback.py` | `connect_as_caller` | Port, untested | Reads rows through cursors; needs a Nova test |
+| ML data reads | `modules/ml_engine/data/mysql_fallback.py` | `connect_as_caller` | Port, untested | Reads rows through cursors; needs a LakeSpace test |
 | Tasks | `modules/task_orchestration/execution.py`, `access.py`, `native.py`, `repository.py` | `connect_as_caller`, `connect_as_service_principal("task_worker_impersonation")`, `admin` | **Port, refused** for service principals | `NovaEngine.connect_as_service_principal` refuses until service principals have gateway identities (assertion kind `service`) |
 | Streams | `modules/streams/sources.py`, `service.py`, `privileges.py`, `verification.py` | `connect_as_service_principal("stream_writer")`, `admin` | **Port, refused** + System | Same; the stream journal must commit in the same engine transaction as the data |
-| Routine load, pipes, stages | `modules/routine_load/*`, `modules/pipes/runner.py`, `modules/stages/access.py`, `sql_frontend/execution/stages.py` | `admin`, StarRocks `FILES()` and routine load | System / StarRocks only | No Nova equivalent; ingestion moves with the M4/M5 lanes |
-| Users and roles admin | `modules/users/service.py`, `modules/access_control/service.py`, `access_control/role_activation.py` | `admin("access_administration")`, `asyncmy` `SHOW GRANTS` | **System** | Moves to the PG user store and the Nova policy store (D1, D3); `SHOW GRANTS` role discovery is StarRocks-only |
-| Ranger policies | `integrations/ranger/*`, `access_control/service.py` | Ranger REST | Ranger | `migration.py` writes a Nova plan and report, but `nova-policy` roles, hierarchy and privileges (D1.1) are not built; the policy store holds object ownership only (schema 0066) |
+| Routine load, pipes, stages | `modules/routine_load/*`, `modules/pipes/runner.py`, `modules/stages/access.py`, `sql_frontend/execution/stages.py` | `admin`, StarRocks `FILES()` and routine load | System / StarRocks only | No LakeSpace equivalent; ingestion moves with the M4/M5 lanes |
+| Pipes on LakeSpace | `modules/pipes/gateway.py`, `pipes/service.py`, `task_orchestration/scheduler.py`, `worker.py` | `connect_as_caller` with the caller's identity | **Port, unit-tested** (`test_pipes_gateway.py`) | A pipe is the gateway's object: the app issues `CREATE`/`ALTER`/`DROP PIPE` and `SHOW PIPES` in the caller's gateway session and the gateway runs the loads. `pipes/runner.py` stays StarRocks only (removed at W5 step 11): the scheduler skips `pipe.load` tasks and the worker fails one. Worksheet StarRocks pipe statements and `information_schema.pipes` are not served by the app there. Per-file load history is not served yet (501) |
+| Users and roles admin | `modules/users/service.py`, `modules/access_control/service.py`, `access_control/role_activation.py` | `admin("access_administration")`, `asyncmy` `SHOW GRANTS` | **System** | Moves to the PG user store and the LakeSpace policy store (D1, D3); `SHOW GRANTS` role discovery is StarRocks-only |
+| Ranger policies | `integrations/ranger/*`, `access_control/service.py` | Ranger REST | Ranger | `migration.py` writes a LakeSpace plan and report, but `nova-policy` roles, hierarchy and privileges (D1.1) are not built; the policy store holds object ownership only (schema 0066) |
 | `NOVA_SYSTEM` metadata | `common/nova_system.py`, `common/history_sort_keys.py`, `modules/intelligence/*`, `modules/ontology/repository.py`, `core/metadata_export.py` | `admin("system_metadata")`, `admin("metadata_export")` | System | Stays on StarRocks until each domain's verified PG cutover; not a Lane C path |
-| Engine lifecycle | `main.py`, `proxy/__main__.py`, `worker/__main__.py`, `scheduler/__main__.py`, seed scripts | `admin("engine_lifecycle")` start, time zone, stop | System | A Nova process needs gateway readiness instead of the FE time zone check |
+| Engine lifecycle | `main.py`, `proxy/__main__.py`, `worker/__main__.py`, `scheduler/__main__.py`, seed scripts | `admin("engine_lifecycle")` start, time zone, stop | **Port, LakeSpace-tested** for startup and readiness (`test_the_app_starts_and_serves_a_query_without_starrocks`) | On LakeSpace, start waits for the gateway and opens no StarRocks pool; capabilities come from the engine and the readiness `SELECT 1` is answered by the gateway. The StarRocks administrative pool opens on first use, so a StarRocks-only surface fails on its own request while StarRocks is absent instead of stopping the process |
 | Monitoring | `modules/monitoring/repository.py`, `routine_load/reconciler.py` | `admin("engine_monitoring")`, direct FE settings | System | Gateway metrics and `SHOW QUERIES` replace FE monitoring |
-| AI functions | `modules/llm_functions/*` | `admin("ai_functions")`, root connection | System | StarRocks UDF registration; no Nova UDF sandbox yet (M6-001) |
+| AI functions | `modules/llm_functions/*` | `admin("ai_functions")`, root connection | System | StarRocks UDF registration; no LakeSpace UDF sandbox yet (M6-001) |
 | Migration target | `modules/migration/repository.py` | `admin("migration_target")` | System | Table migration to Iceberg v3 is a W5 task (D4) |
 | Functions | `modules/functions/service.py` | `admin("object_lifecycle")` | System | StarRocks function DDL |
 
 ## Gaps to close, in order
 
 1. **Engine selection.** Make the engine a deployment setting, StarRocks by
-   default, with a fail-closed check that a Nova engine has a gateway
+   default, with a fail-closed check that a LakeSpace engine has a gateway
    location, an assertion key and TLS off loopback. The gateway tests then
    select it through the setting instead of replacing a module constant.
-2. **HTTP sign-in on the PG user store.** With the Nova engine, `login`
-   authenticates through `NovaSignIn`, builds the session from `StoredUser`,
+2. **HTTP sign-in on the PG user store.** With the LakeSpace engine, `login`
+   authenticates through `LakeSpaceSignIn`, builds the session from `StoredUser`,
    and the Redis session holds no engine password. Role switch raises the
    security context version.
 3. **Worksheet scripts.** Drive the held session through `activate_role`
@@ -97,7 +98,7 @@ proxy addendum, [IDENTITY_ASSERTION.md](../native-engine/IDENTITY_ASSERTION.md),
    the gateway (`GetTables`), not through `admin("catalog_metadata")`. Done
    for the Explorer tree, table detail and the catalog service's visibility
    (`explorer.repository.GatewayCallerMetadata`).
-5. **Dataviz.** Merge #465; make `held_engine_session` hold a Nova session
+5. **Dataviz.** Merge #465; make `held_engine_session` hold a LakeSpace session
    without an engine password.
 6. **Proxy 4406.** Decide the client authentication method, add TLS, then
    sign in against the user store and run statements over Flight SQL.

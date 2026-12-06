@@ -1,8 +1,8 @@
-# Nova engine
+# LakeSpace engine
 
-The Rust workspace for Nova's own analytical engine and SQL layer
+The Rust workspace for LakeSpace's own analytical engine and SQL layer
 ([ADR-001](../docs/architecture/native-engine/ADR-001-engine-strategy.md) Q1,
-Q12, Q13) and the Nova SQL dialect
+Q12, Q13) and the LakeSpace SQL dialect
 ([ADR-002](../docs/architecture/native-engine/ADR-002-nova-sql-dialect.md)).
 
 Nothing here is in the product path. StarRocks stays the only product engine,
@@ -13,22 +13,22 @@ ADR approves a cutover.
 
 | Crate | Owns |
 |---|---|
-| `nova-sql` | The Nova SQL frontend: error catalog, `NovaDialect`, `NovaParser` and the Nova AST, the admission validator, the feature registry, the canonical function registry and `NovaSession`, which plans validated queries with DataFusion through the Nova planner hooks |
-| `nova-iceberg` | Iceberg scan: pins a snapshot, plans row-group-aligned ranges with filter pruning, the distributed scan exec (deletion vectors, position/equality deletes, row lineage), Ballista codecs, per-process storage profiles (plans carry profile names, never credentials) and REST catalog resolution |
-| `nova-iceberg-write` | Nova-internal Iceberg writes on iceberg-rust core types: snapshot producer, REST commit with outcome classification, durable intents, transaction coordinator (UNKNOWN_COMMIT reconciliation, recovery, orphan cleanup), distributed INSERT through Ballista, INSERT OVERWRITE, copy-on-write and merge-on-read DELETE/UPDATE (v3 deletion vectors, v2 position deletes), row lineage, binpack and sort (clustering) compaction (in process or on Ballista executors), manifest rewrite, delete-file compaction, row TTL, NDV statistics refresh (theta sketches in Puffin), table health (file sizes, deletes, manifests, planning time, snapshots, stream lag, recommended maintenance), the effective maintenance policy (Polaris policies within Nova safety floors), a durable maintenance scheduler (fenced leases, deduplication, compute-pool quotas, bounded lock waits so a stalled process blocks no other), the maintenance service behind the maintenance statements (actions as jobs, dry runs, a policy-bound job runner, health rows, history), change publication for change-tracked tables (event files and appended-file records behind a digest in the snapshot summary, refused commits without a record, a fail-closed change reader with stale and broken-source detection; M5-001/002; snapshot expiry keeps every stream's offset and later history), with a chaos gate that runs all of it at once beside Nova and external writers and pinned long queries, under lost responses, dropped requests, races and hung committers (M4-010). Partitioned tables with any single-column transform (identity, bucket, truncate, year, month, day, hour), written into the default spec |
-| `nova-gateway` | Client protocols over `NovaSession` (ADR-003 D2): the Flight SQL endpoint and the `nova-gateway` process. Sign-in through an `Authenticator`, opaque expiring bearer tokens, one session per sign-in with one active role, prepared statements, streamed results read once by their own session, catalog listings scoped to the active role, Iceberg catalogs as databases with table DDL behind a privilege check, each table recorded in the engine object catalog (owner, comment, retention, dropped tables' metadata files) that `SHOW` reads, views with invoker rights recorded there and bound to their sources by object ID, `CREATE SCHEMA` and `DROP SCHEMA [RESTRICT | CASCADE]` with the schema's owner, comment and retention recorded, streams on change-tracked tables (bound to the source by object ID and table UUID, read under the source's policy without moving the offset, kept from snapshot expiry, `SHOW STREAMS` with state and lag; migration 0016; an `INSERT` that reads a stream consumes it, moving the offset once after a verified commit through fenced batches that a later statement resolves after a crash or an unknown outcome; migration 0017), `INSERT [OVERWRITE] INTO` with `VALUES` or a query through the transaction coordinator, under the `insert` and `delete` privileges and the inserting role's read policy (one snapshot, a `rows_inserted` count), and Nova errors as gRPC statuses with `lakespace-*` metadata. Spark Connect for internal notebooks (M7-S0, see below) is served on the same address. MySQL wire stays in the 4406 proxy, which reaches the gateway over Flight SQL (ADR-003 addendum). See "Run the gateway" below. Autocommit `UPDATE` and `DELETE` on one table, without subqueries or with `UPDATE ... FROM` / `DELETE ... USING` joins read once and applied by whole-row value, under the `update`/`delete` privilege and unfiltered, unmasked read access, pinned to the bound table version and verified by query ID like `MERGE`. Explicit Flight SQL transactions support `INSERT` with `VALUES` or a query, `UPDATE`, `DELETE` and equality-key `MERGE` on one managed target (each statement sees the earlier ones; `COMMIT` publishes one snapshot of the pinned version), or one direct stream-consuming INSERT. Not yet: `INSERT OVERWRITE` that reads a stream, conditional `MERGE` actions, the PostgreSQL policy and user stores |
-| `nova-spark-connect` | Spark Connect for Nova (M7-S0): the Spark 4.3.0 protocol, vendored and pinned (`proto/PINNED.tsv`, generated at build time without `protoc`), and what needs no session: a plan as a typed Nova statement with bound values (`spark.table`, `select`, `filter`, `limit`, comparisons, `and`/`or`/`not`, null tests, `isin`, aliases, typed literals), Spark multipart names as Nova names, Nova result types as Spark types and Arrow batches, the settings the client reads, and Nova errors as the client's exceptions. Everything else is `LAKESPACE_FEATURE_UNSUPPORTED`. `nova-gateway` serves it. Not yet: `spark.sql()` in the Nova dialect, joins, aggregates, sorts, the Catalog API, writes, reattach (M7a/M7b) |
-| `nova-policy` | The Nova policy engine (ADR-003 D1) as the planner's `PolicyProvider`: loads roles, role grants, privileges, and row access and masking policies from Nova governance statements (such as the Ranger migration plan), compiles each policy branch through the Nova planner, and answers table policies, role activation and the store revision. It also answers DDL privileges (`may`) from grants and object ownership, and serves `nova-gateway` when its configuration names a `governance` script. Not yet: the PostgreSQL policy store |
-| `nova-dr` | Recovery drills on the single-host catalog stack (M6-005): the `nova-dr` operator tool takes a quiesced, snapshot-consistent checkpoint (engine and catalog database dumps, table file inventory checked against storage, unfinished writes and stream offsets), restores it into scratch databases only and verifies it, or holds it in `SAFE_HOLD` with reasons. See "Run a recovery drill" below |
-| `nova-migrate` | Table migration from StarRocks to Nova Iceberg v3 tables (ADR-003 D4), without running StarRocks: the `nova-migrate` operator tool reads an export (each table's `SHOW CREATE TABLE` text and its rows as Parquet), maps every column to a Nova type exactly or reports a decision, loads each table into its empty Iceberg v3 target once and repeatably, and verifies each migrated table: Iceberg format 3, the mapped columns, the export's row count and an order-independent content digest equal to the target's, read with Nova's scan. See "Migrate a table" below |
-| `nova-testkit` | Dev-only test support: Iceberg Java fixture manifests, the canonical row form shared with the Java reference reader, in-process Ballista clusters, distribution and secret-leak checks, Polaris + MinIO test stack access |
+| `lakespace-sql` | The LakeSpace SQL frontend: error catalog, `LakeSpaceDialect`, `LakeSpaceParser` and the LakeSpace AST, the admission validator, the feature registry, the canonical function registry and `LakeSpaceSession`, which plans validated queries with DataFusion through the LakeSpace planner hooks |
+| `lakespace-iceberg` | Iceberg scan: pins a snapshot, plans row-group-aligned ranges with filter pruning, the distributed scan exec (deletion vectors, position/equality deletes, row lineage), Ballista codecs, per-process storage profiles (plans carry profile names, never credentials) and REST catalog resolution |
+| `lakespace-iceberg-write` | LakeSpace-internal Iceberg writes on iceberg-rust core types: snapshot producer, REST commit with outcome classification, durable intents, transaction coordinator (UNKNOWN_COMMIT reconciliation, recovery, orphan cleanup), distributed INSERT through Ballista, INSERT OVERWRITE, copy-on-write and merge-on-read DELETE/UPDATE (v3 deletion vectors, v2 position deletes), row lineage, binpack and sort (clustering) compaction (in process or on Ballista executors), manifest rewrite, delete-file compaction, row TTL, NDV statistics refresh (theta sketches in Puffin), table health (file sizes, deletes, manifests, planning time, snapshots, stream lag, recommended maintenance), the effective maintenance policy (Polaris policies within LakeSpace safety floors), a durable maintenance scheduler (fenced leases, deduplication, compute-pool quotas, bounded lock waits so a stalled process blocks no other), the maintenance service behind the maintenance statements (actions as jobs, dry runs, a policy-bound job runner, health rows, history), change publication for change-tracked tables (event files and appended-file records behind a digest in the snapshot summary, refused commits without a record, a fail-closed change reader with stale and broken-source detection; M5-001/002; snapshot expiry keeps every stream's offset and later history), with a chaos gate that runs all of it at once beside LakeSpace and external writers and pinned long queries, under lost responses, dropped requests, races and hung committers (M4-010). Partitioned tables with any single-column transform (identity, bucket, truncate, year, month, day, hour), written into the default spec |
+| `lakespace-gateway` | Client protocols over `LakeSpaceSession` (ADR-003 D2): the Flight SQL endpoint and the `lakespace-gateway` process. Sign-in through an `Authenticator`, opaque expiring bearer tokens, one session per sign-in with one active role, prepared statements, streamed results read once by their own session, catalog listings scoped to the active role, Iceberg catalogs as databases with table DDL behind a privilege check, each table recorded in the engine object catalog (owner, comment, retention, dropped tables' metadata files) that `SHOW` reads, views with invoker rights recorded there and bound to their sources by object ID, `CREATE SCHEMA` and `DROP SCHEMA [RESTRICT | CASCADE]` with the schema's owner, comment and retention recorded, streams on change-tracked tables (bound to the source by object ID and table UUID, read under the source's policy without moving the offset, kept from snapshot expiry, `SHOW STREAMS` with state and lag; migration 0016; an `INSERT` that reads a stream consumes it, moving the offset once after a verified commit through fenced batches that a later statement resolves after a crash or an unknown outcome; migration 0017), `INSERT [OVERWRITE] INTO` with `VALUES` or a query through the transaction coordinator, under the `insert` and `delete` privileges and the inserting role's read policy (one snapshot, a `rows_inserted` count), and LakeSpace errors as gRPC statuses with `lakespace-*` metadata. Spark Connect for internal notebooks (M7-S0, see below) is served on the same address. MySQL wire stays in the 4406 proxy, which reaches the gateway over Flight SQL (ADR-003 addendum). See "Run the gateway" below. Autocommit `UPDATE` and `DELETE` on one table, without subqueries or with `UPDATE ... FROM` / `DELETE ... USING` joins read once and applied by whole-row value, under the `update`/`delete` privilege and unfiltered, unmasked read access, pinned to the bound table version and verified by query ID like `MERGE`. Explicit Flight SQL transactions support `INSERT` with `VALUES` or a query, `UPDATE`, `DELETE` and equality-key `MERGE` on one managed target (each statement sees the earlier ones; `COMMIT` publishes one snapshot of the pinned version), or one direct stream-consuming INSERT. Not yet: `INSERT OVERWRITE` that reads a stream, conditional `MERGE` actions, the PostgreSQL policy and user stores |
+| `lakespace-spark-connect` | Spark Connect for LakeSpace (M7-S0): the Spark 4.3.0 protocol, vendored and pinned (`proto/PINNED.tsv`, generated at build time without `protoc`), and what needs no session: a plan as a typed LakeSpace statement with bound values (`spark.table`, `select`, `filter`, `limit`, comparisons, `and`/`or`/`not`, null tests, `isin`, aliases, typed literals), Spark multipart names as LakeSpace names, LakeSpace result types as Spark types and Arrow batches, the settings the client reads, and LakeSpace errors as the client's exceptions. Everything else is `LAKESPACE_FEATURE_UNSUPPORTED`. `lakespace-gateway` serves it. Not yet: `spark.sql()` in the LakeSpace dialect, joins, aggregates, sorts, the Catalog API, writes, reattach (M7a/M7b) |
+| `lakespace-policy` | The LakeSpace policy engine (ADR-003 D1) as the planner's `PolicyProvider`: loads roles, role grants, privileges, and row access and masking policies from LakeSpace governance statements (such as the Ranger migration plan), compiles each policy branch through the LakeSpace planner, and answers table policies, role activation and the store revision. It also answers DDL privileges (`may`) from grants and object ownership, and serves `lakespace-gateway` when its configuration names a `governance` script. Not yet: the PostgreSQL policy store |
+| `lakespace-dr` | Recovery drills on the single-host catalog stack (M6-005): the `lakespace-dr` operator tool takes a quiesced, snapshot-consistent checkpoint (engine and catalog database dumps, table file inventory checked against storage, unfinished writes and stream offsets), restores it into scratch databases only and verifies it, or holds it in `SAFE_HOLD` with reasons. See "Run a recovery drill" below |
+| `lakespace-migrate` | Table migration from StarRocks to LakeSpace Iceberg v3 tables (ADR-003 D4), without running StarRocks: the `lakespace-migrate` operator tool reads an export (each table's `SHOW CREATE TABLE` text and its rows as Parquet), maps every column to a LakeSpace type exactly or reports a decision, loads each table into its empty Iceberg v3 target once and repeatably, and verifies each migrated table: Iceberg format 3, the mapped columns, the export's row count and an order-independent content digest equal to the target's, read with LakeSpace's scan. See "Migrate a table" below |
+| `lakespace-testkit` | Dev-only test support: Iceberg Java fixture manifests, the canonical row form shared with the Java reference reader, in-process Ballista clusters, distribution and secret-leak checks, Polaris + MinIO test stack access |
 
 The workspace keeps a few modular crates and adds one only when it owns a
 distinct contract.
 
 ## Run the gateway
 
-`nova-gateway --config <file>` serves Flight SQL with the tables and policy
+`lakespace-gateway --config <file>` serves Flight SQL with the tables and policy
 in one JSON file, kept outside Git with the deployment's other files:
 
 ```json
@@ -44,7 +44,9 @@ in one JSON file, kept outside Git with the deployment's other files:
       "storage": {"s3.region": "us-east-1"},
       "ddl_credential": "<client_id>:<client_secret>",
       "maintenance_credential": "<client_id>:<client_secret>",
-      "engine_db": "host=pg dbname=nova_engine user=nova_engine password=<secret>"}}],
+      "engine_db": "host=pg dbname=nova_engine user=nova_engine password=<secret>",
+      "stage_vendor": {"sts_endpoint": "https://sts.example", "access_key_id": "lakespace_stage_vendor",
+                       "secret_key": {"file": "/run/lakespace/stage-vendor.secret"}}}}],
   "assertion_keys": {"app-2026-12": "<standard base64 Ed25519 public key>"},
   "policy_store": {"db": "host=meta dbname=nova_control user=nova_meta_maintenance password=<secret> sslmode=verify-full sslrootcert=/run/nova/meta-ca.crt",
                    "epoch": "<metadata epoch>", "reconcile_secs": 60},
@@ -75,16 +77,16 @@ in one JSON file, kept outside Git with the deployment's other files:
   masks are SQL over the table's columns. One that does not compile stops
   the process before it listens, as does any unknown setting: there is no
   setting that turns policy off.
-- `governance` names a Nova governance script instead: roles, role and
+- `governance` names a LakeSpace governance script instead: roles, role and
   privilege grants, and row access and masking policies, such as the Ranger
   migration plan (`docs/architecture/native-engine/RANGER_POLICY_MIGRATION.md`).
-  The `nova-policy` engine then answers every read, role activation and DDL
+  The `lakespace-policy` engine then answers every read, role activation and DDL
   check, `roles` and each user's `roles` stay empty, and a user's
   `default_role` must be granted to it in the script. A script that does not
   load or whose policies do not compile stops the process before it listens.
 - Clients sign in with an identity assertion
   (`docs/architecture/native-engine/IDENTITY_ASSERTION.md`) in the
-  handshake's `authorization: Nova-Assertion <jws>` header, verified with
+  handshake's `authorization: LakeSpace-Assertion <jws>` header, verified with
   the key its `kid` names in `assertion_keys`. The session's role is the
   asserted one and `USE ROLE` is refused. A refusal is always
   `Unauthenticated` "invalid identity assertion"; the reason goes to the
@@ -100,13 +102,13 @@ in one JSON file, kept outside Git with the deployment's other files:
   other than the principal, or a client of another Spark line is refused.
   Without `assertion_keys` every Spark Connect call is refused. What is
   served and refused: `docs/architecture/native-engine/SPARK_CONNECT_S0.md`.
-- Audit: one JSON object per line on stderr after `nova-gateway audit: `,
+- Audit: one JSON object per line on stderr after `lakespace-gateway audit: `,
   for each sign-in, statement and session close. Fields: `ts_ms`, `event`
   (`sign_in`, `statement`, `session_closed`, and `spark_operation` for a
   Spark Connect operation), `outcome` (a statement stopped
   before its rows were read is `cancelled`, with its `reason`), and where they
   apply `principal`, `role`, `session` (a random session ID, not the
-  token), `nova_session`, `scv` and `purpose` (from the assertion),
+  token), `lakespace_session`, `scv` and `purpose` (from the assertion),
   `method` (`basic` or `assertion`), `query_id`, `code` and `sqlstate` of a
   failed statement, `duration_ms`, `pool` (the session's workload pool),
   `reason`, `kid` and `jti` of a
@@ -148,7 +150,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   Iceberg field ID. Other column changes do not affect it. A scan where a
   bound column was renamed, dropped or re-added is refused
   (`LAKESPACE_PERMISSION_DENIED`), so a policy never moves onto another column,
-  and Nova's `ALTER TABLE` refuses to rename, drop or retype a bound
+  and LakeSpace's `ALTER TABLE` refuses to rename, drop or retype a bound
   column (`LAKESPACE_DEPENDENT_OBJECTS`). `AT` and `BEFORE` read earlier
   snapshots under the same policy; a point the table no longer holds is
   `LAKESPACE_SNAPSHOT_EXPIRED`. With gateway query records, `QUERY => 'id'`
@@ -163,7 +165,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   `DROP`, its last metadata file, which `UNDROP TABLE [RENAME TO]`
   registers again while its `RETENTION` lasts (1 day without one); they come
   together. Each table is created at its own location under `lake_root`. A table created
-  outside Nova is recorded on its first DDL statement, with no owner. A role's
+  outside LakeSpace is recorded on its first DDL statement, with no owner. A role's
   `privileges` grant `create` on a database (`CREATE SCHEMA`) or on
   `database.schema`, `drop` or `ownership` on a schema or a table, and
   `alter`, `insert`, `update` or `delete` on a table; the schema or table may not
@@ -216,7 +218,18 @@ in one JSON file, kept outside Git with the deployment's other files:
   the gateway process; each applies the table's maintenance policy and the
   safety floors. A database without `maintenance_credential` takes no
   maintenance.
-- `policy_store` (optional) is the Nova policy store's object ownership
+- Stage files (`LIST`, `REMOVE`, `COPY INTO` a table) need `stage_vendor`
+  on the database: a storage user whose own policy covers only
+  `<lake_root>/_stages/`. After a statement's `READ` or `WRITE` check on a
+  stage, the gateway calls STS `AssumeRole` at `sts_endpoint` as that user,
+  with a session policy limited to the stage's folder and that access, and
+  uses the key at `s3_endpoint` (default: the database's `s3.endpoint`).
+  `secret_key` is `{"env": NAME}` or `{"file": "/absolute/path"}`; the
+  secret is never written in this file, and an inline value is refused
+  without being repeated. `role_arn` is required by AWS STS and unused by
+  MinIO. Keys live `duration_secs` (default 900, 900 to 3600). See the
+  [stage grammar](../docs/architecture/native-engine/grammar/pipelines.md#1-stage-and-files).
+- `policy_store` (optional) is the LakeSpace policy store's object ownership
   ([POLICY_STORE.md](../docs/architecture/native-engine/POLICY_STORE.md)):
   `db` reaches the metadata database as the ownership service on the
   `nova_meta_maintenance` login, with `sslmode=verify-full` and
@@ -306,7 +319,9 @@ in one JSON file, kept outside Git with the deployment's other files:
   section 7). The first two read the query records, so they need
   `coordinator`. Each record also keeps the query's counts (rows scanned,
   bytes read, the scans' row estimate and peak memory; migration
-  `0026_query_statistics.sql`), live while the query runs here.
+  `0026_query_statistics.sql`), live while the query runs here, and the
+  rows each user function evaluated (`DESCRIBE QUERY`'s `function_calls`;
+  migration `0028_query_function_calls.sql`).
   `CANCEL QUERY` stops a statement wherever it is: still waiting for its pool, planning, running without rows (DML, DDL), or with
   rows kept or being read. It ends with `LAKESPACE_QUERY_CANCELLED` and frees its
   place; rows go through the same path as `CancelFlightInfo`. A user's own
@@ -319,8 +334,8 @@ in one JSON file, kept outside Git with the deployment's other files:
   pool is full.
 - The Flight action `Metrics` answers the same exposition as `/metrics` to
   a session whose active role is `accountadmin`, and `PermissionDenied` to
-  any other; `metrics_listen` stays on loopback. With `NOVA_ENGINE=nova`,
-  Nova's monitoring reads it, `SHOW QUERIES` and `CANCEL QUERY` in the
+  any other; `metrics_listen` stays on loopback. With `LAKESPACE_ENGINE=nova`,
+  LakeSpace's monitoring reads it, `SHOW QUERIES` and `CANCEL QUERY` in the
   caller's own session.
 - `GET /ready` on `metrics_listen` answers `200 ready` once the gateway
   listens, or `503 not ready: <why>` while it is draining or fenced, when
@@ -331,14 +346,14 @@ in one JSON file, kept outside Git with the deployment's other files:
   the reason while not ready. Given a time zone name as its body, it
   answers the canonical name a session takes with
   `ALTER SESSION SET TIMEZONE`, or `InvalidArgument` for an unknown zone.
-  With `NOVA_ENGINE=nova`, Nova's API, proxy, worker and scheduler wait up
+  With `LAKESPACE_ENGINE=nova`, LakeSpace's API, proxy, worker and scheduler wait up
   to 60 seconds at start for it and do not start while the gateway is not
-  ready or refuses `NOVA_TIMEZONE`; the API's readiness probe asks it too.
-  Each Nova session then takes `NOVA_TIMEZONE` when it opens, in place of
+  ready or refuses `LAKESPACE_TIMEZONE`; the API's readiness probe asks it too.
+  Each LakeSpace session then takes `LAKESPACE_TIMEZONE` when it opens, in place of
   the StarRocks frontend's global `time_zone`.
-- This static policy and principal list stand in for the Nova policy store
+- This static policy and principal list stand in for the LakeSpace policy store
   and user store (W3).
-- The process prints `nova-gateway listening on <address>` once it accepts
+- The process prints `lakespace-gateway listening on <address>` once it accepts
   connections and stops on SIGINT or SIGTERM. Stopping first drains:
   `/ready` turns `503`, new statements are refused with the retryable
   `LAKESPACE_RESOURCE_EXHAUSTED`, and running statements (kept results
@@ -358,17 +373,17 @@ The catalog bootstrap includes this grant.
 
 ## Run a recovery drill
 
-`nova-dr` works against a running catalog stack (`catalog-stack/`); it never
+`lakespace-dr` works against a running catalog stack (`catalog-stack/`); it never
 starts, stops or recreates a container. It reads the stack's `.env` and
 `principals.env` and reaches PostgreSQL through `docker exec` on the
 `catalog-db` container (found by its compose labels, or `--container`).
 
 ```sh
 # Stop the gateways and let scoped maintenance jobs finish first.
-nova-dr checkpoint --stack-dir catalog-stack --out /backups/cp-1 \
+lakespace-dr checkpoint --stack-dir catalog-stack --out /backups/cp-1 \
   [--namespace NS]... [--table NS.NAME]...
-nova-dr restore --stack-dir catalog-stack --checkpoint /backups/cp-1 --name d1
-nova-dr discard --stack-dir catalog-stack --name d1
+lakespace-dr restore --stack-dir catalog-stack --checkpoint /backups/cp-1 --name d1
+lakespace-dr discard --stack-dir catalog-stack --name d1
 ```
 
 - `checkpoint` refuses while a gateway instance is `running` or `draining`, or
@@ -414,6 +429,50 @@ nova-dr discard --stack-dir catalog-stack --name d1
 Exit status: 0 for `VERIFIED`, 2 for any other result, 1 for a refusal or
 error. The manifest and report hold no credentials. The operator tool verifies objects in place.
 
+### Keep a copy off the host
+
+A checkpoint beside the stack is lost with the host. `copy` sends a
+`VERIFIED` checkpoint and every warehouse object its inventory names to an
+S3-compatible store on another host. `fetch` brings a complete copy back.
+
+```sh
+export LAKESPACE_DR_COPY_ACCESS_KEY_ID=... LAKESPACE_DR_COPY_SECRET_ACCESS_KEY=...
+export LAKESPACE_DR_COPY_ENDPOINT=https://backup-store.example:9000   # omit for AWS S3
+lakespace-dr copy --stack-dir catalog-stack --checkpoint /backups/cp-1 \
+  --to s3://lakespace-dr-copies/site-a
+# After losing the host:
+lakespace-dr fetch --from s3://lakespace-dr-copies/site-a --checkpoint-id <ID> \
+  --out /recovery/cp-1 --objects /recovery/objects
+```
+
+- `copy` refuses a checkpoint that is not `VERIFIED`, or whose files no
+  longer match the manifest. It reads each object with the catalog's
+  read-only vended credentials and refuses one that changed since the
+  checkpoint. It writes the copy under `<ID>/` (objects as
+  `<ID>/objects/<sha256>`, so identical content is stored once), then reads
+  every piece back from the target and checks its SHA-256. It writes
+  `<ID>/manifest.sha256` last, as the mark of a complete copy, and never
+  writes over a complete copy. The report (`copy-<ID>.json` beside the
+  checkpoint) gives the objects, bytes and `elapsed_ms`.
+- `fetch` needs only the copy: it does not read the stack. It refuses a copy
+  without the completion mark, then writes the checkpoint files to `--out`
+  and the objects to `--objects` as `<bucket>/<key>`, checking every digest
+  against the manifest and the inventory. Load the objects into the
+  replacement store (for example `mc mirror /recovery/objects/<bucket>/
+  <alias>/<bucket>/`), then run `restore --checkpoint /recovery/cp-1`, which
+  checks every object again.
+- The target's credentials come only from the environment and never reach a
+  report or an error. Give them write access to the copy bucket only, and
+  set retention and object lock on that bucket in the store itself.
+
+The CI step **Recover a checkpoint from an off-host copy (W5 R13)** starts
+a separate MinIO server with its own generated credentials as the copy
+store. It copies a verified one-table checkpoint, deletes the local
+checkpoint and the table's objects, fetches the copy, reloads the objects,
+restores to `VERIFIED` and reads all 80 orders natively. A damaged object in
+the copy store must refuse the fetch, and no output may contain the copy
+store's credentials. The step writes the measured times to the job summary.
+
 The Linux catalog-stack test `independent_copy::restores_checkpoint_and_warehouse_objects_from_an_independent_copy`
 copies both dumps, the manifest and its digest, the inventory, and every
 inventoried object for one table. It removes the original checkpoint from
@@ -452,7 +511,7 @@ uploading any objects.
 
 Recovery uploads the read-only backup and compares every downloaded file on
 the replacement with the copy. A verified scratch restore must confirm both
-table heads. For each table, Nova’s Iceberg provider resolves its name through
+table heads. For each table, LakeSpace’s Iceberg provider resolves its name through
 Polaris and binds the requested snapshot. The test checks the binding’s table
 UUID, metadata location and snapshot ID, then registers it as `recovered_orders`
 in DataFusion. A `SELECT * FROM recovered_orders` must return all 40 expected
@@ -464,19 +523,19 @@ and historical key recovery remain open.
 
 ## Migrate a table
 
-`nova-migrate` is W5 cutover tooling for ADR-003 D4. It never connects to
+`lakespace-migrate` is W5 cutover tooling for ADR-003 D4. It never connects to
 StarRocks or deletes a source, and the source stays until its table is
 `verified`. Only `load` writes, and only into empty target tables. See
 [TABLE_MIGRATION.md](../docs/architecture/native-engine/TABLE_MIGRATION.md)
 for the export layout, the type mapping, the reason codes and the runbook.
 
 ```sh
-cargo run -p nova-migrate -- plan   --export /path/to/export
-cargo run -p nova-migrate -- load   --export /path/to/export --targets targets.json
-cargo run -p nova-migrate -- verify --export /path/to/export --targets targets.json
+cargo run -p lakespace-migrate -- plan   --export /path/to/export
+cargo run -p lakespace-migrate -- load   --export /path/to/export --targets targets.json
+cargo run -p lakespace-migrate -- verify --export /path/to/export --targets targets.json
 ```
 
-`plan` maps every table and prints the Nova column list of each exact one.
+`plan` maps every table and prints the LakeSpace column list of each exact one.
 `load` writes each export table into its empty target as one snapshot
 marked with the export's content digest, as the catalog's writer principal
 (`ddl_credential`); a rerun finds that snapshot and writes nothing again.
@@ -513,7 +572,7 @@ The stack tests (`write_append`, `write_distributed`, `write_gate`,
 `write_partitioned`) run
 against `engine/test-stack/`: Polaris and MinIO as their own Compose project
 (`nova-engine-test`, ports 29110/29111 and 28191/28192 on 127.0.0.1). It never
-touches the Nova `docker` project:
+touches the LakeSpace `docker` project:
 
 ```sh
 cd engine/test-stack
@@ -521,7 +580,7 @@ cd engine/test-stack
 docker compose up -d
 ./bootstrap.sh                   # waits for Polaris, creates the catalog and namespaces
 cd .. && cargo test --workspace --locked -- --ignored --test-threads=1 --skip postgres_service_loss:: --skip warehouse_service_loss::
-docker compose -f test-stack/compose.yaml down -v   # by project, never the Nova stack
+docker compose -f test-stack/compose.yaml down -v   # by project, never the LakeSpace stack
 ```
 
 Tests read the env file named by `LAKESPACE_ENGINE_TEST_STACK_ENV` (default
@@ -535,7 +594,7 @@ PostgreSQL 17 persistence, one Polaris principal per engine function and
 credential vending through MinIO STS, with its own acceptance script. See
 its [README](catalog-stack/README.md). Engine processes use it through
 vended storage profiles and hold no storage key; its gate is
-`cargo test -p nova-iceberg-write --test it -- --ignored vended::` (directory
+`cargo test -p lakespace-iceberg-write --test it -- --ignored vended::` (directory
 `LAKESPACE_ENGINE_CATALOG_STACK_DIR`, default `engine/catalog-stack/`).
 `LAKESPACE_ENGINE_FIXTURES` and
 `LAKESPACE_ENGINE_POLARIS_FIXTURES` point at fixtures in another directory.
@@ -563,7 +622,7 @@ runs plain Cargo when cargo-gc is missing:
 ```sh
 cargo gc test --workspace --locked
 cargo gc clippy --workspace --all-targets --locked -- -D warnings
-scripts/cargo.sh test -p nova-sql
+scripts/cargo.sh test -p lakespace-sql
 ```
 
 `engine/.cargo/config.toml` sets `[gc]`: `keep = 4` keeps what the last four
@@ -604,7 +663,7 @@ Good to know:
 
 ## Conformance
 
-`crates/nova-sql/conformance/registry.tsv` lists every ADR-002 conformance ID
+`crates/lakespace-sql/conformance/registry.tsv` lists every ADR-002 conformance ID
 with its status (`pass`, `frontend` or `pending`), the test file that
 proves it and, for an ID that is not `pass`, the lane and wave that closes it
 (`A-W1` is Lane A, wave 1; `A-P2` is a phase-2 item). A test keeps the list identical to
@@ -612,7 +671,7 @@ proves it and, for an ID that is not `pass`, the lane and wave that closes it
 Print coverage per family with:
 
 ```sh
-cargo test -p nova-sql --test it conformance_registry::coverage_report -- --nocapture
+cargo test -p lakespace-sql --test it conformance_registry::coverage_report -- --nocapture
 ```
 
 The registry has no reason column, so these IDs record why they stay open

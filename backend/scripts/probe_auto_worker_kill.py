@@ -25,12 +25,12 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 import httpx
+from app.modules.agents.capabilities import CapabilityManifest, capability_repository
 
 from app.core.database import db
 from app.core.redis import session_store
 from app.core.security import create_access_token, encrypt_password
 from app.modules.agents.access import access_fingerprint
-from app.modules.agents.capabilities import CapabilityManifest, capability_repository
 from app.modules.agents.harness_repository import TERMINAL, harness_repository
 from app.modules.agents.repository import agent_repository
 from app.modules.assistant.repository import assistant_repository
@@ -97,14 +97,14 @@ async def _start_worker(
     marker: Path | None = None, log: object,
 ) -> asyncio.subprocess.Process:
     worker_env = os.environ.copy()
-    worker_env["NOVA_METRICS_AGENT_WORKER_PORT"] = "0"
+    worker_env["LAKESPACE_METRICS_AGENT_WORKER_PORT"] = "0"
     command = [sys.executable, "-m", "app.agent_worker"]
     if kind:
         assert root_id and marker
         worker_env.update({
-            "NOVA_KILL_PROBE_KIND": kind,
-            "NOVA_KILL_PROBE_ROOT_ID": root_id,
-            "NOVA_KILL_PROBE_MARKER": str(marker),
+            "LAKESPACE_KILL_PROBE_KIND": kind,
+            "LAKESPACE_KILL_PROBE_ROOT_ID": root_id,
+            "LAKESPACE_KILL_PROBE_MARKER": str(marker),
         })
         command = [sys.executable, "-m", "scripts.agent_worker_kill_gate"]
     return await asyncio.create_subprocess_exec(
@@ -190,7 +190,7 @@ async def _turn(
         json={"content": question, "provider_id": provider_id, "model": model_name},
     ) as response:
         assert response.status_code == 200, response.status_code
-        root_id = response.headers.get("X-Nova-Run-ID")
+        root_id = response.headers.get("X-LakeSpace-Run-ID")
         assert root_id, "Auto turn did not expose its run ID"
     return thread_id, root_id
 

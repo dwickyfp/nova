@@ -1,4 +1,4 @@
-"""Idempotently provision the Ranger objects required by Nova."""
+"""Idempotently provision the Ranger objects required by LakeSpace."""
 
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ def put_role(name: str, users: list[str] | None = None) -> None:
     role_params = urllib.parse.urlencode({"serviceName": SERVICE_NAME})
     payload = {
         "name": name,
-        "description": "Managed by Nova",
+        "description": "Managed by LakeSpace",
         "users": [{"name": user, "isAdmin": False} for user in (users or [])],
     }
     _, roles = request("GET", "/service/public/v2/api/roles")
@@ -128,7 +128,7 @@ def put_policy(payload: dict[str, Any]) -> None:
 
 
 def grant_accountadmin_on_default_policies() -> None:
-    """Add Nova's immutable super-role to every StarRocks bootstrap policy."""
+    """Add LakeSpace's immutable super-role to every StarRocks bootstrap policy."""
     _, policies = request("GET", "/service/public/v2/api/policy")
     service_policies = [
         policy
@@ -168,7 +168,7 @@ def sync_user(username: str, attributes: dict[str, str]) -> None:
     payload = {
         "name": username,
         "firstName": username,
-        "description": "Nova local acceptance principal",
+        "description": "LakeSpace local acceptance principal",
         "userSource": 1,
         "status": 1,
         "isVisible": 1,
@@ -211,7 +211,7 @@ def main() -> None:
         payload={
             "name": SERVICE_NAME,
             "type": "starrocks",
-            "displayName": "Nova StarRocks",
+            "displayName": "LakeSpace StarRocks",
             "isEnabled": True,
             "configs": {
                 "username": "root",
@@ -222,7 +222,7 @@ def main() -> None:
         },
     )
     if service.get("name") != SERVICE_NAME:
-        raise RuntimeError("Nova Ranger service verification failed")
+        raise RuntimeError("LakeSpace Ranger service verification failed")
 
     sync_user("alice", {
         "nova_scope.marketing.city": "Jakarta",
@@ -240,7 +240,7 @@ def main() -> None:
 
     put_policy({
         "name": "nova-managed/control-plane/role-activation-metadata",
-        "description": "Allow Nova sessions to validate their role markers",
+        "description": "Allow LakeSpace sessions to validate their role markers",
         "resources": {
             "catalog": {
                 "values": ["default_catalog"],
@@ -281,7 +281,7 @@ def main() -> None:
     # person's own policies allow. The name is kept for deployments that hold it.
     put_policy({
         "name": "nova-managed/bi/metadata/default_catalog",
-        "description": "Managed by Nova. Table reflection for every user; rows follow "
+        "description": "Managed by LakeSpace. Table reflection for every user; rows follow "
                        "each person's own object policies.",
         "resources": {
             "catalog": {"values": ["default_catalog"], "isRecursive": False, "isExcludes": False},
@@ -307,7 +307,7 @@ def main() -> None:
     }
     put_policy({
         "name": "nova-managed/access/marketing/default_catalog/analytics/sales",
-        "description": "Nova local acceptance access policy",
+        "description": "LakeSpace local acceptance access policy",
         "resources": {
             **table_resources,
             "column": {"values": ["*"], "isRecursive": False, "isExcludes": False},
@@ -320,7 +320,7 @@ def main() -> None:
     })
     put_policy({
         "name": "nova-managed/scope/marketing/default_catalog/analytics/sales",
-        "description": "Nova local acceptance row-filter policy",
+        "description": "LakeSpace local acceptance row-filter policy",
         "policyType": 2,
         "resources": table_resources,
         "rowFilterPolicyItems": [
@@ -346,7 +346,7 @@ def main() -> None:
     }
     put_policy({
         "name": "nova-managed/access/marketing/default_catalog/analytics/customers",
-        "description": "Nova local acceptance customer access",
+        "description": "LakeSpace local acceptance customer access",
         "resources": {
             **customer_resources,
             "column": {"values": ["*"], "isRecursive": False, "isExcludes": False},
@@ -359,7 +359,7 @@ def main() -> None:
     })
     put_policy({
         "name": "nova-managed/mask/marketing/default_catalog/analytics/customers/phone",
-        "description": "Nova local acceptance phone mask",
+        "description": "LakeSpace local acceptance phone mask",
         "policyType": 1,
         "resources": {
             **customer_resources,

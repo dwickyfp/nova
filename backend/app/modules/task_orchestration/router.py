@@ -40,7 +40,7 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 #: Roles that may read every graph. Mirrors `modules/users/router.py:ADMIN_ROLES`
-#: — `ACCOUNTADMIN` is the Nova super user; the rest are the StarRocks security
+#: — `ACCOUNTADMIN` is the LakeSpace super user; the rest are the StarRocks security
 #: roles. Kept as a local constant rather than importing the users module, so a
 #: change there is a deliberate decision here too.
 ADMIN_ROLES = ("ACCOUNTADMIN", "user_admin", "security_admin")
@@ -291,13 +291,13 @@ async def list_tasks(
     schema: str | None = None,
     user: dict = current_user,
 ) -> schemas.TaskListResponse:
-    """List Nova tasks, optionally scoped to one ``database.schema``.
+    """List LakeSpace tasks, optionally scoped to one ``database.schema``.
 
     Tasks are owned by a ``database.schema`` like a stage. Without the query
     parameters the caller sees every task they own; with both, only that
     schema's tasks. Ownership is the same rule the graph endpoints use: a caller
     sees a task they created, and an admin sees everything. The task **body** is
-    never returned — it can name a stage whose credentials Nova injects at
+    never returned — it can name a stage whose credentials LakeSpace injects at
     execution time.
     """
     access = _GraphAccess(_repository, user)
@@ -698,7 +698,7 @@ async def enqueue_manual_run(graph_id: str, user: dict[str, Any]) -> dict[str, A
     access = _GraphAccess(_repository, user)
     tasks = await access.require(graph_id)
     if not user.get("session_id"):
-        raise HTTPException(403, "Running a task needs a signed-in Nova session")
+        raise HTTPException(403, "Running a task needs a signed-in LakeSpace session")
     root = _root_task(access.edges_for(graph_id), tasks)
     execution_role = user.get("active_role")
     if not execution_role or execution_role not in user.get(
@@ -1029,7 +1029,7 @@ FAILURE_EVENT_DAYS = 30
 async def _notifications(
     graph_id: str,
 ) -> tuple[list[schemas.TaskNotification], list[schemas.TaskFailureEvent]]:
-    """A visible graph's failure targets and recent failure events (0073)."""
+    """A visible graph's failure targets and recent failure events (0081)."""
     from datetime import timedelta
 
     targets = await _repository.notifications(graph_id)

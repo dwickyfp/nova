@@ -98,7 +98,7 @@ class CallerMetadata:
         catalog = check_identifier(catalog, field="catalog")
         database = check_identifier(database, field="database")
         rows = await self._rows(f"SHOW FULL TABLES FROM `{catalog}`.`{database}`")
-        # Nova Streams' change journals are Nova-managed, not user objects.
+        # LakeSpace Streams' change journals are LakeSpace-managed, not user objects.
         return {
             row[0]: (row[1] if len(row) > 1 else "BASE TABLE")
             for row in rows
@@ -344,16 +344,16 @@ class ExplorerRepository:
             return []
 
     async def list_pipes(self, database: str, *, user: dict) -> list[dict]:
-        """Nova pipes of the caller's active role in ``database`` (Nova metadata)."""
+        """LakeSpace pipes of the caller's active role in ``database`` (LakeSpace metadata)."""
         from app.modules.pipes.views import explorer_pipes
 
         return await explorer_pipes(user, database)
 
     async def list_tasks(self, database: str) -> list[dict]:
-        """Nova ``CREATE TASK`` definitions from CONFIG_TASKS for a database.
+        """LakeSpace ``CREATE TASK`` definitions from CONFIG_TASKS for a database.
 
         Credential-invisible: only names/schedule metadata are selected, never
-        the task body (which can name a stage whose credentials Nova injects at
+        the task body (which can name a stage whose credentials LakeSpace injects at
         execution time).
         """
         from app.core.metadata_actor import current_actor
@@ -653,7 +653,7 @@ class ExplorerRepository:
         return None
 
     async def get_pipe_detail(self, database: str, pipe: str, *, user: dict) -> dict | None:
-        """One Nova pipe of the caller's active role, with its definition."""
+        """One LakeSpace pipe of the caller's active role, with its definition."""
         from app.modules.pipes.views import explorer_pipes
 
         return next(

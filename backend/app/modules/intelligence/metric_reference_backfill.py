@@ -1,12 +1,12 @@
-"""One-shot operator command: index the SQL files saved before migration 0083.
+"""One-shot operator command: index the SQL files saved before migration 0091.
 
-Migration 0083 indexes existing agents and dashboards from their definitions in
+Migration 0091 indexes existing agents and dashboards from their definitions in
 PG. A SQL file's text lives in workspace object storage, which a migration does
-not read, so files saved before 0083 are indexed once by this command. Files
+not read, so files saved before 0091 are indexed once by this command. Files
 saved afterwards are indexed by the save itself.
 
 Run it once, outside application processes, with the migrator login
-(`NOVA_METADATA_MIGRATOR_DSN`) while metadata is frozen for maintenance:
+(`LAKESPACE_METADATA_MIGRATOR_DSN`) while metadata is frozen for maintenance:
 
     python -m app.modules.intelligence.metric_reference_backfill
 

@@ -79,7 +79,7 @@ class ExplorerService:
     """Orchestrate repository calls and build response models.
 
     Visibility comes from the caller's engine session (briefly cached per
-    security context); the Nova Catalog store and the system pool only describe
+    security context); the LakeSpace Catalog store and the system pool only describe
     objects that session listed.
     """
 
@@ -270,7 +270,7 @@ class ExplorerService:
                     id=entity.id, name=entity.name, schema_name=entity.schema_name,
                     relation=entity.relation, key_columns=entity.key_columns,
                 )
-                # A sourceless entity (0086) belongs to no schema yet.
+                # A sourceless entity (0094) belongs to no schema yet.
                 for entity in entities if entity.relation
             ],
             semantic_views=[

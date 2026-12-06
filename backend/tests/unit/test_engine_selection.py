@@ -1,4 +1,4 @@
-"""``current_engine()`` builds the engine ``NOVA_ENGINE`` names, failing closed."""
+"""``current_engine()`` builds the engine ``LAKESPACE_ENGINE`` names, failing closed."""
 
 from __future__ import annotations
 
@@ -33,17 +33,17 @@ def _key() -> str:
 
 def _nova(**overrides) -> Settings:
     values = {
-        "NOVA_ENGINE": "nova",
-        "LAKESPACE_GATEWAY_LOCATION": "grpc+tls://nova-gateway:32010",
-        "NOVA_ASSERTION_SIGNING_KEY": SecretStr(_key()),
-        "NOVA_ASSERTION_KEY_ID": "k1",
+        "LAKESPACE_ENGINE": "nova",
+        "LAKESPACE_GATEWAY_LOCATION": "grpc+tls://lakespace-gateway:32010",
+        "LAKESPACE_ASSERTION_SIGNING_KEY": SecretStr(_key()),
+        "LAKESPACE_ASSERTION_KEY_ID": "k1",
     }
     values.update(overrides)
     return Settings.model_construct(**values)
 
 
 def test_starrocks_is_the_default_engine() -> None:
-    assert Settings.model_fields["NOVA_ENGINE"].default == "starrocks"
+    assert Settings.model_fields["LAKESPACE_ENGINE"].default == "starrocks"
     assert isinstance(build_engine(Settings.model_construct()), StarRocksEngine)
 
 
@@ -59,7 +59,7 @@ def test_a_complete_nova_configuration_builds_the_nova_engine() -> None:
 @pytest.mark.parametrize(
     "location",
     [
-        "grpc+tls://nova-gateway:32010",
+        "grpc+tls://lakespace-gateway:32010",
         "grpc://127.0.0.1:32010",
         "grpc://localhost:32010",
         "grpc://[::1]:32010",
@@ -73,14 +73,14 @@ def test_tls_anywhere_and_plaintext_on_loopback_are_accepted(location: str) -> N
     "location",
     [
         "",
-        "grpc://nova-gateway:32010",  # plaintext off loopback
+        "grpc://lakespace-gateway:32010",  # plaintext off loopback
         "grpc://10.0.0.5:32010",
         "http://127.0.0.1:32010",
         "grpc+unix:///tmp/gateway.sock",
-        "grpc+tls://nova-gateway",  # no port
-        "grpc+tls://user:secret@nova-gateway:32010",  # no credentials in the address
-        "grpc+tls://nova-gateway:32010/path",
-        "grpc+tls://nova-gateway:99999",
+        "grpc+tls://lakespace-gateway",  # no port
+        "grpc+tls://user:secret@lakespace-gateway:32010",  # no credentials in the address
+        "grpc+tls://lakespace-gateway:32010/path",
+        "grpc+tls://lakespace-gateway:99999",
     ],
 )
 def test_an_unsafe_or_incomplete_gateway_location_is_refused(location: str) -> None:
@@ -97,7 +97,7 @@ def test_an_unsafe_or_incomplete_gateway_location_is_refused(location: str) -> N
 def test_a_missing_or_invalid_assertion_key_is_refused(key: str | None, kid: str) -> None:
     signing = SecretStr(_key() if key is None else key)
     with pytest.raises(MissingSecretError) as refused:
-        build_engine(_nova(NOVA_ASSERTION_SIGNING_KEY=signing, NOVA_ASSERTION_KEY_ID=kid))
+        build_engine(_nova(LAKESPACE_ASSERTION_SIGNING_KEY=signing, LAKESPACE_ASSERTION_KEY_ID=kid))
     assert SIGNING_KEY not in str(refused.value)
 
 
@@ -112,7 +112,7 @@ def test_the_engine_is_built_once_per_process(monkeypatch) -> None:
     from app.core.config import settings
 
     monkeypatch.setattr(selection, "_ENGINE", None)
-    monkeypatch.setattr(settings, "NOVA_ENGINE", "starrocks")
+    monkeypatch.setattr(settings, "LAKESPACE_ENGINE", "starrocks")
     first = current_engine()
     assert isinstance(first, StarRocksEngine)
     assert current_engine() is first
@@ -122,7 +122,7 @@ def test_a_bad_nova_configuration_never_falls_back_to_starrocks(monkeypatch) -> 
     from app.core.config import settings
 
     monkeypatch.setattr(selection, "_ENGINE", None)
-    monkeypatch.setattr(settings, "NOVA_ENGINE", "nova")
+    monkeypatch.setattr(settings, "LAKESPACE_ENGINE", "nova")
     monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_LOCATION", "")
     for _ in range(2):  # a failed build is not cached as an engine
         with pytest.raises(EngineConfigurationError):

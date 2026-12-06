@@ -1,4 +1,4 @@
-"""0071: the time a column's classification last changed, on the real PG17 fixture."""
+"""0079: the time a column's classification last changed, on the real PG17 fixture."""
 
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
     latest = len(load_migrations(tmp_path))
-    for version in range(latest, 70, -1):
+    for version in range(latest, 78, -1):
         assert (await revert(migrator, version=version, directory=tmp_path)).schema_version \
             == version - 1
     cursor = await environment.admin.execute(
@@ -100,11 +100,11 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
         "AND table_name='catalog_annotations' AND column_name='classified_at'")
     assert (await cursor.fetchall()) == [{"n": 0}]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions \
-        == tuple(range(71, latest + 1))
+        == tuple(range(79, latest + 1))
 
 
 def test_the_reversal_drops_exactly_what_0071_adds():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0071_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0079_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
     for name in ("catalog_annotations_classified_at", "classified_at"):
         assert re.search(rf"\b{name}\b", migration.statement)

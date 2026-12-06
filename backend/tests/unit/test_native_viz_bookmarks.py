@@ -17,7 +17,7 @@ import psycopg
 import pytest
 from pydantic import ValidationError
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.viz import favorites
 from app.modules.viz.canvas import dashboard_definition
 from app.modules.viz.contracts.commands import Operation
@@ -278,14 +278,14 @@ async def test_favorites_toggle_is_idempotent_and_newest_first(store):
 
 async def test_favorites_are_capped(store):
     store.value = json.dumps([ident() for _ in range(favorites.MAX_FAVORITES)])
-    with pytest.raises(NovaException) as refused:
+    with pytest.raises(LakeSpaceException) as refused:
         await favorites.set_favorite(USER, uuid4(), True)
     assert refused.value.status_code == 422
 
 
 async def test_an_unreviewed_preference_key_is_a_clear_503(store):
     store.error = psycopg.errors.InsufficientPrivilege("new row violates row-level security policy")
-    with pytest.raises(NovaException) as refused:
+    with pytest.raises(LakeSpaceException) as refused:
         await favorites.set_favorite(USER, uuid4(), True)
     assert refused.value.status_code == 503
     assert "administrator" in str(refused.value)

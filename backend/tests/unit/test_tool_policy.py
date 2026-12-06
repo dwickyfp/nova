@@ -1,4 +1,4 @@
-"""Admin tool policy (0078): the consent gate and the per-run registry."""
+"""Admin tool policy (0086): the consent gate and the per-run registry."""
 
 from __future__ import annotations
 

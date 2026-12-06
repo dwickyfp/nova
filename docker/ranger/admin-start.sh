@@ -19,7 +19,7 @@ if original.count(old) != 1:
 demo = 'python3 ${RANGER_SCRIPTS}/create-ranger-services.py'
 if original.count(demo) != 1:
     raise SystemExit("Ranger service setup changed; review the pinned image adapter")
-# Nova's ranger-bootstrap owns service provisioning, including its credentials.
+# LakeSpace's ranger-bootstrap owns service provisioning, including its credentials.
 Path(sys.argv[1]).write_text(original.replace(old, new).replace(demo, ':'))
 
 # Only errors are logged, and Tomcat access logs are kept for two days instead

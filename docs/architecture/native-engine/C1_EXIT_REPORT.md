@@ -4,7 +4,7 @@
 - Decision record: [ADR-001](ADR-001-engine-strategy.md). Dialect:
   [ADR-002](ADR-002-nova-sql-dialect.md).
 - Scope: steps S1 to S5 and the C1 exit gate as amended on 2026-11-30 (no
-  StarRocks testing; focus on Nova).
+  StarRocks testing; focus on LakeSpace).
 
 ## Exit gate
 
@@ -12,7 +12,7 @@
 |---|---|---|
 | Inventory complete | **Met (code-based).** The owner decided on 2026-11-30 that the code-based inventory is enough. The query-history corpus is dropped, and the extractor stays as optional tooling. The live engine items are not required under the no-StarRocks-testing decision. | [WORKLOAD_INVENTORY](WORKLOAD_INVENTORY.md) |
 | Engine Port covers QueryService, the MySQL proxy, the Dataviz dataset service and assistant `query_execute` | **Met** once the PRs listed below are merged. | Coverage table below; `backend/tests/unit/test_engine_port.py` |
-| All Nova backend gates green | **Met** for every merged C1 PR: unit, eval scorecard, static (changed-file ruff, `mypy app`), PG17 and the L3 real-engine job. | CI on each PR |
+| All LakeSpace backend gates green | **Met** for every merged C1 PR: unit, eval scorecard, static (changed-file ruff, `mypy app`), PG17 and the L3 real-engine job. | CI on each PR |
 | StarRocks baseline signed off | **Removed from the gate** (owner, 2026-11-30). The harness is merged as tooling and can run through the Engine Port. | [BASELINE](BASELINE.md) |
 
 C1 is complete when the last three administration groups (#296, #302, #306)
@@ -33,7 +33,7 @@ are merged with green gates. Everything else in the gate is merged.
 The port (`backend/app/sql_frontend/engine/`) has one implementation,
 StarRocks. It offers:
 - `connect_as_caller`: the caller's own login;
-- `connect_as_service_principal`: Nova's own engine accounts, by named purpose;
+- `connect_as_service_principal`: LakeSpace's own engine accounts, by named purpose;
 - `adopt_authenticated`: the MySQL proxy's relayed session;
 - `execute`, `catalog`, `output_schema`, `capabilities` and `transaction_runner`;
 - `admin(purpose)`: engine administration (see below).
@@ -87,10 +87,10 @@ the next table.
 
 | Access | Modules | Why it is outside | What would move it |
 |---|---|---|---|
-| Sign-in credential check and grant read | `auth/service.py` `verify_credentials`, `get_user_roles` | The engine authenticates users. These run before a Nova session exists, with a 5 second timeout and no session time zone pin. Moving them changes behavior. | [ADR-003](ADR-003-access-protocol-platform.md) D3: the Nova PostgreSQL user store replaces them at cutover |
+| Sign-in credential check and grant read | `auth/service.py` `verify_credentials`, `get_user_roles` | The engine authenticates users. These run before a LakeSpace session exists, with a 5 second timeout and no session time zone pin. Moving them changes behavior. | [ADR-003](ADR-003-access-protocol-platform.md) D3: the LakeSpace PostgreSQL user store replaces them at cutover |
 | Example seed user | `intelligence/examples/seed_intelligence.py` | A development CLI that calls the services with the root account as its user. It is not engine administration. | Retired with StarRocks at cutover |
-| Security probe | `monitoring/repository.py` (checks that root rejects an empty password) | A health check of the engine's own account settings, not a session | Engine-specific health checks on the port, if a Nova engine needs them |
-| External source clusters | `catalog/sources/starrocks.py`, `migration/source.py` | They connect to another cluster named by a connection, not to Nova's engine | Nothing; they are correctly outside the engine boundary |
+| Security probe | `monitoring/repository.py` (checks that root rejects an empty password) | A health check of the engine's own account settings, not a session | Engine-specific health checks on the port, if a LakeSpace engine needs them |
+| External source clusters | `catalog/sources/starrocks.py`, `migration/source.py` | They connect to another cluster named by a connection, not to LakeSpace's engine | Nothing; they are correctly outside the engine boundary |
 
 ### Driver access still behind `session.handle`
 
@@ -103,9 +103,9 @@ Some owners drive the live session directly through `EngineSession.handle`:
 - the ML fallback cursor;
 - the task executor.
 
-They do not open connections themselves, but their statements still use the StarRocks driver's cursor API. Before a second engine implementation exists, each needs a port method (`execute` or a narrow equivalent) in place of `handle`. That work belongs to the step that adds the Nova engine. It is not part of C1.
+They do not open connections themselves, but their statements still use the StarRocks driver's cursor API. Before a second engine implementation exists, each needs a port method (`execute` or a narrow equivalent) in place of `handle`. That work belongs to the step that adds the LakeSpace engine. It is not part of C1.
 
 ## Open items
 
 1. Merge administration groups 2 to 4 (#296, #302, #306). C1 is then complete.
-2. Replace `handle` uses with port methods: in the step that adds the Nova engine (Lane C, wave W2).
+2. Replace `handle` uses with port methods: in the step that adds the LakeSpace engine (Lane C, wave W2).

@@ -1,4 +1,4 @@
-"""Closed action templates; every returned statement still passes Nova's SQL frontend."""
+"""Closed action templates; every returned statement still passes LakeSpace's SQL frontend."""
 
 from __future__ import annotations
 
@@ -12,9 +12,27 @@ from app.sql_frontend.autopilot import (
 from app.sql_frontend.parser import parse_statement
 
 
+def native_structure() -> bool:
+    from app.sql_frontend.engine import current_engine
+
+    return current_engine().analyzes_autopilot
+
+
+def require_native_action(kind: ActionKind) -> None:
+    if not native_structure():
+        return
+    if kind == ActionKind.MATERIALIZED_VIEW:
+        raise ValueError("LakeSpace does not support CREATE MATERIALIZED VIEW with "
+                         "DISTRIBUTED BY RANDOM and REFRESH MANUAL")
+    if kind == ActionKind.REFRESH_POLICY:
+        raise ValueError("LakeSpace does not support ALTER MATERIALIZED VIEW REFRESH ASYNC "
+                         "or cloning a materialized view with SHOW CREATE")
+
+
 def action_sql(
     candidate: Candidate, *, targets: tuple[str, ...] | None = None, sample_sql: str | None = None
 ) -> tuple[str, ...]:
+    require_native_action(candidate.kind)
     tables = tuple(quote_path(t) for t in (targets or candidate.targets))
     params = candidate.parameters
     if candidate.kind == ActionKind.STATISTICS:
@@ -103,6 +121,7 @@ def action_sql(
         statements = (f"ALTER PLAN ADVISOR ADD {sample_sql}",)
     else:
         raise ValueError("action_requires_supported_owner_adapter")
-    for statement in statements:
-        parse_statement(statement)
+    if not native_structure():
+        for statement in statements:
+            parse_statement(statement)
     return statements

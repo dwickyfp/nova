@@ -1,4 +1,4 @@
-"""0080: per-person MCP sign-ins on the real PG17 fixture.
+"""0088: per-person MCP sign-ins on the real PG17 fixture.
 
 Each person's tokens are theirs alone; runs under that person read and refresh
 them; a user administrator removes a removed person's rows without reading
@@ -173,7 +173,7 @@ async def test_an_admin_sets_how_a_server_is_signed_in_to(agents):  # noqa: F811
 
 
 def test_the_reversal_drops_exactly_what_0080_adds():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0080_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0088_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
     for name in ("config_mcp_oauth_tokens", "config_mcp_oauth_pending", "auth_mode",
                  "oauth_config", "oauth_client_secret", "mcp_oauth_forget_user",

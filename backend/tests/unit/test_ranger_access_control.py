@@ -629,7 +629,7 @@ async def test_accountadmin_mutations_rejected_before_ranger_or_engine(
 
 
 def test_ranger_bootstrap_opens_no_catalog_to_every_role(monkeypatch, tmp_path) -> None:
-    """A new catalog (a Nova foreign catalog, say) must stay closed until a policy
+    """A new catalog (a LakeSpace foreign catalog, say) must stay closed until a policy
     grants it. Only Ranger's own ``all - *`` policies span every catalog, and the
     bootstrap gives those to ``ACCOUNTADMIN`` alone; every policy it writes for
     other roles names its catalog."""

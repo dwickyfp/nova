@@ -2,12 +2,12 @@
 
 Ossie is the vendor-neutral semantic standard (formerly Open Semantic
 Interchange, now ``apache/ossie``, Apache-2.0). A semantic model is a YAML or
-JSON document describing datasets, fields, metrics, and relationships. Nova
+JSON document describing datasets, fields, metrics, and relationships. LakeSpace
 stores the *parsed* metadata, never raw text, and grounds ``semantic_query`` on
 it.
 
 Version discipline is deliberate. The spec at the time of writing has a stable
-release (``0.1.1``, 2025-12-11) and a breaking draft (``0.2.0.dev0``). Nova
+release (``0.1.1``, 2025-12-11) and a breaking draft (``0.2.0.dev0``). LakeSpace
 accepts only the versions in :data:`SUPPORTED_VERSIONS` and fails closed on
 anything else: guessing at an unknown shape would produce wrong SQL, and a
 semantic model that cannot be trusted is worse than one that is refused.
@@ -26,7 +26,7 @@ import yaml  # type: ignore[import-untyped]
 
 from app.modules.assistant.skills import contains_credential_shape
 
-#: Ossie versions Nova can parse. ``0.1.1`` is the initial stable release.
+#: Ossie versions LakeSpace can parse. ``0.1.1`` is the initial stable release.
 #: ``0.2.0.dev0`` is an in-development draft with a breaking document shape and
 #: is intentionally excluded.
 SUPPORTED_VERSIONS = ("0.1.1",)
@@ -37,11 +37,11 @@ _KNOWN_UNSUPPORTED = {
     "0.2.0.dev0": (
         "Ossie 0.2.0.dev0 is an in-development draft with a breaking document "
         "shape (the top-level 'semantic_model' array was removed). Migrate the "
-        "model to 0.1.1, or wait until 0.2.0 is released and Nova adds support."
+        "model to 0.1.1, or wait until 0.2.0 is released and LakeSpace adds support."
     ),
 }
 
-#: Expression dialects Nova can compile to StarRocks. ANSI_SQL is the safe
+#: Expression dialects LakeSpace can compile to StarRocks. ANSI_SQL is the safe
 #: common denominator; StarRocks-specific dialect text is not itself an Ossie
 #: dialect, so a model should express metrics in ANSI_SQL.
 _PREFERRED_DIALECTS = ("ANSI_SQL",)
@@ -272,7 +272,7 @@ def _expression_has_dialect(expression: dict) -> bool:
 
 
 def _normalise(document: dict) -> dict[str, Any]:
-    """Return only the fields Nova stores, with stable shapes.
+    """Return only the fields LakeSpace stores, with stable shapes.
 
     The stored definition is metadata only. Field/metric expressions are kept as
     the frozen dialect strings so grounding is deterministic; no other

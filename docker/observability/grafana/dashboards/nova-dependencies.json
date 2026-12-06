@@ -1,10 +1,10 @@
 {
   "id": null,
   "uid": "nova-dependencies",
-  "title": "Nova | Dependencies",
+  "title": "LakeSpace | Dependencies",
   "description": "Cache and queue, stage storage, policy service, and metrics collection.",
   "tags": [
-    "nova",
+    "lakespace",
     "operations"
   ],
   "timezone": "browser",
@@ -861,7 +861,7 @@
       },
       "targets": [
         {
-          "expr": "1 - up{job=~\"starrocks-fe|starrocks-be|nova-backend|nova-query|nova-scheduler|nova-worker|redis\"}",
+          "expr": "1 - up{job=~\"starrocks-fe|starrocks-be|lakespace-backend|lakespace-query|lakespace-scheduler|lakespace-worker|redis\"}",
           "legendFormat": "{{job}}",
           "refId": "A"
         }

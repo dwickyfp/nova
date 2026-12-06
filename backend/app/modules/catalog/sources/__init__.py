@@ -1,4 +1,4 @@
-"""Nova Catalog sources: the external systems a Nova connection can reach.
+"""LakeSpace Catalog sources: the external systems a LakeSpace connection can reach.
 
 :data:`SOURCES` is the registry. To add a source type, subclass
 :class:`~.base.CatalogSource` and list an instance here. Every source but Kafka
@@ -76,7 +76,7 @@ def parse_endpoint(connector_type: str, value: str) -> Endpoint:
     return source_for(connector_type).parse_endpoint(value)
 
 
-#: Explorer groups of Nova's own catalog: its data plus Nova's core objects.
+#: Explorer groups of LakeSpace's own catalog: its data plus LakeSpace's core objects.
 NATIVE_GROUPS: tuple[str, ...] = (
     *OBJECT_GROUPS, "entities", "semantic_views", "feature_views",
     "functions", "pipes", "streams", "routine_loads", "stages", "tasks",
@@ -84,7 +84,7 @@ NATIVE_GROUPS: tuple[str, ...] = (
 
 #: Names of catalog types no source creates: made before sources, or in raw SQL.
 _OTHER_LABELS = {
-    "internal": "Nova", "hive": "Hive", "mysql": "MySQL", "jdbc": "JDBC",
+    "internal": "LakeSpace", "hive": "Hive", "mysql": "MySQL", "jdbc": "JDBC",
 }
 
 

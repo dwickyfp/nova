@@ -27,6 +27,7 @@ from app.core.metadata_migrations import migrate
 from app.core.metadata_schema import load_migrations
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.catalog.metadata_repository import CatalogMetadataRepository, link_row
+from app.modules.catalog.postgres_binding import PostgresBinding
 from app.modules.catalog.repository import row_id
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_workspaces import session
@@ -373,6 +374,26 @@ async def test_credentials_are_ciphertext_and_never_disclosed(catalogs):
             await repo.get_connection("pg_sales")
 
 
+async def test_gateway_credential_is_bound_at_entry_and_invalidated_on_endpoint_change(catalogs):
+    binding = PostgresBinding(uuid4(), 1, "db.internal", 5432, "sales")
+    async with catalogs.transaction() as (repo, _):
+        await repo.create_connection(connection())
+        await repo.put_credentials("pg_sales", SECRET_USER, SECRET_PASSWORD)
+        assert await repo.gateway_read_credentials("pg_sales", binding) is None
+        await repo.put_credentials("pg_sales", SECRET_USER, SECRET_PASSWORD, binding=binding)
+        assert await repo.gateway_read_credentials("pg_sales", binding) == (
+            SECRET_USER, SECRET_PASSWORD,
+        )
+        await repo.update_connection("pg_sales", {"host": "other.internal"}, expected_revision=1)
+        assert await repo.gateway_read_credentials("pg_sales", binding) is None
+        await repo.update_connection("pg_sales", {"host": "db.internal"}, expected_revision=2)
+        assert await repo.gateway_read_credentials("pg_sales", binding) is None
+        await repo.put_credentials("pg_sales", SECRET_USER, SECRET_PASSWORD, binding=binding)
+        assert await repo.gateway_read_credentials("pg_sales", binding) == (
+            SECRET_USER, SECRET_PASSWORD,
+        )
+
+
 async def test_plaintext_or_orphan_credentials_are_refused_without_echo(catalogs):
     async with catalogs.transaction() as (repo, _):
         await repo.create_connection(connection())
@@ -497,7 +518,7 @@ async def test_lineage_maintenance_projection_and_legacy_watermark(catalogs, mon
     from app.modules.catalog.lineage import LineageRepository, harvest_lineage
     from app.modules.catalog.metadata_repository import CATALOG_REFRESHER
 
-    monkeypatch.setattr(settings, "NOVA_TIMEZONE", "Asia/Jakarta")
+    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "Asia/Jakarta")
     now = datetime.now(UTC)
     for event_type, status, statement in (
         ("query", "SUCCESS", "INSERT INTO archive SELECT * FROM orders"),

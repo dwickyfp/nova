@@ -44,7 +44,7 @@ from tests.benchmark.business_intelligence.client import StudioClient
 pytestmark = [
     pytest.mark.engine,
     pytest.mark.skipif(
-        os.getenv("NOVA_ONTOLOGY_EVIDENCE_RANGER_ACCEPTANCE") != "1",
+        os.getenv("LAKESPACE_ONTOLOGY_EVIDENCE_RANGER_ACCEPTANCE") != "1",
         reason="Creates users, a role and Ranger policies on a patched FE; opt in explicitly",
     ),
 ]

@@ -1,7 +1,7 @@
 """Indexes module — inverted (full-text) index management (NOVA-111).
 
 StarRocks 4.1 builds full-text inverted indexes with the CLucene (shared-nothing)
-or built-in (shared-data) implementation. Nova shipped no surface for them: the
+or built-in (shared-data) implementation. LakeSpace shipped no surface for them: the
 only way to create one was to hand-write ``ALTER TABLE ... ADD INDEX ... USING
 GIN`` in the SQL workspace. This module wraps the documented 4.1.4 syntax behind
 an API with allow-listed identifiers and properties, then executes the assembled
@@ -47,7 +47,7 @@ router = APIRouter()
 CurrentUser = Annotated[dict, Depends(get_current_user)]
 UserConnection = Annotated[Any, Depends(get_user_connection)]
 
-#: The only index properties Nova exposes. Anything else is an unknown knob the
+#: The only index properties LakeSpace exposes. Anything else is an unknown knob the
 #: engine may not support, and forwarding it would widen the injection surface
 #: for no user-visible benefit. The numeric knobs are per the 4.1 docs:
 #: ``dict_gram_num`` (built-in n-gram dictionary) and ``parser.ngram_len``
@@ -57,7 +57,7 @@ _NUMERIC_PROPERTIES = frozenset({"dict_gram_num", "parser.ngram_len"})
 #: The predicate forms full-text search accepts when the indexed column is
 #: tokenized. Exposed so the API can validate a query preview before it is sent
 #: and so the UI has one source of truth. A ``MATCH`` predicate is only legal as
-#: a pushdown against an indexed column and only in a ``WHERE`` clause; Nova
+#: a pushdown against an indexed column and only in a ``WHERE`` clause; LakeSpace
 #: therefore does not compose the query for the caller — the SQL workspace does,
 #: and this module only documents and validates the shape.
 FULLTEXT_PREDICATES: tuple[str, ...] = ("MATCH", "MATCH_ANY", "MATCH_ALL")
@@ -165,7 +165,7 @@ def build_create_index_sql(req: CreateIndexRequest) -> str:
 
     if kind == "GIN":
         props = _build_index_properties(req)
-        # ``parser`` is optional on the engine (defaults to ``none``), but Nova
+        # ``parser`` is optional on the engine (defaults to ``none``), but LakeSpace
         # requires the caller to be explicit about tokenization so the resulting
         # search semantics are not a surprise.
         if "parser" not in props:
@@ -214,7 +214,7 @@ def build_drop_index_sql(req: DropIndexRequest) -> str:
 def validate_fulltext_predicate(predicate: FullTextPredicate) -> str:
     """Return a canonical full-text predicate string, or raise.
 
-    This is the *shape* check for a query Nova does not compose — the SQL
+    This is the *shape* check for a query LakeSpace does not compose — the SQL
     workspace owns statement assembly. It exists so the API can tell a client
     whether a ``WHERE`` predicate will use an inverted index, and to pin the
     documented forms. ``keyword`` is not a security boundary here (it is a
@@ -346,7 +346,7 @@ async def validate_predicate(predicate: FullTextPredicate, user: CurrentUser):
 
     Full-text predicates are pushdown-only: the engine accepts ``MATCH`` /
     ``MATCH_ANY`` / ``MATCH_ALL`` on an indexed column in a ``WHERE`` clause and
-    rejects them anywhere else. Nova does not rewrite the caller's statement, so
+    rejects them anywhere else. LakeSpace does not rewrite the caller's statement, so
     this endpoint is the contract check the SQL workspace (and the UI's search
     preview) can call before sending one.
     """

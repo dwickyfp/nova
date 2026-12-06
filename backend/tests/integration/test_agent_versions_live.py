@@ -18,8 +18,8 @@ from app.modules.agents.schemas import AgentCreateRequest
 
 @pytest.mark.asyncio
 async def test_save_publish_restore_with_real_audit() -> None:
-    if os.getenv("NOVA_RUN_LIVE_AGENT_VERSIONS") != "1":
-        pytest.skip("Set NOVA_RUN_LIVE_AGENT_VERSIONS=1 for live StarRocks check")
+    if os.getenv("LAKESPACE_RUN_LIVE_AGENT_VERSIONS") != "1":
+        pytest.skip("Set LAKESPACE_RUN_LIVE_AGENT_VERSIONS=1 for live StarRocks check")
 
     owner = f"version-test-{uuid4().hex}"
     agent_id = None

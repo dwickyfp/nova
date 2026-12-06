@@ -5,7 +5,7 @@ These tests pin the contract that decision established:
 
 * reference-only — nothing but the reference is ever persisted,
 * fail-closed — a provider failure raises, it never falls back to the inline
-  ``nova.yaml`` value,
+  ``lakespace.yaml`` value,
 * no stale cache — a failed fetch is not served from a prior success,
 * redacted failures — a resolved value never reaches an exception message, an
   audit row, an API response or a log line.
@@ -289,7 +289,7 @@ class TestInjectorUsesProviderWhenReferenceConfigured:
         )
 
     def test_provider_failure_never_falls_back_to_inline(self, monkeypatch):
-        """Acceptance 4: fail-closed, no nova.yaml credential as a substitute."""
+        """Acceptance 4: fail-closed, no lakespace.yaml credential as a substitute."""
         provider = FakeProvider(error=RuntimeError("AccessDenied"))
         monkeypatch.setattr(
             injector, "get_storage_connection", lambda name: self._conn(REF)
@@ -443,7 +443,7 @@ class TestAuditRecordsFactNotValue:
 
 
 class TestDefaultPathIsUnchanged:
-    """Acceptance 7: the nova.yaml-only path behaves exactly as before."""
+    """Acceptance 7: the lakespace.yaml-only path behaves exactly as before."""
 
     def test_connection_without_reference_reads_inline(self, monkeypatch):
         conn = StorageConnectionConfig(
@@ -514,7 +514,7 @@ class TestLoggingDoesNotLeak:
 
 
 class TestConfigParsing:
-    """``secret_ref`` loads from nova.yaml; absent means empty."""
+    """``secret_ref`` loads from lakespace.yaml; absent means empty."""
 
     def test_secret_ref_defaults_empty(self):
         conn = StorageConnectionConfig(
@@ -534,7 +534,7 @@ class TestConfigParsing:
 
         from app.core import config as config_module
 
-        nova = tmp_path / "nova.yaml"
+        nova = tmp_path / "lakespace.yaml"
         nova.write_text(
             yaml.safe_dump(
                 {
@@ -550,13 +550,13 @@ class TestConfigParsing:
                 }
             )
         )
-        monkeypatch.setattr(config_module.settings, "NOVA_CONFIG_PATH", str(nova))
-        config_module.load_nova_app_config.cache_clear()
+        monkeypatch.setattr(config_module.settings, "LAKESPACE_CONFIG_PATH", str(nova))
+        config_module.load_lakespace_app_config.cache_clear()
         try:
-            loaded = config_module.load_nova_app_config()
+            loaded = config_module.load_lakespace_app_config()
             assert loaded.storage_connections["aws_prod"].secret_ref == REF
         finally:
-            config_module.load_nova_app_config.cache_clear()
+            config_module.load_lakespace_app_config.cache_clear()
 
 
 @pytest.mark.usefixtures("fake_metadata_db")

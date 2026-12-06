@@ -1,6 +1,7 @@
 """Score recorded turns: deterministic checks first, then an LLM judge with a rubric.
 
-    cd backend && NOVA_BENCH_OUT=... NOVA_BENCH_JUDGE_BASE_URL=... NOVA_BENCH_JUDGE_API_KEY=... \\
+    cd backend && LAKESPACE_BENCH_OUT=... LAKESPACE_BENCH_JUDGE_BASE_URL=... \\
+        LAKESPACE_BENCH_JUDGE_API_KEY=... \\
         uv run python -m tests.benchmark.studio_capability.judge [--vision] [--sample 40]
 
 Five dimensions, 1 to 5, each with a short justification: accuracy,
@@ -46,7 +47,7 @@ TAXONOMY = (
     "action_not_done", "silent_failure",
 )
 
-RUBRIC = f"""You are a strict evaluator of Nova Studio, a governed business-analytics chat.
+RUBRIC = f"""You are a strict evaluator of LakeStudio, a governed business-analytics chat.
 A user under a restricted role asked a question; you see what Studio showed them.
 Score each dimension from 1 (broken) to 5 (excellent), with one or two sentences each.
 
@@ -96,7 +97,7 @@ single figure or short list must stay plain text (expected.absent names what mus
 not appear): a page, chart or map there is overbuilt_answer, ui at most 3. A what-if
 answer should offer a control whose scenario follows from the verified figures
 (control_inert if it changes nothing). Public places and road routes (PlaceMap) are
-checked by Nova: judge whether the places are the asked ones (place_wrong), whether
+checked by LakeSpace: judge whether the places are the asked ones (place_wrong), whether
 alternatives, stops and an optimised order appear when asked, and that a crossing
 between islands is explained rather than drawn as a road (route_wrong). A picture
 that is missing or unrelated is picture_missing; a stated "image unavailable" with a
@@ -242,7 +243,7 @@ def _reason(response: httpx.Response) -> str:
 
 
 #: Back-off after the gateway refuses a judge call, and how many in a row end the run.
-OUTAGE_WAIT_S = int(os.environ.get("NOVA_BENCH_OUTAGE_WAIT_S", "900"))
+OUTAGE_WAIT_S = int(os.environ.get("LAKESPACE_BENCH_OUTAGE_WAIT_S", "900"))
 MAX_REFUSALS = 4
 
 
@@ -411,7 +412,7 @@ def write_sample(out: Path, size: int) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out")
-    parser.add_argument("--model", default=os.environ.get("NOVA_BENCH_JUDGE_MODEL",
+    parser.add_argument("--model", default=os.environ.get("LAKESPACE_BENCH_JUDGE_MODEL",
                                                           "cx/gpt-6.2-astra"))
     parser.add_argument("--vision", action="store_true", help="attach screenshots")
     parser.add_argument("--force", action="store_true")
@@ -420,10 +421,14 @@ def main() -> None:
     parser.add_argument("--sample", type=int, default=40, help="size of judge_sample.jsonl")
     args = parser.parse_args()
     out = settings.out_dir(args.out)
-    base = os.environ.get("NOVA_BENCH_JUDGE_BASE_URL") or os.environ.get("NOVA_TEST_LLM_BASE_URL")
-    key = os.environ.get("NOVA_BENCH_JUDGE_API_KEY") or os.environ.get("NOVA_TEST_LLM_API_KEY")
+    base = os.environ.get("LAKESPACE_BENCH_JUDGE_BASE_URL") or os.environ.get(
+        "LAKESPACE_TEST_LLM_BASE_URL"
+    )
+    key = os.environ.get("LAKESPACE_BENCH_JUDGE_API_KEY") or os.environ.get(
+        "LAKESPACE_TEST_LLM_API_KEY"
+    )
     if not base or not key:
-        raise SystemExit("Set NOVA_BENCH_JUDGE_BASE_URL and NOVA_BENCH_JUDGE_API_KEY.")
+        raise SystemExit("Set LAKESPACE_BENCH_JUDGE_BASE_URL and LAKESPACE_BENCH_JUDGE_API_KEY.")
     manifest = out / "manifest.json"
     if manifest.is_file():
         tested = json.loads(manifest.read_text()).get("model")

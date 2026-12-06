@@ -59,7 +59,7 @@ class ScheduleAutomationTool:
     #: loop audits it); an unattended run can never schedule another automation.
     classification: ToolClassification = "destructive"
     requires_consent = True
-    #: What Nova says when the turn ends without this step succeeding.
+    #: What LakeSpace says when the turn ends without this step succeeding.
     not_done_message = "loop.not_scheduled"
 
     def preview(self, invocation: ToolInvocation) -> str:
@@ -109,7 +109,7 @@ class ScheduleAutomationTool:
         except MetadataOutcomeUnknown:
             # The write may have committed: asking again could schedule it twice.
             return _refused(
-                "Nova could not confirm whether the automation was saved. Check the "
+                "LakeSpace could not confirm whether the automation was saved. Check the "
                 "agent's automations before scheduling it again.", "OUTCOME_UNKNOWN",
                 recoverable=False)
         except (MetadataUnavailable, MetadataReadOnlyMaintenance, MetadataConflict):

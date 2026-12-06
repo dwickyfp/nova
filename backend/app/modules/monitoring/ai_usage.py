@@ -166,7 +166,7 @@ class AIUsageService:
                 row["created_at"],
                 row["user_name"],
                 "assistant",
-                "Workspace assistant" if row["workspace_file_id"] else "Nova Studio / Assistant",
+                "Workspace assistant" if row["workspace_file_id"] else "LakeStudio / Assistant",
                 row["model_name"],
                 row["prompt_tokens"],
                 row["completion_tokens"],

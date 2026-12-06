@@ -286,7 +286,7 @@ class McpToolRunner:
             )
             status = "FAILED"
         except mcp_client.McpError as exc:
-            # Client-side messages are Nova's own, safe to show (no endpoint or headers).
+            # Client-side messages are LakeSpace's own, safe to show (no endpoint or headers).
             logger.warning("MCP invocation failed: %s", type(exc).__name__)
             outcome = ToolOutcome(
                 ok=False, summary="", recoverable=True,

@@ -74,7 +74,7 @@ def catalog_config(directory: Path) -> dict:
 
 @pytest.fixture
 def warehouse(tmp_path, monkeypatch, request):
-    stack = os.environ.get("NOVA_INSPECT_TEST_CATALOG")
+    stack = os.environ.get("LAKESPACE_INSPECT_TEST_CATALOG")
     if not stack:
         pytest.skip("requires the disposable dataset inspection catalog")
     namespace = "inspect_" + uuid4().hex
@@ -217,3 +217,23 @@ async def test_endpoint_rejects_catalog_change_during_projection(
     old, new = before.json(), after.json()
     assert (old["source"]["physical_id"] != new["source"]["physical_id"]) == (change == "replace")
     assert old["schema_fingerprint"] != new["schema_fingerprint"]
+
+
+async def test_bound_dataset_values_and_role_masks(warehouse, api):
+    from app.sql_frontend.parameters import BoundParameters, ParameterSpec
+
+    schema, engine, ddl = warehouse
+    ddl(f"INSERT INTO lake.{schema}.staff VALUES (1, 8900), (2, 7400)")
+    specs = (ParameterSpec("ids", "integer", multiple=True),)
+    sql = f"SELECT salary FROM lake.{schema}.staff WHERE id IN (:ids) ORDER BY id"
+    cases = (("alice", "analyst", [[None]]), ("owner", "builder", [[7400]]))
+    for username, role, expected in cases:
+        identity = SecurityContext.from_session(_studio_user(username, role))
+        async with engine.connect_as_caller(username, "", identity=identity) as connection:
+            await connection.select_database("lake")
+            description = await connection.prepare_dataset(sql, specs)
+            assert description.relations == (("lake", schema, "staff"),)
+            result = await connection.execute(sql, role=role, database="lake", max_rows=4,
+                parameters=BoundParameters(specs, (("ids", (2, 3)),)))
+            assert result.rows == expected
+            assert result.engine_query_ids

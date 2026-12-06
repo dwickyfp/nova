@@ -11,14 +11,14 @@
 > [migration state](architecture/production-refactor/TRACEABILITY.md) for progress.
 
 > All persistent state lives in StarRocks `NOVA_SYSTEM` database.
-> No SQLite, no PostgreSQL. Nova is a pure StarRocks application.
+> No SQLite, no PostgreSQL. LakeSpace is a pure StarRocks application.
 
 ---
 
 ## Architecture
 
 ```
-┌─ nova.yaml + .env ─────────────────────────────────────┐
+┌─ lakespace.yaml + .env ─────────────────────────────────────┐
 │  Storage credentials (static, git-versioned)            │
 │  StarRocks connection (host, port, user, password)      │
 └─────────────────────────────────────────────────────────┘
@@ -52,7 +52,7 @@ CREATE TABLE NOVA_SYSTEM.CONFIG_STAGES (
     name                  VARCHAR(128) NOT NULL,
     database_name         VARCHAR(128) NOT NULL,
     schema_name           VARCHAR(128) NOT NULL,
-    storage_connection    VARCHAR(128) NOT NULL,  -- ref ke nova.yaml key
+    storage_connection    VARCHAR(128) NOT NULL,  -- ref ke lakespace.yaml key
     base_prefix           VARCHAR(512) NOT NULL,   -- "datalake/bronze/stage1"
     created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
     created_by            VARCHAR(128)
@@ -75,7 +75,7 @@ PROPERTIES(
 
 **App-level constraints (enforced in Python):**
 - Unique: `(database_name, schema_name, name)` — one stage name per schema
-- `storage_connection` must exist in `nova.yaml`
+- `storage_connection` must exist in `lakespace.yaml`
 
 ---
 
@@ -141,9 +141,9 @@ See [arch-06-nova-system-database.md](./arch-06-nova-system-database.md) for ful
 ## Entity Relationships
 
 ```
-nova.yaml.storage_connections.production ──┐
-nova.yaml.storage_connections.backup ──────┼── referenced by
-nova.yaml.storage_connections.archive ─────┘   CONFIG.STAGES.storage_connection
+lakespace.yaml.storage_connections.production ──┐
+lakespace.yaml.storage_connections.backup ──────┼── referenced by
+lakespace.yaml.storage_connections.archive ─────┘   CONFIG.STAGES.storage_connection
 
 CONFIG.STAGES (1) ──── (N) STAGE.FILE_MANIFEST (by stage_name)
 

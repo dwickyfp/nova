@@ -1,7 +1,7 @@
 # Architecture 05: Frontend Architecture
 
 > Status: HISTORICAL DESIGN, NON-NORMATIVE. The framework, routing, paths, and
-> examples below are an earlier design, not the implemented frontend. Nova uses
+> examples below are an earlier design, not the implemented frontend. LakeSpace uses
 > React/Vite and TanStack Router. Read [frontend instructions](../frontend/AGENTS.md),
 > [DESIGN.md](../DESIGN.md), and the current frontend manifests/configuration.
 
@@ -148,7 +148,7 @@ frontend/
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│  Nova                              [DATALAKE ▼] [bronze ▼]  │ ← Header
+│  LakeSpace                         [DATALAKE ▼] [bronze ▼]  │ ← Header
 ├──────────┬──────────────────────────────────────────────────┤
 │          │                                                   │
 │ 📊 SQL   │  ┌─ SQL Worksheet ──────────────────────────────┐│

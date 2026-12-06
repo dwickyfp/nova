@@ -1,6 +1,6 @@
-# SQL Documentation — Nova Dialect & StarRocks Queries
+# SQL Documentation — LakeSpace Dialect & StarRocks Queries
 
-> Complete reference for every SQL surface Nova exposes: the `@stage` dialect, the ML/AI statements, the `NOVA_SYSTEM` tables, the execution API, and the guardrails that constrain all of it.
+> Complete reference for every SQL surface LakeSpace exposes: the `@stage` dialect, the ML/AI statements, the `NOVA_SYSTEM` tables, the execution API, and the guardrails that constrain all of it.
 
 Engine: **StarRocks 4.1.4** (`525f624`, grammar pinned to tag `4.1.4`, commit `4a9848edf03f5c936dac664b2d52527f48e72eb0`).
 Backend: FastAPI + Python 3.11 (`backend/`).
@@ -9,10 +9,10 @@ Backend: FastAPI + Python 3.11 (`backend/`).
 
 ## Scope
 
-This folder documents the SQL that Nova accepts and the SQL it emits. It is written from the implementation — the pipeline, parser, translator, guards, and services — not from feature summaries. Every SQL example that appears here is either:
+This folder documents the SQL that LakeSpace accepts and the SQL it emits. It is written from the implementation — the pipeline, parser, translator, guards, and services — not from feature summaries. Every SQL example that appears here is either:
 
 - an input the pipeline accepts and rewrites (with the rewrite shown), or
-- a statement Nova refuses, with the exact error path named.
+- a statement LakeSpace refuses, with the exact error path named.
 
 No example contains a real storage or user credential. Placeholders (`'K'`, `'S'`, `'***'`) are used wherever the implementation would inject one.
 
@@ -32,7 +32,7 @@ No example contains a real storage or user credential. Placeholders (`'K'`, `'S'
 | 07 | `07-query-execution-api.md` | `POST /api/v1/query/execute`, `/explain`, `/history`, the request/response contract, and the multi-statement path. |
 | 08 | `08-native-starrocks-sql.md` | Plain StarRocks SQL that travels through the pipeline untouched. Parts that depend on upstream semantics are marked unverified pending the research comparison. |
 | 09 | `09-guardrails-invariants.md` | The guard patterns, destructive confirmation, credential redaction, and the invariants every document must respect. |
-| 10 | `10-starrocks-reference-comparison.md` | *Owned by the research workstream* — maps each Nova query to its official StarRocks 4.1.4 equivalent. |
+| 10 | `10-starrocks-reference-comparison.md` | *Owned by the research workstream* — maps each LakeSpace query to its official StarRocks 4.1.4 equivalent. |
 | 11 | `11-query-catalog.md` | *Owned by the research workstream* — the full catalog of queries with sources and confidence. |
 | 12 | [12-functional-test-matrix.md](12-functional-test-matrix.md) | Python/MySQL functional matrix, inventories, strict results, fixtures, live prerequisites, and completion gates. |
 
@@ -42,7 +42,7 @@ Documents `10` and `11` are produced by the StarRocks research workstream and re
 
 ## The pipeline in one picture
 
-Every statement a user hands Nova — through the SQL Workspace, the MySQL proxy, an ML training call, or a batch prediction — passes through the same five steps in the same order. This is the single most important fact about Nova SQL.
+Every statement a user hands LakeSpace — through the SQL Workspace, the MySQL proxy, an ML training call, or a batch prediction — passes through the same five steps in the same order. This is the single most important fact about LakeSpace SQL.
 
 ```
 user SQL
@@ -77,28 +77,28 @@ Only one object ever holds both forms, and its field names state which is which:
 
 ## Feature map
 
-### Nova custom SQL (intercepted before StarRocks)
+### LakeSpace custom SQL (intercepted before StarRocks)
 
 | Surface | Statement / function | Where |
 |---------|----------------------|-------|
 | Stage file access | `@stage[.path][/][.file.ext]` → `FILES()` | `02-stage-queries.md` |
 | ML model training | `CREATE ML_MODEL name TYPE=… TARGET=… AS SELECT …` | `03-ml-model-ddl.md` |
-| Classical ML inference | `ML_PREDICT(alias, features_json)` — intercepted by Nova's query service | `04-ml-predict-evaluate.md` |
+| Classical ML inference | `ML_PREDICT(alias, features_json)` — intercepted by LakeSpace's query service | `04-ml-predict-evaluate.md` |
 | LLM functions | `AI_COMPLETE`, `AI_SENTIMENT`, `AI_CLASSIFY`, `AI_SUMMARIZE`, `AI_EXTRACT`, `AI_TRANSLATE`, `AI_FILTER` | `05-ai-functions.md` |
-| Nova DDL (also intercepted) | `CREATE TASK …` lowered to `CONFIG_TASK*` metadata | `06-nova-system-tables.md` |
+| LakeSpace DDL (also intercepted) | `CREATE TASK …` lowered to `CONFIG_TASK*` metadata | `06-nova-system-tables.md` |
 
-`CREATE ML_MODEL` and `CREATE TASK` are **Nova statements**: they are parsed by Nova and never sent to StarRocks in their written form. The `AI_*` functions are **StarRocks global UDFs** registered by Nova at startup, so they execute inside the engine.
+`CREATE ML_MODEL` and `CREATE TASK` are **LakeSpace statements**: they are parsed by LakeSpace and never sent to StarRocks in their written form. The `AI_*` functions are **StarRocks global UDFs** registered by LakeSpace at startup, so they execute inside the engine.
 
-> **`ML_PREDICT` execution.** Nova's query service imports the SQL intercept from `backend/app/common/ml_intercept.py`; inference through Nova is not the placeholder UDF path. Direct engine connections do not use Nova's intercept. Supported forms and limitations are documented in `04-ml-predict-evaluate.md`.
+> **`ML_PREDICT` execution.** LakeSpace's query service imports the SQL intercept from `backend/app/common/ml_intercept.py`; inference through LakeSpace is not the placeholder UDF path. Direct engine connections do not use LakeSpace's intercept. Supported forms and limitations are documented in `04-ml-predict-evaluate.md`.
 
 ### Execution surfaces
 
-Nova SQL reaches the engine through exactly two user-facing paths:
+LakeSpace SQL reaches the engine through exactly two user-facing paths:
 
 1. **SQL Workspace** (UI) → `POST /api/v1/query/execute`.
 2. **MySQL proxy** on port **4406** → the same `QueryService`.
 
-The engine's native MySQL port (9030) is not a Nova surface and none of the `@stage` / credential-injection behaviour applies there. See `07-query-execution-api.md`.
+The engine's native MySQL port (9030) is not a LakeSpace surface and none of the `@stage` / credential-injection behaviour applies there. See `07-query-execution-api.md`.
 
 ---
 
@@ -106,11 +106,11 @@ The engine's native MySQL port (9030) is not a Nova surface and none of the `@st
 
 These are hard rules from `AGENTS.md`; the tests in `backend/tests/unit/` enforce them.
 
-1. **No credentials in user-visible output.** Storage credentials live in `nova.yaml` + `.env` and in memory. They never appear in `NOVA_SYSTEM` tables, API JSON, frontend state, logs, or error messages. This documentation obeys the same rule — see the placeholder convention below.
+1. **No credentials in user-visible output.** Storage credentials live in `lakespace.yaml` + `.env` and in memory. They never appear in `NOVA_SYSTEM` tables, API JSON, frontend state, logs, or error messages. This documentation obeys the same rule — see the placeholder convention below.
 2. **No credential-injection mechanism that could extract a secret.** The documents show that injection happens and what shape the result has; they do not show how to make the redactor fail or how to read a key back out.
-3. **`@stage` is a first-class abstraction.** It is rewritten to `FILES()` by Nova; the user never writes `s3://` paths or credentials, and the documentation never presents raw storage URIs as the user-facing form.
-4. **Nova SQL goes through the Workspace or `POST /api/v1/query/execute`** (or the proxy on 4406), never directly to port 9030.
-5. **StarRocks remains the RBAC source of truth.** Nova authenticates against StarRocks and executes user statements on the user's connection; Nova's own metadata reads (stage configs, system tables) do not widen what a statement can reach.
+3. **`@stage` is a first-class abstraction.** It is rewritten to `FILES()` by LakeSpace; the user never writes `s3://` paths or credentials, and the documentation never presents raw storage URIs as the user-facing form.
+4. **LakeSpace SQL goes through the Workspace or `POST /api/v1/query/execute`** (or the proxy on 4406), never directly to port 9030.
+5. **StarRocks remains the RBAC source of truth.** LakeSpace authenticates against StarRocks and executes user statements on the user's connection; LakeSpace's own metadata reads (stage configs, system tables) do not widen what a statement can reach.
 
 ### Placeholder convention
 
@@ -150,10 +150,10 @@ uv run pytest tests/unit/test_sql_guard.py tests/unit/test_sql_guard_bypass.py \
 
 Set A ⊎ Set B = 8 files, 331 tests. `09-guardrails-invariants.md` also reports "192 passed", but over **a different set** (it adds `test_audit_credential_redaction.py` and `test_defense_in_depth_hardening.py` while dropping some of Set B's files) — that is the other 192 and should not be added to these. Each document states the files it ran.
 
-`08-native-starrocks-sql.md` describes StarRocks-native behaviour that Nova does not re-implement; upstream questions are now cross-referenced to `10-starrocks-reference-comparison.md`, and anything still unanswered is marked `[BELUM TERVERIFIKASI]` there.
+`08-native-starrocks-sql.md` describes StarRocks-native behaviour that LakeSpace does not re-implement; upstream questions are now cross-referenced to `10-starrocks-reference-comparison.md`, and anything still unanswered is marked `[BELUM TERVERIFIKASI]` there.
 
-## Nova Streams
+## LakeSpace Streams
 
-[13 — Nova Streams](13-nova-streams.md) documents table change tracking:
+[13 — LakeSpace Streams](13-nova-streams.md) documents table change tracking:
 `CREATE/DROP/SHOW/DESCRIBE STREAM`, Standard and append-only Streams, reading
 and consuming them, `SYSTEM$STREAM_HAS_DATA`, supported sources and their limits.

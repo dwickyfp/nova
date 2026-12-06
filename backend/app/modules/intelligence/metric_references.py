@@ -1,6 +1,6 @@
 """Where a Semantic View metric is used (frames 15 "Used in" and 15f "Used by").
 
-Migration 0083 keeps ``semantic_metric_references``: agents and dashboards are
+Migration 0091 keeps ``semantic_metric_references``: agents and dashboards are
 indexed by triggers from their own definitions; a workspace SQL file is
 indexed here, in the transaction that saves it, from the metric names its text
 gives a semantic view. The count for a metric covers everyone and carries no

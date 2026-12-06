@@ -10,8 +10,9 @@ from uuid import UUID, uuid4, uuid5
 
 from psycopg.types.json import Jsonb
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
+from app.modules.query.provenance import current_dataset_query
 from app.modules.workspaces.metadata_sharing import WorkspaceMetadataScope
 
 from .bindings import (
@@ -136,7 +137,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         )
         row = await cursor.fetchone()
         if row is None:
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
         return row
 
     async def read(
@@ -145,11 +146,12 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         if revision is not None and (
             type(revision) is not int or not 1 <= revision <= 9_007_199_254_740_991
         ):
-            raise NovaException("Invalid document revision", status_code=422)
+            raise LakeSpaceException("Invalid document revision", status_code=422)
         head = await self._head(identity)
         if revision is not None and not draft:
             # A viewer reads the exact revision a publication pins. Revision row
             # security admits it only through a visible current publication.
+            await self.require_runnable_revision(identity, revision)
             document = await self._definition(identity, revision, head["kind"])
             return {"resource_id": identity, "revision": revision,
                     "metadata_revision": head["metadata_revision"],
@@ -158,6 +160,8 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         if draft:
             await self._permission(identity, "edit")
             revision = head["draft_revision"] if revision is None else revision
+            if current_dataset_query() is not None:
+                await self.require_runnable_revision(identity, revision)
         else:
             cursor = await self.connection.execute(
                 "SELECT revision FROM nova_meta.viz_publications WHERE publication_id=%s",
@@ -165,13 +169,51 @@ class VizDocumentRepository(WorkspaceMetadataScope):
             )
             publication = await cursor.fetchone()
             if publication is None:
-                raise NovaException("This document has not been published", status_code=404)
+                raise LakeSpaceException("This document has not been published", status_code=404)
             revision = publication["revision"]
+            await self.require_runnable_revision(identity, revision)
         document = await self._definition(identity, revision, head["kind"])
         return {"resource_id": identity, "revision": revision,
                 "metadata_revision": head["metadata_revision"],
                 "grants_revision": head["grants_revision"],
                 "publication_id": head["current_publication_id"], "definition": document}
+
+    async def require_runnable_revision(self, identity: UUID, revision: int) -> None:
+        await self._transaction()
+        cursor = await self.connection.execute(
+            "SELECT 1 FROM nova_meta.viz_archival_publications WHERE resource_id=%s "
+            "AND revision=%s LIMIT 1", (identity,revision),
+        )
+        if await cursor.fetchone():
+            raise LakeSpaceException(
+                "This archived publication needs a reviewed replacement revision", status_code=409,
+            )
+
+    async def rebind_window(self, window: UUID) -> dict[str, Any]:
+        await self._transaction()
+        cursor = await self.connection.execute(
+            "SELECT deadline FROM nova_meta.viz_rebind_windows "
+            "WHERE window_id=%s AND outcome IS NULL AND deadline>clock_timestamp()", (window,),
+        )
+        row = await cursor.fetchone()
+        if not row:
+            raise LakeSpaceException("Review window is unavailable or has ended", status_code=409)
+        return row
+
+    async def approve_rebind(
+        self, window: UUID, identity: UUID, revision: int, metadata_revision: int,
+        digest: str, count: int, fields: list[tuple[int, bool]],
+    ) -> None:
+        await self._transaction()
+        await self.connection.execute(
+            "INSERT INTO nova_meta.viz_rebind_receipts "
+            " (window_id,dataset_id,revision,metadata_revision,proposal_digest,"
+            "field_count,field_index,exact_match) "
+            "SELECT %s,%s,%s,%s,%s,%s,i,e FROM jsonb_to_recordset(%s) AS f(i integer,e boolean) "
+            "ON CONFLICT DO NOTHING",
+            (window, identity, revision, metadata_revision, digest, count,
+             Jsonb([{"i": i, "e": exact} for i, exact in fields])),
+        )
 
     async def head(self, identity: UUID) -> dict[str, Any]:
         """The visible resource row (kind, workspace, revisions); row security decides."""
@@ -179,13 +221,13 @@ class VizDocumentRepository(WorkspaceMetadataScope):
 
     async def require_kind(self, identity: UUID, kind: Kind) -> None:
         if (await self._head(identity))["kind"] != kind:
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
 
     async def dashboard_datasets(self, identity: UUID, revision: int) -> dict[str, Any]:
         snapshot = await self.read(identity, draft=True, revision=revision)
         document = snapshot["definition"]
         if not isinstance(document, DashboardDefinition):
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
         references = document.datasets
         if not references:
             return {"dashboard_id": identity, "revision": revision, "datasets": []}
@@ -267,6 +309,8 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         head = await self._head(identity)
         if type(revision) is not int or not 1 <= revision <= 2**53 - 1:
             raise ValueError("Invalid document revision")
+        if current_dataset_query() is not None:
+            await self.require_runnable_revision(identity, revision)
         # Revision RLS admits editors and the exact versions pinned by a current
         # publication visible to this actor. A resource grant alone is not enough.
         return await self._definition(identity, revision, head["kind"])
@@ -295,7 +339,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         """The dashboard an editor may add a picture to: where its files live."""
         head = await self._head(identity)
         if head["kind"] != "dashboard":
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
         await self._permission(identity, "edit")
         return {"workspace_id": head["workspace_id"], "owner_name": head["owner_name"]}
 
@@ -315,14 +359,14 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         """A picture of this dashboard; row security admits viewers of the dashboard only."""
         head = await self._head(identity)
         if head["kind"] != "dashboard":
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
         cursor = await self.connection.execute(
             f"SELECT {self._ASSET_COLUMNS} FROM nova_meta.viz_assets "
             "WHERE resource_id=%s AND asset_id=%s", (identity, asset_id),
         )
         row = await cursor.fetchone()
         if row is None:
-            raise NovaException("Image not found", status_code=404)
+            raise LakeSpaceException("Image not found", status_code=404)
         return dict(row)
 
     async def add_comment(self, identity: UUID, comment_id: UUID, body: str, *,
@@ -345,7 +389,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         )
         row = await cursor.fetchone()
         if row is None:
-            raise NovaException("Comment not found", status_code=404)
+            raise LakeSpaceException("Comment not found", status_code=404)
         return dict(row)
 
     async def resolve_comment(self, identity: UUID, comment_id: UUID,
@@ -396,7 +440,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         )
         head = await cursor.fetchone()
         if head is None:
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
         return {"revision": head["grants_revision"], "grants": await self.grants(identity)}
 
     async def receipt(self, identity: UUID | None, operation_id: UUID) -> dict[str, Any]:
@@ -417,7 +461,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         )
         row = await cursor.fetchone()
         if row is None:
-            raise NovaException("Operation receipt not found", status_code=404)
+            raise LakeSpaceException("Operation receipt not found", status_code=404)
         return self._receipt(row)
 
     async def events(
@@ -447,9 +491,9 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         )
         row = await cursor.fetchone()
         if row is None:
-            raise NovaException("Document revision not found", status_code=404)
+            raise LakeSpaceException("Document revision not found", status_code=404)
         if hashlib.sha256(canonical(row["definition"])).hexdigest() != row["digest"]:
-            raise NovaException("Document integrity verification failed", status_code=503)
+            raise LakeSpaceException("Document integrity verification failed", status_code=503)
         return row["definition"]
 
     async def _definition(self, identity: UUID, revision: int, kind: str) -> Document:
@@ -745,7 +789,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         head = await self._head(identity, lock=lock)
         await self._permission(identity, "edit")
         if head["kind"] != "dashboard":
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
         if head["draft_revision"] != expected_revision:
             raise MetadataConflict()
         cursor = await self.connection.execute(
@@ -832,6 +876,16 @@ class VizDocumentRepository(WorkspaceMetadataScope):
             raise MetadataConflict()
         document = await self._definition(identity, head["draft_revision"], head["kind"])
         references = await self._references(document, head["workspace_id"])
+        await self.require_runnable_revision(identity, head["draft_revision"])
+        if references:
+            archived = await self.connection.execute(
+                "SELECT 1 FROM nova_meta.viz_archival_publications a "
+                "JOIN jsonb_to_recordset(%s) AS refs(resource_id uuid,revision bigint) "
+                "USING (resource_id,revision) LIMIT 1",
+                (Jsonb([{"resource_id": str(i), "revision": r} for i, r in references]),),
+            )
+            if await archived.fetchone():
+                raise LakeSpaceException("A pinned source needs a reviewed rebind", status_code=409)
         publication_id = uuid4()
         await self.connection.execute(
             "INSERT INTO nova_meta.viz_publications"
@@ -872,7 +926,8 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         )
         publication = await cursor.fetchone()
         if publication is None:
-            raise NovaException("Publication not found", status_code=404)
+            raise LakeSpaceException("Publication not found", status_code=404)
+        await self.require_runnable_revision(identity, publication["revision"])
         document = await self._definition(identity, publication["revision"], head["kind"])
         await self._references(document, head["workspace_id"])
         return await self._replace(head, document, request.operation_id, digest, kind="restore")
@@ -927,7 +982,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
             return prior
         head = await self._head(identity, lock=True)
         if head["kind"] != kind:
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
         if head["owner_name"] != self.actor.principal:
             raise MetadataPermissionDenied()
         if head["draft_revision"] != request.expected_revision:

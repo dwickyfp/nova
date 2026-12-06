@@ -54,7 +54,7 @@ from typing import Annotated, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 
 SCHEMA = "studio-artifact/1"
 KINDS = ("sheet", "doc", "slides", "canvas", "whiteboard", "chart")
@@ -69,7 +69,7 @@ _KEY = re.compile(r"^[A-Za-z0-9_.:\-]{8,128}$")
 _PRINCIPAL = re.compile(r"^[A-Za-z0-9_.@\-]{1,128}$")
 
 
-class ArtifactError(NovaException):
+class ArtifactError(LakeSpaceException):
     """A refusal with a plain message and a stable reason code."""
 
     def __init__(self, message: str, *, code: str, status_code: int = 400) -> None:

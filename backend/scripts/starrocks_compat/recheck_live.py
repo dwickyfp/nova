@@ -1,7 +1,7 @@
 """Repeatable live re-check of pipes, Kafka routine loads and Iceberg catalogs.
 
 Runs the core documented flows of StarRocks compat W3 (pipes over a stage),
-W8 (routine load from Kafka) and W9 (Iceberg REST catalog) through Nova's HTTP
+W8 (routine load from Kafka) and W9 (Iceberg REST catalog) through LakeSpace's HTTP
 API on the shared development stack, including the governance checks with the
 QA user ``alice`` (role ``marketing``). Every object it creates carries the
 run suffix and is removed at the end, also after a failure. Ranger grants are
@@ -33,7 +33,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from unload_live import ROOT, Nova  # noqa: E402
+from unload_live import ROOT, LakeSpace  # noqa: E402
 
 from app.integrations.ranger.client import ranger_client  # noqa: E402
 from app.integrations.ranger.compiler import compile_access_policy  # noqa: E402
@@ -137,7 +137,7 @@ def drop_policies(names: list[str]) -> None:
 # ── W3 pipes ────────────────────────────────────────────────────────────────
 
 
-def pipes(rec: Recorder, admin: Nova, policies: list[str]) -> None:
+def pipes(rec: Recorder, admin: LakeSpace, policies: list[str]) -> None:
     section = "W3 pipes"
     db = f"compat_recheck_pipe_{RUN}"
     stage = f"pipe_landing_{RUN}"
@@ -189,7 +189,7 @@ def pipes(rec: Recorder, admin: Nova, policies: list[str]) -> None:
         names=policies,
     )
     time.sleep(8)
-    alice = Nova("alice", db)
+    alice = LakeSpace("alice", db)
     refused = alice.run(
         "CREATE PIPE p_url AS INSERT INTO orders SELECT * FROM FILES("
         '"path" = "s3://lake/x/*.csv", "format" = "csv")'
@@ -262,7 +262,7 @@ def pipes(rec: Recorder, admin: Nova, policies: list[str]) -> None:
         section, "no storage address in results", "s3://" not in text and "s3a://" not in text
     )
     # alice with her other role, finance, which has no grant on this database.
-    other = Nova("alice", db)
+    other = LakeSpace("alice", db)
     switched = other.client.post(
         "/api/v1/auth/switch-role", headers=other.headers, json={"role": "finance"}
     )
@@ -296,7 +296,7 @@ def kafka_produce(topic: str, lines: list[str]) -> int:
             "docker",
             "exec",
             "-i",
-            "nova-kafka",
+            "lakespace-kafka",
             "/opt/kafka/bin/kafka-console-producer.sh",
             "--bootstrap-server",
             "kafka:9092",
@@ -316,7 +316,7 @@ def kafka_delete_topic(topic: str) -> None:
         [
             "docker",
             "exec",
-            "nova-kafka",
+            "lakespace-kafka",
             "/opt/kafka/bin/kafka-topics.sh",
             "--bootstrap-server",
             "kafka:9092",
@@ -329,7 +329,7 @@ def kafka_delete_topic(topic: str) -> None:
     )
 
 
-def routine_load(rec: Recorder, admin: Nova, policies: list[str]) -> None:
+def routine_load(rec: Recorder, admin: LakeSpace, policies: list[str]) -> None:
     section = "W8 routine load"
     db = f"compat_recheck_rl_{RUN}"
     conn = f"recheck_kafka_{RUN}"
@@ -384,7 +384,7 @@ def routine_load(rec: Recorder, admin: Nova, policies: list[str]) -> None:
         }
     )
     rec.check(section, "no broker address or secret in SHOW", not leaking, columns=leaking)
-    alice_show = Nova("alice", db).run(f"SHOW ROUTINE LOAD FOR {db}.orders_csv")
+    alice_show = LakeSpace("alice", db).run(f"SHOW ROUTINE LOAD FOR {db}.orders_csv")
     rec.check(
         section,
         "a role without access cannot read the job",
@@ -413,7 +413,7 @@ def routine_load(rec: Recorder, admin: Nova, policies: list[str]) -> None:
         f'"kafka_topic" = "{topic}")'
     )
     rec.check(section, "native broker list refused", not _ok(raw), **_brief(raw))
-    alice = Nova("alice", db)
+    alice = LakeSpace("alice", db)
     denied = alice.run(
         f'CREATE ROUTINE LOAD {db}.alice_job ON orders COLUMNS TERMINATED BY "," '
         f'FROM KAFKA ("kafka_connection" = "{conn}", "kafka_topic" = "{topic}")'
@@ -433,7 +433,7 @@ def routine_load(rec: Recorder, admin: Nova, policies: list[str]) -> None:
 # ── W9 Iceberg ──────────────────────────────────────────────────────────────
 
 
-def iceberg(rec: Recorder, admin: Nova, policies: list[str]) -> None:
+def iceberg(rec: Recorder, admin: LakeSpace, policies: list[str]) -> None:
     section = "W9 iceberg"
     conn, catalog, db = f"recheck_ice_{RUN}", f"recheck_lake_{RUN}", f"recheck_{RUN}"
     admin.database = None  # type: ignore[assignment]
@@ -495,7 +495,7 @@ def iceberg(rec: Recorder, admin: Nova, policies: list[str]) -> None:
             _ok(travel) and str(travel["rows"][0][0]) == "2",
             **_brief(travel),
         )
-    alice = Nova("alice", None)  # type: ignore[arg-type]
+    alice = LakeSpace("alice", None)  # type: ignore[arg-type]
     before = alice.run(f"SELECT * FROM {catalog}.{db}.orders")
     rec.check(section, "alice denied before a grant", not _ok(before), **_brief(before))
     ranger(
@@ -540,7 +540,7 @@ def iceberg(rec: Recorder, admin: Nova, policies: list[str]) -> None:
 # ── W5 backup API (repositories on a stage) ────────────────────────────────
 
 
-def backup_api(rec: Recorder, admin: Nova, policies: list[str]) -> None:
+def backup_api(rec: Recorder, admin: LakeSpace, policies: list[str]) -> None:
     section = "W5 backup API"
     db, stage, repo = f"compat_recheck_bk_{RUN}", f"bk_stage_{RUN}", f"recheck_repo_{RUN}"
     admin.database = None  # type: ignore[assignment]
@@ -595,7 +595,7 @@ def backup_api(rec: Recorder, admin: Nova, policies: list[str]) -> None:
         and not any(s in text for s in SECRETS),
         status=listed.status_code,
     )
-    alice = Nova("alice", None)  # type: ignore[arg-type]
+    alice = LakeSpace("alice", None)  # type: ignore[arg-type]
     denied = alice.client.post(
         "/api/v1/backup/repositories",
         headers=alice.headers,
@@ -619,7 +619,7 @@ def main() -> None:
     args = parser.parse_args()
     rec = Recorder()
     policies: list[str] = []
-    admin = Nova("nova_admin", None)  # type: ignore[arg-type]
+    admin = LakeSpace("nova_admin", None)  # type: ignore[arg-type]
     SECRETS.append(admin._secret)
     sections = {
         "pipes": pipes,
@@ -647,7 +647,7 @@ def main() -> None:
     report = {
         "run": RUN,
         "date": time.strftime("%Y-%m-%d %H:%M:%S %z"),
-        "through": "Nova HTTP API at 127.0.0.1:5173 as nova_admin, alice (marketing), bob",
+        "through": "LakeSpace HTTP API at 127.0.0.1:5173 as nova_admin, alice (marketing), bob",
         "summary": {
             "steps": len(rec.steps),
             "passed": len(rec.steps) - len(failed),

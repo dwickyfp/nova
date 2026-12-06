@@ -97,9 +97,25 @@ usual, and can test and apply improvements such as refreshing table statistics.
   buttons to **Run sandbox experiment**, **Approve this version**, **Apply
   validated change**, or **Reject**.
 
+For gateway experiments, enroll a separate execution user and role with
+privileges confined to the sandbox database. LakeSpace checks this when you
+enroll and when a job opens its sandbox session. If you change the enrollment
+or grant the role access outside the sandbox, pending jobs lose that binding.
+Source diagnostics continue to use the enrolled source role.
+
 Autopilot needs enough history before it reports a slowdown: it compares
 30-minute windows against up to 14 days of past runs.
 
 Workload observations arrive asynchronously. If recording is unavailable, a
 query can still succeed, but Autopilot may have gaps in its evidence. Query
 success alone does not confirm that an observation was recorded.
+
+On the LakeSpace engine, Autopilot analyzes a query under the role that ran it.
+It records a query family only when the gateway can bind the source objects.
+A replay sample also requires an enabled enrollment that maps every source
+table to the sandbox. Sorting with ambiguous ties cannot establish ordered
+result equivalence.
+
+Autopilot refuses StarRocks materialized-view creation, asynchronous refresh
+changes and cloning from a saved view definition on LakeSpace. Dynamic-table
+recommendations and sandbox refresh are planned for the cutover.

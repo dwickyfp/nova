@@ -1,7 +1,7 @@
-"""Nova Notebook runtimes: lifecycle, queue, execution, cancel, security.
+"""LakeSpace Notebook runtimes: lifecycle, queue, execution, cancel, security.
 
-The sandbox is a fake provider that behaves like execd + nova_runtime: it
-answers the trusted calls (bootstrap, begin, end, run_sql) with Nova payloads
+The sandbox is a fake provider that behaves like execd + lakespace_runtime: it
+answers the trusted calls (bootstrap, begin, end, run_sql) with LakeSpace payloads
 and runs a tiny "user code" language (print, errors, sleeping). Redis is
 fakeredis, so queues, leases, locks and streams are the real commands.
 """
@@ -65,8 +65,8 @@ class FakeProvider:
             raise SandboxGone("gone")
         self.ran.append(code)
         await sink(KernelEvent(type="init", text=f"k-{len(self.ran)}"))
-        if "__nova__." in code:
-            call = re.search(r"__nova__\.(\w+)\((.*)\)$", code, re.S)
+        if "__lakespace__." in code:
+            call = re.search(r"__lakespace__\.(\w+)\((.*)\)$", code, re.S)
             name = call.group(1)
             if name in self.stall:
                 await asyncio.Event().wait()
@@ -405,7 +405,7 @@ async def test_each_cell_starts_in_the_notebooks_database(env):
                              base_revision=5, on_error="stop", idempotency_key=None)
     await drain(env["worker"])
     begins = [json.loads(eval(re.search(r"begin\((.*)\)$", code).group(1)))  # noqa: S307
-              for code in env["provider"].ran if "__nova__.begin(" in code]
+              for code in env["provider"].ran if "__lakespace__.begin(" in code]
     assert begins and begins[-1]["database"] == "ml_db"
     assert env["store"].executions[0]["status"] == "succeeded"
 
@@ -501,8 +501,8 @@ async def test_a_kernel_that_died_is_restarted_with_nova_bootstrapped(env):
     assert env["provider"].restarts == 1
     runtime = await state.active_runtime(CH)
     assert runtime.status == "READY" and runtime.generation == 2
-    # The new kernel ran Nova's bootstrap, so novaduck and SQL cells work again.
-    assert any("__nova__.bootstrap" in code for code in env["provider"].ran[-3:])
+    # The new kernel ran LakeSpace's bootstrap, so lakespace and SQL cells work again.
+    assert any("__lakespace__.bootstrap" in code for code in env["provider"].ran[-3:])
     assert "runtime.restarted" in [name for name, _ in await events_of(env["redis"])]
 
 
@@ -517,13 +517,13 @@ async def test_cells_queued_before_a_restart_do_not_run_after_it(env):
 
 async def test_stop_kills_the_sandbox_and_revokes_nova_access(env):
     runtime = await started(env)
-    assert await env["redis"].keys("nova:nb:token:*")
+    assert await env["redis"].keys("lakespace:nb:token:*")
     await env["service"].stop(env["user"], "nb-1")
     await drain(env["worker"])
     assert env["provider"].killed == ["sb-1"]
     assert await state.active_runtime(CH) is None
     assert not await env["redis"].exists(state.rt_key(runtime.id))
-    assert not await env["redis"].keys("nova:nb:token:*")
+    assert not await env["redis"].keys("lakespace:nb:token:*")
     status = await env["service"].status(env["user"], "nb-1")
     assert status["runtime"]["status"] == "STOPPED"
 
@@ -535,7 +535,7 @@ async def test_a_role_switch_rotates_the_runtime_credential(env):
     await env["service"].run(user, "nb-1", mode="cell", cell_id="c1", base_revision=5,
                              on_error="stop", idempotency_key=None)
     await drain(env["worker"])
-    assert any("__nova__.rotate" in code for code in env["provider"].ran)
+    assert any("__lakespace__.rotate" in code for code in env["provider"].ran)
     runtime = await state.active_runtime(CH)
     assert runtime.token_role == "finance" and runtime.active_role == "finance"
 

@@ -8,16 +8,16 @@ Two 4.1 behaviours the unit tests cannot see are asserted here:
 
 1. ``ALTER TABLE ... ADD INDEX ... USING GIN`` is **rejected unless the table has
    ``replicated_storage=false``** (or was created on 4.0+, where the engine
-   disables it automatically). The Nova create path does not set that table
+   disables it automatically). The LakeSpace create path does not set that table
    property — it is the caller's table — so the L3 test creates the fixture with
-   it, mirroring how a Nova DDL table would be created.
+   it, mirroring how a LakeSpace DDL table would be created.
 2. ``MATCH`` / ``MATCH_ANY`` / ``MATCH_ALL`` are **pushdown-only**: they are
    accepted against a GIN-indexed column in a ``WHERE`` clause and rejected
    anywhere else. This is the constraint the API's notes claim, so it is
    asserted rather than described.
 
 StarRocks is optional: when unreachable the module skips rather than fails.
-Point at an already-running engine via ``NOVA_ORCH_SR_PORT`` (default 29030).
+Point at an already-running engine via ``LAKESPACE_ORCH_SR_PORT`` (default 29030).
 """
 
 from __future__ import annotations
@@ -35,11 +35,11 @@ from tests.integration._stack import (
     shared_stack_host_port,
 )
 
-_EXPLICIT_PORT = os.getenv("NOVA_ORCH_SR_PORT")
-SR_HOST = os.getenv("NOVA_ORCH_SR_HOST", "127.0.0.1")
-SR_PORT = _EXPLICIT_PORT or shared_stack_host_port("NOVA_TEST_FE_MYSQL_PORT", 29030)
-SR_USER = os.getenv("NOVA_ORCH_SR_USER", "root")
-SR_PASSWORD = os.getenv("NOVA_ORCH_SR_PASSWORD") or root_password()
+_EXPLICIT_PORT = os.getenv("LAKESPACE_ORCH_SR_PORT")
+SR_HOST = os.getenv("LAKESPACE_ORCH_SR_HOST", "127.0.0.1")
+SR_PORT = _EXPLICIT_PORT or shared_stack_host_port("LAKESPACE_TEST_FE_MYSQL_PORT", 29030)
+SR_USER = os.getenv("LAKESPACE_ORCH_SR_USER", "root")
+SR_PASSWORD = os.getenv("LAKESPACE_ORCH_SR_PASSWORD") or root_password()
 
 DB = "nova_inverted_probe"
 TABLE = "articles"
@@ -68,10 +68,10 @@ async def engine(request):
     try:
         async with conn.cursor() as cur:
             # 4.1.4 gates full-text inverted indexes behind this FE config. The
-            # engine's own error names it, so it is not a Nova invention:
+            # engine's own error names it, so it is not a LakeSpace invention:
             #   The inverted index is disabled, enable it by setting FE config
             #   `enable_experimental_gin` to true.
-            # A production Nova deployment must set it in fe.conf or run the
+            # A production LakeSpace deployment must set it in fe.conf or run the
             # same ADMIN statement; the API surfaces the engine's message
             # verbatim when it is off, which is why this fixture turns it on.
             await cur.execute('ADMIN SET FRONTEND CONFIG ("enable_experimental_gin" = "true")')

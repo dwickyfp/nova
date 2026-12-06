@@ -12,8 +12,8 @@ if TYPE_CHECKING:
     from app.common.responses import SanitizingJSONResponse
 
 
-class NovaException(Exception):
-    """Base exception for Nova backend."""
+class LakeSpaceException(Exception):
+    """Base exception for LakeSpace backend."""
 
     def __init__(self, message: str, status_code: int = 500):
         self.message = message
@@ -21,42 +21,42 @@ class NovaException(Exception):
         super().__init__(message)
 
 
-class InvalidCredentialsError(NovaException):
+class InvalidCredentialsError(LakeSpaceException):
     """Authentication failed — wrong username or password."""
 
     def __init__(self, message: str = "Invalid credentials"):
         super().__init__(message, status_code=401)
 
 
-class SessionExpiredError(NovaException):
+class SessionExpiredError(LakeSpaceException):
     """Session not found or expired in Redis."""
 
     def __init__(self, message: str = "Session expired"):
         super().__init__(message, status_code=401)
 
 
-class ForbiddenSQLError(NovaException):
+class ForbiddenSQLError(LakeSpaceException):
     """SQL statement blocked by guard (e.g. ACCOUNTADMIN protection)."""
 
     def __init__(self, message: str = "Operation not permitted"):
         super().__init__(message, status_code=403)
 
 
-class InsufficientRoleError(NovaException):
+class InsufficientRoleError(LakeSpaceException):
     """User lacks required role for this operation."""
 
     def __init__(self, message: str = "Insufficient privileges"):
         super().__init__(message, status_code=403)
 
 
-class SetupRequiredError(NovaException):
+class SetupRequiredError(LakeSpaceException):
     """First login — admin password must be changed."""
 
     def __init__(self, message: str = "Setup required"):
         super().__init__(message, status_code=200)  # 200 with SETUP_REQUIRED status
 
 
-class StarRocksError(NovaException):
+class StarRocksError(LakeSpaceException):
     """StarRocks query execution error.
 
     ``engine_code`` is the MySQL-protocol error number the engine returned, when
@@ -101,7 +101,7 @@ class StarRocksError(NovaException):
         return self.engine_code in self.CAPACITY_CODES
 
 
-class StorageError(NovaException):
+class StorageError(LakeSpaceException):
     """S3/MinIO storage operation error.
 
     Defaults to 500 only for genuinely unexpected shapes. Callers that can
@@ -118,8 +118,8 @@ class StorageUnavailableError(StorageError):
     """Storage backend unreachable or misconfigured (endpoint down, bad creds).
 
     503 rather than 500: the failure is on the storage dependency, not in
-    Nova's own logic, and the client can retry once an operator restores it.
-    The message is always a Nova-authored summary — never the raw client
+    LakeSpace's own logic, and the client can retry once an operator restores it.
+    The message is always a LakeSpace-authored summary — never the raw client
     error, which echoes the endpoint and access key.
     """
 
@@ -141,9 +141,9 @@ class WorkspaceNotReadyError(StorageError):
 def register_exception_handlers(app: FastAPI) -> None:
     """Register all custom exception handlers on the FastAPI app."""
 
-    @app.exception_handler(NovaException)
+    @app.exception_handler(LakeSpaceException)
     async def nova_exception_handler(
-        request: Request, exc: NovaException
+        request: Request, exc: LakeSpaceException
     ) -> "SanitizingJSONResponse":
         # Deliberately *not* a plain ``JSONResponse``: ``exc.message`` can carry
         # an engine error that echoes the statement StarRocks rejected, and for
@@ -178,7 +178,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         # the storage keys. Registering this handler applies the same
         # fail-closed value-only redaction to every ``HTTPException`` in the
         # app, including routes added later, which is why it is done here rather
-        # than by re-plumbing each router to a ``NovaException``.
+        # than by re-plumbing each router to a ``LakeSpaceException``.
         #
         # ``detail`` is preserved (not stringified) because FastAPI allows any
         # JSON-able detail; the sanitizer walks dicts/lists recursively.

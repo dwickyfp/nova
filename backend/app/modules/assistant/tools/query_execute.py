@@ -40,6 +40,7 @@ from app.modules.assistant.tools import (
     report_tool_progress,
 )
 from app.modules.assistant.tools.redaction import redact_rows
+from app.sql_frontend.engine import current_engine
 
 logger = logging.getLogger(__name__)
 
@@ -95,9 +96,7 @@ def _is_show_views(statements: list[str]) -> bool:
     return (
         len(statements) == 1
         and policy.lexically_allowed(statements[0])
-        and re.match(
-            r"SHOW\s+VIEWS\b", strip_sql_comments(statements[0]).strip(), re.IGNORECASE
-        )
+        and re.match(r"SHOW\s+VIEWS\b", strip_sql_comments(statements[0]).strip(), re.IGNORECASE)
         is not None
     )
 
@@ -170,10 +169,32 @@ class QueryExecuteTool:
             return "denied"
         from app.common.sql_guard import split_sql_statements
 
+        if current_engine().analyzes_statements:
+            # Only the engine classifies here (``classify``); until it has,
+            # the payload is never read-only.
+            return "destructive"
         if _is_show_views(split_sql_statements(sql)):
             # Answered with a repair hint; nothing reaches the engine.
             return "read_only"
         return policy.tool_classification(sql)
+
+    async def classify(self, invocation: ToolInvocation, context: Any) -> ToolClassification:
+        """The classification consent is decided on (W5 R11).
+
+        On an engine that analyses statements, the engine classifies the
+        payload on the caller's own session; elsewhere this is
+        :meth:`classification_for`. ``run`` asks the engine again before
+        anything executes, so a payload that changed between consent and run
+        is classified as it runs.
+        """
+        classification = self.classification_for(invocation)
+        if classification in ("session_change", "denied") or not (
+            current_engine().analyzes_statements
+        ):
+            return classification
+        classification, _ = await _classify_on_engine(_sql_from(invocation), context)
+        self._classification = classification
+        return classification
 
     async def run(self, invocation: ToolInvocation, context: Any) -> ToolOutcome:
         """Execute the payload on the requesting user's connection."""
@@ -200,11 +221,15 @@ class QueryExecuteTool:
                 "configured business tool. Use Neva for database exploration."
             )
             await self._audit(
-                context=context, username=username, sql=_safe_redact(sql), status="DENIED",
-                decision="denied", error_message=detail, rows_affected=0,
+                context=context,
+                username=username,
+                sql=_safe_redact(sql),
+                status="DENIED",
+                decision="denied",
+                error_message=detail,
+                rows_affected=0,
             )
-            return ToolOutcome(ok=False, summary="", error=detail,
-                               error_class="POLICY_VIOLATION")
+            return ToolOutcome(ok=False, summary="", error=detail, error_class="POLICY_VIOLATION")
 
         from app.common.sql_guard import split_sql_statements
 
@@ -219,24 +244,37 @@ class QueryExecuteTool:
         if requested_role is not None:
             return await self._switch_role(requested_role, sql, context)
 
+        on_engine = current_engine().analyzes_statements
         # The engine has no SHOW VIEWS, so the grammar refuses it; answer with
         # the supported spelling instead of a bare refusal. Nothing executes.
-        if _is_show_views(statements):
+        if not on_engine and _is_show_views(statements):
             detail = (
                 "StarRocks does not support SHOW VIEWS. Query TABLE_NAME from "
                 "information_schema.views, filtering TABLE_SCHEMA to the requested database. "
                 "For one view's definition, use SHOW CREATE VIEW db.view_name."
             )
             await self._audit(
-                context=context, username=username, sql=_safe_redact(sql), status="ERROR",
-                decision="approved", error_message=detail, rows_affected=0,
+                context=context,
+                username=username,
+                sql=_safe_redact(sql),
+                status="ERROR",
+                decision="approved",
+                error_message=detail,
+                rows_affected=0,
             )
             return ToolOutcome(
-                ok=False, summary="", error=detail,
-                error_class="UNSUPPORTED_SQL", recoverable=True,
+                ok=False,
+                summary="",
+                error=detail,
+                error_class="UNSUPPORTED_SQL",
+                recoverable=True,
             )
 
-        classification, decisions = policy.classify_statements(statements)
+        classification, decisions = (
+            await _classify_on_engine(sql, context)
+            if on_engine
+            else policy.classify_statements(statements)
+        )
         self._classification = classification
 
         safe_sql = _safe_redact(sql)
@@ -261,7 +299,6 @@ class QueryExecuteTool:
                 rows_affected=0,
             )
             return ToolOutcome(ok=False, summary="", error=reason)
-
 
         from app.modules.query.service import query_service
 
@@ -395,20 +432,31 @@ class QueryExecuteTool:
             switched = await auth_service.switch_role(session_id, target)
         except Exception:
             await self._audit(
-                context=context, username=user.get("username", ""), sql=_safe_redact(sql),
-                status="DENIED", decision="denied", rows_affected=0,
+                context=context,
+                username=user.get("username", ""),
+                sql=_safe_redact(sql),
+                status="DENIED",
+                decision="denied",
+                rows_affected=0,
                 error_message="The requested role could not be activated for this user.",
             )
             return ToolOutcome(
-                ok=False, summary="", error_class="ACCESS_DENIED",
+                ok=False,
+                summary="",
+                error_class="ACCESS_DENIED",
                 error="The requested role could not be activated for this user.",
             )
         context.user = {**user, **switched}
         context.role = switched["active_role"]
         context.last_result = None
         await self._audit(
-            context=context, username=user["username"], sql=_safe_redact(sql),
-            status="SUCCESS", decision="approved", rows_affected=0, error_message=None,
+            context=context,
+            username=user["username"],
+            sql=_safe_redact(sql),
+            status="SUCCESS",
+            decision="approved",
+            rows_affected=0,
+            error_message=None,
         )
         return ToolOutcome(
             ok=True,
@@ -566,6 +614,27 @@ def _bounded_cell(cell: Any) -> Any:
 def _sql_from(invocation: ToolInvocation) -> str:
     value = invocation.arguments.get("sql")
     return value if isinstance(value, str) else ""
+
+
+async def _classify_on_engine(
+    sql: str, context: Any
+) -> tuple[ToolClassification, list[policy.StatementDecision]]:
+    """The policy's verdict from the engine's analysis as the caller (W5 R11)."""
+    analysis = await policy.analyze_as_caller(
+        sql,
+        user=getattr(context, "user", None) or {},
+        database=_context_value(context, "database"),
+        engine=current_engine(),
+    )
+    if analysis is None:
+        return "denied", [
+            policy.StatementDecision(
+                statement=sql,
+                allowed=False,
+                reason="The engine could not check the statement; nothing ran.",
+            )
+        ]
+    return policy.classify_analysis(sql, analysis)
 
 
 def _context_value(context: Any, name: str) -> str | None:

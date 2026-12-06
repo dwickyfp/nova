@@ -1,6 +1,6 @@
 """Write the benchmark report (Indonesian) and a compact HTML summary.
 
-    cd backend && NOVA_BENCH_OUT=... uv run python -m tests.benchmark.studio_capability.report
+    cd backend && LAKESPACE_BENCH_OUT=... uv run python -m tests.benchmark.studio_capability.report
 
 Reads ``turns/`` and ``judgments/`` from the results directory and writes
 ``REPORT.md`` and ``summary.html`` there (the HTML is self-contained and kept
@@ -247,7 +247,7 @@ def _pair_section(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> list[st
 def write_markdown(out: Path, summary: dict[str, Any], manifest: dict[str, Any]) -> Path:
     s = summary
     lines = [
-        "# Benchmark kapabilitas Nova Studio — laporan",
+        "# Benchmark kapabilitas LakeStudio — laporan",
         "",
         f"Agen **{manifest.get('agent')}** (model `{manifest.get('model')}`), pengguna "
         f"`{manifest.get('user')}` dengan role `{manifest.get('role')}`, korpus "
@@ -410,8 +410,8 @@ def write_html(out: Path, summary: dict[str, Any], manifest: dict[str, Any]) -> 
         for kind, ids in sorted((s.get("findings") or {}).items(), key=lambda kv: -len(kv[1])))
     page = f"""<!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Benchmark Nova Studio</title><style>{CSS}</style></head><body><main>
-<h1>Benchmark kapabilitas Nova Studio</h1>
+<title>Benchmark LakeStudio</title><style>{CSS}</style></head><body><main>
+<h1>Benchmark kapabilitas LakeStudio</h1>
 <p class="meta">{esc(str(manifest.get('agent')))} · model {esc(str(manifest.get('model')))} ·
 {esc(str(manifest.get('user')))}/{esc(str(manifest.get('role')))} · korpus
 {esc(str(manifest.get('corpus_version')))} · juri {esc(', '.join(s['judge_models']))}</p>

@@ -1,4 +1,4 @@
-"""The parent class of every Nova Catalog source.
+"""The parent class of every LakeSpace Catalog source.
 
 A *source* is an external system a foreign catalog reads from. Each source type
 is one :class:`CatalogSource` subclass that knows three things about its
@@ -37,7 +37,7 @@ from .writes import WriteRefused, WriteRequest, WriteResult
 JDBC_DRIVER_DIR = "/opt/starrocks/drivers"
 
 #: Explorer groups a source catalog shows. External catalogs are data
-#: providers: Nova's own objects (stages, pipes, tasks, ...) live in Nova.
+#: providers: LakeSpace's own objects (stages, pipes, tasks, ...) live in LakeSpace.
 OBJECT_GROUPS: tuple[str, ...] = ("tables", "views", "materialized_views")
 
 TABLE, VIEW, MATERIALIZED_VIEW = "table", "view", "materialized_view"
@@ -48,7 +48,7 @@ _OPTION_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_.]{0,63}$")
 _OPTION_VALUE = re.compile(r"^[A-Za-z0-9_.:/\-]{0,256}$")
 
 #: Engine catalog properties a caller may add to a JDBC catalog. Everything
-#: that picks the driver, the endpoint, or the identity comes from Nova:
+#: that picks the driver, the endpoint, or the identity comes from LakeSpace:
 #: accepting ``driver_url`` would let a caller make every FE and BE load an
 #: arbitrary jar.
 _JDBC_ALLOWED_PROPERTY = re.compile(
@@ -115,7 +115,7 @@ def engine_literal(value: str) -> str:
 
 
 def check_jdbc_properties(properties: dict[str, str]) -> dict[str, str]:
-    """Refuse JDBC catalog properties that Nova owns or does not allow."""
+    """Refuse JDBC catalog properties that LakeSpace owns or does not allow."""
     for key in properties:
         if is_credential_property(key) or not _JDBC_ALLOWED_PROPERTY.match(key):
             raise CatalogError(
@@ -257,7 +257,7 @@ class CatalogSource(ABC):
 
     # ── Notebook write-back ──────────────────────────────────────
 
-    #: Whether Nova can write to this source with a connection's write
+    #: Whether LakeSpace can write to this source with a connection's write
     #: credential (the engine's JDBC catalog cannot).
     supports_writeback: ClassVar[bool] = False
 
@@ -265,7 +265,7 @@ class CatalogSource(ABC):
         self, endpoint: Endpoint, credentials: Credentials, request: WriteRequest
     ) -> WriteResult:
         """Write ``request`` to the source in one transaction."""
-        raise WriteRefused(f"Nova cannot write to {self.label} catalogs")
+        raise WriteRefused(f"LakeSpace cannot write to {self.label} catalogs")
 
     # ── Source metadata ──────────────────────────────────────────
 

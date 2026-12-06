@@ -38,7 +38,7 @@ from uuid import uuid4
 from app.core.database import configured_timezone
 from app.modules.assistant import events, human_input
 from app.modules.assistant.answer_contract import CLAIMS_INSTRUCTION, split_claims
-from app.modules.assistant.app_context import NevaAppContext, resolve_app_references
+from app.modules.assistant.app_context import AstroAppContext, resolve_app_references
 from app.modules.assistant.attachments import provider_user_content
 from app.modules.assistant.business_observation import (
     BusinessResultHookResult,
@@ -236,7 +236,7 @@ class LoopContext:
     )
     #: Human-input requests made in this turn.
     human_requests: int = 0
-    app_context: NevaAppContext | None = None
+    app_context: AstroAppContext | None = None
     secure_input: dict[str, str] | None = field(default=None, repr=False)
     file_upload: tuple[str, Any, str] | None = field(default=None, repr=False)
     attachments: list[dict[str, Any]] | None = None
@@ -1257,7 +1257,7 @@ class AssistantLoop:
             # catalog and the guides stay in reach whatever the planner chose.
             selected_tools = tuple(dict.fromkeys((
                 *selected_tools,
-                *(name for name in _NEVA_LOOKUPS if self._registry.get(name) is not None),
+                *(name for name in _ASTRO_LOOKUPS if self._registry.get(name) is not None),
                 # The page's own actions (put SQL in the editor, open a tab)
                 # stay in reach whenever the page offers any.
                 *(("invoke_client_capability",)
@@ -1976,7 +1976,7 @@ class AssistantLoop:
                         # person reviews. A draft with no SQL has nothing to
                         # check. Then the model answers again from that evidence.
                         forced_lookups += 1
-                        calls, nothing_to_check = _neva_check_calls(
+                        calls, nothing_to_check = _astro_check_calls(
                             missing_required, draft_text,
                             context.user_question or user_content, self._registry,
                             app=context.app_context, checked=context.checked_sql,
@@ -2495,9 +2495,9 @@ class AssistantLoop:
 
             preview = "" if invocation.tool_name == "load_skill" else tool.preview(invocation)
             preview = await _consent_preview(tool, invocation, context, preview)
-            from app.modules.assistant.tools import invocation_classification
+            from app.modules.assistant.tools import classify_invocation
 
-            classification = invocation_classification(tool, invocation)
+            classification = await classify_invocation(tool, invocation, context)
             view = ToolCallView(
                 tool_call_id=invocation.tool_call_id,
                 tool_name=invocation.tool_name,
@@ -2621,7 +2621,7 @@ class AssistantLoop:
                 resolve_tool_consent,
             )
 
-            # The admin's tool policy (0078): how this tool's calls are approved
+            # The admin's tool policy (0086): how this tool's calls are approved
             # and by which roles. Tools an admin turned off never reach here.
             tool_policy = (getattr(self._registry, "tool_policies", None) or {}).get(tool.name)
             shared_agent = bool(getattr(self._registry, "shared_agent", False))
@@ -3086,13 +3086,13 @@ class AssistantLoop:
                 )
                 # For Neva a failed lookup (a misspelled name, a table that is
                 # not there) teaches the next step instead of ending the turn.
-                neva_read = (
+                astro_read = (
                     context.agent_scope is None
                     and classification == "read_only"
                     and _lookup_failure(invocation.tool_name, outcome)
                 )
                 if (
-                    (outcome.recoverable or neva_read)
+                    (outcome.recoverable or astro_read)
                     and not terminal
                     and repairs.take("recoverable_tool")
                 ):
@@ -3120,7 +3120,7 @@ class AssistantLoop:
                     composing_final = True
                     messages.append(composer_message())
                     continue
-                if neva_read and not terminal:
+                if astro_read and not terminal:
                     # Neva says so in its own words; the engine's message is
                     # for the audit trail, not for the person.
                     yield events.text_delta(say("loop.lookup_failed", _turn_language(context)))
@@ -3993,7 +3993,7 @@ def _verify_tool_outcome(tool_name: str, outcome: Any) -> str | None:
     return None
 
 
-def _fast_client_action(request: str, app: NevaAppContext | None) -> dict[str, Any] | None:
+def _fast_client_action(request: str, app: AstroAppContext | None) -> dict[str, Any] | None:
     if app is None:
         return None
     text = request.strip().lower().rstrip(".?!")
@@ -4387,11 +4387,11 @@ async def _localized(language: str, _context: LoopContext) -> None:
 
 
 #: Read-only lookups Neva always has: the catalog and Nova's guides.
-_NEVA_LOOKUPS = ("catalog_search", "search_knowledge", "list_semantic_views")
+_ASTRO_LOOKUPS = ("catalog_search", "search_knowledge", "list_semantic_views")
 _SQL_BLOCK = re.compile(r"```sql\s*\n(.*?)```", re.IGNORECASE | re.DOTALL)
 
 
-def _neva_check_calls(
+def _astro_check_calls(
     missing: list[str], draft: str, question: str, registry: ToolRegistry,
     *, app: Any = None, checked: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], set[str]]:

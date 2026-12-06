@@ -1,4 +1,4 @@
-"""Per-person OAuth for MCP servers (0080), against a local mock OAuth + MCP server.
+"""Per-person OAuth for MCP servers (0088), against a local mock OAuth + MCP server.
 
 The flow runs for real over HTTP: discovery, dynamic registration, PKCE, the
 callback, the token exchange, a tool call with the person's own token, refresh

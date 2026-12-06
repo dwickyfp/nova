@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.stages.access import StageAccessDenied
 from app.modules.viz import stage_images
 from app.modules.viz.assets import MAX_BYTES
@@ -76,10 +76,10 @@ async def test_lists_only_pictures_within_the_limit_and_never_the_storage_locati
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("stage_id", "status"), [("denied", 403), ("missing", 404)])
 async def test_a_stage_the_caller_cannot_read_is_refused(stages, stage_id, status):
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await stage_images.stage_pictures({"username": "alice"}, stage_id)
     assert error.value.status_code == status
-    with pytest.raises(NovaException):
+    with pytest.raises(LakeSpaceException):
         await stage_images.add_stage_picture(
             {"username": "alice"}, uuid4(), StagePictureAdd(stage_id=stage_id, path="a.png")
         )
@@ -97,13 +97,13 @@ async def test_adds_the_picture_through_the_dashboard_asset_store(stages):
 
 @pytest.mark.asyncio
 async def test_refuses_a_file_that_is_not_a_picture_or_too_large(stages):
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await stage_images.add_stage_picture(
             {"username": "alice"}, uuid4(), StagePictureAdd(stage_id="s1", path="notes.txt")
         )
     assert error.value.status_code == 415 and stages["actions"] == []
     stages["bytes"] = b"x" * (MAX_BYTES + 1)
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await stage_images.add_stage_picture(
             {"username": "alice"}, uuid4(), StagePictureAdd(stage_id="s1", path="big.png")
         )

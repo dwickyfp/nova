@@ -1,4 +1,4 @@
-"""Parse semantic expressions with Nova's pinned StarRocks grammar."""
+"""Parse semantic expressions with LakeSpace's pinned StarRocks grammar."""
 
 from __future__ import annotations
 

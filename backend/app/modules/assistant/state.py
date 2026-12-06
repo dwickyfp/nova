@@ -63,7 +63,7 @@ class ConsentPolicy:
     #: How this chat treats read-only calls. The Astro panel sends the person's
     #: choice with each turn: "ask" (Need approval, its default) or "allow"
     #: (Always allow read-only). Other callers keep "allow". A call of any other
-    #: class asks in both modes, and an admin tool policy (0078) decides on its
+    #: class asks in both modes, and an admin tool policy (0086) decides on its
     #: own, so this mode never loosens it.
     read_only_mode: Literal["ask", "allow"] = "allow"
 

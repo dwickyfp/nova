@@ -1,16 +1,16 @@
 # 08 — Native StarRocks SQL
 
-> Plain StarRocks SQL that Nova passes through. Nova only intercepts specific statements; everything else is the engine's business.
+> Plain StarRocks SQL that LakeSpace passes through. LakeSpace only intercepts specific statements; everything else is the engine's business.
 
 Sources: `backend/app/modules/query/sql_pipeline.py`, `dialect/parser.py`, `dialect/ml_model.py`, `docker/init-nova.sql`.
 
-> **Verification note.** Nova does not re-implement StarRocks SQL semantics. This document describes what Nova *does* with a statement (guard, pass through, rewrite, or intercept) and points at upstream behaviour. Claims about what StarRocks itself accepts and how it executes belong to the official 4.1.4 documentation and are marked **unverified** here unless Nova's own code or tests establish them. The research workstream's `10-starrocks-reference-comparison.md` is the authoritative cross-reference when it is available.
+> **Verification note.** LakeSpace does not re-implement StarRocks SQL semantics. This document describes what LakeSpace *does* with a statement (guard, pass through, rewrite, or intercept) and points at upstream behaviour. Claims about what StarRocks itself accepts and how it executes belong to the official 4.1.4 documentation and are marked **unverified** here unless LakeSpace's own code or tests establish them. The research workstream's `10-starrocks-reference-comparison.md` is the authoritative cross-reference when it is available.
 
 ---
 
-## What Nova intercepts vs. passes through
+## What LakeSpace intercepts vs. passes through
 
-| Statement | Nova behaviour |
+| Statement | LakeSpace behaviour |
 |-----------|----------------|
 | `SELECT` / `WITH` / `SHOW` / `DESCRIBE` / `DESC` / `EXPLAIN` | Passed through; `@stage` translated if present. |
 | `INSERT` / `UPDATE` / `DELETE` | Passed through; guarded and confirmation-gated. |
@@ -30,9 +30,9 @@ Everything else is passed to the engine as the user wrote it, after the guard an
 
 ## Passing through is byte-identical
 
-When a statement has no `@stage` reference and is not intercepted, `prepare_stage_sql` returns it unchanged (`sql_pipeline.py:119`), and `redact_sql_credentials` is a no-op on credential-free SQL. So a native statement is byte-for-byte what the user wrote. This is why Nova's own system tables can be queried with ordinary `SELECT` (see `06-nova-system-tables.md`).
+When a statement has no `@stage` reference and is not intercepted, `prepare_stage_sql` returns it unchanged (`sql_pipeline.py:119`), and `redact_sql_credentials` is a no-op on credential-free SQL. So a native statement is byte-for-byte what the user wrote. This is why LakeSpace's own system tables can be queried with ordinary `SELECT` (see `06-nova-system-tables.md`).
 
-Example — a native query that never touches Nova features:
+Example — a native query that never touches LakeSpace features:
 
 ```sql
 SELECT c.city, COUNT(*) AS orders, SUM(o.total_amount) AS revenue
@@ -42,7 +42,7 @@ GROUP BY c.city
 ORDER BY revenue DESC;
 ```
 
-Nova applies the guard (no match), parses (no stage refs), and executes.
+LakeSpace applies the guard (no match), parses (no stage refs), and executes.
 
 ---
 
@@ -60,7 +60,7 @@ DISTRIBUTED BY HASH(event_id) BUCKETS 4
 PROPERTIES("replication_num" = "1");
 ```
 
-Nova passes these through. The `PRIMARY KEY` / `DISTRIBUTED BY` / `PROPERTIES` clauses are StarRocks 4.x semantics — **unverified** in this document; see upstream.
+LakeSpace passes these through. The `PRIMARY KEY` / `DISTRIBUTED BY` / `PROPERTIES` clauses are StarRocks 4.x semantics — **unverified** in this document; see upstream.
 
 `DROP`, `TRUNCATE`, and `ALTER TABLE … DROP` are **destructive**: the API returns `needs_confirmation=true` unless `confirm_destructive=true` is sent (`sql_guard.py::DESTRUCTIVE_SQL_PATTERN`).
 
@@ -74,7 +74,7 @@ A destructive statement also carries `destructive=true` in the response.
 
 ## `COPY INTO` — load and export
 
-Nova rewrites `@stage` (both directions) and passes the rest through.
+LakeSpace rewrites `@stage` (both directions) and passes the rest through.
 
 Load:
 
@@ -92,7 +92,7 @@ COPY INTO @stage1.exports FROM NOVA_DEMO.orders
 
 ---
 
-## `CREATE TASK` — Nova DDL, not engine SQL
+## `CREATE TASK` — LakeSpace DDL, not engine SQL
 
 `CREATE TASK` is **not** sent to StarRocks. It is parsed, validated, lowered to `NOVA_SYSTEM.CONFIG_TASK*`, and returns a metadata row (`service.py:613`). The worker builds the engine's `SUBMIT TASK` per node at run time.
 
@@ -158,7 +158,7 @@ SELECT 1; DROP ROLE ACCOUNTADMIN
 
 ---
 
-## What is explicitly NOT Nova SQL
+## What is explicitly NOT LakeSpace SQL
 
 - Raw `s3://` / `minio://` / Azure / GCS URIs as table sources. Use `@stage` so credentials are injected and never typed.
 - Storage credentials as literals in `FILES()` calls.
@@ -170,9 +170,9 @@ SELECT 1; DROP ROLE ACCOUNTADMIN
 
 The research comparison `10-starrocks-reference-comparison.md` answers several of the upstream questions this document deliberately did not guess. The answered points are now cross-references rather than open items:
 
-1. **`FILES()` property set.** `10:44` gives the official signature (`data_location`, `data_format`, `schema_detect`, `StorageCredentialParams`, `columns_from_path`, `list_files_only`, `list_recursively`) and the S3-compatible credential keys Nova injects. `csv.trim_space` is **not** in the official parameter list and remains `[BELUM TERVERIFIKASI]` (`10:109`).
+1. **`FILES()` property set.** `10:44` gives the official signature (`data_location`, `data_format`, `schema_detect`, `StorageCredentialParams`, `columns_from_path`, `list_files_only`, `list_recursively`) and the S3-compatible credential keys LakeSpace injects. `csv.trim_space` is **not** in the official parameter list and remains `[BELUM TERVERIFIKASI]` (`10:109`).
 2. **`ai_query()` config keys.** Answered by `10:71`: `model` (required), `api_key` (required), `endpoint`, `temperature`, `max_tokens`, `top_p`, `timeout_ms`.
-3. **Grammar `CREATE ML_MODEL`.** Answered by `10:61-65`: the vendored/upstream grammar contains no `ML_MODEL`/`ML_PREDICT` token or rule; `CREATE ML_MODEL` is Nova-only and never reaches the engine. Matrix rows `10:29`, `10:31`, `10:33` cover `CREATE ML_MODEL`, `ML_PREDICT`, and the grammar provenance.
+3. **Grammar `CREATE ML_MODEL`.** Answered by `10:61-65`: the vendored/upstream grammar contains no `ML_MODEL`/`ML_PREDICT` token or rule; `CREATE ML_MODEL` is LakeSpace-only and never reaches the engine. Matrix rows `10:29`, `10:31`, `10:33` cover `CREATE ML_MODEL`, `ML_PREDICT`, and the grammar provenance.
 
 The remaining three items are **not** covered by `10` and stay open — they were moved into `10:105-114` as `[BELUM TERVERIFIKASI]` so they are not lost:
 

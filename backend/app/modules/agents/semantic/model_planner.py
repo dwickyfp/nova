@@ -1,4 +1,4 @@
-"""The model plans semantic questions in any language; Nova validates and compiles.
+"""The model plans semantic questions in any language; LakeSpace validates and compiles.
 
 The model sees the catalog (names, synonyms, sample values) and returns a
 ``SemanticPlan``. It never writes SQL. The same rules serve the turn planner's
@@ -22,9 +22,9 @@ from app.modules.agents.semantic.time_ranges import RANGE_GRAMMAR_HELP
 logger = logging.getLogger(__name__)
 
 #: Catalogs up to this size go to the model whole; larger ones are narrowed.
-CATALOG_TOKEN_BUDGET = int(os.environ.get("NOVA_SEMANTIC_CATALOG_TOKENS", "6000"))
+CATALOG_TOKEN_BUDGET = int(os.environ.get("LAKESPACE_SEMANTIC_CATALOG_TOKENS", "6000"))
 #: Logical alias of the embedding model that narrows a large catalog.
-CATALOG_EMBEDDING_ALIAS = os.environ.get("NOVA_SEMANTIC_EMBEDDING_ALIAS", "")
+CATALOG_EMBEDDING_ALIAS = os.environ.get("LAKESPACE_SEMANTIC_EMBEDDING_ALIAS", "")
 
 PLANNER_RULES = (
     "Select semantic concepts from the supplied catalog. Return one JSON SemanticPlan. "
@@ -47,7 +47,7 @@ PLANNER_RULES = (
     "is shown rather than what it measures (keeping ties, an extra note) is never "
     "material: list it with material false when the plan cannot express it. A request "
     "for the dates the data covers is listed with type_hint 'data_period' and material "
-    "false; Nova reads those dates itself. A judgement with no stated threshold "
+    "false; LakeSpace reads those dates itself. A judgement with no stated threshold "
     "('unusual', 'suspicious', 'tidak wajar') is not an unresolved constraint: plan the "
     "named metrics by the requested grouping, ordered by the first metric descending, so "
     "the values can be judged. Add a dimension only when the question asks to see the "
@@ -236,7 +236,7 @@ async def generate_plan(
     prior_plan: SemanticPlan | None = None,
     business_concepts: list[dict[str, Any]] | None = None,
 ) -> SemanticPlan:
-    """Ask the model for a SemanticPlan, with one repair; Nova compiles it.
+    """Ask the model for a SemanticPlan, with one repair; LakeSpace compiles it.
 
     ``business_concepts`` are approved ontology concepts the question names,
     each with the catalog metric that computes it; the plan must use them.

@@ -17,7 +17,7 @@ import asyncmy.errors
 from fastapi import HTTPException
 
 from app.core.database import configured_timezone
-from app.core.exceptions import NovaException, SessionExpiredError, StarRocksError
+from app.core.exceptions import LakeSpaceException, SessionExpiredError, StarRocksError
 from app.core.security import session_can_connect, session_password
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.agents.semantic.compiler import SemanticCompiler
@@ -41,7 +41,7 @@ from app.sql_frontend.engine.nova import EngineIdentityRefused
 from app.sql_frontend.engine.port import EngineSession
 from app.sql_frontend.engine.starrocks import StarRocksEngine
 from app.sql_frontend.errors import SemanticError, SQLFrontendError
-from app.sql_frontend.parameters import BoundParameters, parameter_slots
+from app.sql_frontend.parameters import BoundParameters, ParameterSpec, parameter_slots
 from app.sql_frontend.parser import parse_statement_async, run_sql_cpu
 from app.sql_frontend.read_queries import (
     parameter_schema_query,
@@ -131,7 +131,7 @@ async def source_capacity(
             target=str(identity),
             session_id=user.get("session_id"),
         )
-        raise NovaException(
+        raise LakeSpaceException(
             "Dataset query capacity reached; retry shortly", status_code=429
         ) from None
 
@@ -191,7 +191,7 @@ async def held_engine_session(user: Mapping[str, Any]) -> AsyncIterator[None]:
         await opened.__aexit__(None, None, None)
 
 
-def _engine_refusal(error: StarRocksError, refused: str) -> NovaException:
+def _engine_refusal(error: StarRocksError, refused: str) -> LakeSpaceException:
     """403 for anything the engine refused; 503 when the engine did not answer.
 
     A refusal, a missing object and an analysis error keep one wording, so the
@@ -200,10 +200,40 @@ def _engine_refusal(error: StarRocksError, refused: str) -> NovaException:
     """
     if error.engine_unavailable:
         logger.warning("Dataviz read failed: engine unavailable (code %s)", error.engine_code)
-        return NovaException(
+        return LakeSpaceException(
             "The data engine is not responding. Try again in a moment.", status_code=503)
     logger.info("Dataviz read refused by the engine (code %s)", error.engine_code)
-    return NovaException(refused, status_code=403)
+    return LakeSpaceException(refused, status_code=403)
+
+
+def _native_identifier(name: str) -> str:
+    if not name or "\x00" in name:
+        raise SemanticError("Invalid catalog identifier")
+    return '"' + name.replace('"', '""') + '"'
+
+
+async def _native_dataset(user: Mapping[str, Any], sql: str, database: str,
+                          specs: tuple[ParameterSpec, ...] = ()):
+    from app.modules.query.service import delegated_connection_for
+
+    session = delegated_connection_for(str(user["username"]))
+    if session is None:
+        raise SemanticError("Dataset inspection requires a caller-bound gateway session")
+    await session.select_database(database)
+    return await session.prepare_dataset(sql, specs)
+
+
+async def _query_inner(user: Mapping[str, Any], execution: SqlInspect) -> str:
+    sql = execution.source.sql
+    specs = tuple(p.specification() for p in execution.parameters)
+    if current_engine().binds_dataset_queries is True:
+        return (await _native_dataset(user, sql, execution.source.database, specs)).inner
+    parsed = await parse_statement_async(sql)
+    validate_read_query(parsed)
+    if specs:
+        parameter_slots(parsed, specs)
+    relation = parsed.statement_context.queryRelation()
+    return parsed.normalized_sql[relation.start.start : relation.stop.stop + 1]
 
 
 async def _source(provider: StarRocksCatalogProvider, name: TableName) -> BoundTable:
@@ -212,7 +242,7 @@ async def _source(provider: StarRocksCatalogProvider, name: TableName) -> BoundT
     except SemanticError:
         # Missing and inaccessible catalog objects have the same response and
         # refusal audit; neither reveals whether the private object exists.
-        raise NovaException(
+        raise LakeSpaceException(
             "Source schema is unavailable or not permitted", status_code=403
         ) from None
 
@@ -288,7 +318,7 @@ class NativeDatasetService:
                 revision=request.revision if request.draft else None,
             )
         if snapshot["revision"] != request.revision:
-            raise NovaException(
+            raise LakeSpaceException(
                 "Dataset revision changed; reload before previewing", status_code=409
             )
         return snapshot
@@ -345,7 +375,7 @@ class NativeDatasetService:
             or inspected.schema_fingerprint != document.schema_fingerprint
             or inspected.fields != document.fields
         ):
-            raise NovaException("SCHEMA_STALE: inspect the source again", status_code=409)
+            raise LakeSpaceException("SCHEMA_STALE: inspect the source again", status_code=409)
 
     async def preview(
         self, user: Mapping[str, Any], identity: UUID, request: DatasetPreviewRequest
@@ -365,9 +395,9 @@ class NativeDatasetService:
                 ):
                     return await self._preview(user, identity, request)
             except TimeoutError:
-                raise NovaException("Dataset preview timed out", status_code=504) from None
+                raise LakeSpaceException("Dataset preview timed out", status_code=504) from None
             except SQLFrontendError:
-                raise NovaException(
+                raise LakeSpaceException(
                     "Dataset preview is unavailable or unsupported", status_code=422
                 ) from None
             except StarRocksError as error:
@@ -379,7 +409,7 @@ class NativeDatasetService:
         snapshot = await self._preview_snapshot(user, identity, request)
         document = snapshot["definition"]
         if not isinstance(document, DatasetDefinition):
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
         selection = self._selection(document)
         parameters = bind_parameters(document.parameters, request.parameters)
         await self._verify_preview_source(user, document, selection)
@@ -392,7 +422,23 @@ class NativeDatasetService:
             BoundColumn(f.source_column, f.physical_type, index, f.nullable)
             for index, f in enumerate(document.fields, 1)
         )
-        if isinstance(execution, SqlInspect):
+        if current_engine().binds_dataset_queries is True:
+            if isinstance(execution, SqlInspect):
+                inner = await _query_inner(user, execution)
+            else:
+                source = execution.source
+                schema = "public" if source.schema_name in {None, "default"} else source.schema_name
+                parts = (source.database, schema, source.object_name)
+                name = ".".join(map(_native_identifier, parts))
+                inner = f"SELECT * FROM {name}"
+            names = [_native_identifier(c.name) for c in columns]
+            projections = [
+                f"SUBSTRING({n},1,4097) AS {n}" if c.sql_type.kind in {"CHAR", "VARCHAR"} else n
+                for n, c in zip(names, columns, strict=True)
+            ]
+            sql = (f"SELECT {','.join(projections)} FROM ({inner}\n) AS preview "
+                   f"ORDER BY {','.join(names)} LIMIT {request.limit + 1} OFFSET {request.offset}")
+        elif isinstance(execution, SqlInspect):
             sql = execution.source.sql
             parsed = await parse_statement_async(sql)
             sql = await run_sql_cpu(
@@ -436,7 +482,7 @@ class NativeDatasetService:
             parameters=parameters,
         )
         if result.error or not result.streamed or not sink.begun or result.rows:
-            raise NovaException("Dataset preview could not be completed", status_code=422)
+            raise LakeSpaceException("Dataset preview could not be completed", status_code=422)
         await self._verify_preview_source(user, document, selection)
         current = await self._preview_snapshot(user, identity, request)
         if any(
@@ -448,7 +494,7 @@ class NativeDatasetService:
                 "definition",
             )
         ):
-            raise NovaException(
+            raise LakeSpaceException(
                 "Dataset access or revision changed; reload before previewing", status_code=409
             )
         next_offset = request.offset + len(sink.values)
@@ -482,9 +528,9 @@ class NativeDatasetService:
                 ):
                     return await self._query(user, identity, request, draft_formula)
             except TimeoutError:
-                raise NovaException("Dataset query timed out", status_code=504) from None
+                raise LakeSpaceException("Dataset query timed out", status_code=504) from None
             except SQLFrontendError:
-                raise NovaException(
+                raise LakeSpaceException(
                     "Dataset query is unavailable or unsupported", status_code=422
                 ) from None
             except StarRocksError as error:
@@ -522,7 +568,7 @@ class NativeDatasetService:
             document = upcast_dashboard(document)
         if (not isinstance(document, DashboardDefinition)
                 or snapshot["revision"] != context.revision):
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
         return document
 
     async def _calculations(
@@ -531,7 +577,7 @@ class NativeDatasetService:
     ) -> Calculations:
         dashboard = await self._dashboard(user, context)
         if all(item.dataset_id != document.dataset_id for item in dashboard.datasets):
-            raise NovaException("The dashboard does not use this dataset", status_code=422)
+            raise LakeSpaceException("The dashboard does not use this dataset", status_code=422)
         inputs = {item.parameter_id: Decimal(item.value.value) for item in context.what_if}
         try:
             calculations = dataset_calculations(dashboard, document, inputs)
@@ -542,7 +588,7 @@ class NativeDatasetService:
                     DRAFT_FIELD: formula,
                 }
         except (CalcError, SemanticError) as error:
-            raise NovaException(str(error), status_code=422) from None
+            raise LakeSpaceException(str(error), status_code=422) from None
         return calculations
 
     async def _query(
@@ -552,12 +598,12 @@ class NativeDatasetService:
         snapshot = await self._query_snapshot(user, identity, request)
         document = snapshot["definition"]
         if not isinstance(document, DatasetDefinition) or snapshot["revision"] != request.revision:
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
         selection = self._selection(document)
         calculations = None
         if request.context is not None:
             if isinstance(selection, SemanticInspect):
-                raise NovaException(
+                raise LakeSpaceException(
                     "Calculated fields over a semantic dataset belong in the semantic model",
                     status_code=422,
                 )
@@ -571,7 +617,7 @@ class NativeDatasetService:
             try:
                 grain = plan_semantic_grain(model, document.fields, request)
             except MetricGrainError as error:
-                raise NovaException(str(error), status_code=422) from None
+                raise LakeSpaceException(str(error), status_code=422) from None
             if grain is not None:
                 # Every metric is computed by the semantic layer once per chart group.
                 execution, _ = await self._semantic_query(user, selection, grain=grain)
@@ -579,21 +625,21 @@ class NativeDatasetService:
         else:
             execution = selection
         if isinstance(execution, SqlInspect):
-            parsed = await parse_statement_async(execution.source.sql)
-            validate_read_query(parsed)
-            if parameters is not None:
-                parameter_slots(parsed, parameters.specs)
-            relation = parsed.statement_context.queryRelation()
-            inner = parsed.normalized_sql[relation.start.start : relation.stop.stop + 1]
+            inner = await _query_inner(user, execution)
         else:
             source = execution.source
-            qualified = ".".join(
-                _identifier(part) for part in (source.catalog, source.database, source.object_name)
-            )
-            projection = ",".join(_identifier(f.source_column) for f in document.fields)
+            native = current_engine().binds_dataset_queries is True
+            quote = _native_identifier if native else _identifier
+            schema = "public" if source.schema_name in {"default", None} else source.schema_name
+            parts = ((source.database, schema, source.object_name) if native
+                     else (source.catalog, source.database, source.object_name))
+            qualified = ".".join(map(quote, parts))
+            projection = ",".join(quote(f.source_column) for f in document.fields)
             inner = f"SELECT {projection} FROM {qualified}"
         plan = await run_sql_cpu(
             len(inner), plan_aggregate, inner, fields, request,
+            quote=(_native_identifier if current_engine().binds_dataset_queries is True
+                   else _identifier),
             dataset_id=str(identity),
             reserved_parameters={spec.name for spec in parameters.specs} if parameters else set(),
             calculations=calculations,
@@ -601,7 +647,7 @@ class NativeDatasetService:
         specs = (*(parameters.specs if parameters else ()), *plan.specs)
         values = (*(parameters.values if parameters else ()), *plan.values)
         if len(specs) > 32:
-            raise NovaException("The query uses too many filter values", status_code=422)
+            raise LakeSpaceException("The query uses too many filter values", status_code=422)
         bound = BoundParameters(tuple(specs), tuple(values)) if specs else None
         session = await current_session(user)
         sink = PreviewRows(plan.output_fields, request.limit, max_bytes=4 * 1_048_576)
@@ -619,7 +665,7 @@ class NativeDatasetService:
             parameters=bound,
         )
         if result.error or not result.streamed or not sink.begun or result.rows:
-            raise NovaException("Dataset query could not be completed", status_code=422)
+            raise LakeSpaceException("Dataset query could not be completed", status_code=422)
         await self._verify_preview_source(user, document, selection)
         next_offset = request.offset + len(sink.values)
         return DatasetQueryResult(
@@ -642,7 +688,7 @@ class NativeDatasetService:
                 measures=(QueryMeasure(aggregation="count"),)))
             document = snapshot["definition"]
             if not isinstance(document, DatasetDefinition):
-                raise NovaException("Document not found", status_code=404)
+                raise LakeSpaceException("Document not found", status_code=404)
             calculations = await self._calculations(user, document, request.context)
             try:
                 checked = calculations.check(request.formula, name=request.name)
@@ -716,9 +762,9 @@ class NativeDatasetService:
                             request=request,
                         )
                 except TimeoutError:
-                    raise NovaException("Draft query timed out", status_code=504) from None
+                    raise LakeSpaceException("Draft query timed out", status_code=504) from None
                 except SQLFrontendError:
-                    raise NovaException(
+                    raise LakeSpaceException(
                         "Draft query is unavailable or unsupported", status_code=422
                     ) from None
                 except StarRocksError as error:
@@ -731,17 +777,16 @@ class NativeDatasetService:
         selection = SqlInspect(dataset_id=identity, source=SqlSelection(sql=sql, database=database))
         inspected = await self._inspect(user, selection)
         if not isinstance(inspected, SqlInspection):
-            raise NovaException("Draft query is unavailable or unsupported", status_code=422)
-        parsed = await parse_statement_async(sql)
-        validate_read_query(parsed)
-        relation = parsed.statement_context.queryRelation()
-        inner = parsed.normalized_sql[relation.start.start : relation.stop.stop + 1]
+            raise LakeSpaceException("Draft query is unavailable or unsupported", status_code=422)
+        inner = await _query_inner(user, selection)
         plan = await run_sql_cpu(
             len(inner), plan_aggregate, inner, inspected.fields, request,
+            quote=(_native_identifier if current_engine().binds_dataset_queries is True
+                   else _identifier),
             dataset_id=str(identity), reserved_parameters=set(),
         )
         if len(plan.specs) > 32:
-            raise NovaException("The query uses too many filter values", status_code=422)
+            raise LakeSpaceException("The query uses too many filter values", status_code=422)
         bound = BoundParameters(tuple(plan.specs), tuple(plan.values)) if plan.specs else None
         session = await current_session(user)
         sink = PreviewRows(plan.output_fields, request.limit, max_bytes=4 * 1_048_576)
@@ -759,11 +804,11 @@ class NativeDatasetService:
             parameters=bound,
         )
         if result.error or not result.streamed or not sink.begun or result.rows:
-            raise NovaException("Draft query could not be completed", status_code=422)
+            raise LakeSpaceException("Draft query could not be completed", status_code=422)
         # The source must not have changed shape while the query ran.
         after = await self._inspect(user, selection)
         if after.schema_fingerprint != inspected.schema_fingerprint:
-            raise NovaException("SCHEMA_STALE: inspect the source again", status_code=409)
+            raise LakeSpaceException("SCHEMA_STALE: inspect the source again", status_code=409)
         next_offset = request.offset + len(sink.values)
         return DatasetQueryResult(
             dataset_id=identity, revision=request.revision, columns=plan.columns,
@@ -783,9 +828,9 @@ class NativeDatasetService:
                 ):
                     return await self._inspect(user, request)
             except TimeoutError:
-                raise NovaException("Source inspection timed out", status_code=504) from None
+                raise LakeSpaceException("Source inspection timed out", status_code=504) from None
             except SQLFrontendError:
-                raise NovaException(
+                raise LakeSpaceException(
                     "Source schema is unavailable or unsupported", status_code=422
                 ) from None
             except StarRocksError as error:
@@ -829,7 +874,8 @@ class NativeDatasetService:
         name = TableName(
             request.source.object_name,
             database=request.source.database,
-            schema=request.source.schema_name,
+            schema=("public" if current_engine().binds_dataset_queries is True
+                    and request.source.schema_name == "default" else request.source.schema_name),
             catalog=request.source.catalog,
         )
         table = await _source(provider, name)
@@ -843,7 +889,7 @@ class NativeDatasetService:
                 if saved is not None:
                     # A saved dataset's column was renamed or dropped since it
                     # was saved: the source changed, not the request.
-                    raise NovaException("SCHEMA_STALE: inspect the source again",
+                    raise LakeSpaceException("SCHEMA_STALE: inspect the source again",
                                         status_code=409)
                 raise SemanticError("Selected column is unavailable")
             columns = tuple(available[name.casefold()] for name in request.source.columns)
@@ -865,7 +911,7 @@ class NativeDatasetService:
             table.physical_id,
             table.schema_version,
         ):
-            raise NovaException("SCHEMA_STALE: inspect the source again", status_code=409)
+            raise LakeSpaceException("SCHEMA_STALE: inspect the source again", status_code=409)
         await current_session(user)
         return ObjectInspection(
             dataset_id=request.dataset_id,
@@ -894,50 +940,59 @@ class NativeDatasetService:
         *,
         saved: tuple[DatasetField, ...] | None = None,
     ) -> SqlInspection:
-        parsed = await parse_statement_async(request.source.sql)
-        if request.parameters:
-            sql = await run_sql_cpu(
-                len(request.source.sql), parameter_schema_query, parsed,
-                tuple(item.specification() for item in request.parameters),
-            )
+        if current_engine().binds_dataset_queries is True:
+            prepared = await _native_dataset(user, request.source.sql, request.source.database,
+                                             tuple(p.specification() for p in request.parameters))
+            names = tuple(TableName(table, db, schema) for db, schema, table in prepared.relations)
+            tables = tuple([await _source(provider, name) for name in names])
+            columns = _as_saved(prepared.columns, saved)
+            digest = prepared.digest
         else:
-            sql = await run_sql_cpu(len(request.source.sql), schema_query, parsed)
-        names = await run_sql_cpu(
-            len(request.source.sql), read_query_sources, parsed, database=request.source.database
-        )
-        if not names:
-            raise SemanticError("A SQL dataset must reference a governed table or view")
-        tables = tuple([await _source(provider, name) for name in names])
-        result = await query_service.execute(
-            sql=sql,
-            username=context.username,
-            encrypted_password=encrypted,
-            database=context.database,
-            schema=context.schema,
-            role=context.role,
-            max_rows=512,
-            session_id=context.session_id,
-            security_context_version=context.security_context_version,
-        )
-        columns = _as_saved(current_engine().output_schema(result), saved)
+            parsed = await parse_statement_async(request.source.sql)
+            if request.parameters:
+                sql = await run_sql_cpu(
+                    len(request.source.sql), parameter_schema_query, parsed,
+                    tuple(item.specification() for item in request.parameters),
+                )
+            else:
+                sql = await run_sql_cpu(len(request.source.sql), schema_query, parsed)
+            names = await run_sql_cpu(
+                len(request.source.sql), read_query_sources, parsed,
+                database=request.source.database
+            )
+            if not names:
+                raise SemanticError("A SQL dataset must reference a governed table or view")
+            tables = tuple([await _source(provider, name) for name in names])
+            result = await query_service.execute(
+                sql=sql,
+                username=context.username,
+                encrypted_password=encrypted,
+                database=context.database,
+                schema=context.schema,
+                role=context.role,
+                max_rows=512,
+                session_id=context.session_id,
+                security_context_version=context.security_context_version,
+            )
+            columns = _as_saved(current_engine().output_schema(result), saved)
+            query = parsed.statement_context.queryRelation()
+            digest = sha256(
+                json.dumps(
+                    [
+                        (token.type, token.text)
+                        for token in parsed.visible_tokens
+                        if query.start.start <= token.start <= query.stop.stop
+                    ],
+                    separators=(",", ":"),
+                ).encode()
+            ).hexdigest()
         for table in tables:
             observed = await _source(provider, table.name)
             if (observed.physical_id, observed.schema_version) != (
                 table.physical_id,
                 table.schema_version,
             ):
-                raise NovaException("SCHEMA_STALE: inspect the source again", status_code=409)
-        query = parsed.statement_context.queryRelation()
-        digest = sha256(
-            json.dumps(
-                [
-                    (token.type, token.text)
-                    for token in parsed.visible_tokens
-                    if query.start.start <= token.start <= query.stop.stop
-                ],
-                separators=(",", ":"),
-            ).encode()
-        ).hexdigest()
+                raise LakeSpaceException("SCHEMA_STALE: inspect the source again", status_code=409)
         source = SqlSource(
             sql=request.source.sql,
             ast_digest=digest,
@@ -999,7 +1054,7 @@ class NativeDatasetService:
             )
             model = SemanticModelIR.from_ossie(record["definition"])
             if model.fingerprint != selection.model_fingerprint:
-                raise NovaException("Pinned semantic definition has drifted", status_code=409)
+                raise LakeSpaceException("Pinned semantic definition has drifted", status_code=409)
             compiled = await run_sql_cpu(
                 len(json.dumps(record["definition"])), SemanticCompiler().compile, model,
                 SemanticPlan(
@@ -1013,7 +1068,7 @@ class NativeDatasetService:
                 source=SqlSelection(database=record["database_name"], sql=compiled.sql),
             )
         except HTTPException as error:
-            raise NovaException(
+            raise LakeSpaceException(
                 "Pinned semantic source is unavailable or not permitted",
                 status_code=409 if error.status_code == 409 else 404,
             ) from None
@@ -1033,7 +1088,7 @@ class NativeDatasetService:
             raise SemanticError("Semantic projection does not match the selected fields")
         observed, _ = await self._semantic_query(user, request)
         if observed != execution:
-            raise NovaException("SCHEMA_STALE: inspect the source again", status_code=409)
+            raise LakeSpaceException("SCHEMA_STALE: inspect the source again", status_code=409)
         fields = []
         for field in inspected.fields:
             metric = model.metric(field.source_column)
@@ -1077,7 +1132,7 @@ class NativeDatasetService:
             await repository.require_dataset_creation(identity, expected_revision)
         try:
             document = await self._definition(user, request.dataset)
-        except (NovaException, HTTPException, SQLFrontendError):
+        except (LakeSpaceException, HTTPException, SQLFrontendError):
             async with document_transaction(
                 user, action="RECEIPT", identity=identity, read_only=True,
             ) as repository:
@@ -1109,7 +1164,7 @@ class NativeDatasetService:
             return prior
         try:
             document = await self._definition(user, request)
-        except (NovaException, HTTPException, SQLFrontendError):
+        except (LakeSpaceException, HTTPException, SQLFrontendError):
             prior = await self._replay(user, request, operation_id, workspace_id=space.id)
             if prior is not None:
                 return prior
@@ -1142,7 +1197,7 @@ class NativeDatasetService:
             or inspected.source.physical_id != request.expected_physical_id
         )
         if stale_identity or inspected.schema_fingerprint != request.expected_schema_fingerprint:
-            raise NovaException("SCHEMA_STALE: inspect the source again", status_code=409)
+            raise LakeSpaceException("SCHEMA_STALE: inspect the source again", status_code=409)
         return DatasetDefinition(
             dataset_id=request.dataset_id,
             title=request.title,
@@ -1175,16 +1230,16 @@ class NativeDatasetService:
             snapshot = await repository.read(identity, draft=True)
         current = snapshot["definition"]
         if not isinstance(current, DatasetDefinition):
-            raise NovaException("Document not found", status_code=404)
+            raise LakeSpaceException("Document not found", status_code=404)
         custom_grain = current.grain and not isinstance(current.source, SemanticSource)
         if (current.metrics or current.relationships or custom_grain
                 or current.parameters and not isinstance(request, SqlInspect)):
-            raise NovaException(
+            raise LakeSpaceException(
                 "Source edits require review of the dataset's semantic bindings", status_code=409
             )
         try:
             document = await self._definition(user, request)
-        except (NovaException, HTTPException, SQLFrontendError):
+        except (LakeSpaceException, HTTPException, SQLFrontendError):
             prior = await self._replay(
                 user, request, operation_id, expected_revision=expected_revision,
             )

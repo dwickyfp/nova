@@ -1,4 +1,4 @@
-"""Regression tests for Nova's native forecast and unsupervised DDL semantics."""
+"""Regression tests for LakeSpace's native forecast and unsupervised DDL semantics."""
 
 import pandas as pd
 import pyarrow as pa

@@ -1,6 +1,6 @@
 """semantic_query plans every question with the model, in any language.
 
-The model returns a SemanticPlan from the catalog; Nova validates and compiles
+The model returns a SemanticPlan from the catalog; LakeSpace validates and compiles
 it. The user's own constraints come from the turn's IntentFrame, never from
 parsing the question text.
 """
@@ -229,7 +229,7 @@ async def test_later_queries_plan_for_themselves(monkeypatch):
 # ── the user's constraints, from the intent frame ────────────────────────────
 
 async def test_the_users_period_wins_over_the_models_rewrite(monkeypatch):
-    monkeypatch.setattr("app.core.config.settings.NOVA_TIMEZONE", "UTC")
+    monkeypatch.setattr("app.core.config.settings.LAKESPACE_TIMEZONE", "UTC")
     tool, _provider, execute = setup_tool(monkeypatch, _plan(time={
         "dimension": "order_date", "grain": "month", "range": "last_3_months", "compare": None,
     }))

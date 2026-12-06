@@ -48,15 +48,15 @@ MAX_VARIABLE_LITERAL = 16_384
 MAX_STATE_BYTES = 262_144
 
 OPEN_TRANSACTION_ROLLED_BACK = (
-    "The run ended with a transaction still open, so Nova rolled it back and kept none "
+    "The run ended with a transaction still open, so LakeSpace rolled it back and kept none "
     "of its changes. End the transaction with COMMIT in the same run to keep them."
 )
 FAILED_TRANSACTION_ROLLED_BACK = (
-    "A statement failed inside a transaction, so Nova rolled the transaction back and "
+    "A statement failed inside a transaction, so LakeSpace rolled the transaction back and "
     "kept none of its changes."
 )
 ROLLBACK_UNKNOWN = (
-    "The run ended with a transaction still open and Nova could not confirm the rollback. "
+    "The run ended with a transaction still open and LakeSpace could not confirm the rollback. "
     "The connection was closed, which ends the transaction on the engine."
 )
 STATE_CLEARED_FOR_ROLE = (
@@ -201,7 +201,7 @@ def _quoted(text: str) -> str:
     return "'" + text.replace("\\", "\\\\").replace("'", "''") + "'"
 
 
-#: Literal forms Nova writes for a remembered user variable; anything else is
+#: Literal forms LakeSpace writes for a remembered user variable; anything else is
 #: refused when the state is applied again.
 _SAFE_LITERAL = re.compile(
     r"(?:NULL|TRUE|FALSE|[+-]?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?"
@@ -213,14 +213,14 @@ _SAFE_LITERAL = re.compile(
 )
 
 class _NotKept(Exception):
-    """A user-variable value that has no literal form Nova can apply again."""
+    """A user-variable value that has no literal form LakeSpace can apply again."""
 
 
 def variable_literal(value: Any, type_name: str | None) -> str | None:
     """The SQL literal that restores ``value``; ``None`` for an unset variable.
 
     ``type_name`` is the engine's ``typeof()`` of the variable. Raises
-    ``_NotKept`` for values with no literal Nova applies again: ARRAY, MAP and
+    ``_NotKept`` for values with no literal LakeSpace applies again: ARRAY, MAP and
     STRUCT values and non-finite numbers.
     """
     kind = (type_name or "").casefold()
@@ -265,7 +265,7 @@ async def _apply_state(
 ) -> list[str]:
     """Apply remembered settings, then variables, to the held connection.
 
-    A session whose engine fixes its role (Nova) confirms the role instead of
+    A session whose engine fixes its role (LakeSpace) confirms the role instead of
     being sent ``SET ROLE``, which it refuses even for its own role.
     """
     notices: list[str] = []

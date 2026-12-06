@@ -1,9 +1,9 @@
-# Identity assertion: Nova app to the Nova gateway
+# Identity assertion: LakeSpace app to the LakeSpace gateway
 
 Status: contract agreed with Lane A (2026-11-30) for
 [ADR-003](ADR-003-access-protocol-platform.md)
 D3.4, roadmap wave W2. Lane C owns the signer (Python app and MySQL proxy) and
-Lane A the verifier (`engine/crates/nova-gateway`). Nothing here is active
+Lane A the verifier (`engine/crates/lakespace-gateway`). Nothing here is active
 product behavior: StarRocks is the only engine in the product path until the
 W5 cutover. This page defines what one side signs and the other side checks,
 so both can be built and tested against the same rules.
@@ -11,8 +11,8 @@ so both can be built and tested against the same rules.
 ## Why an assertion
 
 After cutover the engine no longer authenticates users with engine passwords
-(D3.3). The app has already signed the user in against the Nova user store and
-holds a Nova session: principal, assigned roles, exactly one active role and a
+(D3.3). The app has already signed the user in against the LakeSpace user store and
+holds a LakeSpace session: principal, assigned roles, exactly one active role and a
 security context version. The gateway needs that identity for each session it
 opens, without receiving the user's password. The app therefore signs a
 short-lived statement of the identity, and the gateway verifies it before it
@@ -45,12 +45,13 @@ Claims:
 |---|---|---|
 | `iss` | `lakespace-app` | Exact match |
 | `aud` | `lakespace-gateway` | Exact match |
-| `sub` | Principal: the Nova user name, or the service principal's name | Must exist and be enabled in the user store |
+| `sub` | Principal: the LakeSpace user name, or the service principal's name | Must exist and be enabled in the user store |
 | `kind` | `user` or `service` | A `service` assertion names its `purpose` |
-| `role` | The one active role, folded to lowercase as Nova stores role names (ADR-002 Q1) | Must be granted to `sub` now; never empty |
+| `role` | The one active role, folded to lowercase as LakeSpace stores role names (ADR-002 Q1) | Must be granted to `sub` now; never empty |
 | `scv` | Security context version, an integer ≥ 1 | Bound to the gateway session (see below) |
-| `sid` | The Nova session the identity comes from; for service work, the purpose and run | Opaque to the gateway; recorded in its audit |
+| `sid` | The LakeSpace session the identity comes from; for service work, the purpose and run | Opaque to the gateway; recorded in its audit |
 | `purpose` | Service principals only: `task_worker_impersonation`, `stream_writer`, … | One of the gateway's configured purposes |
+| `act` | `task_worker_impersonation` only: the job's owner. Task work uses `{"sub", "role", "task"}` (owner, role and `task:<id>`). Autopilot uses `sub`, `role`, `work_ref`, `enrollment` and `revision` | Present exactly on that purpose; only the `task_worker` service signs it. The owner is an enabled user who holds the role now, and the service's `role` holds `IMPERSONATE` on the owner |
 | `iat` | Issued at, seconds | Not in the future, allowing 5 seconds of clock skew |
 | `exp` | Expiry, seconds | At most 60 seconds after `iat` |
 | `jti` | 128 random bits, base64url | Accepted once; the gateway keeps used IDs until they expire |
@@ -62,15 +63,15 @@ change together.
 ## Transport
 
 The assertion goes in the Flight SQL `Handshake` as
-`authorization: Nova-Assertion <jws>`, on the Compose-internal network with
+`authorization: LakeSpace-Assertion <jws>`, on the Compose-internal network with
 TLS (ADR-003 addendum, item 1). The gateway checks it with an
 `AssertionVerifier`, a trait separate from the password `Authenticator`
-(#316). On success it answers like a password sign-in: one `NovaSession` and
+(#316). On success it answers like a password sign-in: one `LakeSpaceSession` and
 an opaque bearer token. The session's `Principal` carries `user`, `role`,
 `kind`, `scv`, `sid` and `purpose` from the assertion. The bearer token stays
 opaque: `scv` lives on the server-side session and in audit records, never in
 the token. Basic sign-in (#316) stays for tests until W3 replaces it with the
-Nova user store.
+LakeSpace user store.
 
 The handshake is one exchange.
 1. The gateway checks the credentials in the request headers. A refusal
@@ -92,7 +93,7 @@ Gateway sessions have a fixed lifetime (#316). When a statement returns
 assertion and opens a new session. A statement whose outcome is unknown is
 never replayed on the new session (root AGENTS.md, state and effects).
 
-`NovaSession` applies this rule as follows. The gateway looks up the session
+`LakeSpaceSession` applies this rule as follows. The gateway looks up the session
 before it reads a statement, so an expired session refused on a statement's
 first call (`GetFlightInfo` for rows, `DoPut` for an update, `GetTables`)
 means the statement never ran. The session then signs a new assertion for the
@@ -101,6 +102,22 @@ gateway session, selects the same database again and runs the statement once
 more. An expiry on any later call, such as `DoGet` while rows stream, is
 reported as an error and never retried. A refused renewal reads as the
 engine refusing the caller's identity.
+
+### Autopilot sandbox
+
+An enabled enrollment records a sandbox database, execution principal and execution
+role. On enrollment, the gateway checks the proposed identity under the
+administrator's session. It checks again when opening the job's session. It
+inspects inherited grants, impersonation, catalog owners and the policy store.
+An unavailable authority or a privilege outside the database refuses admission.
+
+The worker signs `autopilot-sandbox:<job_id>` with the enrollment revision and
+`sandbox_database`. The gateway selects that database before opening the
+session, fixes the role and records `autopilot_sandbox_job` in the audit.
+Replay queries use the sandbox's tables and supported scalar and aggregate
+functions. Admission checks parsed references and the bound plan, including
+view expansion. Account operations, role changes and unverified references
+are refused. Source analysis uses its own `autopilot:<job_id>` session.
 
 ## Verification order
 
@@ -111,8 +128,12 @@ reason for each step is in brackets.
    [`bad_header`], and `kid` names a configured public key [`unknown_kid`].
 2. The signature verifies [`bad_signature`].
 3. The claims are exactly the contract's set, `iss` and `aud` match, `role`
-   is not empty, and only a `service` assertion has `purpose`
-   [`bad_claims`].
+   is not empty, only a `service` assertion has `purpose`, and `act` is
+   present exactly when `purpose` is `task_worker_impersonation`, with
+   non-empty `sub` and `role`. A task has exactly one additional claim,
+   `task:<id>` in `task`. An Autopilot job carries `autopilot:<job_id>` in
+   `work_ref`, the enrollment ID, and its positive decimal revision as a string.
+   Unknown shapes and work kinds receive `bad_claims`.
 4. `exp` is at most 60 seconds after `iat` [`bad_lifetime`], `iat` is not more
    than 5 seconds in the future [`not_yet_valid`], `exp` has not passed
    [`expired`], and `iat` is not earlier than the gateway process's start
@@ -123,37 +144,58 @@ reason for each step is in brackets.
 6. `sub` exists, is enabled and is of the asserted `kind`
    [`unknown_principal`]; a `service` assertion names a purpose configured
    for that principal [`bad_purpose`].
+   A `task_worker_impersonation` assertion is accepted only from the
+   service principal `task_worker` [`bad_purpose`].
 7. `PolicyProvider::may_activate(sub, role)` allows exactly that role: an
    exact match, with no role hierarchy, default-role or case substitution
    [`role_not_granted`].
+8. For an `act` claim, the task worker acts as the task's owner:
+   - the owner exists, is enabled and is a user, not a service
+     [`owner_unavailable`];
+   - the service's `role` holds `IMPERSONATE` on that user in the policy
+     store (metadata 0070, POLICY_STORE.md): a grant that names exactly
+     that role and that user, not one inherited through the role hierarchy.
+     The gateway reads the grants from the store and from nowhere else; a
+     governance script cannot grant them. When the grants cannot be
+     answered (no policy store configured, not yet read, or last read more
+     than 30 seconds ago) the assertion is refused
+     [`impersonation_not_granted`];
+   - `PolicyProvider::may_activate(owner, act.role)` allows that role now
+     [`role_not_granted`].
+
+   The session then runs as the owner under `act.role`, in the owner's
+   workload pool. Its sign-in and statement audit records name the owner as
+   `principal` and `role`, and add `service`, `service_role` and `task`. A
+   refusal's record adds `owner` and `task` to `sub`.
 
 Every failure returns `Unauthenticated` with the same message, "invalid
 identity assertion". The reason (for example `expired`, `replayed`,
 `role_not_granted`) goes only to the gateway's audit record, with `sub`, `kid`,
-`jti` and `sid`, never the token.
+`jti` and `sid`, and the `act` owner and task when there is one, never the
+token.
 
 ## Security context version
 
-`scv` increases when a Nova session's identity changes; today that is a role
+`scv` increases when a LakeSpace session's identity changes; today that is a role
 switch (`SessionStore.set_active_role` in `backend/app/core/redis.py`). A
 gateway session is bound to the `scv` it was opened with:
 
-- The app opens a new gateway session, with a new assertion, when the Nova
+- The app opens a new gateway session, with a new assertion, when the LakeSpace
   session's `scv` changes, and closes the old one. It never reuses a gateway
   session across versions.
 - A session opened by assertion refuses `USE ROLE`. Its role is the
-  assertion's role; a role switch goes through Nova, which raises `scv` and
+  assertion's role; a role switch goes through LakeSpace, which raises `scv` and
   signs a new assertion for a new session. The gateway enforces this; a
   session opened by Basic sign-in (tests only) is not affected.
 - The gateway records `scv` on the session and returns it in its audit
-  records. It does not keep its own copy of the Nova session store.
+  records. It does not keep its own copy of the LakeSpace session store.
 - Revocation does not depend on `scv`: under D1 the policy engine checks the
   current grants on every statement, so a revoked role stops working at the
   next statement, whatever session it runs on.
 
 ## Keys
 
-- The signing key is an Ed25519 private key that only Nova's app processes
+- The signing key is an Ed25519 private key that only LakeSpace's app processes
   hold: the API, the MySQL proxy and the workers. It is resolved through the
   existing secret resolution. It never reaches notebooks, Python or MCP
   execution, sandboxes, logs, responses or the frontend.
@@ -163,13 +205,13 @@ gateway session is bound to the `scv` it was opened with:
   has passed.
 - The key pair is per deployment and lives in the deployment file outside Git
   (root AGENTS.md, runtime and deployment).
-- The app reads the key from two settings: `NOVA_ASSERTION_SIGNING_KEY`, the
+- The app reads the key from two settings: `LAKESPACE_ASSERTION_SIGNING_KEY`, the
   standard base64 of the raw 32-byte Ed25519 private key, and
-  `NOVA_ASSERTION_KEY_ID`, its `kid` (letters, digits, `.`, `_` or `-`, at
+  `LAKESPACE_ASSERTION_KEY_ID`, its `kid` (letters, digits, `.`, `_` or `-`, at
   most 64 characters). The gateway's `assertion_keys` holds the public key in
   the same encoding. `configured_assertion_key()` in `assertion.py` loads them
   and fails closed, naming the setting but never its value, when either is
-  missing or malformed. Only the Nova engine reads them, so they are not
+  missing or malformed. Only the LakeSpace engine reads them, so they are not
   required while StarRocks is the engine; the deployment template gains them
   with the gateway service at the W5 cutover.
 - One way to make a pair, on the operator's machine, with OpenSSL 1.1.1 or
@@ -186,12 +228,12 @@ gateway session is bound to the `scv` it was opened with:
 | Caller | `kind` | `sub` and `role` | Gateway session lifetime |
 |---|---|---|---|
 | MySQL proxy (port 4406) | `user` | The signed-in client and its active role | One per client connection; closed when the connection closes |
-| API, Studio, Dataviz | `user` | The request's Nova session | Per request, or pooled by `(sub, role, scv, sid)` |
+| API, Studio, Dataviz | `user` | The request's LakeSpace session | Per request, or pooled by `(sub, role, scv, sid)` |
 | Notebook data tokens | `user` | The token's principal and role, through the proxy | As for the proxy |
-| Task worker impersonation | `service` | The bound execution account and role; `purpose` `task_worker_impersonation` | One per task operation |
+| Task worker impersonation | `service` | `sub` `task_worker` with its own role, `purpose` `task_worker_impersonation`, and `act` naming the task's owner, the owner's role and the task (decided 2026-12-05, option B: StarRocks' `EXECUTE AS` with `IMPERSONATE`) | One per task operation |
 | Stream writer | `service` | The stream writer account; `purpose` `stream_writer` | One per capture |
 
-The Engine Port is where the app builds assertions: a Nova implementation of
+The Engine Port is where the app builds assertions: a LakeSpace implementation of
 `connect_as_caller` and `connect_as_service_principal` signs one and opens the
 gateway session. No other code signs assertions. The signer is
 `backend/app/sql_frontend/engine/assertion.py`; it refuses to sign anything the
@@ -201,7 +243,7 @@ streams results batch by batch, reports gateway errors with their `lakespace-*`
 fields, and raises a separate error for an expired session so the caller can
 sign a new assertion. The Engine Port session on top of it is
 `backend/app/sql_frontend/engine/nova.py`: `open_nova_session` signs the
-assertion and opens the gateway session, and `NovaSession` runs statements
+assertion and opens the gateway session, and `LakeSpaceSession` runs statements
 only as the asserted role and refuses any other role, since a role switch
 needs a new assertion. `NovaEngine` in the same module implements the port.
 `open_nova_session` folds the role name to lowercase before it signs, so
@@ -209,14 +251,31 @@ the Ranger role `ANALYST` is asserted as `analyst`, the name the migration
 gives it (decided 2026-12-01; no quoting, no case-preserving names).
 Its `connect_as_caller` signs for the caller's security context, passed as
 `identity` or taken from the actor bound to the request, and fails closed
-when there is none or it names another principal; Nova never receives the
-caller's login password. `connect_as_service_principal` and
-`adopt_authenticated` are refused until the W5 cutover. No product setting
+when there is none or it names another principal; LakeSpace never receives the
+caller's login password. Its `connect_as_service_principal` signs a
+`service` assertion for the purpose under the service's own `role`, which is
+required: there is no default role. With `acting_as` (an `ActingAs` of the
+owner, the role the work records and a typed work reference, see `port.py`)
+the task worker's assertion carries `act`, and the session runs as the
+owner under that role. For an Autopilot job, the worker reads its claimed job, checks its lease
+generation, and matches the stored cohort and enrollment and policy revisions
+against the current enabled enrollment and policy before requesting a session.
+Changing or disabling the enrollment invalidates outstanding bindings. The
+gateway verifies the principal, role and impersonation grant and records the
+job ID in `autopilot_job`. An expired session requires a fresh enrollment
+check. Unbound jobs and requests for another role are refused. Studio agent
+automations, ordinary delegation and internal task handlers remain outside
+this contract. Pipes do not need it: on
+LakeSpace the gateway's task runner loads a pipe as its owner. The scheduled task worker
+(`task:<task id>`) and the stream writer use it. On StarRocks the same call
+logs in with the service account, activates and confirms its role, and
+impersonates the owner with `EXECUTE AS`. `adopt_authenticated` is refused
+until the W5 cutover. No product setting
 selects `NovaEngine`: the W2 end-to-end test
 (`backend/tests/integration/test_nova_gateway_e2e.py`) sets it inside the
-test and runs Studio's and Dataviz's query path against the `nova-gateway`
+test and runs Studio's and Dataviz's query path against the `lakespace-gateway`
 binary.
-A password sign-in against the Nova user store reaches the same signer:
+A password sign-in against the LakeSpace user store reaches the same signer:
 `open_user_session` (`backend/app/modules/auth/user_store.py`) checks the
 signed-in user, the active role folded and among their stored roles, and no
 forced password change, then calls `open_nova_session`
@@ -226,8 +285,9 @@ forced password change, then calls `open_nova_session`
 
 The shared vectors are in `backend/tests/fixtures/identity_assertion/vectors.json`.
 They are signed by the Python signer with a test-only key, and they hold the
-public key, the gateway start time, the verification time, and the users and
-role grants to verify against. Each case states the expected outcome and the
+public key, the gateway start time, the verification time, the users and
+role grants to verify against, and the users each role may act as
+(`impersonation_grants`). Each case states the expected outcome and the
 audit reason. `backend/tests/unit/test_identity_assertion.py` rebuilds the
 file and checks every case in the order above; the gateway's tests verify the
 same file, in order, with one replay cache. The cases cover:
@@ -241,6 +301,13 @@ same file, in order, with one replay cache. The cases cover:
 - an unknown or disabled `sub`, an empty or ungranted `role`, a role that
   differs from the granted one only in case, an unknown claim, and a service
   assertion without a configured purpose, are refused;
+- the task worker's assertion opens a session as the task's owner under the
+  owner's role, naming the service and the task, and is refused when its
+  `jti` is reused, when `act` is missing, incomplete or on another purpose or
+  a user assertion, when another service signs it, when the owner is
+  disabled, unknown or a service, when the service's role has no
+  `IMPERSONATE` on the owner in the policy store, and when the owner or the service lacks the
+  role it names;
 - `USE ROLE` on a session opened by assertion is refused;
 - every refusal has the same client message, and the audit record names the
   reason without the token.

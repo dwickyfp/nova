@@ -37,6 +37,7 @@ from app.modules.assistant.router import router as assistant_router
 from app.modules.auth.router import router as auth_router
 from app.modules.backup.router import router as backup_router
 from app.modules.catalog.connections_router import router as catalog_connections_router
+from app.modules.catalog.credential_broker import router as credential_broker_router
 from app.modules.catalog.metadata_router import router as catalog_metadata_router
 from app.modules.catalog.router import router as catalog_router
 from app.modules.explorer.router import router as explorer_router
@@ -52,6 +53,7 @@ from app.modules.intelligence.feature_runs import router as feature_runs_router
 from app.modules.intelligence.feature_store import router as feature_store_router
 from app.modules.intelligence.search import router as search_router
 from app.modules.intelligence.semantic_views import router as semantic_views_router
+from app.modules.llm_functions.engine_api import router as llm_engine_router
 from app.modules.llm_functions.gateway import llm_gateway
 from app.modules.llm_functions.gateway import router as llm_gateway_router
 from app.modules.llm_functions.router import router as llm_fn_router
@@ -104,7 +106,7 @@ logger = logging.getLogger(__name__)
 #: leave a window in which a function a query needs does not exist.
 
 #: Held by the one process that is creating or migrating ``NOVA_SYSTEM``.
-_BOOTSTRAP_LOCK = "nova:control-plane:bootstrap"
+_BOOTSTRAP_LOCK = "lakespace:control-plane:bootstrap"
 BOOTSTRAP_LOCK_TTL_SECONDS = 600
 BOOTSTRAP_LOCK_POLL_SECONDS = 1.0
 
@@ -118,7 +120,7 @@ def _owns_control_plane(role: str) -> bool:
 
 
 def _service_label(role: str) -> str:
-    """The ``nova_service_up`` label; the query tier reports separately."""
+    """The ``lakespace_service_up`` label; the query tier reports separately."""
     return "query" if role == "query" else "backend"
 
 
@@ -166,7 +168,7 @@ async def lifespan(app: FastAPI):
     # dies at boot with a clear message instead of at first login.
     require_configured_secrets()
     log_studio_capabilities(logger, "api")
-    role = settings.NOVA_PROCESS_ROLE
+    role = settings.LAKESPACE_PROCESS_ROLE
     service = _service_label(role)
 
     # Control metadata lives in nova_control. Admit this process only at the
@@ -186,14 +188,18 @@ async def lifespan(app: FastAPI):
 async def _serve(app: FastAPI, role: str, service: str):
     """Everything the API process runs once its metadata pool is installed."""
     await current_engine().admin("engine_lifecycle").start()
-    from app.sql_frontend.capabilities.starrocks import resolve_engine_capabilities
-
-    await resolve_engine_capabilities()
+    # StarRocks detects its version and mode; Nova answers without StarRocks.
+    await current_engine().capabilities()
     # StarRocks: align the engine's global time_zone with Nova's session pin
     # (advisory; the per-session init_command is the guarantee). Nova: the
     # gateway must accept the configured zone, which each session takes.
     await current_engine().admin("engine_lifecycle").apply_global_time_zone()
     await session_store.init()
+    # Notebook runtime keys written before the LakeSpace rename move before
+    # this process serves a notebook request (R5c; R5d removes it).
+    from app.modules.notebooks.runtime.key_sweep import sweep_legacy_keys
+
+    await sweep_legacy_keys()
     # Train the SQL parser's prediction caches before the first request, on
     # this thread and on every parse worker thread (bounded; logged).
     from app.sql_frontend.warmup import warm_parser
@@ -271,7 +277,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Nova-Run-ID", "ETag"],
+        expose_headers=["X-LakeSpace-Run-ID", "ETag"],
     )
     app.add_middleware(HTTPMetricsMiddleware)
 
@@ -323,6 +329,12 @@ def create_app() -> FastAPI:
     # Called by the engine's ``ai_query()``, not by browsers. Authenticated by
     # the per-alias token in the function body; keep it off the public gateway.
     app.include_router(llm_gateway_router, prefix=f"{prefix}/internal/llm", tags=["internal"])
+    # Called by the LakeSpace gateway for its AI functions, with the caller's
+    # identity; checked like every internal endpoint (engine_api.py).
+    app.include_router(
+        credential_broker_router, prefix=f"{prefix}/internal/catalog", tags=["internal"],
+    )
+    app.include_router(llm_engine_router, prefix=f"{prefix}/internal/llm", tags=["internal"])
     app.include_router(workspaces_router, prefix=f"{prefix}/workspaces", tags=["workspaces"])
     app.include_router(native_viz_router, prefix=f"{prefix}/viz", tags=["native-dataviz"])
     app.include_router(native_viz_assets_router, prefix=f"{prefix}/viz", tags=["native-dataviz"])
@@ -423,7 +435,7 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     async def health():
-        return {"status": "ok", "version": "0.1.0", "role": settings.NOVA_PROCESS_ROLE}
+        return {"status": "ok", "version": "0.1.0", "role": settings.LAKESPACE_PROCESS_ROLE}
 
     @app.get("/ready")
     async def ready():
@@ -436,7 +448,7 @@ def create_app() -> FastAPI:
         metadata = getattr(app.state, "metadata", None)
         if not getattr(app.state, "started", False) or metadata is None:
             return JSONResponse(status_code=503, content={"status": "starting"})
-        role = settings.NOVA_PROCESS_ROLE
+        role = settings.LAKESPACE_PROCESS_ROLE
         try:
             async with asyncio.timeout(READINESS_TIMEOUT_SECONDS):
                 # ``read_only`` while the deployment is frozen: reads still

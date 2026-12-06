@@ -83,8 +83,9 @@ def main() -> None:
         print(f"{len(plan)} screenshots planned in {plan_path}")
         return
     identity = settings.user()
-    env = {**os.environ, "NOVA_BENCH_UI": settings.ui(), "NOVA_BENCH_USER": identity.username,
-           "NOVA_BENCH_PASSWORD": identity.password}
+    env = {**os.environ, "LAKESPACE_BENCH_UI": settings.ui(),
+           "LAKESPACE_BENCH_USER": identity.username,
+           "LAKESPACE_BENCH_PASSWORD": identity.password}
     subprocess.run(["node", "scripts/studio-capability-screens.mjs", str(plan_path)],
                    cwd=settings.REPO / "frontend", env=env, check=True)
 

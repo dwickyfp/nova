@@ -40,6 +40,15 @@ scope = "engine crates"
 names = ['\\bnova_gateway\\b']
 """
 
+SCOPED = """
+[[phases]]
+id = "R2"
+done = true
+scope = "engine crates"
+names = ['\\bnova_sql\\b']
+paths = ["engine/**"]
+"""
+
 
 class GlobTest(unittest.TestCase):
     def test_double_star_spans_directories_and_star_does_not(self) -> None:
@@ -80,6 +89,12 @@ class AllowlistTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 guard.load_phases(bad)
 
+    def test_a_part_of_a_phase_has_its_own_id_and_keep_marker(self) -> None:
+        (part,) = guard.load_phases("[[phases]]\nid = 'R3b'\ndone = true\nscope = 's'\nnames = ['a']\n")
+        self.assertEqual(part.keep_marker, "rebrand-r3b: keep")
+        with self.assertRaises(ValueError):
+            guard.load_phases("[[phases]]\nid = 'R3B'\ndone = true\nscope = 's'\nnames = ['a']\n")
+
 
 class LineTest(unittest.TestCase):
     allow = guard.load_allowlist(ALLOW, guard.load_phases(PHASES))
@@ -102,6 +117,13 @@ class LineTest(unittest.TestCase):
         self.assertFalse(guard.has_old_name("fixed in NOVA-54", self.allow))
         self.assertTrue(guard.has_old_name("NOVA-54 and nova_x", self.allow))
         self.assertFalse(guard.has_old_name("LakeSpace and Astro", self.allow))
+
+    def test_a_phase_with_paths_counts_only_there(self) -> None:
+        allow = guard.load_allowlist(ALLOW, guard.load_phases(SCOPED))
+        self.assertTrue(guard.counts_line("use nova_sql::x;", allow, "engine/a.rs"))
+        self.assertFalse(guard.counts_line('table["nova_sql"]', allow, "backend/app/x.py"))
+        with self.assertRaisesRegex(ValueError, "list of globs"):
+            guard.load_phases(SCOPED.replace('["engine/**"]', '"engine/**"'))
 
     def test_without_a_finished_phase_nothing_counts(self) -> None:
         allow = guard.load_allowlist(ALLOW)

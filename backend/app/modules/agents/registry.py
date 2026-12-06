@@ -20,7 +20,7 @@ from typing import Any
 
 from app.modules.assistant.tools import ToolRegistry
 
-#: Names Nova can actually provide. A name outside this set is a bug in the
+#: Names LakeSpace can actually provide. A name outside this set is a bug in the
 #: caller (the router validates at write time); building a registry ignores it
 #: rather than failing a turn.
 KNOWN_TOOLS = frozenset(

@@ -39,7 +39,7 @@ The official GridStack React adapter has passed StrictMode lifecycle, saved
 geometry restoration, independent host isolation and React text-safety tests.
 It is not yet a finished native dashboard canvas. Both product surfaces must
 mount the same editor; presentation density follows available panel width.
-Existing Nova tokens and the handoff's component composition remain the design
+Existing LakeSpace tokens and the handoff's component composition remain the design
 authority. No second palette or navigation shell has been added.
 
 ## Dataset execution findings for the next package
@@ -56,7 +56,7 @@ authority. No second palette or navigation shell has been added.
 * QueryService now accepts immutable typed named values through a registered
   central AST/planner and the authenticated driver's binding argument. The live
   Alice/Bob checks retain Ranger row filters and masks and exclude inputs from
-  Nova history. The dataset service and UI do not yet call this entrypoint.
+  LakeSpace history. The dataset service and UI do not yet call this entrypoint.
   Engine-side audit/profile protection for sensitive values remains open.
 * Catalog securable IDs are stable descriptive identities derived from names;
   they are not proof of immutable engine table identity across drop/recreate.

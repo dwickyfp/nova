@@ -78,7 +78,7 @@ Lesson: the probe's first draft built a SQL literal without escaping, and the en
 | 4 Governance | `test_notebook_data_tokens.py`, `test_mysql_proxy_readonly_and_describe.py`: purpose namespaces, peer gate, runtime binding, revoke on stop, writes refused (1792) and audited; Superset token tests unchanged |
 | 5 Packages, files | `test_notebook_outputs_and_files.py` (20): allowlist and specifiers, manifest only after import check, upload type/size/path checks |
 | 6 UI | `notebook.test.tsx` (12): sandboxed HTML, honest preview labels, keyboard moves, Stop while running, engine switch, stale outputs, SSE resume |
-| 7 Neva, Dataviz | `test_notebook_neva_tools.py` (13), eval scenarios (54/54, 189/189 checks): proposals checked (Python parses, Nova SQL validated first), run and install need approval |
+| 7 Neva, Dataviz | `test_notebook_astro_tools.py` (13), eval scenarios (54/54, 189/189 checks): proposals checked (Python parses, Nova SQL validated first), run and install need approval |
 
 Live, against the dev stack with OpenSandbox 1.2.0 on OrbStack:
 

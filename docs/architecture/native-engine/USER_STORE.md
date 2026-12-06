@@ -1,6 +1,6 @@
-# Nova user store (ADR-003 D3.1, D3.2)
+# LakeSpace user store (ADR-003 D3.1, D3.2)
 
-Status: active on the Nova engine. With `NOVA_ENGINE=nova`, HTTP sign-in,
+Status: active on the LakeSpace engine. With `LAKESPACE_ENGINE=nova`, HTTP sign-in,
 role switch and password change go through this store and the gateway
 confirms each identity by assertion (see [Product sign-in](#product-sign-in)).
 StarRocks, the default engine until the W5 cutover, still authenticates users
@@ -16,7 +16,7 @@ Migration `backend/metadata_migrations/0065_nova_users.sql`, in
 | `nova_users` | User name, Argon2id password hash, `must_change_password`, `locked`, `failed_sign_ins`, the default role, a revision, and who changed the row and when |
 | `nova_user_roles` | One row per user and role, with who granted it and when |
 
-Role names are stored folded to lowercase, as Nova names roles (ADR-002 Q1,
+Role names are stored folded to lowercase, as LakeSpace names roles (ADR-002 Q1,
 `fold_role`). `all`, `none`, `default`, empty names, names with a comma and
 the user `root` are refused. At commit, a user's default role must be one of
 their roles (a deferred constraint trigger).
@@ -73,7 +73,7 @@ ACCOUNTADMIN protections:
 
 `backend/app/modules/auth/user_store.py`:
 
-1. `NovaSignIn.authenticate` reads the credential in a short read-only
+1. `LakeSpaceSignIn.authenticate` reads the credential in a short read-only
    transaction as the sign-in actor.
 2. It verifies the password outside any transaction, in a worker thread.
 3. It records the outcome with `user_sign_in_recorded`, against the revision
@@ -99,9 +99,9 @@ change their password, before anything is signed.
 
 ## Product sign-in
 
-`backend/app/modules/auth/service.py`, when the engine is Nova:
+`backend/app/modules/auth/service.py`, when the engine is LakeSpace:
 
-- **Sign-in** authenticates with `NovaSignIn`. A refused password and an
+- **Sign-in** authenticates with `LakeSpaceSignIn`. A refused password and an
   unknown user read the same (401); a store outage is "sign-in unavailable"
   (503), not a wrong password. The Redis session gets the stored roles, the
   default role as the active role and security context version 1, and **no
@@ -130,18 +130,18 @@ change their password, before anything is signed.
 `backend/tests/unit/test_nova_sign_in.py` covers each refusal, and
 `backend/tests/integration/test_nova_sign_in_e2e.py` runs sign-in, the forced
 change, a role switch, the role list and a governed query against the store on PG17 and the
-`nova-gateway` binary in CI's "Nova gateway end to end" job.
+`lakespace-gateway` binary in CI's "LakeSpace gateway end to end" job.
 
 ## MySQL proxy sign-in
 
-`backend/app/proxy/engine_login.py`, when the engine is Nova. StarRocks no
+`backend/app/proxy/engine_login.py`, when the engine is LakeSpace. StarRocks no
 longer holds the password, so the relay in `backend/app/proxy/auth.py` has
 nothing to relay to; the proxy verifies the password with the same
-`NovaSignIn`, so lockout, audit and timing match the web sign-in.
+`LakeSpaceSignIn`, so lockout, audit and timing match the web sign-in.
 
 - The proxy accepts TLS connections only. Its certificate chain and key come
   from `PROXY_TLS_CERT_FILE` and `PROXY_TLS_KEY_FILE`; it does not start on
-  the Nova engine without them. A client that does not upgrade is refused
+  the LakeSpace engine without them. A client that does not upgrade is refused
   with error 3159 before it sends a credential.
 - The handshake offers `caching_sha2_password` and always asks for full
   authentication: its fast path compares against a cache of unsalted
@@ -203,12 +203,40 @@ nothing to relay to; the proxy verifies the password with the same
 `backend/tests/unit/test_proxy_engine_login.py` covers each refusal and the
 protocol exchanges. `backend/tests/integration/test_proxy_gateway_e2e.py`
 runs the mysql 8 CLI and MySQL Connector/J over TLS against the store on PG17
-through `nova_meta_proxy` and the `nova-gateway` binary in CI's "Nova gateway
+through `nova_meta_proxy` and the `lakespace-gateway` binary in CI's "LakeSpace gateway
 end to end" job, with a refused plaintext client, a wrong password, a
 disabled user, and a notebook token that reads until its runtime stops.
 `backend/tests/unit/test_proxy_token_tls_login.py` covers the token login's
 refusals. `backend/tests/integration/test_metadata_nova_users.py` covers
 0067's grants and its reversal.
+
+## The first administrator
+
+An empty store has no administrator, and the user import must run as one.
+`backend/app/modules/auth/first_admin.py` creates the first (W5 step 4,
+decision T4):
+
+```bash
+cd backend
+python -m app.modules.auth.first_admin --user NAME --password-out FILE
+```
+
+- It refuses while another unlocked user holds `accountadmin`. After that,
+  administrators manage users through the normal flows.
+- The user gets `accountadmin` as its only and default role, and a random
+  temporary password with `must_change_password`. No session opens until
+  the user replaces it.
+- The password is never in the arguments, the output or a log. It is written
+  only to `--password-out`, a new file (never an existing one) that only its
+  owner can read. Hand it over, then delete the file.
+- A rerun for the same user changes nothing and writes no file. It reports
+  `present` and never resets the password.
+- The creation is audited like any user creation, with the new administrator
+  as the actor.
+
+`backend/tests/unit/test_first_admin.py` and
+`backend/tests/integration/test_metadata_first_admin.py` (PG17, CI's
+metadata job) cover it.
 
 ## Importing StarRocks users
 
@@ -221,15 +249,20 @@ sets a first password, which they must then replace.
 ```bash
 cd backend
 python -m app.modules.auth.starrocks_import export --out users.json     # reads StarRocks
-python -m app.modules.auth.starrocks_import plan   --export users.json [--default-roles F]
+python -m app.modules.auth.starrocks_import plan   --export users.json [--default-roles F] [--service-principal NAME ...]
 python -m app.modules.auth.starrocks_import apply  --export users.json --actor NAME [...]
 python -m app.modules.auth.starrocks_import verify --export users.json --actor NAME [...]
 ```
 
-**Export.** The users service reads `SHOW USERS`, the role edges and
-`information_schema.applicable_roles`. The file (`lakespace-starrocks-users/1`)
-holds each user's name, host, roles and default roles, and nothing about
-authentication. It is written with owner-only permissions.
+**Export.** The export reads StarRocks only, as root, and no LakeSpace metadata.
+It reads `SHOW USERS` and the role edges (`sys.role_edges`). For each user's
+default roles it opens a root connection, runs `EXECUTE AS` that user and
+reads `CURRENT_ROLE()`. That gives the roles the user signs in with.
+`information_schema.applicable_roles` cannot be used, because it shows only
+the session user's own rows. If any user's roles cannot be read, the export
+fails and writes no file. The file (`lakespace-starrocks-users/1`) holds each
+user's name, host, roles and default roles, and nothing about authentication.
+It is created with owner-only permissions.
 
 **Plan.** The plan reads only the file and writes nothing. Each identity is
 `ready`, `skipped` or `held` with a reason:
@@ -237,19 +270,20 @@ authentication. It is written with owner-only permissions.
 | Code | When | Result |
 |---|---|---|
 | `reserved_user` | The user `root` | Skipped. The store refuses it |
-| `host_collision` | One name with several hosts | Held. Nova users have no host |
+| `service_principal` | A service account: the configured task worker (`WORKER_IMPERSONATION_USER`) and stream writer (`STREAM_WRITER_USER`), or the names given with `--service-principal` | Skipped. W5 recreates it as a service principal through the run grant mechanism, not as a user (decision T3) |
+| `host_collision` | One name with several hosts | Held. LakeSpace users have no host |
 | `host_dropped` | One host other than `%` | Info. The host is not kept |
 | `system_role_dropped` | A grant of `root`, `db_admin` or `cluster_admin` | Info. These roles administer StarRocks itself. Dropping one only narrows access |
 | `invalid_name`, `invalid_role` | A name the store refuses (`all`, `none`, `default`, a comma) | Held |
 | `no_role` | No role is left | Held |
 | `default_role_inferred` | No default role, and exactly one role | Info. That role is the default |
-| `default_role_ambiguous`, `default_role_missing` | Several default roles, or none among several roles | Held. Nova activates exactly one role, so an ambiguous default fails closed. `--default-roles` (a JSON object from user name to role) records the owner's choice |
+| `default_role_ambiguous`, `default_role_missing` | Several default roles, or none among several roles | Held. LakeSpace activates exactly one role, so an ambiguous default fails closed. `--default-roles` (a JSON object from user name to role) records the owner's choice |
 | `default_role_not_held` | The chosen default role is not granted | Held |
 
 Role names are folded to lowercase, as the store keeps them.
 
 **Apply.**
-- Apply runs as `--actor`, a stored, unlocked user holding `accountadmin`, with `ACCOUNTADMIN` active. The audit trail names that administrator.
+- Apply runs as `--actor`, a stored, unlocked user holding `accountadmin`, with `ACCOUNTADMIN` active, such as the first administrator above. The audit trail names that administrator.
 - Each ready user gets its own metadata transaction. Apply only creates.
 - A user already in the store is left as it is: `present` when it matches the export, `mismatch` when it does not. So the import never removes, demotes or changes a user, and the `ACCOUNTADMIN` protections are never in play.
 - A rerun creates nothing new.
@@ -258,11 +292,11 @@ Role names are folded to lowercase, as the store keeps them.
 
 **Reports.** Every command prints a report (`lakespace-user-import/1`). The report names users, roles, reason codes and the `accountadmin` holders it moves. It never contains a password, a hash or authentication details. The exit code is 0 for `READY`, `APPLIED` or `VERIFIED`, 2 otherwise, and 1 for a refused input.
 
-**In the W5 window (step 4).** The Ranger plan's `CREATE ROLE` statements run first. Then the import writes the users, their direct grants and their default roles. The Ranger plan's `GRANT ROLE ... TO USER` then finds those grants present. A later metadata migration (D1.1) ties user roles to the policy store's roles. Once it lands, the import refuses a user whose role is not there, and it never creates roles itself.
+**In the W5 window (step 4).** The Ranger plan's `CREATE ROLE` statements run first. Then the import writes the users, their direct grants and their default roles. The Ranger plan's `GRANT ROLE ... TO USER` then finds those grants present. Metadata migration 0069 (D1.1) ties user roles to the policy store's roles: `apply` holds a new user whose role is not in the store, with the code `role_not_in_store`, and it never creates roles itself. Apply the Ranger plan's roles first, then run `apply` again.
 
 **Tests.**
 - `backend/tests/unit/test_starrocks_user_import.py` covers the plan rules, apply and rerun, verify, the actor check, the export fields and refused inputs.
-- `backend/tests/integration/test_metadata_user_import.py` runs on PG17 in CI's metadata job. It covers creation without a password, a stored `accountadmin` holder left unchanged, a refused sign-in, the rerun, audit without a hash, verify, and the actor check.
+- `backend/tests/integration/test_metadata_user_import.py` runs on PG17 in CI's metadata job. It covers creation without a password, a stored `accountadmin` holder left unchanged, a refused sign-in, the rerun, audit without a hash, verify, the actor check, and a user held for a role the store lacks.
 
 ## Audit
 

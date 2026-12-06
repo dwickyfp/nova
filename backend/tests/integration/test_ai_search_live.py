@@ -22,7 +22,7 @@ from app.modules.intelligence.search_schema import ensure_search_schema
 from app.modules.intelligence.vector_backend import vector_backend
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("NOVA_LIVE_AI_SEARCH_TEST") != "1",
+    os.environ.get("LAKESPACE_LIVE_AI_SEARCH_TEST") != "1",
     reason="Live AI Search with a configured embedding provider is opt-in",
 )
 

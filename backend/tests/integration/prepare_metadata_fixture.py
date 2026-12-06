@@ -67,7 +67,7 @@ def _issue_server_certificate(directory: Path) -> None:
             "basicConstraints=critical,CA:FALSE\n"
             "keyUsage=critical,digitalSignature,keyEncipherment\n"
             "extendedKeyUsage=serverAuth\n"
-            "subjectAltName=DNS:localhost,DNS:nova-metadata-db,IP:127.0.0.1\n"
+            "subjectAltName=DNS:localhost,DNS:lakespace-metadata-db,IP:127.0.0.1\n"
         )
         _openssl(
             "x509",
@@ -107,7 +107,7 @@ def prepare(directory: Path, *, port: int = 55432) -> None:
     (directory / "server.key").chmod(0o600)
     configuration = {
         "services": {
-            "nova-metadata-db": {
+            "lakespace-metadata-db": {
                 "image": PG_IMAGE,
                 "environment": {
                     "POSTGRES_USER": "nova_fixture_owner",
@@ -141,7 +141,7 @@ def prepare(directory: Path, *, port: int = 55432) -> None:
                 "logging": {"driver": "json-file", "options": {"max-size": "5m", "max-file": "2"}},
             },
         },
-        "volumes": {"nova_control_pg": {}},
+        "volumes": {"nova_control_pg": {"name": "${COMPOSE_PROJECT_NAME}_nova_control_pg"}},
     }
     dsn = make_conninfo(
         host="localhost",

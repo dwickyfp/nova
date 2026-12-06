@@ -1,4 +1,4 @@
-"""Nova Catalog phase 3: securable ids, business metadata, search, lineage, links.
+"""LakeSpace Catalog phase 3: securable ids, business metadata, search, lineage, links.
 
 ``NOVA_SYSTEM`` and the engine are faked: repositories are in memory, and the
 caller's engine view is a fixed map of catalogs, databases, and relations.

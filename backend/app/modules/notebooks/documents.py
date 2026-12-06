@@ -33,7 +33,7 @@ from app.modules.workspaces.service import workspace_service
 logger = logging.getLogger(__name__)
 
 NOTEBOOK_EXTENSION = ".ipynb"
-_LOCK_PREFIX = "nova:nb:doc-lock:"
+_LOCK_PREFIX = "lakespace:nb:doc-lock:"
 
 
 def is_notebook_name(name: str) -> bool:

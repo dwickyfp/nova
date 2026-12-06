@@ -48,7 +48,7 @@ class SessionInfo(BaseModel):
     active_role: str | None = None
     security_context_version: int = 1
     session_id: str
-    #: True when the user must set a new password before using Nova. The UI
+    #: True when the user must set a new password before using LakeSpace. The UI
     #: routes them to the change-password screen on load if this is set, so a
     #: reload cannot skip the requirement.
     must_change_password: bool = False

@@ -60,8 +60,8 @@ PYTHON = (
     "  LANGUAGE PYTHON RUNTIME_VERSION = '3.12'\n"
     "  PACKAGES = ('scikit-learn==1.5.2', 'tabulate')\n"
     "AS $$\n"
-    "import novaduck\n"
-    "con = novaduck.connect()\n"
+    "import lakespace\n"
+    "con = lakespace.connect()\n"
     "# from a.default.b import c stays as written\n"
     "print(con.sql('SELECT 1').fetchall())\n"
     "$$"
@@ -155,7 +155,7 @@ class TestLowering:
             "runtime_version": "3.12",
             "packages": ["scikit-learn==1.5.2", "tabulate"],
         }
-        assert task.body.startswith("import novaduck\n")
+        assert task.body.startswith("import lakespace\n")
         assert "from a.default.b import c" in task.body
 
     def test_python_runtime_defaults(self):
@@ -506,7 +506,7 @@ class TestExecuteTask:
             database="sales",
             validated_frontend=ExecuteTaskPayload(0, "extract", "sales", "etl"),
         )
-        assert "Nova sign-in" in (proxy.error or "")
+        assert "Nova sign-in" in (proxy.error or "")  # rebrand-r3f: keep (R3a message)
         graph_repo.create_graph_run.assert_not_awaited()
 
     def test_script_and_python_tasks_follow_the_owner_role(self):
@@ -737,7 +737,7 @@ class TestScriptRunner:
 
 
 class FakeSandbox:
-    """execd + nova_runtime, enough for a task run."""
+    """execd + lakespace_runtime, enough for a task run."""
 
     def __init__(self) -> None:
         self.created: list[SandboxSpec] = []
@@ -757,7 +757,7 @@ class FakeSandbox:
     async def run(self, handle, code, sink):
         self.ran.append(code)
         await sink(KernelEvent(type="init", text=f"k-{len(self.ran)}"))
-        call = re.search(r"__nova__\.(\w+)\((.*)\)$", code, re.S)
+        call = re.search(r"__lakespace__\.(\w+)\((.*)\)$", code, re.S)
         if call:
             name = call.group(1)
             arg = json.loads(eval(call.group(2))) if call.group(2) else {}  # noqa: S307
@@ -992,7 +992,7 @@ class TestPythonRunner:
 
     async def test_nova_unreachable(self, py_env):
         py_env.sandbox.nova_attached = False
-        with pytest.raises(NodeExecutionError, match="could not reach Nova data"):
+        with pytest.raises(NodeExecutionError, match="could not reach LakeSpace data"):
             await python_task.run_python_task(
                 _py_task("print x"), _manual(py_env), "alice", _Executor(), provider=py_env.sandbox
             )

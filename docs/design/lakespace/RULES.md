@@ -2,7 +2,7 @@
 
 # LakeSpace design rules
 
-This system (v2) was built from scratch. It does not carry over Nova's components, weights or tables.
+This system (v2) was built from scratch. It does not carry over the earlier design's components, weights or tables.
 The FigCraft file follows these rules exactly. Code built from the file must follow them too.
 
 When a hex in this prose and a token disagree, the token wins: `LakeSpace Handoff/tokens/tokens.json` is generated from the build source (`lakespace-v2/lib.mjs`). Agents implementing the design start at `LakeSpace Handoff/AGENTS.md`. Exact per-component measurements are in `LakeSpace Handoff/SPEC.md`.
@@ -305,7 +305,7 @@ The Workspace is laid out like a desktop IDE. Every part is a panel that can be 
 The Database Explorer is the one place to browse and inspect everything stored in the engine. Data objects have no separate pages in the sidebar. The Data group holds only Workspaces, Database Explorer, Tasks and Connections.
 
 - **Tree:** catalog → database → object groups → objects. In this engine a database is the schema, so there is no extra schema level inside a Nova catalog.
-  - A Nova database lists 12 groups, always in this order, each with a count: Tables, Views, Materialized views, Streams, Pipes, Routine loads, Stages, Tasks, Functions, Semantic views, Entities and Feature views. Empty groups stay visible with 0.
+  - A LakeSpace database lists 12 groups, always in this order, each with a count: Tables, Views, Materialized views, Streams, Pipes, Routine loads, Stages, Tasks, Functions, Semantic views, Entities and Feature views. Empty groups stay visible with 0.
   - An external catalog (Snowflake, PostgreSQL) lists its own schemas. Each schema shows only Tables, Views and Materialized views. A note on the catalog page says so.
   - The tree only shows what the active role can see. The footer says which role that is.
   - Built-in AI SQL functions such as ai_classify are not schema objects. They are listed in AI Providers.

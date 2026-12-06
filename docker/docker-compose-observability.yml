@@ -1,10 +1,10 @@
 # Add to docker-compose-engine.yml for Prometheus and Grafana.
-# NOVA_METRICS_MODE=host scrapes processes started by ../dev.sh.
-# NOVA_METRICS_MODE=container scrapes the application services below.
+# LAKESPACE_METRICS_MODE=host scrapes processes started by ../dev.sh.
+# LAKESPACE_METRICS_MODE=container scrapes the application services below.
 services:
   prometheus:
     image: prom/prometheus:v3.14.0
-    container_name: nova-prometheus
+    container_name: lakespace-prometheus
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -15,15 +15,15 @@ services:
     volumes:
       - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
-      - ./observability/prometheus/targets/${NOVA_METRICS_MODE:-host}:/etc/prometheus/targets:ro
+      - ./observability/prometheus/targets/${LAKESPACE_METRICS_MODE:-host}:/etc/prometheus/targets:ro
       - prometheus_data:/prometheus
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace
 
   grafana:
     image: grafana/grafana:13.2.2-ubuntu
-    container_name: nova-grafana
+    container_name: lakespace-grafana
     depends_on:
       - prometheus
     environment:
@@ -40,32 +40,32 @@ services:
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace
 
   redis-exporter:
     image: oliver006/redis_exporter:v1.89.0-alpine
-    container_name: nova-redis-exporter
+    container_name: lakespace-redis-exporter
     environment:
       REDIS_ADDR: redis://redis:6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:-novaredis}
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace
 
   blackbox-exporter:
     image: prom/blackbox-exporter:v0.28.0
-    container_name: nova-blackbox-exporter
+    container_name: lakespace-blackbox-exporter
     command: ["--config.file=/etc/blackbox/blackbox.yml"]
     volumes:
       - ./observability/blackbox.yml:/etc/blackbox/blackbox.yml:ro
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace
       - ranger-policy
 
   node-exporter:
     image: prom/node-exporter:v1.12.1
-    container_name: nova-node-exporter
+    container_name: lakespace-node-exporter
     command:
       - --path.rootfs=/host
       - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|var/lib/kubelet/.+)($|/)
@@ -75,12 +75,12 @@ services:
       - /:/host:ro,rslave
     restart: unless-stopped
 
-  nova-scheduler:
+  lakespace-scheduler:
     profiles: ["app"]
     build:
       context: ..
       dockerfile: docker/backend.Dockerfile
-    container_name: nova-scheduler
+    container_name: lakespace-scheduler
     command: ["python", "-m", "app.scheduler"]
     depends_on:
       starrocks-init:
@@ -103,18 +103,20 @@ services:
       RANGER_USERNAME: admin
       RANGER_PASSWORD: ${RANGER_ADMIN_PASSWORD:?set RANGER_ADMIN_PASSWORD in docker/.env}
       RANGER_TLS_VERIFY: "false"
-      SECRET_KEY: ${NOVA_SECRET_KEY:?set NOVA_SECRET_KEY in docker/.env}
-      FERNET_KEY: ${NOVA_FERNET_KEY:?set NOVA_FERNET_KEY in docker/.env}
-      NOVA_CONFIG_PATH: /opt/nova/config/nova.yaml
-      NOVA_METRICS_HOST: 0.0.0.0
+      SECRET_KEY: ${LAKESPACE_SECRET_KEY:?set LAKESPACE_SECRET_KEY in docker/.env}
+      FERNET_KEY: ${LAKESPACE_FERNET_KEY:?set LAKESPACE_FERNET_KEY in docker/.env}
+      LAKESPACE_CONFIG_PATH: /opt/lakespace/config/lakespace.yaml
+      LAKESPACE_METRICS_HOST: 0.0.0.0
       # A provider endpoint on localhost means the host machine, not this container.
       AI_PROVIDER_LOOPBACK_HOST: ${AI_PROVIDER_LOOPBACK_HOST:-host.docker.internal}
     volumes:
-      - ./nova.yaml:/opt/nova/config/nova.yaml:ro
+      - ./lakespace.yaml:/opt/lakespace/config/lakespace.yaml:ro
     restart: unless-stopped
     networks:
-      - nova
+      - lakespace
 
 volumes:
   prometheus_data:
+    name: "${COMPOSE_PROJECT_NAME}_prometheus_data"
   grafana_data:
+    name: "${COMPOSE_PROJECT_NAME}_grafana_data"

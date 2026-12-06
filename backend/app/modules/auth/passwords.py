@@ -1,4 +1,4 @@
-"""Password hashing for Nova's user store (ADR-003 D3.2).
+"""Password hashing for LakeSpace's user store (ADR-003 D3.2).
 
 Argon2id with RFC 9106's second recommended parameter set (64 MiB, three
 passes, four lanes), through argon2-cffi. The PHC string a hash produces

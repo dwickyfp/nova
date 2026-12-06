@@ -1,8 +1,8 @@
-"""Translate Ranger roles and policies into Nova grants and policies (ADR-003 D1.6).
+"""Translate Ranger roles and policies into LakeSpace grants and policies (ADR-003 D1.6).
 
-The Nova policy engine replaces Ranger at the StarRocks cutover (roadmap wave
-W5). This module reads what Ranger holds for Nova's service and writes the
-same authorization in the Nova dialect (ADR-002, ``grammar/governance.md``):
+The LakeSpace policy engine replaces Ranger at the StarRocks cutover (roadmap wave
+W5). This module reads what Ranger holds for LakeSpace's service and writes the
+same authorization in the LakeSpace dialect (ADR-002, ``grammar/governance.md``):
 
 * Ranger roles become ``CREATE ROLE`` and ``GRANT ROLE ... TO USER``
   statements; a member role (a role inside another role) is reported, not
@@ -30,15 +30,24 @@ Ranger semantics this follows:
 * the patched StarRocks FE sends Ranger exactly the active role
   (``active_role`` mode), and Ranger 2.8 uses a request's roles as given, so
   a member role does not receive its parent role's policies. StarRocks
-  activates only roles granted to the user directly. In Nova a member role
+  activates only roles granted to the user directly. In LakeSpace a member role
   would inherit them, which widens its access, so member roles are reported
   for an owner decision at cutover.
 
-Role names are folded to lowercase, the form Nova stores them in (ADR-002
+Role names are folded to lowercase, the form LakeSpace stores them in (ADR-002
 Q1, decided 2026-12-01): Ranger's ``ANALYST`` becomes ``analyst``, and the
 app asserts the folded name. Two Ranger roles that differ only in case would
-become one Nova role, so ``translate`` refuses them with
+become one LakeSpace role, so ``translate`` refuses them with
 ``RoleNameCollision`` before writing anything.
+
+Database, schema, table and column names are written as the gateway reads
+them: a plain name is folded to lowercase (``NOVA_DEMO`` is ``nova_demo``),
+and any other name is quoted as it is. Plain names that differ only in case
+would name one LakeSpace object, so ``translate`` refuses them with
+``ObjectNameCollision``.
+
+Grants on ``information_schema`` are not migrated, with a note: LakeSpace serves
+``information_schema`` by its own rules, showing each role what it may read.
 
 Equivalence with Ranger is proven separately, against the governed test
 corpus (ADR-003 D1.7), not by this module.
@@ -51,11 +60,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-#: The StarRocks catalog whose tables become Nova managed tables. Other
+#: The StarRocks catalog whose tables become LakeSpace managed tables. Other
 #: catalogs are external sources and stay outside the engine boundary.
 DEFAULT_CATALOG = "default_catalog"
 
-#: Ranger mask types with an exact Nova branch (governance.md section 4).
+#: Ranger mask types with an exact LakeSpace branch (governance.md section 4).
 MASK_BRANCHES = {
     "MASK_NONE": "{arg}",
     "MASK_NULL": "NULL",
@@ -68,28 +77,28 @@ MASK_BRANCHES = {
 MEMBER_ROLE_DETAIL = (
     "{member} is a member role of {role}. Ranger in active_role mode does not give "
     "{member} the policies of {role}, and StarRocks does not let a user of {member} "
-    "activate {role}. As a Nova role grant, {member} would inherit the grants, row "
+    "activate {role}. As a LakeSpace role grant, {member} would inherit the grants, row "
     "filters and masks of {role}, which widens its access. Not translated; the owner "
     "decides at cutover"
 )
 
-#: Nova types MASK_HASH keeps; on any other type it is translated to NULL.
+#: LakeSpace types MASK_HASH keeps; on any other type it is translated to NULL.
 TEXT_TYPES = ("VARCHAR", "CHAR", "STRING", "TEXT")
 
 #: Why MASK_HASH on a column that is not text becomes NULL.
 MASK_HASH_AS_NULL_DETAIL = (
     "MASK_HASH on {column} ({nova_type}) is translated to NULL. StarRocks casts the "
     "128-digit hash text back to the column's type, which overflows to NULL, so users "
-    "read NULL today; NULL also keeps the column's type, which Nova's text hash would not"
+    "read NULL today; NULL also keeps the column's type, which LakeSpace's text hash would not"
 )
 
 #: Table privileges with the same meaning in both systems.
 TABLE_PRIVILEGES = {"select": "SELECT", "insert": "INSERT", "update": "UPDATE", "delete": "DELETE"}
 VIEW_PRIVILEGES = {"select": "SELECT"}
 SCHEMA_PRIVILEGES = {"create table": "CREATE TABLE", "create view": "CREATE VIEW"}
-#: Nova privileges a migrated one carries with it. Ranger has no model
+#: LakeSpace privileges a migrated one carries with it. Ranger has no model
 #: privilege, and on StarRocks anyone who could read the training data could
-#: create an ML model. Nova asks for ``CREATE MODEL`` on the schema, so a role
+#: create an ML model. LakeSpace asks for ``CREATE MODEL`` on the schema, so a role
 #: that may create tables there keeps training models there; a role that only
 #: reads the data does not (cutover decision, 2026-12-05).
 IMPLIED_PRIVILEGES = {"CREATE TABLE": ("CREATE MODEL",)}
@@ -124,19 +133,57 @@ class ReportEntry:
         }
 
 
+@dataclass(frozen=True)
+class GrantTarget:
+    """Object names remain separate until apply resolves the live engine ID."""
+
+    kind: str
+    database: str
+    schema: str | None = None
+    name: str | None = None
+    all_in_schema: bool = False
+
+    def sql(self) -> str:
+        path = ".".join(_ident(part) for part in (self.database, self.schema, self.name)
+                        if part is not None)
+        if self.all_in_schema:
+            return f"ALL {self.kind.upper()}S IN SCHEMA {path}"
+        return f"{self.kind.upper()} {path}"
+
+
+@dataclass(frozen=True)
+class PlannedGrant:
+    target: GrantTarget
+    privileges: tuple[str, ...]
+    role: str
+    policy_id: int | None = None
+
+    def sql(self) -> str:
+        privileges = ", ".join(self.privileges)
+        return f"GRANT {privileges} ON {self.target.sql()} TO ROLE {_role(self.role)};"
+
+
 @dataclass
 class MigrationPlan:
-    """Nova statements in apply order, notes, and everything left out."""
+    """LakeSpace statements in apply order, notes, and everything left out."""
 
     roles: list[str] = field(default_factory=list)
     role_grants: list[str] = field(default_factory=list)
-    usage_grants: list[str] = field(default_factory=list)
-    object_grants: list[str] = field(default_factory=list)
+    usage: list[PlannedGrant] = field(default_factory=list)
+    grants: list[PlannedGrant] = field(default_factory=list)
     policies: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     report: list[ReportEntry] = field(default_factory=list)
     #: Translations an owner should see that need no decision.
     info: list[ReportEntry] = field(default_factory=list)
+
+    @property
+    def usage_grants(self) -> list[str]:
+        return [grant.sql() for grant in self.usage]
+
+    @property
+    def object_grants(self) -> list[str]:
+        return [grant.sql() for grant in self.grants]
 
     @property
     def statements(self) -> list[str]:
@@ -161,14 +208,14 @@ class MigrationPlan:
 
 @dataclass(frozen=True)
 class NamespaceMap:
-    """Where a StarRocks table lands in Nova: ``<database>.<schema>.<table>``.
+    """Where a StarRocks table lands in LakeSpace: ``<database>.<schema>.<table>``.
 
-    The default keeps the StarRocks database name as the Nova database and puts
+    The default keeps the StarRocks database name as the LakeSpace database and puts
     every table in one schema. The table migration (ADR-003 D4) confirms the
     layout; this map and that migration must agree.
     """
 
-    schema: str = "PUBLIC"
+    schema: str = "public"
     catalog: str = DEFAULT_CATALOG
 
     def schema_of(self, database: str) -> str:
@@ -187,12 +234,12 @@ class _Refused(Exception):
 
 
 def _role(name: str) -> str:
-    """A role name as Nova stores it: folded to lowercase."""
+    """A role name as LakeSpace stores it: folded to lowercase."""
     return _ident(name.lower())
 
 
 class RoleNameCollision(ValueError):
-    """Ranger roles whose names differ only in case fold to one Nova role."""
+    """Ranger roles whose names differ only in case fold to one LakeSpace role."""
 
     def __init__(self, collisions: Mapping[str, list[str]]) -> None:
         self.collisions = dict(collisions)
@@ -200,7 +247,7 @@ class RoleNameCollision(ValueError):
             f"{folded}: {', '.join(names)}" for folded, names in sorted(self.collisions.items())
         )
         super().__init__(
-            "Ranger roles fold to the same Nova role name; rename them in Ranger first: "
+            "Ranger roles fold to the same LakeSpace role name; rename them in Ranger first: "
             + listed
         )
 
@@ -227,7 +274,7 @@ def _ranger_role_names(
 def check_role_names(
     roles: Iterable[Mapping[str, Any]], policies: Iterable[Mapping[str, Any]]
 ) -> None:
-    """Refuse Ranger role names that fold to one Nova name, listing each set."""
+    """Refuse Ranger role names that fold to one LakeSpace name, listing each set."""
     folded: dict[str, set[str]] = {}
     for name in _ranger_role_names(roles, policies):
         folded.setdefault(name.lower(), set()).add(name)
@@ -237,10 +284,72 @@ def check_role_names(
 
 
 def _ident(name: str) -> str:
-    """A name as a Nova identifier, quoted unless it is a plain name."""
+    """A name as the gateway reads it: a plain name folded to lowercase, as
+    the gateway folds it; any other name quoted as it is."""
     if _SIMPLE_NAME.match(name):
-        return name
+        return name.lower()
     return '"' + name.replace('"', '""') + '"'
+
+
+def _folded(name: str) -> str:
+    """The LakeSpace name of one part: plain names fold to lowercase."""
+    return name.lower() if _SIMPLE_NAME.match(name) else name
+
+
+#: Not a migrated database: LakeSpace serves it by its own rules (each role sees
+#: what it may read), so Ranger grants on it are noted, not translated.
+SYSTEM_DATABASES = frozenset({"information_schema"})
+
+
+def _system_database(name: str) -> bool:
+    return name.lower() in SYSTEM_DATABASES
+
+
+def _named(resources: Mapping[str, Any], key: str) -> list[str]:
+    """A resource's values as written; checking them is the translator's."""
+    return [str(value) for value in (resources.get(key) or {}).get("values") or []]
+
+
+class ObjectNameCollision(ValueError):
+    """Ranger object names that differ only in case fold to one LakeSpace object."""
+
+    def __init__(self, collisions: Mapping[str, list[str]]) -> None:
+        self.collisions = dict(collisions)
+        listed = "; ".join(
+            f"{folded}: {', '.join(names)}" for folded, names in sorted(self.collisions.items())
+        )
+        super().__init__(
+            "Ranger object names fold to the same LakeSpace name; rename them first: " + listed
+        )
+
+
+def check_object_names(policies: Iterable[Mapping[str, Any]]) -> None:
+    """Refuse database, table, view and column names (each with its parents)
+    that fold to one LakeSpace name, listing each set."""
+    folded: dict[str, set[str]] = {}
+    for policy in policies:
+        resources = policy.get("resources") or {}
+        databases = [d for d in _named(resources, "database") if not _PATTERN.search(d)]
+        for database in databases:
+            if _system_database(database):
+                continue
+            paths: list[tuple[str, ...]] = [(database,)]
+            for kind in ("table", "view"):
+                for name in _named(resources, kind):
+                    if _PATTERN.search(name):
+                        continue
+                    paths.append((database, name))
+                    paths.extend(
+                        (database, name, column)
+                        for column in _named(resources, "column")
+                        if not _PATTERN.search(column)
+                    )
+            for path in paths:
+                key = ".".join(_folded(part) for part in path)
+                folded.setdefault(key, set()).add(".".join(path))
+    collisions = {key: sorted(names) for key, names in folded.items() if len(names) > 1}
+    if collisions:
+        raise ObjectNameCollision(collisions)
 
 
 # ── Expressions ──────────────────────────────────────────────────────────────
@@ -259,7 +368,7 @@ def _allowed_token_types() -> tuple[frozenset[int], dict[str, int]]:
 
 
 def check_expression(expression: str, item: str) -> tuple[str, list[str]]:
-    """Validate one Ranger expression for a Nova policy branch.
+    """Validate one Ranger expression for a LakeSpace policy branch.
 
     Returns the expression and the columns it reads, lower-cased in first-use
     order. Anything outside the allowed form (governance.md section 3) is
@@ -332,7 +441,7 @@ def _exact(values: list[str], key: str) -> list[str]:
         if value != "*" and _PATTERN.search(value):
             raise _Refused(
                 "policy", "partial_wildcard",
-                f"The {key} value '{value}' is a pattern; Nova grants name objects or a "
+                f"The {key} value '{value}' is a pattern; LakeSpace grants name objects or a "
                 "whole schema",
             )
     return values
@@ -353,7 +462,7 @@ def _check_catalog(resources: Mapping[str, Any], namespace: NamespaceMap) -> Non
         raise _Refused(
             "policy", "external_catalog",
             f"Catalog {catalogs} is not {namespace.catalog}; external sources stay outside "
-            "the Nova engine",
+            "the LakeSpace engine",
         )
 
 
@@ -379,7 +488,7 @@ def _policy_refusals(policy: Mapping[str, Any]) -> list[_Refused]:
     ):
         if policy.get(key):
             found.append(_Refused(
-                "policy", reason, f"{len(policy[key])} {key}; Nova grants have no deny or "
+                "policy", reason, f"{len(policy[key])} {key}; LakeSpace grants have no deny or "
                 "exception form",
             ))
     return found
@@ -387,9 +496,9 @@ def _policy_refusals(policy: Mapping[str, Any]) -> list[_Refused]:
 
 def _item_principals(item: Mapping[str, Any], label: str) -> list[str]:
     if item.get("users"):
-        raise _Refused(label, "user_grantee", "Grants to users; Nova grants go to roles only")
+        raise _Refused(label, "user_grantee", "Grants to users; LakeSpace grants go to roles only")
     if item.get("groups"):
-        raise _Refused(label, "group_grantee", "Grants to groups; Nova has no groups")
+        raise _Refused(label, "group_grantee", "Grants to groups; LakeSpace has no groups")
     if item.get("conditions"):
         raise _Refused(label, "item_condition", "The item has conditions")
     roles = [str(role).lower() for role in item.get("roles") or []]
@@ -409,7 +518,7 @@ class Translator:
         column_types: Mapping[str, str] | None = None,
     ) -> None:
         self.namespace = namespace or NamespaceMap()
-        #: ``database.table.column`` (lower case) → Nova type, from the table migration.
+        #: ``database.table.column`` (lower case) → LakeSpace type, from the table migration.
         self.column_types = {key.lower(): value for key, value in (column_types or {}).items()}
         self.plan = MigrationPlan()
         self._usage: set[tuple[str, str]] = set()
@@ -437,7 +546,7 @@ class Translator:
         if any(member.get("isAdmin") for key in ("users", "roles")
                for member in role.get(key) or []):
             refusals.append(_Refused(
-                "role", "role_admin", "A member administers the role; Nova has no role admins",
+                "role", "role_admin", "A member administers the role; LakeSpace has no role admins",
             ))
         if refusals:
             self._report("role", role, refusals)
@@ -448,7 +557,7 @@ class Translator:
             self.plan.role_grants.append(
                 f"GRANT ROLE {_role(name)} TO USER {_ident(str(member['name']))};"
             )
-        # A member role is reported, never granted: in Nova the member would
+        # A member role is reported, never granted: in LakeSpace the member would
         # inherit the role's grants, filters and masks, which it does not
         # get today (see MEMBER_ROLE_DETAIL).
         self._report("role", role, [
@@ -461,9 +570,24 @@ class Translator:
 
     # Access policies
 
+    def _system_only(self, policy: Mapping[str, Any]) -> bool:
+        """Whether the policy names a system database, noted once; true when
+        it names nothing else, so there is nothing to translate."""
+        named = _named(policy.get("resources") or {}, "database")
+        system = [database for database in named if _system_database(database)]
+        if not system:
+            return False
+        self.plan.notes.append(
+            f"{policy.get('name')}: grants on {', '.join(sorted(set(system)))} are not "
+            "migrated; LakeSpace serves information_schema by its own rules"
+        )
+        return len(system) == len(named)
+
     def access(self, policy: Mapping[str, Any]) -> None:
+        if self._system_only(policy):
+            return
         refusals = _policy_refusals(policy)
-        grants: list[str] = []
+        grants: list[PlannedGrant] = []
         usage: set[tuple[str, str]] = set()
         try:
             targets, privileges = self._access_targets(policy)
@@ -474,7 +598,7 @@ class Translator:
                     if item.get("delegateAdmin"):
                         raise _Refused(
                             label, "delegate_admin",
-                            "Delegated policy administration has no Nova form",
+                            "Delegated policy administration has no LakeSpace form",
                         )
                     names = []
                     for access in item.get("accesses") or []:
@@ -484,20 +608,18 @@ class Translator:
                         if access_type not in privileges:
                             raise _Refused(
                                 label, "unmapped_access",
-                                f"Access '{access_type}' has no Nova privilege on this object",
+                                f"Access '{access_type}' has no LakeSpace privilege on this object",
                             )
                         names.append(privileges[access_type])
                         names.extend(IMPLIED_PRIVILEGES.get(privileges[access_type], ()))
                     if not names:
                         raise _Refused(label, "no_access", "The item grants no access")
                     for role in roles:
-                        for target, database in targets:
-                            grants.append(
-                                f"GRANT {', '.join(dict.fromkeys(names))} ON {target} "
-                                f"TO ROLE {_role(role)};"
-                            )
-                            if database is not None:
-                                usage.add((role, database))
+                        for target in targets:
+                            grants.append(PlannedGrant(
+                                target, tuple(dict.fromkeys(names)), role, policy.get("id"),
+                            ))
+                            usage.add((role, target.database))
                 except _Refused as refusal:
                     refusals.append(refusal)
         except _Refused as refusal:
@@ -505,12 +627,12 @@ class Translator:
         if refusals:
             self._report("access", policy, refusals)
             return
-        self.plan.object_grants.extend(grants)
+        self.plan.grants.extend(grants)
         self._usage.update(usage)
 
     def _access_targets(
         self, policy: Mapping[str, Any]
-    ) -> tuple[list[tuple[str, str | None]], dict[str, str]]:
+    ) -> tuple[list[GrantTarget], dict[str, str]]:
         resources = policy.get("resources") or {}
         keys = set(resources)
         _check_catalog(resources, self.namespace)
@@ -518,14 +640,15 @@ class Translator:
         if databases is None:
             raise _Refused(
                 "policy", "no_nova_equivalent",
-                f"Resources {sorted(keys)} have no Nova grant target",
+                f"Resources {sorted(keys)} have no LakeSpace grant target",
             )
         databases = _exact(databases, "database")
         if "*" in databases:
             raise _Refused(
                 "policy", "all_databases",
-                "Every database at once has no Nova grant target",
+                "Every database at once has no LakeSpace grant target",
             )
+        databases = [database for database in databases if not _system_database(database)]
         ns = self.namespace
         for kind, privileges in (("table", TABLE_PRIVILEGES), ("view", VIEW_PRIVILEGES)):
             if kind not in keys:
@@ -537,29 +660,28 @@ class Translator:
             if columns is not None and columns != ["*"]:
                 raise _Refused(
                     "policy", "column_level_access",
-                    "Grants a subset of columns; Nova grants whole tables",
+                    "Grants a subset of columns; LakeSpace grants whole tables",
                 )
             names = _exact(_values(resources, kind) or [], kind)
-            plural = "TABLES" if kind == "table" else "VIEWS"
-            targets: list[tuple[str, str | None]] = []
-            for database in databases:
-                for name in names:
-                    if name == "*":
-                        targets.append((f"ALL {plural} IN SCHEMA {ns.schema_of(database)}",
-                                        database))
-                    else:
-                        targets.append((f"{kind.upper()} {ns.table(database, name)}", database))
+            targets = [
+                GrantTarget(kind, _folded(database), _folded(ns.schema),
+                            None if name == "*" else _folded(name), all_in_schema=name == "*")
+                for database in databases for name in names
+            ]
             return targets, privileges
         if keys == {"catalog", "database"}:
             return (
-                [(f"SCHEMA {ns.schema_of(database)}", database) for database in databases],
+                [GrantTarget("schema", _folded(database), _folded(ns.schema))
+                 for database in databases],
                 SCHEMA_PRIVILEGES,
             )
         raise _Refused("policy", "no_nova_equivalent", f"Resources {sorted(keys)}")
 
-    # Row filters and masks are collected first: Nova allows one per object.
+    # Row filters and masks are collected first: LakeSpace allows one per object.
 
     def collect_row_filter(self, policy: Mapping[str, Any]) -> None:
+        if self._system_only(policy):
+            return
         try:
             resources = policy.get("resources") or {}
             _check_catalog(resources, self.namespace)
@@ -574,6 +696,8 @@ class Translator:
         self._row_filter_tables.setdefault(key, []).append(policy)
 
     def collect_mask(self, policy: Mapping[str, Any]) -> None:
+        if self._system_only(policy):
+            return
         try:
             resources = policy.get("resources") or {}
             _check_catalog(resources, self.namespace)
@@ -621,7 +745,7 @@ class Translator:
     def _type(self, key: str, label: str) -> str:
         nova_type = self.column_types.get(key.lower())
         if not nova_type:
-            raise _Refused(label, "column_type_unknown", f"No Nova type for column {key}")
+            raise _Refused(label, "column_type_unknown", f"No LakeSpace type for column {key}")
         return nova_type
 
     def finish(self) -> None:
@@ -630,7 +754,7 @@ class Translator:
                 for policy in policies:
                     self._report("row_filter", policy, [_Refused(
                         "policy", "several_policies",
-                        f"{len(policies)} row-filter policies on {key}; Nova attaches one",
+                        f"{len(policies)} row-filter policies on {key}; LakeSpace attaches one",
                     )])
                 continue
             self._row_access_policy(key, policies[0])
@@ -639,18 +763,14 @@ class Translator:
                 for policy in policies:
                     self._report("data_mask", policy, [_Refused(
                         "policy", "several_policies",
-                        f"{len(policies)} mask policies on {key}; Nova attaches one",
+                        f"{len(policies)} mask policies on {key}; LakeSpace attaches one",
                     )])
                 continue
             self._masking_policy(key, policies[0])
         for role, database in sorted(self._usage):
-            self.plan.usage_grants.append(
-                f"GRANT USAGE ON DATABASE {_ident(database)} TO ROLE {_role(role)};"
-            )
-            self.plan.usage_grants.append(
-                f"GRANT USAGE ON SCHEMA {self.namespace.schema_of(database)} "
-                f"TO ROLE {_role(role)};"
-            )
+            for target in (GrantTarget("database", database),
+                           GrantTarget("schema", database, _folded(self.namespace.schema))):
+                self.plan.usage.append(PlannedGrant(target, ("USAGE",), role))
         if self._usage:
             self.plan.notes.append(
                 "USAGE on each database and schema is granted to every role with object "
@@ -679,7 +799,7 @@ class Translator:
         if branches and not columns:
             refusals.append(_Refused(
                 "policy", "no_column",
-                "No branch reads a column; a Nova row access policy needs one",
+                "No branch reads a column; a LakeSpace row access policy needs one",
             ))
         if refusals:
             self._report("row_filter", policy, refusals)
@@ -733,11 +853,11 @@ class Translator:
                 if any(name != argument for name in used):
                     raise _Refused(
                         label, "other_column",
-                        "The custom mask reads another column; a Nova mask has one argument",
+                        "The custom mask reads another column; a LakeSpace mask has one argument",
                     )
                 return expression, []
             raise _Refused(
-                label, "unmapped_mask_type", f"Mask type {mask_type} has no exact Nova branch"
+                label, "unmapped_mask_type", f"Mask type {mask_type} has no exact LakeSpace branch"
             )
 
         branches, _, refusals = self._branches(policy, "dataMaskPolicyItems", branch)
@@ -779,12 +899,14 @@ def translate(
     namespace: NamespaceMap | None = None,
     column_types: Mapping[str, str] | None = None,
 ) -> MigrationPlan:
-    """Translate Ranger roles and policies for Nova's service into a plan.
+    """Translate Ranger roles and policies for LakeSpace's service into a plan.
 
-    Raises ``RoleNameCollision`` when Ranger role names fold to one Nova name.
+    Raises ``RoleNameCollision`` when Ranger role names fold to one LakeSpace name,
+    and ``ObjectNameCollision`` when object names do.
     """
     roles, policies = list(roles), list(policies)
     check_role_names(roles, policies)
+    check_object_names(policies)
     translator = Translator(namespace=namespace, column_types=column_types)
     for role in sorted(roles, key=lambda item: str(item.get("name", ""))):
         translator.role(role)
@@ -808,7 +930,7 @@ def render_sql(plan: MigrationPlan) -> str:
     """The plan as one SQL script, in apply order."""
     summary = plan.summary()
     header = [
-        "-- Nova grants and policies migrated from Ranger (ADR-003 D1.6).",
+        "-- LakeSpace grants and policies migrated from Ranger (ADR-003 D1.6).",
         f"-- Statements: {summary['statements']}. Reported, not migrated: "
         f"{summary['reported_objects']} objects. See the report before applying.",
     ]

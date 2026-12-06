@@ -1,4 +1,4 @@
-"""0073: task failure targets and the failure events kept for them, on the real PG17 fixture.
+"""0081: task failure targets and the failure events kept for them, on the real PG17 fixture.
 
 Stored and shown only: LakeSpace sends nothing to Slack or email.
 """
@@ -127,7 +127,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
     latest = len(load_migrations(tmp_path))
-    for version in range(latest, 72, -1):
+    for version in range(latest, 80, -1):
         assert (await revert(migrator, version=version, directory=tmp_path)).schema_version \
             == version - 1
     cursor = await environment.admin.execute(
@@ -135,7 +135,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
         "AND relname IN ('config_task_notifications','audit_task_failure_events')")
     assert (await cursor.fetchall()) == [{"n": 0}]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions \
-        == tuple(range(73, latest + 1))
+        == tuple(range(81, latest + 1))
     async with await psycopg.AsyncConnection.connect(migrator.dsn) as conn:
         cursor = await conn.execute(
             "SELECT tgname FROM pg_trigger WHERE tgname='config_task_graph_runs_failure_events'")
@@ -143,7 +143,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
 
 
 def test_the_reversal_drops_exactly_what_0073_adds():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0073_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0081_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
     for name in ("config_task_notifications", "audit_task_failure_events",
                  "task_notification_guard", "task_run_failure_events",

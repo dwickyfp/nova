@@ -11,13 +11,13 @@ from app.modules.assistant.provider import AssistantProviderClient
 from app.modules.assistant.registry import build_registry
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("NOVA_LIVE_ASSISTANT_TEST") != "1",
+    os.environ.get("LAKESPACE_LIVE_ASSISTANT_TEST") != "1",
     reason="Live Assistant provider test is opt-in",
 )
 
 
 @pytest.mark.asyncio
-async def test_neva_model_plans_diverse_languages_without_lexical_routing():
+async def test_astro_model_plans_diverse_languages_without_lexical_routing():
     client = AssistantProviderClient()
     provider = await client.resolve()
     registry = build_registry()

@@ -272,3 +272,108 @@ async def test_native_poll_releases_system_connection_before_heartbeat(monkeypat
     assert result.state == "FINISHED"
     assert in_use == 0
     assert poll_count == 2
+
+
+@pytest.mark.asyncio
+async def test_the_worker_hands_the_engine_the_owner_role_and_task_work(monkeypatch):
+    from app.modules.task_orchestration import execution
+    from app.sql_frontend.engine.port import ActingAs
+
+    calls = []
+
+    class Engine:
+        signs_in_by_identity = True
+
+        def connect_as_service_principal(self, principal, password, **options):
+            calls.append((principal, options))
+
+            @asynccontextmanager
+            async def opened():
+                yield _Conn(_Cursor([]))
+
+            return opened()
+
+    monkeypatch.setattr(execution, "current_engine", Engine)
+    executor = DelegateExecutor(
+        None, impersonation_user="task_worker", impersonation_password="unused",
+        impersonation_role="task_role",
+    )
+    spec = TaskSpec("daily_load", "SELECT 1", None, "analyst", work="task:42")
+    assert await executor.evaluate_when("1 = 1", spec=spec, owner="bob")
+    assert calls == [("task_worker", {
+        "purpose": "task_worker_impersonation", "role": "task_role",
+        "acting_as": ActingAs("bob", "analyst", "task:42"),
+    })]
+
+
+@pytest.mark.asyncio
+async def test_an_owner_connection_without_role_and_work_is_refused_on_nova(monkeypatch):
+    from app.modules.task_orchestration import execution
+    from app.sql_frontend.engine.port import ServicePrincipalRefused
+
+    class Engine:
+        def connect_as_service_principal(self, principal, password, **options):
+            @asynccontextmanager
+            async def refused():
+                raise ServicePrincipalRefused(
+                    "On LakeSpace, acting as an owner needs the work's recorded role and a typed "
+                    "work reference"
+                )
+                yield  # pragma: no cover
+
+            return refused()
+
+    monkeypatch.setattr(execution, "current_engine", Engine)
+    executor = DelegateExecutor(
+        None, impersonation_user="task_worker", impersonation_password="unused"
+    )
+    with pytest.raises(CredentialUnavailable, match="recorded role") as error:
+        async with executor.owner_connection("bob"):
+            pass
+    assert error.value.__cause__ is None
+
+
+@pytest.mark.asyncio
+async def test_a_bad_work_reference_never_opens_the_worker_connection(monkeypatch):
+    _, logins = _install_conn(monkeypatch)
+    executor = DelegateExecutor(
+        None, impersonation_user="nova_task_worker", impersonation_password="private-secret"
+    )
+    with pytest.raises(CredentialUnavailable, match="work reference"):
+        async with executor.owner_connection("bob", role="analyst", work="42"):
+            pass
+    assert logins == []
+
+
+@pytest.mark.asyncio
+async def test_the_stream_writer_role_is_confirmed_by_the_engine(monkeypatch):
+    from app.sql_frontend.engine import current_engine
+    from app.sql_frontend.engine.port import ActingAs, ServicePrincipalRefused
+
+    statements, _ = _install_conn(monkeypatch)
+    async with current_engine().connect_as_service_principal(
+        "stream_writer", "pw", purpose="stream_writer", role="stream_role"
+    ):
+        pass
+    assert statements == ["SET ROLE stream_role", "SELECT CURRENT_ROLE() AS nova_active_role"]
+
+    with pytest.raises(ValueError, match="Only the task worker"):
+        async with current_engine().connect_as_service_principal(
+            "stream_writer", "pw", purpose="stream_writer", acting_as=ActingAs("bob")
+        ):
+            pass
+
+    class Unconfirmed(_Cursor):
+        async def fetchone(self):
+            return {"nova_active_role": "public"}
+
+    @asynccontextmanager
+    async def user_conn(user, password, database=None):
+        yield _Conn(Unconfirmed([]))
+
+    monkeypatch.setattr(core_database.db, "user_conn", user_conn)
+    with pytest.raises(ServicePrincipalRefused, match="did not confirm the service role"):
+        async with current_engine().connect_as_service_principal(
+            "stream_writer", "pw", purpose="stream_writer", role="stream_role"
+        ):
+            pass

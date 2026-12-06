@@ -6,7 +6,7 @@
 
 ## Overview
 
-Nova exposes one deterministic ML runtime to worksheet SQL, HTTP clients, SQL
+LakeSpace exposes one deterministic ML runtime to worksheet SQL, HTTP clients, SQL
 prediction, and the assistant. The language model may assemble a structured ML
 request, but numerical work always runs in the ML worker process.
 
@@ -34,7 +34,7 @@ queue, so connection, cursor, reader, and cleanup never migrate across threads.
 
 Arrow remains columnar until an engine boundary. FLAML, scikit-learn, PyOD, and
 StatsForecast still require pandas/NumPy matrices; those unavoidable copies
-happen once inside the worker and are measured. Nova does not claim literal
+happen once inside the worker and are measured. LakeSpace does not claim literal
 zero-copy execution.
 
 ## Operations
@@ -180,7 +180,7 @@ POST /api/v1/ml/forecast/version
 The runtime loads and checksum-verifies the artifact after restart, then calls
 the persisted StatsForecast model with temporal horizon semantics.
 
-The same lifecycle is available as a Nova table-style SQL statement. Use
+The same lifecycle is available as a LakeSpace table-style SQL statement. Use
 `MODEL` for an alias, or `MODEL_ID` together with `VERSION` for an immutable
 version. `SERIES` is optional.
 
@@ -199,7 +199,7 @@ FROM ML_FORECAST(MODEL_ID => '...', VERSION => 2, HORIZON => 30);
 
 Both forms return `timestamp`, `series`, `prediction`, `lower`, and `upper`.
 
-## Nova UI
+## LakeSpace UI
 
 ```text
 Machine Learning
@@ -317,8 +317,8 @@ measurements.
   batches once inside the worker. Requests beyond configured row/byte limits
   are rejected; out-of-core Parquet materialization is not yet an execution
   mode.
-- Nova SQL surfaces use vectorized `ML_PREDICT` and task-aware `ML_FORECAST`;
-  direct clients that bypass Nova and connect to StarRocks cannot use those
+- LakeSpace SQL surfaces use vectorized `ML_PREDICT` and task-aware `ML_FORECAST`;
+  direct clients that bypass LakeSpace and connect to StarRocks cannot use those
   interception paths.
 - Inference bounds cover logical prediction batches. An incoming MySQL batch
   and preprocessing/library scratch space can exceed one output batch;

@@ -1,4 +1,4 @@
-"""0074: where a semantic question came from, on the real PG17 fixture."""
+"""0082: where a semantic question came from, on the real PG17 fixture."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
     latest = len(load_migrations(tmp_path))
-    for version in range(latest, 73, -1):
+    for version in range(latest, 81, -1):
         assert (await revert(migrator, version=version, directory=tmp_path)).schema_version \
             == version - 1
     cursor = await environment.admin.execute(
@@ -84,11 +84,11 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
         "AND table_name='audit_semantic_query_usage' AND column_name LIKE 'asked_via%%'")
     assert (await cursor.fetchall()) == [{"n": 0}]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions \
-        == tuple(range(74, latest + 1))
+        == tuple(range(82, latest + 1))
 
 
 def test_the_reversal_drops_exactly_what_0074_adds():
-    [migration] = [m for m in load_migrations() if m.name.startswith("0074_")]
+    [migration] = [m for m in load_migrations() if m.name.startswith("0082_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
     for name in ("asked_via", "asked_via_id", "audit_semantic_query_usage_asked_via_id"):
         assert re.search(rf"\b{name}\b", migration.statement)

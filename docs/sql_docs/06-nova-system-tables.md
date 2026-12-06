@@ -1,6 +1,6 @@
 # 06 — `NOVA_SYSTEM` Tables
 
-> Nova's single metadata database. Every persistent state lives here — no SQLite, no PostgreSQL — and it is queryable from the SQL Workspace like any other StarRocks database.
+> LakeSpace's single metadata database. Every persistent state lives here — no SQLite, no PostgreSQL — and it is queryable from the SQL Workspace like any other StarRocks database.
 
 Sources: `docker/init-nova.sql`, `backend/app/common/nova_system.py`, service modules that read/write it.
 
@@ -8,7 +8,7 @@ Sources: `docker/init-nova.sql`, `backend/app/common/nova_system.py`, service mo
 
 ## Concept
 
-`docker/init-nova.sql` creates `NOVA_SYSTEM` and all its tables on first startup. StarRocks has `catalog.database.table` namespaces with no nested schemas, so Nova keeps a **flat `<group>_<table>` naming convention** to preserve logical grouping (`init-nova.sql:52`).
+`docker/init-nova.sql` creates `NOVA_SYSTEM` and all its tables on first startup. StarRocks has `catalog.database.table` namespaces with no nested schemas, so LakeSpace keeps a **flat `<group>_<table>` naming convention** to preserve logical grouping (`init-nova.sql:52`).
 
 ```
 NOVA_SYSTEM
@@ -47,7 +47,7 @@ Stage definitions. This is what `@stage` resolves against.
 | `name` | VARCHAR(128) | The `@name` users type. |
 | `database_name` | VARCHAR(128) | Access scoping. |
 | `schema_name` | VARCHAR(128) | Access scoping. |
-| `storage_connection` | VARCHAR(128) | **Name** of a connection in `nova.yaml` — never a credential. |
+| `storage_connection` | VARCHAR(128) | **Name** of a connection in `lakespace.yaml` — never a credential. |
 | `base_prefix` | VARCHAR(512) | Path prefix; falls back to `{database}/{schema}/{stage}` when empty. |
 | `created_at` | DATETIME | |
 | `created_by` | VARCHAR(128) | |
@@ -94,11 +94,11 @@ Binds a `function_type` (`complete`, `sentiment`, …) to a provider + model. In
 
 ### `CONFIG_OBJECT_TAGS`
 
-`securable_id` + `tag_key` composite PK, `tag_value`, `securable_type`, created/updated timestamps and users. `securable_id` is a Nova Catalog securable (`CATALOG_SECURABLES.id`); see [Catalog Explorer](../03-catalog-explorer.md#business-metadata-search-and-lineage).
+`securable_id` + `tag_key` composite PK, `tag_value`, `securable_type`, created/updated timestamps and users. `securable_id` is a LakeSpace Catalog securable (`CATALOG_SECURABLES.id`); see [Catalog Explorer](../03-catalog-explorer.md#business-metadata-search-and-lineage).
 
 ### `CATALOG_SECURABLES`, `CATALOG_ANNOTATIONS`, `CATALOG_LINEAGE`, `CATALOG_SECURABLE_LINKS`
 
-Nova Catalog business metadata: one stable id per catalog, database, relation, and column (with `dropped_at`); the business description, owner, and column classification per id; table-to-table lineage edges harvested from `AUDIT_LOG`; and the securables each Semantic View and entity uses.
+LakeSpace Catalog business metadata: one stable id per catalog, database, relation, and column (with `dropped_at`); the business description, owner, and column classification per id; table-to-table lineage edges harvested from `AUDIT_LOG`; and the securables each Semantic View and entity uses.
 
 ### `CONFIG_DASHBOARDS` / `CONFIG_DASHBOARD_WIDGETS`
 
@@ -108,7 +108,7 @@ Dashboard definitions (`id`, `name`, `description`, `is_shared`, …) and widget
 
 Task-orchestration metadata. Created both by `init-nova.sql` and idempotently at runtime by `init_task_orchestration()` (`nova_system.py:151`), which also applies additive column migrations for late-arriving columns.
 
-`CREATE TASK` is **intercepted by Nova and lowered to these tables**; the raw statement is never sent to StarRocks (`service.py:613`). The engine statement for a node is built later by the worker.
+`CREATE TASK` is **intercepted by LakeSpace and lowered to these tables**; the raw statement is never sent to StarRocks (`service.py:613`). The engine statement for a node is built later by the worker.
 
 ---
 
@@ -210,7 +210,7 @@ The `QueryService` history endpoints read `AUDIT_LOG` through the system connect
 
 ## Limitations
 
-- `NOVA_SYSTEM` is a normal StarRocks database; a sufficiently privileged user can write to it directly, bypassing Nova's services. Nova's guard blocks the destructive operations it knows about but does not make `NOVA_SYSTEM` read-only.
+- `NOVA_SYSTEM` is a normal StarRocks database; a sufficiently privileged user can write to it directly, bypassing LakeSpace's services. LakeSpace's guard blocks the destructive operations it knows about but does not make `NOVA_SYSTEM` read-only.
 - `CONFIG_AI_PROVIDERS.api_key` is readable as ciphertext through the system connection; the encryption key lives in backend config, so a direct-DB reader without that key cannot recover the plaintext.
 - The docs' older `CONFIG.STAGES`-style notation is not the physical schema. Use flat names.
 

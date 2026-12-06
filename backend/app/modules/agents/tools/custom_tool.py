@@ -5,10 +5,10 @@ Two kinds of custom tool, one runtime:
 * **function** — a StarRocks FUNCTION/UDF. The call is ``SELECT fn(arg, ...)``,
   where the arguments come from the model's call. The function name is validated
   as an identifier, so a function can be stored and called without injection.
-* **procedure** — a Nova-side SQL procedure: an ordered list of statements with
+* **procedure** — a LakeSpace-side SQL procedure: an ordered list of statements with
   named ``{{param}}`` placeholders. Parameters are substituted from the model's
   arguments, then the statements run in order as the caller. This is
-  Nova's procedure layer, because StarRocks has no callable stored procedure.
+  LakeSpace's procedure layer, because StarRocks has no callable stored procedure.
 
 Both paths go through ``QueryService`` on the requesting user's connection, so
 the SQL guard, ``@stage`` handling, credential redaction, and audit all apply
@@ -40,6 +40,7 @@ from app.modules.assistant.tools.query_execute import (
     _render_result,
     _table_from_results,
 )
+from app.sql_frontend.engine import current_engine
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +150,7 @@ def _neutral_placeholders(statement: str, definition: dict[str, Any]) -> str:
     for match in _code_placeholders(statement):
         parts.append(statement[cursor : match.start()])
         kind = _parameter_type(definition, match.group(1))
-        parts.append("nova_parameter" if kind == "identifier" else "NULL")
+        parts.append("lakespace_parameter" if kind == "identifier" else "NULL")
         cursor = match.end()
     parts.append(statement[cursor:])
     return "".join(parts)
@@ -202,7 +203,7 @@ class CustomToolRunner:
 
     name = "custom_tool"
     description = (
-        "Run one of the user's custom tools: a StarRocks function, or a Nova SQL "
+        "Run one of the user's custom tools: a StarRocks function, or a LakeSpace SQL "
         "procedure with parameters."
     )
     #: Dynamic per tool kind; the registry reads ``classification`` per call, so
@@ -226,18 +227,50 @@ class CustomToolRunner:
         return f"custom tool `{self.tool.get('name')}`({names})"
 
     def classification_for(self, invocation: ToolInvocation) -> ToolClassification:
+        sql = self._invocation_sql(invocation)
+        if sql is None:
+            return "denied"
+        return self._classify_sql(sql)
+
+    async def classify(self, invocation: ToolInvocation, context: Any) -> ToolClassification:
+        """Consent from the engine's own analysis where the engine has one (W5 R11).
+
+        The call's SQL is analysed on the caller's session, in the tool's
+        database. A write asks first; a statement the engine refuses, or a
+        check it cannot answer, is denied. Elsewhere the grammar decides.
+        """
+        sql = self._invocation_sql(invocation)
+        if sql is None:
+            return "denied"
+        engine = current_engine()
+        if not engine.analyzes_statements:
+            return self._classify_sql(sql)
+        from app.modules.assistant.tools import policy
+
+        analysis = await policy.analyze_as_caller(
+            sql,
+            user=getattr(context, "user", None) or {},
+            database=self.tool.get("database_name") or getattr(context, "database", None),
+            engine=engine,
+        )
+        if analysis is None or analysis.error is not None or not analysis.statements:
+            return "denied"
+        if any(statement.error is not None for statement in analysis.statements):
+            return "denied"
+        classification, _ = policy.classify_analysis(sql, analysis)
+        return "read_only" if classification == "read_only" else "destructive"
+
+    def _invocation_sql(self, invocation: ToolInvocation) -> str | None:
         kind = self.tool.get("kind")
         if kind == "function":
             sql = self._function_sql(invocation)
         elif kind == "procedure":
             sql = self._procedure_sql(invocation)
         else:
-            return "denied"
-        if isinstance(sql, ToolOutcome):
-            return "denied"
-        if len(sql) > _MAX_SQL_CHARS:
-            return "denied"
-        return self._classify_sql(sql)
+            return None
+        if isinstance(sql, ToolOutcome) or len(sql) > _MAX_SQL_CHARS:
+            return None
+        return sql
 
     async def run(self, invocation: ToolInvocation, context: Any) -> ToolOutcome:
         user = getattr(context, "user", None) or {}
@@ -258,16 +291,28 @@ class CustomToolRunner:
         if len(sql) > _MAX_SQL_CHARS:
             return ToolOutcome(ok=False, summary="", error="The custom tool SQL is too large.")
 
-        statements = split_sql_statements(sql)
-        if not statements:
-            return ToolOutcome(ok=False, summary="", error="This tool has no SQL to run.")
-
-        from app.modules.query.sql_pipeline import guard_user_statement
-
+        engine = current_engine()
         try:
-            guard_user_statement(
-                sql, confirm_destructive=True, allow_stage_export=True
-            )
+            if engine.analyzes_statements:
+                from app.common.sql_guard import guard_sql
+                from app.modules.assistant.tools import policy
+
+                analysis = await policy.analyze_as_caller(
+                    sql, user=user, engine=engine,
+                    database=self.tool.get("database_name") or getattr(context, "database", None),
+                )
+                if analysis is None or analysis.error or any(s.error for s in analysis.statements):
+                    raise ValueError("Engine analysis unavailable")
+                statements = [analysis.text(sql, s) for s in analysis.statements]
+                for statement in statements:
+                    guard_sql(statement, allow_stage_export=True)
+            else:
+                from app.modules.query.sql_pipeline import guard_user_statement
+
+                statements = split_sql_statements(sql)
+                guard_user_statement(sql, confirm_destructive=True, allow_stage_export=True)
+            if not statements:
+                return ToolOutcome(ok=False, summary="", error="This tool has no SQL to run.")
         except Exception:
             try:
                 await write_audit_log(
@@ -357,7 +402,7 @@ class CustomToolRunner:
             f" Use this only for the configured {kind}; it returns {returns}. "
             "Do not invent parameters outside its schema."
         )
-        return (description or f"Run the configured Nova custom {kind} tool.") + suffix
+        return (description or f"Run the configured LakeSpace custom {kind} tool.") + suffix
 
     def _parameters(self) -> dict[str, Any]:
         definition = self.tool.get("definition") or {}
@@ -416,8 +461,12 @@ class CustomToolRunner:
 
     @staticmethod
     def _classify_sql(sql: str) -> ToolClassification:
+        """The grammar's answer. Where the engine analyses statements, only the
+        caller's session can (``classify``), so this never claims read-only."""
         from app.modules.assistant.tools import policy
 
+        if current_engine().analyzes_statements:
+            return "destructive"
         statements = split_sql_statements(sql)
         if not statements:
             return "denied"

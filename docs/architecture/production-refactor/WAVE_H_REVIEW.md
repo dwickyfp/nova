@@ -3,7 +3,7 @@
 User identities, passwords, role markers, default roles and engine properties
 remain in StarRocks. The user/auth services' system calls are restricted engine
 administration or observations. PG must not become an authentication store.
-Ranger role projections, policy status and data-scope assignments are Nova
+Ranger role projections, policy status and data-scope assignments are LakeSpace
 control records. Their timestamp producer is Python UTC-naive. Creating a
 Ranger policy, creating an engine role marker and recording projection state
 are separate external effects; a PG commit cannot certify FE enforcement.
@@ -31,7 +31,7 @@ references stable. Row timestamps use engine time; payloads use UTC values.
 
 ## Dataviz and reporting
 
-All Superset module system calls concern Nova metadata: author roles,
+All Superset module system calls concern LakeSpace metadata: author roles,
 publication journal, semantic dataset mapping, message preview and dashboard
 context. Superset's own DB remains independently owned. Journal operations use
 Python UTC-naive timestamps; role/mapping rows use engine time. Preserve

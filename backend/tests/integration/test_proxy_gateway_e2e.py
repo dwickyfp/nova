@@ -3,7 +3,7 @@
 The real mysql 8 CLI and MySQL Connector/J sign in over TLS with
 ``caching_sha2_password``; the proxy checks the password against the user
 store on a disposable PostgreSQL 17 deployment through its own metadata login
-(migrations 0065 and 0067) and runs the query on the ``nova-gateway`` binary
+(migrations 0065 and 0067) and runs the query on the ``lakespace-gateway`` binary
 on loopback, under the gateway's policy.
 Plaintext, a wrong password and a disabled user are refused.
 

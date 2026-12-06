@@ -3,7 +3,7 @@
 The [operator guide](governed-studio-operations.md) covers migrations,
 capabilities, recovery, and acceptance checks for these contracts.
 
-Nova Studio is the intelligence workspace in Nova's Enterprise Intelligence OS.
+LakeStudio is the intelligence workspace in LakeSpace's Enterprise Intelligence OS.
 The workflow connects a question to investigation, evidence, scenarios, a
 Decision, supervised action execution, verification, outcome observation, and
 reviewable improvements. Each step extends its existing owner:
@@ -113,7 +113,7 @@ content and role-change separators in `seq` order. Turns stored before v2 have
 no journal; they replay read-only from their recorded steps. The encoder and the
 client's test mirror are both checked against
 [`protocol-v2-contract.json`](../frontend/src/features/studio/runtime/protocol-v2-contract.json).
-Reasoning parts have three sources. `nova` parts are Nova's own phase labels.
+Reasoning parts have three sources. `nova` parts are LakeSpace's own phase labels.
 A `model` part is the provider's reasoning summary (`reasoning_content`,
 `reasoning`, `reasoning_details` or thinking blocks, read by
 [`streaming.py`](../backend/app/modules/assistant/streaming.py)); it streams while
@@ -173,7 +173,7 @@ signature. It then requires the thread to be the caller's and exactly one of
 the caller's assistant messages to hold that content, and checks that the
 message's security stamp matches the caller's current principal, active role
 and (within one sign-in) security-context version. The statement is read from
-Nova's record: the producing tool step, or the statement the component recorded
+LakeSpace's record: the producing tool step, or the statement the component recorded
 when the result came from an earlier turn. Its fingerprint must match.
 `NativeDatasetService.query_statement` plans the aggregate over that statement
 and runs it through `QueryService` as the caller under the active role, with
@@ -328,7 +328,7 @@ and recheck live resource access before their results become public evidence.
 Detected drift ends the turn without a model repair call or another mutation.
 
 External models and MCP servers can change behavior without an immutable vendor
-revision. Nova pins their observable identity/schema/configuration and rejects
+revision. LakeSpace pins their observable identity/schema/configuration and rejects
 detected drift. The manifest discloses external mutability; it cannot promise
 reproducible vendor responses.
 
@@ -571,7 +571,7 @@ Successful validated semantic execution can derive an `InvestigationSeed` for
 the existing comparison, News, and Investigation owners. Execution first persists
 a concrete timezone-aware time context; SQL and provenance use those same bounds.
 Direct, Neva, evaluations, and scheduled turns receive an explicit timezone
-from the existing `configured_timezone()` owner of `NOVA_TIMEZONE`. An explicit
+from the existing `configured_timezone()` owner of `LAKESPACE_TIMEZONE`. An explicit
 object timezone wins. Persisted execution contexts retain their original timezone
 and clock during retries; configuration changes do not reinterpret historical
 windows or change historical configuration digests.

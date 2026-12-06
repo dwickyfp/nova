@@ -32,7 +32,7 @@ from app.core.metadata_scope import actor_for, metadata_transaction
 from app.core.role_gates import require_active_role
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.access_control.service import AccessControlError, access_control_service
-from app.modules.auth.user_store import NovaUserRepository
+from app.modules.auth.user_store import LakeSpaceUserRepository
 from app.modules.users.schemas import (
     RoleCreate,
     RoleMemberChange,
@@ -54,7 +54,7 @@ from app.sql_frontend.engine import current_engine
 
 router = APIRouter()
 
-# Roles permitted to administer users and roles. ACCOUNTADMIN is the Nova super
+# Roles permitted to administer users and roles. ACCOUNTADMIN is the LakeSpace super
 # user; the rest are the StarRocks system roles that carry user/security
 # administration privileges.
 ADMIN_ROLES = ("ACCOUNTADMIN", "SECURITYADMIN", "user_admin", "security_admin")
@@ -143,7 +143,7 @@ async def set_account_lock(username: str, body: UserLockChange, user: dict = req
         raise HTTPException(409, "Account locking becomes available at the W5 cutover")
     actor = actor_for(user)
     async with metadata_transaction(actor) as scope:
-        repo = NovaUserRepository(scope.connection, actor)
+        repo = LakeSpaceUserRepository(scope.connection, actor)
         row = await repo.user(username)
         if row is None:
             raise HTTPException(404, "User not found")
@@ -180,7 +180,7 @@ async def list_users(user: dict = require_admin):
     if current_engine().name == "nova":
         actor = actor_for(user)
         async with metadata_transaction(actor, read_only=True) as scope:
-            rows = await NovaUserRepository(scope.connection, actor).user_inventory()
+            rows = await LakeSpaceUserRepository(scope.connection, actor).user_inventory()
         users = [_stored_identity(row) for row in rows]
     else:
         users = await user_service.list_users()
@@ -342,7 +342,7 @@ async def drop_user(
         detail = await user_service.get_user_detail(username, host=host)
         roles = list(detail.get("roles", []))
         revoked: list[str] = []
-        # The person's MCP sign-ins (0080) go first: a removed person keeps no
+        # The person's MCP sign-ins (0088) go first: a removed person keeps no
         # token, and a failure here stops the removal rather than leaving one.
         from app.modules.agents.repository import agent_repository
 
@@ -389,7 +389,7 @@ async def get_user_detail(
         if current_engine().name == "nova":
             actor = actor_for(user)
             async with metadata_transaction(actor, read_only=True) as scope:
-                row = await NovaUserRepository(scope.connection, actor).user(username)
+                row = await LakeSpaceUserRepository(scope.connection, actor).user(username)
             if row is None:
                 raise ValueError("User not found")
             detail = _stored_identity(row)

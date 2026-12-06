@@ -31,24 +31,24 @@ def studio_thread(monkeypatch):
     monkeypatch.setattr(assistant_router, "assistant_repository", _StudioThreadRepository())
 
 
-async def test_neva_cannot_open_a_studio_thread(studio_thread):
+async def test_astro_cannot_open_a_studio_thread(studio_thread):
     with pytest.raises(HTTPException) as error:
         await assistant_router._require_thread("studio-thread", "alice")
     assert error.value.status_code == 404
 
 
-async def test_neva_cannot_delete_a_studio_thread(studio_thread):
+async def test_astro_cannot_delete_a_studio_thread(studio_thread):
     with pytest.raises(HTTPException) as error:
         await assistant_router.delete_thread("studio-thread", user={"username": "alice"})
     assert error.value.status_code == 404
 
 
-async def test_studio_cannot_open_a_neva_thread(monkeypatch):
-    class _NevaThreadRepository:
+async def test_studio_cannot_open_a_astro_thread(monkeypatch):
+    class _AstroThreadRepository:
         async def get_thread(self, thread_id: str, *, user_name: str) -> dict:
             return {"thread_id": thread_id, "user_name": user_name, "agent_id": None}
 
-    monkeypatch.setattr(agent_router, "assistant_repository", _NevaThreadRepository())
+    monkeypatch.setattr(agent_router, "assistant_repository", _AstroThreadRepository())
     with pytest.raises(HTTPException) as error:
         await agent_router._require_agent_thread("neva-thread", "studio-agent", "alice")
     assert error.value.status_code == 404

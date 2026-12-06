@@ -1,7 +1,7 @@
 """System router — deployment info for clients.
 
 Endpoints under /api/v1/system:
-  GET /info → how to reach Nova (MySQL proxy host/port, version)
+  GET /info → how to reach LakeSpace (MySQL proxy host/port, version)
 
 Credentials are intentionally never returned: users are StarRocks users, and
 each client supplies its own username/password.

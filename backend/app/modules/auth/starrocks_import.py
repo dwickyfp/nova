@@ -8,11 +8,12 @@ one default role move; nothing else does.
 
     python -m app.modules.auth.starrocks_import export --out FILE
     python -m app.modules.auth.starrocks_import plan   --export FILE [--default-roles F]
+                                                       [--service-principal NAME ...]
     python -m app.modules.auth.starrocks_import apply  --export FILE --actor NAME [...]
     python -m app.modules.auth.starrocks_import verify --export FILE --actor NAME [...]
 
-``export`` reads StarRocks through the users service (``SHOW USERS``, the role
-edges and ``information_schema.applicable_roles``) and writes the users file;
+``export`` reads StarRocks as root (``SHOW USERS``, the role edges and each
+user's ``CURRENT_ROLE()`` under ``EXECUTE AS``) and writes the users file;
 it holds names and roles, never a password or authentication detail. The
 other commands read only that file, so they run again with the same result.
 
@@ -35,18 +36,19 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import uuid
 from collections import Counter
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Collection
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.auth.user_store import NovaUserRepository
+from app.modules.auth.user_store import LakeSpaceUserRepository
 from app.sql_frontend.engine.assertion import fold_role
 
 #: What a users file says it is; another format is refused.
@@ -55,7 +57,7 @@ EXPORT_FORMAT = "lakespace-starrocks-users/1"
 REPORT_FORMAT = "lakespace-user-import/1"
 
 #: StarRocks' own administration roles. They govern the StarRocks cluster and
-#: mean nothing in Nova, so a grant of one is dropped and reported; dropping
+#: mean nothing in LakeSpace, so a grant of one is dropped and reported; dropping
 #: it only narrows what the user may do.
 SYSTEM_ROLES = frozenset({"root", "db_admin", "cluster_admin"})
 #: Names the user store refuses as roles.
@@ -63,7 +65,7 @@ _RESERVED_ROLES = frozenset({"all", "none", "default"})
 ACCOUNTADMIN = "accountadmin"
 
 #: A metadata transaction as ``actor``, yielding the user store in it.
-Transaction = Callable[[SecurityContext], AbstractAsyncContextManager[NovaUserRepository]]
+Transaction = Callable[[SecurityContext], AbstractAsyncContextManager[LakeSpaceUserRepository]]
 
 
 class ImportRefused(ValueError):
@@ -156,9 +158,20 @@ def _strings(value: object) -> bool:
 # ── plan ─────────────────────────────────────────────────────────────
 
 
-def plan(users: list[dict[str, Any]], default_roles: dict[str, str]) -> list[PlannedUser]:
-    """Map each StarRocks identity to a store user, or hold it with a reason."""
+def plan(
+    users: list[dict[str, Any]],
+    default_roles: dict[str, str],
+    service_principals: Collection[str] = (),
+) -> list[PlannedUser]:
+    """Map each StarRocks identity to a store user, or hold it with a reason.
+
+    ``service_principals`` are accounts LakeSpace's own services sign in with (the
+    task worker, the stream writer). They are not users: W5 recreates them
+    through the service principal and run grant mechanism, so they are
+    skipped here.
+    """
     hosts = Counter(entry["user"] for entry in users)
+    services = {s.casefold() for s in service_principals if s}
     planned: list[PlannedUser] = []
     for entry in users:
         name, host = entry["user"], entry.get("host", "%")
@@ -166,7 +179,14 @@ def plan(users: list[dict[str, Any]], default_roles: dict[str, str]) -> list[Pla
         planned.append(p)
         if name.lower() == "root":
             p.status = "skipped"
-            p.info.append(Finding("reserved_user", "root is StarRocks' own; Nova has none"))
+            p.info.append(Finding("reserved_user", "root is StarRocks' own; LakeSpace has none"))
+            continue
+        if name.casefold() in services:
+            p.status = "skipped"
+            p.info.append(Finding(
+                "service_principal",
+                "a LakeSpace service account, recreated as a service principal, not a user",
+            ))
             continue
         if name != name.strip() or not name or "," in name:
             p.hold("invalid_name", "the user store refuses this name")
@@ -174,11 +194,13 @@ def plan(users: list[dict[str, Any]], default_roles: dict[str, str]) -> list[Pla
         if hosts[name] > 1:
             p.hold(
                 "host_collision",
-                "the name has several StarRocks hosts; Nova users have no host",
+                "the name has several StarRocks hosts; LakeSpace users have no host",
             )
             continue
         if host != "%":
-            p.info.append(Finding("host_dropped", f"host {host} is not kept; Nova users have none"))
+            p.info.append(
+                Finding("host_dropped", f"host {host} is not kept; LakeSpace users have none")
+            )
 
         roles: set[str] = set()
         for raw in entry.get("roles", []):
@@ -201,6 +223,13 @@ def plan(users: list[dict[str, Any]], default_roles: dict[str, str]) -> list[Pla
     return planned
 
 
+def configured_service_principals() -> list[str]:
+    """The accounts this deployment's services sign in with."""
+    from app.core.config import settings
+
+    return [n for n in (settings.WORKER_IMPERSONATION_USER, settings.STREAM_WRITER_USER) if n]
+
+
 def _default_role(p: PlannedUser, entry: dict[str, Any], chosen: str | None) -> str | None:
     """Exactly one default role, or a hold: an ambiguous default fails closed."""
     if chosen is not None:
@@ -219,7 +248,7 @@ def _default_role(p: PlannedUser, entry: dict[str, Any], chosen: str | None) -> 
     if defaults:
         p.hold(
             "default_role_ambiguous",
-            f"StarRocks makes {len(defaults)} roles default; Nova activates one. "
+            f"StarRocks makes {len(defaults)} roles default; LakeSpace activates one. "
             "Choose one in --default-roles",
         )
     else:
@@ -232,7 +261,12 @@ def _default_role(p: PlannedUser, entry: dict[str, Any], chosen: str | None) -> 
 
 async def apply(planned: list[PlannedUser], transaction: Transaction, actor: SecurityContext
                 ) -> list[dict[str, Any]]:
-    """Create each ready user; a user already in the store is never changed."""
+    """Create each ready user; a user already in the store is never changed.
+
+    A user is granted only roles the policy store has (metadata 0069): a new
+    user with a role the store lacks is held with ``role_not_in_store``, as
+    the Ranger plan creates the roles. The import never creates a role.
+    """
     out: list[dict[str, Any]] = []
     for p in planned:
         row = p.as_dict()
@@ -243,6 +277,15 @@ async def apply(planned: list[PlannedUser], transaction: Transaction, actor: Sec
             async with transaction(actor) as users:
                 existing = await users.user(p.user)
                 if existing is None:
+                    missing = sorted(set(p.roles) - await users.known_roles())
+                    if missing:
+                        row["status"] = "held"
+                        row.setdefault("findings", []).append(Finding(
+                            "role_not_in_store",
+                            f"the policy store has no role {', '.join(missing)}; "
+                            "apply the Ranger plan first",
+                        ).as_dict())
+                        continue
                     await users.create_user(
                         p.user, roles=p.roles, default_role=p.default_role or "",
                         password=None, must_change_password=True,
@@ -253,7 +296,7 @@ async def apply(planned: list[PlannedUser], transaction: Transaction, actor: Sec
             row["status"] = "mismatch" if differences else "present"
             if differences:
                 row["findings"] = [f.as_dict() for f in differences]
-        except (NovaException, ValueError) as error:
+        except (LakeSpaceException, ValueError) as error:
             row["status"] = "error"
             row["error"] = type(error).__name__
     return out
@@ -271,7 +314,7 @@ async def verify(planned: list[PlannedUser], transaction: Transaction, actor: Se
         try:
             async with transaction(actor) as users:
                 stored = await users.user(p.user)
-        except (NovaException, ValueError) as error:
+        except (LakeSpaceException, ValueError) as error:
             row["status"] = "error"
             row["error"] = type(error).__name__
             continue
@@ -347,7 +390,7 @@ def report(kind: str, rows: list[dict[str, Any]]) -> tuple[dict[str, Any], bool]
 
 
 async def export_users(list_users: Callable[[], Any]) -> dict[str, Any]:
-    """The users file from the users service's listing: names and roles only."""
+    """The users file from StarRocks' own users and roles: names and roles only."""
     users = await list_users()
     return {
         "format": EXPORT_FORMAT,
@@ -382,9 +425,9 @@ async def _with_store(run: Callable[[Transaction], Any], *, read_only: bool) -> 
         raise ImportRefused("the metadata store did not start")
 
     @asynccontextmanager
-    async def transaction(actor: SecurityContext) -> AsyncIterator[NovaUserRepository]:
+    async def transaction(actor: SecurityContext) -> AsyncIterator[LakeSpaceUserRepository]:
         async with database.transaction(actor, read_only=read_only) as connection:
-            yield NovaUserRepository(connection, actor)
+            yield LakeSpaceUserRepository(connection, actor)
 
     try:
         return await run(transaction)
@@ -401,6 +444,11 @@ async def _main(argv: list[str]) -> tuple[dict[str, Any], bool]:
         p = sub.add_parser(command)
         p.add_argument("--export", type=Path, required=True)
         p.add_argument("--default-roles", type=Path)
+        p.add_argument(
+            "--service-principal", action="append", default=[], metavar="NAME",
+            help="a service account to skip (default: the configured task worker "
+                 "and stream writer accounts)",
+        )
         if command != "plan":
             p.add_argument("--actor", required=True)
     args = parser.parse_args(argv)
@@ -408,13 +456,19 @@ async def _main(argv: list[str]) -> tuple[dict[str, Any], bool]:
     if args.command == "export":
         from app.modules.users.service import UserService
 
-        data = await export_users(UserService().list_users)
-        args.out.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        args.out.chmod(0o600)
+        data = await export_users(UserService().list_identities)
+        # Owner-only from creation: the file names every user and role.
+        fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            os.fchmod(out.fileno(), 0o600)
+            out.write(json.dumps(data, indent=2) + "\n")
         return {"format": REPORT_FORMAT, "kind": "export", "result": "EXPORTED",
                 "users": len(data["users"])}, True
 
-    planned = plan(read_export(args.export), read_default_roles(args.default_roles))
+    planned = plan(
+        read_export(args.export), read_default_roles(args.default_roles),
+        args.service_principal or configured_service_principals(),
+    )
     if args.command == "plan":
         return report("plan", [p.as_dict() for p in planned])
     actor = _actor(args.actor)

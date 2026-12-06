@@ -57,7 +57,7 @@ def install_caller(monkeypatch, caller: FakeCaller) -> list[dict]:
 
 
 def install_store(monkeypatch, catalogs=None, objects=None, columns=None):
-    """Fake the Nova Catalog store the explorer reads descriptions from."""
+    """Fake the LakeSpace Catalog store the explorer reads descriptions from."""
     store = {
         "list_catalogs": AsyncMock(return_value=catalogs or []),
         "list_objects": AsyncMock(return_value=objects or []),
@@ -458,7 +458,7 @@ async def test_source_catalog_relations_are_grouped_by_their_source_kind(monkeyp
     ]
     assert [v.name for v in result.views] == ["jakarta_orders"]
     assert [m.name for m in result.materialized_views] == ["city_totals"]
-    # A source catalog only provides data; Nova's core objects live in Nova.
+    # A source catalog only provides data; LakeSpace's core objects live in LakeSpace.
     assert (result.stages, result.pipes, result.tasks, result.functions) == ([], [], [], [])
     assert (result.entities, result.semantic_views, result.feature_views) == ([], [], [])
     entities.assert_not_awaited()
@@ -520,7 +520,7 @@ async def test_catalogs_carry_their_source_and_groups(monkeypatch):
 
     assert (catalogs["default_catalog"].source_type, catalogs["default_catalog"].source_label) == (
         "internal",
-        "Nova",
+        "LakeSpace",
     )
     assert "stages" in catalogs["default_catalog"].object_groups
     assert (catalogs["pg_shop"].source_type, catalogs["pg_shop"].source_label) == (

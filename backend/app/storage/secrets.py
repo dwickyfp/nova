@@ -1,6 +1,6 @@
 """Secret-reference resolution for storage connections.
 
-A storage connection in ``nova.yaml`` may name a credential in an external
+A storage connection in ``lakespace.yaml`` may name a credential in an external
 secret store instead of carrying the value inline::
 
     storage:
@@ -10,7 +10,7 @@ secret store instead of carrying the value inline::
           bucket: my-bucket
           secret_ref: arn:aws:secretsmanager:us-east-1:123456789012:secret:nova/s3
 
-Nova stores the *reference* — never the value. ``resolve_secret_reference``
+LakeSpace stores the *reference* — never the value. ``resolve_secret_reference``
 turns a reference into an ``(access_key, secret_key)`` pair at the moment a
 FILES() statement or an S3 client is built.
 
@@ -20,7 +20,7 @@ Design rules (NOVA-58):
   reference is the only durable artefact.
 * **Fail-closed.** When a reference is configured and the provider cannot
   resolve it — error, timeout, malformed payload — resolution raises
-  ``SecretResolutionError``. It never falls back to the inline ``nova.yaml``
+  ``SecretResolutionError``. It never falls back to the inline ``lakespace.yaml``
   credentials for that connection: a connection that explicitly opted into a
   secret reference must not silently authenticate with a different principal.
 * **No stale cache.** An in-memory TTL cache shortens repeated fetches within
@@ -74,7 +74,7 @@ class SecretResolutionRecord:
     """The auditable *fact* of one resolution attempt — provider + reference.
 
     Deliberately carries no value. This is what an audit row may persist: that
-    Nova asked provider X to resolve reference Y and whether it succeeded.
+    LakeSpace asked provider X to resolve reference Y and whether it succeeded.
     """
 
     provider: str
@@ -175,7 +175,7 @@ def _parse_secret_payload(raw: str, *, provider: str, reference: str) -> SecretV
                 f"secret provider '{provider}' returned a non-object payload for "
                 f"reference '{reference}'"
             )
-        # A database credential (Nova Catalog connections) is the same pair
+        # A database credential (LakeSpace Catalog connections) is the same pair
         # spelled ``username``/``password``.
         access = (
             parsed.get("access_key") or parsed.get("access_key_id")

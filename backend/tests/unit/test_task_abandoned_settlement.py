@@ -202,6 +202,15 @@ class TestSettleUnknownOutcome:
         assert first["error_message"] == UNKNOWN_OUTCOME_MESSAGE
         assert kept["error_message"] == "Task outcome is unknown; verify it"
 
+    async def test_provisional_message_written_before_the_rename_is_replaced(self, audit):
+        repo, task_id = _repo()
+        legacy = STOPPED_REPORTING_MESSAGE.replace("LakeSpace", "Nova")  # rebrand-r3f: keep
+        node = repo.abandoned_node(task_id, error_message=legacy)
+
+        await _reconciler(repo).settle_abandoned_runs(now=NOW)
+
+        assert node["error_message"] == UNKNOWN_OUTCOME_MESSAGE
+
     async def test_node_inside_its_window_keeps_the_run_held(self, audit):
         repo, task_id = _repo()
         node = repo.abandoned_node(task_id, heartbeat_at=JUST_NOW)
@@ -416,7 +425,7 @@ class TestDropTaskWaitsOnlyForLiveRuns:
 
         task_id = next(iter(repo.tasks))
         repo.abandoned_node(task_id, heartbeat_at=datetime.now(UTC))
-        refusal = r"not confirmed yet; Nova ends that run by .* UTC"
+        refusal = r"not confirmed yet; LakeSpace ends that run by .* UTC"
         with pytest.raises(TaskLoweringError, match=refusal):
             await drop_nova_task("py_summary", "QA", "default", self.OWNER)
         assert repo.deleted == []

@@ -4,7 +4,7 @@
 > 2026-11-07. This record is kept as history. For the current Studio chat path,
 > see [Architecture 15: Governed Studio](arch-15-governed-studio.md#studio-chat).
 
-> Validation record for the durable Nova Studio multi-agent runtime, 2026-09-24–25.
+> Validation record for the durable LakeStudio multi-agent runtime, 2026-09-24–25.
 
 The Auto unit, evaluation, frontend, live two-agent, and real worker-kill checks
 below pass. The reported 2025 comparison has also been rerun with the configured
@@ -218,12 +218,12 @@ authorized the configured external model for the live query test.
 
 At the start of that test, Sales Agent was absent from Studio and Auto discovery
 because its stored access fingerprint no longer matched the current Semantic
-View dependencies. Nova's Verify Access operation for `ACCOUNTADMIN` confirmed
+View dependencies. LakeSpace's Verify Access operation for `ACCOUNTADMIN` confirmed
 all nine dependencies and refreshed the fingerprint; Sales Agent appeared in
 both surfaces afterward. This was a configuration verification state change,
 not a change to the Sales data or permissions.
 
-An independent, authenticated read-only SQL query through Nova's query API
+An independent, authenticated read-only SQL query through LakeSpace's query API
 returned the following 2025 baseline. The active Semantic View defines revenue
 as `SUM(net_revenue)`, margin as `SUM(gross_profit) / SUM(net_revenue)`, and
 orders as `COUNT(DISTINCT sale_id)`, excluding cancelled orders.
@@ -318,13 +318,13 @@ tests cover both outcomes.
 
 The user chose antislop **during** implementation. The named antislop
 `SKILL.md` was unavailable in this session; its existing project checklist
-below and `skills/nova-page-layout/SKILL.md` guided the revision during the
-work. The Design Read used the Nova console palette and type, plus the supplied
+below and `skills/lakespace-page-layout/SKILL.md` guided the revision during the
+work. The Design Read used the LakeSpace console palette and type, plus the supplied
 Codex interaction reference. The declared dials are ENERGY 1, RHYTHM 2,
 MOTION 1. The main conversation remains the focal point; the event rail carries
 progress and the floating card is a compact secondary index. Selecting a
 specialist opens a same-page right panel with a two-row header. Orange
-identifies Nova actions, while status colors communicate real run state.
+identifies LakeSpace actions, while status colors communicate real run state.
 
 The following is the final antislop PASS/FAIL report for the new Studio Auto
 surface. Every line is a **PASS** based on the cited implementation or check.
@@ -332,10 +332,10 @@ surface. Every line is a **PASS** based on the cited implementation or check.
 ### Hard gate
 
 - R-02 PASS: New user-facing labels have no em dash; the rail uses plain status sentences.
-- R-03 PASS: Browser replay at 320, 375, and 1440 px in both themes had no document overflow; the mobile panel filled the content area beside Nova's 56 px navigation rail.
+- R-03 PASS: Browser replay at 320, 375, and 1440 px in both themes had no document overflow; the mobile panel filled the content area beside LakeSpace's 56 px navigation rail.
 - R-17 PASS: The card shows persisted run counts and statuses, with no invented statistics.
 - R-18 PASS: No testimonials or invented people appear in this surface.
-- R-23 PASS: The existing Nova mark was reused; no avatar, navigation link, or visual asset was invented.
+- R-23 PASS: The existing LakeSpace mark was reused; no avatar, navigation link, or visual asset was invented.
 - R-24 PASS: Existing sidebar navigation was retained; the new child rows open real scoped conversations.
 - R-25 PASS: The contrast checker measured dark title/muted/status at 18.09:1, 7.97:1, and 9.02:1; light at 20.16:1, 5.20:1, and 5.07:1.
 - R-26 PASS: Browser clicked child card, rail, send, Cancel, and close; component tests exercised retry actions.
@@ -346,14 +346,14 @@ surface. Every line is a **PASS** based on the cited implementation or check.
 - R-34 PASS: Browser captured dark and light at 320, 375, and 1440 px without broken layout or console errors.
 - R-35 PASS: Production build passed; 835 frontend tests passed; browser checked the split panel, live activity, and replay.
 - R-36 PASS: UI copy reports persisted activity and makes no security, compliance, or performance claim.
-- R-37 PASS: Direction and ENERGY/RHYTHM/MOTION dials were set before UI work from the existing Nova identity and user reference.
+- R-37 PASS: Direction and ENERGY/RHYTHM/MOTION dials were set before UI work from the existing LakeSpace identity and user reference.
 - R-38 PASS: Agent names, tasks, events, messages, statuses, and SQL evidence come from scoped APIs, not fabricated UI content.
 
 ### Purpose gate
 
 - R-01 PASS: No new gradient or glow was used.
 - R-04 PASS: Workflow, chevron, close, and send icons identify the corresponding action or hierarchy.
-- R-06 PASS: Existing Nova type styles distinguish title, status, and activity without display monospace or decorative uppercase.
+- R-06 PASS: Existing LakeSpace type styles distinguish title, status, and activity without display monospace or decorative uppercase.
 - R-07 PASS: No decorative background grid was added.
 - R-08 PASS: The arrow icon occurs only on the send action.
 - R-09 PASS: Run status is plain text with a small dot, not an ornamental capsule badge.
@@ -369,7 +369,7 @@ surface. Every line is a **PASS** based on the cited implementation or check.
 - Dials PASS: ENERGY 1, RHYTHM 2, MOTION 1 are declared and match the restrained hierarchy and motion.
 - Focal point PASS: The user question and answer occupy the main column; the activity card remains secondary.
 - Whitespace PASS: Space separates the main conversation from activity rather than filling the screen with decorative sections.
-- Accent PASS: Nova orange is reserved for actionable controls and existing brand identity.
+- Accent PASS: LakeSpace orange is reserved for actionable controls and existing brand identity.
 - Motif PASS: The same run hierarchy appears in the main rail, compact card, and detail panel.
 - Design Read PASS: The established console identity and the user's supplied interaction screenshots were reviewed before implementation.
 
@@ -384,10 +384,10 @@ surface. Every line is a **PASS** based on the cited implementation or check.
 - R-11 PASS: The input, card, row, and panel use different radii according to interaction and grouping.
 - R-15 PASS: Actions say “Send to subagent,” “Cancel agent,” and “Retry,” not generic calls to action.
 - R-16 PASS: No AI marketing buzzwords were introduced.
-- R-20 PASS: The visible event hierarchy and conversation panel express Nova's real specialist workflow.
+- R-20 PASS: The visible event hierarchy and conversation panel express LakeSpace's real specialist workflow.
 - R-21 PASS: The existing theme system supports both modes; neither mode was forced by the new surface.
 - R-29 PASS: Existing neutral surfaces and one brand accent dominate; semantic status colors identify state.
-- R-30 PASS: The supplied Codex reference guided the interaction, while Nova's own navigation, type, palette, and event vocabulary remain.
+- R-30 PASS: The supplied Codex reference guided the interaction, while LakeSpace's own navigation, type, palette, and event vocabulary remain.
 - R-31 PASS: Card placement keeps status available, the rail explains progress in context, and the panel gives the child enough reading width without covering desktop chat.
 
 The mobile supplement also passed: distinct in-flow card at narrow widths,

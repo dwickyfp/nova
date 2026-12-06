@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 
 from .calc import catalog
 from .contracts.calculations import CalculationCheck, CalculationDraft, CalculationDraftRequest
@@ -45,10 +45,12 @@ def _parse(content: str) -> tuple[str, tuple[str, ...], str]:
     try:
         value = json.loads(text)
     except (TypeError, ValueError):
-        raise NovaException("Astro did not return a formula. Try again.", status_code=502) from None
+        raise LakeSpaceException(
+            "Astro did not return a formula. Try again.", status_code=502
+        ) from None
     formula = value.get("formula") if isinstance(value, dict) else None
     if not isinstance(formula, str) or not formula.strip() or len(formula) > 8000:
-        raise NovaException("Astro did not return a formula. Try again.", status_code=502)
+        raise LakeSpaceException("Astro did not return a formula. Try again.", status_code=502)
     notes = value.get("notes") if isinstance(value, dict) else None
     kept = tuple(str(item)[:200] for item in notes[:3]) if isinstance(notes, list) else ()
     scope = value.get("scope") if isinstance(value, dict) else None
@@ -67,7 +69,7 @@ async def draft_calculation(
         measures=(QueryMeasure(aggregation="count"),)))
     document = snapshot["definition"]
     if not isinstance(document, DatasetDefinition):
-        raise NovaException("Document not found", status_code=404)
+        raise LakeSpaceException("Document not found", status_code=404)
     dashboard = await service._dashboard(user, request.context)
     context = {
         "fields": [{"name": field.name, "type": field.logical_type, "role": field.semantic_role}
@@ -86,7 +88,7 @@ async def draft_calculation(
             {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
         ])
     except AssistantProviderError as error:
-        raise NovaException(str(error), status_code=503) from None
+        raise LakeSpaceException(str(error), status_code=503) from None
     formula, notes, scope = _parse(str(answer.get("content") or ""))
     check = await service.check_calculation(user, identity, CalculationCheck(
         revision=request.revision, draft=request.draft, context=request.context,

@@ -211,11 +211,11 @@ capability_provider = StarRocksCapabilityProvider()
 
 
 async def resolve_engine_capabilities() -> EngineCapabilities:
-    from app.core.config import load_nova_app_config, settings
+    from app.core.config import load_lakespace_app_config, settings
     from app.sql_frontend.engine.admin import StarRocksAdmin
 
     admin = StarRocksAdmin("capability_detection")
-    config = load_nova_app_config().engine
+    config = load_lakespace_app_config().engine
 
     async def read_version() -> str:
         result = await admin.execute("SELECT CURRENT_VERSION()")
@@ -235,5 +235,5 @@ async def resolve_engine_capabilities() -> EngineCapabilities:
         overrides=dict(config.feature_overrides),
         deployment_mode=config.deployment_mode,
         mode_reader=read_mode,
-        config_identity=settings.NOVA_CONFIG_PATH,
+        config_identity=settings.LAKESPACE_CONFIG_PATH,
     )

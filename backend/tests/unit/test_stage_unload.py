@@ -1,6 +1,6 @@
 """Unload to a stage: INSERT INTO FILES, SELECT ... INTO OUTFILE, EXPORT TABLE.
 
-The target is always a stage path. Nova authorizes the active role's write
+The target is always a stage path. LakeSpace authorizes the active role's write
 access to the stage before any storage secret is resolved, renders the
 physical path and credentials only at execution, asks for confirmation, and
 returns, audits and reports only the ``@stage`` form. Storage URLs, inline

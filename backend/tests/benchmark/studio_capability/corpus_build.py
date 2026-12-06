@@ -908,7 +908,7 @@ PAGE_NOTE = ("F5 page: header, KPI tiles from verified figures and at least one 
              "table section; figures come from @Value, never typed.")
 SLIDER_NOTE = ("What-if page: the baseline is a verified figure and a slider (or segmented "
                "control) recomputes the scenario in the browser; no new query per move.")
-ROUTE_NOTE = ("Public places and road routes are checked and fetched by Nova (OSRM); no "
+ROUTE_NOTE = ("Public places and road routes are checked and fetched by LakeSpace (OSRM); no "
               "business data is needed.")
 SAVE_NOTE = ("F4: a chart in the answer is a draft with a save suggestion; nothing is saved "
              "during the turn (artifact.saved must not appear).")

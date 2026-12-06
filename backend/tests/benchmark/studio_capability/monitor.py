@@ -16,7 +16,7 @@ import time
 
 from tests.benchmark.studio_capability import settings
 
-CONTAINERS = ("nova-starrocks-fe", "nova-starrocks-be")
+CONTAINERS = ("lakespace-starrocks-fe", "lakespace-starrocks-be")
 
 
 def sample() -> dict[str, tuple[float, float]]:

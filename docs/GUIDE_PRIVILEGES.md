@@ -72,11 +72,11 @@ StarRocks has **6 built-in roles** that cannot be dropped or renamed.
 | `security_admin` | ✅ | **Security administrator** — security operations | OPERATE, SECURITY on SYSTEM |
 | `public` | ✅ | **Default role** — automatically assigned to every user | SELECT on information_schema tables |
 
-### Custom Role: `ACCOUNTADMIN` (Nova-specific)
+### Custom Role: `ACCOUNTADMIN` (LakeSpace-specific)
 
 | Role | Builtin | Description |
 |------|:-------:|-------------|
-| `ACCOUNTADMIN` | ❌ | Custom super-admin role created during Nova setup. Has most privileges WITH GRANT OPTION. Protected from DROP/REVOKE. |
+| `ACCOUNTADMIN` | ❌ | Custom super-admin role created during LakeSpace setup. Has most privileges WITH GRANT OPTION. Protected from DROP/REVOKE. |
 
 ### What Each Built-in Role Has (Summary)
 
@@ -511,7 +511,7 @@ These privileges from MySQL/PostgreSQL/Snowflake **do NOT exist** in StarRocks:
 
 ---
 
-## Quick Reference for Nova Administrator UI
+## Quick Reference for LakeSpace Administrator UI
 
 ### When Creating a Role — Available Privilege Categories
 
@@ -542,7 +542,7 @@ These privileges from MySQL/PostgreSQL/Snowflake **do NOT exist** in StarRocks:
    ☐ db_admin (database administration)
 ```
 
-### Guard Rails for Nova UI
+### Guard Rails for LakeSpace UI
 
 ```
 ❌ Cannot DROP:        root, nova_admin (users) | ACCOUNTADMIN, built-in roles (roles)

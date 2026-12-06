@@ -13,10 +13,11 @@ import secrets
 from contextlib import suppress
 from pathlib import Path
 
+from app.modules.agents.capabilities import capability_repository
+
 from app.core.database import db
 from app.core.redis import session_store
 from app.core.security import create_access_token, encrypt_password
-from app.modules.agents.capabilities import capability_repository
 from app.modules.agents.harness_repository import harness_repository
 from app.modules.agents.repository import agent_repository
 from app.modules.assistant.repository import assistant_repository
@@ -178,16 +179,16 @@ async def main() -> None:
         )
         environment = os.environ.copy()
         environment.update({
-            "NOVA_STUDIO_TOKEN": create_access_token(username, session_id),
-            "NOVA_STUDIO_CHILD_AGENT_ID": agent_id,
-            "NOVA_STUDIO_QUESTION": (
+            "LAKESPACE_STUDIO_TOKEN": create_access_token(username, session_id),
+            "LAKESPACE_STUDIO_CHILD_AGENT_ID": agent_id,
+            "LAKESPACE_STUDIO_QUESTION": (
                 "Ask Sales Agent to explain the synthetic split panel demo label. "
                 "Delegate this to Sales Agent and report its finding. This is dummy "
                 "data with no measured business numbers."
             ),
-            "NOVA_STUDIO_ANSWER_CUE": MARKER,
-            "NOVA_STUDIO_EXPECT_TABLE": "0",
-            "NOVA_STUDIO_STEER": (
+            "LAKESPACE_STUDIO_ANSWER_CUE": MARKER,
+            "LAKESPACE_STUDIO_EXPECT_TABLE": "0",
+            "LAKESPACE_STUDIO_STEER": (
                 "Please send an intermediate finding to Main before your final answer."
             ),
         })

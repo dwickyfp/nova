@@ -167,7 +167,7 @@ class EntityRegistry:
 
     async def _visible(self, entity: EntityResponse, user: dict) -> bool:
         """An entity with a source: the caller reads its source. Without one
-        (0086): an admin, its owner role, or, once a feature view binds a
+        (0094): an admin, its owner role, or, once a feature view binds a
         source, the caller reads that source with the entity's keys."""
         if entity.relation is not None:
             return await self._authorized(

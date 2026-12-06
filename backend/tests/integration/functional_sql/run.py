@@ -30,7 +30,7 @@ from .ml import MLFixtures
 from .mysql_client import compatibility_cases
 from .provenance import source_snapshot
 from .reporting import write_reports
-from .runtime import NovaAPI, Target
+from .runtime import ApiClient, Target
 from .scenarios import core_cases
 from .stages import StageFixtures
 from .tasks import TaskFixtures
@@ -186,7 +186,7 @@ async def run(args) -> int:
         raise RuntimeError("Functional SQL verification requires Python assertions enabled")
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "_" + uuid4().hex[:8]
     directory = Path(args.report_dir or f"/tmp/nova-functional-sql/{run_id}")
-    password = os.getenv("NOVA_SQL_TEST_PASSWORD", "")
+    password = os.getenv("LAKESPACE_SQL_TEST_PASSWORD", "")
     if not password and sys.stdin.isatty():
         password = getpass.getpass("Nova test account password: ")
     target = Target(
@@ -205,7 +205,7 @@ async def run(args) -> int:
     outcomes: list[Outcome] = []
     document: dict = {}
     database = "nova_sql_test_" + uuid4().hex[:12]
-    api = NovaAPI(target)
+    api = ApiClient(target)
     created = False
     metadata = {
         "run_id": run_id,
@@ -253,7 +253,9 @@ async def run(args) -> int:
     fixture_checkpoint()
     try:
         if not password:
-            raise RuntimeError("Set NOVA_SQL_TEST_PASSWORD or use an interactive password prompt")
+            raise RuntimeError(
+                "Set LAKESPACE_SQL_TEST_PASSWORD or use an interactive password prompt"
+            )
         connection = await target.connect()
         try:
             async with connection.cursor() as cursor:
@@ -619,12 +621,14 @@ async def run(args) -> int:
 def argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Verify Nova SQL over the public MySQL protocol")
     parser.add_argument("--target", choices=["local"], default="local")
-    parser.add_argument("--host", default=os.getenv("NOVA_SQL_TEST_HOST", "127.0.0.1"))
-    parser.add_argument("--port", type=int, default=int(os.getenv("NOVA_SQL_TEST_PORT", "4406")))
-    parser.add_argument("--user", default=os.getenv("NOVA_SQL_TEST_USER", "nova_admin"))
-    parser.add_argument("--role", default=os.getenv("NOVA_SQL_TEST_ROLE", "ACCOUNTADMIN"))
+    parser.add_argument("--host", default=os.getenv("LAKESPACE_SQL_TEST_HOST", "127.0.0.1"))
     parser.add_argument(
-        "--api-url", default=os.getenv("NOVA_SQL_TEST_API_URL", "http://127.0.0.1:8000")
+        "--port", type=int, default=int(os.getenv("LAKESPACE_SQL_TEST_PORT", "4406"))
+    )
+    parser.add_argument("--user", default=os.getenv("LAKESPACE_SQL_TEST_USER", "nova_admin"))
+    parser.add_argument("--role", default=os.getenv("LAKESPACE_SQL_TEST_ROLE", "ACCOUNTADMIN"))
+    parser.add_argument(
+        "--api-url", default=os.getenv("LAKESPACE_SQL_TEST_API_URL", "http://127.0.0.1:8000")
     )
     parser.add_argument("--suite", default="all")
     parser.add_argument(

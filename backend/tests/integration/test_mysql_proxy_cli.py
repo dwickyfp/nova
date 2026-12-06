@@ -182,7 +182,7 @@ async def _latest_rewritten_sql(user_name: str) -> list[str]:
     import psycopg
 
     async with await psycopg.AsyncConnection.connect(
-        os.environ["NOVA_TEST_METADATA_ADMIN_DSN"],
+        os.environ["LAKESPACE_TEST_METADATA_ADMIN_DSN"],
         autocommit=True,
     ) as connection:
         cursor = await connection.execute(
@@ -233,7 +233,7 @@ def proxy_server(engine_metadata):
             loop.run_until_complete(
                 metadata.open(
                     schema_version=len(load_migrations()),
-                    metadata_epoch=os.environ["NOVA_METADATA_EPOCH"],
+                    metadata_epoch=os.environ["LAKESPACE_METADATA_EPOCH"],
                 )
             )
             install_metadata_db(metadata)
@@ -506,7 +506,7 @@ class TestSessionSemantics:
 
 
 class TestCredentialsStayPrivate:
-    """Nova's never-store-credentials rule holds across the proxy too."""
+    """LakeSpace's never-store-credentials rule holds across the proxy too."""
 
     def test_stage_query_output_carries_no_storage_credentials(
         self, proxy_server, engine_reachable
@@ -553,7 +553,7 @@ class TestUserVariablesEndToEnd:
     """NOVA-25 through the wire: ``SET @x = …`` then ``SELECT @x``.
 
     The QA reproduction is the first test. ``SET @x`` alone always worked — it
-    was the read that failed, with a message about a Nova stage.
+    was the read that failed, with a message about a LakeSpace stage.
     """
 
     def test_set_then_select_returns_the_value(self, proxy_server, engine_reachable):
@@ -604,7 +604,7 @@ class TestUserVariablesEndToEnd:
         assert [row[0] for row in result.rows()] == ["kept", "kept"]
 
     def test_unset_variable_no_longer_reports_a_nova_stage(self, proxy_server, engine_reachable):
-        """An unset variable must not produce a message about a Nova feature."""
+        """An unset variable must not produce a message about a LakeSpace feature."""
         _, port = proxy_server
         result = _run_mysql(
             ["-e", "SELECT @never_set_anywhere AS v"],

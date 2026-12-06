@@ -1,4 +1,4 @@
-"""Immutable, bounded change batches over Nova's configured object storage."""
+"""Immutable, bounded change batches over LakeSpace's configured object storage."""
 
 from __future__ import annotations
 
@@ -121,10 +121,10 @@ class ChangeStorage:
         import boto3
         from botocore.config import Config
 
-        from app.core.config import get_storage_connection, load_nova_app_config
+        from app.core.config import get_storage_connection, load_lakespace_app_config
         from app.modules.query.dialect.injector import resolve_storage_credentials
 
-        if self.connection_name not in load_nova_app_config().storage_connections:
+        if self.connection_name not in load_lakespace_app_config().storage_connections:
             raise StreamError("STREAM_STORAGE_UNAVAILABLE", "Storage connection is unavailable")
         connection = get_storage_connection(self.connection_name)
         key, secret = resolve_storage_credentials(self.connection_name)

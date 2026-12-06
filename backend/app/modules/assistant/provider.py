@@ -41,7 +41,7 @@ from app.common.ssrf_guard import (
     resolve_and_validate_url,
 )
 from app.core.config import settings
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.ai_ml.service import ai_service
 from app.modules.assistant.measurements import (
     current_measurements,
@@ -150,7 +150,7 @@ AGENT_PROVIDER_REFUSAL = (
 )
 
 
-class AssistantProviderError(NovaException):
+class AssistantProviderError(LakeSpaceException):
     """The provider could not be reached or refused the request.
 
     ``message`` is safe to surface: it carries a status code and a generic

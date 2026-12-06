@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from tests.benchmark.business_intelligence.dataset import DATABASE, column_type
 from tests.benchmark.business_intelligence.generate import tables
 
-TRAINING_DATABASE = "NOVA_INTELLIGENCE_OUTCOMES"
+TRAINING_DATABASE = "LAKESPACE_INTELLIGENCE_OUTCOMES"
 
 
 async def prepare(execute) -> None:

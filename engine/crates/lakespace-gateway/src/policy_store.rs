@@ -1,0 +1,559 @@
+//! The LakeSpace policy store in PostgreSQL (POLICY_STORE.md): object
+//! ownership (migration 0066) as the ownership service actor, and who may
+//! act as which user (migration 0070) as the policy reader.
+//!
+//! Every call is one transaction that follows the metadata transaction
+//! protocol of `backend/app/core/metadata_db.py`:
+//!
+//! 1. the server's logging settings must keep statement text and parameters
+//!    out of the log (as `logging_is_private` checks), or nothing is sent;
+//! 2. the actor context is set for this transaction only: SERVICE principal
+//!    `nova-object-ownership`, the only actor 0066 lets read or change
+//!    ownership on the `nova_meta_maintenance` login, or the policy reader
+//!    that 0068 to 0070 let read the store;
+//! 3. the shared deployment lock is taken and the deployment state must
+//!    carry this deployment's epoch and at least the schema version that
+//!    created what is read (66 for ownership, 70 for impersonation); a write
+//!    is refused while the store is in maintenance.
+//!
+//! Granting is if-unowned and retiring is idempotent, so a call whose commit
+//! outcome is unknown is never replayed here: the reconciler reads the store
+//! again on its next pass and repairs from what is there.
+
+use async_trait::async_trait;
+use lakespace_policy::ownership::{Granted, OwnershipStore, Source};
+use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
+use lakespace_sql::plan::policy::Actor;
+use tokio::sync::Mutex;
+use tokio_postgres::error::SqlState;
+use tokio_postgres::{Client, Transaction};
+
+use crate::pg_tls::VerifiedSettings;
+
+/// The schema version that created the ownership tables and functions.
+pub const OWNERSHIP_SCHEMA_VERSION: i64 = 66;
+/// The schema version that created the impersonation grants.
+pub const IMPERSONATION_SCHEMA_VERSION: i64 = 70;
+/// The schema version that lets the maintenance login transfer ownership.
+pub const TRANSFER_SCHEMA_VERSION: i64 = 71;
+
+/// The shared lock application transactions hold (`METADATA_DEPLOYMENT_LOCK`).
+const DEPLOYMENT_LOCK: i64 = 0x4E4F_5641_4D45_5441;
+
+/// The logging settings the metadata store requires (`metadata_logging.py`).
+const LOGGING: &[(&str, &str)] = &[
+    ("log_min_messages", "fatal"),
+    ("log_error_verbosity", "terse"),
+    ("log_min_error_statement", "panic"),
+    ("log_statement", "none"),
+    ("log_parameter_max_length", "0"),
+    ("log_parameter_max_length_on_error", "0"),
+    ("log_min_duration_statement", "-1"),
+    ("log_min_duration_sample", "-1"),
+    ("log_transaction_sample_rate", "0"),
+    ("log_duration", "off"),
+    ("debug_print_parse", "off"),
+    ("debug_print_rewritten", "off"),
+    ("debug_print_plan", "off"),
+];
+
+/// The ownership service and the policy reader, as 0066 and 0068 name them.
+const OWNERSHIP_PRINCIPAL: &str = "nova-object-ownership";
+const READER_PRINCIPAL: &str = "nova-policy"; // rebrand-r2: keep (a PG actor name until W5)
+const ACTIVE_ROLE: &str = "NOVA_WORKER";
+
+fn unavailable() -> LakeSpaceError {
+    LakeSpaceError::new(
+        ErrorCode::StorageUnavailable,
+        "the policy store cannot be reached",
+    )
+}
+
+fn mismatch() -> LakeSpaceError {
+    LakeSpaceError::new(
+        ErrorCode::StorageUnavailable,
+        "the policy store does not match this deployment",
+    )
+}
+
+fn pg(e: tokio_postgres::Error) -> LakeSpaceError {
+    match e.code() {
+        Some(c)
+            if *c == SqlState::T_R_SERIALIZATION_FAILURE
+                || *c == SqlState::T_R_DEADLOCK_DETECTED =>
+        {
+            LakeSpaceError::new(
+                ErrorCode::CatalogConflict,
+                "a concurrent ownership change won; try again",
+            )
+        }
+        Some(c) if *c == SqlState::INSUFFICIENT_PRIVILEGE => LakeSpaceError::new(
+            ErrorCode::PermissionDenied,
+            "the policy store refused this gateway's actor",
+        ),
+        code => {
+            // The SQLSTATE only: a message may carry values.
+            log::warn!("policy store: {}", code.map_or("connection", |c| c.code()));
+            unavailable()
+        }
+    }
+}
+
+/// Who a transaction acts as: `kind` is `SERVICE` or `USER`.
+struct Acting<'a> {
+    principal: &'a str,
+    role: &'a str,
+    kind: &'static str,
+}
+
+/// One actor's connection to the policy store, made again when it closes.
+struct Store {
+    settings: VerifiedSettings,
+    epoch: uuid::Uuid,
+    client: Mutex<Option<Client>>,
+    principal: &'static str,
+    schema_version: i64,
+}
+
+/// Object ownership in the policy store, as the ownership service.
+pub struct PgOwnership {
+    store: Store,
+}
+
+impl PgOwnership {
+    /// The store at `config` (libpq `key=value` settings for the
+    /// `nova_meta_maintenance` login, with `sslmode=verify-full` and
+    /// `sslrootcert`, as every metadata connection) for deployment epoch
+    /// `epoch`. Nothing connects until the first call.
+    pub fn new(config: &str, epoch: &str) -> Result<Self> {
+        Ok(PgOwnership {
+            store: Store::new(config, epoch, OWNERSHIP_PRINCIPAL, OWNERSHIP_SCHEMA_VERSION)?,
+        })
+    }
+}
+
+/// Who may act as which user (`GRANT IMPERSONATE ON USER`), read from the
+/// policy store as its reader.
+pub struct PgImpersonations {
+    store: Store,
+}
+
+impl PgImpersonations {
+    /// The store at `config` for deployment epoch `epoch`, as for
+    /// [`PgOwnership::new`]. Nothing connects until the first read.
+    pub fn new(config: &str, epoch: &str) -> Result<Self> {
+        Ok(PgImpersonations {
+            store: Store::new(
+                config,
+                epoch,
+                READER_PRINCIPAL,
+                IMPERSONATION_SCHEMA_VERSION,
+            )?,
+        })
+    }
+
+    /// Every grant, as `(role, user)`, read in one transaction.
+    pub async fn grants(&self) -> Result<Vec<(String, String)>> {
+        self.store
+            .transaction(false, |tx| {
+                Box::pin(async move {
+                    let rows = tx
+                        .query(
+                            "SELECT grantee_role, user_name \
+                             FROM nova_meta.policy_store_impersonations()",
+                            &[],
+                        )
+                        .await
+                        .map_err(pg)?;
+                    rows.iter()
+                        .map(|r| {
+                            Ok((
+                                r.try_get(0).map_err(|_| mismatch())?,
+                                r.try_get(1).map_err(|_| mismatch())?,
+                            ))
+                        })
+                        .collect()
+                })
+            })
+            .await
+    }
+}
+
+impl Store {
+    fn new(
+        config: &str,
+        epoch: &str,
+        principal: &'static str,
+        schema_version: i64,
+    ) -> Result<Self> {
+        let Ok(epoch) = uuid::Uuid::parse_str(epoch.trim()) else {
+            return Err(LakeSpaceError::new(
+                ErrorCode::Internal,
+                "the policy store needs this deployment's metadata epoch (a UUID)",
+            ));
+        };
+        Ok(Store {
+            settings: VerifiedSettings::parse(config)?,
+            epoch,
+            client: Mutex::new(None),
+            principal,
+            schema_version,
+        })
+    }
+
+    async fn connect(&self) -> Result<Client> {
+        let (client, connection) = self
+            .settings
+            .config
+            .connect(self.settings.tls.clone())
+            .await
+            .map_err(|_| unavailable())?;
+        tokio::spawn(async move {
+            if connection.await.is_err() {
+                log::warn!("policy store connection closed");
+            }
+        });
+        Ok(client)
+    }
+
+    /// Runs `body` as this store's actor in one checked transaction.
+    async fn transaction<T, F>(&self, write: bool, body: F) -> Result<T>
+    where
+        F: for<'t> FnOnce(
+            &'t Transaction<'t>,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<T>> + Send + 't>,
+        >,
+    {
+        let actor = Acting {
+            principal: self.principal,
+            role: ACTIVE_ROLE,
+            kind: "SERVICE",
+        };
+        self.acting(write, &actor, self.schema_version, body).await
+    }
+
+    /// Runs `body` as `actor` in one checked transaction, on a deployment at
+    /// `schema_version` or later.
+    async fn acting<T, F>(
+        &self,
+        write: bool,
+        actor: &Acting<'_>,
+        schema_version: i64,
+        body: F,
+    ) -> Result<T>
+    where
+        F: for<'t> FnOnce(
+            &'t Transaction<'t>,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<T>> + Send + 't>,
+        >,
+    {
+        let mut slot = self.client.lock().await;
+        if slot.as_ref().is_none_or(Client::is_closed) {
+            *slot = Some(self.connect().await?);
+        }
+        let Some(client) = slot.as_mut() else {
+            return Err(unavailable());
+        };
+        let tx = client.transaction().await.map_err(pg)?;
+        if !write {
+            tx.batch_execute("SET TRANSACTION READ ONLY")
+                .await
+                .map_err(pg)?;
+        }
+        if !logging_is_private(&tx).await? {
+            return Err(mismatch());
+        }
+        tx.execute(
+            "SELECT set_config('nova.principal', $1, true), \
+             set_config('nova.active_role', $2, true), \
+             set_config('nova.security_context_version', '1', true), \
+             set_config('nova.principal_type', $3, true), \
+             set_config('nova.session_id', '', true), \
+             set_config('nova.request_id', '', true), \
+             set_config('nova.service_identity', current_user, true), \
+             set_config('synchronous_commit', 'on', true), \
+             set_config('TimeZone', 'UTC', true), \
+             set_config('statement_timeout', '5000', true), \
+             set_config('lock_timeout', '2000', true), \
+             set_config('idle_in_transaction_session_timeout', '10000', true)",
+            &[&actor.principal, &actor.role, &actor.kind],
+        )
+        .await
+        .map_err(pg)?;
+        tx.execute(
+            "SELECT pg_advisory_xact_lock_shared($1)",
+            &[&DEPLOYMENT_LOCK],
+        )
+        .await
+        .map_err(pg)?;
+        let state = tx
+            .query_opt(
+                "SELECT schema_version, metadata_epoch::text, maintenance \
+                 FROM nova_meta.deployment_state WHERE singleton = TRUE",
+                &[],
+            )
+            .await
+            .map_err(pg)?
+            .ok_or_else(mismatch)?;
+        let version: i64 = state.try_get(0).map_err(|_| mismatch())?;
+        let epoch: String = state.try_get(1).map_err(|_| mismatch())?;
+        let maintenance: bool = state.try_get(2).map_err(|_| mismatch())?;
+        if version < schema_version || uuid::Uuid::parse_str(&epoch).ok() != Some(self.epoch) {
+            return Err(mismatch());
+        }
+        if write && maintenance {
+            return Err(LakeSpaceError::new(
+                ErrorCode::StorageUnavailable,
+                "the policy store is in maintenance; ownership changes wait",
+            ));
+        }
+        let out = body(&tx).await?;
+        tx.commit().await.map_err(|e| {
+            if e.code().is_some() {
+                pg(e)
+            } else {
+                LakeSpaceError::new(
+                    ErrorCode::CommitOutcomeUnknown,
+                    "the policy store connection closed during commit",
+                )
+            }
+        })?;
+        Ok(out)
+    }
+}
+
+async fn logging_is_private(tx: &Transaction<'_>) -> Result<bool> {
+    let names: Vec<&str> = LOGGING.iter().map(|(n, _)| *n).collect();
+    let rows = tx
+        .query(
+            "SELECT name, setting, context, \
+             has_parameter_privilege(current_user, name, 'SET') AS can_set, \
+             current_setting('session_replication_role') = 'origin' AS origin_mode, \
+             EXISTS(SELECT 1 FROM pg_catalog.pg_parameter_acl p \
+               LEFT JOIN pg_catalog.pg_settings s ON lower(s.name) = lower(p.parname) WHERE \
+               (coalesce(s.context, 'superuser') = 'superuser' \
+                AND has_parameter_privilege(current_user, p.parname, 'SET')) \
+               OR has_parameter_privilege(current_user, p.parname, 'ALTER SYSTEM')) \
+               AS unsafe_parameters \
+             FROM pg_catalog.pg_settings WHERE name = ANY($1)",
+            &[&names],
+        )
+        .await
+        .map_err(pg)?;
+    if rows.len() != LOGGING.len() {
+        return Ok(false);
+    }
+    for row in rows {
+        let name: String = row.try_get(0).map_err(|_| mismatch())?;
+        let setting: String = row.try_get(1).map_err(|_| mismatch())?;
+        let context: String = row.try_get(2).map_err(|_| mismatch())?;
+        let can_set: bool = row.try_get(3).map_err(|_| mismatch())?;
+        let origin: bool = row.try_get(4).map_err(|_| mismatch())?;
+        let unsafe_parameters: bool = row.try_get(5).map_err(|_| mismatch())?;
+        let expected = LOGGING.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
+        if expected != Some(setting.as_str())
+            || !origin
+            || unsafe_parameters
+            || (context == "superuser" && can_set)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Object IDs that are UUIDs; the store keys by UUID, so nothing else can
+/// have an owner there.
+fn uuids(ids: &[String]) -> Vec<String> {
+    ids.iter()
+        .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+        .cloned()
+        .collect()
+}
+
+#[async_trait]
+impl OwnershipStore for PgOwnership {
+    async fn grant_if_unowned(&self, object: &str, role: &str, source: Source) -> Result<Granted> {
+        if uuid::Uuid::parse_str(object).is_err() {
+            return Err(LakeSpaceError::new(
+                ErrorCode::Internal,
+                "an object ID is not a UUID",
+            ));
+        }
+        let (object, role) = (object.to_owned(), role.to_owned());
+        let outcome: String = self
+            .store
+            .transaction(true, move |tx| {
+                Box::pin(async move {
+                    tx.query_one(
+                        "SELECT nova_meta.grant_ownership_if_unowned($1::text::uuid, $2, $3)",
+                        &[&object, &role, &source.as_str()],
+                    )
+                    .await
+                    .map_err(pg)?
+                    .try_get(0)
+                    .map_err(|_| mismatch())
+                })
+            })
+            .await?;
+        match outcome.as_str() {
+            "granted" => Ok(Granted::Granted),
+            "already_owned" => Ok(Granted::AlreadyOwned),
+            _ => Err(mismatch()),
+        }
+    }
+
+    async fn owners(&self, objects: &[String]) -> Result<Vec<(String, String)>> {
+        let ids = uuids(objects);
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.store
+            .transaction(false, move |tx| {
+                Box::pin(async move {
+                    let rows = tx
+                    .query(
+                        "SELECT object_id::text, owner_role FROM nova_meta.nova_object_ownership \
+                         WHERE object_id = ANY($1::text[]::uuid[]) ORDER BY object_id",
+                        &[&ids],
+                    )
+                    .await
+                    .map_err(pg)?;
+                    rows.iter()
+                        .map(|r| {
+                            Ok((
+                                r.try_get(0).map_err(|_| mismatch())?,
+                                r.try_get(1).map_err(|_| mismatch())?,
+                            ))
+                        })
+                        .collect()
+                })
+            })
+            .await
+    }
+
+    async fn owned(&self, after: Option<&str>, limit: usize) -> Result<Vec<String>> {
+        let after = match after {
+            Some(a) if uuid::Uuid::parse_str(a).is_err() => {
+                return Err(LakeSpaceError::new(
+                    ErrorCode::Internal,
+                    "an object ID is not a UUID",
+                ));
+            }
+            a => a.map(str::to_owned),
+        };
+        let limit = i64::try_from(limit.clamp(1, 10_000)).unwrap_or(10_000);
+        self.store
+            .transaction(false, move |tx| {
+                Box::pin(async move {
+                    let rows = tx
+                        .query(
+                            "SELECT object_id::text FROM nova_meta.nova_object_ownership \
+                         WHERE $1::text IS NULL OR object_id > $1::text::uuid \
+                         ORDER BY object_id LIMIT $2",
+                            &[&after, &limit],
+                        )
+                        .await
+                        .map_err(pg)?;
+                    rows.iter()
+                        .map(|r| r.try_get(0).map_err(|_| mismatch()))
+                        .collect()
+                })
+            })
+            .await
+    }
+
+    async fn retire(&self, objects: &[String]) -> Result<Vec<String>> {
+        let ids = uuids(objects);
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.store
+            .transaction(true, move |tx| {
+                Box::pin(async move {
+                    let rows = tx
+                        .query(
+                            "SELECT id::text FROM unnest(\
+                         nova_meta.retire_ownership($1::text[]::uuid[])) AS id ORDER BY id",
+                            &[&ids],
+                        )
+                        .await
+                        .map_err(pg)?;
+                    rows.iter()
+                        .map(|r| r.try_get(0).map_err(|_| mismatch()))
+                        .collect()
+                })
+            })
+            .await
+    }
+
+    async fn transfer(&self, object: &str, role: &str, actor: &Actor) -> Result<()> {
+        if uuid::Uuid::parse_str(object).is_err() {
+            return Err(LakeSpaceError::new(
+                ErrorCode::Internal,
+                "an object ID is not a UUID",
+            ));
+        }
+        let id = object.to_owned();
+        // The row revision as the ownership service reads it; the transfer
+        // is a compare-and-swap on it, so a change in between is a conflict.
+        let revision: Option<i64> = self
+            .store
+            .transaction(false, move |tx| {
+                Box::pin(async move {
+                    tx.query_opt(
+                        "SELECT revision FROM nova_meta.nova_object_ownership \
+                         WHERE object_id = $1::text::uuid",
+                        &[&id],
+                    )
+                    .await
+                    .map_err(pg)?
+                    .map(|r| r.try_get(0).map_err(|_| mismatch()))
+                    .transpose()
+                })
+            })
+            .await?;
+        let Some(revision) = revision else {
+            return Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                "the object has no owner in the policy store yet",
+            )
+            .with_hint("the ownership reconciler grants it; try again shortly"));
+        };
+        let (id, role) = (object.to_owned(), role.to_owned());
+        let acting = Acting {
+            principal: &actor.user,
+            role: &actor.role,
+            kind: "USER",
+        };
+        self.store
+            .acting(true, &acting, TRANSFER_SCHEMA_VERSION, move |tx| {
+                Box::pin(async move {
+                    tx.execute(
+                        "SELECT nova_meta.transfer_ownership($1::text::uuid, $2, $3)",
+                        &[&id, &role, &revision],
+                    )
+                    .await
+                    .map_err(pg)?;
+                    Ok(())
+                })
+            })
+            .await
+    }
+
+    async fn revision(&self) -> Result<i64> {
+        self.store
+            .transaction(false, |tx| {
+                Box::pin(async move {
+                    tx.query_one("SELECT revision FROM nova_meta.nova_policy_revision", &[])
+                        .await
+                        .map_err(pg)?
+                        .try_get(0)
+                        .map_err(|_| mismatch())
+                })
+            })
+            .await
+    }
+}

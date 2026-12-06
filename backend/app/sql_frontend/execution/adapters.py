@@ -352,7 +352,15 @@ class FeatureAdapters:
 
     async def pipe_statement(self, plan: NovaActionPlan, context: ExecutionContext):
         """CREATE/ALTER/DROP PIPE, SHOW PIPES and DESC PIPE through the pipes service."""
+        from app.modules.pipes.gateway import on_gateway
         from app.modules.pipes.sql import handle
+
+        if on_gateway():
+            raise CapabilityUnsupportedError(
+                "On LakeSpace a pipe is the gateway's (CREATE PIPE ... AS COPY INTO); "
+                "this worksheet statement is the StarRocks pipe form. Manage pipes "
+                "from Pipes"
+            )
 
         return await handle(self, plan, context)
 
@@ -699,12 +707,15 @@ class FeatureAdapters:
         handled = await stream_sql.intercept(self, plan, context)
         if handled is not None:
             return handled
+        from app.modules.pipes.gateway import on_gateway
         from app.modules.pipes.sql import intercept as pipe_views
 
-        # information_schema.pipes / pipe_files are Nova's pipes, not the engine's.
-        handled = await pipe_views(self, plan, context)
-        if handled is not None:
-            return handled
+        # information_schema.pipes / pipe_files are the app's StarRocks pipes, not
+        # the engine's. On LakeSpace the gateway's pipes are the only pipes.
+        if not on_gateway():
+            handled = await pipe_views(self, plan, context)
+            if handled is not None:
+                return handled
         return await self.execute_engine_sql(plan, context)
 
     async def execute_engine_sql(

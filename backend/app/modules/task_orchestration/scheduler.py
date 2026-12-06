@@ -220,6 +220,57 @@ def build_graphs(tasks: list[dict[str, Any]], edges: list[dict[str, Any]]) -> di
     return graphs
 
 
+def _scheduled_here(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The tasks this process schedules. On LakeSpace a pipe is the gateway's
+    and the gateway runs its loads: the app's ``pipe.load`` tasks (StarRocks
+    pipes, W5 R8) are not started."""
+    from app.modules.pipes.gateway import on_gateway
+
+    if not on_gateway():
+        return tasks
+    return [task for task in tasks if task.get("handler") != "pipe.load"]
+
+
+def apply_transfers(
+    tasks: list[dict[str, Any]], transfers: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The tasks this scheduler still owns after the W5 transfer (R7).
+
+    A task the gateway owns is not planned at all (the fence). A task rolled
+    back to this scheduler carries its rollback floor and the one coalesced
+    occurrence, which :func:`plan_tick` honours.
+    """
+    by_task = {str(t["task_id"]): t for t in transfers}
+    kept = []
+    for task in tasks:
+        transfer = by_task.get(str(task.get("id")))
+        if transfer is None:
+            kept.append(task)
+        elif transfer.get("owner_scheduler") == "pg":
+            kept.append({
+                **task,
+                "_resume_floor": transfer.get("resume_floor"),
+                "_coalesced_due": transfer.get("coalesced_due"),
+            })
+    return kept
+
+
+def _transferred_occurrences(
+    task: dict[str, Any], occurrences: list[datetime], now: datetime
+) -> list[datetime]:
+    """After a rollback: the one coalesced occurrence, then only times
+    strictly after the floor. The run ID of each is deterministic, so a
+    re-tick reserves nothing twice."""
+    floor = task.get("_resume_floor")
+    if floor is None:
+        return occurrences
+    kept = [o for o in occurrences if o > floor]
+    coalesced = task.get("_coalesced_due")
+    if coalesced is not None and coalesced <= now:
+        kept.insert(0, coalesced)
+    return kept
+
+
 def _task_scope(task: dict[str, Any]) -> tuple[str, str] | None:
     database = task.get("database_name")
     schema = task.get("schema_name")
@@ -296,6 +347,9 @@ def plan_tick(
                     anchor = naive_engine_time_to_utc(created_at, engine_timezone)
                 else:
                     anchor = now
+                floor = task.get("_resume_floor")
+                if isinstance(floor, datetime) and floor > anchor:
+                    anchor = floor
                 occurrences = due_occurrences(
                     kind,
                     task.get("schedule_expr") or "",
@@ -307,6 +361,7 @@ def plan_tick(
                 logger.warning("task %r has an unusable schedule: %s", name, exc)
                 skipped += 1
                 continue
+            occurrences = _transferred_occurrences(task, occurrences, now)
             if not occurrences:
                 continue
 
@@ -377,7 +432,10 @@ class SchedulerTick:
     async def tick(self, now: datetime | None = None) -> SchedulerPlan:
         moment = now or datetime.now(UTC)
         engine_timezone = await resolve_engine_timezone(self._repository)
-        tasks = await self._repository.list_tasks()
+        tasks = apply_transfers(
+            _scheduled_here(await self._repository.list_tasks()),
+            await self._repository.list_task_transfers(),
+        )
         edges = await self._repository.list_all_edges()
         plan = plan_tick(tasks, edges, moment, engine_timezone)
         self._roots = {}

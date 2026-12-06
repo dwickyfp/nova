@@ -117,7 +117,8 @@ class Matrix:
             )
         )
         self.output.joinpath("samples.sql").write_text(
-            "-- Acceptance fixtures; run CREATE TASK through Nova, not directly in StarRocks.\n"
+            "-- Acceptance fixtures; run CREATE TASK through LakeSpace, "
+            "not directly in StarRocks.\n"
             + "\n\n".join(statement + ";" for statement in self.statements)
             + "\n"
         )
@@ -690,11 +691,11 @@ async def main() -> None:
     settings.STARROCKS_HOST = "127.0.0.1"
     settings.STARROCKS_FE_MYSQL_PORT = args.port
     settings.STARROCKS_ROOT_USER = "root"
-    settings.STARROCKS_ROOT_PASSWORD = os.environ.get("NOVA_TEST_SR_PASSWORD", "")
+    settings.STARROCKS_ROOT_PASSWORD = os.environ.get("LAKESPACE_TEST_SR_PASSWORD", "")
     settings.REDIS_URL = args.redis_url
-    settings.NOVA_TIMEZONE = "UTC"
+    settings.LAKESPACE_TIMEZONE = "UTC"
     matrix = Matrix(args.output)
-    settings.TASK_STREAM_KEY = f"nova:acceptance:{matrix.suffix}"
+    settings.TASK_STREAM_KEY = f"lakespace:acceptance:{matrix.suffix}"
     settings.TASK_STREAM_GROUP = f"acceptance-{matrix.suffix}"
     try:
         await matrix.setup()

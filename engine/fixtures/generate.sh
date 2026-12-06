@@ -23,7 +23,7 @@ proj="$engine/fixtures/iceberg-java"
 classpath "$proj"
 classes="$engine/target/fixtures-classes"
 mkdir -p "$classes"
-javac -d "$classes" -cp "$(cat "$proj/cp.txt")" "$proj"/src/main/java/nova/fixtures/*.java
+javac -d "$classes" -cp "$(cat "$proj/cp.txt")" "$proj"/src/main/java/lakespace/fixtures/*.java
 rm -rf "$out"
-java -cp "$classes:$(cat "$proj/cp.txt")" nova.fixtures.FixtureGen "$out" $mode
+java -cp "$classes:$(cat "$proj/cp.txt")" lakespace.fixtures.FixtureGen "$out" $mode
 echo "fixtures written to $out"

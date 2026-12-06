@@ -1,6 +1,6 @@
 """Set the registered DeepSeek LLM using an existing ACCOUNTADMIN API session.
 
-Supply NOVA_ACCESS_TOKEN through the environment. No provider key is read,
+Supply LAKESPACE_ACCESS_TOKEN through the environment. No provider key is read,
 copied, or printed; the API validates the encrypted registry credential.
 """
 
@@ -20,7 +20,7 @@ async def configure(client: httpx.AsyncClient) -> dict:
     async def request(method: str, path: str, **kwargs):
         response = await client.request(method, "/api/v1/" + path, **kwargs)
         if not response.is_success:
-            raise ValueError(f"Nova API refused {path} (HTTP {response.status_code})")
+            raise ValueError(f"LakeSpace API refused {path} (HTTP {response.status_code})")
         return response.json()
 
     identity = await request("GET", "auth/me")
@@ -55,14 +55,14 @@ async def configure(client: httpx.AsyncClient) -> dict:
 async def main(url: str):
     parsed = urlsplit(url)
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
-        raise ValueError("Use a Nova base URL without credentials, query, or fragment")
+        raise ValueError("Use a LakeSpace base URL without credentials, query, or fragment")
     if parsed.scheme != "https" and not (
         parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost", "::1"}
     ):
         raise ValueError("Use HTTPS, or HTTP on a local loopback address")
-    token = os.getenv("NOVA_ACCESS_TOKEN")
+    token = os.getenv("LAKESPACE_ACCESS_TOKEN")
     if not token:
-        raise ValueError("NOVA_ACCESS_TOKEN must contain an existing administrator session")
+        raise ValueError("LAKESPACE_ACCESS_TOKEN must contain an existing administrator session")
     async with httpx.AsyncClient(
         base_url=url.rstrip("/"),
         headers={"Authorization": "Bearer " + token},
@@ -81,5 +81,5 @@ if __name__ == "__main__":
     try:
         asyncio.run(main(args.url))
     except (ValueError, httpx.HTTPError) as exc:
-        print(str(exc) if isinstance(exc, ValueError) else "Nova API connection unavailable")
+        print(str(exc) if isinstance(exc, ValueError) else "LakeSpace API connection unavailable")
         raise SystemExit(1) from None

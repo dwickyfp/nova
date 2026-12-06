@@ -82,7 +82,7 @@ async def query(scope, statement, **kwargs):
     return await QueryService().execute(
         statement,
         scope.principal,
-        encrypt_password(os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")),
+        encrypt_password(os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")),
         database=scope.database,
         role=scope.active_role,
         **kwargs,
@@ -145,7 +145,7 @@ async def test_disposable_resource_trial_preserves_enrolled_group(app):
         parameters={"resource_group": name, "properties": {"concurrency_limit": 1}},
     )
     runtime = AuthorizedSQL()
-    password = os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     async with current_engine().connect_as_caller(scope.principal, password) as connection:
 
         async def execute(statement, **kwargs):
@@ -221,7 +221,7 @@ async def test_refresh_policy_clones_owned_mv_and_requires_ranger_proof(
     sandbox = source.database + "_snapshot"
     replay_user = "autopilot_replay_" + uuid4().hex[:10]
     replay_role = replay_user + "_role"
-    password = os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     name = "nova_ap_" + uuid4().hex[:20]
     statement = "SELECT category,SUM(amount) AS total FROM facts GROUP BY category"
     control = "SELECT COUNT(*) FROM facts"
@@ -451,7 +451,7 @@ async def test_authenticated_id_stream_limit_audit_and_proxy_session(
         observe(**values)
 
     monkeypatch.setattr(collector, "observe", capture)
-    password = os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     original = collector.enabled
     collector.enabled = True
     token = CORRELATION_SESSION.set(QueryCorrelationSession())
@@ -492,7 +492,7 @@ async def test_profile_plan_and_statistics_use_authenticated_connection(autopilo
     scope = autopilot_engine
     sql = AuthorizedSQL()
     async with current_engine().connect_as_caller(
-        scope.principal, os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+        scope.principal, os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     ) as connection:
         await sql.execute(
             "SET enable_profile=true", scope, connection=connection, category="diagnostic"
@@ -598,7 +598,7 @@ async def test_baseline_engine_identity_and_exact_owned_cleanup(autopilot_engine
         policy_version=1,
     )
     async with current_engine().connect_as_caller(
-        scope.principal, os.getenv("NOVA_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+        scope.principal, os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
     ) as conn:
         assert not (await baseline_for_sample(sql, sample, scope, conn)).exists
         owned = None

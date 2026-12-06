@@ -46,12 +46,12 @@ async def engine_metadata(request, monkeypatch):
         )
         parameters = conninfo_to_dict(environment.config.dsn)
         for key in ("host", "port", "sslrootcert"):
-            monkeypatch.setenv("NOVA_METADATA_" + key.upper(), parameters[key])
-        monkeypatch.setenv("NOVA_METADATA_SCHEMA_VERSION", str(len(load_migrations())))
-        monkeypatch.setenv("NOVA_METADATA_EPOCH", epoch)
-        monkeypatch.delenv("NOVA_METADATA_PASSWORDS_FILE", raising=False)
+            monkeypatch.setenv("LAKESPACE_METADATA_" + key.upper(), parameters[key])
+        monkeypatch.setenv("LAKESPACE_METADATA_SCHEMA_VERSION", str(len(load_migrations())))
+        monkeypatch.setenv("LAKESPACE_METADATA_EPOCH", epoch)
+        monkeypatch.delenv("LAKESPACE_METADATA_PASSWORDS_FILE", raising=False)
         monkeypatch.setenv(
-            "NOVA_METADATA_PASSWORDS",
+            "LAKESPACE_METADATA_PASSWORDS",
             json.dumps(
                 {
                     "nova_meta_web": environment.credentials.passwords[
@@ -64,7 +64,7 @@ async def engine_metadata(request, monkeypatch):
             # Exercise the actual lifespan's role login and pool installation.
             from app.core.config import settings
 
-            monkeypatch.setattr(settings, "NOVA_PROCESS_ROLE", "web")
+            monkeypatch.setattr(settings, "LAKESPACE_PROCESS_ROLE", "web")
             yield environment
             return
         if "proxy_server" in request.fixturenames:
@@ -96,7 +96,7 @@ async def run_workload(engine_metadata, tmp_path):
                 worker_env[name] = (
                     json.dumps(value) if isinstance(value, (bool, dict, list)) else str(value)
                 )
-        worker_env["NOVA_METADATA_PASSWORDS"] = json.dumps(
+        worker_env["LAKESPACE_METADATA_PASSWORDS"] = json.dumps(
             {
                 "nova_meta_" + role: engine_metadata.credentials.passwords[
                     "nova_meta_" + role
@@ -106,8 +106,8 @@ async def run_workload(engine_metadata, tmp_path):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             metrics_port = listener.getsockname()[1]
-        worker_env["NOVA_METRICS_HOST"] = "127.0.0.1"
-        worker_env["NOVA_METRICS_INGESTION_WORKER_PORT"] = str(metrics_port)
+        worker_env["LAKESPACE_METRICS_HOST"] = "127.0.0.1"
+        worker_env["LAKESPACE_METRICS_INGESTION_WORKER_PORT"] = str(metrics_port)
         log = tmp_path / (role + ".log")
         log.touch(mode=0o600)
         with log.open("wb") as output:

@@ -46,7 +46,7 @@ INTERVAL_SECONDS = 6 * 3600
 MAX_REMOVALS = 1000
 BATCH = 500
 _MARKERS = ("/.objects/", "/.viz-assets/")
-_LOCK = "nova:workspace-objects:reconciler"
+_LOCK = "lakespace:workspace-objects:reconciler"
 
 
 @dataclass(frozen=True)
@@ -142,9 +142,9 @@ class WorkspaceObjects:
         self.service = service
 
     def list_objects(self) -> Iterable[StoredObject]:
-        from app.core.config import load_nova_app_config
+        from app.core.config import load_lakespace_app_config
 
-        prefix = load_nova_app_config().workspace.base_prefix.strip("/")
+        prefix = load_lakespace_app_config().workspace.base_prefix.strip("/")
         for item in self.service.list_internal_objects(f"{prefix}/" if prefix else ""):
             yield StoredObject(str(item["Key"]), item["LastModified"])
 

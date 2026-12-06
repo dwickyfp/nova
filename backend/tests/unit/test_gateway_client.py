@@ -1,6 +1,6 @@
 """The Flight SQL client for the Nova gateway, against an in-process stand-in.
 
-The stand-in follows nova-gateway's wire behavior (engine/crates/nova-gateway,
+The stand-in follows lakespace-gateway's wire behavior (engine/crates/lakespace-gateway,
 #316): the handshake answers ``authorization: Bearer <token>`` and the token as
 its payload; a statement is a ``google.protobuf.Any``-wrapped
 ``CommandStatementQuery`` whose ``FlightInfo`` carries the query ID as
@@ -11,6 +11,7 @@ credentials, as the identity assertion contract requires.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import tempfile
@@ -66,7 +67,7 @@ class _Calls(flight.ServerMiddlewareFactory):
     def start_call(self, info, headers) -> _Call:
         authorization = (headers.get("authorization") or [""])[0]
         if info.method == flight.FlightMethod.HANDSHAKE:
-            assertion = authorization.removeprefix("Nova-Assertion ")
+            assertion = authorization.removeprefix("LakeSpace-Assertion ")
             if authorization == assertion or assertion != self.server.accepted_assertion:
                 raise flight.FlightUnauthenticatedError("invalid identity assertion")
         elif not (info.method == flight.FlightMethod.DO_ACTION and not authorization):
@@ -105,6 +106,8 @@ class FakeGateway(flight.FlightServerBase):
         self.accepted_assertion = "signed.assertion.value"
         self.statements: list[tuple[str, str]] = []
         self.closed: list[str] = []
+        self.analyzed: list[dict] = []
+        self.analysis: dict = {}
         self.results: dict[bytes, pa.Table] = {}
         # Why the gateway is not ready, or None when it serves (``Ready``).
         self.not_ready: str | None = None
@@ -127,7 +130,7 @@ class FakeGateway(flight.FlightServerBase):
                 "lakespace-code": "LAKESPACE_SYNTAX_ERROR", "lakespace-sqlstate": "42601",
                 "lakespace-line": "1", "lakespace-column": "1", "lakespace-query-id": "q-err",
                 "lakespace-retryable": "no",
-                # Non-ASCII goes as binary metadata (nova-gateway, NSQL-ERR-004).
+                # Non-ASCII goes as binary metadata (lakespace-gateway, NSQL-ERR-004).
                 "lakespace-hint-bin": "did you mean café?".encode(),
             })
             raise flight.FlightServerError("syntax error: unexpected SELEC")
@@ -154,7 +157,7 @@ class FakeGateway(flight.FlightServerBase):
 
     def do_action(self, context, action):
         if action.type == "Ready":
-            # nova-gateway's Ready: no session; Unavailable until it serves;
+            # lakespace-gateway's Ready: no session; Unavailable until it serves;
             # the canonical name of a known time zone, InvalidArgument else.
             zone = action.body.to_pybytes().decode()
             self.ready_asked.append(zone)
@@ -169,6 +172,9 @@ class FakeGateway(flight.FlightServerBase):
             token = self._token(context)
             self.closed.append(token)
             self.sessions.discard(token)
+        if action.type == "AnalyzeStatements":
+            self.analyzed.append(json.loads(action.body.to_pybytes()))
+            return [flight.Result(json.dumps(self.analysis).encode())]
         return []
 
 
@@ -288,3 +294,21 @@ def test_only_a_call_without_a_gateway_answer_is_unreachable(error, unreachable)
     failure = gateway._failure(error, {}, signing_in=False)
     assert type(failure) is gateway.GatewayFailure
     assert failure.unreachable is unreachable
+
+
+def test_analyze_sends_the_request_and_reads_the_analysis(server, client) -> None:
+    from tests.unit.test_gateway_analysis import golden
+
+    sql, server.analysis = golden()
+    with client.open_session(server.accepted_assertion) as session:
+        analysis = session.analyze(sql, bind=True, names={"t": "s.t"})
+    assert server.analyzed == [
+        {
+            "format": "lakespace-analyze-request/1",
+            "sql": sql,
+            "bind": True,
+            "parameters": {"names": {"t": "s.t"}},
+        }
+    ]
+    assert [s.kind for s in analysis.statements] == ["query", "delete"]
+    assert server.statements == [], "nothing ran"

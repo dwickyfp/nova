@@ -1,7 +1,7 @@
-# Nova End-to-End Audit — Production-Grade Readiness (NOVA-103)
+# LakeSpace End-to-End Audit — Production-Grade Readiness (NOVA-103)
 
 > **Type:** analysis / gap audit — no production code changed.
-> **Auditor:** Nova DW Research & Roadmap.
+> **Auditor:** LakeSpace DW Research & Roadmap.
 > **Revision audited:** `1a1c875` (`origin/main`, re-pinned 2026-09-19).
 > **Open PRs considered:** #105 (this document). The NOVA-94/102 implementation
 > PRs (#100, #101, #102, #103) and the security fixes (NOVA-89/101/104/105/106/108,

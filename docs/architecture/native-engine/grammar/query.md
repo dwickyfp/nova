@@ -118,7 +118,7 @@ time_travel    ::= ( AT | BEFORE ) '(' point ')'                  -- [v1]
 point          ::= SNAPSHOT '=>' integer_literal
                  | TIMESTAMP '=>' expr                             -- must be TIMESTAMPTZ
                  | OFFSET '=>' signed_duration
-                 | QUERY '=>' string_literal                       -- a Nova query ID
+                 | QUERY '=>' string_literal                       -- a LakeSpace query ID
 
 changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
                    AT '(' point ')' [ END '(' point ')' ]          -- [v1]
@@ -126,18 +126,18 @@ changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
 
 - `AT` reads the table as of the snapshot current at that point. `BEFORE`
   reads the snapshot immediately before it. `QUERY` resolves to the snapshot
-  a past Nova query read or wrote.
+  a past LakeSpace query read or wrote.
 - A `TIMESTAMP` point must be a `TIMESTAMPTZ` value. A wall-clock
   `TIMESTAMP` is `LAKESPACE_TYPE_MISMATCH` with the hint
   `write TIMESTAMPTZ '... +07:00'`. A point outside retention is
-  `LAKESPACE_SNAPSHOT_EXPIRED`; Nova never substitutes the nearest newer snapshot.
+  `LAKESPACE_SNAPSHOT_EXPIRED`; LakeSpace never substitutes the nearest newer snapshot.
 - `CHANGES` returns the row-level changes between two snapshots, with the
   same metadata columns as a stream ([pipelines.md](pipelines.md)). `END`
   defaults to the current snapshot.
 - What the engine serves today: the changes of the commits after the
   snapshot current at `AT` through the one current at `END`, read from the
   table's change records as a stream reads them. An update is a `DELETE`
-  and an `INSERT` with `nova$is_update`; `APPEND_ONLY` returns plain
+  and an `INSERT` with `lakespace$is_update`; `APPEND_ONLY` returns plain
   inserts alone. The role's row filter and masks apply to every event, and
   a role that cannot read the table is refused before its history is
   read. The table must track its changes (a stream on it turns tracking

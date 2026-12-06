@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS nova_engine.schema_migrations (
 REVOKE ALL ON nova_engine.schema_migrations FROM nova_engine_app;
 -- Read-only: the gateway refuses a schema with migrations it does not know.
 GRANT SELECT ON nova_engine.schema_migrations TO nova_engine_app;
+-- Rebrand R2 renamed the crates: a migration recorded under its old crate
+-- name is the same migration under the new one. Idempotent.
+UPDATE nova_engine.schema_migrations
+  SET name = 'lakespace-' || substr(name, length('nova-') + 1)  -- rebrand-r2: keep
+  WHERE name LIKE 'nova-%';  -- rebrand-r2: keep
 SQL
 applied=0
 for f in ../crates/*/migrations/*.sql; do
@@ -55,7 +60,9 @@ import json, os, time, urllib.error, urllib.parse, urllib.request
 api = os.environ["LAKESPACE_CATALOG_POLARIS_URI"].removesuffix("/api/catalog")
 cat = os.environ["LAKESPACE_CATALOG_NAME"]
 bucket = os.environ["LAKE_BUCKET"]
-warehouse = f"s3://{bucket}/warehouse"
+# One location per catalog: Polaris refuses catalogs whose locations
+# overlap. The `nova` catalog keeps the location it was created with.
+warehouse = f"s3://{bucket}/warehouse" if cat == "nova" else f"s3://{bucket}/{cat}"
 
 for _ in range(120):
     try:
@@ -115,7 +122,7 @@ if status == 404:
             "region": "us-east-1"}}})
 
 # Engine functions (ADR-003 D1.4; M1 decision Q1): Polaris bounds what each
-# engine process can touch; per-user and per-role checks stay in Nova.
+# engine process can touch; per-user and per-role checks stay in LakeSpace.
 READ = ["TABLE_READ_DATA"]
 LIST = ["NAMESPACE_LIST", "TABLE_LIST", "NAMESPACE_READ_PROPERTIES", "TABLE_READ_PROPERTIES"]
 ROLES = {

@@ -1,7 +1,7 @@
 """Keeps engine Routine Load jobs within their owner's access.
 
 Runs in the maintenance worker beside the catalog refresher; a Redis leader
-lock lets one instance do each pass. A pass reads every job Nova manages and,
+lock lets one instance do each pass. A pass reads every job LakeSpace manages and,
 for each one:
 
 * a job whose create outcome was not observed (``UNKNOWN``, or ``CREATING``
@@ -42,7 +42,7 @@ from .service import (
 
 logger = logging.getLogger(__name__)
 
-_LOCK = "nova:routine-load:reconciler"
+_LOCK = "lakespace:routine-load:reconciler"
 #: Seconds between passes; a revoked owner's job is paused within about this long.
 INTERVAL_SECONDS = 60
 #: A CREATING row older than this lost its statement: verify it on the engine.
@@ -126,7 +126,7 @@ async def reconcile_job(job: dict[str, Any], run=system_run) -> str:
 
 
 async def reconcile_once() -> dict[str, int]:
-    """One pass over every job Nova manages."""
+    """One pass over every job LakeSpace manages."""
     async with routine_load_transaction(RECONCILER, read_only=True) as repo:
         jobs = await repo.live_jobs()
     outcomes: dict[str, int] = {}

@@ -3239,6 +3239,233 @@ dependencies = [
 ]
 
 [[package]]
+name = "lakespace-dr"
+version = "0.0.0"
+dependencies = [
+ "datafusion",
+ "futures",
+ "iceberg",
+ "lakespace-gateway",
+ "lakespace-iceberg",
+ "lakespace-iceberg-write",
+ "lakespace-testkit",
+ "opendal",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-postgres",
+ "uuid",
+]
+
+[[package]]
+name = "lakespace-gateway"
+version = "0.0.0"
+dependencies = [
+ "arrow",
+ "arrow-flight",
+ "async-trait",
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "datafusion",
+ "form_urlencoded",
+ "futures",
+ "http",
+ "iceberg",
+ "iceberg-catalog-rest",
+ "lakespace-iceberg",
+ "lakespace-iceberg-write",
+ "lakespace-policy",
+ "lakespace-spark-connect",
+ "lakespace-sql",
+ "lakespace-testkit",
+ "log",
+ "object_store",
+ "prost",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-postgres",
+ "tokio-rustls",
+ "tokio-stream",
+ "tonic",
+ "tonic-types",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "lakespace-iceberg"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "ballista-core",
+ "datafusion",
+ "datafusion-proto",
+ "futures",
+ "iceberg",
+ "iceberg-catalog-rest",
+ "iceberg-storage-opendal",
+ "lakespace-testkit",
+ "log",
+ "opendal",
+ "prost",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
+name = "lakespace-iceberg-write"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "ballista-core",
+ "bytes",
+ "crc32fast",
+ "datafusion",
+ "datafusion-proto",
+ "datasketches",
+ "futures",
+ "iceberg",
+ "iceberg-catalog-rest",
+ "lakespace-iceberg",
+ "lakespace-testkit",
+ "log",
+ "parquet",
+ "parquet-variant-compute",
+ "prost",
+ "reqwest",
+ "roaring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-postgres",
+ "uuid",
+]
+
+[[package]]
+name = "lakespace-migrate"
+version = "0.0.0"
+dependencies = [
+ "arrow-flight",
+ "async-trait",
+ "datafusion",
+ "futures",
+ "iceberg",
+ "lakespace-gateway",
+ "lakespace-iceberg",
+ "lakespace-iceberg-write",
+ "lakespace-sql",
+ "parquet-variant-compute",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlparser",
+ "tempfile",
+ "tokio",
+ "tonic",
+ "uuid",
+]
+
+[[package]]
+name = "lakespace-policy"
+version = "0.0.0"
+dependencies = [
+ "arrow",
+ "async-trait",
+ "datafusion",
+ "lakespace-sql",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlparser",
+ "tokio",
+]
+
+[[package]]
+name = "lakespace-spark-connect"
+version = "0.0.0"
+dependencies = [
+ "arrow",
+ "datafusion",
+ "futures",
+ "icu_normalizer",
+ "lakespace-sql",
+ "prost",
+ "prost-types",
+ "protox",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlparser",
+ "tokio",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+ "tonic-types",
+]
+
+[[package]]
+name = "lakespace-sql"
+version = "0.0.0"
+dependencies = [
+ "arrow",
+ "arrow-schema",
+ "async-trait",
+ "ballista",
+ "ballista-core",
+ "ballista-executor",
+ "ballista-scheduler",
+ "chrono",
+ "chrono-tz",
+ "datafusion",
+ "datafusion-proto",
+ "futures",
+ "icu_normalizer",
+ "parquet-variant",
+ "parquet-variant-compute",
+ "prost",
+ "regex",
+ "sha2 0.10.9",
+ "sqlparser",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "lakespace-testkit"
+version = "0.0.0"
+dependencies = [
+ "ballista",
+ "ballista-core",
+ "ballista-executor",
+ "ballista-scheduler",
+ "datafusion",
+ "datafusion-proto",
+ "futures",
+ "iceberg",
+ "iceberg-catalog-rest",
+ "lakespace-iceberg",
+ "lakespace-iceberg-write",
+ "log",
+ "prost",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tonic",
+]
+
+[[package]]
 name = "lexical-core"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3572,223 +3799,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nova-dr"
-version = "0.0.0"
-dependencies = [
- "datafusion",
- "futures",
- "iceberg",
- "nova-gateway",
- "nova-iceberg",
- "nova-iceberg-write",
- "nova-testkit",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "tokio-postgres",
- "uuid",
-]
-
-[[package]]
-name = "nova-gateway"
-version = "0.0.0"
-dependencies = [
- "arrow",
- "arrow-flight",
- "async-trait",
- "aws-lc-rs",
- "base64 0.22.1",
- "chrono",
- "chrono-tz",
- "datafusion",
- "futures",
- "iceberg",
- "iceberg-catalog-rest",
- "log",
- "nova-iceberg",
- "nova-iceberg-write",
- "nova-policy",
- "nova-spark-connect",
- "nova-sql",
- "nova-testkit",
- "prost",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tokio-postgres",
- "tokio-rustls",
- "tokio-stream",
- "tonic",
- "tonic-types",
- "uuid",
-]
-
-[[package]]
-name = "nova-iceberg"
-version = "0.0.0"
-dependencies = [
- "async-trait",
- "ballista-core",
- "datafusion",
- "datafusion-proto",
- "futures",
- "iceberg",
- "iceberg-catalog-rest",
- "iceberg-storage-opendal",
- "log",
- "nova-testkit",
- "opendal",
- "prost",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
-]
-
-[[package]]
-name = "nova-iceberg-write"
-version = "0.0.0"
-dependencies = [
- "async-trait",
- "ballista-core",
- "crc32fast",
- "datafusion",
- "datafusion-proto",
- "datasketches",
- "futures",
- "iceberg",
- "iceberg-catalog-rest",
- "log",
- "nova-iceberg",
- "nova-testkit",
- "parquet",
- "prost",
- "reqwest",
- "roaring",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "tokio-postgres",
- "uuid",
-]
-
-[[package]]
-name = "nova-migrate"
-version = "0.0.0"
-dependencies = [
- "arrow-flight",
- "async-trait",
- "datafusion",
- "futures",
- "iceberg",
- "nova-gateway",
- "nova-iceberg",
- "nova-iceberg-write",
- "nova-sql",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlparser",
- "tempfile",
- "tokio",
- "tonic",
- "uuid",
-]
-
-[[package]]
-name = "nova-policy"
-version = "0.0.0"
-dependencies = [
- "arrow",
- "async-trait",
- "datafusion",
- "nova-sql",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlparser",
- "tokio",
-]
-
-[[package]]
-name = "nova-spark-connect"
-version = "0.0.0"
-dependencies = [
- "arrow",
- "datafusion",
- "futures",
- "icu_normalizer",
- "nova-sql",
- "prost",
- "prost-types",
- "protox",
- "serde_json",
- "sha2 0.10.9",
- "sqlparser",
- "tokio",
- "tonic",
- "tonic-prost",
- "tonic-prost-build",
- "tonic-types",
-]
-
-[[package]]
-name = "nova-sql"
-version = "0.0.0"
-dependencies = [
- "arrow",
- "arrow-schema",
- "async-trait",
- "ballista",
- "ballista-core",
- "ballista-executor",
- "ballista-scheduler",
- "chrono",
- "chrono-tz",
- "datafusion",
- "datafusion-proto",
- "futures",
- "icu_normalizer",
- "parquet-variant",
- "parquet-variant-compute",
- "prost",
- "sha2 0.10.9",
- "sqlparser",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "nova-testkit"
-version = "0.0.0"
-dependencies = [
- "ballista",
- "ballista-core",
- "ballista-executor",
- "ballista-scheduler",
- "datafusion",
- "datafusion-proto",
- "futures",
- "iceberg",
- "iceberg-catalog-rest",
- "log",
- "nova-iceberg",
- "nova-iceberg-write",
- "prost",
- "serde",
- "serde_json",
- "tokio",
- "tonic",
-]
-
-[[package]]
 name = "ntapi"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3918,17 +3928,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1796bc93603f78c5760a69f2d58badc9618d22adade0a95385bb2adbae4eb94"
 dependencies = [
  "async-trait",
+ "aws-lc-rs",
+ "base64 0.23.1",
  "bytes",
  "chrono",
+ "crc-fast",
+ "form_urlencoded",
  "futures-channel",
  "futures-core",
  "futures-util",
  "http",
+ "http-body-util",
  "humantime",
+ "hyper",
  "itertools 0.15.0",
+ "md-5",
  "nix",
  "parking_lot 0.12.5",
  "percent-encoding",
+ "quick-xml 0.41.0",
+ "rand 0.10.4",
+ "reqwest",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -3978,7 +4002,7 @@ dependencies = [
  "log",
  "md-5",
  "percent-encoding",
- "quick-xml",
+ "quick-xml 0.42.0",
  "reqsign-core",
  "serde",
  "serde_json",
@@ -4072,7 +4096,7 @@ dependencies = [
  "log",
  "md-5",
  "opendal-core",
- "quick-xml",
+ "quick-xml 0.42.0",
  "reqsign-aws-v4",
  "reqsign-core",
  "reqsign-file-read-tokio",
@@ -4207,6 +4231,8 @@ dependencies = [
  "num-traits",
  "object_store",
  "parquet-geospatial",
+ "parquet-variant",
+ "parquet-variant-compute",
  "ring",
  "seq-macro",
  "simdutf8",
@@ -4630,6 +4656,16 @@ checksum = "5a651516ddc9168ebd67b24afd085a718be02f8858fe406591b013d101ce2f40"
 
 [[package]]
 name = "quick-xml"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
+dependencies = [
+ "memchr",
+ "serde",
+]
+
+[[package]]
+name = "quick-xml"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
@@ -4879,7 +4915,7 @@ dependencies = [
  "http",
  "log",
  "percent-encoding",
- "quick-xml",
+ "quick-xml 0.42.0",
  "reqsign-core",
  "rust-ini",
  "serde",
@@ -4897,7 +4933,7 @@ dependencies = [
  "bytes",
  "http",
  "log",
- "quick-xml",
+ "quick-xml 0.42.0",
  "reqsign-aws-core",
  "reqsign-core",
  "serde",
@@ -4945,6 +4981,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",

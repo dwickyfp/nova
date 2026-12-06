@@ -1,0 +1,576 @@
+//! The gateway's side of object ownership (POLICY_STORE.md): the engine
+//! object catalog as the reconciler reads it, and where repairs are
+//! reported (an audit record and a metric each).
+//!
+//! [`open`] makes the policy store client from the configuration and
+//! [`start`] runs the reconciler for the gateway's object catalog.
+
+use std::sync::Arc;
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use lakespace_policy::ownership::{
+    CatalogObject, CatalogObjects, OwnershipStore, Reconciler, RepairSink,
+};
+use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
+use lakespace_sql::plan::policy::{
+    Actor, OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy,
+};
+
+use crate::assertion::ImpersonationGrants;
+
+use crate::audit::AuditRecord;
+use crate::config::GatewayConfig;
+use crate::metrics::Metrics;
+use crate::objects::{Change, Kind, Object, ObjectCatalog};
+use crate::policy_store::PgOwnership;
+use lakespace_sql::ast::ObjectKind;
+use lakespace_sql::plan::tasks::TaskChange;
+
+/// The policy store's ownership, when `policy_store` is configured. Nothing
+/// connects yet; a bad setting fails the start.
+pub fn open(
+    config: &GatewayConfig,
+) -> std::result::Result<Option<Arc<dyn OwnershipStore>>, String> {
+    let Some(store) = &config.policy_store else {
+        return Ok(None);
+    };
+    let client = PgOwnership::new(&store.db, &store.epoch)
+        .map_err(|e| format!("policy_store: {}", e.message))?;
+    Ok(Some(Arc::new(client)))
+}
+
+/// Starts the ownership reconciler over the configured object catalog: a
+/// pass now, then every `reconcile_secs`. Without a policy store or an
+/// object catalog there is nothing to reconcile. A catalog that cannot be
+/// reached fails the start, as it does for DDL.
+pub async fn start(
+    config: &GatewayConfig,
+    store: Option<Arc<dyn OwnershipStore>>,
+    metrics: Arc<Metrics>,
+    coordinator: Arc<crate::coordinator::Coordinator>,
+) -> std::result::Result<Option<tokio::task::JoinHandle<()>>, String> {
+    let (Some(settings), Some(store)) = (&config.policy_store, store) else {
+        return Ok(None);
+    };
+    // GatewayConfig::check allows one object catalog with a policy store.
+    let Some(db) = config
+        .databases
+        .iter()
+        .find_map(|d| d.iceberg.engine_db.as_deref())
+    else {
+        return Ok(None);
+    };
+    let catalog = ObjectCatalog::connect(db)
+        .await
+        .map_err(|_| "the object catalog cannot be reached for ownership".to_owned())?;
+    let reconciler = Reconciler::new(
+        store,
+        Arc::new(catalog),
+        Arc::new(AuditedRepairs::new(metrics).with_readiness(coordinator)),
+    );
+    Ok(Some(
+        Arc::new(reconciler).spawn(Duration::from_secs(settings.reconcile_secs)),
+    ))
+}
+
+#[async_trait]
+impl CatalogObjects for ObjectCatalog {
+    async fn scan(&self, after: Option<&str>, limit: i64) -> Result<Vec<CatalogObject>> {
+        Ok(ObjectCatalog::scan(self, after, limit)
+            .await?
+            .into_iter()
+            .map(|o| CatalogObject {
+                id: o.id,
+                owner_role: o.owner_role,
+            })
+            .collect())
+    }
+
+    async fn refresh_owner(&self, id: &str, store: &dyn OwnershipStore) -> Result<()> {
+        let Some(record) = self.by_id(id).await?.filter(|r| r.dropped_at.is_none()) else {
+            return Ok(());
+        };
+        // Read the authority after the catalog revision. A concurrent publication
+        // invalidates this revision and the next pass reads both owners again.
+        if let Some((_, role)) = store
+            .owners(std::slice::from_ref(&record.id))
+            .await?
+            .into_iter()
+            .find(|(key, _)| key == id)
+            && record.owner_role.as_ref() != Some(&role)
+        {
+            publish_owner(self, &record, &role).await?;
+        }
+        Ok(())
+    }
+
+    async fn missing(&self, ids: &[String]) -> Result<Vec<String>> {
+        ObjectCatalog::missing(self, ids).await
+    }
+}
+
+/// Owners from the policy store, by the object catalog's live object of
+/// each name: resolved again for every statement, so a dropped or replaced
+/// object's owner never passes to the object that now has its name.
+pub struct StoreOwners {
+    catalog: Arc<dyn LiveObjects>,
+    store: Arc<dyn OwnershipStore>,
+}
+
+/// The object catalog's live object of a name, by its object ID.
+#[async_trait]
+pub trait LiveObjects: Send + Sync {
+    /// The object ID of the live `object`; `None` when there is none, or
+    /// for a database, which is not a catalog object.
+    async fn live(&self, object: &Securable) -> Result<Option<String>>;
+
+    async fn in_database(&self, _id: &str, _database: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn writable_catalog(&self) -> Option<&ObjectCatalog> {
+        None
+    }
+}
+
+#[async_trait]
+impl LiveObjects for ObjectCatalog {
+    async fn in_database(&self, id: &str, database: &str) -> Result<bool> {
+        Ok(self
+            .by_id(id)
+            .await?
+            .is_some_and(|object| object.name.database == database))
+    }
+
+    fn writable_catalog(&self) -> Option<&ObjectCatalog> {
+        Some(self)
+    }
+
+    async fn live(&self, object: &Securable) -> Result<Option<String>> {
+        let live = self.ownership_record(object).await?;
+        Ok(live
+            .filter(|o| match o.kind {
+                crate::objects::Kind::Task => matches!(object, Securable::Task(_)),
+                crate::objects::Kind::DynamicTable => matches!(object, Securable::DynamicTable(_)),
+                crate::objects::Kind::Stage => matches!(object, Securable::Stage(_)),
+                crate::objects::Kind::Pipe => matches!(object, Securable::Pipe(_)),
+                crate::objects::Kind::Function => matches!(object, Securable::Function(_)),
+                _ => !matches!(
+                    object,
+                    Securable::Task(_)
+                        | Securable::Pipe(_)
+                        | Securable::DynamicTable(_)
+                        | Securable::Stage(_)
+                        | Securable::Function(_)
+                ),
+            })
+            .map(|o| o.id))
+    }
+}
+
+impl ObjectCatalog {
+    async fn ownership_record(&self, object: &Securable) -> Result<Option<Object>> {
+        match object {
+            // Not catalog objects: a connection's owner is the role its
+            // row records.
+            Securable::Database(_) | Securable::Account | Securable::Connection(_) => Ok(None),
+            Securable::Schema { database, schema } => self.schema(database, schema).await,
+            Securable::Table(t)
+            | Securable::Task(t)
+            | Securable::Pipe(t)
+            | Securable::DynamicTable(t)
+            | Securable::Stage(t)
+            | Securable::Function(t) => {
+                let (Some(database), Some(schema)) = (t.catalog(), t.schema()) else {
+                    return Ok(None);
+                };
+                self.get(&crate::objects::ObjectName::new(
+                    database,
+                    schema,
+                    t.table(),
+                ))
+                .await
+            }
+        }
+    }
+}
+
+impl std::fmt::Debug for StoreOwners {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoreOwners").finish_non_exhaustive()
+    }
+}
+
+impl StoreOwners {
+    pub fn new(catalog: Arc<dyn LiveObjects>, store: Arc<dyn OwnershipStore>) -> Self {
+        StoreOwners { catalog, store }
+    }
+}
+
+#[async_trait]
+impl OwnerLookup for StoreOwners {
+    async fn only_owns_in(&self, roles: &[String], database: &str) -> Result<bool> {
+        let revision = self.store.revision().await?;
+        let mut after = None;
+        loop {
+            let ids = self.store.owned(after.as_deref(), 256).await?;
+            if ids.is_empty() {
+                break;
+            }
+            for (id, role) in self.store.owners(&ids).await? {
+                if roles.contains(&role) && !self.catalog.in_database(&id, database).await? {
+                    return Ok(false);
+                }
+            }
+            after = ids.last().cloned();
+        }
+        Ok(revision == self.store.revision().await?)
+    }
+
+    async fn owner(&self, object: &Securable) -> Result<Option<String>> {
+        let Some(id) = self.catalog.live(object).await? else {
+            return Ok(None);
+        };
+        Ok(self
+            .store
+            .owners(std::slice::from_ref(&id))
+            .await?
+            .into_iter()
+            .find(|(owned, _)| *owned == id)
+            .map(|(_, role)| role))
+    }
+
+    async fn transfer(&self, object: &Securable, role: &str, actor: &Actor) -> Result<()> {
+        let Some(id) = self.catalog.live(object).await? else {
+            return Err(LakeSpaceError::new(
+                ErrorCode::ObjectNotFound,
+                format!("{object} does not exist"),
+            ));
+        };
+        self.store.transfer(&id, role, actor).await
+    }
+
+    async fn transfer_catalog_object(
+        &self,
+        kind: ObjectKind,
+        object: &Securable,
+        role: &str,
+        actor: &Actor,
+    ) -> Result<()> {
+        let catalog = self.catalog.writable_catalog().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "ownership transfer needs a writable catalog",
+            )
+        })?;
+        let missing = || {
+            LakeSpaceError::new(
+                ErrorCode::ObjectNotFound,
+                format!("{kind} {object} does not exist"),
+            )
+        };
+        let record = catalog
+            .ownership_record(object)
+            .await?
+            .filter(|r| matches_kind(r.kind, kind))
+            .ok_or_else(missing)?;
+        self.store.transfer(&record.id, role, actor).await?;
+        publish_owner(catalog, &record, role).await
+    }
+}
+
+async fn publish_owner(catalog: &ObjectCatalog, record: &Object, role: &str) -> Result<()> {
+    if matches!(record.kind, Kind::Task | Kind::Pipe) {
+        catalog
+            .alter_task(record, &TaskChange::Owner(role.to_owned()))
+            .await
+    } else {
+        catalog
+            .update(
+                &record.id,
+                record.revision,
+                &Change {
+                    owner_role: Some(role.to_owned()),
+                    ..Change::default()
+                },
+            )
+            .await
+            .map(|_| ())
+    }
+}
+
+fn matches_kind(record: Kind, requested: ObjectKind) -> bool {
+    matches!(
+        (record, requested),
+        (Kind::Schema, ObjectKind::Schema)
+            | (Kind::Table, ObjectKind::Table)
+            | (Kind::View, ObjectKind::View)
+            | (Kind::Stream, ObjectKind::Stream)
+            | (Kind::Stage, ObjectKind::Stage)
+            | (Kind::Task, ObjectKind::Task)
+            | (Kind::DynamicTable, ObjectKind::DynamicTable)
+            | (Kind::Function, ObjectKind::Function)
+            | (Kind::Pipe, ObjectKind::Pipe)
+    )
+}
+
+/// A policy provider whose answers stand, with the policy store's owners
+/// added ([`PolicyProvider::owners`]).
+struct WithOwners {
+    inner: Arc<dyn PolicyProvider>,
+    owners: Arc<dyn OwnerLookup>,
+    impersonations: Arc<dyn ImpersonationGrants>,
+}
+
+impl std::fmt::Debug for WithOwners {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WithOwners")
+            .field("inner", &self.inner)
+            .field("owners", &self.owners)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PolicyProvider for WithOwners {
+    fn table_policy(
+        &self,
+        table: &datafusion::common::TableReference,
+        role: &str,
+    ) -> Result<TablePolicy> {
+        self.inner.table_policy(table, role)
+    }
+
+    fn dynamic_table_policy(
+        &self,
+        table: &datafusion::common::TableReference,
+        role: &str,
+    ) -> Result<TablePolicy> {
+        self.inner.dynamic_table_policy(table, role)
+    }
+
+    fn owner_table_policy(
+        &self,
+        table: &datafusion::common::TableReference,
+        role: &str,
+    ) -> Result<TablePolicy> {
+        self.inner.owner_table_policy(table, role)
+    }
+
+    fn may_activate(&self, user: &str, role: &str) -> Result<bool> {
+        self.inner.may_activate(user, role)
+    }
+
+    fn sandbox_roles(&self, role: &str, database: &str) -> Result<Option<Vec<String>>> {
+        self.inner.sandbox_roles(role, database)
+    }
+
+    fn revision(&self) -> Result<String> {
+        self.inner.revision()
+    }
+
+    fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
+        self.inner.may(role, privilege, object)
+    }
+
+    fn owners(&self) -> Option<Arc<dyn OwnerLookup>> {
+        Some(self.owners.clone())
+    }
+
+    /// From the policy store's grants as last read: grants that are too old
+    /// to answer fail the statement rather than refuse or allow.
+    fn may_impersonate(&self, role: &str, user: &str) -> Result<bool> {
+        self.impersonations
+            .may_impersonate(role, user)
+            .ok_or_else(|| {
+                LakeSpaceError::new(
+                    ErrorCode::StorageUnavailable,
+                    "the impersonation grants of the policy store are not loaded",
+                )
+            })
+    }
+
+    fn bound_columns(&self, table: &datafusion::common::TableReference) -> Result<Vec<String>> {
+        self.inner.bound_columns(table)
+    }
+}
+
+/// `provider` with the policy store's owners, over the configured object
+/// catalog. Without an object catalog no object has a recorded owner, so
+/// the provider stands as it is. A catalog that cannot be reached fails the
+/// start.
+pub async fn with_store_owners(
+    provider: Arc<dyn PolicyProvider>,
+    store: Arc<dyn OwnershipStore>,
+    impersonations: Arc<dyn ImpersonationGrants>,
+    config: &GatewayConfig,
+) -> std::result::Result<Arc<dyn PolicyProvider>, String> {
+    // GatewayConfig::check allows one object catalog with a policy store.
+    let Some(db) = config
+        .databases
+        .iter()
+        .find_map(|d| d.iceberg.engine_db.as_deref())
+    else {
+        return Ok(provider);
+    };
+    let catalog = ObjectCatalog::connect(db)
+        .await
+        .map_err(|_| "the object catalog cannot be reached for ownership".to_owned())?;
+    Ok(Arc::new(WithOwners {
+        inner: provider,
+        owners: Arc::new(StoreOwners::new(Arc::new(catalog), store)),
+        impersonations,
+    }))
+}
+
+/// Reports each reconciler repair as an `ownership_repair` audit record
+/// and in `lakespace_gateway_ownership_repairs_total`.
+pub struct AuditedRepairs {
+    metrics: Arc<Metrics>,
+    /// Told whether each pass reached the policy store, for readiness.
+    coordinator: Option<Arc<crate::coordinator::Coordinator>>,
+}
+
+impl AuditedRepairs {
+    pub fn new(metrics: Arc<Metrics>) -> Self {
+        AuditedRepairs {
+            metrics,
+            coordinator: None,
+        }
+    }
+
+    /// Also reports each pass's outcome to `coordinator`'s readiness.
+    pub fn with_readiness(mut self, coordinator: Arc<crate::coordinator::Coordinator>) -> Self {
+        coordinator.expect_policy_store();
+        self.coordinator = Some(coordinator);
+        self
+    }
+}
+
+impl RepairSink for AuditedRepairs {
+    fn granted(&self, object: &str, role: &str) {
+        self.metrics.ownership_repair("granted");
+        AuditRecord {
+            event: "ownership_repair",
+            outcome: "granted",
+            role: Some(role),
+            object: Some(object),
+            ..AuditRecord::default()
+        }
+        .emit();
+    }
+
+    fn retired(&self, object: &str) {
+        self.metrics.ownership_repair("retired");
+        AuditRecord {
+            event: "ownership_repair",
+            outcome: "retired",
+            object: Some(object),
+            ..AuditRecord::default()
+        }
+        .emit();
+    }
+
+    fn passed(&self) {
+        if let Some(c) = &self.coordinator {
+            c.policy_store_reachable(true);
+        }
+    }
+
+    fn failed(&self, error: &LakeSpaceError) {
+        if let Some(c) = &self.coordinator {
+            c.policy_store_reachable(false);
+        }
+        self.metrics.ownership_repair("failed");
+        // The code only: a message may name storage locations.
+        AuditRecord {
+            event: "ownership_repair",
+            outcome: "failed",
+            code: Some(error.code.as_str()),
+            ..AuditRecord::default()
+        }
+        .emit();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lakespace_sql::error::ErrorCode;
+
+    #[derive(Debug)]
+    struct Janitor;
+
+    impl PolicyProvider for Janitor {
+        fn table_policy(
+            &self,
+            _: &datafusion::common::TableReference,
+            _: &str,
+        ) -> Result<TablePolicy> {
+            Ok(TablePolicy::default())
+        }
+
+        fn may_activate(&self, user: &str, role: &str) -> Result<bool> {
+            Ok(user == "jan" && role == "JANITOR")
+        }
+
+        fn revision(&self) -> Result<String> {
+            Ok("r7".into())
+        }
+
+        fn may(&self, role: &str, privilege: Privilege, _: &Securable) -> Result<bool> {
+            Ok(role == "JANITOR" && privilege == Privilege::Drop)
+        }
+    }
+
+    #[derive(Debug)]
+    struct NoOwners;
+
+    #[async_trait]
+    impl OwnerLookup for NoOwners {
+        async fn owner(&self, _: &Securable) -> Result<Option<String>> {
+            Ok(None)
+        }
+    }
+
+    /// The store's owners are added; every other answer is the policy's.
+    #[test]
+    fn owners_are_added_to_what_the_policy_answers() {
+        let grants = Arc::new(crate::impersonation::Snapshot::new(Duration::from_secs(60)));
+        let wrapped = WithOwners {
+            inner: Arc::new(Janitor),
+            owners: Arc::new(NoOwners),
+            impersonations: grants.clone(),
+        };
+        let db = Securable::Database("lake".into());
+        assert!(wrapped.may("JANITOR", Privilege::Drop, &db).unwrap());
+        assert!(!wrapped.may("JANITOR", Privilege::Alter, &db).unwrap());
+        assert!(wrapped.may_activate("jan", "JANITOR").unwrap());
+        assert_eq!(wrapped.revision().unwrap(), "r7");
+        assert!(wrapped.owners().is_some());
+        assert!(Janitor.owners().is_none());
+        // Impersonation: the store's grants, and no answer before a read.
+        let unread = wrapped.may_impersonate("JANITOR", "jan").unwrap_err();
+        assert_eq!(unread.code, ErrorCode::StorageUnavailable);
+        grants.replace(vec![("JANITOR".into(), "jan".into())]);
+        assert!(wrapped.may_impersonate("JANITOR", "jan").unwrap());
+        assert!(!wrapped.may_impersonate("JANITOR", "bob").unwrap());
+        assert!(!Janitor.may_impersonate("JANITOR", "jan").unwrap());
+    }
+
+    #[test]
+    fn every_repair_is_counted_by_action() {
+        let metrics = Arc::new(Metrics::default());
+        let sink = AuditedRepairs::new(metrics.clone());
+        sink.granted("0190a0b1-0000-7000-8000-000000000001", "ANALYST");
+        sink.retired("0190a0b1-0000-7000-8000-000000000002");
+        sink.failed(&LakeSpaceError::new(ErrorCode::Internal, "store down"));
+        let text = metrics.render(0);
+        for action in ["granted", "retired", "failed"] {
+            let line =
+                format!("lakespace_gateway_ownership_repairs_total{{action=\"{action}\"}} 1");
+            assert!(text.lines().any(|l| l == line), "missing {line}");
+        }
+    }
+}

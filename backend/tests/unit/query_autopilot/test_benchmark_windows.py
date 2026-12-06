@@ -160,7 +160,7 @@ async def test_persisted_workload_rejects_controlled_clock_before_sql(monkeypatc
 
     from tests.benchmark.query_autopilot.contention_live import contention_case
 
-    monkeypatch.setenv("NOVA_AUTOPILOT_FIXTURE_STACK", "1")
+    monkeypatch.setenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK", "1")
     execute = AsyncMock()
     monkeypatch.setattr("tests.benchmark.query_autopilot.contention_live.db.user_conn", execute)
     with pytest.raises(ValueError, match="durable_workload_requires_natural_windows"):
@@ -184,7 +184,7 @@ async def test_governed_cycle_requires_an_explicit_fixture_and_bounded_rows_befo
     from scripts import verify_autopilot_governed_cycle as cycle
 
     monkeypatch.setattr(cycle, "_inherit_pid_one_environment", lambda: None)
-    monkeypatch.setenv("NOVA_AUTOPILOT_FIXTURE_STACK", flag)
+    monkeypatch.setenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK", flag)
     connect = AsyncMock()
     monkeypatch.setattr(db, "init_system_pool", connect)
     with pytest.raises(ValueError, match=reason):
@@ -287,7 +287,7 @@ async def test_contention_budget_is_checked_before_any_database_operation(monkey
 
     from tests.benchmark.query_autopilot.contention_live import contention_case
 
-    monkeypatch.setenv("NOVA_AUTOPILOT_FIXTURE_STACK", "1")
+    monkeypatch.setenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK", "1")
     connect = AsyncMock()
     monkeypatch.setattr("tests.benchmark.query_autopilot.contention_live.db.user_conn", connect)
     with pytest.raises(ValueError, match="fixture_blocker_budget"):
@@ -362,7 +362,7 @@ async def test_governed_repetition_and_reuse_budgets_fail_before_database(
     from scripts import verify_autopilot_governed_cycle as cycle
 
     monkeypatch.setattr(cycle, "_inherit_pid_one_environment", lambda: None)
-    monkeypatch.setenv("NOVA_AUTOPILOT_FIXTURE_STACK", "1")
+    monkeypatch.setenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK", "1")
     connect = AsyncMock()
     monkeypatch.setattr(db, "init_system_pool", connect)
     with pytest.raises(ValueError, match=reason):

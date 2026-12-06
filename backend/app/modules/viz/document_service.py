@@ -9,7 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from app.common.audit import write_audit_log
-from app.core.exceptions import NovaException, SessionExpiredError
+from app.core.exceptions import LakeSpaceException, SessionExpiredError
 from app.core.metadata_db import MetadataPermissionDenied
 from app.core.metadata_scope import actor_for, metadata_transaction
 from app.core.redis import session_store
@@ -94,7 +94,7 @@ async def document_admission(
     actor = actor_for(user)
     try:
         yield actor
-    except NovaException as error:
+    except LakeSpaceException as error:
         if error.status_code in {401, 403, 404}:
             await write_audit_log(
                 event_type="viz", action=action, object_type="viz_resource",
@@ -108,7 +108,7 @@ async def document_admission(
     except ValueError:
         # ValidationError includes input values. Do not echo persisted SQL,
         # parameter values or private definitions through the command boundary.
-        raise NovaException("Invalid document request", status_code=422) from None
+        raise LakeSpaceException("Invalid document request", status_code=422) from None
 
 
 @asynccontextmanager
@@ -189,7 +189,7 @@ class NativeDocumentService:
     ) -> dict[str, Any]:
         """Visuals reference validated dataset revisions; dataset authoring owns sources."""
         if not isinstance(document, (ChartDefinition, DashboardDefinition, DashboardDefinitionV2)):
-            raise NovaException("Expected a chart or dashboard definition", status_code=422)
+            raise LakeSpaceException("Expected a chart or dashboard definition", status_code=422)
         _, identity = document_identity(document)
         space = await document_workspace(user, workspace_id, action="CREATE", identity=identity,
                                          edit=True)
@@ -202,7 +202,7 @@ class NativeDocumentService:
         *, operation_id: UUID, expected_revision: int,
     ) -> dict[str, Any]:
         if not isinstance(document, (ChartDefinition, DashboardDefinition, DashboardDefinitionV2)):
-            raise NovaException("Expected a chart or dashboard definition", status_code=422)
+            raise LakeSpaceException("Expected a chart or dashboard definition", status_code=422)
         _, identity = document_identity(document)
         async with document_transaction(user, action="EDIT", identity=identity) as repository:
             return await repository.replace(document, operation_id=operation_id,
@@ -274,7 +274,7 @@ class NativeDocumentService:
                 VizDocumentRepository.bind(scope.connection, session) as repository,
             ):
                 return set(await repository.permissions(identity))
-        except (NovaException, MetadataPermissionDenied, SecurityContextError):
+        except (LakeSpaceException, MetadataPermissionDenied, SecurityContextError):
             return set()
 
     async def authorize_export(
@@ -299,7 +299,7 @@ class NativeDocumentService:
             decision="ALLOW" if permitted else "DENY",
         )
         if not permitted:
-            raise NovaException(
+            raise LakeSpaceException(
                 "Your access to this dashboard does not include downloading it.",
                 status_code=403,
             )
@@ -330,7 +330,7 @@ class NativeDocumentService:
         if any(kind == "role" for kind, _ in subjects):
             known.update(("role", item["name"]) for item in await user_service.list_roles())
         if not subjects <= known:
-            raise NovaException("A sharing recipient is unavailable", status_code=422)
+            raise LakeSpaceException("A sharing recipient is unavailable", status_code=422)
         async with document_transaction(user, action="GRANTS", identity=identity) as repository:
             return await repository.replace_grants(identity, request)
 

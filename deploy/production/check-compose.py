@@ -1,0 +1,132 @@
+"""Static checks of deploy/production/compose.yaml (W5 R12).
+
+Reads `docker compose config --format json` on standard input, so it checks
+the file as Compose resolves it, and exits non-zero naming every rule a
+service breaks. No container runs.
+
+    docker compose -f compose.yaml config --format json | python3 check-compose.py
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+
+#: Images this repository builds; the owner sets the release tag.
+OWN_IMAGES = {"lakespace-backend", "lakespace-frontend", "lakespace-gateway"}
+#: Services that start as root and switch to their own user, or that are
+#: one-shots handing files to other users, or that hold the Docker socket.
+ROOT_START = {
+    "lakespace-metadata-db", "lakespace-catalog-db", "lakespace-redis",
+    "lakespace-volume-init", "lakespace-lake-init", "lakespace-engine-bootstrap",
+    "lakespace-opensandbox",
+    # Writes the inline configuration into the `config` volume; Compose
+    # cannot place inline configs in a read-only container.
+    "lakespace-config",
+}
+STATE = {"lakespace-metadata-db", "lakespace-redis", "lakespace-polaris",
+         "lakespace-lake", "lakespace-catalog-db"}
+#: Environment names that look like credentials but hold none.
+NOT_SECRET = {"S3_ACCESS_KEY", "POLARIS_STORAGE_AWS_ACCESS_KEY", "STAGE_VENDOR_ACCESS_KEY",
+              "APP_ACCESS_KEY", "POLARIS_S3_ACCESS_KEY", "LAKESPACE_ASSERTION_KEY_ID",
+              "LAKESPACE_STAGE_VENDOR_ACCESS_KEY", "LAKESPACE_STAGE_VENDOR_SECRET_FILE",
+              "LAKESPACE_SECRETS", "LAKESPACE_SECRET_FILES", "LAKESPACE_METADATA_PASSWORDS_FILE",
+              "POLARIS_AUTHENTICATION_TOKEN_BROKER_TYPE",
+              "POLARIS_AUTHENTICATION_TOKEN_BROKER_MAX_TOKEN_GENERATION"}
+#: Values of credential-like names that hold a path or an address instead.
+NOT_CREDENTIAL_VALUES = ("/run/secrets/", "grpc+tls://", "http://", "jdbc:postgresql://")
+CREDENTIAL = re.compile(r"PASSWORD|SECRET|TOKEN|_KEY$|_URL$|_DSN$")
+
+
+def check(config: dict) -> list[str]:
+    errors: list[str] = []
+    services: dict = config["services"]
+    networks: dict = config.get("networks", {})
+    internal = {name for name, spec in networks.items() if spec.get("internal")}
+    if internal != {"app", "catalog"}:
+        errors.append(f"internal networks are {sorted(internal)}, expected app and catalog")
+
+    for name, spec in services.items():
+        def fail(message: str, name: str = name) -> None:
+            errors.append(f"{name}: {message}")
+
+        image = spec.get("image", "")
+        repository, _, tag = image.partition(":")
+        if repository in OWN_IMAGES:
+            if tag != "__REQUIRED__":
+                fail("this repository's image must carry the __REQUIRED__ release tag")
+        elif "@sha256:" not in image:
+            fail(f"image {image} is not pinned by digest")
+        if "build" in spec:
+            fail("builds an image; production runs released images")
+
+        ports = spec.get("ports", [])
+        if name == "lakespace-edge":
+            published = sorted((p.get("published"), p.get("target")) for p in ports)
+            if published != sorted([("443", 8443), ("4406", 4406)]):
+                fail(f"publishes {published}, expected 443 and 4406 only")
+        elif ports:
+            fail("publishes a port; only lakespace-edge may")
+        if name in STATE and set(spec.get("networks", {})) - internal:
+            fail("state service is reachable outside the internal networks")
+
+        if not spec.get("mem_limit"):
+            fail("no memory limit")
+        if spec.get("logging", {}).get("driver") != "json-file":
+            fail("no rotated log driver")
+        one_shot = spec.get("restart") == "no"
+        if not one_shot:
+            if spec.get("restart") != "unless-stopped":
+                fail("long-running service without restart: unless-stopped")
+            if not spec.get("healthcheck", {}).get("test"):
+                fail("long-running service without a health check")
+        user = str(spec.get("user", "0")).split(":")[0]
+        if name not in ROOT_START and user in ("", "0", "root"):
+            fail("runs as root")
+        if name not in ROOT_START and not spec.get("read_only"):
+            fail("root file system is writable")
+        if "no-new-privileges:true" not in spec.get("security_opt", []):
+            fail("missing no-new-privileges")
+        for volume in spec.get("volumes", []):
+            if "docker.sock" in str(volume.get("source", "")) and name != "lakespace-opensandbox":
+                fail("mounts the Docker socket")
+
+        environment: dict = spec.get("environment", {}) or {}
+        for key, value in environment.items():
+            if (CREDENTIAL.search(key) and key not in NOT_SECRET and value not in ("", None)
+                    and not str(value).startswith(NOT_CREDENTIAL_VALUES)):
+                fail(f"{key} is set in the file; credentials come from secrets")
+        mounted = {s["source"] for s in spec.get("secrets", [])}
+        wanted = set(str(environment.get("LAKESPACE_SECRET_FILES", "")).split())
+        for pair in str(environment.get("LAKESPACE_SECRETS", "")).split():
+            variable, _, secret = pair.partition("=")
+            if not variable or not secret:
+                fail(f"malformed LAKESPACE_SECRETS entry {pair!r}")
+            wanted.add(secret)
+        for secret in sorted(wanted - mounted):
+            fail(f"reads secret {secret} but does not mount it")
+        if spec.get("configs") and spec.get("read_only"):
+            fail("inline configs cannot be placed in a read-only container; mount `config`")
+        if wanted and not any(
+            v.get("source") == "config" and v.get("target") == "/lakespace" and v.get("read_only")
+            for v in spec.get("volumes", [])
+        ):
+            fail("loads secrets without the read-only `config` volume at /lakespace")
+        entrypoint = spec.get("entrypoint") or []
+        if wanted and entrypoint[:2] != ["sh", "/lakespace/secret-env.sh"]:
+            fail("does not start through secret-env.sh")
+    return errors
+
+
+def main() -> int:
+    errors = check(json.load(sys.stdin))
+    for error in errors:
+        print(f"compose.yaml: {error}", file=sys.stderr)
+    if not errors:
+        print("compose.yaml: static checks passed")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

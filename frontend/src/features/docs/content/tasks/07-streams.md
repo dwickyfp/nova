@@ -101,7 +101,7 @@ or an offset such as `AT (OFFSET => -1 HOUR)`. Without `END`, the range ends
 at the table's current state.
 
 The rows are the changes made after the start point, with the columns
-`nova$action`, `nova$is_update`, `nova$row_id` and `nova$commit_sequence`
+`lakespace$action`, `lakespace$is_update`, `lakespace$row_id` and `lakespace$commit_sequence`
 next to the table's own. `APPEND_ONLY` returns only inserted rows. Reading
 changes never moves a stream's bookmark, and your role's row filter and
 masks apply to every row.

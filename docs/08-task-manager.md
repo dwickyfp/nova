@@ -17,11 +17,11 @@
 > statement for input 'CREATE TASK'`), and neither is `DROP TASK` or `SHOW TASKS`
 > — see `docs/GUIDE_OBJECTS.md`. Everything sent to the engine uses `SUBMIT TASK`.
 >
-> Nova now also parses the **Nova surface** `CREATE TASK … AFTER / FINALIZE / WHEN
+> LakeSpace now also parses the **LakeSpace surface** `CREATE TASK … AFTER / FINALIZE / WHEN
 > / SCHEDULE / OVERLAP_POLICY` and lowers it to `CONFIG_TASK*` metadata (Phase 9,
-> stage 1 grammar + stage 2 lowering, NOVA-54). That statement is **Nova-only**:
+> stage 1 grammar + stage 2 lowering, NOVA-54). That statement is **LakeSpace-only**:
 > it is intercepted in the query pipeline and **never reaches the engine**. See
-> "Nova `CREATE TASK` surface" below. The design lives in
+> "LakeSpace `CREATE TASK` surface" below. The design lives in
 > `docs/specs/nova-23-task-orchestration-design.md`.
 
 ### Task States
@@ -85,18 +85,18 @@ forms are `MANUAL` (omit the clause), `SCHEDULE EVERY(INTERVAL …)`, and
 **There is no cron support.** `SCHEDULE = 'USING CRON 0 * * * * UTC'` is rejected
 with `Unexpected input '='`; the parser only knows `EVERY` and `START`. Cron — the
 user's primary requested trigger — therefore has **no native StarRocks primitive**
-and must be implemented by Nova. `START` also requires a single-quoted literal, not
+and must be implemented by LakeSpace. `START` also requires a single-quoted literal, not
 an expression: `START(CURRENT_TIMESTAMP + INTERVAL 15 SECOND)` is rejected.
 
 `START` literals are interpreted in the **session/engine timezone** (`@@time_zone`,
 default `Asia/Jakarta`), not UTC — verified: a literal built from the local wall
 clock fired at the expected wall-clock second, while an equal UTC literal fired
-7 h later. Any Nova scheduler must pin the timezone explicitly rather than assume
+7 h later. Any LakeSpace scheduler must pin the timezone explicitly rather than assume
 UTC.
 
-### Nova `CREATE TASK` surface (NOVA-54, Phase 9)
+### LakeSpace `CREATE TASK` surface (NOVA-54, Phase 9)
 
-Nova parses a Snowflake-shaped `CREATE TASK` and lowers it to `CONFIG_TASK*`
+LakeSpace parses a Snowflake-shaped `CREATE TASK` and lowers it to `CONFIG_TASK*`
 metadata. The statement is intercepted in the query pipeline and **never sent to
 the engine**; each node's `SUBMIT TASK` is built by the worker from the stored
 body at execution time.
@@ -115,7 +115,7 @@ name, so a graph run is unambiguous across schemas.
 > schema-scoped, and keeps the single-database rule (`NOVA_SYSTEM` owns state).
 
 ```sql
--- Cron root task in analytics.etl (Nova cron, not an engine cron)
+-- Cron root task in analytics.etl (LakeSpace cron, not an engine cron)
 CREATE TASK analytics.etl.etl_root
   SCHEDULE = 'USING CRON 0 2 * * * Asia/Jakarta'
   AS INSERT OVERWRITE agg_daily SELECT * FROM staging;
@@ -148,7 +148,7 @@ allows):
 | **Unique names** | A task name is unique within its `database.schema`; creating it again is refused until `DROP TASK` removes it. |
 | **Order** | `AFTER`, `FINALIZE`, `WHEN`, `OVERLAP_POLICY`, `SCHEDULE`, `LANGUAGE`, `RUNTIME_VERSION`, `PACKAGES` — any other order is rejected. |
 | **No duplicates** | Each clause appears at most once. |
-| **`SCHEDULE`** | `SCHEDULE = '<cron>'` maps to `schedule_kind="cron"`; an optional `USING CRON` prefix and an optional trailing IANA zone are accepted (`'0 2 * * * Asia/Jakarta'`). `SCHEDULE EVERY(INTERVAL …)` maps to `interval`. Invalid cron, zero interval, and unknown timezone are rejected before anything is stored. `SCHEDULE START(…) EVERY(…)` is rejected because Nova cannot honor its start time yet. |
+| **`SCHEDULE`** | `SCHEDULE = '<cron>'` maps to `schedule_kind="cron"`; an optional `USING CRON` prefix and an optional trailing IANA zone are accepted (`'0 2 * * * Asia/Jakarta'`). `SCHEDULE EVERY(INTERVAL …)` maps to `interval`. Invalid cron, zero interval, and unknown timezone are rejected before anything is stored. `SCHEDULE START(…) EVERY(…)` is rejected because LakeSpace cannot honor its start time yet. |
 | **`OVERLAP_POLICY`** | One of `skip` / `queue` / `allow` (case-insensitive). Anything else is rejected. Defaults to `skip`. |
 | **`FINALIZE` / `OVERLAP_POLICY` spelling** | `FINALIZE b` and `FINALIZE = b` are the same clause. |
 | **`WHEN`** | Stored verbatim, so `AND`/`OR` structure is preserved. A `WHEN` that calls `SYSTEM$STREAM_HAS_DATA` is compiled instead: only those calls combined with `AND`, `OR`, `NOT` and parentheses, each with one literal stream name; anything else is refused. See "Stream-triggered tasks". |
@@ -156,17 +156,17 @@ allows):
 | **Cycles** | A statement that would close a cycle in the merged graph is rejected and rolled back. Cycle detection is scoped to the task's `database.schema`. |
 | **`AFTER`** | One task cannot depend on itself; a repeated parent is rejected; a parent must be a bare name in the same schema (a qualified parent is rejected). |
 
-`OVERLAP_POLICY` values are validated against the Nova enum
+`OVERLAP_POLICY` values are validated against the LakeSpace enum
 (`backend/app/modules/task_orchestration/schemas.py`); `FINALIZE` edges are stored
 with `edge_kind='finalize'` and excluded from the dependency adjacency until the
 scheduler/worker wiring lands (PR 3b).
 
 An `@stage` reference in a **single-statement** body is rejected even though
-the Nova grammar can parse it. Translating the stage to `FILES(...)` before
+the LakeSpace grammar can parse it. Translating the stage to `FILES(...)` before
 native `SUBMIT TASK` would persist injected storage credentials in StarRocks
 task definitions. The worker also rejects old stored stage tasks before
 submission. Put the statement in a `BEGIN … END` block instead: a block runs
-through Nova's SQL path, which resolves stage credentials at execution time and
+through LakeSpace's SQL path, which resolves stage credentials at execution time and
 never stores them.
 
 ### `EXECUTE TASK`
@@ -179,7 +179,7 @@ EXECUTE TASK etl_root;              -- session database.schema
 Queues one manual run of the task's graph now, exactly like the Run button
 (`POST /graphs/{graph_id}/runs`, shared code in
 `task_orchestration/router.py:enqueue_manual_run`): the caller's active role
-must be the graph's owner role, the run uses the caller's Nova session, and
+must be the graph's owner role, the run uses the caller's LakeSpace session, and
 the root's `OVERLAP_POLICY` applies (`skip` refuses while a run is active). It
 returns as soon as the run is queued, with `task`, `run_id`, `state` and
 `trigger`; progress and results are in Tasks.
@@ -189,7 +189,7 @@ task can be executed; naming a task that runs `AFTER` another is refused with
 the root to execute instead. A graph is the unit of a run, so executing one
 root of a graph with several roots runs the whole graph. An unknown task and a
 task the caller's role does not own answer the same way. `EXECUTE TASK` is a
-Nova statement (`novaExecuteTaskStatement`); it never reaches the engine. It is
+LakeSpace statement (`novaExecuteTaskStatement`); it never reaches the engine. It is
 not allowed inside a task script.
 
 ### `DROP TASK`
@@ -199,7 +199,7 @@ DROP TASK analytics.etl.etl_clean;
 DROP TASK IF EXISTS etl_clean;      -- session database.schema
 ```
 
-A name that matches a Nova task (scoped exactly like `CREATE TASK`) removes
+A name that matches a LakeSpace task (scoped exactly like `CREATE TASK`) removes
 that task and the edges that make it a child, so it can be created again.
 Refused when the caller's active role does not own it, when other tasks run
 `AFTER` or `FINALIZE` it (drop those first), or while its graph has a pending
@@ -210,7 +210,7 @@ Workspace asks first). Audited like `CREATE TASK`.
 
 ### Lifecycle: tasks start suspended
 
-As in Snowflake, a new Nova task is created **suspended**: it never runs on its
+As in Snowflake, a new LakeSpace task is created **suspended**: it never runs on its
 schedule or stream until its root is resumed. `EXECUTE TASK` and the Run button
 still run a suspended graph once.
 
@@ -222,7 +222,7 @@ ALTER TASK IF EXISTS etl_root RESUME;
 
 Only the root (or a standalone task) carries the state; resuming or suspending
 a child is refused with the root to use. The caller's active role must own the
-task. A name that is not a Nova task goes to the engine unchanged (its own
+task. A name that is not a LakeSpace task goes to the engine unchanged (its own
 `SUBMIT TASK` templates). The Tasks page shows a **Suspended** badge and a
 Resume/Suspend button on scheduled and stream graphs
 (`POST /graphs/{graph_id}/lifecycle`).
@@ -230,7 +230,7 @@ Resume/Suspend button on scheduled and stream graphs
 ### `SHOW TASKS` and `DESCRIBE TASK`
 
 ```sql
-SHOW TASKS;                          -- every Nova task your role owns
+SHOW TASKS;                          -- every LakeSpace task your role owns
 SHOW TASKS IN analytics.etl;         -- one database.schema (or IN analytics)
 DESCRIBE TASK analytics.etl.etl_root;
 ```
@@ -274,15 +274,15 @@ ALTER TASK analytics.etl.orders_cdc RESUME;
 - `SCHEDULE` together with a stream `WHEN` makes a scheduled task that checks
   the stream on each occurrence (Snowflake's behavior). A `WHEN` with only
   `NOT SYSTEM$STREAM_HAS_DATA(…)` needs a `SCHEDULE`.
-- A one-statement body that reads a stream runs through Nova's SQL path (like a
-  block), because consuming a stream needs Nova's offset handling. Runs use the
+- A one-statement body that reads a stream runs through LakeSpace's SQL path (like a
+  block), because consuming a stream needs LakeSpace's offset handling. Runs use the
   task's bound schedule account, exactly like scheduled runs.
 
 ### Script and Python tasks
 
 Snowflake runs several statements in a task through a Snowflake Scripting
 block, and Python through a stored procedure the task `CALL`s (with
-`LANGUAGE PYTHON RUNTIME_VERSION … PACKAGES = (…)`). Nova keeps both in the
+`LANGUAGE PYTHON RUNTIME_VERSION … PACKAGES = (…)`). LakeSpace keeps both in the
 task itself:
 
 ```sql
@@ -298,15 +298,15 @@ CREATE TASK sales.etl.close_day_2 AS $$
   INSERT INTO daily_totals SELECT order_date, SUM(amount) FROM orders GROUP BY order_date;
 $$;
 
--- Python with novaduck, in its own runtime.
+-- Python with lakespace, in its own runtime.
 CREATE TASK sales.etl.score_customers
   SCHEDULE = 'USING CRON 0 2 * * * Asia/Jakarta'
   LANGUAGE PYTHON
   RUNTIME_VERSION = '3.12'
   PACKAGES = ('scikit-learn==1.5.2', 'tabulate')
 AS $$
-import novaduck
-con = novaduck.connect()
+import lakespace
+con = lakespace.connect()
 df = con.sql("SELECT * FROM nova.sales.customers").df()
 df["score"] = df["orders"] / df["orders"].max()
 con.write(df, "nova.sales.customer_scores", mode="overwrite")
@@ -319,7 +319,7 @@ Stored as `CONFIG_TASKS.handler` = `sql_script` or `python`, with
 or the runtime version and package pins. `definition` holds the script text
 or Python source shown by **View SQL / View Python** in Tasks. Script and
 Python nodes are not native engine tasks (`CONFIG_TASK_RUNS.delegated =
-false`); their outcome comes from Nova itself, and `CONFIG_TASK_RUNS.output`
+false`); their outcome comes from LakeSpace itself, and `CONFIG_TASK_RUNS.output`
 keeps what the node reported (a script's statement summary, the tail of what
 Python printed), shown under the node in run history.
 
@@ -357,8 +357,8 @@ Python printed), shown under the node in run history.
   run, so removing one from the allowlist stops the tasks that need it.
 - Each run gets a new sandbox from the notebook runtime image
   (`NOTEBOOK_RUNTIME_IMAGE`, `NOTEBOOK_RUNTIME_CPU/MEMORY`), so the code has
-  what a notebook kernel has: `novaduck.connect()` with every catalog the run's
-  role sees, `con.write` / `con.merge_into` / `con.put` done by Nova as the run's
+  what a notebook kernel has: `lakespace.connect()` with every catalog the run's
+  role sees, `con.write` / `con.merge_into` / `con.put` done by LakeSpace as the run's
   user, and pandas, numpy, pyarrow, polars and DuckDB preinstalled. A pinned
   version that conflicts with those preinstalled libraries fails the install.
 - Identity: a manual run reads and writes as the person who started it; their
@@ -369,12 +369,12 @@ Python printed), shown under the node in run history.
   that the MySQL proxy opens through that same impersonation.
 - The sandbox gets a data token of purpose `task`
   (`access_control/data_tokens.py`), bound to that session and to the run's
-  sandbox (`nova:task:rt:<runtime id>`): it stops verifying when the run ends.
+  sandbox (`lakespace:task:rt:<runtime id>`): it stops verifying when the run ends.
   The proxy accepts it only from `NOTEBOOK_SANDBOX_NETWORKS` and treats the
   connection like a notebook's. Egress is the proxy only; the package index is
   open only while the task's packages install.
 - Fails the node on a Python exception (`Name: value`, the traceback's last
-  lines and the tail of the output), on an install failure, when Nova data is
+  lines and the tail of the output), on an install failure, when LakeSpace data is
   unreachable, or after `TASK_PYTHON_TIMEOUT_SECONDS` (default 3600; the kernel
   is interrupted). The sandbox is removed when the run ends; a worker that dies
   mid-run leaves it to expire at its lifetime (timeout + 10 min), and the
@@ -391,14 +391,14 @@ editor's `sql-statements.ts`). Inside a block, `CASE … END` is tracked so its
 `END` does not close the block. The `db.default.table` rewrite leaves `$$`
 bodies alone, so Python is stored as written.
 
-Nova treats cron times as local wall-clock times in the task timezone. A
+LakeSpace treats cron times as local wall-clock times in the task timezone. A
 nonexistent DST time is skipped; a repeated DST time fires once for each real
 instant. An occurrence exactly equal to the task creation instant is excluded.
 
 ### Alter Task (v4.1)
 
-Engine tasks (`SUBMIT TASK`); for a Nova `CREATE TASK` task see "Lifecycle:
-tasks start suspended" under the Nova surface.
+Engine tasks (`SUBMIT TASK`); for a LakeSpace `CREATE TASK` task see "Lifecycle:
+tasks start suspended" under the LakeSpace surface.
 
 ```sql
 -- Suspend
@@ -416,8 +416,8 @@ ALTER TASK IF EXISTS etl_task SUSPEND;
 
 ### Drop Task
 
-Engine tasks (`SUBMIT TASK`); for a Nova `CREATE TASK` task see
-"`DROP TASK`" under the Nova surface.
+Engine tasks (`SUBMIT TASK`); for a LakeSpace `CREATE TASK` task see
+"`DROP TASK`" under the LakeSpace surface.
 
 ```sql
 DROP TASK etl_task;
@@ -438,8 +438,8 @@ identity** — not at run time and not against a service account. Verified:
 - The submitter is recorded verbatim: `information_schema.tasks.CREATOR` holds
   `'nova_limited'@'%'`.
 
-This is good news for Nova: **the engine already enforces RBAC on task definition**,
-so a Nova DAG layer that creates each task under the requesting user's connection
+This is good news for LakeSpace: **the engine already enforces RBAC on task definition**,
+so a LakeSpace DAG layer that creates each task under the requesting user's connection
 inherits that enforcement for free. Note the corollary — the run executes with the
 creator's identity, so a privilege revoked after `SUBMIT` is not re-checked at run
 time.
@@ -448,7 +448,7 @@ The engine also **filters reads by the caller's privileges**: a user with no gra
 on the task's database sees an empty `information_schema.tasks`, while root sees the
 row.
 
-> **Fixed (NOVA-34 / D9.8).** Nova used to leak all tasks: `TaskService._connect()`
+> **Fixed (NOVA-34 / D9.8).** LakeSpace used to leak all tasks: `TaskService._connect()`
 > opened a **root** connection with `STARROCKS_ROOT_USER` and the router passed only
 > `get_current_user` for authentication, so the caller was never threaded into the
 > query. `TaskService` now takes an injected `asyncmy` connection as the first
@@ -547,21 +547,21 @@ is **604800 (7 days)**.
 **TaskRun history cannot be deleted.** There is no `CLEAR TASK RUNS` statement
 (rejected at parse) and `DELETE FROM information_schema.task_runs` fails with
 `Where clause is not set`. Dropping a task does **not** delete its run rows — they
-persist until TTL/archive. Any Nova UI that drops a task must not assume the run
+persist until TTL/archive. Any LakeSpace UI that drops a task must not assume the run
 history went with it.
 
 `task_check_interval_second = 60` is the scheduling granularity of the native
 scheduler: a `SCHEDULE EVERY(INTERVAL 10 SECOND)` task is accepted (10 s is the
 minimum), but the FE only scans for due tasks once per minute, so sub-minute
-cadence is not honoured in practice. This is a strong argument for Nova owning
+cadence is not honoured in practice. This is a strong argument for LakeSpace owning
 its own tick (see NOVA-23).
 
 ---
 
-## Nova Orchestration Metadata (Phase 9)
+## LakeSpace Orchestration Metadata (Phase 9)
 
 The native engine above has **no DAG, no `AFTER`/`WHEN`/`FINALIZE`, no cron, and no
-completion hook**. Nova adds those as its own orchestration layer, separate from the
+completion hook**. LakeSpace adds those as its own orchestration layer, separate from the
 native task wrapper in `backend/app/modules/tasks/` (which only administers
 `information_schema.tasks`). Phase 9a ships the **state layer only** — no scheduler,
 worker, or execution.
@@ -677,7 +677,7 @@ node. A cron expression is validated at create time by `schedule.parse_cron` and
 evaluated by the scheduler tick against the task's own IANA timezone.
 
 Each node attempt submits a one-shot StarRocks task under a deterministic
-native name derived from its durable node-run ID. This lets a recurring Nova
+native name derived from its durable node-run ID. This lets a recurring LakeSpace
 task submit repeatedly without colliding with the preceding native template
 and lets reconciliation find the exact attempt. The worker drops the native
 template after the run settles; the run history remains available until the
@@ -692,7 +692,7 @@ write that requires inspection before a retry.
   of the object (e.g. a storage-connection name), never its value. A test reads
   `information_schema.columns` for `CONFIG_TASK%` and asserts this holds.
 - **Timezones are explicit IANA.** The engine's `SCHEDULE START` literals use the
-  session timezone, so Nova never assumes UTC — every task carries its own `timezone`.
+  session timezone, so LakeSpace never assumes UTC — every task carries its own `timezone`.
 - **Edges are rows, not a CSV.** Multi-parent graphs and cycle checks become plain
   queries instead of string surgery. Edges store task **names**
   (`parent_task`/`child_task`) — not ids — so graph membership is resolved by name,
@@ -723,7 +723,7 @@ backend/app/modules/task_orchestration/
 
 ## Task API — `/api/v1/task-orchestration`
 
-These endpoints expose Nova's `CONFIG_TASK*` graphs. The native `/api/v1/tasks`
+These endpoints expose LakeSpace's `CONFIG_TASK*` graphs. The native `/api/v1/tasks`
 endpoint separately exposes StarRocks `SUBMIT TASK` templates.
 
 | Method & path | Behavior |
@@ -758,7 +758,7 @@ Headers and toolbars remain outside the page's content scrollers.
 
 ## Limitations
 
-- **Native engine has no task dependencies/DAG** — Nova implements the scheduler and graph worker over one-shot engine tasks.
+- **Native engine has no task dependencies/DAG** — LakeSpace implements the scheduler and graph worker over one-shot engine tasks.
 - **No callback/trigger** on completion — progress must be observed by polling `information_schema.task_runs`
 - **No conditional branching** (if A fails, run C)
 - `MERGE INTO` runs in the Workspace and SQL API ([MERGE INTO](02-sql-worksheet.md#merge-into)) but is not a task body. In a task, use Primary Key `INSERT` for upsert, or `INSERT OVERWRITE` for replacement.
@@ -785,24 +785,24 @@ own, so these are grammar-level absences, not engine settings awaiting a flag:
 `SUBMIT TASK` accepts only CTAS / `INSERT` / `CACHE SELECT` (plus `DESC`/`DESCRIBE`/
 `EXPLAIN`/`CREATE` per the parser's suggestions below). Each of the following was
 rejected at parse time: `CREATE TABLE`, `DROP TABLE`, `UPDATE`, `CREATE VIEW`,
-`SET @x = 1`, and a bare `SELECT 1`. A Nova worker therefore **cannot** be a thin
+`SET @x = 1`, and a bare `SELECT 1`. A LakeSpace worker therefore **cannot** be a thin
 wrapper around `SUBMIT TASK` for arbitrary SQL — for anything outside those three
-statements, Nova must execute the statement itself.
+statements, LakeSpace must execute the statement itself.
 
-Two additional constraints that matter for a Nova scheduler:
+Two additional constraints that matter for a LakeSpace scheduler:
 
 - **No run-history hook and no dependency signal** exist, so every
   "task finished → run the next one" transition must **poll**
   `information_schema.task_runs`. There is no alternative.
 - **Tasks auto-pause after `max_task_consecutive_fail_count` (10) consecutive
-  failures.** A Nova DAG that a paused task sits in will silently stop advancing
-  unless Nova reconciles this state.
+  failures.** A LakeSpace DAG that a paused task sits in will silently stop advancing
+  unless LakeSpace reconciles this state.
 
 ### Provider blocker: `information_schema.partitions` is empty (superseded)
 
 The planned `partition_change` stream provider first assumed
 `information_schema.partitions` could supply a watermark. On the live 4.1.1 engine
-**the table returns 0 rows for every schema**, including Nova's own partitioned
+**the table returns 0 rows for every schema**, including LakeSpace's own partitioned
 tables, and stays empty after `ANALYZE TABLE`. It also has no `DATA_VERSION`
 column — that column name does not exist.
 

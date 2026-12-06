@@ -1,4 +1,4 @@
-# Plan: changing Nova's core engine
+# Plan: changing LakeSpace's core engine
 
 Analysis date: 2026-11-30. Based on [CRITIQUE](CRITIQUE.md) and
 [GAP-VS-CURRENT](GAP-VS-CURRENT.md). All durations and effort figures are
@@ -11,18 +11,18 @@ The spec combines several different goals. Each has its own cheapest path:
 
 | Goal | Requires replacing StarRocks? |
 |---|---|
-| T1. Nova owns SQL language, semantics, errors and capabilities | **No.** Already in `backend/app/sql_frontend/`; strengthen it (type contract, SQLSTATE errors, registry). |
+| T1. LakeSpace owns SQL language, semantics, errors and capabilities | **No.** Already in `backend/app/sql_frontend/`; strengthen it (type contract, SQLSTATE errors, registry). |
 | T2. Open table format (Iceberg) and a Polaris catalog, portable to other engines | **No.** StarRocks supports Iceberg REST/Polaris and INSERT into Iceberg. |
-| T3. Native Stream/Task/Pipe/Dynamic Table | **No.** Nova already runs Streams, Tasks and Pipes on StarRocks; Dynamic Tables can be built on them. |
+| T3. Native Stream/Task/Pipe/Dynamic Table | **No.** LakeSpace already runs Streams, Tasks and Pipes on StarRocks; Dynamic Tables can be built on them. |
 | T4. Automatic table maintenance | Not for StarRocks native tables (the engine manages them). Iceberg tables need a maintenance engine whatever the query engine. |
 | T5. Drop the JVM and FE patches; an embeddable, extensible Rust engine | **Yes.** The only goal that truly requires a replacement. |
-| T6. Better cost or performance | **Unknown.** No measured Nova StarRocks baseline exists. |
+| T6. Better cost or performance | **Unknown.** No measured LakeSpace StarRocks baseline exists. |
 
 ## 2. Options
 
 ### Option A: full replacement as specified
 
-DataFusion, Ballista, a Nova Rust compiler and Iceberg/Polaris replace
+DataFusion, Ballista, a LakeSpace Rust compiler and Iceberg/Polaris replace
 StarRocks for every workload.
 
 - **For:** full control, no JVM patches, one open format, matches the spec's
@@ -33,9 +33,9 @@ StarRocks for every workload.
   Ranger and authentication must be rebuilt; three pre-release upstreams move
   every 6 to 8 weeks; the product roadmap stalls or costs double.
 - **Main risk:** no evidence that the end result is faster or cheaper for
-  Nova's workload.
+  LakeSpace's workload.
 
-### Option B: strangler / two engines behind a Nova engine interface
+### Option B: strangler / two engines behind a LakeSpace engine interface
 
 Formalize an engine port in `sql_frontend` and the connection layer.
 StarRocks stays the default engine. DataFusion (local first, Ballista later)
@@ -58,7 +58,7 @@ StarRocks stays the only compute engine. Adopt from the spec: the benchmark
 protocol, unknown-commit discipline, type/error contract and feature
 registry, Iceberg/Polaris as an open format through the StarRocks Iceberg
 catalog, storage safety and maintenance for Iceberg tables, and Dynamic Tables
-on Nova Streams/Tasks.
+on LakeSpace Streams/Tasks.
 
 - **For:** lowest cost, no regressions, reuses the Ranger, patch and Streams
   investment, still meets T1 to T4.
@@ -75,9 +75,9 @@ Option A is not committed for now. Reasons:
    need.
 2. Upstream does not yet support A safely. Ballista Iceberg is unpublished,
    carries plain-text credentials and plans one task per scan; iceberg-rust
-   releases only `fast_append`; AQE fails when a stage output is lost. Nova
+   releases only `fast_append`; AQE fails when a stage output is lost. LakeSpace
    would carry work that belongs upstream.
-3. There is no baseline. Without a StarRocks p95 for Nova dashboards, a
+3. There is no baseline. Without a StarRocks p95 for LakeSpace dashboards, a
    "within 1.5x" gate means nothing.
 4. Opportunity cost. Fifteen spec files and about 150 test IDs equal the work
    of a full database team. Product features (Studio, Dataviz, Neva) would
@@ -88,7 +88,7 @@ Option A is not committed for now. Reasons:
 
 Revisit after milestone R2 (section 4). Criteria to move to A: G2 passes on
 real data; Track B shows DataFusion/Ballista within 1.5x of StarRocks external
-Iceberg on Nova's BI corpus; iceberg-rust has released overwrite/row-delta;
+Iceberg on LakeSpace's BI corpus; iceberg-rust has released overwrite/row-delta;
 and the owner approves the team and duration.
 
 ## 3. First small, safe steps (no product behavior change)
@@ -96,7 +96,7 @@ and the owner approves the team and duration.
 | # | Step | Output | Why it is safe |
 |---|---|---|---|
 | S1 | **Engine strategy ADR** recording the owner's answers to section 6, referencing this analysis | `docs/architecture/native-engine/ADR-001-engine-strategy.md` | Documentation only |
-| S2 | **Workload inventory** (DISC-001/002): export query shapes from Nova query history in PostgreSQL, group by class (KPI, Top-K, crossfilter, drill, time intelligence, ETL, DML), list table types (primary key/duplicate/aggregate), materialized views, indexes, ingestion and BI clients | `docs/architecture/native-engine/WORKLOAD_INVENTORY.md` and a redacted SQL corpus | Read-only on metadata; no raw user data |
+| S2 | **Workload inventory** (DISC-001/002): export query shapes from LakeSpace query history in PostgreSQL, group by class (KPI, Top-K, crossfilter, drill, time intelligence, ETL, DML), list table types (primary key/duplicate/aggregate), materialized views, indexes, ingestion and BI clients | `docs/architecture/native-engine/WORKLOAD_INVENTORY.md` and a redacted SQL corpus | Read-only on metadata; no raw user data |
 | S3 | **Benchmark harness** following BENCHMARK_PROTOCOL (manifest, canonical oracle, cold/warm, open/closed loop) that runs the S2 corpus against **today's StarRocks** through the normal product path (QueryService/proxy as a non-root user) | `backend/tests/benchmark/engine/` and a p50/p95/p99 baseline report | Read-only; uses the existing stack (check `docker compose ls`/`docker ps` first, per `AGENTS.md`) |
 | S4 | **Formal Engine Port**: one `EngineSession` protocol (connect as the caller with one role, execute, catalog introspection, output schema, capability, transaction runner) with **one StarRocks implementation**. Move `asyncmy`/`db.user_conn` calls in application modules to this port in stages. | Refactor with no behavior change; consumer tests stay green | No new engine, flag or parallel path. Lowers coupling from 33 files with direct connections. |
 | S5 | **Type and error contract** (SQL spec §3, §5) as documentation plus conformance tests against StarRocks (decimal, timestamp/DST, NULL ordering, overflow) | `tests/integration/sql_contract/` | Documents current behavior; useful under every option |
@@ -111,16 +111,16 @@ S1 to S5 are valuable under all three options and do not lock in a choice.
 - **Exit gate:** StarRocks BI baseline signed off (p50/p95/p99 per class,
   8/32/64 clients, cold/warm, result cache off); workload inventory complete;
   Engine Port covers QueryService, the proxy, the Dataviz dataset service and
-  assistant `query_execute`; all Nova backend gates green.
+  assistant `query_execute`; all LakeSpace backend gates green.
 
 ### Phase R1: isolated DataFusion spike (parallel, 4 to 6 weeks, separate repository or worktree, outside the product path)
 
 - Compatibility matrix DataFusion 55/56 × Ballista 55/56 × iceberg-rust 0.11 ×
   datafusion-iceberg (DISC-003/004).
 - Ballista with one scheduler and 2 to 3 executors in a separate,
-  **owner-approved** Compose stack (must not duplicate Nova's FE/BE stack).
+  **owner-approved** Compose stack (must not duplicate LakeSpace's FE/BE stack).
 - Prototype a multi-partition Iceberg scan (the core of
-  `NovaDistributedIcebergScan`) over test tables written by Iceberg Java or
+  `LakeSpaceDistributedIcebergScan`) over test tables written by Iceberg Java or
   PyIceberg, with position and equality deletes and schema evolution.
 - **Exit gate (G2-lite):** at least 2 executor IDs read different partitions;
   results match the reference reader on ICE-001/003/004/005; no credentials in
@@ -147,7 +147,7 @@ S1 to S5 are valuable under all three options and do not lock in a choice.
 
 ### Phase C3: Dynamic Tables and stronger Streams/Tasks (8 to 12 weeks)
 
-- Dynamic Table full refresh on Nova Streams/Tasks; `TARGET_LAG` as a
+- Dynamic Table full refresh on LakeSpace Streams/Tasks; `TARGET_LAG` as a
   freshness objective; keep the existing `WHEN` and/or/not.
 - **Exit gate:** DYN-001/002, STR-004/005/006, CDC-001/003.
 
@@ -159,7 +159,7 @@ S1 to S5 are valuable under all three options and do not lock in a choice.
 2. **B2:** Ballista for selected read-only Iceberg tables (explicit
    per-object routing in the registry).
 3. **B3:** write path only after iceberg-rust releases overwrite/row-delta or
-   Nova approves owning its own snapshot producer.
+   LakeSpace approves owning its own snapshot producer.
 
 Gates for each step: G1, G2, G5 plus a Track A benchmark for the moved
 workload.
@@ -183,7 +183,7 @@ Follow the spec's M0 to M6 with these mandatory additions:
 | Risk | Impact | Mitigation |
 |---|---|---|
 | Upstream churn (a major release every 6 to 8 weeks in 3 projects) | Repeated upgrade cost; broken codecs | Strict pins, scheduled quarterly upgrades, compile matrix in CI, avoid internal APIs |
-| iceberg-rust write actions not released | M3/M4 delayed or Nova owns a fork | Gate B3/M3 on upstream releases; contribute to PR #3300/#2203 instead of forking |
+| iceberg-rust write actions not released | M3/M4 delayed or LakeSpace owns a fork | Gate B3/M3 on upstream releases; contribute to PR #3300/#2203 instead of forking |
 | Ranger semantics differ in a new engine | Data leakage (G5) | Automated equivalence tests: each policy tested on the patched FE and the new evaluator; fail closed |
 | BI latency regression | Slow dashboards | S3 baseline first; Track A per workload before moving anything; local router; MVs/cache |
 | Two engines with different semantics (option B) | Different results for the same query | Per-object routing (not per query); one engine per object; mandatory differential tests |
@@ -211,7 +211,7 @@ tables · (c) Not yet.
 
 **Q4. Public SQL dialect going forward?**
 (a) Stay StarRocks-compatible (backticks, StarRocks functions) · (b) A new
-Nova dialect plus a migration tool for saved SQL · (c) Two dialects with a
+LakeSpace dialect plus a migration tool for saved SQL · (c) Two dialects with a
 language version per session.
 
 **Q5. Client protocol?**
@@ -219,13 +219,13 @@ language version per session.
 beside MySQL · (c) Replace with Flight SQL/REST as specified.
 
 **Q6. Authentication if StarRocks is replaced?**
-(a) External IdP (OIDC/LDAP) · (b) A Nova user store in PostgreSQL · (c)
-Defer; keep StarRocks. This changes the "StarRocks authenticates Nova users"
+(a) External IdP (OIDC/LDAP) · (b) A LakeSpace user store in PostgreSQL · (c)
+Defer; keep StarRocks. This changes the "StarRocks authenticates LakeSpace users"
 contract in `AGENTS.md`.
 
 **Q7. Ranger?**
-(a) Keep it as policy store and decision point; Nova builds an equivalent
-evaluator for the new engine · (b) Replace with a Nova policy engine · (c)
+(a) Keep it as policy store and decision point; LakeSpace builds an equivalent
+evaluator for the new engine · (b) Replace with a LakeSpace policy engine · (c)
 Keep it in the StarRocks FE (option C).
 
 **Q8. Two engines allowed during the transition?**

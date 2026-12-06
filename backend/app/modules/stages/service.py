@@ -159,7 +159,7 @@ class StageService:
         """Create a boto3 S3 client pointed at the stage's storage connection.
 
         Credentials, endpoint and bucket all come from the named connection in
-        `nova.yaml`. If the connection has no credentials configured the client
+        `lakespace.yaml`. If the connection has no credentials configured the client
         is still built (boto3 supports anonymous/instance-profile auth) rather
         than silently falling back to a hardcoded default.
 

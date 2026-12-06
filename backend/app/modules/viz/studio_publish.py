@@ -3,7 +3,7 @@
 One server-side path serves the "Add to Dataviz" button on an agent answer or
 a notebook table (docs/arch-19-studio-dataviz.md):
 
-* :func:`check` reads each located result back from Nova's own record of it
+* :func:`check` reads each located result back from LakeSpace's own record of it
   (:mod:`app.modules.viz.studio_results`) and decides, without running a query,
   whether a native chart can show the same thing. Supported results get a
   signed ``preview_ref`` bound to the caller; it carries no SQL or rows.
@@ -32,7 +32,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import ValidationError
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 
 from .studio_results import (
     Locator,
@@ -426,7 +426,7 @@ async def editable_dashboards(
             # The document store pages at most 100 rows.
             rows = await _documents().browse(user, space.id, kind="dashboard", draft=True,
                                              limit=100)
-        except NovaException:
+        except LakeSpaceException:
             continue
         for row in rows:
             title = str(row.get("title") or "Untitled dashboard")
@@ -457,7 +457,7 @@ class Target:
     title: str | None = None
 
 
-def _explain(exc: NovaException) -> PublishError:
+def _explain(exc: LakeSpaceException) -> PublishError:
     status = exc.status_code
     if status == 401:
         return PublishError("Your sign-in has expired. Sign in again, then add the chart.",
@@ -492,17 +492,30 @@ def operation_base(user: dict[str, Any], idempotency_key: str, ref: str, target:
 
 async def source_database(sql: str, user: dict[str, Any]) -> str:
     """The database the result's query reads, from its own qualified names."""
+    from app.modules.assistant.tools.policy import analyze_as_caller, classify_analysis
     from app.sql_frontend.analysis.lineage import read_query_sources
+    from app.sql_frontend.engine import current_engine
     from app.sql_frontend.errors import SQLFrontendError
     from app.sql_frontend.parser import parse_statement_async, run_sql_cpu
 
     fallback = str(user.get("database") or "")
-    try:
-        parsed = await parse_statement_async(sql)
-        names = await run_sql_cpu(len(sql), read_query_sources, parsed, database=fallback)
-    except SQLFrontendError:
-        names = ()
-    database = next((name.database for name in names if name.database), None)
+    engine = current_engine()
+    if engine.analyzes_statements:
+        analysis = await analyze_as_caller(sql, user=user, database=fallback or None, engine=engine)
+        database = None
+        if (analysis and len(analysis.statements) == 1
+                and analysis.statements[0].kind == "query"
+                and classify_analysis(sql, analysis)[0] == "read_only"):
+            sources = analysis.statements[0].objects_with("read")
+            database = next((obj.name[0] for obj in sources
+                             if obj.kind == "relation" and len(obj.name) == 3), None)
+    else:
+        try:
+            parsed = await parse_statement_async(sql)
+            names = await run_sql_cpu(len(sql), read_query_sources, parsed, database=fallback)
+        except SQLFrontendError:
+            names = ()
+        database = next((name.database for name in names if name.database), None)
     if not database:
         raise PublishError(
             "The query behind this result does not name the database it reads, so Dataviz "
@@ -555,7 +568,7 @@ async def _attach_sql(
                 _datasets().create_in_dashboard, user, dashboard_id, request,
                 operation_id=operation_id, expected_revision=revision))
             return
-        except NovaException as exc:
+        except LakeSpaceException as exc:
             if exc.status_code == 409 and attempt == 1 and "SCHEMA_STALE" not in exc.message:
                 continue
             raise
@@ -582,7 +595,7 @@ async def _already_on(
     for reference in dashboard.datasets:
         try:
             _, dataset = await _dataset(user, reference.dataset_id, reference.revision)
-        except NovaException:
+        except LakeSpaceException:
             continue
         source = getattr(dataset, "source", None)
         if isinstance(source, SqlSource) and normal_sql(source.sql) == sql:
@@ -597,7 +610,7 @@ async def _already_on(
             try:
                 snapshot = await _documents().read(user, widget.chart_ref.chart_id,
                                                    draft=True)
-            except NovaException:
+            except LakeSpaceException:
                 continue
             chart = snapshot.get("definition")
             if (isinstance(chart, ChartDefinition) and chart.dataset_id == dataset_id
@@ -813,7 +826,7 @@ async def publish(
         receipt = await place_chart(user, dashboard_id, base, workspace, chart)
     except Refusal as exc:
         raise PublishError(str(exc)) from exc
-    except NovaException as exc:
+    except LakeSpaceException as exc:
         raise _explain(exc) from exc
     return {
         "operation_id": str(base),

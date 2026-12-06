@@ -1,6 +1,6 @@
 import type { CellKind, RuntimeStatus } from "./types";
 
-export const NOVA_TABLE_MIME = "application/x-nova-table";
+export const NOVA_TABLE_MIME = "application/x-lakespace-table";
 
 /** Starter code for a data file dropped onto the notebook. */
 export function cellForFile(path: string): { kind: CellKind; source: string } | null {
@@ -78,6 +78,15 @@ export function needsScripts(markup: string): boolean {
   return /<(?:script|iframe)[\s>]/i.test(markup);
 }
 
+/**
+ * The page interactive output runs in (`public/output-frame.html`). A
+ * `srcdoc` frame would inherit the app's own Content-Security-Policy, which
+ * allows no inline scripts; this page is served with
+ * {@link INTERACTIVE_POLICY} as its own policy instead
+ * (`docker/frontend/nginx.conf`), and receives the output by `postMessage`.
+ */
+export const OUTPUT_FRAME = "/output-frame.html";
+
 /** CSP of an interactive output: inline and blob scripts, and no network at all. */
 export const INTERACTIVE_POLICY =
   "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: data:; " +
@@ -132,4 +141,23 @@ export function columnKind(type: string): ColumnKind {
  */
 export function controlOwnsKey(target: HTMLElement, canvas: EventTarget): boolean {
   return target !== canvas && Boolean(target.closest('button, a[href], [role="button"]'));
+}
+
+/** The page a notebook output frame shows: the markup under its policy, with
+ * the storage stand-ins and the height reporter for interactive output. */
+export function framePage(
+  markup: string,
+  interactive: boolean,
+  colors: { foreground: string; background: string; border: string },
+): string {
+  const policy = interactive
+    ? INTERACTIVE_POLICY
+    : "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
+  const sizing = interactive
+    ? "<script>(function(){var send=function(){parent.postMessage({novaFrameHeight:" +
+      "document.documentElement.scrollHeight},'*')};new ResizeObserver(send)" +
+      ".observe(document.documentElement);window.addEventListener('load',send);send()})()</script>"
+    : "";
+  const shim = interactive ? `<script>${STORAGE_SHIM}</script>` : "";
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}">${shim}<style>body{margin:8px;font:13px/1.45 system-ui,sans-serif;color:${colors.foreground};background:${colors.background}}table{border-collapse:collapse}td,th{border:1px solid ${colors.border};padding:2px 6px}</style></head><body>${markup}${sizing}</body></html>`;
 }

@@ -18,7 +18,7 @@ they are asserted here rather than in the unit suite. Both landed upstream in
    wall-clock value even when the session ``time_zone`` is not UTC.
 
 StarRocks is optional: when unreachable the module skips rather than fails.
-Point at an already-running engine via ``NOVA_ORCH_SR_PORT`` (default 29030,
+Point at an already-running engine via ``LAKESPACE_ORCH_SR_PORT`` (default 29030,
 the test compose port). The Parquet suite uploads its own committed fixture to
 the stage object store, so no out-of-band seed step is required beyond the
 engine reachability the fixture checks.
@@ -42,11 +42,11 @@ from tests.integration._stack import (
     shared_stack_host_port,
 )
 
-_EXPLICIT_PORT = os.getenv("NOVA_ORCH_SR_PORT")
-SR_HOST = os.getenv("NOVA_ORCH_SR_HOST", "127.0.0.1")
-SR_PORT = engine_port(_EXPLICIT_PORT, "NOVA_TEST_FE_MYSQL_PORT", 29030)
-SR_USER = os.getenv("NOVA_ORCH_SR_USER", "root")
-SR_PASSWORD = os.getenv("NOVA_ORCH_SR_PASSWORD") or root_password()
+_EXPLICIT_PORT = os.getenv("LAKESPACE_ORCH_SR_PORT")
+SR_HOST = os.getenv("LAKESPACE_ORCH_SR_HOST", "127.0.0.1")
+SR_PORT = engine_port(_EXPLICIT_PORT, "LAKESPACE_TEST_FE_MYSQL_PORT", 29030)
+SR_USER = os.getenv("LAKESPACE_ORCH_SR_USER", "root")
+SR_PASSWORD = os.getenv("LAKESPACE_ORCH_SR_PASSWORD") or root_password()
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures"
 PARQUET_FIXTURE = FIXTURE_DIR / "utc_flag_false_int64_ts.parquet"
@@ -188,7 +188,7 @@ class TestParquetUtcFlagFalseIsWallClock:
 
         from app.core.config import get_storage_connection, to_docker_endpoint
 
-        minio_port = shared_stack_host_port("NOVA_TEST_MINIO_PORT", 29000)
+        minio_port = shared_stack_host_port("LAKESPACE_TEST_MINIO_PORT", 29000)
         connection = replace(
             get_storage_connection("production"),
             endpoint=f"http://127.0.0.1:{minio_port}",

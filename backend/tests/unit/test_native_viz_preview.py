@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from app.core.exceptions import NovaException
+from app.core.exceptions import LakeSpaceException
 from app.modules.viz.contracts.authoring import DatasetPreviewRequest
 from app.modules.viz.contracts.common import FloatValue
 from app.modules.viz.contracts.datasets import DatasetField
@@ -143,7 +143,7 @@ async def test_sink_keeps_only_requested_rows_and_reports_a_real_lookahead():
     await sink.rows([[1], [2], [3]])
     assert [row[0].value for row in sink.values] == ["1", "2"]
     assert sink.has_more and sink.count == 3
-    with pytest.raises(NovaException, match="Invalid preview result"):
+    with pytest.raises(LakeSpaceException, match="Invalid preview result"):
         await sink.rows([[4]])
 
 
@@ -153,7 +153,7 @@ async def test_sink_rejects_total_encoded_bytes_before_storing_more_rows():
     )
     sink = PreviewRows(fields, 100)
     await sink.begin([f.source_column for f in fields], ())
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         for _ in range(4):
             await sink.rows([["x" * 4096] * 100])
     assert error.value.status_code == 413
@@ -162,10 +162,10 @@ async def test_sink_rejects_total_encoded_bytes_before_storing_more_rows():
 
 async def test_sink_never_echoes_invalid_values_and_rejects_changed_columns():
     sink = PreviewRows((field("integer"),), 1)
-    with pytest.raises(NovaException, match="SCHEMA_STALE"):
+    with pytest.raises(LakeSpaceException, match="SCHEMA_STALE"):
         await sink.begin(["other"], ())
     await sink.begin(["value"], ())
-    with pytest.raises(NovaException) as error:
+    with pytest.raises(LakeSpaceException) as error:
         await sink.rows([["private-cell-marker"]])
     assert "private-cell-marker" not in str(error.value)
     assert sink.values == []

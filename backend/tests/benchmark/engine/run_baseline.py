@@ -1,14 +1,14 @@
-"""Run the StarRocks BI baseline through Nova's product path (C1 S3).
+"""Run the StarRocks BI baseline through LakeSpace's product path (C1 S3).
 
-Run from ``backend/`` against an existing, running Nova stack; this command
+Run from ``backend/`` against an existing, running LakeSpace stack; this command
 never starts, stops or recreates containers::
 
-    NOVA_BENCH_USER=<non-root user> NOVA_BENCH_PASSWORD=<password> \\
+    LAKESPACE_BENCH_USER=<non-root user> LAKESPACE_BENCH_PASSWORD=<password> \\
     uv run python -m tests.benchmark.engine.run_baseline --out <directory>
 
 The user signs in exactly as the browser does (``/auth/login``) and every
-statement runs through ``POST /query/execute``: the Nova SQL frontend, Ranger
-and audit apply. ``root`` is refused. Without ``NOVA_BENCH_USER`` the
+statement runs through ``POST /query/execute``: the LakeSpace SQL frontend, Ranger
+and audit apply. ``root`` is refused. Without ``LAKESPACE_BENCH_USER`` the
 ``docker/.env`` test principals are used (``--principal steward|admin``). The
 password is never printed or written.
 
@@ -60,7 +60,7 @@ def _rates(text: str) -> list[float]:
 
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--api", default=os.environ.get("NOVA_API",
+    parser.add_argument("--api", default=os.environ.get("LAKESPACE_API",
                                                         "http://127.0.0.1:8000/api/v1"))
     parser.add_argument("--principal", choices=("steward", "admin"), default="steward")
     parser.add_argument("--role", default=None, help="Active role to switch to after sign-in")
@@ -160,13 +160,13 @@ async def manifest(executor: Executor, *, database: str, active_role: str,
 async def _session(args: argparse.Namespace) -> tuple[Any, str]:
     from tests.benchmark.nova_session import Principal, principal, sign_in
 
-    user = os.environ.get("NOVA_BENCH_USER")
-    who = (Principal(user, os.environ["NOVA_BENCH_PASSWORD"], args.role) if user
+    user = os.environ.get("LAKESPACE_BENCH_USER")
+    who = (Principal(user, os.environ["LAKESPACE_BENCH_PASSWORD"], args.role) if user
            else principal(args.principal))
     if args.role:
         who.role = args.role
     if who.username.strip().casefold() == "root":
-        raise BaselineRefused("The baseline runs as a Nova user, never as root")
+        raise BaselineRefused("The baseline runs as a LakeSpace user, never as root")
     session = await sign_in(who, api=args.api)
     client = session.nova()
     me = await client.get("/auth/me")

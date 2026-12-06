@@ -86,7 +86,7 @@ async def lab(monkeypatch):
                         slug="Employee",
                         label="Employee",
                         definition=(
-                            "Derived by Nova from retail_sales; a steward should confirm it."
+                            "Derived by LakeSpace from retail_sales; a steward should confirm it."
                         ),
                     ),
                 ),

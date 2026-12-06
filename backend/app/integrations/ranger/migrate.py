@@ -1,12 +1,12 @@
-"""Read Ranger and write the Nova policy migration plan (ADR-003 D1.6).
+"""Read Ranger and write the LakeSpace policy migration plan (ADR-003 D1.6).
 
-Read-only: it reads the roles and policies of Nova's Ranger service and
+Read-only: it reads the roles and policies of LakeSpace's Ranger service and
 writes files. Nothing is applied to any engine or to Ranger.
 
     python -m app.integrations.ranger.migrate --out DIR [--column-types FILE]
         [--snapshot FILE | --from-snapshot FILE]
 
-* ``DIR/nova_grants.sql``: Nova statements in apply order.
+* ``DIR/nova_grants.sql``: LakeSpace statements in apply order.
 * ``DIR/report.json``: the summary, notes, every policy that was not
   translated with its item and reason, information entries (translations
   to know about that need no decision, such as ``mask_hash_as_null``), and
@@ -14,18 +14,18 @@ writes files. Nothing is applied to any engine or to Ranger.
 
 ``--snapshot FILE`` also writes what was read from Ranger to ``FILE``, so the
 plan can be made again offline and the equivalence check (ADR-003 D1.7) tests
-Nova against the same roles and policies. ``--from-snapshot FILE`` makes the
+LakeSpace against the same roles and policies. ``--from-snapshot FILE`` makes the
 plan from such a file instead of reading Ranger. Both name the snapshot's
 SHA-256 in the report.
 
-``--column-types`` is a JSON object from ``database.table.column`` to the Nova
+``--column-types`` is a JSON object from ``database.table.column`` to the LakeSpace
 type the table migration (ADR-003 D4) gives that column. Row access and
 masking policies need it for their argument types; without it they are
 reported with ``column_type_unknown``.
 
 The exit status is 0 when the report is empty and 3 when it is not: a
 non-empty report needs an owner decision before cutover. It is 4, with no
-plan written, when Ranger role names differ only in case: Nova folds role
+plan written, when Ranger role names differ only in case: LakeSpace folds role
 names to lowercase, so they would become one role.
 """
 
@@ -43,6 +43,7 @@ from typing import Any
 
 from app.integrations.ranger.migration import (
     NamespaceMap,
+    ObjectNameCollision,
     RoleNameCollision,
     render_sql,
     translate,
@@ -121,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--column-types", type=Path)
-    parser.add_argument("--schema", default="PUBLIC", help="Nova schema for migrated tables")
+    parser.add_argument("--schema", default="public", help="LakeSpace schema for migrated tables")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--snapshot", type=Path, help="also write what was read from Ranger")
     source.add_argument("--from-snapshot", type=Path, help="plan from a snapshot, not Ranger")
@@ -156,9 +157,10 @@ def main(argv: list[str] | None = None) -> int:
             roles, policies, namespace=NamespaceMap(schema=args.schema),
             column_types=column_types,
         )
-    except RoleNameCollision as collision:
-        # Nova folds role names to lowercase; no plan is written for roles
-        # that would merge. A snapshot, if asked for, is already written.
+    except (RoleNameCollision, ObjectNameCollision) as collision:
+        # LakeSpace folds role names and plain object names to lowercase; no plan
+        # is written for names that would merge. A snapshot, if asked for, is
+        # already written.
         print(f"error: {collision}", file=sys.stderr)
         return 4
     args.out.mkdir(parents=True, exist_ok=True)

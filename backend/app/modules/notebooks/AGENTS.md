@@ -28,12 +28,12 @@ Also read the [Workspace guide](../workspaces/AGENTS.md) for file changes,
   travels inside JSON quoted by `repr`. The scoped notebook data token uses
   the existing one-time file handoff, never code or environment. Infrastructure,
   provider and catalog credentials never enter the kernel through any channel.
-- Nova data in a notebook is governed by the proxy: a notebook data token
+- LakeSpace data in a notebook is governed by the proxy: a notebook data token
   (`access_control/data_tokens.py`, purpose `notebook`) bound to the session
   and the runtime. Do not give a runtime another credential; catalog
   credentials never enter the sandbox.
 - Writes the kernel cannot do through the proxy (stages, Postgres, Snowflake,
-  large Nova writes) are requests the worker does as the runtime's user
+  large LakeSpace writes) are requests the worker does as the runtime's user
   (`runtime/rpc.py`). Add new request kinds there, through the owning service
   and its authorization (stage access, Ranger write-back), never with a
   service account.
@@ -41,8 +41,8 @@ Also read the [Workspace guide](../workspaces/AGENTS.md) for file changes,
   per-person generations, claims, fencing, token revocation and reconnect state;
   test concurrent controllers, stale workers and dependency loss. The approved
   target keeps durable lifecycle authority in PG and Redis as transport/cache.
-- The kernel side is `docker/notebook-runtime/nova_runtime`; its tests run in
-  the image: `docker build -t nova-notebook-runtime:dev docker/notebook-runtime`
-  then `docker run --rm --entrypoint python nova-notebook-runtime:dev -m pytest
-  -q -p no:cacheprovider /opt/nova/tests`.
+- The kernel side is `docker/notebook-runtime/lakespace_runtime`; its tests run in
+  the image: `docker build -t lakespace-notebook-runtime:dev docker/notebook-runtime`
+  then `docker run --rm --entrypoint python lakespace-notebook-runtime:dev -m pytest
+  -q -p no:cacheprovider /opt/lakespace/tests`.
 - Live check against a running dev stack: `scripts/notebook_live_check.py`.

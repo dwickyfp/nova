@@ -9,7 +9,7 @@ Paths below are repository-relative; local Python commands run from `backend/`.
 ## Security ownership
 
 - StarRocks authenticates principals and owns role-marker assignments/defaults
-  until the W5 cutover. The prepared replacement is the Nova PG user store
+  until the W5 cutover. The prepared replacement is the LakeSpace PG user store
   ([USER_STORE.md](../../../../docs/architecture/native-engine/USER_STORE.md)).
   User-data authorization is principal + exactly one active role
   + Ranger policy, including row filters and masks in the patched FE.
@@ -63,7 +63,7 @@ runbook. Its local acceptance command runs inside the configured backend
 container, from the repository root:
 
 ```bash
-docker compose -f docker/docker-compose-engine.yml exec nova-backend python scripts/verify_ranger_e2e.py
+docker compose -f docker/docker-compose-engine.yml exec lakespace-backend python scripts/verify_ranger_e2e.py
 ```
 
 This requires the running `app` profile and the documented Alice/Bob policy
