@@ -1,9 +1,9 @@
 """``SHOW PIPES``, ``DESC PIPE`` and ``information_schema.pipes`` / ``pipe_files``.
 
-Pipes live in Nova's metadata, not in the engine, so their rows are rendered as
+Pipes live in LakeSpace's metadata, not in the engine, so their rows are rendered as
 a typed derived table and the caller's own SQL (``WHERE``, ``ORDER BY``,
 ``LIMIT``, joins, projections) runs over it on the engine as the caller. Column
-names are the StarRocks ones; ``OWNER_ROLE`` is added because a Nova pipe
+names are the StarRocks ones; ``OWNER_ROLE`` is added because a LakeSpace pipe
 belongs to a role. Only the pipes of the caller's active role are rendered
 (administrators see every pipe).
 """

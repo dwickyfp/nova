@@ -3,12 +3,12 @@
 * ``nova_meta.config_object_tags`` holds tags, one row per securable id and tag
   key; ``nova_meta.catalog_annotations`` holds the business comment, the owner,
   and, for columns, the classification. The engine's own comment stays in the
-  synced object and column rows; this comment is Nova's.
+  synced object and column rows; this comment is LakeSpace's.
 * Rows outlive the object they describe: a dropped securable keeps its metadata.
 * Reads and writes go through :class:`.metadata_repository.CatalogMetadataRepository`
   in the caller's transaction; :mod:`.governance` authorizes and audits them.
 
-Before Nova Catalog, ``CONFIG_OBJECT_TAGS`` keyed tags by an object type and a
+Before LakeSpace Catalog, ``CONFIG_OBJECT_TAGS`` keyed tags by an object type and a
 ``db.table[.column]`` name. Those rows (kept as ``CONFIG_OBJECT_TAGS_LEGACY``)
 are mapped to securable ids by the one-shot metadata import, not at startup;
 :func:`legacy_securable` is the mapping it applies.

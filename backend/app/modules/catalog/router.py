@@ -1,4 +1,4 @@
-"""Nova Catalog API (``/api/v1/catalog``).
+"""LakeSpace Catalog API (``/api/v1/catalog``).
 
   GET    /catalogs                                    → catalogs the caller can see
   POST   /catalogs/refresh                            → reconcile every catalog (admin)

@@ -1,13 +1,13 @@
 """Capture writes to a stream source: the source change and its journal, atomically.
 
-When a statement writes a table that has Streams (a *source*), Nova does not
+When a statement writes a table that has Streams (a *source*), LakeSpace does not
 send it to the engine as written. The coordinator:
 
 1. authorizes the write for the caller's active role in Ranger (the same check
    notebook write-back uses), because the commit itself runs as the stream
    writer account;
 2. under the source's lock, verifies the source against the engine version
-   (a write that bypassed Nova blocks the source instead of being missed);
+   (a write that bypassed LakeSpace blocks the source instead of being missed);
 3. reads the rows the statement affects **as the caller** (so the caller's own
    privileges decide what the statement may read) and computes the exact
    after images with the engine (``CAST`` to each column's type);
@@ -17,7 +17,7 @@ send it to the engine as written. The coordinator:
    lineage rows, and the source change expressed as literal after images (an
    upsert) or literal keys (a delete). Any error rolls the transaction back;
 6. checks that the source's engine version moved by exactly one and records
-   the commit in Nova's commit index. Anything else blocks the source.
+   the commit in LakeSpace's commit index. Anything else blocks the source.
 
 Supported: ``INSERT INTO t [(all columns)] VALUES …`` / ``SELECT …``,
 ``UPDATE t SET … [WHERE …]``, ``DELETE FROM t [WHERE …]``, ``TRUNCATE TABLE t``
@@ -599,7 +599,7 @@ class CaptureCoordinator:
 
 
 def base_row_id(record: SourceRecord, key: str) -> str:
-    """The lineage of a row that existed before Nova first captured it."""
+    """The lineage of a row that existed before LakeSpace first captured it."""
     return hashlib.sha256(f"{record.source_id}:{record.epoch}:base:{key}".encode()).hexdigest()
 
 
