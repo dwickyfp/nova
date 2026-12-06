@@ -243,14 +243,14 @@ create_connection ::= CREATE [ OR REPLACE ] CONNECTION [ IF NOT EXISTS ] object_
 --           ENDPOINT = string, SECRET = string (a reference to a managed secret)
 -- optional: COMMENT
 
--- source: ddl.md#6-model-v1x-and-semantic-view-p2
+-- source: ddl.md#6-model-v1-and-semantic-view-p2
 create_model ::= CREATE [ OR REPLACE ] MODEL [ IF NOT EXISTS ] object_name
                  property+ AS query
--- properties: TYPE = FORECAST | CLASSIFICATION | REGRESSION | ANOMALY
+-- properties: TYPE = FORECAST | CLASSIFICATION | REGRESSION | ANOMALY | CLUSTERING
 --             TARGET = column_name, TIMESTAMP_COLUMN = column_name,
 --             SERIES = ( list(column_name) ), OPTIONS = ( property+ ), COMMENT
 
--- source: ddl.md#6-model-v1x-and-semantic-view-p2
+-- source: ddl.md#6-model-v1-and-semantic-view-p2
 create_semantic_view ::= CREATE [ OR REPLACE ] SEMANTIC VIEW [ IF NOT EXISTS ] object_name
     TABLES '(' list(sv_table) ')'
     [ RELATIONSHIPS '(' list(sv_relationship) ')' ]
@@ -258,13 +258,13 @@ create_semantic_view ::= CREATE [ OR REPLACE ] SEMANTIC VIEW [ IF NOT EXISTS ] o
     [ METRICS '(' list(sv_item) ')' ]
     property*
 
--- source: ddl.md#6-model-v1x-and-semantic-view-p2
+-- source: ddl.md#6-model-v1-and-semantic-view-p2
 sv_table        ::= identifier AS object_name [ PRIMARY KEY '(' list(column_name) ')' ]
 
--- source: ddl.md#6-model-v1x-and-semantic-view-p2
+-- source: ddl.md#6-model-v1-and-semantic-view-p2
 sv_relationship ::= identifier '(' list(column_name) ')' REFERENCES identifier
 
--- source: ddl.md#6-model-v1x-and-semantic-view-p2
+-- source: ddl.md#6-model-v1-and-semantic-view-p2
 sv_item         ::= identifier '.' identifier AS expr [ COMMENT '=' string_literal ]
 
 -- source: ddl.md#7-discovery-show-and-describe-v1
@@ -663,6 +663,7 @@ table_ref    ::= object_name [ time_travel | changes_clause ] [ sample_clause ] 
                | dynamic_name [ alias ]
                | '(' query ')' alias
                | TABLE '(' table_function_call ')' [ alias ]
+               | TABLE '(' model_function ')' [ alias ]                   -- §2.6
                | stage_ref [ '(' FORMAT '=>' format_spec ')' ] [ alias ]  -- pipelines.md
                | SEMANTIC_VIEW '(' semantic_view_query ')' [ alias ]       -- [P2]
 
@@ -728,6 +729,14 @@ frame       ::= ( ROWS | RANGE | GROUPS ) ( frame_bound | BETWEEN frame_bound AN
 -- source: query.md#25-window-specification-v1
 frame_bound ::= UNBOUNDED PRECEDING | UNBOUNDED FOLLOWING | CURRENT ROW
               | expr PRECEDING | expr FOLLOWING
+
+-- source: query.md#26-model-functions-v1
+model_function ::= FORECAST '(' MODEL '=>' model_ref ',' HORIZON '=>' integer_literal
+                     [ ',' SERIES '=>' string_literal ] [ ',' LEVEL '=>' integer_literal ] ')'
+                 | PREDICT '(' MODEL '=>' model_ref ',' INPUT '=>' '(' query ')' ')'
+
+-- source: query.md#26-model-functions-v1
+model_ref      ::= identifier | string_literal
 
 -- source: query.md#3-expressions-v1
 expr ::= literal | parameter | column_ref | '(' expr ')' | '(' query ')'
