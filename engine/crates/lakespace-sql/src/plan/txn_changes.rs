@@ -34,7 +34,7 @@ use futures::StreamExt;
 
 use super::engine_error;
 use super::row_change::{RowAssign, RowMatch};
-use super::semantics::nova;
+use super::semantics::lakespace;
 use crate::error::{ErrorCode, LakeSpaceError, Result};
 
 /// One `UPDATE` (with `assign`) or `DELETE` of the target's rows.
@@ -322,7 +322,7 @@ impl ExecutionPlan for ChangesExec {
         let input = self.input.execute(partition, context)?;
         let (changes, projection) = (self.changes.clone(), self.projection.clone());
         let rows = input.map(move |batch| {
-            let applied = apply(&changes, &batch?).map_err(nova)?.rows;
+            let applied = apply(&changes, &batch?).map_err(lakespace)?.rows;
             match &projection {
                 Some(p) => Ok(applied.project(p)?),
                 None => Ok(applied),

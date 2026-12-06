@@ -53,7 +53,7 @@ use datafusion::optimizer::AnalyzerRule;
 
 use crate::error::{ErrorCode, LakeSpaceError};
 
-use super::semantics::{nova, rewrite_plan};
+use super::semantics::{lakespace, rewrite_plan};
 
 pub(crate) const DATE_ADD: &str = "lakespace$date_add";
 pub(crate) const DATE_DIFF: &str = "lakespace$date_diff";
@@ -134,7 +134,7 @@ pub(crate) fn udfs() -> Vec<ScalarUDF> {
 }
 
 fn fail(code: ErrorCode, message: impl Into<String>) -> datafusion::error::DataFusionError {
-    nova(LakeSpaceError::new(code, message))
+    lakespace(LakeSpaceError::new(code, message))
 }
 
 fn mismatch(function: &str, wants: &str) -> datafusion::error::DataFusionError {
@@ -573,7 +573,7 @@ impl Default for ConvertTimezone {
 
 fn zone(name: &str) -> DfResult<chrono_tz::Tz> {
     name.parse().map_err(|_| {
-        nova(
+        lakespace(
             LakeSpaceError::new(
                 ErrorCode::InvalidCast,
                 "convert_timezone needs a time zone name",
@@ -603,7 +603,7 @@ fn session_zone(
 fn instant(zone: chrono_tz::Tz, t: NaiveDateTime) -> DfResult<NaiveDateTime> {
     match zone.from_local_datetime(&t) {
         LocalResult::Single(d) => Ok(d.naive_utc()),
-        LocalResult::None | LocalResult::Ambiguous(..) => Err(nova(
+        LocalResult::None | LocalResult::Ambiguous(..) => Err(lakespace(
             LakeSpaceError::new(
                 ErrorCode::InvalidCast,
                 "a local time in a daylight-saving gap or overlap has no single instant",

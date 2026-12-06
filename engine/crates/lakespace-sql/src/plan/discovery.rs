@@ -59,7 +59,7 @@ const SCHEMA: &str = "s";
 const INFORMATION_SCHEMA: &str = "information_schema";
 
 /// Schema metadata key of a result's warning, for example a truncation.
-pub const WARNING: &str = "nova.warning";
+pub const WARNING: &str = "lakespace.warning";
 
 /// The rows `SHOW` returns when it has no `LIMIT`, and at most otherwise.
 pub const SERVER_LIMIT: usize = 10_000;

@@ -140,7 +140,7 @@ fn coordinator(
 #[derive(Default)]
 struct Ledger {
     /// LakeSpace appends: transaction id and ids.
-    nova: Vec<(String, Range<i64>)>,
+    lakespace: Vec<(String, Range<i64>)>,
     /// External appends: ids, and whether the commit returned.
     external: Vec<(Range<i64>, bool)>,
 }
@@ -193,7 +193,7 @@ async fn lakespace_append(run: &Run, c: &Coordinator) {
     run.ledger
         .lock()
         .unwrap()
-        .nova
+        .lakespace
         .push((txn.intent.txn_id.clone(), ids));
     let commit = c.commit(
         &mut txn,
@@ -702,7 +702,7 @@ async fn maintenance_under_chaos_keeps_every_needed_file_and_every_row() {
     let ledger = std::mem::take(&mut *run.ledger.lock().unwrap());
     let (mut lakespace_done, mut lakespace_aborted) = (0, 0);
     let mut accounted = BTreeSet::new();
-    for (txn_id, ids) in &ledger.nova {
+    for (txn_id, ids) in &ledger.lakespace {
         let state = store.get(txn_id).await.map(|i| i.state);
         let n = present(ids);
         match state {
