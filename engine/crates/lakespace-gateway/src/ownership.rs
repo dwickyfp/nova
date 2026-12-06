@@ -23,8 +23,10 @@ use crate::assertion::ImpersonationGrants;
 use crate::audit::AuditRecord;
 use crate::config::GatewayConfig;
 use crate::metrics::Metrics;
-use crate::objects::ObjectCatalog;
+use crate::objects::{Change, Kind, Object, ObjectCatalog};
 use crate::policy_store::PgOwnership;
+use lakespace_sql::ast::ObjectKind;
+use lakespace_sql::plan::tasks::TaskChange;
 
 /// The policy store's ownership, when `policy_store` is configured. Nothing
 /// connects yet; a bad setting fails the start.
@@ -86,6 +88,24 @@ impl CatalogObjects for ObjectCatalog {
             .collect())
     }
 
+    async fn refresh_owner(&self, id: &str, store: &dyn OwnershipStore) -> Result<()> {
+        let Some(record) = self.by_id(id).await?.filter(|r| r.dropped_at.is_none()) else {
+            return Ok(());
+        };
+        // Read the authority after the catalog revision. A concurrent publication
+        // invalidates this revision and the next pass reads both owners again.
+        if let Some((_, role)) = store
+            .owners(std::slice::from_ref(&record.id))
+            .await?
+            .into_iter()
+            .find(|(key, _)| key == id)
+            && record.owner_role.as_ref() != Some(&role)
+        {
+            publish_owner(self, &record, &role).await?;
+        }
+        Ok(())
+    }
+
     async fn missing(&self, ids: &[String]) -> Result<Vec<String>> {
         ObjectCatalog::missing(self, ids).await
     }
@@ -105,35 +125,20 @@ pub trait LiveObjects: Send + Sync {
     /// The object ID of the live `object`; `None` when there is none, or
     /// for a database, which is not a catalog object.
     async fn live(&self, object: &Securable) -> Result<Option<String>>;
+
+    fn writable_catalog(&self) -> Option<&ObjectCatalog> {
+        None
+    }
 }
 
 #[async_trait]
 impl LiveObjects for ObjectCatalog {
+    fn writable_catalog(&self) -> Option<&ObjectCatalog> {
+        Some(self)
+    }
+
     async fn live(&self, object: &Securable) -> Result<Option<String>> {
-        let live = match object {
-            // Not catalog objects: a connection's owner is the role its
-            // row records.
-            Securable::Database(_) | Securable::Account | Securable::Connection(_) => {
-                return Ok(None);
-            }
-            Securable::Schema { database, schema } => self.schema(database, schema).await?,
-            Securable::Table(t)
-            | Securable::Task(t)
-            | Securable::Pipe(t)
-            | Securable::DynamicTable(t)
-            | Securable::Stage(t)
-            | Securable::Function(t) => {
-                let (Some(database), Some(schema)) = (t.catalog(), t.schema()) else {
-                    return Ok(None);
-                };
-                self.get(&crate::objects::ObjectName::new(
-                    database,
-                    schema,
-                    t.table(),
-                ))
-                .await?
-            }
-        };
+        let live = self.ownership_record(object).await?;
         Ok(live
             .filter(|o| match o.kind {
                 crate::objects::Kind::Task => matches!(object, Securable::Task(_)),
@@ -151,6 +156,33 @@ impl LiveObjects for ObjectCatalog {
                 ),
             })
             .map(|o| o.id))
+    }
+}
+
+impl ObjectCatalog {
+    async fn ownership_record(&self, object: &Securable) -> Result<Option<Object>> {
+        match object {
+            // Not catalog objects: a connection's owner is the role its
+            // row records.
+            Securable::Database(_) | Securable::Account | Securable::Connection(_) => Ok(None),
+            Securable::Schema { database, schema } => self.schema(database, schema).await,
+            Securable::Table(t)
+            | Securable::Task(t)
+            | Securable::Pipe(t)
+            | Securable::DynamicTable(t)
+            | Securable::Stage(t)
+            | Securable::Function(t) => {
+                let (Some(database), Some(schema)) = (t.catalog(), t.schema()) else {
+                    return Ok(None);
+                };
+                self.get(&crate::objects::ObjectName::new(
+                    database,
+                    schema,
+                    t.table(),
+                ))
+                .await
+            }
+        }
     }
 }
 
@@ -190,6 +222,69 @@ impl OwnerLookup for StoreOwners {
         };
         self.store.transfer(&id, role, actor).await
     }
+
+    async fn transfer_catalog_object(
+        &self,
+        kind: ObjectKind,
+        object: &Securable,
+        role: &str,
+        actor: &Actor,
+    ) -> Result<()> {
+        let catalog = self.catalog.writable_catalog().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "ownership transfer needs a writable catalog",
+            )
+        })?;
+        let missing = || {
+            LakeSpaceError::new(
+                ErrorCode::ObjectNotFound,
+                format!("{kind} {object} does not exist"),
+            )
+        };
+        let record = catalog
+            .ownership_record(object)
+            .await?
+            .filter(|r| matches_kind(r.kind, kind))
+            .ok_or_else(missing)?;
+        self.store.transfer(&record.id, role, actor).await?;
+        publish_owner(catalog, &record, role).await
+    }
+}
+
+async fn publish_owner(catalog: &ObjectCatalog, record: &Object, role: &str) -> Result<()> {
+    if matches!(record.kind, Kind::Task | Kind::Pipe) {
+        catalog
+            .alter_task(record, &TaskChange::Owner(role.to_owned()))
+            .await
+    } else {
+        catalog
+            .update(
+                &record.id,
+                record.revision,
+                &Change {
+                    owner_role: Some(role.to_owned()),
+                    ..Change::default()
+                },
+            )
+            .await
+            .map(|_| ())
+    }
+}
+
+fn matches_kind(record: Kind, requested: ObjectKind) -> bool {
+    matches!(
+        (record, requested),
+        (Kind::Schema, ObjectKind::Schema)
+            | (Kind::Table, ObjectKind::Table)
+            | (Kind::View, ObjectKind::View)
+            | (Kind::Stream, ObjectKind::Stream)
+            | (Kind::Stage, ObjectKind::Stage)
+            | (Kind::Task, ObjectKind::Task)
+            | (Kind::DynamicTable, ObjectKind::DynamicTable)
+            | (Kind::Function, ObjectKind::Function)
+            | (Kind::Pipe, ObjectKind::Pipe)
+    )
 }
 
 /// A policy provider whose answers stand, with the policy store's owners

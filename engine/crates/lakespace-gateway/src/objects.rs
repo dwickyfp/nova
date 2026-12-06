@@ -1172,8 +1172,10 @@ impl ObjectCatalog {
     /// Applies `change` to the live object `id` at `revision`.
     pub async fn update(&self, id: &str, revision: i64, change: &Change) -> Result<Object> {
         let objects = self.objects();
+        let dynamic_tables = self.dynamic_tables();
         self.serializable(|tx| {
             let objects = objects.clone();
+            let dynamic_tables = dynamic_tables.clone();
             let change = change.clone();
             let id = id.to_string();
             Box::pin(async move {
@@ -1189,6 +1191,10 @@ impl ObjectCatalog {
                     .unwrap_or(current.invalid_reason.clone());
                 let name = change.rename.clone().unwrap_or(current.name.name.clone());
                 let owner = change.owner_role.clone().or(current.owner_role.clone());
+                if current.kind == Kind::DynamicTable && let Some(role) = &change.owner_role {
+                    tx.query_one(&format!("UPDATE {dynamic_tables} SET run_role=$2 WHERE object_id=$1::text::uuid RETURNING object_id"), &[&id, role])
+                        .await.map_err(pg)?;
+                }
                 let row = tx
                     .query_one(
                         &format!(
