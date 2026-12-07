@@ -1,4 +1,4 @@
-"""Neva lists only the Semantic Views the active role can open."""
+"""Astro lists only the Semantic Views the active role can open."""
 
 from __future__ import annotations
 

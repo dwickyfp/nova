@@ -1,4 +1,4 @@
-"""Neva creates governed Semantic Views instead of returning only a draft."""
+"""Astro creates governed Semantic Views instead of returning only a draft."""
 
 from __future__ import annotations
 

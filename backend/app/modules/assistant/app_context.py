@@ -1,4 +1,4 @@
-"""Bounded application state supplied by a Nova surface for one Neva turn."""
+"""Bounded application state supplied by a LakeSpace surface for one Astro turn."""
 
 from __future__ import annotations
 
@@ -168,7 +168,7 @@ class AppExecution(_ContextPart):
 class AppView(_ContextPart):
     active_tab: str | None = Field(default=None, alias="activeTab", max_length=128)
     filters: dict[str, Any] = Field(default_factory=dict)
-    #: The values each filter accepts, so Neva sets one the page knows.
+    #: The values each filter accepts, so Astro sets one the page knows.
     filter_options: dict[str, Any] = Field(default_factory=dict, alias="filterOptions")
     #: Small facts the page shows, such as how many rows match.
     summary: dict[str, Any] = Field(default_factory=dict)

@@ -2,7 +2,7 @@
 
 Owner decision (2026-11-23): a Studio run emits no approval request for any
 tool (MCP, custom HTTP, automations, other actions). Questions about intent
-still go to the person. Neva and unattended runs keep their gate. Every
+still go to the person. Astro and unattended runs keep their gate. Every
 autonomous call is audited as the caller, with redacted arguments; an action's
 intent is recorded before it runs.
 """

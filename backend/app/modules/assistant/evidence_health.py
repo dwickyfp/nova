@@ -259,7 +259,7 @@ def attach_execution_health(outcome: ToolOutcome, tool_name: str) -> ToolOutcome
     )
 
     # External/custom tool names are prefixed by their registry adapters.
-    # Only Nova execution owners may supply semantic assessment facts.
+    # Only LakeSpace execution owners may supply semantic assessment facts.
     assessment_sources = (
         sources if tool_name in {
             "semantic_query", "semantic_view_query", "feature_lookup",

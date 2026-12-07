@@ -27,11 +27,11 @@ Membership syntax is `GRANT <role> TO USER <identity>`; adding ROLE after GRANT
 is invalid. `SET DEFAULT ROLE <role> TO <identity>` activates a granted role on
 future logins; it does not switch the administrator's current role.
 
-`ALTER USER ... REQUIRE PASSWORD CHANGE` is a Nova extension handled by the
+`ALTER USER ... REQUIRE PASSWORD CHANGE` is a LakeSpace extension handled by the
 query service. Include it by default for temporary-password accounts. Do not
 make it optional or invent MUST_CHANGE_PASSWORD or PASSWORD EXPIRE clauses.
-The flag is username-wide across hosts and enforced on Nova login, not direct
-engine connections bypassing Nova.
+The flag is username-wide across hosts and enforced on LakeSpace login, not direct
+engine connections bypassing LakeSpace.
 
 For "buatkan akun" or "create the user", use provision_user with username and
 one existing default role. Its approval form collects the temporary password
@@ -41,8 +41,8 @@ the default role. Confirm success only from
 its result. Never put passwords in tool arguments.
 
 Use provision_user for execution. For SQL drafting, use the separate GRANT
-above so Nova provisions Ranger membership before setting the default role.
-Nova rejects CREATE USER with DEFAULT ROLE because it bypasses that membership
+above so LakeSpace provisions Ranger membership before setting the default role.
+LakeSpace rejects CREATE USER with DEFAULT ROLE because it bypasses that membership
 step. Each account needs exactly one explicit default role.
 
 Granting ACCOUNTADMIN to the requested user is allowed for an authorized

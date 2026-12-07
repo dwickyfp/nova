@@ -1,4 +1,4 @@
-"""Neva and the business glossary: tools, consent, wording and hidden domains."""
+"""Astro and the business glossary: tools, consent, wording and hidden domains."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.modules.agents.tools import ontology as tools
-from app.modules.assistant import router as neva
+from app.modules.assistant import router as astro
 from app.modules.assistant.plain_language import make_plain
 from app.modules.assistant.planning import validate_turn_plan
 from app.modules.assistant.registry import build_astro_registry
@@ -31,7 +31,7 @@ async def world(monkeypatch):
 def test_astro_has_the_glossary_and_grounds_terms_in_order():
     registry = build_astro_registry()
     assert all(registry.get(name) is not None for name in GLOSSARY)
-    prompt = neva.ASTRO_GROUNDING
+    prompt = astro.ASTRO_GROUNDING
     order = [prompt.index(word) for word in
              ("business glossary", "Semantic View", "verified query", "new SQL")]
     assert order == sorted(order)

@@ -1,6 +1,6 @@
-"""What Neva remembers across conversations, per person and role.
+"""What Astro remembers across conversations, per person and role.
 
-Neva keeps durable facts the person stated in their own words ("our fiscal
+Astro keeps durable facts the person stated in their own words ("our fiscal
 year starts in April", "call the retail tables 'toko'") in the same memory
 store Studio agents use, under the system agent id ``astro-assistant``. A fact
 is scoped to the user and the role active when it was said: a different role
@@ -16,7 +16,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-#: The memory store's agent key for Neva; Neva has no agent record.
+#: The memory store's agent key for Astro; Astro has no agent record.
 ASTRO_MEMORY_ID = "astro-assistant"
 
 
@@ -44,7 +44,7 @@ async def memory_note(user: dict[str, Any], question: str) -> str:
         selected = await select_relevant_memories(memories, question)
         return memory_prompt(await governed_memories(selected, user))
     except Exception as exc:  # noqa: BLE001 - a turn without memory still answers
-        logger.warning("Neva memory unavailable: %s", type(exc).__name__)
+        logger.warning("Astro memory unavailable: %s", type(exc).__name__)
         return ""
 
 
@@ -77,5 +77,5 @@ async def learn(
             session_id=user.get("session_id"),
         )
     except Exception as exc:  # noqa: BLE001 - learning is best effort
-        logger.info("Neva memory not updated: %s", type(exc).__name__)
+        logger.info("Astro memory not updated: %s", type(exc).__name__)
         return 0

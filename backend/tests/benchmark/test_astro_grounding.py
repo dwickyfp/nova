@@ -1,4 +1,4 @@
-"""Offline cost of Neva context, reference retrieval, and a verified query trajectory."""
+"""Offline cost of Astro context, reference retrieval, and a verified query trajectory."""
 
 import pytest
 

@@ -1,7 +1,7 @@
 ---
 name: native-ml
-title: Use Nova's native ML runtime correctly
-summary: Choose, run, explain, and persist Nova ML tasks for forecasting, classification, regression, anomaly detection, and clustering.
+title: Use LakeSpace's native ML runtime correctly
+summary: Choose, run, explain, and persist LakeSpace ML tasks for forecasting, classification, regression, anomaly detection, and clustering.
 triggers: ml, machine, learning, forecast, forecasting, ramal, prediksi, classification, klasifikasi, regression, regresi, anomaly, anomali, outlier, clustering, cluster, segmentasi, ml_predict, ml_forecast
 source: docs/28-native-ml-runtime.md
 audience: assistant, agents
@@ -9,7 +9,7 @@ audience: assistant, agents
 
 # Native ML
 
-Use Nova's ML runtime for numerical ML work. Do not imitate a model result with
+Use LakeSpace's ML runtime for numerical ML work. Do not imitate a model result with
 prose, hand-written scores, or arbitrary SQL. Keep the user's StarRocks identity,
 database, schema, and role as the security boundary.
 
@@ -22,7 +22,7 @@ database, schema, and role as the security boundary.
 - Write `CREATE ML_MODEL` when the user asks for worksheet SQL or a reusable DDL
   statement. Explain that the user must run it; never claim it trained already.
 - Use `ML_PREDICT` for row-wise classification or regression inference through
-  Nova SQL. Use `ML_FORECAST` for future time-series rows. Forecast bundles do
+  LakeSpace SQL. Use `ML_FORECAST` for future time-series rows. Forecast bundles do
   not use generic `ML_PREDICT`.
 
 ## Choose the task

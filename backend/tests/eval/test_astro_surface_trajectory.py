@@ -1,4 +1,4 @@
-"""Current LakeSpace surface facts must win when a Neva conversation changes topic."""
+"""Current LakeSpace surface facts must win when a Astro conversation changes topic."""
 
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ async def test_role_deictic_request_after_workspace_surface_switch() -> None:
     frames = [
         frame
         async for frame in AssistantLoop(
-            provider=provider, registry=registry, system_prompt="Neva"
+            provider=provider, registry=registry, system_prompt="Astro"
         ).run(
             thread=thread,
             user_content="Why can't this role read orders?",

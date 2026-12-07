@@ -172,6 +172,11 @@ reason = "Supernova is a benchmark schema name, not the brand."
 removed_in = "never"
 
 [[tokens]]
+pattern = 'docs/(?:testing/neva/|research/neva-[\w-]+|reports/native-dataviz/neva-[\w.-]+)|neva-live-attempt-\d+|neva-parity(?:\.json)?|neva_specs'
+reason = "Paths to historical evidence written with the old persona name, and the frontend parity fixture, which the redesign owns."
+removed_in = "never"
+
+[[tokens]]
 pattern = '(?i)\b(in|re)novat\w*|\binovasi\w*|\bunevaluat\w*|\bgeneva\b'
 reason = "Ordinary words that contain the letters nova/neva."
 removed_in = "never"
@@ -205,18 +210,3 @@ removed_in = "W5"
 glob = "backend/app/sql_frontend/**"
 reason = "SQL frontend messages and engine client; renamed under R3a after Lane A's R11 parser PRs merge."
 removed_in = "R3a"
-
-[[paths]]
-glob = "backend/app/modules/assistant/**"
-reason = "Assistant prompts and knowledge libraries are model-facing; renamed with R4 part 2 and its live check."
-removed_in = "R4"
-
-[[paths]]
-glob = "backend/scripts/*_nove_sql.py"
-reason = "Assistant SQL audit scripts; renamed and reformatted with R4 part 2."
-removed_in = "R4"
-
-[[paths]]
-glob = "backend/app/modules/task_orchestration/router.py"
-reason = "feat/w5-engine-all changes this file; its product word is renamed with R3f's script once that branch merges (#685)."
-removed_in = "R8"

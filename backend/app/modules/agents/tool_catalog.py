@@ -326,7 +326,7 @@ BUILTIN_TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
         {"type": "object", "properties": {}, "additionalProperties": False},
     ),
     "verify_query_repair": (
-        "Verify a Neva editor patch against a correlated successful SQL rerun.",
+        "Verify a Astro editor patch against a correlated successful SQL rerun.",
         {
             "type": "object",
             "properties": {
@@ -339,7 +339,7 @@ BUILTIN_TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
 
 
 #: Names the agent builder may bundle. Distinct from the builtin catalog: the
-#: authoring tools (create_*) are Neva-only and are not offered to a user agent.
+#: authoring tools (create_*) are Astro-only and are not offered to a user agent.
 AGENT_BUNDLEABLE_TOOLS = (
     "catalog_search",
     "semantic_query",

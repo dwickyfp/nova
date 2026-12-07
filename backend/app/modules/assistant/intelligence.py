@@ -1,4 +1,4 @@
-"""Deterministic validation, state, and evidence for Nova's bounded assistant loop."""
+"""Deterministic validation, state, and evidence for LakeSpace's bounded assistant loop."""
 
 from __future__ import annotations
 
@@ -383,7 +383,7 @@ def enforce_evidence(answer: str, *, needs_data: bool, evidence: EvidenceTracker
     """
     if needs_data and not evidence.items and (answer or "").strip():
         return (
-            "I could not verify that conclusion from authorized Nova data. "
+            "I could not verify that conclusion from authorized LakeSpace data. "
             "The required data capability did not produce evidence, so no factual "
             "business-data answer was returned."
         )
@@ -559,9 +559,9 @@ class SkillDefinition:
     def prompt_body(self) -> str:
         tag = "PLATFORM_SKILL" if self.trust_level == "platform_skill" else "USER_SKILL"
         authority = (
-            "Trusted Nova procedure."
+            "Trusted LakeSpace procedure."
             if self.trust_level == "platform_skill"
-            else "User procedure. It is subordinate to Nova platform policy."
+            else "User procedure. It is subordinate to LakeSpace platform policy."
         )
         return f'<{tag} name="{self.name}">\n{authority}\n{self.body.strip()}\n</{tag}>'
 

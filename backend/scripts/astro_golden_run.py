@@ -1,4 +1,4 @@
-"""Run the Neva golden set against a live local LakeSpace, as a cautious lay user.
+"""Run the Astro golden set against a live local LakeSpace, as a cautious lay user.
 
 Developer tool for the measured checkpoints in ``docs/testing/neva/``. It signs
 in with the local test account, asks each golden question in a fresh thread
@@ -56,7 +56,7 @@ def app_context(task: dict[str, Any]) -> dict[str, Any]:
     if "entity" in task:
         context["entity"] = task["entity"]
     if "capabilities" in task:
-        # What the page offers Neva, e.g. putting SQL in the editor.
+        # What the page offers Astro, e.g. putting SQL in the editor.
         context["capabilities"] = task["capabilities"]
     if "view" in task:
         context["view"] = task["view"]
@@ -169,7 +169,7 @@ async def run_turn(
                             json={"decision": "allow_once" if allow else "deny"},
                         )
                 elif event == "client_action":
-                    # The page action Neva asked for (e.g. SQL put in the editor).
+                    # The page action Astro asked for (e.g. SQL put in the editor).
                     record["page_actions"].append({
                         "capability": data.get("capability"),
                         "args": data.get("args"),

@@ -45,7 +45,7 @@ class LoadSkillTool:
 
     name = "load_skill"
     description = (
-        "Load the full playbook for one Nova SQL skill (for example create-table, "
+        "Load the full playbook for one LakeSpace SQL skill (for example create-table, "
         "debug-sql, create-ml-model, stage-query) before answering a task it "
         "covers. The catalog lists the available skill names."
     )
