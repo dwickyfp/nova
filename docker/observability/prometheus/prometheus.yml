@@ -29,7 +29,7 @@ scrape_configs:
     params:
       module: [http_2xx]
     static_configs:
-      - targets: ["http://minio:9000/minio/health/live"]
+      - targets: ["http://object-store:9000/health/ready"]
         labels:
           service: stage-storage
     relabel_configs:

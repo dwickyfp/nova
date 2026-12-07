@@ -283,7 +283,7 @@ class TestPortOverrides:
 
     def test_env_overrides_move_the_ports(self, monkeypatch):
         monkeypatch.setenv("LAKESPACE_TEST_FE_MYSQL_PORT", "39030")
-        monkeypatch.setenv("LAKESPACE_TEST_MINIO_PORT", "39000")
+        monkeypatch.setenv("LAKESPACE_TEST_OBJECT_STORE_PORT", "39000")
         ports = stack_conftest.engine_host_ports()
         assert ports["starrocks-fe"] == 39030
         assert ports["minio"] == 39000
@@ -334,7 +334,7 @@ class TestStackCredentials:
         ):
             monkeypatch.delenv(name, raising=False)
         assert stack_conftest.root_password() == ""
-        assert stack_conftest.s3_credentials() == ("minioadmin", "minioadmin")
+        assert stack_conftest.s3_credentials() == ("lakespace-test", "lakespace-test-secret")
         assert stack_conftest.redis_url() == "redis://127.0.0.1:26379/0"
 
     def test_a_reused_stack_supplies_its_own(self, monkeypatch):

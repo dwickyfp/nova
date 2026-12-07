@@ -16,14 +16,14 @@ All of them are in `docker/docker-compose-engine.yml` under the
 | Service | Role |
 |---|---|
 | `lakespace-catalog-db` | PostgreSQL 17: the Polaris database and the engine database `nova_engine` |
-| `lakespace-lake`, `lakespace-lake-init` | MinIO with STS: the lake bucket and Polaris's storage user |
+| `lakespace-lake`, `lakespace-lake-init` | The object store (RustFS) with STS: the lake bucket and Polaris's storage user |
 | `lakespace-polaris-bootstrap`, `lakespace-polaris` | The Iceberg REST catalog (Polaris 1.9.1) |
 | `lakespace-engine-bootstrap` | One-shot, idempotent ([`bootstrap.py`](bootstrap.py)): engine database logins and migrations, the lake catalog and one Polaris principal per engine function, runtime TLS, the gateway configuration |
 | `lakespace-gateway` | The Flight SQL gateway (`docker/lakespace-gateway.Dockerfile`), TLS on port 32010 inside the network |
 
 The service definitions follow the tested template in
 [`engine/catalog-stack`](../../engine/catalog-stack/compose.yaml) and reuse
-its `db-init.sh` and `minio-init.sh`.
+its `db-init.sh` and `object-store-init.sh`.
 
 ## Secrets
 
@@ -35,7 +35,7 @@ when one is missing, and nothing prints a secret.
 | `LAKESPACE_CATALOG_DB_ADMIN_PASSWORD`, `LAKESPACE_POLARIS_OWNER_PASSWORD`, `LAKESPACE_POLARIS_APP_PASSWORD` | The catalog database's admin, the Polaris schema owner and the Polaris server login |
 | `LAKESPACE_ENGINE_DB_OWNER_PASSWORD`, `LAKESPACE_ENGINE_DB_APP_PASSWORD` | The engine database's migration owner and the gateway's login |
 | `LAKESPACE_POLARIS_ROOT_SECRET`, `LAKESPACE_POLARIS_TOKEN_KEY` | The Polaris realm's root principal (bootstrap only) and token signing |
-| `LAKESPACE_LAKE_ROOT_PASSWORD`, `LAKESPACE_POLARIS_S3_ACCESS_KEY`, `LAKESPACE_POLARIS_S3_SECRET_KEY` | MinIO's root login and Polaris's storage user |
+| `LAKESPACE_LAKE_ROOT_PASSWORD`, `LAKESPACE_POLARIS_S3_ACCESS_KEY`, `LAKESPACE_POLARIS_S3_SECRET_KEY` | The object store's root login and Polaris's storage user |
 | `LAKESPACE_ASSERTION_SIGNING_KEY`, `LAKESPACE_ASSERTION_KEY_ID` | The app's identity assertion key; the bootstrap gives the gateway its public half only |
 
 Optional bootstrap settings, used by the production Compose

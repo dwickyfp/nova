@@ -2,7 +2,7 @@
 #
 # The post-cutover target: governed SQL runs on the LakeSpace engine
 # (LAKESPACE_ENGINE=nova) through lakespace-gateway, with Polaris as the Iceberg
-# catalog, MinIO as object storage and PostgreSQL 17 for nova_control and the
+# catalog, RustFS as the object store and PostgreSQL 17 for nova_control and the
 # engine database. There is no StarRocks and no Ranger in this file.
 #
 # This file is a credential-free template. Copy it next to a private
@@ -18,7 +18,7 @@
 #   environment value still contains __REQUIRED__ or when a secret file is
 #   missing, empty or still __REQUIRED__.
 # - Only the edge gateway publishes ports: 443 (HTTPS, the app and the API)
-#   and 4406 (the MySQL protocol). PostgreSQL, Redis, Polaris and MinIO sit on
+#   and 4406 (the MySQL protocol). PostgreSQL, Redis, Polaris and the object store sit on
 #   internal networks without a route to the host.
 #
 # deploy/production/README.md lists what the owner fills in and how the
@@ -605,44 +605,48 @@ services:
     pids_limit: 128
     networks: [app]
 
-  # ── object storage (MinIO) ────────────────────────────────────────
+  # ── object storage (RustFS) ───────────────────────────────────────
 
-  # One-shot: gives the storage volume to MinIO's unprivileged user.
+  # One-shot: gives the storage volume to the object store's unprivileged
+  # user (uid 10001 in the RustFS image).
   lakespace-volume-init:
     logging: *logging
     image: redis:7.4.7-alpine@sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
     restart: "no"
-    entrypoint: ["chown", "1000:1000", "/lake"]
+    entrypoint: ["chown", "10001:10001", "/lake"]
     read_only: true
     cap_drop: [ALL]
     cap_add: [CHOWN]
     security_opt: ["no-new-privileges:true"]
     volumes:
-      - lake_data:/lake
+      - object_store_data:/lake
     mem_limit: 32m
     network_mode: none
 
   lakespace-lake:
     <<: *unprivileged
-    image: ghcr.io/teableio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e
-    user: "1000:1000"
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    user: "10001:10001"
     restart: unless-stopped
-    entrypoint: ["sh", "/lakespace/secret-env.sh", "/usr/bin/docker-entrypoint.sh"]
-    command: ["server", "/data"]
+    entrypoint: ["sh", "/lakespace/secret-env.sh", "/etc/rustfs/entrypoint.sh"]
+    command: ["rustfs"]
     environment:
       HOME: /tmp
-      MINIO_ROOT_USER: lakespace-lake-root
-      MINIO_BROWSER: "off"
-      LAKESPACE_SECRETS: MINIO_ROOT_PASSWORD=lake_root_password
+      RUSTFS_ACCESS_KEY: lakespace-lake-root
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_REGION: us-east-1
+      # Logs go to stdout and the json-file driver, not to a file.
+      RUSTFS_OBS_LOG_DIRECTORY: ""
+      LAKESPACE_SECRETS: RUSTFS_SECRET_KEY=lake_root_password
     secrets: [lake_root_password]
     volumes:
       - *config
-      - lake_data:/data
+      - object_store_data:/data
     depends_on:
       lakespace-config: { condition: service_completed_successfully }
       lakespace-volume-init: { condition: service_completed_successfully }
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health/ready"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -657,19 +661,23 @@ services:
   # bucket and user.
   lakespace-lake-init:
     logging: *logging
-    image: ghcr.io/teableio/minio-mc@sha256:aead63c77f9db9107f1696fb08ecb0faeda23729cde94b0f663edf4fe09728e3
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    # Root only to read the secret files; the client talks to the store over
+    # the network and writes nothing outside /tmp.
+    user: "0:0"
     restart: "no"
     entrypoint: ["sh", "/lakespace/secret-env.sh", "sh", "/lakespace/lake-init.sh"]
     environment:
       HOME: /tmp
+      RC_CONFIG_DIR: /tmp/rc
       LAKE_BUCKET: lakespace-lake
       APP_BUCKET: lakespace-files
-      MINIO_ROOT_USER: lakespace-lake-root
+      OBJECT_STORE_ROOT_USER: lakespace-lake-root
       POLARIS_S3_ACCESS_KEY: lakespace-polaris
       STAGE_VENDOR_ACCESS_KEY: lakespace-stage-vendor
       APP_ACCESS_KEY: lakespace-app
       LAKESPACE_SECRETS: >-
-        MINIO_ROOT_PASSWORD=lake_root_password
+        OBJECT_STORE_ROOT_PASSWORD=lake_root_password
         POLARIS_S3_SECRET_KEY=polaris_s3_secret_key
         STAGE_VENDOR_SECRET_KEY=stage_vendor_secret_key
         APP_SECRET_KEY=app_s3_secret_key
@@ -978,8 +986,11 @@ volumes:
     name: "${COMPOSE_PROJECT_NAME}_metadata_db"
   redis_data:
     name: "${COMPOSE_PROJECT_NAME}_redis_data"
-  lake_data:
-    name: "${COMPOSE_PROJECT_NAME}_lake_data"
+  # The RustFS data. The MinIO-era `<project>_lake_data` volume is no longer
+  # mounted; scripts/object-store-migrate.sh copies it and it is kept until the
+  # owner removes it.
+  object_store_data:
+    name: "${COMPOSE_PROJECT_NAME}_object_store_data"
   catalog_db:
     name: "${COMPOSE_PROJECT_NAME}_catalog_db"
   engine_state:
@@ -1106,13 +1117,13 @@ configs:
     content: |
       #!/bin/sh
       set -eu
-      mc alias set lake http://lakespace-lake:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null
-      mc mb --ignore-existing "lake/$$LAKE_BUCKET" >/dev/null
-      mc mb --ignore-existing "lake/$$APP_BUCKET" >/dev/null
+      rc alias set lake http://lakespace-lake:9000 "$$OBJECT_STORE_ROOT_USER" "$$OBJECT_STORE_ROOT_PASSWORD" >/dev/null
+      rc bucket create "lake/$$LAKE_BUCKET" --ignore-existing >/dev/null
+      rc bucket create "lake/$$APP_BUCKET" --ignore-existing >/dev/null
       user() {  # name, access key, secret key, policy file
-        mc admin policy create lake "$$1" "$$4" >/dev/null
-        mc admin user add lake "$$2" "$$3" >/dev/null
-        mc admin policy attach lake "$$1" --user "$$2" >/dev/null 2>&1 || true
+        rc admin policy create lake/ "$$1" "$$4" >/dev/null
+        rc admin user add lake/ "$$2" "$$3" >/dev/null
+        rc admin policy attach lake/ "$$1" --user "$$2" >/dev/null
       }
       # Polaris: every table file; each credential it vends is narrowed to one table.
       cat > /tmp/polaris.json <<P

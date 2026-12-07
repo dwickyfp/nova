@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Recover the entire disposable fixture warehouse with the source MinIO stopped.
+# Recover the entire disposable fixture warehouse with the source object store stopped.
 set -euo pipefail
 source "$(dirname "$0")/service-loss-common.sh"
 
-src_store=$("${compose[@]}" ps -q minio)
+src_store=$("${compose[@]}" ps -q object-store)
 polaris=$("${compose[@]}" ps -q polaris)
-init=$("${compose[@]}" ps -aq minio-init)
+init=$("${compose[@]}" ps -aq object-store-init)
 [[ -n $src_store && -n $polaris && -n $init ]]
 net=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' "$src_store")
 store_image=$(docker inspect -f '{{.Image}}' "$src_store")
@@ -37,10 +37,10 @@ mirror() {
     local directory=$1 access=$2 from=$3 to=$4
     POLARIS_S3_ACCESS_KEY="$POLARIS_S3_ACCESS_KEY" POLARIS_S3_SECRET_KEY="$POLARIS_S3_SECRET_KEY" \
         docker run --rm --network "$net" --user "$(id -u):$(id -g)" \
-        --volume "$directory:/copy:$access" -e MC_CONFIG_DIR=/tmp/mc \
+        --volume "$directory:/copy:$access" -e RC_CONFIG_DIR=/tmp/rc \
         -e POLARIS_S3_ACCESS_KEY -e POLARIS_S3_SECRET_KEY --entrypoint /bin/sh "$client_image" -ec '
-            mc alias set lake http://minio:9000 "$POLARIS_S3_ACCESS_KEY" "$POLARIS_S3_SECRET_KEY" >/dev/null
-            mc mirror --quiet "$1" "$2"
+            rc alias set lake http://object-store:9000 "$POLARIS_S3_ACCESS_KEY" "$POLARIS_S3_SECRET_KEY" >/dev/null
+            rc mirror --no-progress --quiet "$1" "$2"
         ' sh "$from" "$to"
 }
 source_down() {
@@ -61,18 +61,21 @@ awk -F '\t' -v root="s3://$LAKE_BUCKET/warehouse/" '
 stopped=true
 docker stop "$polaris" "$src_store" >/dev/null
 source_down
-dst_store=$(MINIO_ROOT_USER="$MINIO_ROOT_USER" MINIO_ROOT_PASSWORD="$MINIO_ROOT_PASSWORD" \
-    docker run -d --rm --network "$net" --network-alias minio --publish "$listener:9000" \
-    --tmpfs /data:rw,size=2g -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD \
-    --health-cmd 'curl -fsS http://localhost:9000/minio/health/live' --health-interval 1s \
-    "$store_image" server /data)
+dst_store=$(RUSTFS_ACCESS_KEY="$LAKESPACE_OBJECT_STORE_ROOT_USER" \
+    RUSTFS_SECRET_KEY="$LAKESPACE_OBJECT_STORE_ROOT_PASSWORD" \
+    docker run -d --rm --network "$net" --network-alias object-store --publish "$listener:9000" \
+    --tmpfs /data:rw,size=2g,uid=10001,gid=10001 -e RUSTFS_ACCESS_KEY -e RUSTFS_SECRET_KEY \
+    -e RUSTFS_CONSOLE_ENABLE=false -e RUSTFS_REGION=us-east-1 -e RUSTFS_OBS_LOG_DIRECTORY= \
+    --health-cmd 'curl -fsS http://localhost:9000/health/ready' --health-interval 1s \
+    "$store_image")
 ready "$dst_store"
 # List buckets before running the normal bucket and storage-user bootstrap.
-"${compose[@]}" run -T --rm --no-deps --entrypoint /bin/sh minio-init -ec '
-    mc alias set target http://minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null
-    buckets=$(mc ls target)
+"${compose[@]}" run -T --rm --no-deps --entrypoint /bin/sh object-store-init -ec '
+    export RC_CONFIG_DIR="$(mktemp -d)"
+    rc alias set target http://object-store:9000 "$LAKESPACE_OBJECT_STORE_ROOT_USER" "$LAKESPACE_OBJECT_STORE_ROOT_PASSWORD" >/dev/null
+    buckets=$(rc bucket list target --json | jq -r ".items[].key")
     test -z "$buckets"
-    exec /bin/sh /minio-init.sh
+    exec /bin/sh /object-store-init.sh
 '
 docker start "$polaris" >/dev/null
 ready "$polaris"
@@ -94,4 +97,4 @@ diff -qr "$work/copy" "$work/readback"
 source_down
 test_phase warehouse_service_loss::verifies_both_snapshots_on_the_replacement_store
 source_down
-echo "The empty replacement held recovery. The full warehouse prefix matched the independent copy and native snapshot reads passed with source MinIO offline."
+echo "The empty replacement held recovery. The full warehouse prefix matched the independent copy and native snapshot reads passed with the source object store offline."

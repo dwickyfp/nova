@@ -188,7 +188,7 @@ class TestParquetUtcFlagFalseIsWallClock:
 
         from app.core.config import get_storage_connection, to_docker_endpoint
 
-        minio_port = shared_stack_host_port("LAKESPACE_TEST_MINIO_PORT", 29000)
+        minio_port = shared_stack_host_port("LAKESPACE_TEST_OBJECT_STORE_PORT", 29000)
         connection = replace(
             get_storage_connection("production"),
             endpoint=f"http://127.0.0.1:{minio_port}",

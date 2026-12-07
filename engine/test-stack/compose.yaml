@@ -1,4 +1,4 @@
-# Engine test stack: Polaris (Iceberg REST catalog) and MinIO (S3) for the
+# Engine test stack: Polaris (Iceberg REST catalog) and an S3 object store for the
 # engine crates' integration tests (`cargo test -- --ignored`) and CI.
 #
 # Its own Compose project; it never touches the LakeSpace `docker` project. Ports
@@ -13,25 +13,26 @@
 # Production Polaris (PostgreSQL persistence, scoped principals, credential
 # vending) is a separate deliverable (M1).
 #
-# MinIO no longer publishes images to Docker Hub or Quay. The image below is a
-# mirror of the official RELEASE.2025-04-22T22-12-26Z build, pinned by digest.
+# The object store is RustFS, pinned by version and digest. Its image also
+# carries the `rc` client, which the one-shot init uses for the IAM setup.
 
 name: nova-engine-test
 
 services:
-  minio:
-    image: ghcr.io/teableio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e
-    command: ["server", "/data", "--console-address", ":9001"]
+  object-store:
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run ./init-env.sh}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run ./init-env.sh}
+      RUSTFS_ACCESS_KEY: ${LAKESPACE_OBJECT_STORE_ROOT_USER:?run ./init-env.sh}
+      RUSTFS_SECRET_KEY: ${LAKESPACE_OBJECT_STORE_ROOT_PASSWORD:?run ./init-env.sh}
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_REGION: us-east-1
+      RUSTFS_OBS_LOG_DIRECTORY: ""
     ports:
       - "127.0.0.1:29110:9000"
-      - "127.0.0.1:29111:9001"
     volumes:
-      - minio-data:/data
+      - object-store-data:/data
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health/ready"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -43,13 +44,13 @@ services:
     networks: [engine-test]
 
   # One-shot: bucket, policies and the per-role users.
-  minio-init:
-    image: ghcr.io/teableio/minio-mc@sha256:aead63c77f9db9107f1696fb08ecb0faeda23729cde94b0f663edf4fe09728e3
+  object-store-init:
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     depends_on:
-      minio: { condition: service_healthy }
+      object-store: { condition: service_healthy }
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      LAKESPACE_OBJECT_STORE_ROOT_USER: ${LAKESPACE_OBJECT_STORE_ROOT_USER}
+      LAKESPACE_OBJECT_STORE_ROOT_PASSWORD: ${LAKESPACE_OBJECT_STORE_ROOT_PASSWORD}
       LAKESPACE_TEST_BUCKET: ${LAKESPACE_TEST_BUCKET:?run ./init-env.sh}
       POLARIS_S3_ACCESS_KEY: ${POLARIS_S3_ACCESS_KEY}
       POLARIS_S3_SECRET_KEY: ${POLARIS_S3_SECRET_KEY}
@@ -58,14 +59,14 @@ services:
       EXECUTOR_S3_ACCESS_KEY: ${EXECUTOR_S3_ACCESS_KEY}
       EXECUTOR_S3_SECRET_KEY: ${EXECUTOR_S3_SECRET_KEY}
     volumes:
-      - ./minio-init.sh:/minio-init.sh:ro
-    entrypoint: ["/bin/sh", "/minio-init.sh"]
+      - ./object-store-init.sh:/object-store-init.sh:ro
+    entrypoint: ["/bin/sh", "/object-store-init.sh"]
     networks: [engine-test]
 
   polaris:
     image: apache/polaris@sha256:f2a9a03f4e6ef40045c629bbd0d83d404f638e5900759438f5f4b6711a93d61c
     depends_on:
-      minio-init: { condition: service_completed_successfully }
+      object-store-init: { condition: service_completed_successfully }
     environment:
       POLARIS_BOOTSTRAP_CREDENTIALS: POLARIS,root,${POLARIS_ROOT_SECRET}
       POLARIS_PERSISTENCE_TYPE: in-memory
@@ -92,8 +93,8 @@ services:
     networks: [engine-test]
 
 volumes:
-  minio-data:
-    name: "${COMPOSE_PROJECT_NAME}_minio-data"
+  object-store-data:
+    name: "${COMPOSE_PROJECT_NAME}_object-store-data"
 
 networks:
   engine-test:

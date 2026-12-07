@@ -120,7 +120,7 @@ Container utama yang seharusnya aktif:
 
 - `lakespace-starrocks-fe`
 - `lakespace-starrocks-be`
-- `lakespace-minio`
+- `lakespace-object-store` (RustFS, object storage S3-compatible)
 - `lakespace-redis`
 
 Pantau proses startup bila diperlukan:
@@ -204,8 +204,8 @@ LOG_LEVEL=INFO
 Nilai Redis dan object storage harus sama dengan:
 
 - `REDIS_PASSWORD`
-- `MINIO_ACCESS_KEY`
-- `MINIO_SECRET_KEY`
+- `LAKESPACE_OBJECT_STORE_ACCESS_KEY` (sama dengan `S3_ACCESS_KEY`)
+- `LAKESPACE_OBJECT_STORE_SECRET_KEY` (sama dengan `S3_SECRET_KEY`)
 
 yang terdapat di `docker/.env`.
 
@@ -840,7 +840,7 @@ diganti ketika diminta.
 
 ## Mode Development Cepat (hot reload)
 
-Selama development, infrastruktur (PG17, StarRocks, Ranger, Redis, MinIO) yang
+Selama development, infrastruktur (PG17, StarRocks, Ranger, Redis, object store RustFS) yang
 berjalan di Docker. Backend, scheduler, worker, dan Vite
 berjalan di host lewat satu perintah, sehingga perubahan kode langsung berlaku
 tanpa rebuild image:

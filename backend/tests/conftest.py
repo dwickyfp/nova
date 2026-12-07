@@ -65,7 +65,7 @@ PORT_ENV = {
     "starrocks-fe": "LAKESPACE_TEST_FE_MYSQL_PORT",
     "starrocks-fe-http": "LAKESPACE_TEST_FE_HTTP_PORT",
     "starrocks-fe-arrow": "LAKESPACE_TEST_FE_ARROW_PORT",
-    "minio": "LAKESPACE_TEST_MINIO_PORT",
+    "minio": "LAKESPACE_TEST_OBJECT_STORE_PORT",
     "redis": "LAKESPACE_TEST_REDIS_PORT",
 }
 PORT_DEFAULTS = {
@@ -83,10 +83,10 @@ def root_password() -> str:
 
 
 def s3_credentials() -> tuple[str, str]:
-    """Access and secret key of the stack's MinIO (compose defaults otherwise)."""
+    """Access and secret key of the stack's object store (compose defaults otherwise)."""
     return (
-        os.getenv("LAKESPACE_TEST_S3_ACCESS_KEY", "minioadmin"),
-        os.getenv("LAKESPACE_TEST_S3_SECRET_KEY", "minioadmin"),
+        os.getenv("LAKESPACE_TEST_S3_ACCESS_KEY", "lakespace-test"),
+        os.getenv("LAKESPACE_TEST_S3_SECRET_KEY", "lakespace-test-secret"),
     )
 
 

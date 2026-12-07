@@ -1,7 +1,7 @@
 # Engine catalog stack: production-shaped Polaris for the LakeSpace engine.
 #
 #   Polaris 1.9.1 (Iceberg REST catalog) with PostgreSQL 17 persistence,
-#   MinIO with STS for credential vending, one Polaris principal per engine
+#   an S3 object store (RustFS) with STS for credential vending, one Polaris principal per engine
 #   function. Lane C wires this into the product Compose file (docker/); this
 #   file is its tested template and the engine's M1 acceptance stack.
 #
@@ -53,19 +53,20 @@ services:
     logging: *logging
     networks: [catalog]
 
-  minio:
-    image: ghcr.io/teableio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e
-    command: ["server", "/data", "--console-address", ":9001"]
+  object-store:
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?run ./init-env.sh}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?run ./init-env.sh}
+      RUSTFS_ACCESS_KEY: ${LAKESPACE_OBJECT_STORE_ROOT_USER:?run ./init-env.sh}
+      RUSTFS_SECRET_KEY: ${LAKESPACE_OBJECT_STORE_ROOT_PASSWORD:?run ./init-env.sh}
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_REGION: us-east-1
+      RUSTFS_OBS_LOG_DIRECTORY: ""
     ports:
       - "127.0.0.1:29120:9000"
-      - "127.0.0.1:29121:9001"
     volumes:
-      - lake:/data
+      - lake-object-store:/data
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health/ready"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -78,21 +79,21 @@ services:
   # stage vendor. Polaris holds the only long-lived key for tables; the stage
   # vendor's key covers the lake's _stages/ folder only. Engines get vended
   # STS credentials.
-  minio-init:
-    image: ghcr.io/teableio/minio-mc@sha256:aead63c77f9db9107f1696fb08ecb0faeda23729cde94b0f663edf4fe09728e3
+  object-store-init:
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     depends_on:
-      minio: { condition: service_healthy }
+      object-store: { condition: service_healthy }
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      LAKESPACE_OBJECT_STORE_ROOT_USER: ${LAKESPACE_OBJECT_STORE_ROOT_USER}
+      LAKESPACE_OBJECT_STORE_ROOT_PASSWORD: ${LAKESPACE_OBJECT_STORE_ROOT_PASSWORD}
       LAKE_BUCKET: ${LAKE_BUCKET:?run ./init-env.sh}
       POLARIS_S3_ACCESS_KEY: ${POLARIS_S3_ACCESS_KEY}
       POLARIS_S3_SECRET_KEY: ${POLARIS_S3_SECRET_KEY}
       LAKESPACE_STAGE_VENDOR_ACCESS_KEY: ${LAKESPACE_STAGE_VENDOR_ACCESS_KEY:-}
       LAKESPACE_STAGE_VENDOR_SECRET_KEY: ${LAKESPACE_STAGE_VENDOR_SECRET_KEY:-}
     volumes:
-      - ./minio-init.sh:/minio-init.sh:ro
-    entrypoint: ["/bin/sh", "/minio-init.sh"]
+      - ./object-store-init.sh:/object-store-init.sh:ro
+    entrypoint: ["/bin/sh", "/object-store-init.sh"]
     logging: *logging
     networks: [catalog]
 
@@ -118,7 +119,7 @@ services:
     image: apache/polaris@sha256:f2a9a03f4e6ef40045c629bbd0d83d404f638e5900759438f5f4b6711a93d61c
     depends_on:
       polaris-bootstrap: { condition: service_completed_successfully }
-      minio-init: { condition: service_completed_successfully }
+      object-store-init: { condition: service_completed_successfully }
     environment:
       POLARIS_PERSISTENCE_TYPE: relational-jdbc
       QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://catalog-db:5432/polaris?currentSchema=polaris_schema
@@ -152,8 +153,11 @@ services:
 volumes:
   catalog-db:
     name: "${COMPOSE_PROJECT_NAME}_catalog-db"
-  lake:
-    name: "${COMPOSE_PROJECT_NAME}_lake"
+  # Named apart from the MinIO-era `lake` volume, whose layout RustFS does
+  # not read. A stack from before the switch starts again with
+  # `docker compose down -v` (test data only).
+  lake-object-store:
+    name: "${COMPOSE_PROJECT_NAME}_lake-object-store"
 
 networks:
   catalog:

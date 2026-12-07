@@ -1,23 +1,28 @@
 services:
-  minio:
-    image: ghcr.io/teableio/minio:RELEASE.2025-04-22T22-12-26Z
-    container_name: lakespace-minio
-    command: server /data --console-address ":9001"
+  object-store:
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    container_name: lakespace-object-store
     ports:
       - "9000:9000"    # S3 API
       - "9001:9001"    # Web console
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      RUSTFS_ACCESS_KEY: lakespace-dev
+      RUSTFS_SECRET_KEY: lakespace-dev-secret
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_REGION: us-east-1
+      RUSTFS_OBS_LOG_DIRECTORY: ""
     volumes:
-      - minio-data:/data
+      - object-store-data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health/ready"]
       interval: 5s
       timeout: 3s
       retries: 10
     networks:
-      - nova
+      nova:
+        # backend/app/core/config.py (to_docker_endpoint) still names the
+        # in-network storage host `minio`; drop this alias when it moves.
+        aliases: [minio]
 
   redis:
     image: redis:7-alpine
@@ -35,8 +40,8 @@ services:
       - nova
 
 volumes:
-  minio-data:
-    name: "${COMPOSE_PROJECT_NAME}_minio-data"
+  object-store-data:
+    name: "${COMPOSE_PROJECT_NAME}_object-store-data"
   redis-data:
     name: "${COMPOSE_PROJECT_NAME}_redis-data"
 
