@@ -132,3 +132,36 @@ query cache is on. The output directory gets `environment.json`,
 `raw_results.jsonl`, `summary.json` and `report.md`. The report states
 correctness first and is "not signed off"; see
 [BASELINE.md](../../../../docs/architecture/native-engine/BASELINE.md).
+
+## TPC-H on the gateway (W5 R14)
+
+[`tpch_gateway.py`](tpch_gateway.py) measures the LakeSpace engine on TPC-H.
+It generates the eight tables at a scale factor with DuckDB, starts a
+gateway on the disposable catalog stack (`engine/catalog-stack`, Polaris and
+MinIO) and loads the tables into Iceberg with `CREATE TABLE ... AS SELECT`
+from the generated Parquet. It then runs the 22 TPC-H queries through Flight
+SQL, one session and one statement at a time: one cold pass, then warm passes.
+The same queries also run over the Parquet files as the gateway's static
+tables. DuckDB answers every query over the same files, and each result is
+recorded as a match, a match with rows tied on the sort keys in another order,
+a mismatch or an error.
+
+CI's "Engine TPC-H SF1 benchmark (gateway, Iceberg)" job runs it on a release
+build of the gateway and keeps the output as the `tpch-sf1-gateway` artifact.
+To run it by hand, start the catalog stack (see its README; check
+`docker compose ls` first) and build the gateway:
+
+```sh
+cd backend
+LAKESPACE_GATEWAY_BIN=../engine/target/release/lakespace-gateway \
+LAKESPACE_INSPECT_TEST_CATALOG=../engine/catalog-stack LAKESPACE_BENCH_PROFILE=release \
+uv run --locked --with duckdb==1.1.3 python -m tests.benchmark.engine.tpch_gateway \
+    --scale 1 --warm 5 --out <output directory>
+```
+
+The output directory gets `environment.json`, `raw_results.jsonl`,
+`summary.json`, `report.md` and the gateway's audit log. The gateway's
+configuration holds the stack's credentials; it is written to a private
+temporary directory and removed after the run. The script exits 1 when a load
+fails or a result differs from DuckDB. A query the engine refuses is reported
+as an error with its message.

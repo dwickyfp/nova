@@ -600,6 +600,68 @@ jobs:
             docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" down -v
           fi
 
+  engine-tpch:
+    # W5 R14: TPC-H SF1 on a release gateway over the catalog stack (Polaris
+    # + MinIO, single host), loaded into Iceberg and checked against DuckDB.
+    # The report is the run's artifact; numbers are recorded in BASELINE.md.
+    name: Engine TPC-H SF1 benchmark (gateway, Iceberg)
+    needs: [changes]
+    if: needs.changes.outputs.engine_stack == 'true' && needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: engine
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+          key: tpch-release
+
+      - name: Start the catalog stack
+        working-directory: engine/catalog-stack
+        run: |
+          ./init-env.sh
+          docker compose up -d --wait
+          ./bootstrap.sh
+
+      - name: Build the release gateway
+        run: cargo build --locked --release -p lakespace-gateway --bin lakespace-gateway
+
+      - uses: astral-sh/setup-uv@v5
+      - name: TPC-H SF1 through Flight SQL, cold and warm
+        working-directory: backend
+        env:
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/release/lakespace-gateway
+          LAKESPACE_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
+          LAKESPACE_BENCH_PROFILE: release
+        run: uv run --locked --with duckdb==1.1.3 python -m tests.benchmark.engine.tpch_gateway --scale 1 --warm 5 --out "$RUNNER_TEMP/tpch"
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tpch-sf1-gateway
+          path: |
+            ${{ runner.temp }}/tpch/*.json
+            ${{ runner.temp }}/tpch/*.jsonl
+            ${{ runner.temp }}/tpch/report.md
+          if-no-files-found: warn
+
+      - name: Tear down the catalog stack
+        if: always()
+        working-directory: engine/catalog-stack
+        run: if [ -f .env ]; then docker compose down -v; fi
+
   engine-policy-store:
     # The gateway's policy store client against PostgreSQL 17 with the LakeSpace
     # metadata schema (docs/architecture/native-engine/POLICY_STORE.md): the
