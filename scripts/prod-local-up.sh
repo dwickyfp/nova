@@ -163,11 +163,15 @@ render() {
   schema=$(docker run --rm --network none --entrypoint python "lakespace-backend:$tag" -c \
     'from app.core.metadata_schema import load_migrations; print(len(load_migrations()))')
   cpus=$(docker info --format '{{.NCPU}}')
+  # The host gateway as a container sees it: where sandboxes reach port 4406.
+  gateway_ip=$(docker run --rm --network bridge --add-host h:host-gateway "$helper" \
+    sh -c "getent hosts h | cut -d' ' -f1")
   python3 -I "$repo/deploy/production/local/render.py" \
     "$repo/deploy/production/compose.yaml" "$dir/compose.yaml" \
     --tag "$tag" --host "$host" --https-port "$https_port" --schema "$schema" \
     --epoch "$(state EPOCH)" --deployment-id "$(state DEPLOYMENT_ID)" \
-    --release "$(git -C "$repo" rev-parse HEAD)" --worker "$worker" --cpus "$cpus"
+    --release "$(git -C "$repo" rev-parse HEAD)" --worker "$worker" --cpus "$cpus" \
+    --notebook-proxy-address "$gateway_ip"
   chmod 600 "$dir/compose.yaml"
 }
 

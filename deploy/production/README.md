@@ -57,6 +57,13 @@ read-only root file system, except these:
 
 ## Upgrading an existing project
 
+The engine's TLS set lives in its own `engine_tls` volume and the catalog
+database's first-start script in `catalog_initdb`; neither is a subpath of
+another volume, because some Docker runtimes ignore volume subpaths. A
+deployment that kept its engine certificates under `engine_state/tls` copies
+them into `engine_tls` before the upgrade, or the engine bootstrap issues a
+new set.
+
 Keep the original Compose project name. Each volume declares its physical name from
 that project name and its original suffix. Compare the resolved volume definitions
 of the deployed file and its replacement before switching. Existing engine certificates
@@ -74,7 +81,8 @@ environment still holds one exits with code 78 and names the variable.
 | `lakespace-backend:__REQUIRED__`, `lakespace-frontend:__REQUIRED__`, `lakespace-gateway:__REQUIRED__` | `image:` | The release tag of each image built from this repository: `docker/backend.Dockerfile`, `docker/frontend.Dockerfile`, `docker/lakespace-gateway.Dockerfile` |
 | `NOTEBOOK_RUNTIME_IMAGE` | `x-app-environment` | The notebook runtime image and tag (`docker/notebook-runtime`) |
 | `PROXY_PUBLIC_HOST` | `x-app-environment` | The host name users connect to for the app and for MySQL clients. It also goes on the MySQL proxy's certificate |
-| `LAKESPACE_PROXY_TLS_NAMES` | `lakespace-engine-bootstrap` | The names on the MySQL proxy's certificate: replace `__REQUIRED__` with the `PROXY_PUBLIC_HOST` value and keep `host.docker.internal`, the name notebook runtimes reach the proxy by. `check-compose.py` refuses a file that leaves either out |
+| `LAKESPACE_PROXY_TLS_NAMES` | `lakespace-engine-bootstrap` | The names on the MySQL proxy's certificate: replace `__REQUIRED__` with the `PROXY_PUBLIC_HOST` value and the `NOTEBOOK_PROXY_ADDRESS` IP, and keep `host.docker.internal`. `check-compose.py` refuses a file that leaves any out |
+| `NOTEBOOK_PROXY_ADDRESS` | `x-app-environment` | The IP notebook runtimes reach the edge's port 4406 at: Docker's host gateway as a container sees it (`docker run --rm --add-host h:host-gateway alpine getent hosts h`). Not a name: a sandbox's network policy refuses names |
 | `WORKER_IMPERSONATION_USER`, `WORKER_IMPERSONATION_ROLE` | `x-app-environment` | The dedicated account and role that scheduled work runs through, impersonating each owner. Never an administrator |
 | `LAKESPACE_METADATA_SCHEMA_VERSION`, `LAKESPACE_METADATA_EPOCH` (the epoch three times: the app, the outbox worker and `lakespace-engine-bootstrap`, the same value in all three) | `x-app-environment`, `lakespace-outbox-worker`, `lakespace-engine-bootstrap` | The `nova_control` schema revision and the epoch this release serves; the gateway's policy store refuses any other epoch. See [First start](#first-start) |
 | `LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID` | `lakespace-metadata-bootstrap` | A random UUID, generated once and kept for the life of the deployment |
@@ -227,6 +235,10 @@ What `up` does:
   `admin`, and the worker account `lakespace_worker` with its own role.
 - `check`: every service healthy, the UI and the API answer through the
   edge, and a governed gateway session runs `SELECT 1`.
+
+Notebook runtimes start in OpenSandbox on the same Docker VM; on a VM with
+two CPUs the first start can take three minutes and may need a second
+**Start runtime**.
 
 The UI is at `https://lakespace.localhost:8443` (`LAKESPACE_LOCAL_HOST`).
 Sign in as `admin` with the password in `admin-password`, then choose a new

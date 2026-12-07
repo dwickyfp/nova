@@ -102,7 +102,11 @@ x-app-environment: &app-environment
   PROXY_TLS_CA_FILE: /lakespace-engine/tls/ca.crt
   OPENSANDBOX_DOMAIN: lakespace-opensandbox:8090
   NOTEBOOK_RUNTIME_IMAGE: lakespace-notebook-runtime:__REQUIRED__
-  NOTEBOOK_PROXY_ADDRESS: host.docker.internal
+  # The IP a notebook sandbox reaches the edge's port 4406 at: Docker's host
+  # gateway as a container sees it (`docker run --rm --add-host
+  # h:host-gateway alpine getent hosts h`). A sandbox's network policy
+  # refuses names, so a name such as host.docker.internal cannot start one.
+  NOTEBOOK_PROXY_ADDRESS: __REQUIRED__
   NOTEBOOK_PROXY_PORT: "4406"
   WORKER_IMPERSONATION_USER: __REQUIRED__
   WORKER_IMPERSONATION_ROLE: __REQUIRED__
@@ -858,8 +862,9 @@ services:
       LAKESPACE_STAGE_VENDOR_ACCESS_KEY: lakespace-stage-vendor
       LAKESPACE_STAGE_VENDOR_SECRET_FILE: /run/secrets/stage_vendor_secret_key
       # The names on the proxy's certificate: the public host name MySQL
-      # clients use for port 4406 (PROXY_PUBLIC_HOST, set it here too) and
-      # host.docker.internal, the name notebook runtimes reach the proxy by.
+      # clients use for port 4406 (PROXY_PUBLIC_HOST, set it here too), the
+      # NOTEBOOK_PROXY_ADDRESS notebook runtimes connect to, and
+      # host.docker.internal.
       LAKESPACE_PROXY_TLS_NAMES: __REQUIRED__,host.docker.internal
       LAKESPACE_ASSERTION_KEY_ID: *assertion-key-id
       LAKESPACE_ENGINE_POLICY: /lakespace/engine-policy.json
