@@ -192,6 +192,7 @@ Recorded 2026-12-05 by the coordinator for the owner. T1–T4 follow the first r
 | T2 | **`accountadmin` owns migrated objects.** It creates the schemas, then the Ranger plan's grants apply. No rehearsal-only script | Step 6. The policy engine admits `CREATE SCHEMA` granted on a database |
 | T3 | **Service accounts are not users.** The task worker and stream writer are recreated as service principals (#497) | The user import skips them (`service_principal`) |
 | T4 | **The first `accountadmin`** is created by a backend command: idempotent, no password in arguments, a temporary password in an owner-only file that must be changed at first sign-in | Step 4 |
+| R1 | **A stream's consumption history is not served in W5** (decided 2026-12-07 by the coordinator). The Streams API route answers `501 STREAM_NOT_SERVED` with a plain "not available yet" message on the LakeSpace engine | The offset and pending commits come from `SHOW STREAMS`. A gateway statement for past consumption batches is a post-cutover item ([Streams consumption history after cutover](#streams-consumption-history-after-cutover)) |
 
 ## App users of the SQL parser
 
@@ -291,6 +292,16 @@ closes it.
 | Ranger policy tokenizer | `integrations/ranger/migration.py` | Step 11 | Lane C | It reads StarRocks Ranger policies for the migration and is deleted with them |
 | AI function UDF bodies | `llm_functions/service.py` (`function_body_matches`) | R9, step 11 | Lane A | It compares StarRocks global UDFs; on LakeSpace the AI functions call the internal API (#597), and the comparison is deleted at step 11 |
 | Autopilot local parsing | `query_autopilot/actions.py` | Step 11 | Lane A | It runs only on StarRocks (`native_structure()`); LakeSpace uses `AnalyzeAutopilotQuery` |
+
+### Streams consumption history after cutover
+
+Post-cutover (not started). The gateway keeps each consumption as claimed
+batches with the sink transaction and the resolved outcome
+(`lakespace-gateway/src/consume.rs`), but no statement lists them. A
+statement such as `SHOW STREAM CONSUMPTIONS s [LIMIT n]`, answered under the
+caller's role with the batch range, sink, state and time and never the rows,
+lets the Streams API serve its consumption history route again. Until then
+the route answers `501 STREAM_NOT_SERVED` on the LakeSpace engine.
 
 ### Audit follow-up after R11
 

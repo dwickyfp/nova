@@ -25,8 +25,8 @@ from app.modules.streams.schemas import StreamError
 
 #: The answer to the consumption history on LakeSpace.
 NO_CONSUMPTION_HISTORY = (
-    "On LakeSpace the gateway keeps a stream's offset with its claimed batches and does "
-    "not list past consumptions; SHOW STREAMS gives the offset and the pending commits"
+    "Consumption history is not available yet on LakeSpace. SHOW STREAMS shows each "
+    "stream's offset and the commits waiting to be consumed"
 )
 #: The answer to the app's stream writer on LakeSpace.
 NO_APP_JOURNAL = (

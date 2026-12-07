@@ -278,7 +278,8 @@ is never **blocked**.
   saved. If LakeSpace cannot tell whether it was saved, the bookmark stays
   where it was and the changes are held until LakeSpace has checked; they are
   never applied twice or skipped.
-- A stream's past consumptions are not listed.
+- A stream's past consumptions are not available yet; `SHOW STREAMS` shows
+  where its bookmark is and how many writes are waiting.
 
 ## Limits and errors
 
