@@ -383,7 +383,7 @@ export default function FunctionsPage() {
                                   onClick={() => dropFunction(fn)}
                                 >
                                   <Trash2 />
-                                  {deletable(fn) ? 'Delete function…' : 'LakeSpace functions cannot be deleted'}
+                                  {deletable(fn) ? 'Delete function…' : fn.scope === 'global' ? 'Global functions cannot be deleted here' : 'LakeSpace functions cannot be deleted'}
                                 </DropdownMenuItem>
                               </DropdownMenuContent>
                             </DropdownMenu>
