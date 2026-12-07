@@ -106,7 +106,6 @@ ADMIN_MIGRATED = (
     "modules/intelligence/feature_store.py",
     "modules/intelligence/search.py",
     "modules/intelligence/vector_backend.py",
-    "modules/intelligence/examples/seed_intelligence.py",
     "modules/access_control/service.py",
     "modules/auth/service.py",
     "modules/query/repository.py",
@@ -127,11 +126,8 @@ ADMIN_MIGRATED = (
 
 #: Documented exceptions (C1 exit report): the monitoring security probe opens
 #: its own root login with an empty password to check that it is rejected.
-#: The intelligence example seed is a development CLI that calls the services
-#: with the root account as its user; that is not engine administration.
 ADMIN_ALLOWED_BYPASS = {
     "modules/monitoring/repository.py": {"asyncmy.connect("},
-    "modules/intelligence/examples/seed_intelligence.py": {"STARROCKS_ROOT_PASSWORD"},
     # Sign-in credential check and grant read stay with ADR-003 D3 (PG user store).
     "modules/auth/service.py": {"asyncmy.connect("},
 }

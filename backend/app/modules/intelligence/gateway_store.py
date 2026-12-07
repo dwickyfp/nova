@@ -1,9 +1,7 @@
 """The intelligence derived stores on the LakeSpace gateway (W5 R1).
 
 What: Feature View tables and AI Search projections are tables the app
-derives from governed data. On StarRocks they stay in ``_NOVA_FEATURES`` and
-``_NOVA_AI_SEARCH`` on the administrative connection until W5. With
-``LAKESPACE_ENGINE=nova`` they are Iceberg v3 tables in the configured
+derives from governed data. They are Iceberg v3 tables in the configured
 gateway database (``LAKESPACE_ENGINE_DATABASE``) and never use an
 administrative identity:
 
@@ -190,19 +188,18 @@ def engine_identifier(name: str) -> str:
 
 
 def engine_relation(name: str) -> str:
-    """A relation name for the caller's query on the selected engine."""
+    """A relation name for the caller's query."""
     return relation(name)
 
 
 def engine_literal(value: Any) -> str:
-    """A string value for the caller's query on the selected engine. StarRocks
-    reads it from base64, so no value is ever spliced into SQL text there."""
+    """A string value for the caller's query, as a quoted literal."""
     return string(value)
 
 
 def engine_database(name: str) -> str | None:
-    """The database to select for a query on ``name``. StarRocks names are
-    ``database.table``; a gateway name is fully qualified as
-    ``database.schema.table``, and a shorter one uses the session's default."""
+    """The database to select for a query on ``name``: a name fully qualified
+    as ``database.schema.table`` names it, and a shorter one uses the
+    session's default."""
     parts = name.split(".")
     return parts[0] if len(parts) == 3 else None
