@@ -5,7 +5,7 @@
 
 **A governed lakehouse with its own Rust engine, SQL dialect and AI workspace**
 
-[What it is](#what-lakespace-is) · [Features](#key-features) · [Architecture](#architecture) · [Cutover status](#cutover-status-w5) · [Run locally](#run-locally) · [Layout](#project-layout) · [Docs](#documentation)
+[What it is](#what-lakespace-is) · [Features](#key-features) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Cutover status](#cutover-status-w5) · [Run locally](#run-locally) · [Layout](#project-layout) · [Docs](#documentation)
 </div>
 
 ## What LakeSpace is
@@ -27,6 +27,13 @@ It has two user surfaces:
 
 **Astro** is the in-app assistant that helps with the page you are on. It
 queries as your active role and switches role only when you approve it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/sql-workspace-dark.webp" />
+  <img src="docs/assets/readme/sql-workspace.webp" alt="LakeSpace Console SQL Workspace: a revenue-by-region query in the editor, its six-row result grid with column histograms, the workspace file tree and the Database Explorer tree" width="100%" />
+</picture>
+
+*The SQL Workspace in the LakeSpace Console: a query, its result grid and the catalog beside it.*
 
 ## Key features
 
@@ -59,6 +66,20 @@ queries as your active role and switches role only when you approve it.
   API ([architecture](docs/arch-20-nova-notebook.md)). ML covers
   classification, regression, forecasting, anomaly detection and clustering,
   with versioned models.
+
+## Screenshots
+
+The screenshots use a fictional retail dataset.
+
+| Database Explorer | LakeStudio |
+| --- | --- |
+| <img src="docs/assets/readme/database-explorer.webp" alt="Database Explorer showing the catalog tree with the retail database expanded and the orders table's Insights tab: top queries, top roles, top people and rows written per day" width="100%" /> | <img src="docs/assets/readme/lakestudio-chat.webp" alt="LakeStudio chat with the Sales Analyst agent: an answer with a revenue-by-region table and a monthly revenue line chart, and a document artifact open beside the chat" width="100%" /> |
+| Catalogs, databases and tables, with usage and access for each object. | An agent answers with tables and charts and writes an artifact beside the chat. |
+
+| Dataviz | Roles and privileges |
+| --- | --- |
+| <img src="docs/assets/readme/dataviz-dashboard.webp" alt="Dataviz dashboard named Retail sales overview with four KPI tiles, a monthly revenue line chart by channel, a revenue-by-region bar chart and a revenue-by-channel donut" width="100%" /> | <img src="docs/assets/readme/access-roles.webp" alt="Roles page for SALES_ANALYST with its table privileges listed and the Add privilege dialog open, offering object types, one, all or future objects, and SELECT, INSERT, UPDATE and DELETE" width="100%" /> |
+| Dashboards whose queries run as the viewer and their active role. | Grant privileges on one object, all objects or future objects to a role. |
 
 ## Architecture
 

@@ -39,7 +39,7 @@ class HomeSummary(BaseModel):
     window_start: datetime
     window_end: datetime
     queries: Figure
-    #: Rows scanned by the caller's statements, from the Nova engine's per-query
+    #: Rows scanned by the caller's statements, from the LakeSpace engine's per-query
     #: statistics (``rows_scanned``). ``value`` is None where no engine reports it.
     rows: Figure
     failed_tasks: Figure

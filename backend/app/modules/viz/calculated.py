@@ -1,6 +1,6 @@
 """Dashboard calculated fields and what-if values in native queries (D5, D18).
 
-A calculated field is written in Nova's calculation language (``calc``), never
+A calculated field is written in LakeSpace's calculation language (``calc``), never
 SQL. The analyzer checks it against the dataset's fields; the lowerer turns it
 into one expression over the dataset's authorized source query, so it runs
 inside the same governed aggregate SELECT as any other measure: as the caller's

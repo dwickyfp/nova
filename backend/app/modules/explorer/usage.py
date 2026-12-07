@@ -1,12 +1,12 @@
 """Usage of relations from the audit history the caller may read (frames 04, 04r).
 
-Counts come from Nova's statement audit, read in the caller's metadata
+Counts come from LakeSpace's statement audit, read in the caller's metadata
 transaction: row-level security shows an administration role every statement
 and anyone else only their own under the active role, so a figure never
 reveals another person's work to a caller who could not see it in Audit.
 
 A statement counts for a relation when its text names it, alone or qualified
-by its database. Text matching is how Nova's own lineage harvest reads
+by its database. Text matching is how LakeSpace's own lineage harvest reads
 statements too; it can count a same-named relation of another database that a
 statement reaches without qualifying it, which the database filter limits.
 """
@@ -60,10 +60,10 @@ _SERVICE_USER = re.compile(r"(^svc[._-]|[._-]svc$|^nova_)", re.IGNORECASE)
 
 
 def is_service_user(name: str) -> bool:
-    """A service principal by Nova's naming convention (``*.svc``, ``svc_*``, ``nova_*``).
+    """A service principal by LakeSpace's naming convention (``*.svc``, ``svc_*``, ``nova_*``).
 
     The kit colours rows that come from services, not people (frame 04: the
-    SALES_ETL bar); Nova keeps no principal type, so the name decides.
+    SALES_ETL bar); LakeSpace keeps no principal type, so the name decides.
     """
     return bool(_SERVICE_USER.search(name))
 
@@ -228,7 +228,7 @@ async def _catalog_changes(
     table: str,
     since: datetime,
 ) -> list[ChangeItem]:
-    """Tag and description edits recorded by the Nova Catalog for this relation."""
+    """Tag and description edits recorded by the LakeSpace Catalog for this relation."""
     full_name = f"{catalog}.{database}.{table}"
     actor = actor_for(user)
     async with metadata_transaction(actor, read_only=True) as scope:

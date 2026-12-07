@@ -1,6 +1,6 @@
 """A function's use as the caller may see it (frame 04p).
 
-Counts come from Nova's statement audit read in the caller's metadata
+Counts come from LakeSpace's statement audit read in the caller's metadata
 transaction (see :mod:`.usage`): an administration role counts every
 statement, anyone else only their own. A statement counts when its text calls
 the function, qualified by its database or bare while in that database.
@@ -10,7 +10,7 @@ views the caller's session lists, published Semantic View metrics the caller
 may describe, and tasks the caller's metadata role reads. Only names leave this
 module, never a view, metric or task body.
 
-``calls`` (evaluations) comes from the engine's query records when the Nova
+``calls`` (evaluations) comes from the engine's query records when the LakeSpace
 engine reports ``function_calls`` for them (:func:`evaluation_counts`);
 otherwise it is None and the page shows the statements that called it.
 """
@@ -94,7 +94,7 @@ async def evaluation_counts(
     Read from the engine's own query records (``DESCRIBE QUERY`` ->
     ``function_calls``, an optional engine contract) in the caller's gateway
     session, which shows only the statements the caller may see. None, so
-    the page shows no figure rather than a wrong one, unless the Nova engine
+    the page shows no figure rather than a wrong one, unless the LakeSpace engine
     runs, every statement's record is still kept and carries the field, and
     there are at most ``MAX_CALL_RECORDS`` of them.
     """
