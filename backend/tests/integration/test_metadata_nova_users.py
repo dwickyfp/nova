@@ -588,7 +588,7 @@ async def test_a_signed_in_person_can_look_up_names_to_share_with(store):
     columns = await store.inspect(
         "SELECT p.proname, pg_get_function_result(p.oid) AS result FROM pg_proc p "
         "JOIN pg_namespace n ON n.oid=p.pronamespace "
-        "WHERE n.nspname='nova_meta' AND p.proname LIKE 'directory_%' ORDER BY 1")
+        "WHERE n.nspname='nova_meta' AND p.proname LIKE 'directory\\_%%' ORDER BY 1")
     assert columns == [
         {"proname": "directory_roles", "result": "TABLE(role_name text, member_count bigint)"},
         {"proname": "directory_user_roles", "result": "TABLE(role_name text)"},
