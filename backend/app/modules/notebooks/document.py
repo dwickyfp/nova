@@ -58,7 +58,6 @@ _DATABASE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: Names a cell may not take: the runtime's own globals and Python builtins.
 RESERVED_NAMES = frozenset(
     {"db", "duckdb", "nova", "lakespace", "display", "get_ipython", "In", "Out", "exit", "quit"}
-    | {"novaduck"}  # rebrand-r3c: keep (the one-release shim in every kernel)
     | {name for name in dir(builtins) if not name.startswith("_")}
 )
 
