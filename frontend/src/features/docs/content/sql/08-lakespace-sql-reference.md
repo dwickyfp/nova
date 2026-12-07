@@ -30,6 +30,7 @@ role, and goes through the same checks in the worksheet and in MySQL clients.
 | Statement | What it does | More |
 | --- | --- | --- |
 | `LIST [FILES] @<stage>[/<path>]` | Lists files and folders in a stage. | [Query files in a stage](/docs/sql/query-files-in-stages#list-files) |
+| `GET @<stage>/<file>` | Returns one file as a row with its path, size and content. On the LakeSpace engine only; up to 2 MB unless your administrator sets another limit. | [Query files in a stage](/docs/sql/query-files-in-stages#get-one-file) |
 | `SELECT ... FROM @<stage>/<file>` | Reads a CSV, TSV, or Parquet file as a table. Works anywhere a table name does: joins, subqueries, `INSERT ... SELECT`, `CREATE TABLE ... AS`. | [Query files in a stage](/docs/sql/query-files-in-stages#read-a-file) |
 | `COPY INTO <table> FROM @<stage>/<path>` | Loads a file, or files matching a wildcard, into a table, column by column in order. | [Load data from files](/docs/sql/load-data-from-files) |
 | `COPY INTO @<stage>/<folder>/ FROM <table or (query)>` | Writes results to CSV files in a stage, after you confirm. Your active role needs write access to the stage. Refused in MySQL clients. | [Unload data to a stage](/docs/sql/unload-data-to-stages#copy-into-and-insert-into-a-stage) |

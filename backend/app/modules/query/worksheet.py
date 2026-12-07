@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from app.common.sql_guard import redact_sql_credentials
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.query.native import retired_syntax
-from app.modules.query.repository import QueryResult
+from app.modules.query.repository import QueryResult, _text_rows
 from app.modules.query.service import _observe_sql_execution
 from app.observability.metrics import SQL_SOURCE
 from app.sql_frontend.engine import current_engine
@@ -162,6 +162,10 @@ async def run_worksheet(
                     SQL_SOURCE.reset(token)
             except Exception as error:
                 result = _refusal(str(error), getattr(error, "code", "execution_error"), stmt)
+            # A binary cell, such as GET's file content, is shown as the
+            # StarRocks path shows it: UTF-8 text when it is, else 0x hex.
+            if result.rows:
+                result.rows = _text_rows(result.rows)
             result.original_sql = (
                 stmt.kind.upper()
                 if stmt.target and stmt.target.kind == "connection"
