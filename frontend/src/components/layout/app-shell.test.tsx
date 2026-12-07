@@ -357,7 +357,7 @@ describe("Sidebar groups: tree guide and open/close motion", () => {
 
     // Click in-page and hold the close animation, so a slow runner cannot
     // finish 180 ms before the assertions read it.
-    trigger.element().click();
+    (trigger.element() as HTMLElement).click();
     await new Promise((resolve) => setTimeout(resolve, 0));
     const closing = content.getAnimations();
     closing.forEach((animation) => animation.pause());
