@@ -105,7 +105,7 @@ def reduced_evidence(value: dict) -> dict:
         "query_timed_out",
         "rewrite_observed",
         "freshness_proven",
-        "ranger_acceptance_proven",
+        "policy_acceptance_proven",
         "bound_pending_samples",
         "counter_pair_sample_count",
     }
@@ -216,13 +216,13 @@ def reduced_evidence(value: dict) -> dict:
         "control_result_changed", "result_changed", "experiment_time_budget",
         "materialized_view_rewrite_or_freshness_unproven", "control_workload_regressed",
         "target_regressed", "benefit_not_repeatable_or_below_threshold",
-        "ranger_acceptance_unavailable", "ranger_acceptance_expired",
-        "ranger_acceptance_unauthorized", "ranger_acceptance_unsupported",
-        "ranger_acceptance_provenance_unverified", "ranger_acceptance_binding_changed",
-        "ranger_filter_or_mask_acceptance_unproven",
-        "ranger_snapshot_security_effects_differ", "ranger_governed_rewrite_unproven",
-        "ranger_security_effects_comparison_unsupported",
-        "ranger_complete_result_or_correlation_unavailable", "ranger_governed_result_changed",
+        "policy_acceptance_unavailable", "policy_acceptance_expired",
+        "policy_acceptance_unauthorized", "policy_acceptance_unsupported",
+        "policy_acceptance_provenance_unverified", "policy_acceptance_binding_changed",
+        "policy_filter_or_mask_acceptance_unproven",
+        "policy_snapshot_security_effects_differ", "policy_governed_rewrite_unproven",
+        "policy_security_effects_comparison_unsupported",
+        "policy_complete_result_or_correlation_unavailable", "policy_governed_result_changed",
     })
     if reason is not None:
         experiment["reason"] = reason
@@ -439,7 +439,7 @@ def reduced_evidence(value: dict) -> dict:
             "Withhold application. Address the recorded trial failure or missing evidence; "
             "any revised candidate requires a new bounded parameter-matched trial with controls."
         ]
-    if metrics.get("ranger_acceptance_proven") is True:
+    if metrics.get("policy_acceptance_proven") is True:
         interpretation.append(
             "The measured review verified complete correlated patched-FE row-filter and "
             "masking acceptance against the candidate's exact cohort and evidence binding."

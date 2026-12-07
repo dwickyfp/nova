@@ -127,7 +127,7 @@ def test_measured_mv_trial_retains_inconclusive_verdict_without_exposing_ids():
     case = review_cases({"cases": []}, None, None, {
         "evidence_kind": "real_native_engine_sandbox", "candidate_state": "INCONCLUSIVE",
         "native_rewrite_observed": True, "sandbox_object_ready": True,
-        "ranger_acceptance": "NOT_RUN", "experiment": {"result": {
+        "policy_acceptance": "NOT_RUN", "experiment": {"result": {
             "status": "INCONCLUSIVE", "correctness": "EQUIVALENT", "repetitions": 30,
             "before": {"count": 30, "mean_ms": 100, "query_ids": ["private-before-id"]},
             "after": {"count": 30, "mean_ms": 40, "query_ids": ["private-after-id"]},
@@ -138,7 +138,7 @@ def test_measured_mv_trial_retains_inconclusive_verdict_without_exposing_ids():
     })[0]
     assert case["review"]["experiment"]["status"] == "INCONCLUSIVE"
     assert case["review"]["action"]["risk"] == "APPROVAL"
-    assert case["review"]["facts"]["ranger_acceptance_proven"] is False
+    assert case["review"]["facts"]["policy_acceptance_proven"] is False
     assert case["evidence"]["plan_evidence"]["before"] == {
         "operators": [{"operator": "OLAP_SCAN", "estimates": {"cardinality": 500}}],
     }
@@ -184,10 +184,10 @@ def governed_fixture():
                           "query_ids": [f"private-after-{i}" for i in range(30)]},
             },
         }],
-        "ranger_acceptance": [{
+        "policy_acceptance": [{
             "id": "private-proof", "family_id": "private-family", "cohort_id": scope.cohort_id,
             "query_ids": [f"private-governed-{i}" for i in range(60)],
-            "kind": "ranger_acceptance", "source": "patched_fe_acceptance",
+            "kind": "policy_acceptance", "source": "gateway_acceptance",
             "availability": "available", "summary": {
                 "row_filter": "PASS", "masking": "PASS", "complete_result_comparisons": 60,
                 "scope": scope.model_dump(mode="json"),
@@ -205,7 +205,7 @@ def test_governed_review_retains_a_rejected_regression_without_inventing_an_outc
     assert evidence["experiment"]["status"] == "REGRESSED"
     assert evidence["experiment"]["reason"] == "target_regressed"
     assert evidence["action"]["state"] == "INCONCLUSIVE"
-    assert evidence["measurements"]["ranger_acceptance_proven"] is True
+    assert evidence["measurements"]["policy_acceptance_proven"] is True
     assert evidence["outcome"]["state"] is None
     assert evidence["evidence_count"] == 60
     assert "private" not in json.dumps(cases)
@@ -228,7 +228,7 @@ def test_governed_review_requires_complete_correlated_measurements(change):
 @pytest.mark.parametrize("change", ["unavailable", "unproved_mask", "partial", "native"])
 def test_governed_review_does_not_infer_missing_security_proof(change):
     fixture = governed_fixture()
-    proof = fixture["ranger_acceptance"][0]
+    proof = fixture["policy_acceptance"][0]
     if change == "unavailable":
         proof["availability"] = "unavailable"
     elif change == "unproved_mask":
@@ -238,7 +238,7 @@ def test_governed_review_does_not_infer_missing_security_proof(change):
     else:
         proof["source"] = "native_fixture"
     value = review_cases({"cases": []}, None, None, governed_cycles=(fixture,))[0]
-    assert value["evidence"]["measurements"]["ranger_acceptance_proven"] is False
+    assert value["evidence"]["measurements"]["policy_acceptance_proven"] is False
 
 
 def test_governed_review_preserves_observed_control_regression_and_verified_compensation():

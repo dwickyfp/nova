@@ -64,15 +64,15 @@ def test_unsupported_clone_cannot_be_executed(definition):
 @pytest.mark.parametrize("invalidate", [False, True])
 async def test_refresh_trial_clones_owned_view_binds_source_and_cleans_up(setup, invalidate):
     service, repo, candidate, enrollment, _, user = setup
-    enrollment = enrollment.model_copy(update={"ranger_acceptance_ref": "ranger-proof"})
+    enrollment = enrollment.model_copy(update={"policy_acceptance_ref": "policy-proof"})
     await repo.put("enrollments", enrollment.id, enrollment.model_dump(mode="json"))
     proof = Evidence(
-        id="ranger-proof",
+        id="policy-proof",
         family_id=candidate.family_id,
         cohort_id=candidate.scope.cohort_id,
-        kind="ranger_acceptance",
+        kind="policy_acceptance",
         availability="available",
-        source="patched_fe_acceptance",
+        source="gateway_acceptance",
         expires_at=utcnow() + timedelta(hours=1),
         summary={
             "scope": candidate.scope.model_dump(mode="json"),

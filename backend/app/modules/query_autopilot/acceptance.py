@@ -5,7 +5,7 @@ from datetime import datetime
 from app.modules.query_autopilot.models import Availability, Evidence, Scope, digest
 
 
-def ranger_acceptance_reason(
+def policy_acceptance_reason(
     record: dict | None,
     scope: Scope,
     snapshot_id: str,
@@ -17,13 +17,13 @@ def ranger_acceptance_reason(
     snapshot_state: str | None,
 ) -> str | None:
     if record is None:
-        return "ranger_acceptance_unavailable"
+        return "policy_acceptance_unavailable"
     proof = Evidence.model_validate(record)
     availability = proof.effective_availability(now)
     if availability != Availability.AVAILABLE:
-        return "ranger_acceptance_" + availability.value
-    if proof.kind != "ranger_acceptance" or proof.source != "patched_fe_acceptance":
-        return "ranger_acceptance_provenance_unverified"
+        return "policy_acceptance_" + availability.value
+    if proof.kind != "policy_acceptance" or proof.source != "gateway_acceptance":
+        return "policy_acceptance_provenance_unverified"
     required = {
         "scope": scope.model_dump(mode="json"),
         "snapshot_id": snapshot_id,
@@ -37,13 +37,13 @@ def ranger_acceptance_reason(
         or proof.cohort_id != scope.cohort_id
         or any(proof.summary.get(key) != value for key, value in required.items())
     ):
-        return "ranger_acceptance_binding_changed"
+        return "policy_acceptance_binding_changed"
     if any(proof.summary.get(key) != "PASS" for key in ("row_filter", "masking")):
-        return "ranger_filter_or_mask_acceptance_unproven"
+        return "policy_filter_or_mask_acceptance_unproven"
     return None
 
 
-async def collect_ranger_acceptance(
+async def collect_policy_acceptance(
     sql,
     repo,
     candidate,
@@ -76,17 +76,17 @@ async def collect_ranger_acceptance(
 
     require_native_action(candidate.kind)
     if native_structure():
-        raise ValueError("patched_fe_acceptance_requires_starrocks")
+        raise ValueError("gateway_acceptance_requires_starrocks")
     if not candidate.scope.policy_revision:
-        raise ValueError("ranger_acceptance_unsupported")
+        raise ValueError("policy_acceptance_unsupported")
     group = check_identifier(enrollment.budget.resource_group, field="resource group")
     now = utcnow()
     record = Evidence(
-        id="ranger-acceptance-" + uuid4().hex,
+        id="policy-acceptance-" + uuid4().hex,
         family_id=candidate.family_id,
         cohort_id=candidate.scope.cohort_id,
-        kind="ranger_acceptance",
-        source="patched_fe_acceptance",
+        kind="policy_acceptance",
+        source="gateway_acceptance",
         availability=Availability.UNAVAILABLE,
         expires_at=now + timedelta(hours=24),
         reason="verification_pending",
@@ -120,7 +120,7 @@ async def collect_ranger_acceptance(
                     value.get("security_effects_comparison_supported") is not True
                     for value in (before, after)
                 ):
-                    raise ValueError("ranger_security_effects_comparison_unsupported")
+                    raise ValueError("policy_security_effects_comparison_unsupported")
                 for key in (
                     "row_restrictions",
                     "column_restrictions",
@@ -131,11 +131,11 @@ async def collect_ranger_acceptance(
                     if (sorted(a) if isinstance(a, list) else a) != (
                         sorted(b) if isinstance(b, list) else b
                     ):
-                        raise ValueError("ranger_snapshot_security_effects_differ")
+                        raise ValueError("policy_snapshot_security_effects_differ")
                 effects["row_filter"] |= bool(before.get("row_restrictions"))
                 effects["masking"] |= bool(before.get("column_restrictions"))
             if not all(effects.values()):
-                raise ValueError("ranger_filter_or_mask_acceptance_unproven")
+                raise ValueError("policy_filter_or_mask_acceptance_unproven")
             state = await registered_snapshot_state(sql, enrollment, sandbox, connection)
             if not state:
                 raise ValueError("snapshot_state_unavailable")
@@ -162,7 +162,7 @@ async def collect_ranger_acceptance(
                         category="experiment",
                     )
                     if rewrite and not plan_uses_object(plan, object_name(candidate)):
-                        raise ValueError("ranger_governed_rewrite_unproven")
+                        raise ValueError("policy_governed_rewrite_unproven")
                     for index in range(enrollment.budget.warmups + enrollment.budget.repetitions):
                         result = await sql.execute(
                             replay,
@@ -180,12 +180,12 @@ async def collect_ranger_acceptance(
                             truncated=result.truncated,
                         )
                         if proof.reason or not result.engine_query_ids:
-                            raise ValueError("ranger_complete_result_or_correlation_unavailable")
+                            raise ValueError("policy_complete_result_or_correlation_unavailable")
                         if index >= enrollment.budget.warmups:
                             proofs.append(proof)
                             ids.extend(result.engine_query_ids)
             if any(equivalent(proofs[0], value) is not True for value in proofs[1:]):
-                raise ValueError("ranger_governed_result_changed")
+                raise ValueError("policy_governed_result_changed")
             if await registered_snapshot_state(sql, enrollment, sandbox, connection) != state:
                 raise ValueError("snapshot_changed")
             fresh = await inspect_object(sql, candidate, sandbox, connection)
@@ -219,7 +219,7 @@ async def collect_ranger_acceptance(
         from app.modules.query_autopilot.runtime import AuthorizationUnavailable
 
         reason = (
-            str(exc) if isinstance(exc, ValueError) else "ranger_acceptance_operation_unavailable"
+            str(exc) if isinstance(exc, ValueError) else "policy_acceptance_operation_unavailable"
         )
         record = record.model_copy(
             update={
@@ -229,17 +229,17 @@ async def collect_ranger_acceptance(
                 "reason": reason
                 if reason
                 in {
-                    "ranger_snapshot_security_effects_differ",
-                    "ranger_security_effects_comparison_unsupported",
+                    "policy_snapshot_security_effects_differ",
+                    "policy_security_effects_comparison_unsupported",
                     "snapshot_state_unavailable",
-                    "ranger_filter_or_mask_acceptance_unproven",
-                    "ranger_governed_rewrite_unproven",
-                    "ranger_complete_result_or_correlation_unavailable",
-                    "ranger_governed_result_changed",
+                    "policy_filter_or_mask_acceptance_unproven",
+                    "policy_governed_rewrite_unproven",
+                    "policy_complete_result_or_correlation_unavailable",
+                    "policy_governed_result_changed",
                     "snapshot_changed",
                     "materialized_view_rewrite_or_freshness_unproven",
                 }
-                else "ranger_acceptance_operation_unavailable",
+                else "policy_acceptance_operation_unavailable",
             }
         )
         await persist()

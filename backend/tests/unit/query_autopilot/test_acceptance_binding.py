@@ -11,16 +11,16 @@ setup = test_service.setup
 
 @pytest.mark.parametrize("kind", ["MATERIALIZED_VIEW", "REFRESH_POLICY"])
 @pytest.mark.parametrize("change", ["summary", "expiry", "deleted", "reference", "cohort"])
-async def test_ranger_proof_changes_or_expiry_invalidate_bound_approval(setup, kind, change):
+async def test_policy_proof_changes_or_expiry_invalidate_bound_approval(setup, kind, change):
     service, repo, candidate, enrollment, _, user = setup
     proof = Evidence(
-        id="ranger-proof", family_id=candidate.family_id,
-        cohort_id=candidate.scope.cohort_id, kind="ranger_acceptance",
-        source="patched_fe_acceptance", availability="available",
+        id="policy-proof", family_id=candidate.family_id,
+        cohort_id=candidate.scope.cohort_id, kind="policy_acceptance",
+        source="gateway_acceptance", availability="available",
         expires_at=utcnow() + timedelta(hours=1), summary={"masking": "PASS"},
     ).model_dump(mode="json")
     await repo.put("evidence", proof["id"], proof)
-    enrollment = enrollment.model_copy(update={"ranger_acceptance_ref": proof["id"]})
+    enrollment = enrollment.model_copy(update={"policy_acceptance_ref": proof["id"]})
     await repo.put("enrollments", enrollment.id, enrollment.model_dump(mode="json"))
     candidate = candidate.model_copy(
         update={"kind": ActionKind(kind), "state": State.READY_APPROVAL}
@@ -35,7 +35,7 @@ async def test_ranger_proof_changes_or_expiry_invalidate_bound_approval(setup, k
         repo.records.pop(("evidence", proof["id"]))
     elif change == "reference":
         await repo.put("enrollments", enrollment.id, {
-            **enrollment.model_dump(mode="json"), "ranger_acceptance_ref": "different-proof",
+            **enrollment.model_dump(mode="json"), "policy_acceptance_ref": "different-proof",
         })
     else:
         if change == "summary":
@@ -49,7 +49,7 @@ async def test_ranger_proof_changes_or_expiry_invalidate_bound_approval(setup, k
     with pytest.raises(Conflict, match="approval_evidence_or_policy_changed"):
         await service.mutate(
             candidate.id, "approve", version=candidate.version,
-            idempotency_key="reject-changed-ranger-proof", user=user,
+            idempotency_key="reject-changed-policy-proof", user=user,
         )
     assert (await repo.get("opportunities", candidate.id))["approval_digest"] is None
     assert not any(call[-1] == "maintenance" for call in service.sql.calls)
@@ -59,7 +59,7 @@ async def test_unrelated_statistics_candidate_does_not_bind_a_materialized_view_
     service, repo, candidate, enrollment, _, _ = setup
     old_digest = await service.evidence_digest(candidate)
     await repo.put("enrollments", enrollment.id, {
-        **enrollment.model_dump(mode="json"), "ranger_acceptance_ref": "unrelated-proof",
+        **enrollment.model_dump(mode="json"), "policy_acceptance_ref": "unrelated-proof",
     })
     assert candidate.kind == "STATISTICS"
     assert await service.bound_evidence_ids(candidate) == candidate.evidence_ids

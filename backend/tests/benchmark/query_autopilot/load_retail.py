@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 
 from app.common.identifiers import check_identifier
-from app.core.config import settings
 from app.core.database import db
 from app.core.security import encrypt_password
 from app.modules.query.service import QueryService
@@ -27,8 +26,8 @@ async def load(directory: Path, *, database: str, sandbox: str, scale: str) -> d
         check_identifier(name, field="fixture database")
         if not name.startswith("autopilot_"):
             raise ValueError("Fixture databases must use the autopilot_ prefix")
-    if database == sandbox or settings.RANGER_ENABLED:
-        raise ValueError("Use the separate patched-FE fixture setup for Ranger acceptance")
+    if database == sandbox:
+        raise ValueError("The fixture and sandbox databases must differ")
     manifest = generate(directory, SCALES[scale])
     await db.init_system_pool()
     password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")

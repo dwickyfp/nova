@@ -185,6 +185,10 @@ The patched-FE Ranger fixture (`verify_autopilot_ranger.py`) was removed with
 Ranger in W5. Autopilot's proofs now record the policy store revision
 (`policy_store_revision()`), and a revision change between proof and apply
 refuses the apply as `policy_revision_changed`.
+The acceptance proof is `policy_acceptance` evidence from the
+`gateway_acceptance` source, referenced by an enrollment's
+`policy_acceptance_ref`; its refusals use `policy_*` codes. Metadata 0123
+renamed any stored proof that still carried the earlier Ranger names.
 
 Operator-only local log fixtures can be configured with
 `QUERY_AUTOPILOT_LOCAL_LOG_FIXTURES`, a JSON mapping of exact cohort IDs to

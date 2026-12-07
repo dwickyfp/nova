@@ -468,7 +468,7 @@ class AutopilotService:
         identifiers = candidate.evidence_ids
         if candidate.kind in {"MATERIALIZED_VIEW", "REFRESH_POLICY"}:
             enrollment = await self.repo.get("enrollments", candidate.enrollment_id)
-            reference = (enrollment or {}).get("ranger_acceptance_ref")
+            reference = (enrollment or {}).get("policy_acceptance_ref")
             if reference and reference not in identifiers:
                 identifiers = (*identifiers, reference)
         return identifiers
@@ -1392,22 +1392,22 @@ class AutopilotService:
                 async def rewrite():
                     nonlocal candidate
                     from app.modules.query_autopilot.acceptance import (
-                        collect_ranger_acceptance,
-                        ranger_acceptance_reason,
+                        collect_policy_acceptance,
+                        policy_acceptance_reason,
                     )
 
                     acceptance = (
-                        await self.repo.get("evidence", enrollment.ranger_acceptance_ref)
-                        if enrollment.ranger_acceptance_ref else None
+                        await self.repo.get("evidence", enrollment.policy_acceptance_ref)
+                        if enrollment.policy_acceptance_ref else None
                     )
-                    if acceptance is None and not enrollment.ranger_acceptance_ref:
+                    if acceptance is None and not enrollment.policy_acceptance_ref:
                         for identifier in reversed(candidate.evidence_ids):
                             value = await self.repo.get("evidence", identifier)
-                            if value and value.get("kind") == "ranger_acceptance":
+                            if value and value.get("kind") == "policy_acceptance":
                                 acceptance = value
                                 break
-                    if acceptance is None and not enrollment.ranger_acceptance_ref:
-                        proof = await collect_ranger_acceptance(
+                    if acceptance is None and not enrollment.policy_acceptance_ref:
+                        proof = await collect_policy_acceptance(
                             self.sql, self.repo, trial_ownership["candidate"], enrollment,
                             replay, sandbox, connection, trial_ownership["state"],
                         )
@@ -1419,7 +1419,7 @@ class AutopilotService:
                             "evidence_digest": await self.evidence_digest(candidate),
                         })
                         await self._candidate(candidate)
-                    reason = ranger_acceptance_reason(
+                    reason = policy_acceptance_reason(
                         acceptance, candidate.scope, enrollment.snapshot_id, replay, utcnow(),
                         family_id=candidate.family_id, execution_scope=sandbox,
                         snapshot_state=await snapshot(),
@@ -2489,7 +2489,7 @@ class AutopilotService:
                 for key, item in value.items():
                     if key == "evidence_ids" and isinstance(item, (list, tuple)):
                         protected.update(x for x in item if isinstance(x, str))
-                    elif key in {"sample_id", "ranger_acceptance_ref"} and isinstance(item, str):
+                    elif key in {"sample_id", "policy_acceptance_ref"} and isinstance(item, str):
                         protected.add(item)
                     else:
                         references(item)

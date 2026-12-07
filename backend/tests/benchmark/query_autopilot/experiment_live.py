@@ -14,7 +14,6 @@ from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
-from app.core.config import settings
 from app.core.database import db
 from app.modules.query_autopilot.engine_state import compensation_sql, inspect_object
 from app.modules.query_autopilot.models import (
@@ -37,7 +36,7 @@ from app.sql_frontend.fingerprint import fingerprint
 
 
 async def run(manifest: Path, output: Path) -> dict:
-    if os.getenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK") != "1" or settings.RANGER_ENABLED:
+    if os.getenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK") != "1":
         raise ValueError("Explicit isolated native fixture stack required")
     fixture = json.loads(manifest.read_text())
     if not all(fixture[k].startswith("autopilot_") for k in ("database", "sandbox")):
@@ -158,7 +157,7 @@ async def run(manifest: Path, output: Path) -> dict:
             "operation": operation,
             "candidate_state": final["state"],
             "experiment": experiment,
-            "ranger_acceptance": "NOT_RUN",
+            "policy_acceptance": "NOT_RUN",
             "production_actions": 0,
             "acceptance": "PASS"
             if (
@@ -167,7 +166,7 @@ async def run(manifest: Path, output: Path) -> dict:
                 and experiment["result"]["correctness"] == "EQUIVALENT"
                 and experiment["result"]["repetitions"] == 30
                 and experiment["result"]["reason"]
-                == "ranger_acceptance_unavailable"
+                == "policy_acceptance_unavailable"
                 and final["state"] == "INCONCLUSIVE"
             )
             else "FAIL",
@@ -202,7 +201,7 @@ async def run(manifest: Path, output: Path) -> dict:
             f"- Correctness: {trial.get('correctness', 'unavailable')}\n"
             f"- Native rewrite observed: {result['native_rewrite_observed']}\n"
             f"- Candidate: {final['state']}\n"
-            "- Ranger acceptance: NOT_RUN; no production application is allowed.\n"
+            "- Policy acceptance: NOT_RUN; no production application is allowed.\n"
         )
         (output / "experiment-native.md").write_text(text)
         print(text)

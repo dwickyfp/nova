@@ -6,8 +6,8 @@ import pytest
 from app.modules.access_control.service import access_control_service
 from app.modules.query.repository import QueryResult
 from app.modules.query_autopilot.acceptance import (
-    collect_ranger_acceptance,
-    ranger_acceptance_reason,
+    collect_policy_acceptance,
+    policy_acceptance_reason,
 )
 from app.modules.query_autopilot.engine_state import ObjectState, object_name
 from app.modules.query_autopilot.models import ActionKind, Scope, utcnow
@@ -21,15 +21,15 @@ setup = test_service.setup
     "change,reason",
     [
         (None, None),
-        ("policy_difference", "ranger_snapshot_security_effects_differ"),
-        ("no_mask", "ranger_filter_or_mask_acceptance_unproven"),
-        ("unsupported_policy", "ranger_security_effects_comparison_unsupported"),
+        ("policy_difference", "policy_snapshot_security_effects_differ"),
+        ("no_mask", "policy_filter_or_mask_acceptance_unproven"),
+        ("unsupported_policy", "policy_security_effects_comparison_unsupported"),
         ("source_denied", "engine_authorization_refused"),
-        ("rewrite_missing", "ranger_governed_rewrite_unproven"),
-        ("truncated", "ranger_complete_result_or_correlation_unavailable"),
-        ("uncorrelated", "ranger_complete_result_or_correlation_unavailable"),
-        ("changed_value", "ranger_governed_result_changed"),
-        ("changed_type", "ranger_governed_result_changed"),
+        ("rewrite_missing", "policy_governed_rewrite_unproven"),
+        ("truncated", "policy_complete_result_or_correlation_unavailable"),
+        ("uncorrelated", "policy_complete_result_or_correlation_unavailable"),
+        ("changed_value", "policy_governed_result_changed"),
+        ("changed_type", "policy_governed_result_changed"),
         ("snapshot_changed", "snapshot_changed"),
         ("freshness_changed", "materialized_view_rewrite_or_freshness_unproven"),
     ],
@@ -124,7 +124,7 @@ async def test_scoped_governed_proof_requires_real_complete_equivalence_and_unch
     replay = "SELECT id FROM `snapshot`.`orders`"
     if reason:
         with pytest.raises(ValueError, match=reason):
-            await collect_ranger_acceptance(
+            await collect_policy_acceptance(
                 service.sql,
                 repo,
                 candidate,
@@ -135,7 +135,7 @@ async def test_scoped_governed_proof_requires_real_complete_equivalence_and_unch
                 owned,
             )
     else:
-        proof = await collect_ranger_acceptance(
+        proof = await collect_policy_acceptance(
             service.sql,
             repo,
             candidate,
@@ -151,7 +151,7 @@ async def test_scoped_governed_proof_requires_real_complete_equivalence_and_unch
         assert proof.summary["row_filter"] == proof.summary["masking"] == "PASS"
         assert proof.summary["semantics"] == "governed_result_preservation"
         assert (
-            ranger_acceptance_reason(
+            policy_acceptance_reason(
                 proof.model_dump(mode="json"),
                 candidate.scope,
                 enrollment.snapshot_id,
@@ -166,7 +166,7 @@ async def test_scoped_governed_proof_requires_real_complete_equivalence_and_unch
     persisted = [
         v
         for (kind, _), v in repo.records.items()
-        if kind == "evidence" and v.get("kind") == "ranger_acceptance"
+        if kind == "evidence" and v.get("kind") == "policy_acceptance"
     ]
     assert len(persisted) == 1
     assert persisted[0]["availability"] == (
@@ -195,8 +195,8 @@ async def test_missing_policy_revision_cannot_issue_governed_proof(setup):
     candidate = candidate.model_copy(
         update={"scope": candidate.scope.model_copy(update={"policy_revision": None})}
     )
-    with pytest.raises(ValueError, match="ranger_acceptance_unsupported"):
-        await collect_ranger_acceptance(
+    with pytest.raises(ValueError, match="policy_acceptance_unsupported"):
+        await collect_policy_acceptance(
             service.sql,
             repo,
             candidate,
@@ -207,4 +207,4 @@ async def test_missing_policy_revision_cannot_issue_governed_proof(setup):
             ObjectState(True),
         )
     assert not service.sql.calls
-    assert not any(v.get("kind") == "ranger_acceptance" for v in repo.records.values())
+    assert not any(v.get("kind") == "policy_acceptance" for v in repo.records.values())

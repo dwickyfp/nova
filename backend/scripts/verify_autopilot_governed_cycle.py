@@ -489,11 +489,11 @@ async def run(
         )
         report["experiments"] = experiments
         report["candidate"] = candidate.model_dump(mode="json")
-        report["ranger_acceptance"] = []
+        report["policy_acceptance"] = []
         for identifier in candidate.evidence_ids:
             item = await repository.get("evidence", identifier)
-            if item and item.get("kind") == "ranger_acceptance":
-                report["ranger_acceptance"].append(item)
+            if item and item.get("kind") == "policy_acceptance":
+                report["policy_acceptance"].append(item)
         if candidate.state != State.READY_APPROVAL:
             report.update(status="FAIL", reason="measured_governed_trial_not_successful")
             checkpoint("TRIAL_NOT_ACCEPTED")

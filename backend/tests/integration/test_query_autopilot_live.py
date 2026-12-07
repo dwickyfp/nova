@@ -196,7 +196,7 @@ async def test_disposable_resource_trial_preserves_enrolled_group(app):
             await execute(f"DROP RESOURCE GROUP `{source}`", confirm=True)
 
 
-async def test_refresh_policy_clones_owned_mv_and_requires_ranger_proof(
+async def test_refresh_policy_clones_owned_mv_and_requires_policy_proof(
     autopilot_engine, engine_workload
 ):
     from dataclasses import asdict
@@ -375,7 +375,7 @@ async def test_refresh_policy_clones_owned_mv_and_requires_ranger_proof(
             assert trial["result"]["correctness"] == "EQUIVALENT"
             assert trial["result"]["repetitions"] == 30
             assert trial["state"] == "INCONCLUSIVE"
-            assert trial["result"]["reason"] == "ranger_filter_or_mask_acceptance_unproven"
+            assert trial["result"]["reason"] == "policy_filter_or_mask_acceptance_unproven"
             assert trial["cleanup"] == "verified_object_removed"
             assert trial["refresh_source"] == asdict(owned)
             assert (
