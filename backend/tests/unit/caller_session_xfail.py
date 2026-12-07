@@ -1,4 +1,4 @@
-"""Gateway unit tests that open a caller session (single-engine follow-up).
+"""Gateway unit and eval tests that open a caller session (single-engine follow-up).
 
 The unit gateway (``tests/unit/gateway_syntax.py``) serves syntax analysis as
 ``svc_syntax`` only, so a test that also opens a caller session there is
@@ -7,9 +7,10 @@ effect (a refused sign-in, an unchecked statement, an unavailable source).
 Some also still patch a helper that R11 removed; the follow-up replaces those
 patches when it gives the test a caller session. Each is an expected failure,
 not strict because it fails only with ``LAKESPACE_GATEWAY_BIN``, until it gets
-a caller-session fake. Node IDs come from CI runs 47784954471 and 47791115411
-(the gateway job's requires_gateway unit step); parameters are left out, so
-every case of a listed test is marked.
+a caller-session fake. Node IDs come from CI runs 47784954471, 47791115411
+and 47794337290 (the gateway job's requires_gateway unit and eval steps);
+parameters are left out, so every case of a listed test is marked. The eval
+conftest reuses this hook, so eval tests are listed here too.
 """
 
 import pytest
@@ -27,6 +28,8 @@ CALLER_SESSION_TESTS = frozenset({
     "test_agent_rule_proposals.py::test_rule_preview_runs_nothing_the_engine_does_not_confirm_as_a_read",
     "test_agent_table_query.py::test_queries_outside_the_binding_never_run",
     "test_agent_table_query.py::test_select_star_expands_only_to_bound_columns",
+    "test_assistant_role_switch.py::test_invalid_role_changes_remain_denied",
+    "test_assistant_role_switch.py::test_role_switch_trajectory",
     "test_assistant_stage_c.py::test_camel_case_password_columns_are_redacted_before_the_model",
     "test_assistant_stage_c.py::test_credential_value_is_redacted_before_entering_the_model_summary",
     "test_assistant_stage_c.py::test_other_view_queries_keep_the_existing_execution_path",
@@ -54,6 +57,8 @@ CALLER_SESSION_TESTS = frozenset({
     "test_auth_force_password_change.py::test_login_is_normal_when_not_flagged",
     "test_auth_force_password_change.py::test_login_requires_a_change_when_flagged",
     "test_automatic_investigation.py::test_time_context_is_durable_before_query",
+    "test_business_ontology_trajectory.py::test_a_grounded_question_is_answered_with_the_official_metric",
+    "test_business_ontology_trajectory.py::test_a_word_describing_the_asked_metric_does_not_block_the_answer",
     "test_catalog_connections.py::test_a_connection_in_use_cannot_be_dropped",
     "test_catalog_connections.py::test_a_connection_of_a_retired_type_cannot_back_a_new_catalog",
     "test_catalog_connections.py::test_a_write_credential_is_kept_apart_and_never_shown",
@@ -66,15 +71,26 @@ CALLER_SESSION_TESTS = frozenset({
     "test_catalog_connections.py::test_non_admin_is_refused_and_audited_before_any_credential_is_read",
     "test_catalog_connections.py::test_only_an_admin_sets_a_write_credential_and_only_where_writes_exist",
     "test_catalog_connections.py::test_rest_create_takes_write_only_credentials_and_returns_no_secret",
+    "test_configured_execution_timezone.py::test_configured_utc_semantic_turn_uses_injected_clock",
     "test_configured_semantic_timezones.py::test_configured_tool_calendar_crosses_year_boundary",
     "test_configured_semantic_timezones.py::test_explicit_tool_timezone_is_preserved_or_rejected",
+    "test_custom_sql_tools_trajectory.py::test_custom_sql_tool_dispatches_supported_sql_with_caller_context",
+    "test_custom_sql_tools_trajectory.py::test_identifier_parameter_cannot_downgrade_stage_export_consent",
+    "test_custom_sql_tools_trajectory.py::test_insert_then_select_tools_run_in_one_agent_turn",
+    "test_custom_sql_tools_trajectory.py::test_result_mode_redacts_secret_columns_and_credential_values",
+    "test_custom_sql_tools_trajectory.py::test_stage_export_custom_tool_requires_consent_and_reaches_pipeline",
+    "test_data_window_trajectory.py::test_a_past_period_outside_the_data_names_the_covered_range",
     "test_egress_guard_call_sites.py::test_query_execute_still_runs_an_ordinary_select",
     "test_engine_port.py::test_admin_delegates_to_the_existing_owners_and_counts_each_use",
+    "test_evidence_health_trajectory.py::test_governed_health_survives_loop_replay_without_extra_model_call",
+    "test_iteration_cap_partial.py::test_verified_results_at_the_limit_end_with_an_honest_partial_note",
+    "test_iteration_cap_partial.py::test_without_verified_results_the_limit_adds_no_claim",
     "test_ml_engine_training_sql.py::TestNoCredentialMaterialEscapes.test_persistence_stores_the_redacted_form",
     "test_ml_model_ddl.py::test_query_service_execute_statements_continues_until_error",
     "test_ml_model_ddl.py::test_query_service_records_password_change_requirement",
     "test_ml_model_ddl.py::test_query_service_regular_sql_still_uses_repository",
     "test_ml_training_jobs.py::test_training_stays_local_without_the_worker_or_without_a_session",
+    "test_multilingual_primary_plan.py::test_japanese_top_three_runs_the_planned_query_and_answers_once",
     "test_native_viz_semantic.py::test_authoritative_projection_must_match_compiled_names",
     "test_native_viz_semantic.py::test_create_keeps_semantic_io_outside_pg_and_persists_declared_grain",
     "test_native_viz_semantic.py::test_model_revoked_during_inspection_discards_schema",
@@ -83,6 +99,7 @@ CALLER_SESSION_TESTS = frozenset({
     "test_native_viz_semantic.py::test_semantic_preview_revalidates_model_and_preserves_decimal",
     "test_nova118_batch_predict_as_caller.py::TestPredictionSqlUsesCallerScope.test_allowed_statement_keeps_caller_context",
     "test_nova118_batch_predict_as_caller.py::TestPredictionSqlUsesCallerScope.test_native_grant_is_rejected_before_extraction",
+    "test_nova_streams_skill.py::test_astro_loads_stream_playbook_without_mutation",
     "test_ontology_grounding.py::test_a_grounded_question_plans_and_answers_with_the_official_metric",
     "test_ontology_grounding.py::test_the_turn_planner_plan_is_replanned_when_it_misses_the_concept",
     "test_ontology_grounding.py::test_without_a_release_semantic_query_is_unchanged",
@@ -91,6 +108,7 @@ CALLER_SESSION_TESTS = frozenset({
     "test_pipes.py::test_http_routes_propagate_authenticated_session",
     "test_pipes.py::test_invisible_pipe_does_not_query_file_metadata",
     "test_pipes_gateway.py::test_starrocks_pipes_have_no_schema",
+    "test_published_view_agent_trajectory.py::test_bound_published_view_trajectory_uses_consent_and_finishes",
     "test_query_active_role.py::test_use_role_inside_a_script_is_refused_before_anything_runs",
     "test_query_create_task_interception.py::TestNonTaskStatementsAreUnaffected.test_native_submit_task_never_reaches_the_engine",
     "test_query_create_task_interception.py::TestNonTaskStatementsAreUnaffected.test_plain_select_still_goes_to_the_engine",
@@ -138,10 +156,17 @@ CALLER_SESSION_TESTS = frozenset({
     "test_secret_references.py::TestStageQueryEndToEnd.test_engine_receives_resolved_secret",
     "test_secret_references.py::TestStageQueryEndToEnd.test_provider_failure_is_reported_not_fallback",
     "test_secret_references.py::TestStageQueryEndToEnd.test_reference_resolves_per_connection_not_workspace_default",
+    "test_semantic_benchmark_round1.py::test_an_empty_combination_answers_without_the_filter_that_emptied_it",
+    "test_semantic_benchmark_round1.py::test_the_answer_is_told_to_say_the_named_source_is_unavailable",
+    "test_semantic_clarification_trajectory.py::test_a_compound_turn_that_answers_with_a_question_is_sent_to_query_its_parts",
+    "test_semantic_clarification_trajectory.py::test_a_direct_agent_still_fails_when_a_required_capability_never_runs",
+    "test_semantic_clarification_trajectory.py::test_a_direct_ml_turn_asks_for_the_data_again_without_the_ml_steps",
     "test_semantic_coverage.py::test_semantic_query_reports_a_period_outside_the_data",
     "test_semantic_guidance_fallback.py::test_a_plan_that_drops_the_users_year_gets_it_back_from_the_frame",
+    "test_semantic_guidance_fallback.py::test_natural_guidance_runs_through_consent_and_returns_grounded_result",
     "test_semantic_guidance_fallback.py::test_natural_guidance_uses_validated_fallback_and_required_filters",
     "test_semantic_latest_month.py::test_latest_month_runs_the_models_plan_with_the_governed_filter",
+    "test_semantic_latest_month.py::test_latest_month_trajectory_uses_consent_and_completes",
     "test_semantic_llm_planner.py::test_a_failed_first_query_leaves_the_users_wording_for_the_retry",
     "test_semantic_llm_planner.py::test_a_multi_step_turn_runs_the_resolved_data_and_names_the_rest",
     "test_semantic_llm_planner.py::test_a_period_total_is_not_split_by_month_unless_asked",
@@ -183,6 +208,7 @@ CALLER_SESSION_TESTS = frozenset({
     "test_semantic_view_migration.py::test_migration_preserves_private_identity_vqr_and_is_idempotent",
     "test_semantic_view_migration.py::test_native_import_defers_verified_models_before_any_write",
     "test_semantic_view_regression.py::test_semantic_regression_ignores_row_order_when_results_match",
+    "test_sql_copilot_trajectory.py::test_draft_repairs_syntax_without_consent_or_execution",
     "test_sql_frontend_parameters.py::test_query_service_preserves_actor_and_separates_parameters_from_telemetry",
     "test_stage_broker_load.py::test_a_load_reads_and_needs_no_stage_write_access",
     "test_stage_broker_load.py::test_backup_statements_need_accountadmin_before_any_stage_or_secret",
@@ -201,6 +227,9 @@ CALLER_SESSION_TESTS = frozenset({
     "test_stage_unload.py::test_unload_without_confirmation_asks_for_it",
     "test_stage_unload.py::test_unload_without_stage_write_access_is_refused_before_secrets",
     "test_studio_accuracy_l0.py::test_every_expected_plan_is_valid_and_compiles",
+    "test_studio_lifecycle_closure.py::test_governed_lifecycle_survives_objective_separation_replay_and_next_session",
+    "test_studio_lifecycle_closure.py::test_same_turn_provider_uses_canonical_hypotheses_after_final_verification",
+    "test_view_listing_repair.py::test_view_listing_repair_runs_read_only_as_the_user",
     "test_worker_roles.py::test_partial_startup_releases_opened_dependencies",
     "test_worksheet_session_statements.py::test_default_clears_a_remembered_setting",
     "test_worksheet_session_statements.py::test_failure_inside_a_transaction_rolls_back",
