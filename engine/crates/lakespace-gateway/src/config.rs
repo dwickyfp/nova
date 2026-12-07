@@ -1503,6 +1503,7 @@ mod tests {
         let file = |internal: &str| {
             format!(
                 r#"{{"listen": "127.0.0.1:0", "users": [], "databases": [{lake}],
+                     "coordinator": {{"db": "host=db", "name": "gateway-1"}},
                      "internal_catalog": {internal}}}"#
             )
         };
