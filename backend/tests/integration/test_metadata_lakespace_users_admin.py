@@ -4,16 +4,18 @@ The users router sends its user endpoints here on LakeSpace. These tests drive
 it as an administrator through the web login against the real user and policy
 stores: create with roles and one default role, list and detail in the
 StarRocks response shapes, update in one transaction, password reset with a
-forced change, drop, and the refusals (protected users, StarRocks-only
+forced change that ends the user's sessions, drop, and the refusals (protected users, StarRocks-only
 properties, a host, the last accountadmin, a non-administrator).
 """
 
 from __future__ import annotations
 
 import pytest
+from fakeredis.aioredis import FakeRedis
 
 from app.core import metadata_scope
 from app.core.metadata_db import MetadataIntegrityViolation, MetadataPermissionDenied
+from app.core.redis import session_store
 from app.modules.auth.user_store import LakeSpaceUserRepository
 from app.modules.users import lakespace_users
 from app.modules.users.lakespace_users import LakeSpaceUserAdmin, UserAdminError
@@ -43,7 +45,10 @@ async def admin(store, monkeypatch):  # noqa: F811
     monkeypatch.setattr(LakeSpaceUserAdmin, "_last_logins", no_logins)
     for role in ("analyst", "reader"):
         await store.create(role)
-    return LakeSpaceUserAdmin()
+    # A password change ends the user's sessions in the session store.
+    async with FakeRedis(decode_responses=True) as redis:
+        monkeypatch.setattr(session_store, "_redis", redis)
+        yield LakeSpaceUserAdmin()
 
 
 def _create(name="ana", roles=("reader",), default="analyst", **extra):
@@ -108,8 +113,14 @@ async def test_reset_and_drop(admin, store) -> None:  # noqa: F811
         user = await repo.user("ana")
         await repo.set_password("ana", PASSWORD, expected_revision=int(user["revision"]),
                                 must_change_password=False)
+    session = await session_store.create(
+        "ana", "", ["analyst"], default_role="analyst", active_role="analyst"
+    )
     password = await admin.reset_password(ADMIN, "ana")
     assert len(password) == 16 and password.isalnum()
+    # The reset ended the user's session, and sign-in is open again.
+    assert await session_store.get(session) is None
+    assert not (await session_store.credential_epoch("ana")).startswith("pending:")
     async with store.transaction(ADMIN) as connection:
         assert (await LakeSpaceUserRepository(connection, ADMIN).user("ana"))[
             "must_change_password"

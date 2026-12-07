@@ -1,6 +1,7 @@
 """Wire-level behaviour of streamed responses and large packets."""
 
 import asyncio
+import ssl
 import struct
 
 from app.proxy import protocol as p
@@ -23,7 +24,11 @@ class FakeWriter:
 
 
 def _connection(capabilities: int, reader: asyncio.StreamReader | None = None):
-    connection = ProxyConnection(reader or asyncio.StreamReader(), FakeWriter(), connection_id=7)
+    # Every connection signs in over TLS; these tests start after sign-in.
+    connection = ProxyConnection(
+        reader or asyncio.StreamReader(), FakeWriter(), connection_id=7,
+        tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER),
+    )
     connection._ctx.capabilities = capabilities
     return connection
 

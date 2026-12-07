@@ -122,6 +122,8 @@ class MySQLProxyServer:
             await self._server.serve_forever()
 
     async def _on_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        # ``start`` sets the TLS context before it accepts a client.
+        assert self._tls is not None
         if len(self._connections) >= self._max_connections:
             # Refusing at accept time keeps the limit honest: the socket is
             # closed before a handshake is written, so the client sees a

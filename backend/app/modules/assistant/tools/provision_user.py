@@ -9,12 +9,13 @@ from typing import Any
 
 from app.common.audit import write_audit_log
 from app.common.roles import is_role, is_user_admin
-from app.common.user_flags import set_must_change_password
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.access_control.service import access_control_service
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome
-from app.modules.users.service import user_service
+from app.modules.users import directory
+from app.modules.users.lakespace_users import lakespace_user_admin
+from app.modules.users.schemas import UserCreate
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ def account_request(arguments: dict[str, Any]) -> tuple[str, str]:
 class ProvisionUserTool:
     name = "provision_user"
     description = (
-        "Create a StarRocks user with one existing role as its default and mandatory "
+        "Create a LakeSpace user with one existing role as its default and mandatory "
         "password change at first login. The approval form collects a temporary password "
         "privately; never ask for it in chat or tool arguments. Calls internal services, "
         "requires an active security-admin role and explicit approval."
@@ -97,7 +98,7 @@ class ProvisionUserTool:
             roles = await access_control_service.list_roles(security)
             if not any(is_role(r.get("name"), role) for r in roles):
                 return ToolOutcome(ok=False, summary="", error="The requested role does not exist.")
-            if await user_service.user_exists(username):
+            if username in await directory.user_names(security):
                 return ToolOutcome(
                     ok=False, summary="", error="This user already exists; no changes made."
                 )
@@ -109,28 +110,25 @@ class ProvisionUserTool:
             logger.warning("User provisioning validation failed (%s)", type(exc).__name__)
             return ToolOutcome(ok=False, summary="", error="User provisioning validation failed.")
 
-        completed: list[str] = []
         try:
-            # Install the policy first: a partially created account must still
-            # require a password change even if a later service call fails.
-            await set_must_change_password(username, required=True, actor=security)
-            await user_service.create_user(username, password=secure_input["password"])
-            completed.append("user created")
-            await access_control_service.assign_role(security, role=role, username=username)
-            completed.append("role assigned")
-            await user_service.set_default_roles(username, "%", "explicit", [role])
-            completed.append("default role set")
+            # One user-store transaction: the account, its role, its default
+            # role and the required password change commit together or not at all.
+            await lakespace_user_admin.create(security, UserCreate(
+                username=username,
+                password=secure_input["password"],
+                require_password_change=True,
+                granted_roles=[role],
+                default_role_mode="explicit",
+                default_roles=[role],
+            ))
             await write_audit_log(**audit, status="SUCCESS")
         except Exception:
             with suppress(Exception):
                 await write_audit_log(**audit, status="ERROR")
             return ToolOutcome(
                 ok=False, summary="",
-                error=(
-                    "Provisioning did not finish. Inspect the account before retrying; "
-                    "creation is not atomic."
-                ),
-                data={"username": username, "completed_steps": completed, "atomic": False},
+                error="Provisioning did not finish; no account was created.",
+                data={"username": username, "atomic": True},
             )
         return ToolOutcome(
             ok=True,

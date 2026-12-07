@@ -118,7 +118,6 @@ class Settings(BaseSettings):
     PROXY_HOST: str = "0.0.0.0"
     PROXY_PORT: int = 4406
     PROXY_MAX_CONNECTIONS: int = 100
-    PROXY_CONNECT_TIMEOUT: int = 10
     PROXY_READ_TIMEOUT: int = 300
     #: Optional cap on the rows the proxy returns for one statement; 0 means no
     #: cap, as on a MySQL server. Results are streamed, so memory does not grow

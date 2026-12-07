@@ -109,10 +109,8 @@ def sessions(monkeypatch) -> Sessions:
     for name in ("create", "delete", "set_active_role", "credential_epoch"):
         monkeypatch.setattr(service_module.session_store, name, getattr(store, name),
                             raising=False)
-    def never_encrypted(_password):
-        raise AssertionError("a password was encrypted for a gateway session")
-
-    monkeypatch.setattr(service_module, "encrypt_password", never_encrypted)
+    # Sign-in never encrypts a password for a session: there is none to keep.
+    assert not hasattr(service_module, "encrypt_password")
     monkeypatch.setattr(service_module, "create_access_token", lambda user, sid: "tok-" + sid)
 
     async def no_audit(**_):
@@ -150,12 +148,6 @@ def signs_in(monkeypatch):
 
     monkeypatch.setattr(service_module, "LakeSpaceSignIn", FakeSignIn)
     monkeypatch.setattr(service_module, "metadata_db", lambda: object())
-
-    async def starrocks_checked(*_):
-        raise AssertionError("StarRocks checked a password on the LakeSpace engine")
-
-    monkeypatch.setattr(AuthService, "verify_credentials", starrocks_checked)
-    monkeypatch.setattr(AuthService, "_resolve_security_state", starrocks_checked)
     return state, calls
 
 
@@ -315,10 +307,8 @@ def own_password(monkeypatch):
     monkeypatch.setattr(service_module, "metadata_db", Database)
     monkeypatch.setattr(service_module, "LakeSpaceUserRepository", Repository)
 
-    async def flag_cleared(actor):
-        raise AssertionError("the StarRocks-era flag is not the LakeSpace store's")
-
-    monkeypatch.setattr(service_module, "clear_must_change_password", flag_cleared)
+    # The store ends a forced change with the password; no separate flag.
+    assert not hasattr(service_module, "clear_must_change_password")
     return changes, state
 
 
@@ -386,14 +376,12 @@ def stored_roles(monkeypatch, gateway):
 
         async def user(self, name):
             reads.append((self.actor.principal, name))
-            return {"user_name": name, "roles": ["public", "analyst"]} if name == "alice" else None
-
-    async def starrocks_read(*_):
-        raise AssertionError("StarRocks was asked for roles on the gateway engine")
+            if name != "alice":
+                return None
+            return {"user_name": name, "roles": ["public", "analyst", "accountadmin"]}
 
     monkeypatch.setattr(service_module, "metadata_db", lambda: Database())
     monkeypatch.setattr(service_module, "LakeSpaceUserRepository", Repository)
-    monkeypatch.setattr(service_module.asyncmy, "connect", starrocks_read)
     return reads
 
 
@@ -401,7 +389,11 @@ async def test_role_lists_come_from_the_user_store_as_the_user(stored_roles) -> 
     from app.core.metadata_scope import acting_as_sync
 
     with acting_as_sync(SecurityContext("alice", "analyst", session_id="s1")):
-        assert await AuthService().get_user_roles("alice", "") == ["analyst", "public"]
+        # Session names: the built-in role keeps its application name, so the
+        # list holds a session's active role.
+        assert await AuthService().get_user_roles("alice") == [
+            "ACCOUNTADMIN", "analyst", "public"
+        ]
     assert stored_roles == [("alice", "alice")]
 
 
@@ -418,7 +410,7 @@ async def test_role_lists_are_never_read_for_another_identity(stored_roles, acto
     with acting_as_sync(actor) if actor else nullcontext(), pytest.raises(
         MetadataPermissionDenied
     ):
-        await AuthService().get_user_roles("alice", "")
+        await AuthService().get_user_roles("alice")
     assert stored_roles == []
 
 
@@ -494,3 +486,28 @@ def test_a_stored_password_still_decrypts(monkeypatch) -> None:
     assert session_password(encrypt_password("pw")) == "pw"
     with pytest.raises(InvalidToken):
         session_password("not a fernet token")
+
+
+async def test_a_signed_in_session_holds_its_active_role_among_its_roles(
+    gateway, signs_in, monkeypatch
+) -> None:
+    """Sign-in, the stored session and every request's security context agree:
+    the session's roles are the user's granted roles, default included."""
+    from fakeredis.aioredis import FakeRedis
+
+    from app.core.redis import session_store
+
+    state, _ = signs_in
+    state["outcome"] = StoredUser("ada", frozenset({"accountadmin", "analyst"}), "accountadmin",
+                                  False)
+    monkeypatch.setattr(service_module, "create_access_token", lambda user, sid: sid)
+    monkeypatch.setattr(service_module, "write_audit_log", lambda **_: _done())
+    monkeypatch.setattr(AuthService, "_warm_news", lambda *a, **k: _done())
+    async with FakeRedis(decode_responses=True) as redis:
+        monkeypatch.setattr(session_store, "_redis", redis)
+        result = await AuthService().login("ada", PASSWORD)
+        session = await session_store.get(result["access_token"])
+    assert session["assigned_roles"] == ["ACCOUNTADMIN", "analyst"]
+    assert session["active_role"] == session["default_role"] == "ACCOUNTADMIN"
+    identity = SecurityContext.from_session({**session, "session_id": result["access_token"]})
+    assert (identity.principal, identity.active_role) == ("ada", "ACCOUNTADMIN")

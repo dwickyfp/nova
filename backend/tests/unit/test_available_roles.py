@@ -8,7 +8,6 @@ not a role administrator reads only the roles their session reaches (metadata
 
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -69,22 +68,6 @@ async def test_session_roles_the_store_has(sessions, store):
     # would refuse it.
     assert roles == ["analyst", "finance"]
     assert store == ["session_roles"]
-
-
-async def test_held_connection_uses_its_grants(sessions, store, monkeypatch):
-    from app.modules.access_control.role_activation import (
-        RoleAssignments,
-        role_activation_service,
-    )
-
-    assignments = AsyncMock(return_value=RoleAssignments(("analyst", "finance"), "analyst"))
-    monkeypatch.setattr(role_activation_service, "assignments", assignments)
-    connection = object()
-    roles = await AccessControlService().available_roles(
-        _security(session_id=None), connection=connection,
-    )
-    assert roles == ["analyst", "finance"]
-    assignments.assert_awaited_once_with(connection)
 
 
 async def test_without_a_session_only_the_active_role(sessions, store):

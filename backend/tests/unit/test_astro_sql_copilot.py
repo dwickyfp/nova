@@ -96,20 +96,11 @@ async def test_write_reports_partial_completion_without_retry(monkeypatch):
 async def test_provision_protected_input_and_default_password_change(monkeypatch):
     from app.modules.assistant.tools import provision_user as module
 
-    policy = SimpleNamespace(
-        list_roles=AsyncMock(return_value=[{"name": "ACCOUNTADMIN"}]),
-        assign_role=AsyncMock(),
-    )
+    policy = SimpleNamespace(list_roles=AsyncMock(return_value=[{"name": "ACCOUNTADMIN"}]))
     monkeypatch.setattr(module, "access_control_service", policy)
-    service = SimpleNamespace(
-        user_exists=AsyncMock(return_value=False),
-        create_user=AsyncMock(),
-        set_default_roles=AsyncMock(),
-        drop_user=AsyncMock(),
-    )
-    monkeypatch.setattr(module, "user_service", service)
-    flag = AsyncMock()
-    monkeypatch.setattr(module, "set_must_change_password", flag)
+    monkeypatch.setattr(module.directory, "user_names", AsyncMock(return_value={"other"}))
+    admin = SimpleNamespace(create=AsyncMock())
+    monkeypatch.setattr(module, "lakespace_user_admin", admin)
     audit = AsyncMock()
     monkeypatch.setattr(module, "write_audit_log", audit)
     ctx = context()
@@ -119,16 +110,13 @@ async def test_provision_protected_input_and_default_password_change(monkeypatch
     result = await ProvisionUserTool().run(invocation, ctx)
     assert result.ok
     from app.modules.access_control.security_context import SecurityContext
-    flag.assert_awaited_once_with(
-        "dwicky.f.putra", required=True,
-        actor=SecurityContext("audit_admin", "ACCOUNTADMIN"),
-    )
-    assert policy.assign_role.await_args.kwargs == {
-        "role": "ACCOUNTADMIN", "username": "dwicky.f.putra"
-    }
-    service.set_default_roles.assert_awaited_once_with(
-        "dwicky.f.putra", "%", "explicit", ["ACCOUNTADMIN"]
-    )
+    # One user-store command: the account, its one role as the default, and
+    # the required password change, as the signed-in administrator.
+    actor, body = admin.create.await_args.args
+    assert actor == SecurityContext("audit_admin", "ACCOUNTADMIN")
+    assert body.username == "dwicky.f.putra" and body.require_password_change
+    assert body.granted_roles == ["ACCOUNTADMIN"] and body.default_roles == ["ACCOUNTADMIN"]
+    assert body.default_role_mode == "explicit"
     assert ctx.secure_input is None
     assert "test-only-secret" not in repr(result) + repr(
         audit.call_args_list
@@ -139,7 +127,7 @@ async def test_provision_denies_non_admin_before_services(monkeypatch):
     from app.modules.assistant.tools import provision_user as module
 
     create = AsyncMock()
-    monkeypatch.setattr(module.user_service, "create_user", create)
+    monkeypatch.setattr(module.lakespace_user_admin, "create", create)
     result = await ProvisionUserTool().run(
         ToolInvocation("p", "provision_user", {"username": "alice", "role": "analyst"}),
         context("analyst"),
@@ -204,12 +192,9 @@ async def test_password_input_cleared_on_validation_failure(monkeypatch):
 )
 async def test_password_flag_cannot_bypass_admin_or_user_checks(monkeypatch, role, target, exists):
     from app.modules.query import service as module
-    from app.modules.users.service import user_service
-
     flag, audit = AsyncMock(), AsyncMock()
     monkeypatch.setattr(module, "set_must_change_password", flag)
     monkeypatch.setattr(module, "write_audit_log", audit)
-    monkeypatch.setattr(user_service, "user_exists", AsyncMock(return_value=exists))
     result = await module.QueryService().execute(
         sql=f"ALTER USER '{target}' REQUIRE PASSWORD CHANGE",
         username="caller",

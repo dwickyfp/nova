@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import pytest
 
-from app.modules.access_control.role_activation import RoleAssignments
 from app.modules.query.repository import QueryResult
 from app.proxy.executor import ProxyQueryExecutor, WireResult
 from app.proxy.session import SessionState, handle_set_statement
@@ -55,32 +54,6 @@ class FakeQueryService:
     @property
     def last_role(self):
         return self.calls[-1]["role"]
-
-
-class FakeRoleActivationService:
-    def __init__(self) -> None:
-        self.calls: list[dict] = []
-
-    async def activate(
-        self,
-        connection,
-        *,
-        principal: str,
-        requested_role: str,
-        known_default_role: str | None = None,
-    ):
-        self.calls.append(
-            {
-                "connection": connection,
-                "principal": principal,
-                "requested_role": requested_role,
-                "known_default_role": known_default_role,
-            }
-        )
-        return requested_role, RoleAssignments(
-            assigned_roles=("marketing", "ACCOUNTADMIN"),
-            default_role="marketing",
-        )
 
 
 @pytest.fixture
@@ -262,37 +235,6 @@ class TestRoutingToThePipeline:
         await executor.execute("USE NOVA_DEMO", username="u", connection=object())
         await executor.execute("SELECT 1", username="u", connection=object())
         assert fake_service.last_database == "NOVA_DEMO"
-
-    async def test_set_role_is_validated_before_it_reaches_the_pipeline_as_the_role(
-        self, fake_service, monkeypatch
-    ):
-        activation = FakeRoleActivationService()
-        monkeypatch.setattr("app.proxy.session.role_activation_service", activation)
-        session = SessionState(
-            principal="u",
-            assigned_roles=("marketing", "ACCOUNTADMIN"),
-            default_role="marketing",
-            active_role="marketing",
-        )
-        connection = object()
-        executor = ProxyQueryExecutor(session)
-
-        result = await executor.execute(
-            "SET ROLE ACCOUNTADMIN", username="u", connection=connection
-        )
-        await executor.execute("SELECT 1", username="u", connection=object())
-
-        assert result.is_ok
-        assert activation.calls == [
-            {
-                "connection": connection,
-                "principal": "u",
-                "requested_role": "ACCOUNTADMIN",
-                "known_default_role": "marketing",
-            }
-        ]
-        assert fake_service.last_role == "ACCOUNTADMIN"
-        assert session.security_context_version == 2
 
     async def test_empty_query_is_an_error(self, fake_service):
         executor = ProxyQueryExecutor(SessionState())
@@ -1206,3 +1148,13 @@ async def test_a_table_named_tasks_is_not_a_task_statement(monkeypatch):
         "SELECT * FROM tasks", username="alice", connection=object()
     )
     assert result.error is None and fake.calls
+
+
+async def test_set_role_without_an_engine_session_is_refused(fake_service):
+    """No other connection can activate a role: there is no fallback."""
+    session = SessionState(principal="u", assigned_roles=("marketing",), active_role="marketing")
+    result = await ProxyQueryExecutor(session).execute(
+        "SET ROLE marketing", username="u", connection=object()
+    )
+    assert result.error is not None
+    assert session.active_role == "marketing"

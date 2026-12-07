@@ -49,7 +49,6 @@ from app.modules.users.schemas import (
     UserRoleAssign,
     UserUpdate,
 )
-from app.modules.users.service import PROTECTED_USERS, user_service
 
 router = APIRouter()
 
@@ -66,6 +65,10 @@ require_admin = Depends(_admin)
 
 #: The name LakeStudio greets a person by (the workspaces' preference key).
 PREFERRED_NAME = "studio.preferred_name"
+
+
+#: Accounts the Access pages never change.
+PROTECTED_USERS = frozenset({"root", "nova_admin"})
 
 
 def _security(user: dict) -> SecurityContext:
@@ -116,7 +119,7 @@ def _grant_scope(
 @router.get("/databases")
 async def list_databases(user: dict = require_admin):
     try:
-        databases = await user_service.list_databases()
+        databases = await lakespace_role_admin.databases(_security(user))
         return {"databases": databases, "count": len(databases)}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -125,7 +128,7 @@ async def list_databases(user: dict = require_admin):
 @router.get("/databases/{db}/tables")
 async def list_tables(db: str, user: dict = require_admin):
     try:
-        tables = await user_service.list_tables(db)
+        tables = await lakespace_role_admin.tables(_security(user), db)
         return {"database": db, "tables": tables, "count": len(tables)}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e)) from e

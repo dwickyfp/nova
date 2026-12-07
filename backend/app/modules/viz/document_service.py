@@ -14,7 +14,7 @@ from app.core.metadata_db import MetadataPermissionDenied
 from app.core.metadata_scope import actor_for, metadata_transaction
 from app.core.redis import session_store
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
-from app.modules.users.service import user_service
+from app.modules.users import directory
 from app.modules.workspaces.spaces import Space, space_service
 
 from .contracts.charts import ChartDefinition
@@ -325,10 +325,13 @@ class NativeDocumentService:
         await self.grants(user, identity)
         subjects = {(grant.subject_type, grant.subject_id) for grant in request.grants}
         known: set[tuple[str, str]] = set()
+        actor = actor_for(user)
         if any(kind == "user" for kind, _ in subjects):
-            known.update(("user", item["username"]) for item in await user_service.list_users())
+            known.update(("user", name) for name in await directory.user_names(actor))
         if any(kind == "role" for kind, _ in subjects):
-            known.update(("role", item["name"]) for item in await user_service.list_roles())
+            # A role is named as a session carries it, so the grant matches the
+            # viewer's active role exactly.
+            known.update(("role", name) for name in await directory.roles(actor))
         if not subjects <= known:
             raise LakeSpaceException("A sharing recipient is unavailable", status_code=422)
         async with document_transaction(user, action="GRANTS", identity=identity) as repository:

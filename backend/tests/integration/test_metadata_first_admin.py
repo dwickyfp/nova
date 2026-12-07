@@ -1,6 +1,6 @@
 """The first accountadmin on PG17 (W5 step 4): created in an empty store with
 a forced password change, able to sign in only with the temporary password
-from its file and to run the user import; a rerun and a second administrator
+from its file and to act as the administrator; a rerun and a second administrator
 are refused or change nothing; the creation is audited without a hash."""
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ from contextlib import asynccontextmanager
 import pytest
 
 from app.modules.auth import first_admin as fa
-from app.modules.auth import starrocks_import as imp
 from app.modules.auth.user_store import (
     LakeSpaceSignIn,
     LakeSpaceUserRepository,
@@ -33,7 +32,7 @@ def transactions(fixture):
     return transaction
 
 
-async def test_the_first_admin_is_created_once_and_can_run_the_import(store, tmp_path):  # noqa: F811
+async def test_the_first_admin_is_created_once_and_can_act(store, tmp_path):  # noqa: F811
     secret = tmp_path / "first-admin.secret"
     row = await fa.create_first_admin("nova_admin", secret, transactions(store),
                                       database="lake")
@@ -75,8 +74,10 @@ async def test_the_first_admin_is_created_once_and_can_run_the_import(store, tmp
     count = await store.inspect("SELECT count(*) AS n FROM lakespace_meta.nova_users")
     assert count == [{"n": 1}]
 
-    # The new administrator is the actor the import needs.
-    await imp.check_actor(transactions(store), fa._actor("nova_admin"))
+    # The new administrator reads its own row: unlocked, holding accountadmin.
+    async with transactions(store)(fa._actor("nova_admin")) as users:
+        own = await users.user("nova_admin")
+    assert own and not own["locked"] and "accountadmin" in own["roles"]
 
     audited = await store.inspect(
         "SELECT user_name, active_role FROM lakespace_meta.audit_log "

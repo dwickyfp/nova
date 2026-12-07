@@ -81,7 +81,6 @@ from app.proxy.session import (
     HIDDEN_DATABASES,
     PreparedSQL,
     SessionState,
-    activate_client_role,
     bind_placeholders,
     external_catalog,
     gateway_stage_names,
@@ -1155,19 +1154,9 @@ class ProxyQueryExecutor:
                     error_code=1235,
                 )
             return WireResult(ok_affected=0)
-        try:
-            active, assignments = await activate_client_role(
-                connection,
-                principal=username,
-                requested_role=target,
-                known_default_role=self._session.default_role,
-            )
-        except RoleActivationError as exc:
-            return WireResult(error=str(exc), error_code=1045)
-        self._session.assigned_roles = assignments.assigned_roles
-        self._session.default_role = assignments.default_role
-        self._session.commit_role(active)
-        return WireResult(ok_affected=0)
+        return WireResult(
+            error="This connection has no LakeSpace engine session", error_code=1045
+        )
 
     async def _handle_use(
         self, statement: str, *, username: str, connection, session_id: str | None

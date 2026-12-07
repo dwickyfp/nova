@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.modules.agents import transfer
-from app.modules.users.service import user_service
+from app.modules.users import directory
 
 AGENT = {"agent_id": "a1", "owner_name": "dwicky", "config_revision": "r1",
          "default_tools": ["semantic_query"], "default_skills": [], "discoverable_skills": []}
@@ -37,9 +37,13 @@ def store(monkeypatch):
     import app.modules.agents.metadata_repository as metadata_repository
 
     monkeypatch.setattr(metadata_repository, "agent_metadata", metadata)
-    monkeypatch.setattr(user_service, "list_users", AsyncMock(return_value=[
-        {"username": "sara", "roles": ["FINANCE", "ANALYST"]},
-        {"username": "dwicky", "roles": []}]))
+    people = {"sara": ["FINANCE", "ANALYST"], "dwicky": []}
+
+    async def user_roles(actor, name):
+        assert actor.principal == "dwicky"
+        return people.get(name)
+
+    monkeypatch.setattr(directory, "user_roles", user_roles)
     monkeypatch.setattr(transfer, "write_audit_log", AsyncMock())
     return holder
 

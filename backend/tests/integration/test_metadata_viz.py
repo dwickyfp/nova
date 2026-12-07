@@ -1191,11 +1191,12 @@ async def test_service_directory_validation_and_atomic_refusal_audit(
         operation_id=uuid4(), expected_revision=1,
     ))
 
-    async def users():
-        assert metadata_scope.active_scope() is None
-        return [{"username": "reader"}]
+    async def users(actor):
+        # The directory is read as the sharing user, before the grant write.
+        assert actor.principal == "owner"
+        return {"reader"}
 
-    monkeypatch.setattr(document_service.user_service, "list_users", users)
+    monkeypatch.setattr(document_service.directory, "user_names", users)
     request = GrantsReplace.model_validate({
         "operation_id": uuid4(), "expected_revision": 1, "grants": [
             {"subject_type": "user", "subject_id": "reader", "permissions": ["view"]},

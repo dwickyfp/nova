@@ -45,9 +45,6 @@ def lakespace(monkeypatch):
         change_privilege=AsyncMock(return_value="GRANT SELECT ON TABLE ..."),
     )
     monkeypatch.setattr(router, "lakespace_role_admin", admin)
-    never = AsyncMock(side_effect=AssertionError("Another authorization path was asked"))
-    for name in ("list_roles", "get_role_detail", "get_role_members"):
-        monkeypatch.setattr(router.user_service, name, never, raising=False)
     return admin
 
 
@@ -139,11 +136,6 @@ def lakespace_users(lakespace, monkeypatch):
         reset_password=AsyncMock(return_value="Generated12345"),
     )
     monkeypatch.setattr(router, "lakespace_user_admin", admin)
-    never = AsyncMock(side_effect=AssertionError("Another user path was asked"))
-    for name in ("list_users", "create_user", "update_user", "drop_user", "get_user_detail",
-                 "get_user_grants", "get_user_properties", "get_user_authentication",
-                 "get_user_default_roles", "reset_password", "set_default_roles"):
-        monkeypatch.setattr(router.user_service, name, never, raising=False)
     monkeypatch.setattr(router, "is_news_enabled", AsyncMock(return_value=False))
     # Directory names and audit history come from metadata, left out here.
     monkeypatch.setattr(router, "_directory_fields", AsyncMock())

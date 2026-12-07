@@ -124,21 +124,16 @@ def service(monkeypatch, fake_metadata_db):
     async def audit(**kwargs):
         audits.append(kwargs)
 
-    async def roles():
-        return [{"name": name} for name in ("analyst", "finance", "sales", "support")]
+    async def roles(actor):
+        # Each role is held by as many people as its name has letters.
+        return {name: len(name) for name in ("analyst", "finance", "sales", "support")}
 
-    from app.modules.users.service import user_service
+    async def users(actor):
+        return {"owner", "eve", "vic", "sam"}
 
     monkeypatch.setattr(spaces, "write_audit_log", audit)
-    async def users():
-        return [{"username": name, "host": "%"} for name in ("owner", "eve", "vic", "sam")]
-
-    async def role_members(role):
-        return {"users": [{"username": f"{role}-{n}"} for n in range(len(role))]}
-
-    monkeypatch.setattr(user_service, "get_role_members", role_members)
-    monkeypatch.setattr(user_service, "list_roles", roles)
-    monkeypatch.setattr(user_service, "list_users", users)
+    monkeypatch.setattr(spaces.directory, "roles", roles)
+    monkeypatch.setattr(spaces.directory, "user_names", users)
     repository = FakeRepo()
 
     @asynccontextmanager

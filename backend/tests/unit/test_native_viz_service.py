@@ -137,7 +137,7 @@ async def test_directory_is_not_read_before_document_management_is_authorized(lo
     service = module.NativeDocumentService()
     monkeypatch.setattr(service, "grants", AsyncMock(side_effect=MetadataPermissionDenied()))
     directory = AsyncMock()
-    monkeypatch.setattr(module.user_service, "list_users", directory)
+    monkeypatch.setattr(module.directory, "user_names", directory)
     with pytest.raises(MetadataPermissionDenied):
         await service.replace_grants(user, uuid4(), grants())
     directory.assert_not_awaited()
@@ -147,7 +147,7 @@ async def test_unknown_grant_subject_is_refused_without_echoing_the_identifier(l
     user, _ = login
     service = module.NativeDocumentService()
     monkeypatch.setattr(service, "grants", AsyncMock(return_value=[]))
-    monkeypatch.setattr(module.user_service, "list_users", AsyncMock(return_value=[]))
+    monkeypatch.setattr(module.directory, "user_names", AsyncMock(return_value=set()))
     with pytest.raises(LakeSpaceException) as error:
         await service.replace_grants(user, uuid4(), grants("hidden-directory-subject"))
     assert error.value.status_code == 422
@@ -159,11 +159,11 @@ async def test_role_switch_during_directory_lookup_prevents_the_write(login, mon
     service = module.NativeDocumentService()
     monkeypatch.setattr(service, "grants", AsyncMock(return_value=[]))
 
-    async def directory():
+    async def directory(actor):
         get.return_value.update(active_role="EDITOR", security_context_version=6)
-        return [{"name": "ANALYST"}]
+        return {"ANALYST": 1}
 
-    monkeypatch.setattr(module.user_service, "list_roles", directory)
+    monkeypatch.setattr(module.directory, "roles", directory)
     transaction = AsyncMock(side_effect=AssertionError("Must not open a metadata transaction"))
     monkeypatch.setattr(module, "metadata_transaction", transaction)
     with pytest.raises(MetadataPermissionDenied):

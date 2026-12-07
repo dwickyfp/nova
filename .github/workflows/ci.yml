@@ -141,7 +141,6 @@ jobs:
               tests/integration/test_metadata_retained_legacy.py
               tests/integration/test_metadata_routine_loads.py
               tests/integration/test_metadata_task_failure_notifications.py
-              tests/integration/test_metadata_user_import.py
               tests/integration/test_metadata_viz.py
               tests/integration/test_metadata_viz_widget_count.py
               tests/integration/test_metadata_workspace_files.py

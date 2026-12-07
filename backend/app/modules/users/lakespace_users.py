@@ -25,6 +25,7 @@ from typing import Any
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.core.metadata_runtime import metadata_db
 from app.core.metadata_scope import metadata_transaction, scoped_transaction
+from app.core.redis import session_store
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.auth.user_store import LakeSpaceUserRepository
 from app.modules.users.schemas import UserCreate, UserUpdate
@@ -169,6 +170,11 @@ class LakeSpaceUserAdmin:
                               body.session_properties, body.clear_properties)
         _protect(name)
         done: list[str] = []
+        # A new password ends every session of the user: sign-in and existing
+        # sessions stay refused until the store confirms the change.
+        fence = (
+            await session_store.begin_password_reset(name) if body.password is not None else None
+        )
         async with metadata_db().transaction(actor) as connection:
             users = LakeSpaceUserRepository(connection, actor)
             current = await users.user(name)
@@ -192,6 +198,8 @@ class LakeSpaceUserAdmin:
                     name, body.password, expected_revision=revision
                 )
                 done.append("SET PASSWORD")
+        if fence is not None:
+            await session_store.finish_password_reset(name, fence)
         return done
 
     async def reset_password(self, actor: SecurityContext, name: str, host: str = "%") -> str:
@@ -199,12 +207,16 @@ class LakeSpaceUserAdmin:
         _host(host)
         _protect(name)
         password = generated_password()
+        # Every session of the user ends; until the store confirms the new
+        # password, sign-in and existing sessions stay refused.
+        fence = await session_store.begin_password_reset(name)
         async with metadata_db().transaction(actor) as connection:
             users = LakeSpaceUserRepository(connection, actor)
             current = await users.user(name)
             if current is None:
                 raise UserAdminError(f"User '{name}@%' not found")
             await users.set_password(name, password, expected_revision=int(current["revision"]))
+        await session_store.finish_password_reset(name, fence)
         return password
 
     async def drop(self, actor: SecurityContext, name: str, host: str = "%") -> None:

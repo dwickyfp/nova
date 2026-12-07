@@ -8,13 +8,12 @@ import pytest
 from fastapi.security import HTTPAuthorizationCredentials
 
 from app.common.user_flags import is_must_change_password
-from app.core.database import db
 from app.core.deps import get_current_user
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.access_control.service import access_control_service
 from app.modules.assistant.tools import ToolInvocation
 from app.modules.assistant.tools.provision_user import ProvisionUserTool
-from app.modules.users.service import user_service
+from app.modules.users.lakespace_users import lakespace_user_admin
 from tests.conftest import engine_host_ports, require_stack, root_password
 
 pytestmark = pytest.mark.engine
@@ -49,16 +48,12 @@ async def test_typed_provisioning_default_role_and_first_login(client, admin_tok
         assert response.status_code == 200
         payload = response.json()
         assert payload["status"] == "PASSWORD_CHANGE_REQUIRED"
-        async with (
-            db.user_conn(username, password) as connection,
-            connection.cursor() as cursor,
-        ):
-            await cursor.execute("SELECT CURRENT_ROLE()")
-            assert (await cursor.fetchone())[0] == role
+        # The one role is the account's default, so sign-in activates it.
+        assert (await lakespace_user_admin.default_roles(OPERATOR, username))["roles"] == [role]
         assert password not in response.text
     finally:
         await access_control_service.revoke_role(OPERATOR, role=role, username=username)
-        await user_service.drop_user(username)
+        await lakespace_user_admin.drop(OPERATOR, username)
         await access_control_service.drop_role(OPERATOR, role)
 
 
@@ -96,10 +91,10 @@ async def test_sql_card_account_batch_redacts_password_and_stops_on_error(client
             },
         )
         assert len(response.json()) == 1 and not response.json()[0]["success"]
-        assert await user_service.user_exists(username)
+        assert username in {u["username"] for u in await lakespace_user_admin.list_users(OPERATOR)}
     finally:
         await access_control_service.revoke_role(OPERATOR, role=role, username=username)
-        await user_service.drop_user(username)
+        await lakespace_user_admin.drop(OPERATOR, username)
         await access_control_service.drop_role(OPERATOR, role)
 
 
