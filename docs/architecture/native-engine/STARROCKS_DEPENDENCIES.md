@@ -31,7 +31,7 @@ Source: `docker/docker-compose-engine.yml` (development topology),
 | Dependency | Where | Owner | Before cutover |
 |---|---|---|---|
 | `starrocks-fe`, `starrocks-be`, `starrocks-init` services; `fe_meta`, `fe_log`, `be_storage`, `be_log` volumes | `docker-compose-engine.yml`, `docker-compose.dev.yml` | W5 | Removed 2026-12-07 (owner decision: LakeSpace is the only engine) |
-| Patched FE image and BE image | `docker/ranger/starrocks-fe.Dockerfile`, `docker/starrocks-be.Dockerfile`, `patches/starrocks/` (six 4.1.4 patches, `verify.sh`) | W5 | Dockerfiles removed 2026-12-07 (owner decision: LakeSpace is the only engine); `patches/starrocks/` is the CI worker's |
+| Patched FE image and BE image | `docker/ranger/starrocks-fe.Dockerfile`, `docker/starrocks-be.Dockerfile`, `patches/starrocks/` (six 4.1.4 patches, `verify.sh`) | W5 | Dockerfiles and `patches/starrocks/` removed 2026-12-07 (owner decision: LakeSpace is the only engine) |
 | FE and BE configuration, bootstrap SQL | `docker/fe.conf`, `docker/be.conf`, `docker/init-nova.sql`, `docker/init-entrypoint.sh` | W5 | `fe.conf`, `be.conf` and `init-entrypoint.sh` removed 2026-12-07 (owner decision: LakeSpace is the only engine); `init-nova.sql` stays while app code reads it |
 | Ranger services: `ranger-solr`, `ranger-db`, `ranger-admin`, `ranger-policy-proxy`, `ranger-bootstrap` | `docker-compose-engine.yml`, `docker/ranger/` (`bootstrap.py`, `ranger-starrocks-security.xml`) | Lane C | Removed 2026-12-07 (owner decision: LakeSpace is the only engine) |
 | App services wait for `starrocks-init` and `ranger-bootstrap` and get `STARROCKS_*` and `RANGER_*` settings | `lakespace-backend`, `lakespace-query`, workers in `docker-compose-engine.yml` and `docker-compose.split.yml` | W5 | Removed 2026-12-07 (owner decision: LakeSpace is the only engine) |
@@ -111,7 +111,7 @@ catalogs.
 
 | Dependency | Where | Owner | Before cutover |
 |---|---|---|---|
-| "Backend integration (L3, real engine)": StarRocks FE/BE, MinIO, Redis and Ranger in CI | `.github/workflows/ci.yml` (`docker compose up ... starrocks-fe starrocks-be ... ranger-admin`) | W5 | No: it is the default engine's gate |
+| "Backend integration (L3, real engine)": StarRocks FE/BE, MinIO, Redis and Ranger in CI | `.github/workflows/ci.yml` (`docker compose up ... starrocks-fe starrocks-be ... ranger-admin`) | W5 | Removed 2026-12-07 with the test-stack StarRocks and Ranger services; the gateway stack jobs cover the engine |
 | Backend tests naming StarRocks | 215 files under `backend/tests/` (unit, integration, benchmark, policy equivalence) | Per owning domain at its cutover | No |
 
 ## Documentation and UI

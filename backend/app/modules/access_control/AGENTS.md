@@ -40,8 +40,7 @@ Paths below are repository-relative; local Python commands run from `backend/`.
 Read this guide for `backend/app/core/` role/auth gates,
 `backend/app/modules/auth/`, `backend/app/integrations/ranger/`, stage access,
 and user-data adapters even though they are outside this directory. Read the
-[SQL guide](../../sql_frontend/AGENTS.md) for managed SQL and the
-[patch guide](../../../../patches/starrocks/AGENTS.md) for FE changes.
+[SQL guide](../../sql_frontend/AGENTS.md) for managed SQL.
 
 ## Validation
 

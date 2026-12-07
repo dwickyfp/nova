@@ -374,17 +374,10 @@ container, named volume, and network a unique acceptance prefix, remap every
 published host port, and preserve the relative bind/build paths through Compose's
 `--project-directory`. Keep both the Ranger role-context patches and the task
 active-role patch. The local remediation FE artifact is tagged
-`task-role-20260926`; its engine/source pin remains `4.1.4` at the commit in the
-[patch README](../patches/starrocks/README.md). Follow
-[Ranger setup](29-ranger-access-control.md#operations) and
-the [patch guide](../patches/starrocks/AGENTS.md). The stock L3 FE cannot satisfy
-this gate.
-
-Patch application check, from the repository root:
-
-```bash
-./patches/starrocks/verify.sh
-```
+`task-role-20260926` (StarRocks `4.1.4`). Follow
+[Ranger setup](29-ranger-access-control.md#operations). The StarRocks patches
+were removed from the repository with StarRocks (W5, 2026-12-07); this gate
+applies only to a historical installation.
 
 For reproducible isolation on the same Docker host, set
 `LAKESPACE_GOVERNED_COMPOSE_FILE` to that untracked full configuration and

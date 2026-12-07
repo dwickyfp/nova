@@ -62,16 +62,18 @@ path and describe the request as complete.
 
 ### Identity and governed data
 
-- Today StarRocks authenticates LakeSpace users. The approved replacement (ADR-003 D3)
-  is the LakeSpace PG user store in `nova_meta` (`nova_users` / `nova_user_roles`),
-  prepared but inactive until the W5 cutover. Do not create any other user or
-  password store.
+- LakeSpace runs on one engine, the Rust LakeSpace engine (owner decision,
+  7 December 2026; StarRocks and Ranger are removed). The PG user store in
+  `nova_meta` (`nova_users` / `nova_user_roles`, ADR-003 D3) authenticates
+  users. Do not create any other user or password store.
   Preserve principal, exactly one named active role, login/session identity and
   security-context version through SQL, tools, Studio, ML, delegation and caches.
-- Ranger and the patched StarRocks FE govern user data, including filters and
-  masks. `SHOW GRANTS` establishes role assignments, not Ranger authorization.
-  Start from the explicit default role; fail closed on ambiguous or stale
-  identity. Do not add a Ranger-disabled/native-RBAC bypass.
+- The gateway governs user data from the policy store in `nova_meta`: roles,
+  the role hierarchy, privileges, and row access and masking policies
+  ([policy store](docs/architecture/native-engine/POLICY_STORE.md)). Start
+  from the explicit default role; fail closed on ambiguous or stale identity
+  or an unreadable store. Do not add a governance bypass or a second
+  authorization engine in the app.
 - Never substitute root, system, service or agent-owner credentials for a
   caller's data access. Explicitly authorized service-principal work retains
   its own identity and authorization checks.
@@ -84,16 +86,18 @@ path and describe the request as complete.
 | State | Owner under the approved target |
 | --- | --- |
 | Durable LakeSpace control metadata | PostgreSQL 17, `nova_control.nova_meta` |
-| User authentication and governed analytical data | StarRocks and Ranger |
-| Stream journal that must commit with analytical data | The same StarRocks transaction |
+| User authentication, roles, privileges and data policies | The PG user and policy stores in `nova_meta` |
+| Governed analytical data | The LakeSpace engine (Iceberg tables in the Polaris catalog) |
+| Stream changes | The source table's own commits on the gateway |
 | Durable jobs, definitions, outbox, claims, fencing, consent and receipts | PostgreSQL |
 | Sessions, caches and wakeups | Redis; separate critical and cache workloads |
 | File, notebook and model payloads | Existing managed object/file storage owner |
-| Ranger application metadata | Its separate database |
 
-Existing domains remain on `NOVA_SYSTEM` until verified cutover. Inventory every
-writer before porting. Do not introduce production dual-write, an opt-in metadata
-backend flag, a generic SQL dialect-rewrite proxy or fallback to stale metadata.
+Control metadata lives only in PostgreSQL; nothing reads or writes
+`NOVA_SYSTEM`. A fresh install publishes its first epoch with
+`metadata_cutover initialize-epoch`. Do not introduce dual-write, an opt-in
+metadata backend flag, a generic SQL dialect-rewrite proxy or fallback to stale
+metadata.
 PG metadata is never exposed as a user SQL connection.
 
 Use the [metadata migration guide](backend/metadata_migrations/AGENTS.md) for
@@ -131,14 +135,14 @@ requires verification/reconciliation, not automatic replay of a mutation.
   services. Do not create a parallel repository framework, parser, planner,
   authorization engine, scheduler, semantic execution path or inference loop
   unless the task explicitly replaces that architecture.
-- LakeSpace owns SQL syntax, binding, policy and routing; StarRocks owns physical
-  planning/execution. New syntax goes through `backend/app/sql_frontend/`.
+- LakeSpace owns SQL syntax, binding, policy and routing; the LakeSpace engine
+  (`engine/`, served by `lakespace-gateway`) owns physical planning/execution. New syntax goes through `backend/app/sql_frontend/`.
   Keep plans credential-free; authorize stages before resolving secrets.
   Unsupported managed syntax fails explicitly rather than passing through.
 - Studio runs one selected agent through `backend/app/modules/assistant/`.
   Historical Smart/Auto delegation is not the new agent process boundary.
   Do not restore multi-agent product behavior unless explicitly requested.
-- Verify engine-sensitive behavior against the pinned image, patches and tests.
+- Verify engine-sensitive behavior against the engine built from this commit and its tests.
   Newer upstream behavior or another database is not evidence of support.
 
 ### Product behavior and secrets
@@ -205,7 +209,7 @@ Read cross-scope guides even when the edited file is outside their directory.
 | PG schema, metadata UoW, grants/RLS, imports or cutover | [Metadata](backend/metadata_migrations/AGENTS.md), [ownership inventory](docs/architecture/production-refactor/METADATA_OWNERSHIP.csv) |
 | HTTP lifecycle, workers, scheduler, proxy process, admission or scaling | [Runtime](backend/app/worker/AGENTS.md), [Docker](docker/AGENTS.md) |
 | SQL frontend, grammar, query/proxy consumers, dialects | [SQL](backend/app/sql_frontend/AGENTS.md), [architecture](docs/arch-13-sql-frontend.md) |
-| Auth, roles, Ranger, stages, filters/masks, user-data adapters | [Access control](backend/app/modules/access_control/AGENTS.md), [Ranger](docs/arch-08-ranger-authorization.md) |
+| Auth, roles, policy store, stages, filters/masks, user-data adapters | [Access control](backend/app/modules/access_control/AGENTS.md), [policy store](docs/architecture/native-engine/POLICY_STORE.md), [user store](docs/architecture/native-engine/USER_STORE.md) |
 | Assistant loop, providers, consent, tools | [Assistant](backend/app/modules/assistant/AGENTS.md) |
 | Studio agents, Missions, automations, resources, memory | [Agents](backend/app/modules/agents/AGENTS.md), [Studio](docs/arch-15-governed-studio.md) |
 | Workspace files, versions, shares, object publication | [Workspaces](backend/app/modules/workspaces/AGENTS.md) |
@@ -218,7 +222,6 @@ Read cross-scope guides even when the edited file is outside their directory.
 | Frontend routes, components, labels or layout | [Frontend](frontend/AGENTS.md), [Design](DESIGN.md) |
 | User docs and `/docs` | [Authoring](frontend/src/features/docs/content/AUTHORING.md), [Frontend](frontend/AGENTS.md) |
 | Compose, bootstrap, images or container-dependent test fixtures | [Docker](docker/AGENTS.md) |
-| StarRocks patches or FE image | [Patch guide](patches/starrocks/AGENTS.md), [baseline](patches/starrocks/README.md) |
 | Rust engine workspace, LakeSpace SQL dialect frontend | [Engine](engine/AGENTS.md), [ADR-001](docs/architecture/native-engine/ADR-001-engine-strategy.md), [ADR-002](docs/architecture/native-engine/ADR-002-nova-sql-dialect.md) |
 
 ## Validation routing
@@ -235,7 +238,7 @@ behavior gates; focused tests do not replace applicable suites.
 | DB access, SQL, auth, storage or proxy | Backend gates plus applicable seeded real-engine integration |
 | SQL grammar/generated parser | Pin/drift check, regeneration/artifact diff, SQL and consumer regressions |
 | Agent behavior | Backend gates plus affected `tests/eval/` trajectories; benchmarks when overhead changes |
-| Ranger/security/engine patch | Applicable backend/integration checks plus patched-FE policy and role acceptance |
+| Security, policy store or engine governance | Applicable backend checks plus the gateway's policy-store and role acceptance (CI "Engine policy store" and "Engine stack gates") |
 | Frontend code | `pnpm lint`, `pnpm build`, `pnpm test:coverage`, `pnpm test:perf`, browser setup and affected layout/state checks |
 | Notebook runtime image | Image build/kernel tests and affected governed notebook flows |
 | Runtime or deployment | Applicable code checks, Compose validation, affected startup/readiness/shutdown and recovery/replica checks |

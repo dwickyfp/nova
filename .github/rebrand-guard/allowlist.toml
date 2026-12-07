@@ -80,11 +80,6 @@ reason = "Applied StarRocks migrations; StarRocks retires in W5."
 removed_in = "never"
 
 [[paths]]
-glob = "patches/starrocks/**"
-reason = "StarRocks FE patches retire with StarRocks."
-removed_in = "W5"
-
-[[paths]]
 glob = "docker/init-nova.sql"
 reason = "NOVA_SYSTEM bootstrap for StarRocks; retires with StarRocks."
 removed_in = "W5"
