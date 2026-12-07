@@ -26,6 +26,7 @@ MIGRATED = (
     "modules/ml_engine/data/mysql_fallback.py",
     "modules/query_autopilot/runtime.py",
     "modules/task_orchestration/execution.py",
+    "modules/auth/service.py",
 )
 
 
@@ -69,18 +70,6 @@ def _calls_user_conn(source: str) -> list[int]:
     return lines
 
 
-#: Modules whose caller sessions go through the port but which still open a
-#: driver connection for another purpose: sign-in verifies credentials and reads
-#: grants with its own short timeout, before any LakeSpace session exists.
-CALLER_SESSIONS_ONLY = ("modules/auth/service.py",)
-
-
-@pytest.mark.parametrize("module", CALLER_SESSIONS_ONLY)
-def test_role_activation_sessions_go_through_the_port(module: str) -> None:
-    source = (APP / module).read_text(encoding="utf-8")
-    assert _calls_user_conn(source) == [], f"{module} opens a caller session past the port"
-
-
 @pytest.mark.parametrize("module", MIGRATED)
 def test_migrated_modules_open_caller_sessions_through_the_port(module: str) -> None:
     source = (APP / module).read_text(encoding="utf-8")
@@ -93,7 +82,6 @@ def test_migrated_modules_open_caller_sessions_through_the_port(module: str) -> 
 #: Later administration groups add their modules here.
 ADMIN_MIGRATED = (
     "main.py",
-    "modules/users/service.py",
     "modules/llm_functions/service.py",
     "modules/monitoring/repository.py",
     "modules/explorer/repository.py",
@@ -123,8 +111,6 @@ ADMIN_MIGRATED = (
 #: its own root login with an empty password to check that it is rejected.
 ADMIN_ALLOWED_BYPASS = {
     "modules/monitoring/repository.py": {"asyncmy.connect("},
-    # Sign-in credential check and grant read stay with ADR-003 D3 (PG user store).
-    "modules/auth/service.py": {"asyncmy.connect("},
 }
 
 
@@ -302,19 +288,3 @@ HANDLE_FREE = (
 def test_migrated_owners_use_port_methods_instead_of_the_handle(module: str) -> None:
     source = (APP / module).read_text(encoding="utf-8")
     assert ".handle" not in source, f"{module} drives the engine driver past the port"
-
-
-async def test_proxy_login_closes_its_adopted_session_through_the_port() -> None:
-    from unittest.mock import MagicMock
-
-    from app.proxy.auth import StarRocksLogin
-
-    session = MagicMock()
-    writer = MagicMock()
-    login = StarRocksLogin(
-        scramble=b"x" * 20, plugin=b"", capabilities=0, reader=MagicMock(), writer=writer
-    )
-    login._session = session
-    await login.close()
-    session.discard.assert_called_once_with()  # the socket closes with the session
-    writer.close.assert_not_called()

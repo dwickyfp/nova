@@ -32,13 +32,13 @@ class Gap:
         return f"{self.kind.replace('_', ' ')} {self.name}"
 
 
-async def _recipient_roles(recipient: str) -> list[str]:
-    from app.modules.users.service import user_service
+async def _recipient_roles(actor: SecurityContext, recipient: str) -> list[str]:
+    from app.modules.users import directory
 
-    for person in await user_service.list_users():
-        if str(person.get("username") or "") == recipient:
-            return [str(role) for role in person.get("roles") or [] if role]
-    raise HTTPException(400, f"No user is named {recipient}")
+    roles = await directory.user_roles(actor, recipient)
+    if roles is None:
+        raise HTTPException(400, f"No user is named {recipient}")
+    return roles
 
 
 async def _owner_only(agent: dict, caller: str, roles: list[str]) -> list[Gap]:
@@ -110,7 +110,7 @@ async def transfer_agent(agent_id: str, recipient: str, user: dict) -> dict:
     owner = str(agent["owner_name"])
     if recipient == owner:
         raise HTTPException(400, f"{recipient} already owns this agent")
-    roles = await _recipient_roles(recipient)
+    roles = await _recipient_roles(security, recipient)
     gaps = await _owner_only(agent, security.principal, roles)
     gaps += await _unreachable(agent, roles, recipient)
     if gaps:

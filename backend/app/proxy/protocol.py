@@ -364,12 +364,9 @@ def generate_scramble() -> bytes:
 def scramble_native_password(password: bytes | str, scramble: bytes) -> bytes:
     """``SHA1(pwd) XOR SHA1(scramble + SHA1(SHA1(pwd)))``.
 
-    LakeSpace verifies credentials against StarRocks via ``verify_credentials``, so
-    this function exists to *complete* the handshake, not to authenticate by
-    itself: the client computes it from its password, the proxy computes it
-    from the password it just proved against StarRocks, and the comparison of
-    the two is what makes the exchange a real authentication rather than a
-    formality.
+    The ``mysql_native_password`` response. A data token sign-in compares the
+    client's response with the one computed from the stored token; passwords
+    are checked against the user store with ``caching_sha2_password``.
     """
     if isinstance(password, str):
         password = password.encode("utf-8")

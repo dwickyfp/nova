@@ -230,6 +230,28 @@ class LakeSpaceRoleAdmin:
             raise _engine_refusal(e) from e
         return [_privilege(row) for row in rows]
 
+    async def databases(self, actor: SecurityContext) -> list[str]:
+        """The databases the caller's engine session shows (``SHOW DATABASES``),
+        for the grant pickers."""
+        return await self._names(actor, "SHOW DATABASES")
+
+    async def tables(self, actor: SecurityContext, database: str) -> list[str]:
+        """The names of the tables in ``database``, in any of its schemas, that
+        the caller's engine session shows (``SHOW TABLES IN DATABASE``)."""
+        return await self._names(
+            actor, f"SHOW TABLES IN DATABASE {_ident(database, 'database')}"
+        )
+
+    @staticmethod
+    async def _names(actor: SecurityContext, statement: str) -> list[str]:
+        try:
+            async with _caller_session(actor) as session, session.cursor() as cursor:
+                await cursor.execute(statement)
+                rows = await cursor.fetchall()
+        except LakeSpaceException as e:
+            raise _engine_refusal(e) from e
+        return sorted({str(row[0]) for row in rows if row and row[0]})
+
     async def change_privilege(
         self, actor: SecurityContext, role: str, change: Any, *, grant: bool
     ) -> str:

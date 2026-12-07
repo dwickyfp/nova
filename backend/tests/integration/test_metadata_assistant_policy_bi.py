@@ -752,49 +752,15 @@ async def test_query_history_caller_preserves_filters_stats_and_principal(meta):
         assert (await query.get_history(username="bob"))["total"] == 2
 
 
-async def test_user_inventory_reads_last_login_from_pg(meta, monkeypatch):
-    from unittest.mock import AsyncMock
-
-    from app.modules.users.service import UserService
+async def test_user_inventory_reads_last_login_from_pg(meta):
+    from app.modules.users.lakespace_users import LakeSpaceUserAdmin
 
     async with meta.transaction(name="alice") as (_, connection):
         await connection.execute("INSERT INTO nova_meta.audit_log (event_type,status) "
                                  "VALUES ('login','SUCCESS')")
-
-    class EngineObservation:
-        statements = []
-
-        def cursor(self, *args):
-            return self
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        async def execute(self, sql):
-            self.statements.append(sql)
-
-        async def fetchall(self):
-            if self.statements[-1] == "SHOW USERS":
-                return [{"User": "'alice'@'%'"}]
-            return []
-
-        def close(self):
-            pass
-
-    engine = EngineObservation()
-    users = UserService()
-    monkeypatch.setattr(users, "_root_connect", AsyncMock(return_value=engine))
-    monkeypatch.setattr(users, "get_user_properties", AsyncMock(return_value={}))
-    monkeypatch.setattr(users, "get_user_default_roles",
-                        AsyncMock(return_value={"roles": ["ANALYST"], "mode": "explicit"}))
     async with caller_runtime(meta, name="admin", role="ACCOUNTADMIN"):
-        rows = await users.list_users()
-    assert len(rows) == 1 and rows[0]["username"] == "alice"
-    assert rows[0]["last_login"] is not None
-    assert not any("AUDIT_LOG" in sql for sql in engine.statements)
+        logins = await LakeSpaceUserAdmin()._last_logins()
+    assert set(logins) == {"alice"} and logins["alice"]
 
 
 def _access_service(meta, monkeypatch, *, refuse=None):

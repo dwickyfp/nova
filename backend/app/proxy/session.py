@@ -21,30 +21,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any
 
 from app.common.sql_guard import split_sql_statements, strip_sql_comments
-from app.modules.access_control.role_activation import (
-    RoleActivationError,
-    RoleAssignments,
-    role_activation_service,
-)
-
-
-async def activate_client_role(
-    connection: Any, *, principal: str, requested_role: str | None,
-    known_default_role: str | None = None,
-) -> tuple[str, RoleAssignments]:
-    if getattr(connection, "is_engine_session", False) is True:
-        if connection.principal != principal:
-            raise RoleActivationError("The engine session belongs to another principal")
-        return await connection.activate_role(requested_role, known_default_role=known_default_role)
-    # Delegated clients can still hold a raw StarRocks driver connection.
-    return await role_activation_service.activate(
-        connection, principal=principal, requested_role=requested_role,
-        known_default_role=known_default_role,
-    )
-
 
 #: Role assignment, e.g. ``SET ROLE ACCOUNTADMIN`` / ``SET ROLE 'analyst'``.
 #: StarRocks spells this without an ``=``, so it needs its own rule.

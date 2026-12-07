@@ -314,23 +314,15 @@ class AccessControlService:
                 for role in snapshot.roles
             ]
 
-    async def available_roles(
-        self, security: SecurityContext, *, connection: object | None = None
-    ) -> list[str]:
+    async def available_roles(self, security: SecurityContext) -> list[str]:
         """Roles this session can switch to, as ``USE ROLE`` decides.
 
-        A held connection (the MySQL proxy) is asked for its grants, as role
-        activation does; a web session uses the roles recorded for it at sign-in,
-        which the role switch checks first. Either way a role must also exist in
-        the policy store, because activation refuses one that does not.
+        A web session uses the roles recorded for it at sign-in, which the role
+        switch checks first. A role must also exist in the policy store, because
+        activation refuses one that does not.
         """
         assigned: set[str] = set()
-        if connection is not None:
-            from .role_activation import role_activation_service
-
-            assignments = await role_activation_service.assignments(connection)  # type: ignore[arg-type]
-            assigned.update(assignments.assigned_roles)
-        elif security.session_id:
+        if security.session_id:
             from app.core.redis import session_store
 
             session = await session_store.get(security.session_id) or {}

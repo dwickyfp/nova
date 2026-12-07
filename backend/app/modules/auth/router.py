@@ -66,9 +66,10 @@ async def revoke_console_sessions(body: RevokeSessionsRequest, user: CurrentUser
 
 @router.post("/login", response_model=LoginResponse)
 async def login(req: LoginRequest, request: Request):
-    """Authenticate against StarRocks and create a session.
+    """Authenticate against the user store and create a session.
 
-    Returns JWT token + user info. Status may be SETUP_REQUIRED on first login.
+    Returns JWT token + user info. Status may be PASSWORD_CHANGE_REQUIRED when
+    the administrator requires a new password.
     """
     device = console_device.set(device_label(request.headers.get("user-agent", "")))
     try:

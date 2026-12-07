@@ -10,8 +10,8 @@ protocol will punish immediately:
 
 * The handshake is written **before** anything is read from the client.
 * A failed login is an ``ERR`` packet **then** a close — never an ``OK`` and
-  never a silent drop. ``auth.authenticate`` raises ``AuthenticationError``
-  with a client-safe message, and no traceback ever reaches the wire.
+  never a silent drop. A refused sign-in answers with a client-safe message,
+  and no traceback ever reaches the wire.
 * Sequence ids restart at 1 for every command response. A client counts them.
 """
 
@@ -28,17 +28,10 @@ from typing import TYPE_CHECKING
 
 from app.common.audit import write_audit_log
 from app.common.audit_origin import AUDIT_CLIENT
-from app.core.security import decrypt_password
 from app.modules.access_control import data_tokens
-from app.modules.access_control.role_activation import RoleActivationError
 from app.observability.metrics import PROXY_QUERIES
 from app.proxy import engine_login
-from app.proxy.auth import (
-    AuthenticatedUser,
-    AuthenticationError,
-    StarRocksLogin,
-    open_starrocks_login,
-)
+from app.proxy.auth import AuthenticatedUser
 from app.proxy.executor import PrepareRefused, ProxyQueryExecutor, WireResult
 from app.proxy.protocol import (
     CLIENT_DEPRECATE_EOF,
@@ -83,11 +76,9 @@ from app.proxy.protocol import (
     generate_scramble,
     parse_handshake_response,
     parse_stmt_execute,
-    scramble_native_password,
 )
 from app.proxy.session import (
     SessionState,
-    activate_client_role,
     bind_placeholders,
     connect_database,
     placeholder_spans,
@@ -140,7 +131,6 @@ class ConnectionContext:
     user: AuthenticatedUser | None = None
     session_id: str | None = None
     connection: EngineSession | None = None
-    upstream: StarRocksLogin | None = None
     #: Set when a sandbox client logged in with a data token: the LakeSpace
     #: session, role and context version the connection is bound to.
     token_binding: data_tokens.TokenBinding | None = None
@@ -156,15 +146,14 @@ class ProxyConnection:
         *,
         connection_id: int,
         read_timeout: float = 300.0,
-        tls: ssl.SSLContext | None = None,
+        tls: ssl.SSLContext,
     ) -> None:
         self._socket = (reader, writer)
         #: The socket's streams, or a ``TLSStream`` over them once upgraded.
         self._reader: asyncio.StreamReader | TLSStream = reader
         self._writer: asyncio.StreamWriter | TLSStream = writer
         self._read_timeout = read_timeout
-        #: Set on the gateway engine: the login is then TLS-only
-        #: ``caching_sha2_password`` against the user store.
+        #: The login is TLS-only ``caching_sha2_password`` against the user store.
         self._tls = tls
         self._ctx = ConnectionContext(
             connection_id=connection_id,
@@ -277,10 +266,6 @@ class ProxyConnection:
         if self._closing:
             return
         self._closing = True
-        # Before authentication finishes the relay still owns the handshake socket.
-        if self._ctx.upstream is not None:
-            with contextlib.suppress(Exception):
-                await self._ctx.upstream.close()
         with contextlib.suppress(Exception):
             await self._sessions.aclose()
         try:
@@ -292,7 +277,7 @@ class ProxyConnection:
     # ── Handshake ─────────────────────────────────────────────────────────
 
     async def _handshake(self) -> bool:
-        """Negotiate, authenticate, and answer ``OK`` or ``ERR``.
+        """Negotiate and sign in, over TLS, against the user store (``engine_login``).
 
         The negotiated capability set is the intersection of what LakeSpace offers
         and what the client asks for. The intersection is what every later
@@ -300,168 +285,7 @@ class ProxyConnection:
         ``EOF``-delimited or ``OK``-delimited — so it is stored on the context
         rather than recomputed at each write site.
         """
-        if self._tls is not None:
-            return await self._handshake_tls(self._tls)
-        # StarRocks' own challenge, relayed. The proxy never sees a password:
-        # the client derives its response from this scramble, the proxy passes
-        # the response back on the same upstream socket, and StarRocks — which
-        # holds the hash — decides. A fresh upstream login per client gives a
-        # fresh scramble, which is what makes the relayed response single-use.
-        # See app/proxy/auth.py for why the other designs fail.
-        try:
-            upstream = await open_starrocks_login()
-        except AuthenticationError as exc:
-            logger.error(
-                "[%s] cannot open a StarRocks login: %s",
-                self._ctx.connection_id,
-                exc.message,
-            )
-            await self._write_error(
-                ER_ACCESS_DENIED_ERROR,
-                "Authentication service unavailable",
-                sequence=0,
-            )
-            return False
-
-        self._ctx.upstream = upstream
-        if upstream.connection_id:
-            self._ctx.connection_id = upstream.connection_id
-        handshake = build_handshake_packet(self._ctx.connection_id, upstream.scramble)
-        self._writer.write(encode_packet(handshake, 0))
-        await self._writer.drain()
-
-        try:
-            response_payload = await self._read_packet()
-        except asyncio.IncompleteReadError:
-            logger.debug(
-                "[%s] client %s left before the handshake response",
-                self._ctx.connection_id,
-                self._ctx.peer,
-            )
-            return False
-
-        try:
-            response = parse_handshake_response(response_payload)
-        except ProtocolError as exc:
-            await self._write_error(ER_ACCESS_DENIED_ERROR, f"Access denied: {exc}", sequence=2)
-            return False
-
-        self._ctx.capabilities = response.capabilities & SERVER_CAPABILITIES
-
-        auth_response = response.auth_response
-        delegated: data_tokens.TokenSession | None = None
-        binding = await self._match_data_token(
-            lambda purpose: data_tokens.match(
-                response.username, upstream.scramble, response.auth_response, purpose=purpose
-            )
-        )
-        if binding is not None:
-            try:
-                token_session = await data_tokens.verify_binding(binding)
-            except data_tokens.DataTokenError as exc:
-                await self._audit_token_refusal(response.username, binding, str(exc))
-                await self._write_error(
-                    ER_ACCESS_DENIED_ERROR,
-                    f"Access denied for user '{response.username}'",
-                    sequence=2,
-                )
-                return False
-            self._ctx.token_binding = binding
-            if token_session.delegated:
-                # A background run has no password: the engine session is
-                # opened below through the worker account's impersonation.
-                delegated = token_session
-            else:
-                # The token proved the client is a sandbox acting for this
-                # LakeSpace session. The engine login is then completed with the
-                # session's own credential against StarRocks' scramble, so
-                # the engine authenticates the principal as for a relay.
-                auth_response = scramble_native_password(
-                    decrypt_password(token_session.encrypted_password), upstream.scramble
-                )
-
-        try:
-            if delegated is None:
-                await upstream.finish(
-                    username=response.username,
-                    auth_response=auth_response,
-                    database=response.database,
-                )
-        except AuthenticationError as exc:
-            logger.info(
-                "[%s] authentication failed for %r from %s",
-                self._ctx.connection_id,
-                response.username,
-                self._ctx.peer,
-            )
-            # ERR then close, in that order. No OK packet, no traceback.
-            await self._write_error(exc.code, exc.message, sequence=2)
-            return False
-
-        self._ctx.session_id = str(uuid.uuid4())
-        if delegated is not None:
-            await upstream.close()
-            self._ctx.upstream = None
-            if not await self._open_delegated_session(delegated, sequence=2):
-                return False
-        else:
-            # The upstream stays owned by _close() until the session stack holds it.
-            self._ctx.connection = await self._sessions.enter_async_context(
-                upstream.client_session(session_id=self._ctx.session_id)
-            )
-            self._ctx.upstream = None
-
-        connection = self._ctx.connection
-        if connection is not None and getattr(connection, "is_engine_session", False) is True:
-            connection.pin_to_client()
-
-        requested_role = response.requested_role
-        if self._ctx.token_binding is not None:
-            requested_role = self._ctx.token_binding.active_role
-        try:
-            active_role, assignments = await activate_client_role(
-                self._ctx.connection,
-                principal=response.username,
-                requested_role=requested_role,
-            )
-        except RoleActivationError as exc:
-            logger.info(
-                "[%s] role activation failed for %r from %s",
-                self._ctx.connection_id,
-                response.username,
-                self._ctx.peer,
-            )
-            await self._write_error(ER_ACCESS_DENIED_ERROR, str(exc), sequence=2)
-            return False
-
-        binding = self._ctx.token_binding
-        if binding is not None and active_role != binding.active_role:
-            await self._write_error(
-                ER_ACCESS_DENIED_ERROR,
-                "The LakeSpace session's active role is unavailable",
-                sequence=2,
-            )
-            return False
-
-        self._ctx.session.establish_security(
-            principal=response.username,
-            assigned_roles=assignments.assigned_roles,
-            default_role=assignments.default_role or "",
-            active_role=active_role,
-        )
-        self._ctx.session.role_locked = self._ctx.token_binding is not None
-        self._ctx.session.notebook_connection = bool(
-            self._ctx.token_binding is not None and self._ctx.token_binding.notebook
-        )
-
-        # The handshake used sequence 0 and the client's response used 1, so the
-        # login verdict continues at 2. Starting at 1 makes the client see a
-        # replayed sequence number and drop the connection before it ever sends
-        # a command.
-        await self._accept_login(
-            response.username, response.database, session_id=self._ctx.session_id, sequence=2
-        )
-        return True
+        return await self._handshake_tls(self._tls)
 
     async def _accept_login(
         self, username: str, requested_database: str | None, *, session_id: str | None,
