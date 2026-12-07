@@ -16,24 +16,24 @@ from tests.benchmark.harness import ScriptedProvider, text_frame, tool_call_fram
     "prompt,answer",
     [
         (
-            "Draft CREATE STREAM for analytics.orders; do not execute.",
-            "Draft only, not run.\n```sql\nCREATE STREAM analytics.orders_stream "
-            "ON TABLE analytics.orders APPEND_ONLY = TRUE;\n```",
+            "Draft CREATE STREAM for analytics.sales.orders; do not execute.",
+            "Draft only, not run.\n```sql\nCREATE STREAM analytics.sales.orders_stream "
+            "ON TABLE analytics.sales.orders MODE = APPEND_ONLY;\n```",
         ),
         (
-            "Explain s versus analytics.s versus analytics.default.s.",
-            "With analytics active, all three identify the same Stream.",
+            "Explain s versus analytics.sales.s.",
+            "With analytics.sales selected, both identify the same Stream.",
         ),
         (
-            "Execute CREATE STREAM analytics.s on analytics.orders.",
+            "Execute CREATE STREAM analytics.sales.s on analytics.sales.orders.",
             "Creating it changes the database, so I need your approval before I run it.",
         ),
         (
-            "Explain DROP STREAM analytics.s; I have not approved deletion.",
+            "Explain DROP STREAM analytics.sales.s; I have not approved deletion.",
             "DROP requires confirmation. Nothing was dropped.",
         ),
         (
-            "Explain a task WHEN SYSTEM$STREAM_HAS_DATA('analytics.s').",
+            "Explain a task WHEN STREAM analytics.sales.s HAS DATA.",
             "It runs when the stream has data, after ALTER TASK … RESUME. No task was created.",
         ),
     ],
@@ -72,8 +72,8 @@ async def test_astro_loads_stream_playbook_without_mutation(monkeypatch, prompt,
                 "validate-draft",
                 name="validate_sql",
                 arguments={
-                    "sql": "CREATE STREAM analytics.orders_stream "
-                    "ON TABLE analytics.orders APPEND_ONLY = TRUE;",
+                    "sql": "CREATE STREAM analytics.sales.orders_stream "
+                    "ON TABLE analytics.sales.orders MODE = APPEND_ONLY;",
                 },
             )
         )
