@@ -432,6 +432,17 @@ class HandshakeResponse:
     auth_plugin: str | None = None
     connect_attrs: dict[str, str] = field(default_factory=dict)
 
+    @property
+    def requested_role(self) -> str | None:
+        """The role the client asks for in its ``lakespace_role`` attribute."""
+        return self.connect_attrs.get(ROLE_ATTRIBUTE) or None
+
+
+#: The connection attribute a client sets to start in a role other than its default.
+ROLE_ATTRIBUTE = "lakespace_role"
+#: Its name before the LakeSpace rename; a login that sends it is refused.
+RENAMED_ROLE_ATTRIBUTE = "nova_role"  # rebrand-r1a: keep
+
 
 def parse_handshake_response(payload: bytes) -> HandshakeResponse:
     """Parse a client handshake response.
@@ -493,6 +504,12 @@ def parse_handshake_response(payload: bytes) -> HandshakeResponse:
                 )
         except ProtocolError:
             connect_attrs = {}
+    if RENAMED_ROLE_ATTRIBUTE in connect_attrs:
+        # Refused rather than ignored: the client would otherwise run in its
+        # default role without noticing.
+        raise ProtocolError(
+            f"the connection attribute {RENAMED_ROLE_ATTRIBUTE} is now {ROLE_ATTRIBUTE}"
+        )
 
     return HandshakeResponse(
         capabilities=capabilities,

@@ -68,7 +68,8 @@ async def test_a_prepared_query_is_described_with_limit_zero(service):
     )
     assert [c.name for c in columns] == ["id", "name"]
     assert service.calls == [
-        "SELECT * FROM (SELECT id, name FROM t WHERE id > NULL) AS nova_prepare_describe LIMIT 0"
+        "SELECT * FROM (SELECT id, name FROM t WHERE id > NULL)"
+        " AS lakespace_prepare_describe LIMIT 0"
     ]
 
 

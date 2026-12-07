@@ -832,7 +832,7 @@ class ProxyQueryExecutor:
             result = await self._collect(text, **identity)
         elif _DESCRIBABLE.match(text) and await _session_read(text, connection):
             result = await self._collect(
-                f"SELECT * FROM ({text}) AS nova_prepare_describe LIMIT 0", **identity
+                f"SELECT * FROM ({text}) AS lakespace_prepare_describe LIMIT 0", **identity
             )
         else:
             return []
@@ -1079,7 +1079,7 @@ class ProxyQueryExecutor:
         try:
             results = await query_service.execute_statements(
                 source="mysql_proxy",
-                sql=f"SELECT ({expression}) AS nova_user_variable",
+                sql=f"SELECT ({expression}) AS lakespace_user_variable",
                 username=username,
                 encrypted_password="",
                 database=self._session.database,
