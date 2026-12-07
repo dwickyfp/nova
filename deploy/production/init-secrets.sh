@@ -22,8 +22,8 @@ mkdir -p "$dir"
 chmod 0711 "$dir"
 
 # Container users (compose.yaml): the app, the engine gateway, Polaris,
-# MinIO, the edge nginx; 0 for services that start as root.
-APP=10001 GATEWAY=10010 POLARIS=10020 LAKE=1000 EDGE=101 ROOT=0
+# the object store (RustFS), the edge nginx; 0 for services that start as root.
+APP=10001 GATEWAY=10010 POLARIS=10020 LAKE=10001 EDGE=101 ROOT=0
 
 before=$(ls "$dir" | wc -l)
 # put NAME OWNER MODE: the value comes on standard input.
@@ -55,6 +55,8 @@ for name in polaris_owner_password polaris_app_password polaris_root_secret \
   password | put "$name" "$POLARIS" 600
 done
 password | put lake_root_password "$LAKE" 600
+# MinIO ran as 1000: an existing file moves to the object store's user.
+chown "$LAKE:$LAKE" "$dir/lake_root_password"
 if [ -e "$dir/gateway_internal_token" ]; then
   cat "$dir/gateway_internal_token" | put web_internal_token "$APP" 600
 else

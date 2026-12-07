@@ -3,7 +3,7 @@
 [`compose.yaml`](compose.yaml) is the single-host production deployment for
 after the W5 cutover. Governed SQL runs on the LakeSpace engine
 (`LAKESPACE_ENGINE=nova`) through `lakespace-gateway`. Polaris is the Iceberg
-catalog, MinIO is the object storage, and PostgreSQL 17 holds `nova_control`
+catalog, RustFS is the object store, and PostgreSQL 17 holds `nova_control`
 and the engine database. The file has no StarRocks and no Ranger.
 
 The file in Git is a credential-free template. The deployment copy lives
@@ -34,7 +34,7 @@ on a production host: see [Open items](#open-items).
 | `lakespace-metadata-db` | PostgreSQL 17, `nova_control`, TLS only | app |
 | `lakespace-metadata-bootstrap`, `lakespace-metadata-migrate` | One-shot: the `nova_control` logins ([PG_BOOTSTRAP.md](../../docs/architecture/production-refactor/PG_BOOTSTRAP.md)) and its schema ([PG_MIGRATIONS.md](../../docs/architecture/production-refactor/PG_MIGRATIONS.md)) | app |
 | `lakespace-redis` | Sessions, caches and wakeups; append-only, no eviction | app |
-| `lakespace-lake`, `lakespace-lake-init` | MinIO: the lake bucket, the app's bucket and their storage users | app, catalog |
+| `lakespace-lake`, `lakespace-lake-init` | RustFS, the object store: the lake bucket, the app's bucket and their storage users | app, catalog |
 | `lakespace-catalog-db` | PostgreSQL 17: the Polaris database and the engine database | catalog |
 | `lakespace-polaris-bootstrap`, `lakespace-polaris` | The Iceberg REST catalog | catalog |
 | `lakespace-engine-bootstrap` | One-shot ([`bootstrap.py`](../../docker/lakespace-engine/bootstrap.py)): engine database migrations, engine principals, the engine's TLS and the gateway configuration with the stage vendor | catalog |
@@ -42,7 +42,7 @@ on a production host: see [Open items](#open-items).
 | `lakespace-opensandbox` | Notebook runtimes. The only container with the Docker socket | app, egress |
 
 `app` and `catalog` are internal networks with no route to the host or the
-internet. PostgreSQL, Redis, Polaris and MinIO publish no port.
+internet. PostgreSQL, Redis, Polaris and the object store publish no port.
 
 Every service has a memory and CPU limit, a process limit, rotated logs and
 `no-new-privileges`. Long-running services have a health check and
@@ -70,6 +70,34 @@ of the deployed file and its replacement before switching. Existing engine certi
 must cover the configured service names. Follow the [offline certificate rotation
 procedure](../../docker/lakespace-engine/README.md#offline-certificate-rotation) if bootstrap
 refuses the saved TLS set.
+
+### From MinIO to RustFS
+
+The object store is RustFS on the `object_store_data` volume; MinIO used
+`lake_data`, which this file no longer mounts. Before the first start with this
+file, stop the stack, run `init-secrets.sh` again (it gives `lake_root_password`
+to RustFS's user, 10001), start `lakespace-lake` and `lakespace-lake-init`, then
+copy every bucket and object with
+[`scripts/object-store-migrate.sh`](../../scripts/object-store-migrate.sh):
+
+```sh
+OBJECT_STORE_MIGRATE_SOURCE_VOLUME=lakespace_lake_data \
+OBJECT_STORE_MIGRATE_SOURCE_ROOT_USER=lakespace-lake-root \
+OBJECT_STORE_MIGRATE_SOURCE_PASSWORD_FILE=/srv/lakespace/secrets/lake_root_password \
+OBJECT_STORE_MIGRATE_NETWORK=lakespace_catalog \
+OBJECT_STORE_MIGRATE_TARGET_ENDPOINT=http://lakespace-lake:9000 \
+OBJECT_STORE_MIGRATE_TARGET_ROOT_USER=lakespace-lake-root \
+OBJECT_STORE_MIGRATE_TARGET_PASSWORD_FILE=/srv/lakespace/secrets/lake_root_password \
+  sudo -E scripts/object-store-migrate.sh
+```
+
+It starts the old MinIO image on the old volume with no published port,
+copies into RustFS, compares every object and stops with an error unless all
+of them match. Running it again copies only what is missing. The buckets,
+object paths and access keys stay the same, so Polaris's table locations need
+no change. Keep `lake_data` until the stack has run on RustFS; then remove it
+with `docker volume rm lakespace_lake_data`. `scripts/prod-local-up.sh upgrade`
+does all of this for the local stack.
 
 ## Settings the owner fills in
 
@@ -139,7 +167,7 @@ in the deployment's off-host backup: a lost key cannot be recovered.
 | `metadata_admin_password`, `redis_password` | 0 | The `nova_control` superuser and the Redis password |
 | `catalog_db_admin_password`, `engine_db_owner_password`, `engine_db_app_password` | 0 | The catalog database's admin and the engine database's owner and gateway logins |
 | `polaris_owner_password`, `polaris_app_password`, `polaris_root_secret`, `polaris_token_key`, `polaris_s3_secret_key` | 10020 | Polaris's schema owner, server login, realm root, token signing key and storage user |
-| `lake_root_password` | 1000 | MinIO's root login |
+| `lake_root_password` | 10001 | The object store's root login |
 | `stage_vendor_secret_key` | 10010 | The gateway's stage vendor (W5 R17): a storage user limited to the lake's `_stages/` folder |
 | `edge_tls_cert`, `edge_tls_key` | 101 | **Owner supplies.** The public HTTPS certificate chain and key for `PROXY_PUBLIC_HOST` |
 

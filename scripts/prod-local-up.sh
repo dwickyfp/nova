@@ -276,6 +276,40 @@ asyncio.run(main())
 PY
 }
 
+# ── object store migration ────────────────────────────────────────────
+
+# Until RustFS, the object store was MinIO on the <project>_lake_data volume.
+# The first upgrade after that change stops the stack, starts RustFS on its own
+# volume, copies every bucket and object from the MinIO volume into it and
+# checks every object (scripts/object-store-migrate.sh). The MinIO volume is
+# kept, unmounted, until the owner removes it. Access keys need no copy:
+# lakespace-lake-init issues the same users and keys from secrets/.
+migrate_object_store() {
+  local old=${project}_lake_data report
+  [[ $(state OBJECT_STORE) == rustfs ]] && return
+  if ! docker volume inspect "$old" >/dev/null 2>&1; then
+    set_state OBJECT_STORE rustfs
+    return
+  fi
+  say "moving the object store from MinIO ($old) to RustFS; the stack stops while it copies"
+  compose stop >/dev/null
+  compose up -d --wait lakespace-lake
+  compose up lakespace-lake-init --exit-code-from lakespace-lake-init >/dev/null
+  report=$dir/object-store-migration.json
+  OBJECT_STORE_MIGRATE_SOURCE_VOLUME=$old \
+  OBJECT_STORE_MIGRATE_SOURCE_ROOT_USER=lakespace-lake-root \
+  OBJECT_STORE_MIGRATE_SOURCE_PASSWORD_FILE=$dir/secrets/lake_root_password \
+  OBJECT_STORE_MIGRATE_NETWORK=${project}_catalog \
+  OBJECT_STORE_MIGRATE_TARGET_ENDPOINT=http://lakespace-lake:9000 \
+  OBJECT_STORE_MIGRATE_TARGET_ROOT_USER=lakespace-lake-root \
+  OBJECT_STORE_MIGRATE_TARGET_PASSWORD_FILE=$dir/secrets/lake_root_password \
+  OBJECT_STORE_MIGRATE_REPORT=$report \
+    "$repo/scripts/object-store-migrate.sh" ||
+    die "the object store copy did not verify; MinIO's volume $old is unchanged (report: $report)"
+  set_state OBJECT_STORE rustfs
+  say "object store moved; $old is kept until you remove it (docker volume rm $old)"
+}
+
 # ── checks ────────────────────────────────────────────────────────────
 
 check() {
@@ -327,6 +361,7 @@ up() {
   init_secrets
   render
   compose up lakespace-config --exit-code-from lakespace-config >/dev/null
+  migrate_object_store
   compose up -d --wait lakespace-metadata-db
   compose run --rm lakespace-metadata-migrate >/dev/null
   publish_epoch
