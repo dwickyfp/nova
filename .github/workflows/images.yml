@@ -8,8 +8,7 @@ name: Release images
 # never compiles the engine. Every image is tagged with the short commit.
 on:
   push:
-    # feat/production-local-stack: temporary, removed before merge.
-    branches: [main, feat/production-local-stack]
+    branches: [main]
     paths:
       - backend/**
       - frontend/**

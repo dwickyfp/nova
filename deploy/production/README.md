@@ -214,7 +214,7 @@ What `up` does:
 
 - Images: loads the four images for the machine's architecture from the
   newest successful [Release images](../../.github/workflows/images.yml) run
-  of the current branch (or `LAKESPACE_IMAGES_RUN=<run id>`), tagged with
+  of the current branch (or `LAKESPACE_IMAGES_RUN=<run id>`; the workflow runs on `main` and on demand), tagged with
   that run's commit. `up --build` builds them locally instead; the gateway is
   a release Rust build that needs several GiB of build cache, pruned after
   each image. It stops when free disk would drop under 10 GiB
