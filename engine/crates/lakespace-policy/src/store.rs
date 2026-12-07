@@ -62,20 +62,24 @@ pub enum Object {
     /// `ALL VIEWS IN DATABASE` or `FUTURE VIEWS IN DATABASE`, read from the
     /// policy store: every view of every schema of the database.
     ViewsInDatabase(String),
-    /// `ALL` or `FUTURE` tasks, stages, pipes or dynamic tables in a schema
-    /// (`Some`) or in a whole database (`None`), read from the policy store:
-    /// every object of that kind there, whenever it was created.
+    /// `ALL` or `FUTURE` tasks, stages, pipes, dynamic tables or streams in a
+    /// schema (`Some`) or in a whole database (`None`), read from the policy
+    /// store: every object of that kind there, whenever it was created.
     KindIn(ScopedKind, String, Option<String>),
 }
 
 /// The object kinds an `ALL` or `FUTURE` grant by name covers besides tables
-/// and views.
+/// and views. Models are not among them: a model grant is stored but grants
+/// nothing until models are catalog objects (W5 R2, deferred after W5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ScopedKind {
     Task,
     Stage,
     Pipe,
     DynamicTable,
+    /// A stream is read as a table (`Object::Table`); `SELECT` on all
+    /// streams of a scope reads the streams only ([`Governance::may_read_streams_in`]).
+    Stream,
 }
 
 /// A row access or masking policy: `CASE WHEN CURRENT_ROLE() ...`.
@@ -690,6 +694,23 @@ impl Governance {
             && self.has_privilege(role, "USAGE", &Object::Schema(d.to_owned(), s.to_owned()))
             && (self.has_privilege(role, "SELECT", &Object::ViewsIn(d.to_owned(), s.to_owned()))
                 || self.has_privilege(role, "SELECT", &Object::ViewsInDatabase(d.to_owned())))
+    }
+
+    /// Whether `role` may read the streams of schema `d.s` through `SELECT`
+    /// on all streams of the schema or of its database: `USAGE` on its
+    /// database and schema too. The caller knows the object is a stream.
+    pub fn may_read_streams_in(&self, role: &str, d: &str, s: &str) -> bool {
+        self.has_privilege(role, "USAGE", &Object::Database(d.to_owned()))
+            && self.has_privilege(role, "USAGE", &Object::Schema(d.to_owned(), s.to_owned()))
+            && (self.has_privilege(
+                role,
+                "SELECT",
+                &Object::KindIn(ScopedKind::Stream, d.to_owned(), Some(s.to_owned())),
+            ) || self.has_privilege(
+                role,
+                "SELECT",
+                &Object::KindIn(ScopedKind::Stream, d.to_owned(), None),
+            ))
     }
 
     /// Whether `role` may read `table`: `USAGE` on its database and schema,

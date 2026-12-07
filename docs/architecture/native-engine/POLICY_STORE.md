@@ -397,12 +397,13 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   catalog for each question, so a replaced object's grants never pass to the
   new one. Grants too old to answer fail the statement
   (`LAKESPACE_STORAGE_UNAVAILABLE`). Grants by name on the account, a
-  database, and `ALL` or `FUTURE` tables, views, tasks, stages, pipes or
-  dynamic tables in a schema or in a whole database apply (a database grant
-  reaches every schema of it, with `USAGE` on each schema still needed; a
-  scope never grants ownership, so `ALTER` and `DROP` still need the
-  owner). `ALL` and `FUTURE` streams and models, and grants on connections,
-  are left out (logged), so they grant nothing yet.
+  database, and `ALL` or `FUTURE` tables, views, tasks, stages, pipes,
+  dynamic tables or streams in a schema or in a whole database apply (a
+  database grant reaches every schema of it, with `USAGE` on each schema
+  still needed; a scope never grants ownership, so `ALTER` and `DROP` still
+  need the owner). `ALL` and `FUTURE` models, and grants on connections,
+  are left out (logged), so they grant nothing yet. Model grants are
+  deferred after W5 (W5_CUTOVER_PLAN.md, R2).
 - **Role activation.** The same read takes `policy_store_user_roles()`
   (metadata 0077, schema version 77 or later): every user's direct role
   grants and whether the user is locked. A locked user is left out of the
@@ -419,7 +420,9 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   granted on the table's object ID or on all tables of its schema or
   database, with `USAGE` on the database and schema. A view is also read
   through `SELECT` on all views (or future views) of its schema or database; that grant reads no table
-  and allows no row changes. A granted table is read through
+  and allows no row changes. A stream, likewise, through `SELECT` on all
+  streams (or future streams) of its schema or database; the object catalog
+  says which scanned name is a view or a stream. A granted table is read through
   `PolicyProvider::granted_table_policy`, which applies the table's row
   access and masking policies (below). Grants too old to answer fail the
   statement. A gateway without a governance script refuses these reads
@@ -513,8 +516,8 @@ app's maintenance process.
   - The engine reads roles, the hierarchy and privileges from this store for
     DDL and users' roles for role activation (above), in addition to the
     governance script, `SELECT` for reads, and row access and masking
-    policies (above). Still open: `ALL`/`FUTURE` streams and models,
-    and retiring the governance script's roles, privileges and policies.
+    policies (above). Still open: model grants (deferred after W5), and
+    retiring the governance script's roles, privileges and policies.
   - Granting the task worker's role `IMPERSONATE` on each task owner: no
     caller writes these grants yet; an administrator calls
     `grant_impersonation`. The task worker's Engine Port (W5 R7) adds it.

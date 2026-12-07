@@ -228,6 +228,7 @@ impl StorePolicy {
                         "stage" => Some(ScopedKind::Stage),
                         "pipe" => Some(ScopedKind::Pipe),
                         "dynamic_table" => Some(ScopedKind::DynamicTable),
+                        "stream" => Some(ScopedKind::Stream),
                         _ => None,
                     };
                     match (kind, g.database) {
@@ -318,6 +319,21 @@ impl StorePolicy {
     ) -> bool {
         match (view.catalog(), view.schema()) {
             (Some(d), Some(s)) => self.with_live(live).may_read_views_in(role, d, s),
+            _ => false,
+        }
+    }
+
+    /// Whether `role` may read `stream` through `SELECT` on all streams of
+    /// its schema or database, with the grants on `live` as for
+    /// [`StorePolicy::may`].
+    pub fn may_read_stream_in_scope(
+        &self,
+        role: &str,
+        stream: &TableReference,
+        live: &[(Securable, String)],
+    ) -> bool {
+        match (stream.catalog(), stream.schema()) {
+            (Some(d), Some(s)) => self.with_live(live).may_read_streams_in(role, d, s),
             _ => false,
         }
     }
@@ -580,13 +596,15 @@ impl GrantLookup for StoreGrants {
         };
         self.current().ok_or_else(stale)?;
         let mut live = Vec::new();
-        let mut view = None;
+        let (mut view, mut stream) = (None, None);
         for securable in schema_of(object).into_iter().chain([object.clone()]) {
             if let Some(id) = self.catalog.live(&securable).await? {
-                if let (Privilege::Select, Securable::Table(name)) = (privilege, &securable)
-                    && self.catalog.is_view(&id).await?
-                {
-                    view = Some(name.clone());
+                if let (Privilege::Select, Securable::Table(name)) = (privilege, &securable) {
+                    if self.catalog.is_view(&id).await? {
+                        view = Some(name.clone());
+                    } else if self.catalog.is_stream(&id).await? {
+                        stream = Some(name.clone());
+                    }
                 }
                 live.push((securable, id));
             }
@@ -594,7 +612,8 @@ impl GrantLookup for StoreGrants {
         // Answer from the grants as they are after the catalog was read.
         let policy = self.current().ok_or_else(stale)?;
         Ok(policy.may(role, privilege, object, &live)
-            || view.is_some_and(|v| policy.may_read_view_in_schema(role, &v, &live)))
+            || view.is_some_and(|v| policy.may_read_view_in_schema(role, &v, &live))
+            || stream.is_some_and(|s| policy.may_read_stream_in_scope(role, &s, &live)))
     }
 
     /// From the snapshot, which must be fresh: each grant to `role`, an
@@ -1112,6 +1131,94 @@ mod tests {
         assert!(
             !views
                 .may("auditor", Privilege::Select, &table())
+                .await
+                .unwrap()
+        );
+    }
+
+    /// [`Catalog`], where the table is a stream.
+    #[derive(Debug, Default)]
+    struct Streams;
+
+    #[async_trait]
+    impl LiveObjects for Streams {
+        async fn live(&self, object: &Securable) -> Result<Option<String>> {
+            Catalog.live(object).await
+        }
+
+        async fn is_stream(&self, id: &str) -> Result<bool> {
+            Ok(id == TABLE_ID)
+        }
+    }
+
+    #[tokio::test]
+    async fn select_on_all_and_future_streams_reads_the_streams_of_its_scope() {
+        let read = |scope: &str, kind: &str, schema: Option<&str>| StoredPrivileges {
+            revision: 1,
+            roles: vec![("consumer".into(), vec![])],
+            grants: vec![
+                by_name("database", None, (Some("lake"), None), "USAGE", "consumer"),
+                on_object(SCHEMA_ID, "schema", "USAGE", "consumer"),
+                by_name(
+                    scope,
+                    Some(kind),
+                    (Some("lake"), schema),
+                    "SELECT",
+                    "consumer",
+                ),
+            ],
+            users: vec![],
+            ..Default::default()
+        };
+        let other = Securable::Table(TableReference::full("other", "sales", "orders"));
+        for scope in ["all", "future"] {
+            for schema in [Some("sales"), None] {
+                let streams = StoreGrants::new(Arc::new(Streams), Duration::from_secs(30));
+                streams.replace(read(scope, "stream", schema));
+                assert!(
+                    streams
+                        .may("consumer", Privilege::Select, &table())
+                        .await
+                        .unwrap(),
+                    "{scope} {schema:?}"
+                );
+                // Reading only: never ownership, no row changes, nothing elsewhere.
+                for privilege in [Privilege::Drop, Privilege::Alter, Privilege::Insert] {
+                    assert!(!streams.may("consumer", privilege, &table()).await.unwrap());
+                }
+                assert!(
+                    !streams
+                        .may("consumer", Privilege::Select, &other)
+                        .await
+                        .unwrap()
+                );
+                // A table of the scope is not a stream.
+                let tables = StoreGrants::new(Arc::new(Catalog), Duration::from_secs(30));
+                tables.replace(read(scope, "stream", schema));
+                assert!(
+                    !tables
+                        .may("consumer", Privilege::Select, &table())
+                        .await
+                        .unwrap()
+                );
+                // Granted on another kind, it does not read a stream.
+                streams.replace(read(scope, "task", schema));
+                assert!(
+                    !streams
+                        .may("consumer", Privilege::Select, &table())
+                        .await
+                        .unwrap()
+                );
+            }
+        }
+        // Without USAGE on the schema the streams are not read.
+        let mut without = read("all", "stream", Some("sales"));
+        without.grants.remove(1);
+        let streams = StoreGrants::new(Arc::new(Streams), Duration::from_secs(30));
+        streams.replace(without);
+        assert!(
+            !streams
+                .may("consumer", Privilege::Select, &table())
                 .await
                 .unwrap()
         );
