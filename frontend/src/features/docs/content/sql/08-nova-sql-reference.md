@@ -149,7 +149,7 @@ SHOW CURRENT ACCESS;
 
 ```text
 Principal   Active Role   Authorization  Policy Health
-nova_admin  ACCOUNTADMIN  Ranger         Active
+nova_admin  ACCOUNTADMIN  LakeSpace      Active
 ```
 
 ## Tasks and streams

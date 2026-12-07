@@ -160,7 +160,7 @@ async def test_no_proof_is_kept_while_an_access_change_is_still_reaching_the_eng
     assert await subjects(room, "news_manager") == []
     assert queries(room, "news_manager") == spent + 8
 
-    room.clock.advance(2 * newsroom_cache.settings.RANGER_POLICY_PROPAGATION_SECONDS + 1)
+    room.clock.advance(newsroom_cache._SETTLING_SECONDS + 1)
     await subjects(room, "news_manager")
     await subjects(room, "news_manager")
     assert queries(room, "news_manager") == spent + 12

@@ -45,6 +45,7 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
 | `grant_role_to_role(granted, grantee)` | `granted` or `already_granted`. A grant that makes a cycle is refused (`23514`) |
 | `revoke_role_from_role(granted, grantee)` | `revoked` or `not_granted` |
 | `policy_store_roles()` | Every role with what it inherits directly, its revision and the store revision the graph was read at |
+| `policy_store_session_roles()` (0122) | The same shape, limited to the roles the signed-in person holds and their active role, with everything those inherit. Any bound person on the web login may call it |
 
 - **ACCOUNTADMIN.** It cannot be dropped or commented, and no role can be
   revoked from it (`42501`, "protected role", as governance.md section 1
@@ -63,6 +64,15 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   reader, the SERVICE actor `lakespace-policy` on the engine's own login
   (`nova_meta_engine`, 0080), may call `policy_store_roles()` and read the
   store revision, and nothing else.
+- **A person's own roles (0122).** Someone who is not an administrator reads
+  only `policy_store_session_roles()`: the Explorer access panel, the role
+  descriptions on their profile and `SHOW ROLES` use it to show the roles
+  their session reaches, never the rest of the graph. A service principal is
+  refused (`42501`). `policy_store_revision()` (0122) gives any bound actor
+  of the product workloads the store revision: Query Autopilot replays a
+  captured query only while it is unchanged. Reverse with
+  `rollback/0122_policy_store_session_reads.sql` (`--revert 122`); tests in
+  `backend/tests/integration/test_metadata_policy_session_reads.py`.
 - Reverse with `rollback/0068_nova_policy_roles.sql` (`--revert 68`). The
   audit history and the store revision stay.
 - Tests: `backend/tests/integration/test_metadata_policy_roles.py` on PG17 in

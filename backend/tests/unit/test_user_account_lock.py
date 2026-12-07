@@ -1,6 +1,6 @@
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -9,19 +9,8 @@ from app.modules.users import router
 from app.modules.users.schemas import UserLockChange
 
 
-async def test_starrocks_lock_request_leaves_inactive_store_untouched(monkeypatch):
-    monkeypatch.setattr(router, "current_engine", lambda: SimpleNamespace(name="starrocks"))
-    transaction = Mock()
-    monkeypatch.setattr(router, "metadata_transaction", transaction)
-    with pytest.raises(HTTPException) as refused:
-        await router.set_account_lock("sara", UserLockChange(locked=True, expected_revision=3), {})
-    assert refused.value.status_code == 409
-    transaction.assert_not_called()
-
-
 @pytest.mark.parametrize("protected", [False, True])
 async def test_serving_store_lock_preserves_revision_and_protected_accounts(monkeypatch, protected):
-    monkeypatch.setattr(router, "current_engine", lambda: SimpleNamespace(name="nova"))
     repo = AsyncMock()
     repo.user.return_value = {
         "user_name": "sara", "roles": ["accountadmin" if protected else "analyst"],

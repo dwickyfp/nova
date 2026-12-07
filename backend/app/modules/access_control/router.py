@@ -1,4 +1,4 @@
-"""Ranger-backed Access Control API."""
+"""Access Control API on the LakeSpace policy store."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from .schemas import (
     AccessPolicyRequest,
     DataScopeRequest,
     EffectiveAccessRequest,
-    MaskPolicyRequest,
     NamedMaskRequest,
     NamedRowConditionRequest,
     PreviewRowsRequest,
@@ -44,7 +43,7 @@ def _require_security_admin(user: dict) -> None:
 @router.get("/health")
 async def health(user: CurrentUser):
     _require_security_admin(user)
-    return await access_control_service.health(SecurityContext.from_session(user))
+    return await access_control_service.health(_security(user))
 
 
 @router.get("/policies")
@@ -52,7 +51,7 @@ async def list_policies(user: CurrentUser):
     _require_security_admin(user)
     policies = await access_control_service.list_rule_definitions(_security(user))
     return {
-        "policies": policies, "count": len(policies), "provider": "Ranger",
+        "policies": policies, "count": len(policies), "provider": "LakeSpace",
         "synthetic_examples": {
             "id_label": "example_id",
             "rows": [[1, "example A"], [2, "example B"], [3, "example C"]],
@@ -63,8 +62,8 @@ async def list_policies(user: CurrentUser):
 @router.get("/roles")
 async def list_roles(user: CurrentUser):
     _require_security_admin(user)
-    roles = await access_control_service.list_roles()
-    return {"roles": roles, "count": len(roles), "provider": "Ranger"}
+    roles = await access_control_service.list_roles(_security(user))
+    return {"roles": roles, "count": len(roles), "provider": "LakeSpace"}
 
 
 @router.post("/roles", status_code=201)
@@ -73,12 +72,7 @@ async def create_role(body: RoleCreateRequest, user: CurrentUser):
         projection = await access_control_service.create_role(
             _security(user), body.name, body.description
         )
-        return {
-            "name": projection.name,
-            "status": projection.state.value,
-            "marker_exists": projection.marker_exists,
-            "ranger_exists": projection.ranger_exists,
-        }
+        return {"name": projection.name, "status": projection.state.value}
     except AccessControlError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -120,7 +114,7 @@ async def grant_access(body: AccessPolicyRequest, user: CurrentUser):
         policy = await access_control_service.grant_access(_security(user), **body.model_dump())
     except AccessControlError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"policy": policy, "provider": "Ranger", "status": "PROPAGATING"}
+    return {"policy": policy, "provider": "LakeSpace", "status": policy["status"]}
 
 
 @router.post("/data-scopes", status_code=201)
@@ -138,16 +132,7 @@ async def put_data_scope(body: DataScopeRequest, user: CurrentUser):
         )
     except AccessControlError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"policy": policy, "provider": "Ranger", "status": "PROPAGATING"}
-
-
-@router.post("/masks", status_code=201)
-async def put_mask(body: MaskPolicyRequest, user: CurrentUser):
-    try:
-        policy = await access_control_service.put_mask(_security(user), **body.model_dump())
-    except AccessControlError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"policy": policy, "provider": "Ranger", "status": "PROPAGATING"}
+    return {"policy": policy, "provider": "LakeSpace", "status": policy["status"]}
 
 
 @router.post("/named-masks")
@@ -162,7 +147,11 @@ async def save_named_mask(body: NamedMaskRequest, user: CurrentUser):
 @router.post("/effective-access")
 async def effective_access(body: EffectiveAccessRequest, user: CurrentUser):
     _require_security_admin(user)
-    return await access_control_service.effective_access(**body.model_dump())
+    try:
+        return await access_control_service.effective_access(
+            **body.model_dump(), actor=_security(user))
+    except AccessControlError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/preview-rows")
@@ -186,4 +175,4 @@ async def add_row_condition(body: NamedRowConditionRequest, user: CurrentUser):
         )
     except AccessControlError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"policy": policy, "status": "PROPAGATING"}
+    return {"policy": policy, "status": policy["status"]}

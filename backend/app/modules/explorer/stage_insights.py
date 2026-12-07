@@ -2,13 +2,13 @@
 
 Every function here takes a stage registration the caller has already been
 authorized to read (``stages.router._authorized_stage``): files are listed and
-read through the stage service after Ranger allowed the caller's active role.
+read through the stage service after the caller's active role was allowed.
 
 * **Insights**: the stage's files (a bounded recursive listing), the files the
   caller's statement audit reads most (``@stage/path``, own statements or all
   for an administration role), the roles behind those statements, and the
   pipes of the caller's active role that load from the stage.
-* **Access**: the roles enabled Data Access rules allow to read and to write
+* **Access**: the roles the caller's grants allow to read and to write
   the stage, with the same privilege mapping the stage gate uses
   (``stages.access.check_stage_access``). A security administration role sees
   every role; anyone else only their own.
@@ -32,6 +32,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.common import roles
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.core.metadata_scope import actor_for, metadata_transaction
 
@@ -233,58 +234,45 @@ async def stage_insights(
 
 
 def stage_grants(
-    policies: list[dict[str, Any]], roles: list[dict[str, Any]], stage_row: dict
+    grants: list[dict[str, Any]], members: dict[str, int], stage_row: dict
 ) -> list[StageGrant]:
-    """Roles the stage gate lets read or write, from enabled access rules.
-
-    The gate checks the stage's ``database.schema`` scope in the internal
-    catalog, so a rule counts when its catalog, database and table values
-    match that scope exactly or by ``*`` (as ``effective_access`` matches).
-    """
+    """Roles the stage gate lets read or write: privileges on the stage's
+    schema, or on all tables in it (as ``effective_access`` answers it)."""
     from app.modules.access_control.service import access_control_service
 
-    scope = ("default_catalog", str(stage_row["database_name"]), str(stage_row["schema_name"]))
-    members = {str(role.get("name")): len(role.get("users") or []) for role in roles}
-    found: dict[str, dict[str, Any]] = {}
-    for policy in policies:
-        if not policy.get("isEnabled", True) or int(policy.get("policyType", 0)) != 0:
-            continue
-        if not access_control_service._resource_matches(policy, *scope):
-            continue
-        for item in policy.get("policyItems") or []:
-            privileges = {
-                str(access.get("type", "")).upper()
-                for access in item.get("accesses") or []
-                if access.get("isAllowed", True)
-            }
-            for role in item.get("roles") or []:
-                entry = found.setdefault(str(role), {"privileges": set(), "by": None})
-                entry["privileges"] |= privileges
-                entry["by"] = entry["by"] or policy.get("updatedBy") or policy.get("createdBy")
-    grants = [
-        StageGrant(role=role, privileges=sorted(entry["privileges"]),
-                   read=bool(entry["privileges"] & _READ), write=bool(entry["privileges"] & _WRITE),
-                   members=members.get(role), granted_by=entry["by"])
-        for role, entry in found.items()
+    database, schema = str(stage_row["database_name"]), str(stage_row["schema_name"])
+    found: dict[str, set[str]] = {}
+    for grant in grants:
+        raw = {"granted_on": grant["GRANTED_ON"], "database": grant["OBJECT_CATALOG"],
+               "schema": grant["OBJECT_DATABASE"]}
+        if access_control_service._grant_covers(raw, database, schema):
+            found.setdefault(str(grant["GRANTEE"]), set()).add(
+                str(grant["PRIVILEGE_TYPE"]).upper())
+    result = [
+        StageGrant(role=role, privileges=sorted(privileges),
+                   read=bool(privileges & _READ), write=bool(privileges & _WRITE),
+                   members=members.get(role))
+        for role, privileges in found.items()
     ]
-    return sorted((grant for grant in grants if grant.read or grant.write),
+    return sorted((grant for grant in result if grant.read or grant.write),
                   key=lambda grant: grant.role)
 
 
 async def stage_access(user: dict, stage_row: dict) -> StageAccessResponse:
+    from app.modules.access_control.security_context import SecurityContext
     from app.modules.access_control.service import access_control_service
 
     from .access import _is_security_admin
 
+    security = SecurityContext.from_session(user)
+    members = {str(role["name"]): len(role.get("users") or [])
+               for role in await access_control_service.list_roles(security)}
     grants = stage_grants(
-        await access_control_service.list_managed_policies(),
-        await access_control_service.list_roles(),
-        stage_row,
-    )
+        await access_control_service.visible_grants(security), members, stage_row)
     if _is_security_admin(user):
         return StageAccessResponse(scope="all", grants=grants)
     role = str(user.get("active_role") or "")
-    own = [grant for grant in grants if grant.role == role]
+    own = [grant for grant in grants if roles.is_role(grant.role, role)]
     return StageAccessResponse(scope="own", grants=own)
 
 

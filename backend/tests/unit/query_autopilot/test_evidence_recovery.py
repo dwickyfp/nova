@@ -372,8 +372,8 @@ AGGREGATE (plan_node_id=2):
 
 
 @pytest.mark.parametrize("reason,expected", [
-    ("ranger_policy_revision_changed", "ranger_policy_revision_changed"),
-    ("ranger_policy_revision_unavailable", "ranger_policy_revision_unavailable"),
+    ("policy_revision_changed", "policy_revision_changed"),
+    ("policy_revision_unavailable", "policy_revision_unavailable"),
     ("password=private", "authorization_unavailable"),
 ])
 async def test_worker_retains_closed_authorization_reason_without_secret_leak(reason, expected):

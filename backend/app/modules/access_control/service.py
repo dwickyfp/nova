@@ -1,91 +1,146 @@
-"""Central management service for Ranger-backed LakeSpace authorization."""
+"""Access Control on the LakeSpace policy store (ADR-003, POLICY_STORE.md).
+
+Roles, the role hierarchy and users' roles are changed in the policy store
+(``nova_meta``) through :mod:`app.modules.users.lakespace_roles`. Privileges,
+row conditions and column masks become ``GRANT`` and ``REVOKE`` statements and
+row access and masking policies, run in the caller's own engine session; the
+policy store checks the caller again and records each change. Nothing here
+decides access: the engine reads the store and decides every statement and
+scan, and :meth:`AccessControlService.effective_access` reports its answer
+(``SHOW EFFECTIVE ACCESS``, ``SHOW GRANTS``).
+
+The Access Control page's row conditions and named masks are kept as
+definitions in ``nova_meta.config_security_policies`` and compiled into one
+generated policy per table (rows) or column (masks): intent ``PENDING`` is
+committed first, then the engine statements run, then the outcome is recorded
+as ``ACTIVE`` or ``ERROR``. An outcome the engine did not confirm stays
+``PENDING`` and is reported for verification rather than replayed.
+"""
 
 from __future__ import annotations
 
-import fnmatch
 import hashlib
 import json
-import re
+from collections.abc import Iterable
+from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 from app.common import roles
 from app.common.audit import write_audit_log
-from app.common.identifiers import check_identifier
+from app.common.identifiers import InvalidIdentifierError, check_identifier
 from app.common.sql_guard import CredentialsRedactionError, redact_sql_credentials
-from app.core.config import settings
+from app.core.exceptions import LakeSpaceException
+from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.core.metadata_runtime import metadata_db
-from app.integrations.ranger.client import (
-    RangerClient,
-    RangerConflictError,
-    RangerError,
-    ranger_client,
-)
-from app.integrations.ranger.compiler import (
-    compile_access_policy,
-    compile_mask_policy,
-    compile_named_mask,
-    compile_row_filter_policy,
-    role_scope_attribute,
-)
-from app.integrations.ranger.schemas import MaskType, RangerPolicy, RangerRole, RangerRoleMember
 
 from .domain import AccessRequest, ProjectionState, RoleProjection
 from .metadata_repository import AccessControlMetadataRepository
-from .role_copy import plan_role_copy
-from .row_conditions import intersect_filters, is_managed_scope, named_predicate
+from .policy_store import LakeSpacePolicyRepository
+from .row_conditions import integer_condition
 from .schemas import NamedMaskRequest
 from .security_context import SecurityContext
 
-
-#: Longest projection message the store keeps.
-def _admin(purpose: str = "access_administration"):
-    """Engine administration for this module (default purpose: access_administration)."""
-    from app.sql_frontend.engine import current_engine
-
-    return current_engine().admin(purpose)
-
-
+#: ``catalog`` as the Access pages send it when they name no LakeSpace
+#: database: the session's current database.
+DEFAULT_CATALOG = "default_catalog"
+#: Keys of the definitions this service compiles into engine policies.
+ROWS_PREFIX = "lakespace/rows/"
+MASK_PREFIX = "lakespace/mask/"
+#: Whole-number column types a row condition can test.
+_INTEGER_TYPES = frozenset({"TINYINT", "SMALLINT", "INT", "INTEGER", "BIGINT"})
+#: A named mask's ``mask_type``, as the engine writes it over the argument.
+_MASK_EXPRESSIONS = {
+    "MASK": "MASK_SHAPE({arg})",
+    "MASK_HASH": "MASK_HASH({arg})",
+    "MASK_NULL": "NULL",
+    "MASK_DATE_SHOW_YEAR": "MASK_YEAR({arg})",
+    "MASK_NONE": "{arg}",
+}
+#: Privileges listed for one table, in ``SHOW EFFECTIVE ACCESS`` order.
+_TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "ALTER", "DROP", "OPERATE",
+                     "OWNERSHIP")
 _MESSAGE_LIMIT = 2048
-
-
-def _stored_message(exc: BaseException | str | None) -> str | None:
-    """Ranger/StarRocks error text safe to persist: credentials redacted, bounded."""
-    if exc is None:
-        return None
-    try:
-        return redact_sql_credentials(str(exc))[:_MESSAGE_LIMIT] or None
-    except CredentialsRedactionError:
-        return "The provider error was withheld because it held credentials."
+ResourceType = Literal["catalog", "database", "table", "materialized_view", "function"]
 
 
 class AccessControlError(RuntimeError):
     pass
 
 
+def _stored_message(exc: BaseException | str | None) -> str | None:
+    """Engine error text safe to persist: credentials redacted, bounded."""
+    if exc is None:
+        return None
+    try:
+        return redact_sql_credentials(str(exc))[:_MESSAGE_LIMIT] or None
+    except CredentialsRedactionError:
+        return "The engine error was withheld because it held credentials."
 
-#: Flags Ranger leaves out of a stored policy when they are false.
-_RANGER_FALSE_DEFAULTS = frozenset({"isExcludes", "isRecursive", "delegateAdmin"})
+
+def _ident(name: str) -> str:
+    """A LakeSpace identifier; a plain name is folded to lower case, as the
+    engine folds it when written unquoted."""
+    from app.modules.users.lakespace_roles import _ident as ident
+
+    return ident(name, "name")
 
 
-def _ranger_canonical(value: Any) -> Any:
-    """A policy part as Ranger stores it: Ranger serializes its model without
-    empty lists, empty maps and null fields, and without false default flags,
-    so a stored mask item has no ``users: []`` that the compiled one carries."""
-    if isinstance(value, dict):
-        return {
-            key: _ranger_canonical(item)
-            for key, item in value.items()
-            if item not in (None, [], {}) and not (key in _RANGER_FALSE_DEFAULTS and item is False)
-        }
-    if isinstance(value, list):
-        return [_ranger_canonical(item) for item in value]
-    return value
+def _plain(value: str, field: str) -> str:
+    try:
+        return check_identifier(value, field=field)
+    except InvalidIdentifierError as exc:
+        raise AccessControlError(f"The {field} must be a plain name") from exc
+
+
+def _relation(catalog: str | None, database: str, table: str) -> str:
+    """``database.table`` as the engine names it; ``catalog`` is the
+    LakeSpace database, left out for the session's current one."""
+    parts = [database, table]
+    if catalog and catalog != DEFAULT_CATALOG:
+        parts.insert(0, catalog)
+    return ".".join(_ident(part) for part in parts)
+
+
+def _scope(catalog: str | None, database: str) -> str:
+    parts = [database] if not catalog or catalog == DEFAULT_CATALOG else [catalog, database]
+    return ".".join(_ident(part) for part in parts)
+
+
+@asynccontextmanager
+async def _session(actor: SecurityContext):
+    """The actor's own engine session, signed in by identity under its one
+    active role. Its refusals are :class:`AccessControlError`."""
+    from app.modules.users.lakespace_roles import _caller_session
+
+    try:
+        async with _caller_session(actor) as session:
+            yield session
+    except LakeSpaceException as exc:
+        raise AccessControlError(_refusal(exc)) from exc
+
+
+def _refusal(error: LakeSpaceException) -> str:
+    text = str(error)
+    if "LAKESPACE_PERMISSION_DENIED" in text:
+        return "The active role cannot make or see this change"
+    if "LAKESPACE_OBJECT_NOT_FOUND" in text:
+        return "The object or role does not exist"
+    return _stored_message(error) or "The engine refused the change"
+
+
+async def _rows(session: Any, statement: str) -> list[dict[str, Any]]:
+    async with session.cursor(dicts=True) as cursor:
+        await cursor.execute(statement)
+        return list(await cursor.fetchall() or [])
+
+
+async def _execute(session: Any, statement: str) -> None:
+    async with session.cursor() as cursor:
+        await cursor.execute(statement)
+
 
 class AccessControlService:
-    """The only write path for marker roles and Ranger authorization state."""
-
-    def __init__(self, ranger: RangerClient | None = None) -> None:
-        self._ranger = ranger or ranger_client
+    """Access administration and access answers on the LakeSpace policy store."""
 
     @staticmethod
     def require_security_admin(security: SecurityContext) -> None:
@@ -101,7 +156,6 @@ class AccessControlService:
         action: str,
         object_type: str,
         object_name: str,
-        ranger_ids: list[int | str] | None = None,
         membership_host: str | None = None,
         change_summary: str | None = None,
     ) -> None:
@@ -123,675 +177,541 @@ class AccessControlService:
             active_role=security.active_role,
             security_context_version=security.security_context_version,
             decision="ALLOW",
-            ranger_policy_ids=json.dumps(ranger_ids or []),
             membership_host=membership_host,
             change_summary=change_summary,
         )
 
     @staticmethod
-    async def _record_projection(
-        security: SecurityContext,
-        name: str,
-        state: ProjectionState,
-        message: BaseException | str | None = None,
-    ) -> None:
-        """Record how far a role projection got, from the revision read."""
-        async with metadata_db().transaction(security) as conn:
-            repo = AccessControlMetadataRepository(conn, security)
-            current = await repo.get_role_projection(name)
-            await repo.put_role_projection(
-                name,
-                state,
-                message=_stored_message(message),
-                expected_revision=current["metadata_revision"] if current else None,
-            )
+    async def _role_admin(call: Any) -> Any:
+        """Runs a :mod:`lakespace_roles` call; its refusals are
+        :class:`AccessControlError`."""
+        from app.modules.users.lakespace_roles import RoleAdminError
 
-    @staticmethod
-    async def _forget_projection(security: SecurityContext, name: str) -> None:
-        async with metadata_db().transaction(security) as conn:
-            repo = AccessControlMetadataRepository(conn, security)
-            current = await repo.get_role_projection(name)
-            if current is not None:
-                await repo.delete_role_projection(
-                    name, expected_revision=current["metadata_revision"]
-                )
+        try:
+            return await call
+        except (RoleAdminError, PermissionError) as exc:
+            raise AccessControlError(str(exc)) from exc
+        except MetadataPermissionDenied as exc:
+            raise AccessControlError("The active role cannot make this change") from exc
+        except MetadataConflict as exc:
+            raise AccessControlError("The role changed meanwhile; reload and retry") from exc
+
+    # ── roles ────────────────────────────────────────────────────────────
 
     async def create_role(
         self, security: SecurityContext, name: str, description: str = ""
     ) -> RoleProjection:
+        from app.modules.users.lakespace_roles import lakespace_role_admin
+
         self.require_security_admin(security)
-        safe_name = check_identifier(name, field="role")
+        safe_name = _plain(name, "role")
         if roles.is_account_admin(safe_name):
             raise AccessControlError("ACCOUNTADMIN is immutable")
-        await self._record_projection(security, name, ProjectionState.PROVISIONING)
-        ranger_created = False
-        try:
-            await self._ranger.put_role(
-                RangerRole(name=name, description=description or "Managed by LakeSpace")
-            )
-            ranger_created = True
-            await _admin().execute(f"CREATE ROLE IF NOT EXISTS {safe_name}")
-            await self._record_projection(security, name, ProjectionState.ACTIVE)
-            await self._audit_admin(
-                security, action="CREATE_ROLE", object_type="ROLE", object_name=name
-            )
-            return RoleProjection(name, ProjectionState.ACTIVE, True, True)
-        except Exception as exc:
-            if ranger_created:
-                try:
-                    await self._ranger.delete_role(name)
-                except Exception:
-                    await self._record_projection(security, name, ProjectionState.DRIFTED, exc)
-                    raise AccessControlError(
-                        "Role provisioning partially failed and requires reconciliation"
-                    ) from exc
-            await self._record_projection(security, name, ProjectionState.ERROR, exc)
-            raise AccessControlError("Role provisioning failed") from exc
+        created = await self._role_admin(lakespace_role_admin.create_role(
+            security, safe_name, comment=description.strip() or None))
+        await self._audit_admin(
+            security, action="CREATE_ROLE", object_type="ROLE", object_name=created)
+        return RoleProjection(created, ProjectionState.ACTIVE)
 
     async def copy_role(
-        self,
-        security: SecurityContext,
-        *,
-        source: str,
-        target: str,
-        description: str,
+        self, security: SecurityContext, *, source: str, target: str, description: str,
     ) -> RoleProjection:
         self.require_security_admin(security)
-        check_identifier(source, field="source role")
-        check_identifier(target, field="target role")
-        if (
-            roles.is_account_admin(source) or roles.is_account_admin(target)
-            or source.casefold() == target.casefold()
-        ):
-            raise AccessControlError("Choose different, unprotected roles")
-        source_role = await self._ranger.get_role(source)
-        if source_role is None:
-            raise AccessControlError("Source role does not exist")
-        grants, blockers = plan_role_copy(await self._ranger.list_policies(), source, target)
-        if source_role.get("roles"):
-            blockers.append("nested role memberships")
-        if blockers:
-            raise AccessControlError("Cannot copy " + ", ".join(blockers))
-        if grants:
-            raise AccessControlError(
-                "Ranger cannot verify the source revision while publishing copied grants."
-            )
-        raise AccessControlError("The source role has no exact unrestricted grants to copy.")
+        raise AccessControlError(
+            "Copying a role is not available. Create the role and grant its privileges.")
 
     async def drop_role(self, security: SecurityContext, name: str) -> None:
+        from app.modules.users.lakespace_roles import lakespace_role_admin
+
         self.require_security_admin(security)
         if roles.is_account_admin(name):
             raise AccessControlError("ACCOUNTADMIN is immutable")
-        safe_name = check_identifier(name, field="role")
-        await self._record_projection(security, name, ProjectionState.DELETING)
-        ranger_role = await self._ranger.get_role(name)
-        await self._ranger.delete_role(name)
-        try:
-            await _admin().execute(f"DROP ROLE IF EXISTS {safe_name}")
-        except Exception as exc:
-            if ranger_role:
-                try:
-                    await self._ranger.put_role(RangerRole.model_validate(ranger_role))
-                except Exception:
-                    await self._record_projection(security, name, ProjectionState.DRIFTED, exc)
-                    raise AccessControlError(
-                        "Role deletion partially failed and requires reconciliation"
-                    ) from exc
-            await self._record_projection(security, name, ProjectionState.ERROR, exc)
-            raise AccessControlError("Role deletion failed") from exc
-        await self._forget_projection(security, name)
+        await self._role_admin(lakespace_role_admin.drop_role(security, _plain(name, "role")))
         await self._audit_admin(security, action="DROP_ROLE", object_type="ROLE", object_name=name)
 
     async def assign_role(
         self, security: SecurityContext, *, role: str, username: str, host: str = "%"
     ) -> None:
+        from app.modules.users.lakespace_roles import lakespace_role_admin
+
         self.require_security_admin(security)
-        safe_role = check_identifier(role, field="role")
-        safe_user = username.replace("'", "''")
-        safe_host = host.replace("'", "''")
-        await self._ranger.put_user_attributes(username, {})
-        ranger_role = await self._ranger.get_role(role)
-        if not ranger_role:
-            raise AccessControlError("Role projection is not healthy")
-        users = [dict(item) for item in ranger_role.get("users", [])]
-        if not any(item.get("name") == username for item in users):
-            users.append(RangerRoleMember(name=username).model_dump(by_alias=True))
-        updated = RangerRole.model_validate({**ranger_role, "users": users})
-        await self._ranger.put_role(updated)
-        try:
-            await _admin().execute(f"GRANT {safe_role} TO USER '{safe_user}'@'{safe_host}'")
-        except Exception as exc:
-            updated.users = [member for member in updated.users if member.name != username]
-            await self._ranger.put_role(updated)
-            raise AccessControlError("Role membership provisioning failed") from exc
+        await self._role_admin(lakespace_role_admin.add_member(
+            security, _plain(role, "role"), member_type="user", member=username))
         await self._audit_admin(
-            security,
-            action="GRANT_ROLE",
-            object_type="ROLE_MEMBERSHIP",
-            object_name=f"{role}:{username}",
-            membership_host=host,
-        )
+            security, action="GRANT_ROLE", object_type="ROLE_MEMBERSHIP",
+            object_name=f"{role}:{username}", membership_host=host)
 
     async def revoke_role(
         self, security: SecurityContext, *, role: str, username: str, host: str = "%"
     ) -> None:
+        from app.modules.users.lakespace_roles import lakespace_role_admin
+
         self.require_security_admin(security)
         if roles.is_account_admin(role):
             raise AccessControlError("ACCOUNTADMIN membership cannot be revoked here")
-        safe_role = check_identifier(role, field="role")
-        safe_user = username.replace("'", "''")
-        safe_host = host.replace("'", "''")
-        ranger_role = await self._ranger.get_role(role)
-        if not ranger_role:
-            raise AccessControlError("Role projection is not healthy")
-        updated = RangerRole.model_validate(ranger_role)
-        updated.users = [member for member in updated.users if member.name != username]
-        await self._ranger.put_role(updated)
-        try:
-            await _admin().execute(f"REVOKE {safe_role} FROM USER '{safe_user}'@'{safe_host}'")
-        except Exception as exc:
-            await self._ranger.put_role(RangerRole.model_validate(ranger_role))
-            raise AccessControlError("Role membership revocation failed") from exc
+        await self._role_admin(lakespace_role_admin.remove_member(
+            security, _plain(role, "role"), member_type="user", member=username))
         await self._audit_admin(
-            security,
-            action="REVOKE_ROLE",
-            object_type="ROLE_MEMBERSHIP",
-            object_name=f"{role}:{username}",
-            membership_host=host,
-        )
+            security, action="REVOKE_ROLE", object_type="ROLE_MEMBERSHIP",
+            object_name=f"{role}:{username}", membership_host=host)
 
     async def grant_role_to_role(
         self, security: SecurityContext, *, parent_role: str, member_role: str
     ) -> None:
+        from app.modules.users.lakespace_roles import lakespace_role_admin
+
         self.require_security_admin(security)
         if roles.is_account_admin(parent_role) or roles.is_account_admin(member_role):
             raise AccessControlError("ACCOUNTADMIN hierarchy is immutable")
-        safe_parent = check_identifier(parent_role, field="parent role")
-        safe_member = check_identifier(member_role, field="member role")
-        parent = await self._ranger.get_role(parent_role)
-        member = await self._ranger.get_role(member_role)
-        if not parent or not member:
-            raise AccessControlError("Both role projections must be healthy")
-        previous = RangerRole.model_validate(parent)
-        updated = previous.model_copy(deep=True)
-        if not any(item.name == member_role for item in updated.roles):
-            updated.roles.append(RangerRoleMember(name=member_role))
-        await self._ranger.put_role(updated)
-        try:
-            await _admin().execute(f"GRANT {safe_member} TO ROLE {safe_parent}")
-        except Exception as exc:
-            await self._ranger.put_role(previous)
-            raise AccessControlError("Role hierarchy provisioning failed") from exc
+        await self._role_admin(lakespace_role_admin.add_member(
+            security, _plain(parent_role, "parent role"), member_type="role",
+            member=_plain(member_role, "member role")))
         await self._audit_admin(
-            security,
-            action="GRANT_ROLE_TO_ROLE",
-            object_type="ROLE_HIERARCHY",
-            object_name=f"{member_role}:{parent_role}",
-        )
+            security, action="GRANT_ROLE_TO_ROLE", object_type="ROLE_HIERARCHY",
+            object_name=f"{member_role}:{parent_role}")
 
     async def revoke_role_from_role(
         self, security: SecurityContext, *, parent_role: str, member_role: str
     ) -> None:
+        from app.modules.users.lakespace_roles import lakespace_role_admin
+
         self.require_security_admin(security)
         if roles.is_account_admin(parent_role) or roles.is_account_admin(member_role):
             raise AccessControlError("ACCOUNTADMIN hierarchy is immutable")
-        safe_parent = check_identifier(parent_role, field="parent role")
-        safe_member = check_identifier(member_role, field="member role")
-        parent = await self._ranger.get_role(parent_role)
-        if not parent:
-            raise AccessControlError("Parent role projection is not healthy")
-        previous = RangerRole.model_validate(parent)
-        updated = previous.model_copy(deep=True)
-        updated.roles = [item for item in updated.roles if item.name != member_role]
-        await self._ranger.put_role(updated)
-        try:
-            await _admin().execute(f"REVOKE {safe_member} FROM ROLE {safe_parent}")
-        except Exception as exc:
-            await self._ranger.put_role(previous)
-            raise AccessControlError("Role hierarchy revocation failed") from exc
+        await self._role_admin(lakespace_role_admin.remove_member(
+            security, _plain(parent_role, "parent role"), member_type="role",
+            member=_plain(member_role, "member role")))
         await self._audit_admin(
-            security,
-            action="REVOKE_ROLE_FROM_ROLE",
-            object_type="ROLE_HIERARCHY",
-            object_name=f"{member_role}:{parent_role}",
-        )
+            security, action="REVOKE_ROLE_FROM_ROLE", object_type="ROLE_HIERARCHY",
+            object_name=f"{member_role}:{parent_role}")
+
+    async def _store_roles(self, security: SecurityContext, connection: Any) -> Any:
+        """The whole role graph for a role administrator; for anyone else, only
+        the roles their own session reaches."""
+        repository = LakeSpacePolicyRepository(connection, security)
+        if roles.is_user_admin(security.active_role):
+            return await repository.roles()
+        return await repository.session_roles()
+
+    async def list_roles(self, security: SecurityContext) -> list[dict]:
+        """The roles the caller may see, with their descriptions and holders.
+
+        A role administrator sees every role and who holds each. Anyone else
+        sees the roles their session reaches, listing only themselves as a
+        holder, because the user store shows them no one else.
+        """
+        from app.modules.auth.user_store import LakeSpaceUserRepository
+
+        async with metadata_db().transaction(security, read_only=True) as connection:
+            snapshot = await self._store_roles(security, connection)
+            if not roles.is_user_admin(security.active_role):
+                return [{"name": role.name, "description": role.comment, "users": []}
+                        for role in snapshot.roles]
+            users = LakeSpaceUserRepository(connection, security)
+            return [
+                {"name": role.name, "description": role.comment,
+                 "users": [{"name": user} for user in await users.role_holders(role.name)]}
+                for role in snapshot.roles
+            ]
+
+    async def available_roles(
+        self, security: SecurityContext, *, connection: object | None = None
+    ) -> list[str]:
+        """Roles this session can switch to, as ``USE ROLE`` decides.
+
+        A held connection (the MySQL proxy) is asked for its grants, as role
+        activation does; a web session uses the roles recorded for it at sign-in,
+        which the role switch checks first. Either way a role must also exist in
+        the policy store, because activation refuses one that does not.
+        """
+        assigned: set[str] = set()
+        if connection is not None:
+            from .role_activation import role_activation_service
+
+            assignments = await role_activation_service.assignments(connection)  # type: ignore[arg-type]
+            assigned.update(assignments.assigned_roles)
+        elif security.session_id:
+            from app.core.redis import session_store
+
+            session = await session_store.get(security.session_id) or {}
+            assigned.update(session.get("assigned_roles") or [])
+        assigned.add(security.active_role)
+        async with metadata_db().transaction(security, read_only=True) as conn:
+            snapshot = await self._store_roles(security, conn)
+        known = {roles.folded(role.name) for role in snapshot.roles}
+        return sorted(role for role in assigned if roles.folded(role) in known)
+
+    async def role_privileges(self, security: SecurityContext, role: str) -> list[dict]:
+        """The privileges granted to ``role`` directly (``SHOW GRANTS TO ROLE``)."""
+        from app.modules.users.lakespace_roles import lakespace_role_admin
+
+        return list(await self._role_admin(lakespace_role_admin.privileges(security, role)))
+
+    # ── privileges ───────────────────────────────────────────────────────
+
+    @staticmethod
+    def access_statements(
+        grant: bool, *, role: str, catalog: str, database: str, table: str,
+        accesses: Iterable[str], resource_type: ResourceType | None = None,
+    ) -> list[str]:
+        """One ``GRANT`` or ``REVOKE`` per access, on the object the Access
+        pages name: ``catalog`` is the LakeSpace database (the session's for
+        ``default_catalog``), ``database`` the schema, ``table`` the object."""
+        privileges = sorted({" ".join(str(a).split()).upper() for a in accesses if str(a).strip()})
+        if not privileges or any(not p.replace(" ", "").isalpha() for p in privileges):
+            raise AccessControlError("Choose one or more privileges, such as SELECT")
+        kind = resource_type or (
+            "table" if table and table != "*" else "database" if database and database != "*"
+            else "catalog")
+        if kind == "catalog":
+            if not catalog or catalog in {DEFAULT_CATALOG, "*"}:
+                raise AccessControlError("Name the LakeSpace database to grant on")
+            target = f"DATABASE {_ident(_plain(catalog, 'database'))}"
+        elif kind == "database":
+            target = f"SCHEMA {_scope(catalog, _plain(database, 'schema'))}"
+        elif kind in {"table", "materialized_view"} and table == "*":
+            target = f"ALL TABLES IN SCHEMA {_scope(catalog, _plain(database, 'schema'))}"
+        elif kind in {"table", "materialized_view"}:
+            target = "TABLE " + _relation(
+                catalog, _plain(database, "schema"), _plain(table, "table"))
+        elif kind == "function":
+            target = "FUNCTION " + _relation(
+                catalog, _plain(database, "schema"), _plain(table, "function"))
+        else:
+            raise AccessControlError(f"Privileges on {kind} are not available")
+        grantee = _ident(_plain(role, "role"))
+        if grant:
+            return [f"GRANT {p} ON {target} TO ROLE {grantee}" for p in privileges]
+        return [f"REVOKE {p} ON {target} FROM ROLE {grantee}" for p in privileges]
+
+    async def _change_access(
+        self, security: SecurityContext, grant: bool, *, role: str, catalog: str,
+        database: str, table: str, accesses: list[str],
+        resource_type: ResourceType | None,
+    ) -> dict:
+        self.require_security_admin(security)
+        if roles.is_account_admin(role):
+            raise AccessControlError("ACCOUNTADMIN privileges are protected")
+        statements = self.access_statements(
+            grant, role=role, catalog=catalog, database=database, table=table,
+            accesses=accesses, resource_type=resource_type)
+        async with _session(security) as session:
+            for statement in statements:
+                try:
+                    await _execute(session, statement)
+                except LakeSpaceException as exc:
+                    raise AccessControlError(_refusal(exc)) from exc
+        target = ".".join(part for part in (catalog, database, table) if part)
+        await self._audit_admin(
+            security, action="GRANT_ACCESS" if grant else "REVOKE_ACCESS",
+            object_type="PRIVILEGE", object_name=f"{role}:{target}",
+            change_summary="; ".join(statements))
+        return {"role": role, "statements": statements, "status": ProjectionState.ACTIVE.value}
 
     async def grant_access(
-        self,
-        security: SecurityContext,
-        *,
-        role: str,
-        catalog: str,
-        database: str,
-        table: str,
-        accesses: list[str],
-        resource_type: (
-            Literal["catalog", "database", "table", "materialized_view", "function"] | None
-        ) = None,
+        self, security: SecurityContext, *, role: str, catalog: str, database: str,
+        table: str, accesses: list[str], resource_type: ResourceType | None = None,
     ) -> dict:
-        self.require_security_admin(security)
-        if roles.is_account_admin(role):
-            raise AccessControlError("ACCOUNTADMIN privileges are protected")
-        policy = compile_access_policy(
-            role=role,
-            catalog=catalog,
-            database=database,
-            table=table,
-            accesses=accesses,
-            resource_type=resource_type,
-        )
-        existing = await self._ranger.get_policy(policy.name)
-        if existing:
-            previous = {
-                str(access.get("type", "")).lower()
-                for item in existing.get("policyItems", [])
-                for access in item.get("accesses", [])
-                if access.get("isAllowed", True)
-            }
-            policy = compile_access_policy(
-                role=role,
-                catalog=catalog,
-                database=database,
-                table=table,
-                accesses=sorted(previous | {value.lower() for value in accesses}),
-                resource_type=resource_type,
-            )
-        result = await self._apply_policy(security, policy)
-        await self._audit_admin(
-            security,
-            action="GRANT_ACCESS",
-            object_type="RANGER_POLICY",
-            object_name=policy.name,
-            ranger_ids=[result["id"]] if result.get("id") is not None else [],
-        )
-        return result
+        return await self._change_access(
+            security, True, role=role, catalog=catalog, database=database, table=table,
+            accesses=accesses, resource_type=resource_type)
 
     async def revoke_access(
-        self,
-        security: SecurityContext,
-        *,
-        role: str,
-        catalog: str,
-        database: str,
-        table: str,
-        accesses: list[str],
-        resource_type: (
-            Literal["catalog", "database", "table", "materialized_view", "function"] | None
-        ) = None,
+        self, security: SecurityContext, *, role: str, catalog: str, database: str,
+        table: str, accesses: list[str], resource_type: ResourceType | None = None,
     ) -> None:
-        self.require_security_admin(security)
-        if roles.is_account_admin(role):
-            raise AccessControlError("ACCOUNTADMIN privileges are protected")
-        desired = compile_access_policy(
-            role=role,
-            catalog=catalog,
-            database=database,
-            table=table,
-            accesses=accesses if resource_type is not None else [],
-            resource_type=resource_type,
-        )
-        existing = await self._ranger.get_policy(desired.name)
-        if not existing:
-            return
-        removed = {value.lower() for value in accesses}
-        remaining = {
-            str(access.get("type", "")).lower()
-            for item in existing.get("policyItems", [])
-            for access in item.get("accesses", [])
-            if access.get("isAllowed", True)
-        } - removed
-        if not remaining:
-            await self._ranger.delete_policy(int(existing["id"]))
-            await self._audit_admin(
-                security,
-                action="REVOKE_ACCESS",
-                object_type="RANGER_POLICY",
-                object_name=desired.name,
-                ranger_ids=[existing["id"]],
-            )
-            return
-        policy = compile_access_policy(
-            role=role,
-            catalog=catalog,
-            database=database,
-            table=table,
-            accesses=sorted(remaining),
-            resource_type=resource_type,
-        )
-        result = await self._apply_policy(security, policy)
-        await self._audit_admin(
-            security,
-            action="REVOKE_ACCESS",
-            object_type="RANGER_POLICY",
-            object_name=policy.name,
-            ranger_ids=[result["id"]] if result.get("id") is not None else [],
-        )
+        await self._change_access(
+            security, False, role=role, catalog=catalog, database=database, table=table,
+            accesses=accesses, resource_type=resource_type)
 
-    async def put_data_scope(
-        self,
-        security: SecurityContext,
-        *,
-        principal: str,
-        role: str,
-        catalog: str,
-        database: str,
-        table: str,
-        bindings: list[tuple[str, str, list[str]]],
-    ) -> dict:
+    async def put_data_scope(self, security: SecurityContext, **_: Any) -> dict:
         self.require_security_admin(security)
-        await self._validate_scope(principal, role, catalog, database, table, bindings)
-        attributes: dict[str, str] = {}
-        for dimension, _, values in bindings:
-            if not values:
-                raise AccessControlError("A data scope assignment cannot be empty")
-            attributes[role_scope_attribute(role, dimension)] = ",".join(sorted(set(values)))
-        policy = compile_row_filter_policy(
-            role=role,
-            catalog=catalog,
-            database=database,
-            table=table,
-            bindings=bindings,
-        )
-        # LakeSpace's intent is committed before Ranger changes. An outcome that is
-        # not confirmed stays PENDING and is reported for verification.
-        await self._prepare_row_filter(
-            security, policy, assignment=(principal, role, bindings),
-        )
-        await self._ranger.put_user_attributes(principal, attributes)
+        raise AccessControlError(
+            "Per-person row scopes are not available. Add a row condition for the role.")
+
+    # ── generated row and mask policies ──────────────────────────────────
+
+    async def _columns(
+        self, session: Any, catalog: str, database: str, table: str
+    ) -> dict[str, str]:
+        """The table's columns and their exact LakeSpace types."""
         try:
-            result = await self._ranger.put_policy(policy)
-        except RangerConflictError:
-            await self._record_data_scope(
-                security, principal, role, bindings, policy, None, ProjectionState.ERROR
-            )
-            raise
-        await self._record_data_scope(
-            security, principal, role, bindings, policy, result, ProjectionState.PROPAGATING
-        )
-        await self._audit_admin(
-            security,
-            action="PUT_DATA_SCOPE",
-            object_type="RANGER_ROW_FILTER",
-            object_name=policy.name,
-            ranger_ids=[result["id"]] if result.get("id") is not None else [],
-        )
-        return result
+            rows = await _rows(session, f"DESCRIBE TABLE {_relation(catalog, database, table)}")
+        except LakeSpaceException as exc:
+            raise AccessControlError(_refusal(exc)) from exc
+        return {str(row["name"]): str(row["data_type"]).upper() for row in rows}
 
-    async def _prepare_row_filter(
-        self,
-        security: SecurityContext,
-        policy: RangerPolicy,
-        *,
-        assignment: tuple[str, str, list[tuple[str, str, list[str]]]] | None = None,
-        named: tuple[str, str] | None = None,
-    ) -> None:
+    async def role_inheritance(self, security: SecurityContext) -> dict[str, tuple[str, ...]]:
+        """Each role the caller may see and what it inherits, directly or over
+        several levels (every role for a role administrator; otherwise the
+        roles their session reaches)."""
+        async with metadata_db().transaction(security, read_only=True) as connection:
+            snapshot = await self._store_roles(security, connection)
+        direct = {role.name: role.inherits for role in snapshot.roles}
+
+        def closure(name: str) -> tuple[str, ...]:
+            seen: list[str] = []
+            todo = list(direct.get(name, ()))
+            while todo:
+                inherited = todo.pop()
+                if inherited not in seen:
+                    seen.append(inherited)
+                    todo.extend(direct.get(inherited, ()))
+            return tuple(seen)
+
+        return {name: closure(name) for name in direct}
+
+    async def _prepare(
+        self, security: SecurityContext, key: str, change: Any,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """Records the definition ``change(current)`` returns as ``PENDING``
+        under ``key``, from the revision read; returns it and the row read."""
         async with metadata_db().transaction(security) as conn:
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,))
             repo = AccessControlMetadataRepository(conn, security)
-            # Serialize first insert as well as edits. PENDING fences the Ranger call after commit.
-            await conn.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (policy.name,)
-            )
-            current = await repo.get_policy_state(policy.name)
-            if current and current["state"] not in {"ACTIVE", "PROPAGATING"}:
-                raise AccessControlError("The current row filter needs verification before editing")
-            live = await self._ranger.get_policy(policy.name)
-            if current and not live:
-                raise AccessControlError("The stored row filter is missing from Ranger")
-            item = policy.row_filter_policy_items[0]
-            scope = None
-            conditions: dict[str, str] = {}
-            if live:
-                items = live.get("rowFilterPolicyItems") or []
-                if (
-                    not live.get("isEnabled", True)
-                    or len(items) != 1
-                    or items[0].get("roles") != item.roles
-                    or items[0].get("conditions")
-                    or items[0].get("users")
-                    or items[0].get("groups")
-                    or int(live.get("policyType", 0)) != 2
-                    or any(live.get(key) for key in ("policyConditions", "validitySchedules"))
-                    or live.get("resources") != policy.to_api()["resources"]
-                    or items[0].get("accesses")
-                    != policy.to_api()["rowFilterPolicyItems"][0]["accesses"]
-                ):
-                    raise AccessControlError("The existing row filter cannot be safely combined")
-                expression = items[0].get("rowFilterInfo", {}).get("filterExpr")
-                if not isinstance(expression, str) or not expression.strip():
-                    raise AccessControlError("The existing row filter has no predicate")
-                definitions = current.get("row_filter_definitions") if current else None
-                if definitions is None:
-                    if not is_managed_scope(expression, item.roles[0]):
-                        raise AccessControlError(
-                            "The existing scope is not a recognized managed predicate"
-                        )
-                    scope = expression
-                else:
-                    scope = definitions["scope"]
-                    conditions = dict(definitions["named"])
-                    if expression != intersect_filters(scope, conditions):
-                        raise AccessControlError("The stored row filter differs from Ranger")
-            if assignment:
-                scope = item.row_filter_info.filter_expr
-                principal, role, bindings = assignment
-                for dimension, _, values in bindings:
-                    existing = await repo.get_data_scope(principal, role, dimension)
-                    await repo.put_data_scope(
-                        principal,
-                        role,
-                        dimension,
-                        values,
-                        state=ProjectionState.PENDING,
-                        expected_revision=existing["metadata_revision"] if existing else None,
-                    )
-            if named:
-                name, predicate = named
-                if name in conditions:
-                    raise AccessControlError(
-                        "A rule with this name already exists on the role and table"
-                    )
-                conditions[name] = predicate
-            item.row_filter_info.filter_expr = intersect_filters(scope, conditions)
-            await repo.put_policy_state(
-                policy.name,
-                {**policy.to_api(), "id": (live or {}).get("id"), "guid": (live or {}).get("guid")},
-                ProjectionState.PENDING,
+            current = await repo.get_policy_state(key)
+            if current and current["state"] not in {"ACTIVE", "ERROR"}:
+                raise AccessControlError(
+                    "The previous change to this rule is unconfirmed. Verify it before editing.")
+            definition, statement, column = await change(current)
+            definition = {**definition, "statement": statement}
+            stored = await repo.put_policy_state(
+                key, {"statement": statement}, ProjectionState.PENDING,
                 expected_revision=current["metadata_revision"] if current else None,
-                row_filter_definitions={"scope": scope, "named": conditions},
+                **{column: definition},
             )
+        return stored, current
+
+    async def _record(
+        self, security: SecurityContext, key: str, state: ProjectionState, revision: int,
+        **definition: Any,
+    ) -> dict[str, Any]:
+        async with metadata_db().transaction(security) as conn:
+            return await AccessControlMetadataRepository(conn, security).put_policy_state(
+                key, {"state": state.value}, state, expected_revision=revision, **definition)
+
+    async def _apply(
+        self, security: SecurityContext, key: str, stored: dict[str, Any],
+        statements: list[str], column: str,
+    ) -> dict[str, Any]:
+        """Runs ``statements`` in the caller's session after the intent; the
+        outcome is ``ACTIVE``, or ``ERROR`` when the engine refused. Any other
+        failure leaves the intent ``PENDING`` for verification."""
+        definition = {column: stored[column]}
+        try:
+            async with _session(security) as session:
+                for statement in statements:
+                    await _execute(session, statement)
+        except LakeSpaceException as exc:
+            await self._record(security, key, ProjectionState.ERROR,
+                               stored["metadata_revision"], **definition)
+            raise AccessControlError(_refusal(exc)) from exc
+        except AccessControlError:
+            await self._record(security, key, ProjectionState.ERROR,
+                               stored["metadata_revision"], **definition)
+            raise
+        return await self._record(security, key, ProjectionState.ACTIVE,
+                                   stored["metadata_revision"],
+                                   **{column: {**stored[column], "attached": True}})
+
+    @staticmethod
+    def row_policy(catalog: str, database: str, table: str) -> str:
+        return _relation(catalog, database, f"lakespace_rows_{table}")
+
+    @staticmethod
+    def row_policy_body(columns: dict[str, str], named: dict[str, dict]) -> str:
+        """``CASE`` per role over the bound columns; a role's conditions
+        combine with ``AND``; roles without conditions read every row."""
+        by_role: dict[str, list[str]] = {}
+        for entry in sorted(named.values(), key=lambda e: (e["role"], e["name"])):
+            values = ", ".join(str(int(v)) for v in entry["values"])
+            by_role.setdefault(entry["role"], []).append(
+                f"({_ident(entry['column'])} IN ({values}))")
+        arguments = ", ".join(f"{_ident(name)} {kind}" for name, kind in columns.items())
+        branches = " ".join(
+            f"WHEN CURRENT_ROLE() = {_ident(role)} THEN {' AND '.join(parts)}"
+            for role, parts in sorted(by_role.items()))
+        return f"ON ({arguments}) AS CASE {branches} ELSE TRUE END"
 
     async def add_row_condition(
-        self,
-        security: SecurityContext,
-        *,
-        name: str,
-        role: str,
-        catalog: str,
-        database: str,
-        table: str,
-        condition: str,
+        self, security: SecurityContext, *, name: str, role: str, catalog: str = DEFAULT_CATALOG,
+        database: str, table: str, condition: str,
     ) -> dict:
+        """Adds a named condition on the rows ``role`` reads in the table.
+
+        The table has one generated row access policy. It binds every
+        whole-number column of the table when it is first attached, because
+        an attached policy's columns cannot change; a column added later
+        cannot take a condition until the table's conditions are removed."""
         self.require_security_admin(security)
-        for value in (name, role, catalog, database, table):
-            check_identifier(value)
+        for field, value in (("rule name", name), ("role", role), ("schema", database),
+                             ("table", table)):
+            _plain(value, field)
+        if catalog != DEFAULT_CATALOG:
+            _plain(catalog, "database")
         try:
-            column, predicate = named_predicate(condition)
+            column, values = integer_condition(condition)
         except ValueError as exc:
             raise AccessControlError(str(exc)) from exc
-        if not await self._ranger.get_role(role):
-            raise AccessControlError("The role does not exist in Ranger")
-        metadata = await _admin("catalog_metadata").execute(
-            f"SELECT COLUMN_NAME FROM `{catalog}`.information_schema.columns "
-            "WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s AND COLUMN_NAME=%s",
-            [database, table, column],
-        )
-        if not metadata["rows"]:
-            raise AccessControlError("The row filter column does not exist")
-        policy = compile_row_filter_policy(
-            role=role, catalog=catalog, database=database, table=table, bindings=[]
-        )
-        await self._prepare_row_filter(security, policy, named=(name, predicate))
-        try:
-            result = await self._ranger.put_policy(policy)
-        except RangerConflictError:
-            await self._record_policy_state(security, policy, None, ProjectionState.ERROR)
-            raise
-        await self._record_policy_state(security, policy, result, ProjectionState.PROPAGATING)
+        role_name = roles.folded(role)
+        if role_name not in await self.role_inheritance(security):
+            raise AccessControlError("The role does not exist")
+        async with _session(security) as session:
+            columns = await self._columns(session, catalog, database, table)
+        key = f"{ROWS_PREFIX}{catalog}.{database}.{table}"
+        policy = self.row_policy(catalog, database, table)
+        relation = _relation(catalog, database, table)
+        attached: list[bool] = []
+
+        async def change(current: dict | None) -> tuple[dict, str, str]:
+            previous = (current or {}).get("row_filter_definitions") or {}
+            was_attached = bool(previous.get("attached"))
+            attached.append(was_attached)
+            bound = previous.get("columns") if was_attached else None
+            if bound is None:
+                bound = {c: kind for c, kind in columns.items() if kind in _INTEGER_TYPES}
+            if column not in columns:
+                raise AccessControlError("The row filter column does not exist")
+            if column not in bound:
+                raise AccessControlError(
+                    f"{column} is not a whole-number column bound by this table's row conditions")
+            # Conditions of an unconfirmed or refused change are not kept.
+            named = dict(previous.get("named") or {}) if current and (
+                current["state"] == "ACTIVE" or was_attached) else {}
+            entry = f"{role_name}/{name}"
+            if entry in named:
+                raise AccessControlError(
+                    "A rule with this name already exists on the role and table")
+            named[entry] = {"name": name, "role": role_name, "column": column,
+                            "values": values}
+            definition = {"named": named, "columns": bound, "policy": policy,
+                          "table": relation, "attached": was_attached}
+            statement = (f"CREATE OR REPLACE ROW ACCESS POLICY {policy} "
+                         + self.row_policy_body(bound, named))
+            return definition, statement, "row_filter_definitions"
+
+        stored, _ = await self._prepare(security, key, change)
+        statements = [stored_statement(stored)]
+        if not attached[0]:
+            arguments = ", ".join(_ident(c) for c in stored["row_filter_definitions"]["columns"])
+            statements.append(
+                f"ALTER TABLE {relation} ADD ROW ACCESS POLICY {policy} ON ({arguments})")
+        result = await self._apply(security, key, stored, statements, "row_filter_definitions")
         await self._audit_admin(
-            security,
-            action="CREATE_ROW_CONDITION",
-            object_type="RANGER_ROW_FILTER",
-            object_name=name,
-            change_summary=f"Row filter {predicate} for {role}",
-            ranger_ids=[result["id"]] if result.get("id") else [],
-        )
-        return result
+            security, action="CREATE_ROW_CONDITION", object_type="ROW_ACCESS_POLICY",
+            object_name=name, change_summary=f"Rows {condition.strip()} for {role_name}")
+        return {"name": name, "policy": policy, "status": result["state"],
+                "metadata_revision": result["metadata_revision"]}
 
-    async def list_rule_definitions(self, security: SecurityContext) -> list[dict]:
-        self.require_security_admin(security)
-        policies = await self.list_managed_policies()
-        async with metadata_db().transaction(security) as conn:
-            cursor = await conn.execute(
-                "SELECT policy_name,row_filter_definitions,mask_definition,metadata_revision "
-                "FROM nova_meta.config_security_policies WHERE (row_filter_definitions IS NOT NULL "
-                "OR mask_definition IS NOT NULL) AND state IN ('ACTIVE','PROPAGATING')"
-            )
-            definitions = {row["policy_name"]: row for row in await cursor.fetchall()}
-        result = []
-        for policy in policies:
-            row = definitions.get(policy["name"]) or {}
-            mask = row.get("mask_definition")
-            if mask and self._same_mask(policy, compile_named_mask(**mask).to_api()):
-                result.append({**policy, "name": mask["name"], "mask_definition": mask,
-                               "metadata_revision": row["metadata_revision"]})
-                continue
-            definition = row.get("row_filter_definitions")
-            if not definition or not definition["named"]:
-                result.append(policy)
-                continue
-            items = policy.get("rowFilterPolicyItems", [])
-            if len(items) != 1 or items[0].get("rowFilterInfo", {}).get(
-                "filterExpr"
-            ) != intersect_filters(
-                definition["scope"],
-                definition["named"],
-            ):
-                result.append(policy)
-                continue
-            parts = dict(definition["named"])
-            if definition["scope"]:
-                parts[policy["name"]] = definition["scope"]
-            for name, predicate in parts.items():
-                result.append(
-                    {
-                        **policy,
-                        "id": f"{policy['id']}/{name}",
-                        "name": name,
-                        "rowFilterPolicyItems": [
-                            {**items[0], "rowFilterInfo": {"filterExpr": predicate}}
-                        ],
-                    }
-                )
-        return result
+    @staticmethod
+    def mask_policy(catalog: str, database: str, table: str, column: str) -> str:
+        return _relation(catalog, database, f"lakespace_mask_{table}_{column}")
 
-    async def _validate_scope(
-        self, principal: str, role: str, catalog: str, database: str, table: str,
-        bindings: list[tuple[str, str, list[str]]],
-    ) -> None:
-        from app.common.identifiers import InvalidIdentifierError
-        from app.modules.users.service import user_service
+    @staticmethod
+    def mask_key(catalog: str, database: str, table: str) -> str:
+        """The stored masks of one table share this key prefix. A table in
+        another LakeSpace database than the session's is keyed under it with
+        ``/``, which no name contains."""
+        scope = "" if catalog == DEFAULT_CATALOG else f"{catalog}/"
+        return f"{MASK_PREFIX}{scope}{database}.{table}."
 
-        try:
-            for field, value in (
-                ("principal", principal), ("role", role), ("catalog", catalog),
-                ("database", database), ("table", table),
-            ):
-                check_identifier(value, field=field)
-            dimensions: set[str] = set()
-            if not bindings:
-                raise AccessControlError("A data scope requires at least one binding")
-            for dimension, column, values in bindings:
-                check_identifier(dimension, field="dimension")
-                check_identifier(column, field="column")
-                if dimension in dimensions:
-                    raise AccessControlError("Each scope dimension must have one binding")
-                dimensions.add(dimension)
-                if not values or any(
-                    not isinstance(value, str) or not value or len(value) > 1024
-                    or value == "__nova_no_scope__" or any(ord(c) < 32 for c in value)
-                    for value in values
-                ):
-                    raise AccessControlError(
-                        "Scope values must be nonempty text without control characters"
-                    )
-        except InvalidIdentifierError as exc:
-            raise AccessControlError("Scope identifiers must be plain names") from exc
-        users = await user_service.list_users()
-        matches = [user for user in users if user.get("username") == principal]
-        if not matches:
-            raise AccessControlError("Scope principal does not exist")
-        if not await self._ranger.get_role(role):
-            raise AccessControlError("Scope role does not exist in Ranger")
-        if not all(role in user.get("roles", []) for user in matches):
-            raise AccessControlError("Scope role must be assigned to the principal")
-        metadata = await _admin("catalog_metadata").execute(
-            f"SELECT COLUMN_NAME FROM `{catalog}`.information_schema.columns "
-            "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s",
-            [database, table],
-        )
-        columns = {str(row[0]) for row in metadata["rows"]}
-        if not columns or any(column not in columns for _, column, _ in bindings):
-            raise AccessControlError("Scope table or column does not exist")
+    @staticmethod
+    def mask_policy_body(kind: str, masks: Iterable[dict]) -> str:
+        """``CASE`` per named mask over the column's value; roles no mask
+        names read the value itself."""
+        argument = _ident("val")
+        branches = []
+        for mask in sorted(masks, key=lambda m: m["name"]):
+            applied = sorted(set(mask["roles"]) - set(mask["except_roles"]))
+            expression = _MASK_EXPRESSIONS[mask["mask_type"]].format(arg=argument)
+            branches.append(
+                f"WHEN CURRENT_ROLE() IN ({', '.join(_ident(r) for r in applied)}) "
+                f"THEN {expression}")
+        return f"ON ({argument} {kind}) AS CASE {' '.join(branches)} ELSE {argument} END"
 
     async def save_named_mask(self, security: SecurityContext, body: NamedMaskRequest) -> dict:
         self.require_security_admin(security)
         if any(roles.is_account_admin(role) for role in body.roles):
             raise AccessControlError("ACCOUNTADMIN privileges are protected")
         definition = body.model_dump(exclude={"expected_revision"})
-        policy = compile_named_mask(**definition)
-        available = {item["name"] for item in await self._ranger.list_roles()}
-        if not set(body.roles + body.except_roles) <= available:
+        definition["roles"] = sorted({roles.folded(r) for r in body.roles})
+        definition["except_roles"] = sorted({roles.folded(r) for r in body.except_roles})
+        applied = set(definition["roles"]) - set(definition["except_roles"])
+        if not applied:
+            raise AccessControlError("The mask applies to no role")
+        inherited = await self.role_inheritance(security)
+        if not set(definition["roles"]) | set(definition["except_roles"]) <= set(inherited):
             raise AccessControlError("One or more selected roles no longer exist")
-        async with metadata_db().transaction(security) as conn:
-            await conn.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (policy.name,),
-            )
-            repo = AccessControlMetadataRepository(conn, security)
-            current = await repo.get_policy_state(policy.name)
-            live = await self._ranger.get_policy(policy.name)
+        for exempt in definition["except_roles"]:
+            if applied & set(inherited[exempt]):
+                raise AccessControlError(
+                    f"{exempt} inherits a masked role, so it cannot be exempted")
+        if body.catalog != DEFAULT_CATALOG:
+            _plain(body.catalog, "database")
+        async with _session(security) as session:
+            columns = await self._columns(session, body.catalog, body.database, body.table)
+        if body.column not in columns:
+            raise AccessControlError("The masked column does not exist")
+        column_key = f"{self.mask_key(body.catalog, body.database, body.table)}{body.column}/"
+        key = column_key + body.name
+        policy = self.mask_policy(body.catalog, body.database, body.table, body.column)
+        relation = _relation(body.catalog, body.database, body.table)
+        attached: list[bool] = []
+        previous_definition: list[dict | None] = []
+
+        async def change(current: dict | None) -> tuple[dict, str, str]:
             if current:
                 if (current["metadata_revision"] != body.expected_revision
-                        or current["state"] not in {"ACTIVE", "PROPAGATING"}
-                        or not current.get("mask_definition") or not live):
+                        or not current.get("mask_definition")):
                     raise AccessControlError("This mask changed or needs verification")
-                previous = compile_named_mask(**current["mask_definition"]).to_api()
-                if not self._same_mask(live, previous):
-                    raise AccessControlError("The mask in Ranger differs from its saved definition")
-            elif live or body.expected_revision is not None:
-                raise AccessControlError("The current mask cannot be edited as a named rule")
-            await repo.put_policy_state(
-                policy.name, {**policy.to_api(), "id": (live or {}).get("id"),
-                              "guid": (live or {}).get("guid")},
-                ProjectionState.PENDING, expected_revision=body.expected_revision,
-                mask_definition=definition,
-            )
-        try:
-            result = await self._ranger.put_policy(policy)
-        except RangerConflictError:
-            await self._record_policy_state(security, policy, None, ProjectionState.ERROR)
-            raise
-        await self._record_policy_state(security, policy, result, ProjectionState.PROPAGATING)
+            elif body.expected_revision is not None:
+                raise AccessControlError("This mask no longer exists")
+            previous_definition.append((current or {}).get("mask_definition"))
+            others = [m for m in await self._column_masks(security, column_key)
+                      if m["name"] != body.name]
+            was_attached = bool(others) or bool(
+                ((current or {}).get("mask_definition") or {}).get("attached"))
+            attached.append(was_attached)
+            for other in others:
+                overlap = applied & (set(other["roles"]) - set(other["except_roles"]))
+                if overlap:
+                    raise AccessControlError(
+                        f"{', '.join(sorted(overlap))} already has the mask {other['name']} "
+                        "on this column")
+            statement = (f"CREATE OR REPLACE MASKING POLICY {policy} "
+                         + self.mask_policy_body(columns[body.column], [*others, definition]))
+            return {**definition, "attached": was_attached}, statement, "mask_definition"
+
+        stored, current = await self._prepare(security, key, change)
+        statements = [stored_statement(stored)]
+        if not attached[0]:
+            statements.append(f"ALTER TABLE {relation} ALTER COLUMN {_ident(body.column)} "
+                              f"SET MASKING POLICY {policy}")
+        result = await self._apply(security, key, stored, statements, "mask_definition")
         await self._audit_admin(
             security, action="CHANGE_MASK" if current else "CREATE_MASK",
-            object_type="RANGER_MASK_POLICY", object_name=body.name,
-            change_summary=self._mask_changes(current, definition),
-            ranger_ids=[result["id"]] if result.get("id") is not None else [],
-        )
-        return result
+            object_type="MASKING_POLICY", object_name=body.name,
+            change_summary=self._mask_changes(previous_definition[0], definition))
+        return {"name": body.name, "policy": policy, "status": result["state"],
+                "metadata_revision": result["metadata_revision"]}
+
+    async def _column_masks(self, security: SecurityContext, column_key: str) -> list[dict]:
+        rows = await self._definitions(security, column_key)
+        return [row["mask_definition"] for row in rows
+                if row["state"] == "ACTIVE" and row.get("mask_definition")]
+
+    @staticmethod
+    async def _definitions(security: SecurityContext, prefix: str) -> list[dict]:
+        async with metadata_db().transaction(security, read_only=True) as conn:
+            cursor = await conn.execute(
+                "SELECT policy_name,state,row_filter_definitions,mask_definition,"
+                "metadata_revision FROM nova_meta.config_security_policies "
+                "WHERE starts_with(policy_name,%s) ORDER BY policy_name", (prefix,))
+            return list(await cursor.fetchall())
 
     @staticmethod
     def _mask_changes(previous: dict | None, definition: dict) -> str:
-        old = (previous or {}).get("mask_definition") or {}
+        old = previous or {}
         if not old:
             return f"Mask {definition['column']} on {definition['database']}.{definition['table']}"
         changes = []
@@ -806,595 +726,267 @@ class AccessControlService:
                 changes.append(f"{label}: {old[field]} → {definition[field]}")
         return ". ".join(changes) or "Saved mask"
 
-    @staticmethod
-    def _same_mask(live: dict, expected: dict) -> bool:
-        if any(live.get(key) for key in ("conditions", "policyConditions", "validitySchedules",
-                                         "additionalResources", "zoneName")):
-            return False
-        return all(
-            _ranger_canonical(live.get(key, default)) == _ranger_canonical(expected[key])
-            for key, default in (
-                ("name", ""), ("service", ""), ("policyType", 0), ("policyPriority", 0),
-                ("isEnabled", True), ("resources", {}), ("dataMaskPolicyItems", []),
-                ("policyItems", []), ("denyPolicyItems", []), ("allowExceptions", []),
-                ("denyExceptions", []), ("rowFilterPolicyItems", []),
-            )
-        )
-
-    async def put_mask(
-        self,
-        security: SecurityContext,
-        *,
-        role: str,
-        catalog: str,
-        database: str,
-        table: str,
-        column: str,
-        mask_type: MaskType,
-        value_expression: str | None = None,
-    ) -> dict:
+    async def list_rule_definitions(self, security: SecurityContext) -> list[dict]:
+        """Privileges, row conditions and masks, in the shape the Access
+        Control page reads (``policyType`` 0, 2 and 1)."""
         self.require_security_admin(security)
-        policy = compile_mask_policy(
-            role=role,
-            catalog=catalog,
-            database=database,
-            table=table,
-            column=column,
-            mask_type=mask_type,
-            value_expression=value_expression,
-        )
-        result = await self._apply_policy(security, policy)
-        await self._audit_admin(
-            security,
-            action="PUT_MASK",
-            object_type="RANGER_MASK_POLICY",
-            object_name=policy.name,
-            ranger_ids=[result["id"]] if result.get("id") is not None else [],
-        )
+        result: list[dict] = []
+        for role in await self.role_inheritance(security):
+            if roles.is_account_admin(role):
+                continue
+            grouped: dict[tuple[str, str, str, str], list[str]] = {}
+            for p in await self.role_privileges(security, role):
+                object_key = (p["OBJECT_TYPE"], p["OBJECT_CATALOG"], p["OBJECT_DATABASE"],
+                              p["OBJECT_NAME"])
+                grouped.setdefault(object_key, []).append(str(p["PRIVILEGE_TYPE"]).lower())
+            for (kind, catalog, database, name), accesses in sorted(grouped.items()):
+                resources = {"catalog": {"values": [catalog or DEFAULT_CATALOG]}}
+                if database:
+                    resources["database"] = {"values": [database]}
+                if name:
+                    resources["table"] = {"values": [name]}
+                label = ".".join(part for part in (catalog, database, name) if part)
+                result.append({
+                    "id": f"grant/{role}/{kind}/{label}", "name": f"{role} on {label or kind}",
+                    "policyType": 0, "object_type": kind, "resources": resources,
+                    "policyItems": [{"roles": [role], "accesses": [
+                        {"type": access, "isAllowed": True} for access in sorted(accesses)]}],
+                })
+        for row in await self._definitions(security, ROWS_PREFIX):
+            if row["state"] != "ACTIVE" or not row.get("row_filter_definitions"):
+                continue
+            catalog, database, table = row["policy_name"][len(ROWS_PREFIX):].split(".", 2)
+            resources = {"catalog": {"values": [catalog]}, "database": {"values": [database]},
+                         "table": {"values": [table]}}
+            for entry in row["row_filter_definitions"]["named"].values():
+                values = ", ".join(str(v) for v in entry["values"])
+                result.append({
+                    "id": f"{row['policy_name']}/{entry['role']}/{entry['name']}",
+                    "name": entry["name"], "policyType": 2, "resources": resources,
+                    "metadata_revision": row["metadata_revision"],
+                    "rowFilterPolicyItems": [{"roles": [entry["role"]], "rowFilterInfo": {
+                        "filterExpr": f"{entry['column']} IN ({values})"}}],
+                })
+        for row in await self._definitions(security, MASK_PREFIX):
+            mask = row.get("mask_definition")
+            if row["state"] != "ACTIVE" or not mask:
+                continue
+            result.append({
+                "id": row["policy_name"], "name": mask["name"], "policyType": 1,
+                "mask_definition": mask, "metadata_revision": row["metadata_revision"],
+                "resources": {"catalog": {"values": [mask.get("catalog", DEFAULT_CATALOG)]},
+                              "database": {"values": [mask["database"]]},
+                              "table": {"values": [mask["table"]]},
+                              "column": {"values": [mask["column"]]}},
+                "dataMaskPolicyItems": [{
+                    "roles": sorted(set(mask["roles"]) - set(mask["except_roles"])),
+                    "dataMaskInfo": {"dataMaskType": mask["mask_type"]}}],
+            })
         return result
+
+    # ── what a role may do ───────────────────────────────────────────────
 
     @staticmethod
-    async def _put_policy_state(
-        repo: AccessControlMetadataRepository,
-        policy: RangerPolicy,
-        result: dict | None,
-        state: ProjectionState,
-    ) -> None:
-        current = await repo.get_policy_state(policy.name)
-        if result is None:
-            # The intent: the definition LakeSpace is about to send, keeping the
-            # Ranger identity already known for this managed policy.
-            result = {
-                **policy.to_api(),
-                "id": current["ranger_id"] if current else None,
-                "guid": current["ranger_guid"] if current else None,
-            }
-        await repo.put_policy_state(
-            policy.name,
-            result,
-            state,
-            expected_revision=current["metadata_revision"] if current else None,
-        )
-
-    async def _record_policy_state(
-        self,
-        security: SecurityContext,
-        policy: RangerPolicy,
-        result: dict | None,
-        state: ProjectionState,
-    ) -> None:
-        async with metadata_db().transaction(security) as conn:
-            repo = AccessControlMetadataRepository(conn, security)
-            await self._put_policy_state(repo, policy, result, state)
-
-    async def _record_data_scope(
-        self,
-        security: SecurityContext,
-        principal: str,
-        role: str,
-        bindings: list[tuple[str, str, list[str]]],
-        policy: RangerPolicy,
-        result: dict | None,
-        state: ProjectionState,
-    ) -> None:
-        """Record the scope assignments and their row-filter policy together."""
-        async with metadata_db().transaction(security) as conn:
-            repo = AccessControlMetadataRepository(conn, security)
-            for dimension, _, values in bindings:
-                current = await repo.get_data_scope(principal, role, dimension)
-                await repo.put_data_scope(
-                    principal,
-                    role,
-                    dimension,
-                    values,
-                    state=state,
-                    expected_revision=current["metadata_revision"] if current else None,
-                )
-            await self._put_policy_state(repo, policy, result, state)
-
-    async def _apply_policy(self, security: SecurityContext, policy: RangerPolicy) -> dict:
-        """Write one managed policy to Ranger: intent first, then the outcome.
-
-        A refusal Ranger confirms is recorded as ``ERROR``; any other failure
-        leaves the intent ``PENDING`` for verification rather than a replay.
-        """
-        await self._record_policy_state(security, policy, None, ProjectionState.PENDING)
-        try:
-            result = await self._ranger.put_policy(policy)
-        except RangerConflictError:
-            await self._record_policy_state(security, policy, None, ProjectionState.ERROR)
-            raise
-        await self._record_policy_state(security, policy, result, ProjectionState.PROPAGATING)
-        return result
-
-    async def list_managed_policies(self) -> list[dict]:
-        prefix = f"{settings.RANGER_MANAGED_POLICY_PREFIX}/"
-        return [
-            policy
-            for policy in await self._ranger.list_policies()
-            if str(policy.get("name", "")).startswith(prefix)
-        ]
-
-    async def list_roles(self) -> list[dict]:
-        return await self._ranger.list_roles()
-
-    async def available_roles(
-        self, security: SecurityContext, *, connection: object | None = None
-    ) -> list[str]:
-        """Roles this session can switch to, as ``USE ROLE`` decides.
-
-        A held connection (the MySQL proxy) is asked for its grants, as role
-        activation does; a web session uses the roles recorded for it at sign-in,
-        which the role switch checks first. Either way a role must also exist in
-        Ranger, because activation refuses one that does not.
-        """
-        assigned: set[str] = set()
-        if connection is not None:
-            from .role_activation import role_activation_service
-
-            assignments = await role_activation_service.assignments(connection)  # type: ignore[arg-type]
-            assigned.update(assignments.assigned_roles)
-        elif security.session_id:
-            from app.core.redis import session_store
-
-            session = await session_store.get(security.session_id) or {}
-            assigned.update(session.get("assigned_roles") or [])
-        assigned.add(security.active_role)
-        healthy = {str(role.get("name")) for role in await self.list_roles()}
-        return sorted(assigned & healthy)
-
-    async def role_privileges(self, role: str) -> list[dict]:
-        privileges: list[dict] = []
-        for policy in await self.list_managed_policies():
-            if int(policy.get("policyType", 0)) != 0:
-                continue
-            resources = policy.get("resources", {})
-            for item in policy.get("policyItems", []):
-                if role not in item.get("roles", []):
-                    continue
-                for access in item.get("accesses", []):
-                    if not access.get("isAllowed", True):
-                        continue
-                    privileges.append(
-                        {
-                            "GRANTEE": role,
-                            "OBJECT_CATALOG": ",".join(
-                                resources.get("catalog", {}).get("values", [])
-                            ),
-                            "OBJECT_DATABASE": ",".join(
-                                resources.get("database", {}).get("values", [])
-                            ),
-                            "OBJECT_NAME": ",".join(
-                                resources.get("table", {}).get("values", [])
-                            ),
-                            "OBJECT_TYPE": next(
-                                (key.upper() for key in ("table", "materialized_view", "database",
-                                                         "catalog") if key in resources),
-                                "OTHER",
-                            ),
-                            "PRIVILEGE_TYPE": str(access.get("type", "")).upper(),
-                            "IS_GRANTABLE": "NO",
-                            "POLICY_NAME": policy.get("name"),
-                            "AUTHORIZATION_PROVIDER": "Ranger",
-                        }
-                    )
-        return privileges
-
-    async def effective_access(self, *, principal: str, active_role: str, resource: str) -> dict:
+    def _parse_resource(resource: str) -> tuple[str, str, str | None]:
         parts = resource.split(".")
         if len(parts) == 2:
-            catalog, database, table = "default_catalog", parts[0], parts[1]
+            catalog, database, table = DEFAULT_CATALOG, parts[0], parts[1]
         elif len(parts) == 3:
             catalog, database, table = parts
         else:
             raise AccessControlError("Resource must be database.table or catalog.database.table")
-        # Ranger's bootstrap policies also authorize roles such as ACCOUNTADMIN.
-        # Restricting this preview to LakeSpace-managed policies makes real grants
-        # look like gaps in Agent Verify Access.
-        policies = await self._ranger.list_policies()
-        matching = [
-            policy
-            for policy in policies
-            if policy.get("service", settings.RANGER_SERVICE_NAME) == settings.RANGER_SERVICE_NAME
-            and policy.get("isEnabled", True)
-            and active_role
-            in {
-                role
-                for key in ("policyItems", "rowFilterPolicyItems", "dataMaskPolicyItems")
-                for item in policy.get(key, [])
-                for role in item.get("roles", [])
-            }
-            and self._resource_matches(policy, catalog, database, table)
-        ]
-        attributes = await self._ranger.get_user_attributes(principal)
+        return catalog, database, None if table == "*" else table
+
+    async def _role_grants(self, session: Any, role: str, inherited: tuple[str, ...]) -> list[dict]:
+        """``SHOW GRANTS TO ROLE`` for the role and every role it inherits."""
+        rows: list[dict] = []
+        for name in (role, *inherited):
+            rows.extend(await _rows(session, f"SHOW GRANTS TO ROLE {_ident(name)}"))
+        return rows
+
+    async def effective_access(
+        self, *, principal: str, active_role: str, resource: str,
+        actor: SecurityContext | None = None,
+    ) -> dict:
+        """What ``active_role`` may do with ``resource``, as the engine
+        decides it.
+
+        A table is answered by ``SHOW EFFECTIVE ACCESS``; a schema or a
+        database (``db.*``) by the grants on it of the role and the roles it
+        inherits. The question is asked in ``actor``'s session when given (an
+        administrator, who also reads the filter and mask expressions),
+        otherwise in ``principal``'s own session under ``active_role``, which
+        may always ask about itself."""
+        catalog, database, table = self._parse_resource(resource)
+        role = roles.folded(active_role)
+        asker = actor or SecurityContext(principal, active_role)
         object_access: set[str] = set()
         row_restrictions: list[str] = []
         column_restrictions: dict[str, str] = {}
-        column_restriction_fingerprints: dict[str, str] = {}
-        object_access_supported = self._object_access_comparison_supported(
-            policies, catalog, database, table,
-        )
-        for policy in matching:
-            for item in policy.get("policyItems", []):
-                if active_role in item.get("roles", []):
-                    object_access.update(
-                        str(access.get("type", "")).upper()
-                        for access in item.get("accesses", [])
-                        if access.get("isAllowed", True)
-                    )
-            for item in policy.get("rowFilterPolicyItems", []):
-                if active_role not in item.get("roles", []):
-                    continue
-                expression = str(item.get("rowFilterInfo", {}).get("filterExpr", ""))
-                # Show the engine's FIND_IN_SET scope match as the IN list it means.
-                expression = re.sub(
-                    r"FIND_IN_SET\(\s*([^,()]+?)\s*,\s*"
-                    r"(\$\{\{GET_USER_ATTR_Q\('[^']+',\s*'[^']*'\)\}\})\s*\)\s*>\s*0",
-                    r"\1 IN (\2)",
-                    expression,
-                )
-                expression = re.sub(
-                    r"\$\{\{GET_USER_ATTR_Q\('([^']+)',\s*'[^']*'\)\}\}",
-                    lambda match: self._quoted_scope_values(attributes.get(match.group(1))),
-                    expression,
-                )
-                row_restrictions.append(expression)
-            for item in policy.get("dataMaskPolicyItems", []):
-                if active_role not in item.get("roles", []):
-                    continue
-                mask_type = str(item.get("dataMaskInfo", {}).get("dataMaskType", "MASK"))
-                for column in policy.get("resources", {}).get("column", {}).get("values", []):
-                    column_restrictions[str(column)] = mask_type
-                    column_restriction_fingerprints[str(column)] = hashlib.sha256(
-                        json.dumps(item.get("dataMaskInfo", {}), sort_keys=True).encode()
-                    ).hexdigest()
+        column_fingerprints: dict[str, str] = {}
+        findings: list[tuple[str, str, str]] = []
+        expressions_visible = False
+        async with _session(asker) as session:
+            if table is not None:
+                try:
+                    rows = await _rows(session, f"SHOW EFFECTIVE ACCESS TO ROLE {_ident(role)} "
+                                                f"ON TABLE {_relation(catalog, database, table)}")
+                except LakeSpaceException as exc:
+                    raise AccessControlError(_refusal(exc)) from exc
+                for row in rows:
+                    kind, name, expression = row["kind"], row.get("name"), row.get("expression")
+                    findings.append((kind, str(name or ""), str(expression or "")))
+                    if kind == "privilege" and name:
+                        object_access.add(str(name).upper())
+                    elif kind == "row_filter":
+                        row_restrictions.append(expression or "filtered")
+                        expressions_visible = expressions_visible or expression is not None
+                    elif kind == "mask" and name:
+                        column_restrictions[str(name)] = "CUSTOM" if expression else "MASK"
+                        column_fingerprints[str(name)] = hashlib.sha256(
+                            str(expression or "").encode()).hexdigest()
+                        expressions_visible = expressions_visible or expression is not None
+            else:
+                inherited = (await self.role_inheritance(asker)).get(role, ())
+                for grant in await self._role_grants(session, role, inherited):
+                    if self._grant_covers(grant, catalog, database):
+                        object_access.add(str(grant["privilege"]).upper())
+        restricted = bool(row_restrictions or column_restrictions)
+        fingerprint = hashlib.sha256(json.dumps(sorted(findings)).encode()).hexdigest()
         return {
             "principal": principal,
             "active_role": active_role,
             "resource": resource,
-            "authorization_provider": "Ranger",
-            "policies": matching,
-            "policy_health": (
-                "UNSUPPORTED" if not object_access_supported
-                else "ACTIVE" if matching else "NO_MATCH"
-            ),
-            "object_access": sorted(object_access) if object_access_supported else [],
-            "object_access_comparison_supported": object_access_supported,
+            "authorization_provider": "LakeSpace",
+            "policy_health": "ACTIVE" if object_access or restricted else "NO_MATCH",
+            "object_access": sorted(object_access),
+            "object_access_comparison_supported": True,
             "row_restrictions": row_restrictions,
             "column_restrictions": column_restrictions,
-            "column_restriction_fingerprints": column_restriction_fingerprints,
-            "security_effects_fingerprint": self._security_effects_fingerprint(
-                policies, catalog, database, table,
-            ),
-            "security_effects_comparison_supported": self._security_effects_comparison_supported(
-                policies, catalog, database, table,
-            ),
+            "column_restriction_fingerprints": column_fingerprints,
+            "security_effects_fingerprint": fingerprint,
+            # Without the expressions a changed filter or mask looks the same.
+            "security_effects_comparison_supported": expressions_visible or not restricted,
         }
+
+    @staticmethod
+    def _grant_covers(grant: dict, catalog: str, database: str | None) -> bool:
+        """Whether a ``SHOW GRANTS`` row is on the schema named, or on all or
+        future objects in it (without a schema: on the LakeSpace database)."""
+        granted_on = str(grant.get("granted_on") or "")
+        same_database = catalog == DEFAULT_CATALOG or roles.folded(
+            grant.get("database")) == roles.folded(catalog)
+        by_name = granted_on.partition(" ")[0] in {"all", "future"}
+        if database is None:
+            return same_database and (granted_on == "database"
+                                      or (by_name and not grant.get("schema")))
+        return (same_database and (granted_on == "schema" or by_name)
+                and roles.folded(grant.get("schema")) == roles.folded(database))
+
+    async def visible_grants(self, security: SecurityContext) -> list[dict]:
+        """The privileges the caller may see, in the role pages' shape
+        (``GRANTEE``, ``OBJECT_TYPE``, ...): every role's for an
+        administrator; otherwise the active role's and those of the roles it
+        inherits, granted to the active role ``VIA`` the inherited one."""
+        from app.modules.users.lakespace_roles import _privilege
+
+        inherited = await self.role_inheritance(security)
+        if roles.is_security_admin(security.active_role):
+            names: list[tuple[str, str | None]] = [(name, None) for name in inherited]
+        else:
+            active = roles.folded(security.active_role)
+            names = [(active, None), *((name, name) for name in inherited.get(active, ()))]
+        rows: list[dict] = []
+        async with _session(security) as session:
+            for name, via in names:
+                try:
+                    found = await _rows(session, f"SHOW GRANTS TO ROLE {_ident(name)}")
+                except LakeSpaceException as exc:
+                    raise AccessControlError(_refusal(exc)) from exc
+                for row in found:
+                    privilege = _privilege(row)
+                    if via is not None:
+                        privilege["GRANTEE"] = roles.folded(security.active_role)
+                    rows.append({**privilege, "VIA": via, "GRANTED_ON": row["granted_on"]})
+        return rows
+
+    async def table_rules(self, security: SecurityContext, catalog: str, database: str,
+                          table: str) -> list[dict]:
+        """The row conditions and masks this service keeps on one table
+        (administrators only: the definitions are theirs to read)."""
+        self.require_security_admin(security)
+        found: list[dict] = []
+        rows_key = f"{ROWS_PREFIX}{catalog}.{database}.{table}"
+        for row in await self._definitions(security, rows_key):
+            definition = row.get("row_filter_definitions")
+            if row["policy_name"] == rows_key and row["state"] == "ACTIVE" and definition:
+                found.extend({"kind": "row_filter", **entry}
+                             for entry in definition["named"].values())
+        for row in await self._definitions(security, self.mask_key(catalog, database, table)):
+            mask = row.get("mask_definition")
+            if row["state"] == "ACTIVE" and mask:
+                found.append({"kind": "mask", **mask})
+        return found
 
     async def role_allows(
         self, *, principal: str, active_role: str, requests: list[AccessRequest]
     ) -> list[bool]:
-        """Whether Ranger policies allow each request for the caller's active role.
-
-        Every Ranger policy counts, including bootstrap policies, because they
-        authorize roles such as ACCOUNTADMIN. Anything this preview cannot
-        evaluate (conditions, schedules, column-scoped items) never becomes an
-        allow, and any matching deny item refuses the request. A policy that
-        could cover the request and uses Ranger semantics this preview does not
-        evaluate (``allowExceptions``, ``isDenyAllElse``, a non-zero
-        ``policyPriority``, wildcard patterns other than ``*``, exclusions)
-        refuses it: callers such as Stream capture act on this answer with a
-        service account, so it must never allow what Ranger would refuse.
-        """
+        """Whether the caller's active role holds each access, as the engine
+        decides it. Anything that cannot be answered is a refusal."""
         if not principal or not active_role:
             return [False for _ in requests]
-        policies = [
-            policy
-            for policy in await self._ranger.list_policies()
-            if policy.get("service", settings.RANGER_SERVICE_NAME) == settings.RANGER_SERVICE_NAME
-            and policy.get("isEnabled", True)
-            and int(policy.get("policyType", 0)) == 0
-        ]
-        return [
-            self._policies_allow(policies, principal, active_role, request)
-            for request in requests
-        ]
-
-    @classmethod
-    def _policies_allow(
-        cls, policies: list[dict], principal: str, active_role: str, request: AccessRequest
-    ) -> bool:
-        wanted = request.access.lower()
-        allowed = False
-        for policy in policies:
-            if cls._uses_unevaluated_semantics(policy) and cls._may_match(policy, request):
-                return False
-            if not cls._request_matches(policy, request):
+        answers: list[bool] = []
+        cache: dict[str, set[str]] = {}
+        for request in requests:
+            resource = ".".join(
+                part for part in (request.catalog, request.database or "*", request.table or "*")
+            ) if request.database else None
+            if resource is None:
+                answers.append(False)
                 continue
-            for item in policy.get("denyPolicyItems", []):
-                if cls._item_grants(item, principal, active_role, wanted, deny=True):
-                    return False
-            if policy.get("conditions") or policy.get("validitySchedules"):
-                continue
-            allowed = allowed or any(
-                cls._item_grants(item, principal, active_role, wanted, deny=False)
-                for item in policy.get("policyItems", [])
-            )
-        return allowed
-
-    @staticmethod
-    def _item_grants(
-        item: dict, principal: str, active_role: str, wanted: str, *, deny: bool
-    ) -> bool:
-        if item.get("conditions") and not deny:
-            return False
-        grantee = (
-            active_role in item.get("roles", [])
-            or principal in item.get("users", [])
-            or "public" in item.get("groups", [])
-        )
-        return grantee and any(
-            str(access.get("type", "")).lower() in {wanted, "all"}
-            and access.get("isAllowed", True)
-            for access in item.get("accesses", [])
-        )
-
-    @staticmethod
-    def _uses_unevaluated_semantics(policy: dict) -> bool:
-        """Ranger features ``_policies_allow`` does not evaluate exactly."""
-        if (
-            policy.get("allowExceptions")
-            or policy.get("isDenyAllElse")
-            or int(policy.get("policyPriority") or 0) != 0
-        ):
-            return True
-        return any(
-            resource.get("isExcludes")
-            or any(
-                str(value) != "*" and any(character in str(value) for character in "*?[]")
-                for value in resource.get("values", [])
-            )
-            for resource in (policy.get("resources") or {}).values()
-        )
-
-    @classmethod
-    def _may_match(cls, policy: dict, request: AccessRequest) -> bool:
-        """Whether a policy of the request's level could cover it (conservatively)."""
-        keys = set(policy.get("resources") or {})
-        if request.table is not None:
-            if "table" not in keys or keys - {"catalog", "database", "table", "column"}:
-                return False
-        elif request.database is not None:
-            if keys - {"column"} != {"catalog", "database"}:
-                return False
-        elif keys != {"catalog"}:
-            return False
-        return cls.resource_may_cover(
-            policy, request.catalog, request.database, request.table
-        )
-
-    @staticmethod
-    def _request_matches(policy: dict, request: AccessRequest) -> bool:
-        expected = {"catalog": request.catalog}
-        if request.database is not None:
-            expected["database"] = request.database
-        if request.table is not None:
-            expected["table"] = request.table
-        resources = dict(policy.get("resources", {}))
-        if request.table is not None and resources.get("column", {}).get("values") == ["*"]:
-            resources.pop("column")
-        if set(resources) != set(expected):
-            return False
-        for key, value in expected.items():
-            resource = resources[key]
-            matched = any(
-                fnmatch.fnmatchcase(value.lower(), str(pattern).lower())
-                for pattern in resource.get("values", [])
-            )
-            if matched == bool(resource.get("isExcludes")):
-                return False
-        return True
-
-    @classmethod
-    def _security_effects_fingerprint(
-        cls, policies: list[dict], catalog: str, database: str, table: str,
-    ) -> str:
-        definitions = []
-        for policy in policies:
-            if (policy.get("service", settings.RANGER_SERVICE_NAME) != settings.RANGER_SERVICE_NAME
-                    or not policy.get("isEnabled", True)
-                    or int(policy.get("policyType", 0)) not in {1, 2}
-                    or not cls._resource_matches(policy, catalog, database, table)):
-                continue
-            definition = {key: policy.get(key) for key in (
-                "policyType", "policyPriority", "conditions", "validitySchedules",
-                "rowFilterPolicyItems", "dataMaskPolicyItems", "denyPolicyItems",
-                "denyExceptions", "allowExceptions",
-            )}
-            definition["column"] = policy.get("resources", {}).get("column")
-            definitions.append(json.dumps(definition, sort_keys=True))
-        return hashlib.sha256(json.dumps(sorted(definitions)).encode()).hexdigest()
-
-    @classmethod
-    def _security_effects_comparison_supported(
-        cls, policies: list[dict], catalog: str, database: str, table: str,
-    ) -> bool:
-        for policy in policies:
-            if (policy.get("service", settings.RANGER_SERVICE_NAME) != settings.RANGER_SERVICE_NAME
-                    or not policy.get("isEnabled", True)
-                    or int(policy.get("policyType", 0)) not in {1, 2}):
-                continue
-            resources = policy.get("resources", {})
-            if any(
-                resource.get("isExcludes") or resource.get("isRecursive")
-                or any(value != "*" and any(character in str(value) for character in "*?[]")
-                       for value in resource.get("values", []))
-                for resource in resources.values()
-            ):
-                return False
-            if not cls._resource_matches(policy, catalog, database, table):
-                continue
-            if (policy.get("conditions") or policy.get("validitySchedules")
-                    or policy.get("policyPriority", 0) != 0):
-                return False
-            for key in ("rowFilterPolicyItems", "dataMaskPolicyItems"):
-                for item in policy.get(key, []):
-                    if item.get("users") or item.get("groups") or item.get("conditions"):
-                        return False
-        return True
-
-    @staticmethod
-    def _resource_matches(policy: dict, catalog: str, database: str, table: str) -> bool:
-        resources = policy.get("resources", {})
-        if not resources or set(resources) - {"catalog", "database", "table", "column"}:
-            return False
-        for key, expected in (("catalog", catalog), ("database", database), ("table", table)):
-            values = {str(value) for value in resources.get(key, {}).get("values", [])}
-            if values and "*" not in values and expected not in values:
-                return False
-        return True
-
-    @staticmethod
-    def resource_may_cover(
-        policy: dict, catalog: str, database: str | None, table: str | None
-    ) -> bool:
-        """Whether a policy's resources could cover ``catalog.database.table``.
-
-        ``None`` for the database or table checks a catalog- or database-level
-        object; that level of the policy is then not compared.
-
-        Conservative: anything this check cannot evaluate exactly counts as
-        covering the table (unknown resource kinds, empty or recursive
-        resources, character classes, glob exclusions). Names compare without
-        regard to case and Ranger wildcards (``*``, ``?``) are expanded, so a
-        caller refusing on "covered" fails closed. Conditions and validity
-        schedules only narrow a policy, so they never make it miss.
-        """
-        resources = policy.get("resources") or {}
-        if not resources or set(resources) - {"catalog", "database", "table", "column"}:
-            return True
-        for key, expected in (("catalog", catalog), ("database", database), ("table", table)):
-            resource = resources.get(key)
-            if resource is None or expected is None:
-                continue
-            values = [str(value) for value in resource.get("values") or []]
-            if not values or resource.get("isRecursive"):
-                continue
-            name = expected.casefold()
-            if resource.get("isExcludes"):
-                if any(any(c in value for c in "*?[]") for value in values):
-                    continue
-                if name in {value.casefold() for value in values}:
-                    return False
-                continue
-            if not any(
-                value == "*"
-                or "[" in value
-                or "]" in value
-                or fnmatch.fnmatchcase(name, value.casefold())
-                for value in values
-            ):
-                return False
-        return True
-
-    @classmethod
-    def _object_access_comparison_supported(
-        cls,
-        policies: list[dict],
-        catalog: str,
-        database: str,
-        table: str,
-    ) -> bool:
-        for policy in policies:
-            if (
-                policy.get("service", settings.RANGER_SERVICE_NAME) != settings.RANGER_SERVICE_NAME
-                or not policy.get("isEnabled", True)
-                or int(policy.get("policyType", 0)) != 0
-            ):
-                continue
-            resources = policy.get("resources", {})
-            if not resources or set(resources) - {"catalog", "database", "table", "column"}:
-                continue
-            # A policy that cannot cover the table (compared conservatively:
-            # case-insensitive, wildcards expanded, unknown shapes cover) has
-            # no effect on it. Without this, one pattern elsewhere, such as the
-            # Stream journal guard on ``__nova_stream_*``, would make every
-            # table unsupported. ``_resource_matches`` ignores exclusions, so a
-            # policy it matches is never skipped: the checks below refuse it.
-            if not (cls.resource_may_cover(policy, catalog, database, table)
-                    or cls._resource_matches(policy, catalog, database, table)):
-                continue
-            # The preview cannot evaluate Ranger exclusions, conditions, or
-            # deny precedence. Consumers must not turn those into an allow.
-            if any(
-                resource.get("isExcludes")
-                or resource.get("isRecursive")
-                or any(
-                    value != "*" and any(character in str(value) for character in "*?[]")
-                    for value in resource.get("values", [])
-                )
-                for resource in resources.values()
-            ):
-                return False
-            if not cls._resource_matches(policy, catalog, database, table):
-                continue
-            if resources.get("column", {}).get("values", ["*"]) != ["*"]:
-                return False
-            if any(
-                policy.get(key)
-                for key in (
-                    "conditions",
-                    "validitySchedules",
-                    "policyPriority",
-                    "isDenyAllElse",
-                    "denyPolicyItems",
-                    "denyExceptions",
-                    "allowExceptions",
-                )
-            ) or any(item.get("conditions") for item in policy.get("policyItems", [])):
-                return False
-        return True
-
-    @staticmethod
-    def _quoted_scope_values(raw: str | None) -> str:
-        if not raw:
-            return "'<missing>'"
-        escaped = [value.strip().replace("'", "''") for value in raw.split(",")]
-        return ",".join(f"'{value}'" for value in escaped)
+            if resource not in cache:
+                try:
+                    access = await self.effective_access(
+                        principal=principal, active_role=active_role, resource=resource)
+                except AccessControlError:
+                    cache[resource] = set()
+                else:
+                    cache[resource] = set(access["object_access"])
+            held = cache[resource]
+            answers.append(request.access.upper() in held or "ALL" in held
+                           or "OWNERSHIP" in held)
+        return answers
 
     async def health(self, security: SecurityContext) -> dict:
+        """The policy store's state: its revision, and the Access Control
+        changes not yet confirmed or refused by the engine."""
         try:
-            health = await self._ranger.health()
-        except RangerError as exc:
-            return {"healthy": False, "reason": str(exc)}
-        async with metadata_db().transaction(security, read_only=True) as conn:
-            counts = await AccessControlMetadataRepository(conn, security).health_counts()
+            async with metadata_db().transaction(security, read_only=True) as conn:
+                snapshot = await LakeSpacePolicyRepository(conn, security).roles()
+                counts = await AccessControlMetadataRepository(conn, security).health_counts()
+                cursor = await conn.execute(
+                    "SELECT count(*) AS failed FROM nova_meta.config_security_policies "
+                    "WHERE state='ERROR'")
+                failed = (await cursor.fetchone() or {}).get("failed", 0)
+        except Exception as exc:  # noqa: BLE001 - reported as an unhealthy store
+            return {"healthy": False, "service_name": "LakeSpace policy store",
+                    "reason": _stored_message(exc) or "The policy store is unavailable"}
         return {
-            "healthy": bool(health.get("reachable") and health.get("service_exists")),
-            **health,
+            "healthy": True,
+            "service_name": "LakeSpace policy store",
+            "store_revision": snapshot.revision,
             "pending_propagation": counts["pending_propagation"],
-            "drift_count": counts["drift_count"],
+            "drift_count": int(failed),
         }
+
+
+def stored_statement(stored: dict[str, Any]) -> str:
+    """The engine statement a ``PENDING`` intent recorded with its definition."""
+    definition = stored.get("row_filter_definitions") or stored.get("mask_definition") or {}
+    statement = definition.get("statement")
+    if not isinstance(statement, str) or not statement:
+        raise AccessControlError("The recorded change has no statement")
+    return statement
 
 
 access_control_service = AccessControlService()

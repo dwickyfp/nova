@@ -207,7 +207,7 @@ class TestPredictionSqlUsesCallerScope:
     async def test_native_grant_is_rejected_before_extraction(self, service):
         from app.modules.access_control.service import AccessControlError
 
-        with pytest.raises(AccessControlError, match="no native grant was sent"):
+        with pytest.raises(AccessControlError, match="nothing was granted"):
             await service.batch_predict(
                 model_alias="churn_model", prediction_sql="GRANT SELECT ON *.* TO ROLE analyst",
                 database_name="prod_db", username="analyst", password=SECRET_PASSWORD,

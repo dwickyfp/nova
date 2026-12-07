@@ -95,7 +95,7 @@ LEASE_STALE_SECONDS = 300
 HEARTBEAT_SECONDS = 10
 
 AUTHORIZATION_REASONS = {
-    "ranger_policy_revision_unavailable", "ranger_policy_revision_changed",
+    "policy_revision_unavailable", "policy_revision_changed",
     "explicit_active_role_required", "session_expired",
     "security_context_changed", "delegated_credential_unavailable",
     "delegated_identity_unavailable", "engine_authorization_refused",

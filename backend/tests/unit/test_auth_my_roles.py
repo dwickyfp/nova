@@ -13,15 +13,18 @@ from app.modules.auth import router as auth_router
 
 
 def _user(**extra: object) -> dict:
-    return {"username": "dwicky", "roles": ["ANALYST", "SALES_READ"], "session_id": "s", **extra}
+    return {"username": "dwicky", "roles": ["ANALYST", "SALES_READ"], "active_role": "ANALYST",
+            "assigned_roles": ["ANALYST", "SALES_READ"], "session_id": "s",
+            "security_context_version": 1, **extra}
 
 
 def test_lists_only_the_callers_roles_with_descriptions(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def catalog() -> list[dict]:
+    async def catalog(security) -> list[dict]:
+        assert security.principal == "dwicky"
         return [
-            {"name": "ANALYST", "description": " sales and finance reads "},
-            {"name": "SALES_READ"},
-            {"name": "SECURITYADMIN", "description": "Not this caller's role"},
+            {"name": "analyst", "description": " sales and finance reads "},
+            {"name": "sales_read"},
+            {"name": "securityadmin", "description": "Not this caller's role"},
         ]
 
     monkeypatch.setattr(access_control_service, "list_roles", catalog)
@@ -35,7 +38,7 @@ def test_lists_only_the_callers_roles_with_descriptions(monkeypatch: pytest.Monk
 def test_lists_roles_without_descriptions_when_the_catalog_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def broken() -> list[dict]:
+    async def broken(security) -> list[dict]:
         raise RuntimeError("catalog down")
 
     monkeypatch.setattr(access_control_service, "list_roles", broken)

@@ -63,14 +63,14 @@ async def test_grant_role_access_uses_internal_service_and_exact_role(monkeypatc
     audits = []
 
     class Service:
-        async def list_roles(self):
+        async def list_roles(self, security=None):
             return [{"name": "ACCOUNTADMIN"}]
 
         async def grant_access(self, security, **kwargs):
             calls.append((security, kwargs))
             return {"id": len(calls)}
 
-        async def effective_access(self, *, principal, active_role, resource):
+        async def effective_access(self, *, principal, active_role, resource, actor=None):
             reads.append((principal, active_role, resource))
             return {
                 "object_access": ["SELECT"] if resource.endswith("fact_sales") else ["USAGE"]
@@ -107,14 +107,14 @@ async def test_grant_role_access_never_reports_success_without_postconditions(mo
     audits = []
 
     class Service:
-        async def list_roles(self):
+        async def list_roles(self, security=None):
             return [{"name": "ACCOUNTADMIN"}]
 
         async def grant_access(self, security, **kwargs):
             writes.append(kwargs)
             return {"id": len(writes)}
 
-        async def effective_access(self, *, principal, active_role, resource):
+        async def effective_access(self, *, principal, active_role, resource, actor=None):
             reads.append(resource)
             return {"object_access": ["SELECT"] if resource.endswith("fact_sales") else []}
 
@@ -147,14 +147,14 @@ async def test_grant_role_access_retries_readback_without_repeating_write(monkey
     audits = []
 
     class Service:
-        async def list_roles(self):
+        async def list_roles(self, security=None):
             return [{"name": "ACCOUNTADMIN"}]
 
         async def grant_access(self, security, **kwargs):
             writes.append(kwargs)
             return {"id": len(writes)}
 
-        async def effective_access(self, *, principal, active_role, resource):
+        async def effective_access(self, *, principal, active_role, resource, actor=None):
             reads.append(resource)
             if resource == "NOVA_SALES.*" and reads.count(resource) == 1:
                 return {"object_access": []}
@@ -184,14 +184,14 @@ async def test_grant_role_access_does_not_expose_readback_failure(monkeypatch) -
     audits = []
 
     class Service:
-        async def list_roles(self):
+        async def list_roles(self, security=None):
             return [{"name": "ACCOUNTADMIN"}]
 
         async def grant_access(self, security, **kwargs):
             return {"id": 1}
 
-        async def effective_access(self, *, principal, active_role, resource):
-            raise RuntimeError("private-ranger-token")
+        async def effective_access(self, *, principal, active_role, resource, actor=None):
+            raise RuntimeError("private-store-token")
 
     async def audit(**kwargs):
         audits.append(kwargs["status"])
@@ -207,14 +207,14 @@ async def test_grant_role_access_does_not_expose_readback_failure(monkeypatch) -
 
     assert result.ok is False
     assert result.data["status"] == "UNVERIFIED"
-    assert "private-ranger-token" not in str(result)
+    assert "private-store-token" not in str(result)
     assert audits == ["PENDING", "UNVERIFIED"]
 
 
 @pytest.mark.asyncio
 async def test_grant_role_access_denies_non_admin_before_service(monkeypatch) -> None:
     class Service:
-        async def list_roles(self):
+        async def list_roles(self, security=None):
             raise AssertionError("unauthorized lookup reached service")
 
         async def grant_access(self, *args, **kwargs):
@@ -229,12 +229,12 @@ async def test_grant_role_access_denies_non_admin_before_service(monkeypatch) ->
 
 
 @pytest.mark.asyncio
-async def test_inspect_role_access_reports_actual_ranger_permission(monkeypatch) -> None:
+async def test_inspect_role_access_reports_the_actual_permission(monkeypatch) -> None:
     class Service:
-        async def list_roles(self):
+        async def list_roles(self, security=None):
             return [{"name": "ACCOUNTADMIN"}]
 
-        async def effective_access(self, *, principal, active_role, resource):
+        async def effective_access(self, *, principal, active_role, resource, actor=None):
             assert principal == "nova_admin"
             assert active_role == "ACCOUNTADMIN"
             return {"object_access": ["SELECT"] if resource.endswith("fact_sales") else []}
@@ -256,7 +256,7 @@ async def test_grant_role_access_rejects_missing_role_and_invalid_resource(monke
     calls = []
 
     class Service:
-        async def list_roles(self):
+        async def list_roles(self, security=None):
             return [{"name": "analyst"}]
 
         async def grant_access(self, *args, **kwargs):

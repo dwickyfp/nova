@@ -22,7 +22,7 @@ from app.modules.task_orchestration.execution import (
 @pytest.mark.parametrize(
     "privileges,allowed", [(["DELETE"], True), (["SELECT"], False), ([], False)]
 )
-async def test_ranger_stage_delete_uses_scoped_delete_privilege(monkeypatch, privileges, allowed):
+async def test_stage_delete_uses_scoped_delete_privilege(monkeypatch, privileges, allowed):
     from app.modules.access_control.service import access_control_service
 
     lookup = AsyncMock(return_value={"object_access": privileges})
@@ -35,7 +35,7 @@ async def test_ranger_stage_delete_uses_scoped_delete_privilege(monkeypatch, pri
         with pytest.raises(StageAccessDenied):
             await check_stage_access(stage, **kwargs)
     lookup.assert_awaited_once_with(
-        principal="owner", active_role="loader", resource="test_db.public"
+        principal="owner", active_role="loader", resource="test_db.public.*"
     )
 
 
@@ -215,7 +215,7 @@ async def test_only_an_active_role_grants_stage_access(monkeypatch) -> None:
     assert effective.await_args.kwargs == {
         "principal": "user",
         "active_role": "analyst",
-        "resource": "db.bronze",
+        "resource": "db.bronze.*",
     }
     with pytest.raises(StageAccessDenied):
         await check_stage_access(stage, action="write", username="user", active_role="analyst")

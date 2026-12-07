@@ -1546,7 +1546,7 @@ class AutopilotService:
             reason = str(exc) if str(exc) in {
                 "sandbox_resource_baseline_differs_from_production",
                 "production_resource_group_unavailable",
-                "ranger_policy_revision_unavailable", "ranger_policy_revision_changed",
+                "policy_revision_unavailable", "policy_revision_changed",
             } else "experiment_identity_evidence_or_engine_unavailable"
             await self._candidate(
                 transition(

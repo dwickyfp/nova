@@ -162,20 +162,16 @@ async def verify_access(
     security_context_version: int = 1,
     assigned_roles: tuple[str, ...] = (),
 ) -> list[AccessItem]:
-    """Check every agent dependency against Ranger policy state."""
-    from app.integrations.ranger.client import read_snapshot
-
-    # Every dependency reads the same policy set; fetch it once per check.
-    async with read_snapshot():
-        return await _verify_access(
-            agent=agent,
-            role_name=role_name,
-            username=username,
-            encrypted_password=encrypted_password,
-            session_id=session_id,
-            security_context_version=security_context_version,
-            assigned_roles=assigned_roles,
-        )
+    """Check every agent dependency against the policy store, as the caller."""
+    return await _verify_access(
+        agent=agent,
+        role_name=role_name,
+        username=username,
+        encrypted_password=encrypted_password,
+        session_id=session_id,
+        security_context_version=security_context_version,
+        assigned_roles=assigned_roles,
+    )
 
 
 async def _verify_access(

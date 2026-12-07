@@ -231,29 +231,29 @@ async def test_the_agent_tool_cannot_open_news_for_a_disabled_caller(store, monk
     assert store.audit[0]["action"] == "TOOL_READ_NEWS"
 
 
-class UserService:
+class UserAdmin:
+    """The LakeSpace user store's administration, as the users router calls it."""
+
     def __init__(self):
         self.engine_updates = []
 
-    async def get_user_detail(self, username, host="%"):
+    async def detail(self, security, username, host="%"):
         if username == "ghost":
             raise ValueError("User 'ghost@%' not found")
-        return {
-            "username": username,
-            "host": host,
-            "identity": f"'{username}'@'{host}'",
-            "is_protected": False,
-        }
+        return {"username": username, "host": host, "identity": f"'{username}'@'{host}'",
+                "is_protected": False}
 
-    async def update_user(self, **fields):
-        self.engine_updates.append(fields)
-        return ["ALTER USER IDENTIFIED BY"]
+    async def update(self, security, username, body, host="%"):
+        changes = ["ALTER USER IDENTIFIED BY"] if body.password is not None else []
+        if changes:
+            self.engine_updates.append(username)
+        return changes
 
 
 @pytest.fixture
 def users(store, monkeypatch):
-    fake = UserService()
-    monkeypatch.setattr(users_router, "user_service", fake)
+    fake = UserAdmin()
+    monkeypatch.setattr(users_router, "lakespace_user_admin", fake)
     monkeypatch.setattr(users_router, "set_news_enabled", news_entitlement.set_news_enabled)
     monkeypatch.setattr(users_router, "is_news_enabled", news_entitlement.is_news_enabled)
     return fake

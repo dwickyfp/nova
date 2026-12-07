@@ -28,17 +28,16 @@ class EvidenceUnsupported(ValueError):
 
 
 async def current_policy_revision() -> str | None:
-    from app.integrations.ranger.client import ranger_client
-
+    """The policy store revision, as the acting Autopilot principal reads it."""
     try:
-        return await ranger_client.policy_revision()
+        return str(await repository.policy_revision())
     except Exception:
-        raise AuthorizationUnavailable("ranger_policy_revision_unavailable") from None
+        raise AuthorizationUnavailable("policy_revision_unavailable") from None
 
 
 async def validate_policy_revision(scope: Scope) -> None:
     if scope.policy_revision != await current_policy_revision():
-        raise AuthorizationUnavailable("ranger_policy_revision_changed")
+        raise AuthorizationUnavailable("policy_revision_changed")
 
 
 class AuthorizedSQL:

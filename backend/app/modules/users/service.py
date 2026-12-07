@@ -598,9 +598,9 @@ class UserService:
         mode: str,
         roles: list[str],
     ) -> None:
-        from .schemas import validate_ranger_default
+        from .schemas import validate_explicit_default
 
-        validate_ranger_default(mode, roles)
+        validate_explicit_default(mode, roles)
         identity = self._user_identity(username, host)
         joined_roles = ", ".join(self._quote_ident(role) for role in roles)
         await _admin().change(

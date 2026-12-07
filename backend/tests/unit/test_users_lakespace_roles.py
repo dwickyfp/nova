@@ -1,10 +1,10 @@
 """The users router's role endpoints on the LakeSpace engine.
 
 On LakeSpace the role endpoints answer from the PG policy store
-(``lakespace_roles``) and never reach StarRocks or Ranger; privileges are
+(``lakespace_roles``) and never reach another authorization path; privileges are
 listed and changed through the caller's engine session (``SHOW GRANTS TO
-ROLE``, ``GRANT``, ``REVOKE``) in the Ranger request and response shapes; a
-refusal keeps its own status. On StarRocks nothing changes.
+ROLE``, ``GRANT``, ``REVOKE``) in the Access Control request and response
+shapes; a refusal keeps its own status.
 """
 
 from __future__ import annotations
@@ -31,9 +31,6 @@ ADMIN = {
 
 @pytest.fixture
 def lakespace(monkeypatch):
-    monkeypatch.setattr(
-        router, "current_engine", lambda: SimpleNamespace(signs_in_by_identity=True)
-    )
     admin = SimpleNamespace(
         list_roles=AsyncMock(return_value=[{"name": "accountadmin", "is_builtin": True,
                                             "is_protected": True, "is_mutable": False}]),
@@ -47,12 +44,9 @@ def lakespace(monkeypatch):
         change_privilege=AsyncMock(return_value="GRANT SELECT ON TABLE ..."),
     )
     monkeypatch.setattr(router, "lakespace_role_admin", admin)
-    never = AsyncMock(side_effect=AssertionError("StarRocks or Ranger was asked"))
-    for name in ("create_role", "drop_role", "assign_role", "revoke_role", "grant_role_to_role",
-                 "revoke_role_from_role", "role_privileges", "grant_access", "revoke_access"):
-        monkeypatch.setattr(router.access_control_service, name, never)
+    never = AsyncMock(side_effect=AssertionError("Another authorization path was asked"))
     for name in ("list_roles", "get_role_detail", "get_role_members"):
-        monkeypatch.setattr(router.user_service, name, never)
+        monkeypatch.setattr(router.user_service, name, never, raising=False)
     return admin
 
 
@@ -121,18 +115,6 @@ async def test_refusals_keep_their_status_on_lakespace(lakespace) -> None:
     assert refused.value.status_code == 400
 
 
-async def test_starrocks_keeps_its_own_path(monkeypatch) -> None:
-    monkeypatch.setattr(
-        router, "current_engine", lambda: SimpleNamespace(signs_in_by_identity=False)
-    )
-    listed = AsyncMock(return_value=[])
-    monkeypatch.setattr(router.user_service, "list_roles", listed)
-    monkeypatch.setattr(router.access_control_service, "list_roles", AsyncMock(return_value=[]))
-    monkeypatch.setattr(router, "lakespace_role_admin", SimpleNamespace())
-    assert await router.list_roles(user=ADMIN) == {"roles": [], "count": 0}
-    listed.assert_awaited_once()
-
-
 @pytest.fixture
 def lakespace_users(lakespace, monkeypatch):
     stored = {"username": "ana", "host": "%", "identity": "'ana'@'%'", "is_protected": False,
@@ -156,11 +138,11 @@ def lakespace_users(lakespace, monkeypatch):
         reset_password=AsyncMock(return_value="Generated12345"),
     )
     monkeypatch.setattr(router, "lakespace_user_admin", admin)
-    never = AsyncMock(side_effect=AssertionError("StarRocks was asked"))
+    never = AsyncMock(side_effect=AssertionError("Another user path was asked"))
     for name in ("list_users", "create_user", "update_user", "drop_user", "get_user_detail",
                  "get_user_grants", "get_user_properties", "get_user_authentication",
                  "get_user_default_roles", "reset_password", "set_default_roles"):
-        monkeypatch.setattr(router.user_service, name, never)
+        monkeypatch.setattr(router.user_service, name, never, raising=False)
     monkeypatch.setattr(router, "is_news_enabled", AsyncMock(return_value=False))
     # Directory names and audit history come from metadata, left out here.
     monkeypatch.setattr(router, "_directory_fields", AsyncMock())

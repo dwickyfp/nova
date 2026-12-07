@@ -154,10 +154,9 @@ async def setup(monkeypatch):
     scope = candidate.scope.model_copy(update={"policy_revision": "1:42:0"})
     candidate = candidate.model_copy(update={"scope": scope})
     enrollment = enrollment.model_copy(update={"scope": scope})
-    monkeypatch.setattr(
-        "app.integrations.ranger.client.ranger_client.policy_revision",
-        AsyncMock(return_value="1:42:0"),
-    )
+    revision = AsyncMock(return_value="1:42:0")
+    monkeypatch.setattr("app.modules.query_autopilot.runtime.current_policy_revision", revision)
+    monkeypatch.setattr(module, "current_policy_revision", revision)
     candidate = candidate.model_copy(
         update={"state": State.PROPOSED, "experiment_id": None, "experiment_digest": None}
     )
