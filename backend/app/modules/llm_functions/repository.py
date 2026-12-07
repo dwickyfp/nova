@@ -13,6 +13,28 @@ from app.modules.ai_ml.repository import _parameters, _revision, _text, lock_ai_
 from app.modules.llm_functions.schemas import VALID_FUNCTION_TYPES
 
 
+def _function_parameters(parameters: dict[str, Any] | None) -> None:
+    """The model parameters the gateway forwards must be numbers in range.
+
+    Other keys (credentials, endpoints, model overrides) are stored but never
+    forwarded, so they are not checked here.
+    """
+    for key, value in (parameters or {}).items():
+        if key not in {"temperature", "top_p", "max_tokens", "timeout_ms"} or value is None:
+            continue
+        if type(value) not in (int, float):
+            raise ValueError("Invalid function parameter")
+        if (
+            (key == "temperature" and not 0 <= value <= 2)
+            or (key == "top_p" and not 0 <= value <= 1)
+            or (
+                key in {"max_tokens", "timeout_ms"}
+                and (value != int(value) or not 0 < value <= 2147483647)
+            )
+        ):
+            raise ValueError("Invalid function parameter")
+
+
 @dataclass(frozen=True, slots=True)
 class AliasDefinition:
     alias_name: str
@@ -34,7 +56,7 @@ class AliasDefinition:
             _text(self.model_id, 64)
         if self.system_prompt is not None:
             _text(self.system_prompt, 65533, empty=True)
-        _parameters(self.default_params)
+        _function_parameters(_parameters(self.default_params))
         if type(self.is_default) is not bool or type(self.is_active) is not bool:
             raise ValueError("Invalid alias state")
 

@@ -247,11 +247,15 @@ async def test_ai_monitoring_reads_pg_counters_and_audit_under_caller_rls(
     for name in ("alice", "bob"):
         await thread_with_answer(meta, name=name)
         async with meta.transaction(name=name) as (_, conn):
-            await conn.execute(
-                "INSERT INTO nova_meta.audit_log (event_type,sql_text,status,duration_ms) "
-                "VALUES ('query',%s,'SUCCESS',17)",
-                ("SELECT AI_COMPLETE('private-accounting-fixture')",),
-            )
+            # The gateway's batch event (engine_api): the function and the
+            # statement's query ID, never the argument.
+            for _batch in range(2):
+                await conn.execute(
+                    "INSERT INTO nova_meta.audit_log (event_type,object_type,object_name,action,"
+                    "status,duration_ms,engine_query_ids) VALUES ('AI_FUNCTION','AI_FUNCTION',"
+                    "'AI_COMPLETE','EXECUTE','SUCCESS',17,%s::jsonb)",
+                    (f'["{name}-query"]',),
+                )
 
     database = MetadataDatabase(meta.environment.role_config("nova_meta_web"))
     try:
@@ -270,6 +274,9 @@ async def test_ai_monitoring_reads_pg_counters_and_audit_under_caller_rls(
     assert {row["user_name"] for row in queries} == expected
     assert all(row["total_tokens"] == 9 for row in messages)
     assert all(row["action"] == "AI_COMPLETE" for row in queries)
+    # Two batches of one statement make one event.
+    assert len(queries) == len(expected)
+    assert all(row["duration_ms"] == 34 for row in queries)
     assert "private-accounting-fixture" not in str(queries)
 
 

@@ -2,18 +2,15 @@
 
 Aliases live in the PostgreSQL metadata store (``nova_meta.config_model_aliases``)
 next to the AI registry. Every alias change goes through
-``AIConfigurationService``: the alias, the immutable function definition, its
-registration job and the outbox wakeup commit in one transaction. The HTTP
-process never drops or creates an engine function itself; the maintenance
-participant in ``registration_worker`` applies each definition, verifies the
-engine function and records a receipt.
+``AIConfigurationService`` in one transaction. The LakeSpace gateway serves the
+``AI_*`` functions itself and reads the selected alias for every batch, so no
+engine function is installed and no function definition or registration job
+is recorded (migration 0124 dropped the check that required one).
 
 Flow:
   1. An administrator creates or changes an alias (function_type → provider + model).
-  2. The definition and its ``ai.function.reconcile`` job are stored atomically.
-  3. The maintenance worker renders the ``AI_*`` function from that definition,
-     applies it in StarRocks and verifies it before completing the job.
-  4. SQL users call AI_COMPLETE(), AI_SENTIMENT(), ... which reach the gateway.
+  2. SQL users call AI_COMPLETE(), AI_SENTIMENT(), ... which reach the gateway.
+  3. The gateway asks the app for each batch (``engine_api``) under the caller.
 """
 
 import contextlib
@@ -355,7 +352,7 @@ class LLMFunctionService:
     async def create_alias(
         self, data: dict, created_by: str, *, actor: SecurityContext
     ) -> dict:
-        """Create an alias; its function definition and registration intent commit with it.
+        """Create an alias in the caller's metadata transaction.
 
         ``created_by`` is recorded from the bound actor, which is the same user.
         """
@@ -406,10 +403,9 @@ class LLMFunctionService:
     # ── Function registration ───────────────────────────────────
 
     async def register_all_udfs(self, *, actor: SecurityContext | None = None) -> dict:
-        """Persist registration intent for every function whose definition changed.
+        """Report the AI functions; the gateway serves them, so nothing is installed.
 
-        The maintenance participant applies and verifies the engine functions;
-        this call never drops or creates one. Without an administrator actor
+        This call never drops or creates an engine function. Without an administrator actor
         (process startup) nothing is written: a process start is not a
         configuration change.
         """

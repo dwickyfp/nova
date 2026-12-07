@@ -1,4 +1,4 @@
-"""Immutable function definitions and their atomic registration jobs."""
+"""Read access to the recorded AI function definitions (history before 0124)."""
 
 from __future__ import annotations
 
