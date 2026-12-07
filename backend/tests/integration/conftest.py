@@ -17,6 +17,11 @@ from app.core.metadata_migrations import migrate
 from app.core.metadata_runtime import install_metadata_db, metadata_db, uninstall_metadata_db
 from app.core.metadata_schema import load_migrations
 from tests.integration.test_metadata_bootstrap import disposable_environment
+from tests.unit.gateway_syntax import use_loopback_defaults
+
+# LakeSpace is the only engine and some modules build it when imported; a
+# gateway test points it at its own gateway.
+use_loopback_defaults()
 
 
 @pytest_asyncio.fixture(autouse=True)

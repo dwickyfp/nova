@@ -14,7 +14,6 @@ from app.modules.agents.tools.intelligence import ContextGraphTool
 from app.modules.intelligence import engine_router
 from app.modules.users import router as users_router
 from app.modules.users.schemas import UserUpdate
-from tests.unit.single_engine import starrocks_path
 
 ADMIN = {
     "username": "nova_admin",
@@ -260,7 +259,6 @@ def users(store, monkeypatch):
     return fake
 
 
-@starrocks_path
 async def test_the_switch_alone_updates_no_engine_state(store, users):
     result = await users_router.update_user(
         "manager", UserUpdate(news_enabled=True), host="%", user=ADMIN
@@ -274,7 +272,6 @@ async def test_the_switch_alone_updates_no_engine_state(store, users):
     )
 
 
-@starrocks_path
 async def test_the_switch_combines_with_an_engine_update(store, users):
     result = await users_router.update_user(
         "manager", UserUpdate(password="N3w-secret!", news_enabled=False), host="%", user=ADMIN
@@ -292,7 +289,6 @@ async def test_the_switch_is_refused_for_an_unknown_user(store, users):
     assert store.rows == {}
 
 
-@starrocks_path
 async def test_an_empty_update_is_still_rejected(store, users, monkeypatch):
 
     with pytest.raises(HTTPException) as refused:

@@ -17,28 +17,22 @@ Only the unit suite is affected; integration tests configure their own keys via
 ``tests/conftest.py``.
 """
 
-import base64
 
 import pytest
 from cryptography.fernet import Fernet
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 from pydantic import SecretStr
 
 from app.core.config import settings
-from tests.unit.gateway_syntax import KEY_ID, MARKER, gateway_binary, syntax_gateway
+from tests.unit.gateway_syntax import (
+    KEY_ID,
+    MARKER,
+    gateway_binary,
+    syntax_gateway,
+    use_loopback_defaults,
+)
 from tests.unit.metadata_fakes import fake_metadata_db  # noqa: F401
 
-if not settings.LAKESPACE_GATEWAY_LOCATION:
-    settings.LAKESPACE_GATEWAY_LOCATION = "grpc://127.0.0.1:1"
-if not settings.LAKESPACE_ASSERTION_SIGNING_KEY.get_secret_value():
-    _raw = Ed25519PrivateKey.generate().private_bytes(
-        Encoding.Raw, PrivateFormat.Raw, NoEncryption()
-    )
-    settings.LAKESPACE_ASSERTION_SIGNING_KEY = SecretStr(base64.b64encode(_raw).decode())
-if not settings.LAKESPACE_ASSERTION_KEY_ID:
-    settings.LAKESPACE_ASSERTION_KEY_ID = "unit-test"
-
+use_loopback_defaults()
 
 
 def pytest_collection_modifyitems(config, items):

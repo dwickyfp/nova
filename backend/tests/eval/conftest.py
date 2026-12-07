@@ -2,6 +2,15 @@
 
 import pytest
 
+# LakeSpace is the only engine: the unit suite's gateway setup applies here
+# too (a loopback default, and a session gateway for ``requires_gateway``).
+from tests.unit.conftest import (  # noqa: F401
+    _gateway_for_marked_tests,
+    _syntax_gateway,
+    pytest_collection_modifyitems,
+    pytest_terminal_summary,
+)
+
 
 @pytest.fixture(autouse=True)
 def _no_published_ontology(monkeypatch):

@@ -36,6 +36,28 @@ MARKER = "requires_gateway"
 KEY_ID = "unit-syntax"
 
 
+def use_loopback_defaults() -> None:
+    """Point the engine at a loopback gateway nothing listens on, unless configured.
+
+    LakeSpace is the only engine and some modules build it when imported, so a
+    test run needs a gateway location and an assertion key even where no test
+    reaches the gateway.
+    """
+    from pydantic import SecretStr
+
+    from app.core.config import settings
+
+    if not settings.LAKESPACE_GATEWAY_LOCATION:
+        settings.LAKESPACE_GATEWAY_LOCATION = "grpc://127.0.0.1:1"
+    if not settings.LAKESPACE_ASSERTION_SIGNING_KEY.get_secret_value():
+        raw = Ed25519PrivateKey.generate().private_bytes(
+            Encoding.Raw, PrivateFormat.Raw, NoEncryption()
+        )
+        settings.LAKESPACE_ASSERTION_SIGNING_KEY = SecretStr(base64.b64encode(raw).decode())
+    if not settings.LAKESPACE_ASSERTION_KEY_ID:
+        settings.LAKESPACE_ASSERTION_KEY_ID = "unit-test"
+
+
 def gateway_binary() -> Path | None:
     configured = os.environ.get("LAKESPACE_GATEWAY_BIN")
     return Path(configured) if configured else None

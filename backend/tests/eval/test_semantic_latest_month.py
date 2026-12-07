@@ -1,3 +1,5 @@
+import pytest
+
 from app.modules.assistant.service import AssistantLoop, LoopContext
 from app.modules.assistant.state import AssistantThread
 from app.modules.assistant.tools import ToolRegistry
@@ -7,6 +9,7 @@ from tests.unit.test_semantic_guidance_fallback import USER, setup_tool
 from tests.unit.test_semantic_latest_month import LATEST_MONTH
 
 
+@pytest.mark.requires_gateway
 async def test_latest_month_trajectory_uses_consent_and_completes(monkeypatch):
     question = "What is the latest month with data for revenue?"
     tool, planner_provider, execute = setup_tool(monkeypatch, LATEST_MONTH)

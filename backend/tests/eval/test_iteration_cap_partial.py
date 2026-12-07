@@ -3,8 +3,9 @@
 Re-bench diagnosis-001 ended on the 16-step limit with verified tables already
 retrieved and no answer text at all; the reader saw only the limit error.
 """
-
 from __future__ import annotations
+
+import pytest
 
 from app.modules.assistant.service import AssistantLoop, LoopContext
 from app.modules.assistant.state import AssistantThread
@@ -40,12 +41,14 @@ async def _cap_turn(monkeypatch, *, rows: bool) -> tuple[list[str], str]:
     return frames, text
 
 
+@pytest.mark.requires_gateway
 async def test_verified_results_at_the_limit_end_with_an_honest_partial_note(monkeypatch):
     frames, text = await _cap_turn(monkeypatch, rows=True)
     assert any('"finish_reason":"iteration_cap"' in f.replace(" ", "") for f in frames)
     assert "reached the step limit for this answer before I could finish" in text
 
 
+@pytest.mark.requires_gateway
 async def test_without_verified_results_the_limit_adds_no_claim(monkeypatch):
     frames, text = await _cap_turn(monkeypatch, rows=False)
     assert any('"finish_reason":"iteration_cap"' in f.replace(" ", "") for f in frames)

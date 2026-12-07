@@ -12,6 +12,7 @@ from tests.eval.harness import TurnResult
 from tests.unit.test_assistant_stage_c import FakeResult
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_view_listing_repair_runs_read_only_as_the_user(monkeypatch):
     corrected = (
