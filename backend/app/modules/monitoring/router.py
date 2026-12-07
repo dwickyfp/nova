@@ -11,7 +11,7 @@ Endpoints under /api/v1/monitoring:
   GET  /cost/history           → paginated query cost history
   GET  /cost/aggregation       → time-bucketed cost aggregation (chart)
   GET  /metrics/fe             → FE metrics summary
-  GET  /runtime-health         → Redis, scheduler, and worker liveness
+  GET  /runtime-health         → gateway readiness, Redis, scheduler and worker liveness
   GET  /loads                  → paginated data load history
   GET  /loads/stats            → load stats summary
   GET  /alerts                 → production alert rules evaluated live
@@ -334,7 +334,7 @@ async def get_fe_metrics(
 async def get_runtime_health(
     user: dict = require_read,
 ) -> RuntimeHealthResponse:
-    """Live health of Redis and LakeSpace's standalone orchestration processes."""
+    """Live health of the gateway, Redis and LakeSpace's orchestration processes."""
     return await monitoring_service.get_runtime_health(actor=actor_for(user))
 
 

@@ -25,7 +25,7 @@ In the sidebar, click **Monitor**. The section opens with these pages:
 | **Queries** | What runs now, what ran, what did it cost, and how can it get faster? | [Queries](/docs/monitoring/queries) |
 | **Data Loads** | Which loads finished, which are running, and which failed? | [Data Loads](/docs/monitoring/data-loads) |
 | **AI Monitoring** | How many AI tokens are we using, by whom, and for what? | [AI Monitoring](/docs/monitoring/ai-monitoring) |
-| **Cluster Monitor** | Are the engine's nodes and LakeSpace's background services up? | [Cluster Monitor](/docs/monitoring/cluster-monitor) |
+| **Cluster Monitor** | Are the query engine and LakeSpace's background services up? | [Cluster Monitor](/docs/monitoring/cluster-monitor) |
 | **Production Health** | Are any alerts firing, and is this cluster ready for production? | [Production Health](/docs/monitoring/production-health) |
 
 To see who did what, and when, open **Audit** under **Governance**. See

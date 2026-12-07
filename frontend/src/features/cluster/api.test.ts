@@ -1,13 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   FE_METRIC_KEYS,
-  countAlive,
   fetchFeMetrics,
-  fetchNodes,
   fetchRuntimeHealth,
   hasAnyMetric,
   metricValue,
-  parseNodeRows,
   successRate,
 } from './api'
 
@@ -36,100 +33,11 @@ describe('cluster monitor API', () => {
     expect(fetchMock.mock.calls[0][1]?.method ?? 'GET').toBe('GET')
   })
 
-  it('fetches Redis, scheduler, and worker health from the monitoring endpoint', async () => {
+  it('fetches gateway, Redis, scheduler and worker health from the monitoring endpoint', async () => {
     await fetchRuntimeHealth()
 
     expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/monitoring/runtime-health')
     expect(fetchMock.mock.calls[0][1]?.method ?? 'GET').toBe('GET')
-  })
-
-  it('runs SHOW FRONTENDS through the query endpoint', async () => {
-    fetchMock.mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      json: async () => [
-        { success: true, columns: ['Host'], rows: [['fe0']], error: null },
-      ],
-    })
-
-    const nodes = await fetchNodes('frontends')
-
-    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/query/execute')
-    expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string).sql).toBe(
-      'SHOW FRONTENDS',
-    )
-    expect(nodes).toHaveLength(1)
-    expect(nodes[0].host).toBe('fe0')
-  })
-
-  it('runs SHOW BACKENDS through the query endpoint', async () => {
-    fetchMock.mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      json: async () => [
-        { success: true, columns: ['Host'], rows: [['be0']], error: null },
-      ],
-    })
-
-    await fetchNodes('backends')
-
-    expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string).sql).toBe(
-      'SHOW BACKENDS',
-    )
-  })
-
-  it('surfaces the engine error when SHOW fails', async () => {
-    fetchMock.mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      json: async () => [
-        { success: false, columns: [], rows: [], error: 'not authorized' },
-      ],
-    })
-
-    await expect(fetchNodes('backends')).rejects.toThrow('not authorized')
-  })
-})
-
-describe('node row mapping', () => {
-  it('maps columns by name, not position', () => {
-    const rows = parseNodeRows(
-      ['LastHeartbeat', 'Alive', 'Host', 'HttpPort'],
-      [['2026-01-01T00:00:00', 'true', '10.0.0.1', '8030']],
-    )
-
-    expect(rows[0].host).toBe('10.0.0.1')
-    expect(rows[0].port).toBe('8030')
-    expect(rows[0].alive).toBe(true)
-    expect(rows[0].lastHeartbeat).toBe('2026-01-01T00:00:00')
-  })
-
-  it('treats a missing Alive column as unknown, not dead', () => {
-    const rows = parseNodeRows(['Host'], [['10.0.0.2']])
-
-    expect(rows[0].alive).toBeNull()
-  })
-
-  it('reads "false" as not alive', () => {
-    const rows = parseNodeRows(['Host', 'Alive'], [['10.0.0.3', 'false']])
-
-    expect(rows[0].alive).toBe(false)
-  })
-
-  it('counts alive nodes against the total', () => {
-    const nodes = parseNodeRows(
-      ['Host', 'Alive'],
-      [
-        ['a', 'true'],
-        ['b', 'false'],
-        ['c', 'true'],
-      ],
-    )
-
-    expect(countAlive(nodes)).toEqual({ alive: 2, total: 3 })
   })
 })
 
